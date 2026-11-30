@@ -26,7 +26,8 @@ impl Plugin for Saturator {
 }
 ```
 
-An AU host lists them in its preset menu; VST3, CLAP and AAX hosts do not see them. The editor offers them with a
+VST3, CLAP and AU hosts list them in their preset menus, and choosing one there sets the parameters as the preset
+says; AAX hosts do not see them. The editor offers them with a
 widget, which applies the one chosen as the user's edits, so the host records them for automation and undo:
 
 ```rust

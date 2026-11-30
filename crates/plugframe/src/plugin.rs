@@ -74,7 +74,7 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     const VERSION: &'static str;
     /// The parameters, in the order hosts list them. plugframe adds the host bypass after them.
     const PARAMETERS: &'static [Parameter];
-    /// The factory presets, which the editor can apply and an AU host lists; none by default. A preset naming an id
+    /// The factory presets, which the editor can apply and VST3, CLAP and AU hosts list; none by default. A preset naming an id
     /// none of the parameters has does not build.
     const PRESETS: &'static [Preset] = &[];
 

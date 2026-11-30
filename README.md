@@ -110,10 +110,12 @@ gain match. Latency and tail are reported to every format.
 **State and presets.** The state is the parameters by id and whatever the plugin keeps beside them; a state from an
 older version of the plugin restores the parameters it names and leaves the rest at their defaults. A preset leaves out
 the host bypass and parameters `excluded_from_presets` (a setting of the view rather than the sound). Factory presets
-(`Plugin::PRESETS`) name values by parameter id: the editor applies one as the user's edits, and an AU host lists them
-in its preset menu; VST3, CLAP and AAX hosts do not see them. The editor takes the values presets hold as `Settings` and
-gives them back as the user's edits, for presets of the user's own and an A/B comparison. Pro Tools' Compare lights
-while the parameters or the plugin's settings differ from the state saved (`Plugin::state_matches`).
+(`Plugin::PRESETS`) name values by parameter id: the editor applies one as the user's edits, and VST3, CLAP and AU hosts
+list them in their preset menus (a VST3 plugin's program list, with a program change parameter after the bypass; a CLAP
+plugin's preset-discovery provider; an AU's factory presets); AAX hosts do not see them. The editor takes the values
+presets hold as `Settings` and gives them back as the user's edits, for presets of the user's own and an A/B
+comparison. Pro Tools' Compare lights while the parameters or the plugin's settings differ from the state saved
+(`Plugin::state_matches`).
 
 **Processing.** A reset from the host (CLAP's, an AU's, a VST3 or CLAP host stopping processing) clears what the
 processor holds, through `Processor::reset`, without allocating. `Block::starts_over` marks a block that does not follow

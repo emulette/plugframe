@@ -11,6 +11,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `Parameter::with_group` lists a parameter in a group: a VST3 unit, a CLAP module, an Audio Unit clump.
   `Parameters::groups` and `Parameters::group` give the groups and a parameter's.
+- VST3 and CLAP hosts list the factory presets: a VST3 plugin has them as the root unit's program list, chosen by a
+  program change parameter listed after the bypass, and a CLAP plugin through a preset-discovery provider and the
+  preset-load extension. Choosing one sets the parameters as the editor's choice does. A parameter whose id hashes to
+  the program change parameter's numeric id does not build.
 
 ## [0.1.0] - 2026-11-30
 

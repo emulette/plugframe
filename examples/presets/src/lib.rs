@@ -78,7 +78,7 @@ pub const OUTPUT: Param<f64> = Param::new(&PARAMETERS, 3);
 pub const CURVE: Param<bool> = Param::new(&PARAMETERS, 4);
 
 /// The factory presets, by parameter id and plain value; a parameter a preset does not name takes its default. The
-/// editor's menu offers them and an AU host lists them.
+/// editor's menu offers them, and VST3, CLAP and AU hosts list them.
 pub const FACTORY_PRESETS: [Preset; 4] = [
     Preset::new("Subtle", &[("drive", 3.0), ("mix", 50.0)]),
     Preset::new(

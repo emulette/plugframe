@@ -1,6 +1,6 @@
 //! A factory preset: a name and the plain values it gives the plugin's parameters by id, those it does not name at
 //! their defaults; parameters excluded from presets stay as they are. The host bypass is no part of one. The editor
-//! applies one as the user's edits; an AU host lists the plugin's in its preset menu.
+//! applies one as the user's edits; VST3, CLAP and AU hosts list the plugin's in their preset menus.
 
 use crate::errors;
 use crate::parameter::Parameter;

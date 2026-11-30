@@ -1,0 +1,206 @@
+//! The factory presets as VST3 hosts see them: the root unit's program list, with a preset's name for each program,
+//! and its program change parameter, which hosts list after the bypass and set to choose a preset. Choosing one sets
+//! the parameters on the host's UI thread, as the editor's choice does, and tells the host to read their values again.
+//! A plugin without factory presets has neither.
+
+use plugframe::{Parameter, Parameters, Preset, Range};
+use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{kIsList, kIsProgramChange};
+use vst3::Steinberg::Vst::{ParameterInfo, ProgramListID, ProgramListInfo, kRootUnitId};
+
+use crate::errors;
+use crate::strings;
+
+/// The program list's id, the root unit's only one.
+pub(crate) const LIST_ID: ProgramListID = 1;
+const LIST_NAME: &str = "Factory Presets";
+/// The program change parameter as plugframe would describe it, for its numeric id: its id is no parameter's.
+const PROGRAM: Parameter =
+    Parameter::new("plugframe.program", "Program", Range::Toggle, 0.0).with_short_name("Prg");
+/// The program change parameter's numeric id.
+pub(crate) const PROGRAM_ID: u32 = PROGRAM.numeric_id();
+
+/// Panics if a parameter of `list` has the program change parameter's numeric id. Evaluated as a constant, it stops the
+/// plugin's build.
+pub(crate) const fn check(list: &[Parameter]) {
+    let mut index = 0;
+    while index < list.len() {
+        if list[index].numeric_id() == PROGRAM_ID {
+            panic!("{}", errors::PROGRAM_ID_SHARED);
+        }
+        index += 1;
+    }
+}
+
+/// The index hosts list the program change parameter at, after the plugin's parameters and the bypass; none without
+/// presets.
+pub(crate) fn parameter_index(parameters: &Parameters, presets: &[Preset]) -> Option<usize> {
+    (!presets.is_empty()).then(|| parameters.count())
+}
+
+/// Fills `info` with the program change parameter of `presets`.
+pub(crate) fn parameter_info(presets: &[Preset], info: &mut ParameterInfo) {
+    info.id = PROGRAM_ID;
+    strings::copy_utf16(PROGRAM.name, &mut info.title);
+    strings::copy_utf16(PROGRAM.short_name, &mut info.shortTitle);
+    strings::copy_utf16("", &mut info.units);
+    info.stepCount = last(presets) as i32;
+    info.defaultNormalizedValue = 0.0;
+    info.unitId = kRootUnitId;
+    info.flags = kIsProgramChange | kIsList;
+}
+
+/// Fills `info` with the program list of `presets`.
+pub(crate) fn list_info(presets: &[Preset], info: &mut ProgramListInfo) {
+    info.id = LIST_ID;
+    strings::copy_utf16(LIST_NAME, &mut info.name);
+    info.programCount = presets.len() as i32;
+}
+
+/// The index of the last preset.
+fn last(presets: &[Preset]) -> usize {
+    presets.len().saturating_sub(1)
+}
+
+/// The preset a normalized value of the program change parameter chooses.
+pub(crate) fn preset_index(presets: &[Preset], normalized: f64) -> usize {
+    let normalized = if normalized.is_nan() {
+        0.0
+    } else {
+        normalized.clamp(0.0, 1.0)
+    };
+    (normalized * last(presets) as f64).round() as usize
+}
+
+/// The normalized value of the program change parameter that chooses the preset at `index`.
+pub(crate) fn normalized(presets: &[Preset], index: usize) -> f64 {
+    match last(presets) {
+        0 => 0.0,
+        last => index.min(last) as f64 / last as f64,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use plugframe::{Block, Plugin, PluginError, Processor, Setup};
+    use vst3::Steinberg::Vst::{IEditControllerTrait, IUnitInfoTrait, String128};
+    use vst3::Steinberg::kResultOk;
+
+    use super::*;
+    use crate::Vst3Plugin;
+    use crate::component::Component;
+
+    const GAIN: [Parameter; 1] = [Parameter::new(
+        "gain",
+        "Gain",
+        Range::Linear {
+            min: -24.0,
+            max: 12.0,
+        },
+        0.0,
+    )];
+
+    struct Passing;
+
+    impl Processor for Passing {
+        fn process(&mut self, _block: &mut Block<'_, '_>) {}
+
+        fn reset(&mut self) {}
+    }
+
+    /// A gain with two factory presets.
+    struct Presetted;
+
+    impl Plugin for Presetted {
+        const NAME: &'static str = "Presetted";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &GAIN;
+        const PRESETS: &'static [Preset] = &[
+            Preset::new("Quiet", &[("gain", -12.0)]),
+            Preset::new("Loud", &[("gain", 6.0)]),
+        ];
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Presetted
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+    }
+
+    impl Vst3Plugin for Presetted {
+        const CLASS_ID: [u32; 4] = [1, 2, 3, 4];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    fn text(units: &String128) -> String {
+        let length = units
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(units.len());
+        String::from_utf16_lossy(&units[..length])
+    }
+
+    #[test]
+    fn the_program_list_names_the_presets_in_order_and_choosing_one_sets_its_values() {
+        let component = Component::<Presetted>::new();
+        // SAFETY: each structure passed is writable and outlives its call.
+        unsafe {
+            assert_eq!(component.getProgramListCount(), 1);
+            let mut list: ProgramListInfo = std::mem::zeroed();
+            assert_eq!(component.getProgramListInfo(0, &mut list), kResultOk);
+            assert_eq!(
+                (list.id, list.programCount, text(&list.name)),
+                (LIST_ID, 2, LIST_NAME.to_owned())
+            );
+            let mut name: String128 = [0; 128];
+            let names: Vec<String> = (0..2)
+                .map(|index| {
+                    assert_eq!(
+                        component.getProgramName(LIST_ID, index, &mut name),
+                        kResultOk
+                    );
+                    text(&name)
+                })
+                .collect();
+            assert_eq!(names, ["Quiet", "Loud"]);
+            // The gain, the bypass, then the program change parameter.
+            assert_eq!(component.getParameterCount(), 3);
+            let mut info: ParameterInfo = std::mem::zeroed();
+            assert_eq!(component.getParameterInfo(2, &mut info), kResultOk);
+            assert_eq!(
+                (info.id, info.stepCount, info.flags),
+                (PROGRAM_ID, 1, kIsProgramChange | kIsList)
+            );
+            assert_eq!(component.setParamNormalized(PROGRAM_ID, 1.0), kResultOk);
+            assert_eq!(component.shared.instance.parameters.plain(0usize), 6.0);
+            assert_eq!(component.getParamNormalized(PROGRAM_ID), 1.0);
+            assert_eq!(component.setParamNormalized(PROGRAM_ID, 0.0), kResultOk);
+            assert_eq!(component.shared.instance.parameters.plain(0usize), -12.0);
+        }
+    }
+
+    const PRESETS: [Preset; 3] = [
+        Preset::new("Quiet", &[]),
+        Preset::new("Loud", &[]),
+        Preset::new("Wide", &[]),
+    ];
+
+    #[test]
+    fn the_program_change_parameter_steps_through_the_presets() {
+        assert_eq!(preset_index(&PRESETS, 0.0), 0);
+        assert_eq!(preset_index(&PRESETS, 0.5), 1);
+        assert_eq!(preset_index(&PRESETS, 1.0), 2);
+        assert_eq!(preset_index(&PRESETS, f64::NAN), 0);
+        for index in 0..PRESETS.len() {
+            assert_eq!(preset_index(&PRESETS, normalized(&PRESETS, index)), index);
+        }
+        assert_eq!(normalized(&PRESETS[..1], 0), 0.0);
+    }
+}

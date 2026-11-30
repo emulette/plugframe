@@ -3,6 +3,7 @@
 //! stereo; its component state is plugframe's, the parameters and the plugin's own.
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use plugframe::panics;
@@ -23,6 +24,7 @@ use vst3::{Class, ComPtr, ComRef};
 use crate::Vst3Plugin;
 use crate::enums;
 use crate::errors;
+use crate::programs;
 use crate::stream;
 use crate::strings;
 use crate::view::KeptEditor;
@@ -38,6 +40,8 @@ unsafe impl Send for Handler {}
 pub(crate) struct Shared<P: Vst3Plugin> {
     pub(crate) instance: Instance<P>,
     handler: Mutex<Option<Handler>>,
+    /// The factory preset the host chose last, by index.
+    program: AtomicUsize,
 }
 
 pub(crate) struct Component<P: Vst3Plugin> {
@@ -61,10 +65,12 @@ impl<P: Vst3Plugin> Class for Component<P> {
 
 impl<P: Vst3Plugin> Component<P> {
     pub(crate) fn new() -> Self {
+        const { programs::check(P::PARAMETERS) };
         Self {
             shared: Arc::new(Shared {
                 instance: Instance::new(),
                 handler: Mutex::new(None),
+                program: AtomicUsize::new(0),
             }),
             audio: AudioSlot::default(),
             editor: RefCell::new(None),
@@ -92,6 +98,26 @@ impl<P: Vst3Plugin> Shared<P> {
             // SAFETY: the host's handler is alive while it is held, and is called on the UI thread.
             unsafe { handler.restartComponent(flags) };
         }
+    }
+
+    /// The factory preset the host chose last, by index.
+    pub(crate) fn program(&self) -> usize {
+        self.program.load(Ordering::Relaxed)
+    }
+
+    /// On the host's UI thread: sets the parameters to the factory preset at `index`, if there is one, and tells the
+    /// host to read their values and the latency again.
+    pub(crate) fn choose_program(&self, index: usize) {
+        if !self.instance.apply_preset(index) {
+            return;
+        }
+        self.program.store(index, Ordering::Relaxed);
+        let latency = if self.instance.update_latency() {
+            kLatencyChanged
+        } else {
+            0
+        };
+        self.restart(kParamValuesChanged | latency);
     }
 
     /// On the host's UI thread, after a parameter that changes the latency changed: tells the host if it did.

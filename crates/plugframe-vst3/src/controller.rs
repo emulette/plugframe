@@ -1,5 +1,5 @@
-//! The plugin class as its own edit controller: the parameters, read and set by the host on its UI thread, and the
-//! editor's view, for a plugin that has an editor.
+//! The plugin class as its own edit controller: the parameters, read and set by the host on its UI thread, the program
+//! change parameter that chooses a factory preset, and the editor's view, for a plugin that has an editor.
 
 use std::cell::RefCell;
 use std::ffi::CStr;
@@ -22,11 +22,38 @@ use vst3::Steinberg::{
 use crate::Vst3Plugin;
 use crate::component::{Component, Handler};
 use crate::parameters;
+use crate::programs;
 use crate::strings;
 use crate::view::View;
 
 /// The units a `String128` holds.
 const STRING_UNITS: usize = 128;
+
+/// Whether `id` is the program change parameter's, which a plugin with factory presets has.
+fn is_program<P: Vst3Plugin>(id: ParamID) -> bool {
+    id == programs::PROGRAM_ID && !P::PRESETS.is_empty()
+}
+
+/// The text the host passes, up to its nul and no further than a `String128` holds; `None` for null.
+///
+/// # Safety
+///
+/// `string` is null or a nul-terminated string.
+unsafe fn host_text(string: *const TChar) -> Option<String> {
+    if string.is_null() {
+        return None;
+    }
+    let mut length = 0;
+    // SAFETY: the caller passes a nul-terminated string, checked not null above: every unit up to its nul is readable,
+    // and the loop stops at the nul.
+    while length < STRING_UNITS && unsafe { *string.add(length) } != 0 {
+        length += 1;
+    }
+    // SAFETY: the `length` units before the nul were read above.
+    Some(String::from_utf16_lossy(unsafe {
+        slice::from_raw_parts(string, length)
+    }))
+}
 
 impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
     unsafe fn setComponentState(&self, _state: *mut IBStream) -> tresult {
@@ -46,7 +73,11 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
     }
 
     unsafe fn getParameterCount(&self) -> i32 {
-        panics::caught(0, || self.shared.instance.parameters.count() as i32)
+        panics::caught(0, || {
+            let parameters = &self.shared.instance.parameters;
+            programs::parameter_index(parameters, P::PRESETS)
+                .map_or(parameters.count(), |index| index + 1) as i32
+        })
     }
 
     unsafe fn getParameterInfo(&self, param_index: i32, info: *mut ParameterInfo) -> tresult {
@@ -56,6 +87,11 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
                 return kInvalidArgument;
             };
             let parameters = &self.shared.instance.parameters;
+            let program = programs::parameter_index(parameters, P::PRESETS);
+            if program.is_some() && usize::try_from(param_index).ok() == program {
+                programs::parameter_info(P::PRESETS, info);
+                return kResultOk;
+            }
             let Some((index, parameter)) = usize::try_from(param_index)
                 .ok()
                 .and_then(|index| Some((index, parameters.info(index)?)))
@@ -78,6 +114,11 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             let Some(string) = (unsafe { string.as_mut() }) else {
                 return kInvalidArgument;
             };
+            if is_program::<P>(id) {
+                let preset = &P::PRESETS[programs::preset_index(P::PRESETS, value_normalized)];
+                strings::copy_utf16(preset.name, string);
+                return kResultOk;
+            }
             let parameters = &self.shared.instance.parameters;
             let Some(parameter) = parameters
                 .index_of(id)
@@ -97,6 +138,26 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
         value_normalized: *mut ParamValue,
     ) -> tresult {
         panics::caught(kInternalError, || {
+            // SAFETY: the host passes a nul-terminated string or null.
+            let Some(text) = (unsafe { host_text(string) }) else {
+                return kInvalidArgument;
+            };
+            // SAFETY: the host passes a writable value or null.
+            let Some(value_normalized) = (unsafe { value_normalized.as_mut() }) else {
+                return kInvalidArgument;
+            };
+            if is_program::<P>(id) {
+                return match P::PRESETS
+                    .iter()
+                    .position(|preset| preset.name == text.trim())
+                {
+                    Some(index) => {
+                        *value_normalized = programs::normalized(P::PRESETS, index);
+                        kResultOk
+                    }
+                    None => kResultFalse,
+                };
+            }
             let parameters = &self.shared.instance.parameters;
             let Some(parameter) = parameters
                 .index_of(id)
@@ -104,22 +165,9 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             else {
                 return kInvalidArgument;
             };
-            if string.is_null() || value_normalized.is_null() {
-                return kInvalidArgument;
-            }
-            // The text up to its nul, read no further than a String128 holds.
-            let mut length = 0;
-            // SAFETY: the host passes a nul-terminated string, checked not null above: every unit up to its nul is
-            // readable, and the loop stops at the nul.
-            while length < STRING_UNITS && unsafe { *string.add(length) } != 0 {
-                length += 1;
-            }
-            // SAFETY: the `length` units before the nul were read above.
-            let text = String::from_utf16_lossy(unsafe { slice::from_raw_parts(string, length) });
             match parameter.parse(&text) {
                 Some(plain) => {
-                    // SAFETY: the host passes a writable value, checked not null above.
-                    unsafe { *value_normalized = parameter.normalized(plain) };
+                    *value_normalized = parameter.normalized(plain);
                     kResultOk
                 }
                 None => kResultFalse,
@@ -133,6 +181,9 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
         value_normalized: ParamValue,
     ) -> ParamValue {
         panics::caught(0.0, || {
+            if is_program::<P>(id) {
+                return programs::preset_index(P::PRESETS, value_normalized) as f64;
+            }
             let parameters = &self.shared.instance.parameters;
             parameters
                 .index_of(id)
@@ -143,6 +194,14 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
 
     unsafe fn plainParamToNormalized(&self, id: ParamID, plain_value: ParamValue) -> ParamValue {
         panics::caught(0.0, || {
+            if is_program::<P>(id) {
+                let index = if plain_value.is_nan() {
+                    0.0
+                } else {
+                    plain_value.max(0.0).round()
+                };
+                return programs::normalized(P::PRESETS, index as usize);
+            }
             let parameters = &self.shared.instance.parameters;
             parameters
                 .index_of(id)
@@ -153,6 +212,9 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
 
     unsafe fn getParamNormalized(&self, id: ParamID) -> ParamValue {
         panics::caught(0.0, || {
+            if is_program::<P>(id) {
+                return programs::normalized(P::PRESETS, self.shared.program());
+            }
             let parameters = &self.shared.instance.parameters;
             parameters
                 .index_of(id)
@@ -160,8 +222,14 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
         })
     }
 
+    /// A value of the program change parameter chooses a factory preset.
     unsafe fn setParamNormalized(&self, id: ParamID, value: ParamValue) -> tresult {
         panics::caught(kInternalError, || {
+            if is_program::<P>(id) {
+                self.shared
+                    .choose_program(programs::preset_index(P::PRESETS, value));
+                return kResultOk;
+            }
             let Some(index) = self.shared.instance.parameters.index_of(id) else {
                 return kInvalidArgument;
             };

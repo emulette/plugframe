@@ -1,7 +1,8 @@
-//! The plugin's units as VST3 hosts see them: the root, and below it one unit for each group of parameters, numbered as
-//! `Parameters::group` numbers them, so that a parameter's unit id is its group's number.
+//! The plugin's units as VST3 hosts see them: the root, with the factory presets' program list, and below it one unit
+//! for each group of parameters, numbered as `Parameters::group` numbers them, so that a parameter's unit id is its
+//! group's number.
 
-use plugframe::{Parameters, panics};
+use plugframe::{Parameters, Preset, panics};
 use vst3::Steinberg::Vst::{
     BusDirection, CString, IUnitInfoTrait, MediaType, ProgramListID, ProgramListInfo, String128,
     UnitID, UnitInfo, kNoParentUnitId, kNoProgramListId, kRootUnitId,
@@ -13,6 +14,7 @@ use vst3::Steinberg::{
 
 use crate::Vst3Plugin;
 use crate::component::Component;
+use crate::programs;
 use crate::strings;
 
 const ROOT_NAME: &str = "Root";
@@ -22,12 +24,22 @@ fn unit_count(parameters: &Parameters) -> usize {
     parameters.groups().len() + 1
 }
 
-/// Fills `info` with the unit at `index`, the root first; whether there is one.
-pub(crate) fn unit_info(parameters: &Parameters, index: usize, info: &mut UnitInfo) -> bool {
+/// Fills `info` with the unit at `index`, the root first, which has the factory presets' program list if there are
+/// any of `presets`; whether there is one.
+pub(crate) fn unit_info(
+    parameters: &Parameters,
+    presets: &[Preset],
+    index: usize,
+    info: &mut UnitInfo,
+) -> bool {
+    info.programListId = kNoProgramListId;
     if index == 0 {
         info.id = kRootUnitId;
         info.parentUnitId = kNoParentUnitId;
         strings::copy_utf16(ROOT_NAME, &mut info.name);
+        if !presets.is_empty() {
+            info.programListId = programs::LIST_ID;
+        }
     } else {
         let Some(group) = parameters.groups().get(index - 1) else {
             return false;
@@ -36,7 +48,6 @@ pub(crate) fn unit_info(parameters: &Parameters, index: usize, info: &mut UnitIn
         info.parentUnitId = kRootUnitId;
         strings::copy_utf16(group, &mut info.name);
     }
-    info.programListId = kNoProgramListId;
     true
 }
 
@@ -52,31 +63,56 @@ impl<P: Vst3Plugin> IUnitInfoTrait for Component<P> {
                 return kInvalidArgument;
             };
             match usize::try_from(unit_index) {
-                Ok(index) if unit_info(&self.shared.instance.parameters, index, info) => kResultOk,
+                Ok(index)
+                    if unit_info(&self.shared.instance.parameters, P::PRESETS, index, info) =>
+                {
+                    kResultOk
+                }
                 _ => kInvalidArgument,
             }
         })
     }
 
     unsafe fn getProgramListCount(&self) -> int32 {
-        panics::caught(0, || 0)
+        panics::caught(0, || int32::from(!P::PRESETS.is_empty()))
     }
 
-    unsafe fn getProgramListInfo(
-        &self,
-        _list_index: int32,
-        _info: *mut ProgramListInfo,
-    ) -> tresult {
-        panics::caught(kInternalError, || kInvalidArgument)
+    unsafe fn getProgramListInfo(&self, list_index: int32, info: *mut ProgramListInfo) -> tresult {
+        panics::caught(kInternalError, || {
+            // SAFETY: the host passes a writable program list info or null.
+            let Some(info) = (unsafe { info.as_mut() }) else {
+                return kInvalidArgument;
+            };
+            if list_index != 0 || P::PRESETS.is_empty() {
+                return kInvalidArgument;
+            }
+            programs::list_info(P::PRESETS, info);
+            kResultOk
+        })
     }
 
     unsafe fn getProgramName(
         &self,
-        _list_id: ProgramListID,
-        _program_index: int32,
-        _name: *mut String128,
+        list_id: ProgramListID,
+        program_index: int32,
+        name: *mut String128,
     ) -> tresult {
-        panics::caught(kInternalError, || kInvalidArgument)
+        panics::caught(kInternalError, || {
+            // SAFETY: the host passes a writable string or null.
+            let Some(name) = (unsafe { name.as_mut() }) else {
+                return kInvalidArgument;
+            };
+            let preset = usize::try_from(program_index)
+                .ok()
+                .and_then(|index| P::PRESETS.get(index));
+            match preset {
+                Some(preset) if list_id == programs::LIST_ID => {
+                    strings::copy_utf16(preset.name, name);
+                    kResultOk
+                }
+                _ => kInvalidArgument,
+            }
+        })
     }
 
     unsafe fn getProgramInfo(
@@ -167,7 +203,7 @@ mod tests {
         let mut info: UnitInfo = unsafe { std::mem::zeroed() };
         let units: Vec<(UnitID, UnitID, String)> = (0..3)
             .map(|index| {
-                assert!(unit_info(&parameters, index, &mut info));
+                assert!(unit_info(&parameters, &[], index, &mut info));
                 (info.id, info.parentUnitId, name(&info.name))
             })
             .collect();
@@ -179,7 +215,7 @@ mod tests {
                 (2, kRootUnitId, "Dynamics".to_owned()),
             ]
         );
-        assert!(!unit_info(&parameters, 3, &mut info));
+        assert!(!unit_info(&parameters, &[], 3, &mut info));
         // SAFETY: as above.
         let mut info: ParameterInfo = unsafe { std::mem::zeroed() };
         let parameter_units: Vec<UnitID> = (0..parameters.count())

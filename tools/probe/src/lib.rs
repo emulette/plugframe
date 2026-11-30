@@ -52,7 +52,7 @@ pub const GAIN: Param<f64> = Param::new(&PARAMETERS, 0);
 pub const LOOKAHEAD: Param<usize> = Param::new(&PARAMETERS, 1);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
-/// The factory presets: the editor's menu and an AU host's list them.
+/// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
 pub const PRESETS: [Preset; 2] = [
     Preset::new("Quiet", &[("gain", -12.0)]),
     Preset::new("Look ahead", &[("lookahead", 2.0)]),

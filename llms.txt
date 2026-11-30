@@ -33,7 +33,8 @@ targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are
   opens its editor), `initial_values` (where a new instance's parameters start, as a user's default preset; hosts still
   reset a parameter to its declared default), `latency`, `tail`, `save` and `restore` for state beside the parameters,
   `PRESETS` (factory presets, `Preset::new(name, &[(id, plain)])`, the rest at their defaults; an unknown id fails the
-  build; an AU host lists them, and the editor applies one with `context.apply_preset`), `state_matches` (whether
+  build; VST3 hosts list them as programs, with a program change parameter after the bypass, CLAP hosts through a
+  preset-discovery provider, AU hosts as factory presets, and the editor applies one with `context.apply_preset`), `state_matches` (whether
   restoring a saved state would leave the plugin's settings as they are, for Pro Tools' Compare; by default whether
   `save` gives the same bytes), `editor`, `analysis`.
 - Name each parameter with a typed handle made from the list as a constant: `const GAIN: Param<f64> =

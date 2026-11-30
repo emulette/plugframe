@@ -8,3 +8,8 @@ pub(crate) const GUI_NONE: &str = "the plugin has no editor";
 pub(crate) const GUI_SCALE: &str = "the editor takes a scale only on Windows, a positive one";
 pub(crate) const EDITS_FULL: &str =
     "the editor's edits came faster than the host took them; one was lost";
+pub(crate) const PRESET_LOCATION_REFUSED: &str = "the host refused the factory presets' location";
+pub(crate) const PRESET_REFUSED: &str = "the host refused a factory preset";
+pub(crate) const PRESET_TEXT_NUL: &str = "a factory preset's name or the plugin's id holds a nul";
+pub(crate) const PRESET_UNKNOWN: &str = "no factory preset has that location and load key";
+pub(crate) const DIGITS_NOT_NUL: &str = "a number's digits hold no nul";

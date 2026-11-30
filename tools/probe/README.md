@@ -51,6 +51,7 @@ Logic Pro (AU):
 REAPER (VST3 and CLAP):
 
 - Groups: the parameter list shows the gain under Level and the lookahead under Timing.
+- Factory presets: the preset menu lists Quiet and Look ahead, in both formats, and choosing one sets the parameters.
 - Resize: dragging the window's edge resizes the editor between its size at 100% and three times it.
 - Reopen: close the editor at 150% and open it again; it opens at 150%.
 - CLAP: the processing restarts cleanly after REAPER lets a quiet plugin sleep.

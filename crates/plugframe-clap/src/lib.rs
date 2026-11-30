@@ -1,6 +1,6 @@
 //! Exposes a plugframe plugin as a CLAP plugin, on clack: its audio ports, the plugin's parameters and the host bypass,
-//! its state, latency, tail, render mode and editor. clack catches a panic in any of these at the host's call and returns the
-//! call's failure.
+//! its state, latency, tail, render mode, editor and factory presets. clack catches a panic in any of these at the
+//! host's call and returns the call's failure.
 //!
 //! Export a plugin from its `cdylib` crate with `plugframe_clap::export!(MyPlugin);`, its type implementing
 //! [`ClapPlugin`].
@@ -13,10 +13,12 @@ mod gui;
 mod params;
 mod plugin;
 mod ports;
+mod presets;
 mod processor;
 mod state;
 
 pub use plugin::Clap;
+pub use presets::Entry;
 
 #[doc(hidden)]
 pub use clack_plugin;
@@ -33,12 +35,11 @@ pub trait ClapPlugin: plugframe::Plugin {
     const FEATURES: &'static [&'static CStr];
 }
 
-/// Exports `$plugin` from the crate's library as a CLAP plugin: the entry the host looks up.
+/// Exports `$plugin` from the crate's library as a CLAP plugin: the entry the host looks up, with the plugin factory and,
+/// for a plugin with factory presets, the preset-discovery factory.
 #[macro_export]
 macro_rules! export {
     ($plugin:ty) => {
-        $crate::clack_plugin::clack_export_entry!(
-            $crate::clack_plugin::entry::SinglePluginEntry<$crate::Clap<$plugin>>
-        );
+        $crate::clack_plugin::clack_export_entry!($crate::Entry<$plugin>);
     };
 }

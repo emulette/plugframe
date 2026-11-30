@@ -14,6 +14,7 @@ use clack_extensions::configurable_audio_ports::PluginConfigurableAudioPorts;
 use clack_extensions::gui::PluginGui;
 use clack_extensions::latency::{HostLatency, PluginLatency, PluginLatencyImpl};
 use clack_extensions::params::{HostParams, PluginParams};
+use clack_extensions::preset_discovery::PluginPresetLoad;
 use clack_extensions::render::{PluginRender, PluginRenderImpl, RenderMode};
 use clack_extensions::state::PluginState;
 use clack_extensions::state_context::PluginStateContext;
@@ -49,7 +50,8 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
             .register::<PluginRender>()
             .register::<PluginLatency>()
             .register::<PluginTail>()
-            .register::<PluginGui>();
+            .register::<PluginGui>()
+            .register::<PluginPresetLoad>();
     }
 }
 

@@ -4,7 +4,7 @@ use plugframe::{Parameter, Plugin};
 use plugframe_probe::{GAIN, LOOKAHEAD, Probe, RAMP_SECONDS};
 
 use plugframe_test_host::errors;
-use plugframe_test_host::{Bundle, Format, Plugin as Hosted, SAMPLE_RATE};
+use plugframe_test_host::{Bundle, Format, Plugin as Hosted, SAMPLE_RATE, state};
 
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Probe",
@@ -148,4 +148,41 @@ pub fn each_parameter_is_listed_in_its_group(format: Format) {
             .and_then(|groups| groups.last().map(|group| group.name.clone()));
         assert_eq!(innermost.as_deref(), Some(group), "{}", parameter.id);
     }
+}
+
+pub fn the_factory_presets_are_listed_and_set_their_values(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let (gain, lookahead) = (parameter(GAIN), parameter(LOOKAHEAD));
+    let presets = plugin.factory_presets();
+    let names: Vec<&str> = presets.iter().map(|preset| preset.name.as_str()).collect();
+    assert_eq!(names, ["Quiet", "Look ahead"]);
+    plugin.choose(&presets[0]);
+    assert_eq!(
+        plugin.value(gain.numeric_id()),
+        Some(gain.normalized(-12.0))
+    );
+    // A preset sets the parameters it does not name to their defaults.
+    plugin.choose(&presets[1]);
+    assert_eq!(plugin.value(gain.numeric_id()), Some(gain.normalized(0.0)));
+    assert_eq!(
+        plugin.value(lookahead.numeric_id()),
+        Some(lookahead.normalized(2.0))
+    );
+}
+
+pub fn a_state_saved_by_0_1_0_brings_its_parameters_back(format: Format) {
+    let saved: &[u8] = match format {
+        Format::Vst3 => include_bytes!("states/0.1.0/vst3.state"),
+        Format::Clap => include_bytes!("states/0.1.0/clap.state"),
+        #[cfg(target_os = "macos")]
+        Format::Au => include_bytes!("states/0.1.0/au.state"),
+    };
+    let mut plugin = Hosted::new(&BUNDLE, format, Some(state(saved)));
+    let (gain, lookahead) = (parameter(GAIN), parameter(LOOKAHEAD));
+    assert_eq!(plugin.value(gain.numeric_id()), Some(gain.normalized(3.5)));
+    assert_eq!(
+        plugin.value(lookahead.numeric_id()),
+        Some(lookahead.normalized(1.0))
+    );
+    assert_eq!(plugin.take_restart(), 64);
 }

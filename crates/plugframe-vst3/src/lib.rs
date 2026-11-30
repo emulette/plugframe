@@ -1,6 +1,6 @@
 //! Exposes a plugframe plugin as a VST3 plugin, on the `vst3` bindings: one class that is the processor and its own
 //! edit controller, as the SDK's single component effect is, with the plugin's parameters, in a unit for each of their
-//! groups, and the host bypass.
+//! groups, the host bypass, and the factory presets as the root unit's program list.
 //!
 //! Export a plugin from its `cdylib` crate with `plugframe_vst3::export!(MyPlugin);`, its type implementing
 //! [`Vst3Plugin`].
@@ -13,6 +13,7 @@ mod errors;
 mod factory;
 mod parameters;
 mod processor;
+mod programs;
 mod stream;
 mod strings;
 mod units;

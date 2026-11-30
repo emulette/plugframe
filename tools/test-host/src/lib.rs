@@ -8,10 +8,11 @@ use std::io::Write;
 use std::panic;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use plughost::{
-    BlockContext, Chain, ChainSlot, Events, Layout, PluginRef, PluginState, Scanner, SpawnOptions,
-    Transport,
+    BlockContext, Chain, ChainSlot, Events, FactoryPresetId, HostIdentity, Layout, PluginRef,
+    PluginState, PresetDiscoveryTarget, PresetLocation, Scanner, SpawnOptions, Transport,
 };
 
 pub mod errors;
@@ -19,8 +20,15 @@ pub mod errors;
 /// plughost itself, for what a test asks of the chain beyond `Plugin`'s, as a state of a given purpose.
 pub use plughost;
 
+/// The state plughost saved in `bytes`, as `PluginState::to_bytes` writes it to a file.
+pub fn state(bytes: &[u8]) -> PluginState {
+    PluginState::from_bytes(bytes).expect(errors::STATE_READ)
+}
+
 pub const SAMPLE_RATE: f64 = 48_000.0;
 pub const BLOCK: usize = 512;
+/// How long a CLAP preset provider may take to list its presets.
+const DISCOVERY: Duration = Duration::from_secs(30);
 
 /// The plugin under test, as its manifest names it.
 pub struct Bundle {
@@ -146,10 +154,29 @@ fn reference(bundle: &Bundle, format: Format) -> PluginRef {
     }
 }
 
+/// A factory preset as the plugin's format lists it to its hosts.
+pub struct FactoryPreset {
+    pub name: String,
+    choice: Choice,
+}
+
+/// How a host chooses a factory preset.
+enum Choice {
+    /// A VST3 program or an AU preset, which the instance lists.
+    Native(FactoryPresetId),
+    /// A CLAP preset a preset-discovery provider lists, loaded by its location and key.
+    Discovered {
+        location: PresetLocation,
+        load_key: Option<String>,
+    },
+}
+
 /// The plugin in a chain of its own, processing stereo.
 pub struct Plugin {
     pub chain: Chain,
     format: Format,
+    /// Where its CLAP bundle is, whose preset providers list its CLAP presets.
+    clap_bundle: PathBuf,
 }
 
 impl Plugin {
@@ -165,7 +192,65 @@ impl Plugin {
             .main_bus_config(SAMPLE_RATE, BLOCK, Layout::Stereo, &[Layout::Stereo])
             .expect(errors::PLUGIN_LOADS);
         chain.prepare_audio(&config).expect(errors::PLUGIN_LOADS);
-        Self { chain, format }
+        Self {
+            chain,
+            format,
+            clap_bundle: path(bundle, "clap"),
+        }
+    }
+
+    /// The plugin's factory presets, as its format's hosts list them: a VST3 plugin's programs and an AU's presets from
+    /// the instance, a CLAP plugin's from the preset-discovery providers in its bundle.
+    pub fn factory_presets(&mut self) -> Vec<FactoryPreset> {
+        if !matches!(self.format, Format::Clap) {
+            return self
+                .chain
+                .factory_presets(0)
+                .expect(errors::PRESETS_LISTED)
+                .into_iter()
+                .map(|preset| FactoryPreset {
+                    name: preset.name,
+                    choice: Choice::Native(preset.id),
+                })
+                .collect();
+        }
+        let host = HostIdentity::default();
+        let providers = plughost::preset_providers(&helper(), &self.clap_bundle, &host, DISCOVERY)
+            .expect(errors::PRESETS_LISTED);
+        let mut presets = Vec::new();
+        for provider in providers {
+            for location in provider.locations {
+                let target = PresetDiscoveryTarget::new(provider.id.clone(), location.location);
+                let discovered = plughost::discover_presets(
+                    &helper(),
+                    &self.clap_bundle,
+                    &host,
+                    &target,
+                    DISCOVERY,
+                )
+                .expect(errors::PRESETS_LISTED);
+                presets.extend(discovered.presets.into_iter().map(|preset| FactoryPreset {
+                    name: preset.name.unwrap_or_default(),
+                    choice: Choice::Discovered {
+                        location: preset.location,
+                        load_key: preset.load_key,
+                    },
+                }));
+            }
+        }
+        presets
+    }
+
+    /// Chooses `preset` as the format's hosts do.
+    pub fn choose(&mut self, preset: &FactoryPreset) {
+        match &preset.choice {
+            Choice::Native(id) => self.chain.select_factory_preset(0, id),
+            Choice::Discovered { location, load_key } => {
+                self.chain
+                    .load_discovered_preset(0, location, load_key.as_deref())
+            }
+        }
+        .expect(errors::PRESET_CHOSEN);
     }
 
     /// Bypasses the plugin as the host's own bypass does.

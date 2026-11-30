@@ -1,4 +1,4 @@
-//! The factory presets, applied as an AU host applies one: each gives the values it names and the defaults of the rest,
+//! The factory presets, applied as a host's preset menu applies one: each gives the values it names and the defaults of the rest,
 //! and leaves the setting of the view as it is.
 
 use plugframe::Plugin;
