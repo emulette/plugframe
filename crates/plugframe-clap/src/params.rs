@@ -1,5 +1,5 @@
-//! The parameters as CLAP hosts see them: plain values, from each parameter's least to its most, and the changes hosts
-//! send as events. A change to a parameter that changes the latency while the plugin is active asks the host to
+//! The parameters as CLAP hosts see them: plain values, from each parameter's least to its most, each in the module of
+//! its group, and the changes hosts send as events. A change to a parameter that changes the latency while the plugin is active asks the host to
 //! restart it, which activates it again with the new latency.
 
 use std::ffi::CStr;
@@ -70,7 +70,7 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
             flags,
             cookie: Cookie::empty(),
             name: parameter.name.as_bytes(),
-            module: b"",
+            module: parameter.group.as_bytes(),
             min_value: min,
             max_value: max,
             default_value: parameter.default,

@@ -4,13 +4,13 @@ use plugframe::{Parameter, Parameters};
 use vst3::ComRef;
 use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{kCanAutomate, kIsBypass, kIsList};
 use vst3::Steinberg::Vst::{
-    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, ParameterInfo, kRootUnitId,
+    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, ParameterInfo,
 };
 use vst3::Steinberg::kResultOk;
 
 use crate::strings;
 
-/// Fills `info` with the parameter `parameter` at `index` of `parameters`.
+/// Fills `info` with the parameter `parameter` at `index` of `parameters`, in the unit of its group.
 pub(crate) fn info(
     parameters: &Parameters,
     index: usize,
@@ -23,7 +23,7 @@ pub(crate) fn info(
     strings::copy_utf16(parameter.unit, &mut info.units);
     info.stepCount = parameter.step_count() as i32;
     info.defaultNormalizedValue = parameter.default_normalized();
-    info.unitId = kRootUnitId;
+    info.unitId = parameters.group(index) as i32;
     let mut flags = if parameter.automatable() {
         kCanAutomate
     } else {

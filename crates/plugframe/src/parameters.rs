@@ -51,6 +51,8 @@ pub struct Parameters {
     /// Each parameter's numeric id, by index, so that the audio thread finds a host's change without hashing.
     ids: Box<[u32]>,
     values: Box<[AtomicU64]>,
+    /// The groups the parameters are in, each once, in the order of the first parameter in each.
+    groups: Box<[&'static str]>,
 }
 
 impl Parameters {
@@ -63,6 +65,15 @@ impl Parameters {
             values: all()
                 .map(|parameter| AtomicU64::new(parameter.default_normalized().to_bits()))
                 .collect(),
+            groups: list
+                .iter()
+                .fold(Vec::new(), |mut groups: Vec<&'static str>, parameter| {
+                    if !parameter.group.is_empty() && !groups.contains(&parameter.group) {
+                        groups.push(parameter.group);
+                    }
+                    groups
+                })
+                .into(),
         }
     }
 
@@ -77,6 +88,7 @@ impl Parameters {
                 .iter()
                 .map(|value| AtomicU64::new(value.load(Ordering::Relaxed)))
                 .collect(),
+            groups: self.groups.clone(),
         }
     }
 
@@ -103,6 +115,23 @@ impl Parameters {
     /// The index of the parameter whose id is `id`.
     pub fn index_of_id(&self, id: &str) -> Option<usize> {
         (0..self.count()).find(|&index| self.info(index).is_some_and(|p| p.id == id))
+    }
+
+    /// The groups the parameters are in, each once, in the order of the first parameter in each.
+    pub fn groups(&self) -> &[&'static str] {
+        &self.groups
+    }
+
+    /// The number of the group the parameter at `index` is in, counting the groups from 1 in the order `groups` gives
+    /// them; 0 for a parameter in none, as the bypass, or past the last.
+    pub fn group(&self, index: impl Into<usize>) -> u32 {
+        self.info(index)
+            .and_then(|parameter| {
+                self.groups
+                    .iter()
+                    .position(|&group| group == parameter.group)
+            })
+            .map_or(0, |position| position as u32 + 1)
     }
 
     /// The bypass's index.
@@ -183,6 +212,28 @@ mod tests {
         assert!(!parameters.bypassed());
         assert!(parameters.set_normalized(1usize, 1.0));
         assert!(parameters.bypassed());
+    }
+
+    #[test]
+    fn groups_are_numbered_from_1_in_the_order_their_first_parameter_comes() {
+        const fn grouped(id: &'static str, group: &'static str) -> Parameter {
+            Parameter::new(id, id, Range::Toggle, 0.0).with_group(group)
+        }
+        const GROUPED: [Parameter; 4] = [
+            grouped("low", "EQ"),
+            Parameter::new("mix", "Mix", Range::Toggle, 0.0),
+            grouped("ratio", "Dynamics"),
+            grouped("high", "EQ"),
+        ];
+        let parameters = Parameters::new(&GROUPED);
+        assert_eq!(parameters.groups(), ["EQ", "Dynamics"]);
+        assert_eq!(
+            (0usize..5)
+                .map(|index| parameters.group(index))
+                .collect::<Vec<_>>(),
+            [1, 0, 2, 1, 0],
+            "the bypass is in none"
+        );
     }
 
     #[test]

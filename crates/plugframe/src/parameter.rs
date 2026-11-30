@@ -61,6 +61,8 @@ pub struct Parameter {
     pub parse: Option<Parse>,
     /// Whether presets hold it: a project's state always does.
     pub in_presets: bool,
+    /// The group hosts list it in, as `EQ`; empty for none, at the top level.
+    pub group: &'static str,
 }
 
 /// The most steps a continuous parameter's control surface knob takes, and the decimals past which more would only
@@ -91,6 +93,7 @@ impl Parameter {
             format: None,
             parse: None,
             in_presets: true,
+            group: "",
         }
     }
 
@@ -101,6 +104,12 @@ impl Parameter {
             in_presets: false,
             ..self
         }
+    }
+
+    /// Lists the parameter in the group named `group` in hosts that group parameters: a VST3 unit, a CLAP module, an
+    /// Audio Unit clump. Parameters of one group need not be next to each other.
+    pub const fn with_group(self, group: &'static str) -> Self {
+        Self { group, ..self }
     }
 
     pub const fn with_short_name(self, short_name: &'static str) -> Self {

@@ -12,7 +12,7 @@ use vst3::Steinberg::Vst::RestartFlags_::{kLatencyChanged, kParamValuesChanged};
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
     IComponentHandler, IComponentHandlerTrait, IComponentTrait, IEditController,
-    IProcessContextRequirements, IoMode, MediaType, MediaTypes_, RoutingInfo,
+    IProcessContextRequirements, IUnitInfo, IoMode, MediaType, MediaTypes_, RoutingInfo,
 };
 use vst3::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, kInternalError, kInvalidArgument,
@@ -55,6 +55,7 @@ impl<P: Vst3Plugin> Class for Component<P> {
         IAudioProcessor,
         IProcessContextRequirements,
         IEditController,
+        IUnitInfo,
     );
 }
 

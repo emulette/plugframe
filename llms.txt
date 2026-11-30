@@ -24,7 +24,9 @@ targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are
 
 - Implement `plugframe::Plugin`: `NAME`, `VENDOR`, `VERSION`, `PARAMETERS` (a `&'static [Parameter]`, built with
   `Parameter::new(id, name, Range, default)` and `with_unit`, `with_short_name`, `with_automation`, `with_decimals`,
-  `with_text(format, parse)` for the plugin's own text, `excluded_from_presets` for a setting presets leave as it is;
+  `with_text(format, parse)` for the plugin's own text, `with_group(name)` for the group hosts list it in (a VST3 unit,
+  a CLAP module, an AU clump; `Parameters::groups` lists them), `excluded_from_presets` for a setting presets leave as
+  it is;
   `Range` is `Linear`, `Logarithmic` (above 0, as a frequency), `Skewed { factor }`, `Steps`, `Toggle` or `Choice`; a
   range that cannot map its values fails the build), `new`, and `processor`, which allocates on the main thread before
   processing starts. Optional: `set_role` (an AAX instance's `Role`, AudioSuite or analysis, before it processes or

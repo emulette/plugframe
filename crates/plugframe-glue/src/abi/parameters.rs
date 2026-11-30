@@ -153,6 +153,48 @@ pub unsafe extern "C" fn plugframe_parameter_label(
     })
 }
 
+/// The number of the group the parameter at `index` is in, from 1 in the order of the first parameter of each group; 0
+/// for none.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_parameter_group(plugin: *const PfPlugin, index: u32) -> u32 {
+    panics::caught(0, || {
+        // SAFETY: the caller passes a live instance.
+        let parameters = unsafe { glued(plugin) }.parameters();
+        plugin_parameter(parameters, index).map_or(0, |_| parameters.group(index as usize))
+    })
+}
+
+/// Writes the name of the group numbered `group`, as `plugframe_parameter_group` numbers it, into `buffer`, `capacity`
+/// bytes, nul-terminated; whether there is one and it fit.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `buffer` holds `capacity` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_group_name(
+    plugin: *const PfPlugin,
+    group: u32,
+    buffer: *mut c_char,
+    capacity: usize,
+) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        let groups = unsafe { glued(plugin) }.parameters().groups();
+        let Some(name) = (group as usize)
+            .checked_sub(1)
+            .and_then(|at| groups.get(at))
+        else {
+            return false;
+        };
+        // SAFETY: the caller passes `capacity` writable bytes.
+        unsafe { write(name, buffer, capacity) }
+    })
+}
+
 /// How many factory presets the plugin has.
 ///
 /// # Safety

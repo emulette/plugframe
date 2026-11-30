@@ -92,7 +92,8 @@ supported: buses beyond the main pair, instruments, notes and MIDI.
 
 **Parameters.** Each is named by a typed handle (`Param<f64>`, `Param<i32>`, `Param<bool>`, `Param<usize>`) whose type
 must fit its range: linear, logarithmic and skewed ranges, whole-number steps, toggles and choices, with units, text and
-parsing, plugframe's or the plugin's own (`with_text`). A plugin two of whose parameters hosts could not tell apart (the
+parsing, plugframe's or the plugin's own (`with_text`). A parameter's group (`with_group`) lists it in a VST3 unit, a
+CLAP module or an Audio Unit clump; AAX hosts list the parameters without groups. A plugin two of whose parameters hosts could not tell apart (the
 same id, ids that hash the same, or the id `bypass`) does not build. The processor reads each parameter once a block: a
 host's automation within a block reaches it at the block's start, as the last value the host gave for the block. A new
 instance's parameters start where the plugin's `initial_values` sets them, as a user's default preset gives them; a

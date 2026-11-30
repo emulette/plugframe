@@ -1,9 +1,9 @@
 //! plugframe's probe: a plugin with every feature plugframe has, to check plugframe in hosts and in its bundle tests,
 //! not to learn from (the examples are for that). It is a gain with a lookahead: the output is the input times the
 //! gain, ramped over 10 ms as it changes, delayed by the lookahead, which is the plugin's latency. The lookahead is not
-//! automatable, and changing it tells the host the new latency. It has factory presets, an analysis AudioSuite plugin
-//! that notes the peak of each clip, and an editor that shows what the processor last saw of the host, to check a host
-//! against.
+//! automatable, and changing it tells the host the new latency. Each parameter is in a group of its own. It has factory
+//! presets, an analysis AudioSuite plugin that notes the peak of each clip, and an editor that shows what the processor
+//! last saw of the host, to check a host against.
 mod analysis;
 mod editor;
 mod seen;
@@ -34,7 +34,8 @@ const PARAMETERS: [Parameter; 2] = [
         },
         0.0,
     )
-    .with_unit("dB"),
+    .with_unit("dB")
+    .with_group("Level"),
     Parameter::new(
         "lookahead",
         "Lookahead",
@@ -42,7 +43,8 @@ const PARAMETERS: [Parameter; 2] = [
         0.0,
     )
     .with_short_name("Look")
-    .with_automation(Automation::ChangesLatency),
+    .with_automation(Automation::ChangesLatency)
+    .with_group("Timing"),
 ];
 /// The gain in dB.
 pub const GAIN: Param<f64> = Param::new(&PARAMETERS, 0);

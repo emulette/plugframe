@@ -104,7 +104,7 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_3();
+void plugframe_glue_abi_4();
 
 /// format names the format in the log: "AU" or "AAX".
 PfPlugin* plugframe_new(const char* format);
@@ -114,6 +114,10 @@ uint32_t plugframe_parameter_count(const PfPlugin* plugin);
 PfParameterInfo plugframe_parameter_info(const PfPlugin* plugin, uint32_t index);
 /// Writes the name, unit or id, as kind says (PF_LABEL_*), nul-terminated; whether it fit.
 bool plugframe_parameter_label(const PfPlugin* plugin, uint32_t index, uint32_t kind, char* buffer, size_t capacity);
+/// The number of the group the parameter is in, from 1 in the order of each group's first parameter; 0 for none.
+uint32_t plugframe_parameter_group(const PfPlugin* plugin, uint32_t index);
+/// Writes the name of the group numbered group, nul-terminated; whether there is one and it fit.
+bool plugframe_group_name(const PfPlugin* plugin, uint32_t group, char* buffer, size_t capacity);
 /// Writes the plain value as text, without the unit, nul-terminated; whether it fit.
 /// The plugin's factory presets: how many, the name of the one at index (nul-terminated, whether it fit), and setting
 /// the parameters to it on the main thread, after which the glue gives the host the values and checks the latency.

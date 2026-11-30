@@ -133,3 +133,19 @@ pub fn the_editor_opens_closes_and_opens_again(format: Format) {
     plugin.play(&ramp());
     plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
 }
+
+pub fn each_parameter_is_listed_in_its_group(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let (gain, lookahead) = (parameter(GAIN), parameter(LOOKAHEAD));
+    for (parameter, group) in [(gain, "Level"), (lookahead, "Timing")] {
+        let details = plugin
+            .chain
+            .parameter_details(0, u64::from(parameter.numeric_id()))
+            .expect(errors::PLUGIN_LOADS);
+        // From the root, which VST3 and AU name too, to the group the parameter is in.
+        let innermost = details
+            .groups
+            .and_then(|groups| groups.last().map(|group| group.name.clone()));
+        assert_eq!(innermost.as_deref(), Some(group), "{}", parameter.id);
+    }
+}

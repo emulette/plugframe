@@ -4,7 +4,7 @@ The probe is a plugin with every feature plugframe has, to check plugframe, not 
 that. The verify scripts build it in every format, run every validator on it, and its bundle tests load it with
 plughost. In a DAW it shows what plugframe gets from the host, so a host can be checked against it.
 
-It is a gain with a lookahead that changes the latency, factory presets, an analysis AudioSuite plugin that notes each
+It is a gain with a lookahead that changes the latency, each parameter in a group of its own, factory presets, an analysis AudioSuite plugin that notes each
 clip's peak, an editor with zoom, resize limits and presets, and a panel of what the processor last saw: the sample
 rate, the latency, the bypass, the transport, the musical position, the time signature, the loop and the timecode.
 
@@ -42,6 +42,7 @@ Pro Tools (AAX, Pro Tools Developer):
 
 Logic Pro (AU):
 
+- Groups: the parameter list shows the gain under Level and the lookahead under Timing.
 - The preset menu lists Quiet and Look ahead, and choosing one sets the parameters.
 - The panel's beats and bar follow the playhead.
 - A lookahead changed during playback breaks the null until playback starts again: Logic compensates a new latency
@@ -49,6 +50,7 @@ Logic Pro (AU):
 
 REAPER (VST3 and CLAP):
 
+- Groups: the parameter list shows the gain under Level and the lookahead under Timing.
 - Resize: dragging the window's edge resizes the editor between its size at 100% and three times it.
 - Reopen: close the editor at 150% and open it again; it opens at 150%.
 - CLAP: the processing restarts cleanly after REAPER lets a quiet plugin sleep.

@@ -231,7 +231,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	: mPlugin(plugframe_new("AAX"))
 	, mChannels(1)
 {
-	plugframe_glue_abi_3();
+	plugframe_glue_abi_4();
 	plugframe_set_edits(mPlugin, PfEdits{ this, &PF_AAX_Parameters::Begin, &PF_AAX_Parameters::Perform,
 	                                      &PF_AAX_Parameters::End });
 	const uint32_t count = plugframe_parameter_count(mPlugin);

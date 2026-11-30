@@ -5,6 +5,13 @@ All notable changes to plugframe are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `Parameter::with_group` lists a parameter in a group: a VST3 unit, a CLAP module, an Audio Unit clump.
+  `Parameters::groups` and `Parameters::group` give the groups and a parameter's.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added

@@ -1,7 +1,7 @@
 // A plugframe plugin as an AU v2 effect: one input, one output, mono or stereo. The SDK's effect base pulls the input
 // and handles the stream formats and the class info; this hands each host call on to the Rust instance, which it holds.
 //
-// - The parameters are the plugin's, without plugframe's host bypass: AU has its own, the bypass property, which the
+// - The parameters are the plugin's, each group of them a clump, without plugframe's host bypass: AU has its own, the bypass property, which the
 //   render passes on, so that the plugin keeps its latency while bypassed. Their values live in the SDK's global
 //   element, where hosts set and schedule them; each render passes them on. A parameter that changes the latency is not
 //   set in real time; setting it makes the processor again with the new latency and tells the host.
@@ -60,7 +60,7 @@ public:
 		: AUEffectBase(unit, true)
 		, mPlugin(plugframe_new("AU"))
 	{
-		plugframe_glue_abi_3();
+		plugframe_glue_abi_4();
 		const UInt32 count = plugframe_parameter_count(mPlugin);
 		mIds.reserve(count);
 		for (UInt32 index = 0; index < count; index++)
@@ -158,6 +158,9 @@ public:
 		std::array<char, cPF_TextCapacity> text{};
 		plugframe_parameter_label(mPlugin, static_cast<uint32_t>(index), PF_LABEL_NAME, text.data(), text.size());
 		FillInParameterName(outParameterInfo, String(text.data()), true);
+		const uint32_t group = plugframe_parameter_group(mPlugin, static_cast<uint32_t>(index));
+		if (group != 0)
+			HasClump(outParameterInfo, group);
 		outParameterInfo.flags |= kAudioUnitParameterFlag_IsReadable | kAudioUnitParameterFlag_IsWritable;
 		if (!info.automatable)
 			outParameterInfo.flags |= kAudioUnitParameterFlag_NonRealTime;
@@ -219,6 +222,19 @@ public:
 		    plugframe_set_parameter(mPlugin, static_cast<uint32_t>(index), inValue, true))
 			LatencyChanged();
 		return result;
+	}
+
+	/// The name of a clump, which is a group of the plugin's parameters, numbered from 1 as the glue numbers them.
+	OSStatus CopyClumpName(AudioUnitScope inScope, UInt32 inClumpID, UInt32 /*inDesiredNameLength*/,
+	                       CFStringRef* outClumpName) override
+	{
+		if (inScope != kAudioUnitScope_Global)
+			return kAudioUnitErr_InvalidScope;
+		std::array<char, cPF_TextCapacity> text{};
+		if (!plugframe_group_name(mPlugin, inClumpID, text.data(), text.size()))
+			return kAudioUnitErr_InvalidPropertyValue;
+		*outClumpName = String(text.data());
+		return noErr;
 	}
 
 	OSStatus GetPropertyInfo(AudioUnitPropertyID inID, AudioUnitScope inScope, AudioUnitElement inElement,

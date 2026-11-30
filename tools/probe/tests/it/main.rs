@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use plugframe_test_host::{ALL_FORMATS, Test};
 
-const TESTS: [Test; 6] = [
+const TESTS: [Test; 7] = [
     (
         "the_gain_scales_the_audio",
         probe::the_gain_scales_the_audio,
@@ -34,6 +34,10 @@ const TESTS: [Test; 6] = [
     (
         "the_editor_opens_closes_and_opens_again",
         probe::the_editor_opens_closes_and_opens_again,
+    ),
+    (
+        "each_parameter_is_listed_in_its_group",
+        probe::each_parameter_is_listed_in_its_group,
     ),
 ];
 
