@@ -1,7 +1,8 @@
 # plugframe
 
-> Rust framework for audio effect plugins: VST3, CLAP, Audio Unit v2 and AAX, with egui editors. plugframe is under
-> development and unreleased; this describes the repository's current code.
+> Rust framework for audio effect plugins: VST3, CLAP, Audio Unit v2 and AAX, with egui editors.
+
+This reference describes plugframe 0.1.0 and requires Rust 1.99 or newer.
 
 Plugins are effects with one main input and output, mono or stereo, processed in place on 32-bit samples. Supported
 targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are macOS's. Development uses Rust 1.99.

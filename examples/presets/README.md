@@ -102,7 +102,7 @@ project's, which holds it. The host's bypass is left out of presets the same way
 
 ## 5. Build and check
 
-From the workspace root, with cargo-plugframe installed (`cargo install --path crates/cargo-plugframe`):
+From the workspace root, with cargo-plugframe installed (`cargo install cargo-plugframe`):
 
 ```sh
 cargo plugframe bundle -p plugframe-example-presets      # target/bundles/plugframe Presets.vst3 and .clap

@@ -5,7 +5,7 @@ All notable changes to plugframe are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] - 2026-11-30
 
 ### Added
 
@@ -44,3 +44,5 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   plugin) and `presets` (factory presets, the user's default, the user's presets, an A/B comparison); a `template` with
   the start guide and a CI workflow; and `tools/probe`, a plugin with every feature for checking plugframe in its
   bundle tests and in DAWs, with the checks to make in each.
+
+[0.1.0]: https://github.com/emulette/plugframe/releases/tag/v0.1.0
