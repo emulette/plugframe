@@ -178,9 +178,17 @@ mod tests {
                 (info.id, info.stepCount, info.flags),
                 (PROGRAM_ID, 1, kIsProgramChange | kIsList)
             );
+            // The first preset, chosen first, applies, though the parameter is at it before any is chosen.
+            assert_eq!(component.getParamNormalized(PROGRAM_ID), 0.0);
+            assert_eq!(component.setParamNormalized(PROGRAM_ID, 0.0), kResultOk);
+            assert_eq!(component.shared.instance.parameters.plain(0usize), -12.0);
             assert_eq!(component.setParamNormalized(PROGRAM_ID, 1.0), kResultOk);
             assert_eq!(component.shared.instance.parameters.plain(0usize), 6.0);
             assert_eq!(component.getParamNormalized(PROGRAM_ID), 1.0);
+            // The program chosen, sent again as a host syncs its values, leaves the user's edit since.
+            component.shared.instance.parameters.set_plain(0usize, 3.0);
+            assert_eq!(component.setParamNormalized(PROGRAM_ID, 1.0), kResultOk);
+            assert_eq!(component.shared.instance.parameters.plain(0usize), 3.0);
             assert_eq!(component.setParamNormalized(PROGRAM_ID, 0.0), kResultOk);
             assert_eq!(component.shared.instance.parameters.plain(0usize), -12.0);
         }

@@ -6,6 +6,7 @@
 //! last saw of the host, to check a host against. A project's state keeps the editor's zoom, which the editor opens at.
 mod analysis;
 mod editor;
+mod errors;
 mod seen;
 
 use std::sync::Arc;
@@ -124,11 +125,18 @@ impl Plugin for Probe {
         }
     }
 
-    /// A state without a zoom, as 0.1.0's or a preset's, leaves the zoom as it is.
+    /// A state without a zoom, as 0.1.0's or a preset's, leaves the zoom as it is; a zoom that is not a finite one
+    /// above 0 is no state the probe saved.
     fn restore(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
-        if let Ok(bits) = <[u8; 4]>::try_from(bytes) {
-            self.zoom.store(u32::from_le_bytes(bits), Ordering::Relaxed);
+        if bytes.is_empty() {
+            return Ok(());
         }
+        let zoom = <[u8; 4]>::try_from(bytes)
+            .map(f32::from_le_bytes)
+            .ok()
+            .filter(|zoom| zoom.is_finite() && *zoom > 0.0)
+            .ok_or(errors::ZOOM_UNSAVED)?;
+        self.zoom.store(zoom.to_bits(), Ordering::Relaxed);
         Ok(())
     }
 
@@ -221,7 +229,17 @@ mod tests {
         assert!(reopened.restore(&project, StateKind::Project).is_ok());
         let editor = reopened.editor().map(|editor| editor.size());
         assert_eq!(editor, Some((540.0, 540.0)));
-        // A state without a zoom, as 0.1.0 saved, opens at 100%.
+        // A state without a zoom, as 0.1.0 saved, opens at 100%; a zoom the probe never saves is refused.
+        assert!(
+            reopened
+                .restore(&0f32.to_le_bytes(), StateKind::Project)
+                .is_err()
+        );
+        assert!(
+            reopened
+                .restore(&f32::NAN.to_le_bytes(), StateKind::Project)
+                .is_err()
+        );
         let earlier = Probe::new();
         assert!(earlier.restore(&[], StateKind::Project).is_ok());
         assert_eq!(

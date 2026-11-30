@@ -42,7 +42,8 @@ pub(crate) fn typed(modifiers: &Modifiers) -> Typed {
     }
 }
 
-/// The egui key for a key a field takes: editing and moving keys, and characters, as in Command-A.
+/// The egui key for a key: editing, moving and paging keys, the function keys up to F12, and characters, as in
+/// Command-A.
 pub(crate) fn egui_key(key: &Key) -> Option<egui::Key> {
     match key {
         Key::Named(NamedKey::Enter) => Some(egui::Key::Enter),
@@ -56,6 +57,22 @@ pub(crate) fn egui_key(key: &Key) -> Option<egui::Key> {
         Key::Named(NamedKey::ArrowDown) => Some(egui::Key::ArrowDown),
         Key::Named(NamedKey::Home) => Some(egui::Key::Home),
         Key::Named(NamedKey::End) => Some(egui::Key::End),
+        Key::Named(NamedKey::PageUp) => Some(egui::Key::PageUp),
+        Key::Named(NamedKey::PageDown) => Some(egui::Key::PageDown),
+        Key::Named(NamedKey::Insert) => Some(egui::Key::Insert),
+        Key::Named(NamedKey::F1) => Some(egui::Key::F1),
+        Key::Named(NamedKey::F2) => Some(egui::Key::F2),
+        Key::Named(NamedKey::F3) => Some(egui::Key::F3),
+        Key::Named(NamedKey::F4) => Some(egui::Key::F4),
+        Key::Named(NamedKey::F5) => Some(egui::Key::F5),
+        Key::Named(NamedKey::F6) => Some(egui::Key::F6),
+        Key::Named(NamedKey::F7) => Some(egui::Key::F7),
+        Key::Named(NamedKey::F8) => Some(egui::Key::F8),
+        Key::Named(NamedKey::F9) => Some(egui::Key::F9),
+        Key::Named(NamedKey::F10) => Some(egui::Key::F10),
+        Key::Named(NamedKey::F11) => Some(egui::Key::F11),
+        Key::Named(NamedKey::F12) => Some(egui::Key::F12),
+        Key::Character(text) if text == " " => Some(egui::Key::Space),
         Key::Character(text) => egui::Key::from_name(&text.to_uppercase()),
         Key::Named(_) => None,
     }

@@ -314,6 +314,8 @@ pub unsafe extern "C" fn plugframe_process(
         let channels = (channels as usize).min(MAX_CHANNELS);
         let frames = frames as usize;
         if frames == 0 || inputs.is_null() || outputs.is_null() {
+            // SAFETY: the caller passes a live instance.
+            unsafe { glued(plugin) }.apply_changes();
             return;
         }
         let mut buffers: [&mut [f32]; MAX_CHANNELS] = [&mut [], &mut []];

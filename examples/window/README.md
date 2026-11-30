@@ -65,6 +65,7 @@ drop them on the app's window.
 ## 4. Keys and menus
 
 In a host's view the keys go to the host, so that its shortcuts reach it, except while a field of the editor is typed
-in. In the app's window every key goes to egui, and on macOS the app's menu bar takes its shortcuts with ⌘ first, as
-AppKit offers them. The menu bar, the app's bundle, its files and how it reads them are the app's own: plugframe-ui
-opens the editor's window and runs it. An app that shares no screen code with a plugin is better made with eframe.
+in. In the app's window the keys go to egui, not to another window, and on macOS the app's menu bar takes its shortcuts
+with ⌘ first, as AppKit offers them. The menu bar, the app's bundle, its files and how it reads them are the app's own:
+plugframe-ui opens the editor's window and runs it. An app that shares no screen code with a plugin is better made with
+eframe.

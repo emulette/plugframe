@@ -104,18 +104,22 @@ draws the editor again when its state shows something new, as data the processor
 rate.
 
 `editor(...).with_zoom(zoom)` opens the editor at a zoom the plugin kept in its state (read with `ctx.zoom_factor()` in
-the update): the first frame draws at it and the window opens at the size times the zoom. `frame.fit_size()` is the
+the update), finite and above 0, which the plugin checks as it restores it: the first frame draws at it and the window
+opens at the size times the zoom. egui's own zoom keys are off: the editor zooms as it chooses, with the size it asks
+for. `frame.fit_size()` is the
 largest size, in logical pixels, that fits the screen the editor is on: the work area less what the window around the
 editor takes (a host's window, or the editor's own); some hosts put a larger editor off the screen and others refuse
 it, so the editor fits the sizes it asks for in it. `frame.open_window(title, size, update)` opens a window beside the
-editor, laid out by `update` with the editor's state, over the host's window; it closes with the editor or when the
-user closes it, and a window of an open title comes to the front instead.
+editor, laid out by `update` with the editor's state, over the host's window, drawn again when the editor is; it hides,
+shows and closes with the editor, or closes when the user closes it, and a window of an open title comes to the front
+instead.
 
 An app opens the same editor in a window of its own with `editor.run(Standalone::new(title))`, which runs on the main
 thread until the user closes the window; `with_min_size` and `with_resizable` set the window, and `with_parameters`
 gives the editor parameters to read and change (`Parameters::new(MyPlugin::PARAMETERS)`), their edits setting them
-alone; without them `frame.context()` has none. `frame.resize` resizes the window itself. Every key goes to egui; on
-macOS the app's menu bar takes its shortcuts with ⌘ first. Files dragged onto the window reach egui as
+alone; without them `frame.context()` has none. `frame.resize` resizes the window itself, whether or not the user may.
+The keys go to egui, not to another window (editing, moving and paging keys, F1 to F12, characters); on macOS the
+app's menu bar takes its shortcuts with ⌘ first. Files dragged onto the window reach egui as
 `RawInput::hovered_files` and `dropped_files`. A host's view takes no files. The app's menu bar, documents and bundle
 are the app's own.
 

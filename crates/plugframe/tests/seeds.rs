@@ -11,6 +11,7 @@ use plugframe::{Settings, state};
 const LIMIT: usize = 1 << 20;
 const SEEDS_READ: &str = "the fuzz seeds are in the repository's fuzz/seeds";
 const SEED_DECODES: &str = "a state seed decodes";
+const SEED_KEPT: &str = "the seed the test names is among the fuzz seeds";
 
 /// Each seed of the fuzz target `target`, by file name, with its bytes, in the order of their names.
 fn seeds(target: &str) -> Vec<(String, Vec<u8>)> {
@@ -23,8 +24,10 @@ fn seeds(target: &str) -> Vec<(String, Vec<u8>)> {
             let path = entry.expect(SEEDS_READ).path();
             let name = path
                 .file_name()
-                .map(|name| name.to_string_lossy().into_owned());
-            (name.unwrap_or_default(), fs::read(&path).expect(SEEDS_READ))
+                .expect(SEEDS_READ)
+                .to_string_lossy()
+                .into_owned();
+            (name, fs::read(&path).expect(SEEDS_READ))
         })
         .collect();
     seeds.sort();
@@ -32,13 +35,13 @@ fn seeds(target: &str) -> Vec<(String, Vec<u8>)> {
     seeds
 }
 
-/// The bytes of the seed of `target` named `name`; none if there is no such seed.
+/// The bytes of the seed of `target` named `name`.
 fn seed(target: &str, name: &str) -> Vec<u8> {
     seeds(target)
         .into_iter()
         .find(|(seed, _)| seed == name)
         .map(|(_, bytes)| bytes)
-        .unwrap_or_default()
+        .expect(SEED_KEPT)
 }
 
 #[test]

@@ -20,7 +20,7 @@
 //! while a field of the editor is being typed in: then they go to the field. On Windows the window takes the keyboard
 //! from the host as the typing starts and gives it back as it ends, and the typing ends when the host takes the
 //! keyboard back. On macOS a field takes the edit shortcuts with ⌘ before the host's menus do. A field takes the edit
-//! shortcuts with ⌘ on macOS and with Ctrl on Windows. In a window of the editor's own every key goes to egui, and on
+//! shortcuts with ⌘ on macOS and with Ctrl on Windows. In a window of the editor's own the keys go to egui, and on
 //! macOS the app's menus take their shortcuts first, as AppKit offers them; files dragged over it reach egui as
 //! `RawInput::hovered_files` and `dropped_files`.
 //!
@@ -75,6 +75,8 @@ pub(crate) struct Content<S> {
     pub(crate) style: Option<Box<Style>>,
     /// Whether what the editor shows changed since the last frame, asked as the window looks for work to draw.
     pub(crate) redraw_when: Option<Box<Changed<S>>>,
+    /// How many frames the editor drew, which the windows beside it follow.
+    pub(crate) drawn: u64,
 }
 
 /// Whether the editor's state shows something new.
@@ -90,10 +92,25 @@ pub(crate) enum Kind<S> {
     Beside {
         update: RefCell<Box<Update<S>>>,
         over: PlatformHandle,
+        /// It opened from the editor in a host's view, or from a window beside it: the host's menus come before its keys.
+        in_host: bool,
         /// It is over that window already.
         floated: Cell<bool>,
+        /// What the window that opened it knows of it.
+        tracked: Rc<Tracked>,
     },
 }
+
+/// What a window knows of a window it opened beside it, which that one keeps up to date: whether it is still open, as
+/// baseview does not say on macOS, and its handle, to bring it to the front.
+#[derive(Default)]
+pub(crate) struct Tracked {
+    open: Cell<bool>,
+    handle: RefCell<Option<PlatformHandle>>,
+}
+
+/// The windows a window opened beside it, which hide, show and close with it.
+pub(crate) type Besides = Rc<RefCell<Vec<Beside>>>;
 
 /// Opens the editor of `content` in `parent`, at `scale` if the host gave one.
 pub(crate) fn open<S: 'static>(
@@ -109,26 +126,39 @@ pub(crate) fn open<S: 'static>(
         .with_fallback_scale_factor(scale)
         .with_parent(&ParentView(parent.0));
     let host = Host::new().with_callbacks(Resizer(context.clone()));
+    let beside = Besides::default();
     // The window library makes the window hidden: on Windows it shows only when asked.
-    let window = create(settings, host, content, context, Kind::Hosted)?;
+    let window = create(
+        settings,
+        host,
+        content,
+        context,
+        Kind::Hosted,
+        Rc::clone(&beside),
+    )?;
     window.show().map_err(not_opened)?;
-    Ok(Box::new(Opened(RefCell::new(Some(window)))))
+    Ok(Box::new(Opened {
+        window: RefCell::new(Some(window)),
+        beside,
+    }))
 }
 
-/// A window of `settings`, with `host`, in which `content` is laid out as `kind` says.
+/// A window of `settings`, with `host`, in which `content` is laid out as `kind` says, the windows it opens beside it
+/// in `beside`.
 pub(crate) fn create<S: 'static>(
     settings: WindowSettings,
     host: Host,
     content: Rc<RefCell<Content<S>>>,
     context: EditorContext,
     kind: Kind<S>,
+    beside: Besides,
 ) -> Result<Window, PluginError> {
-    let moved = OnThisThread((content, context, kind));
+    let moved = OnThisThread((content, context, kind, beside));
     Window::create_with_host(
         settings,
         move |window| {
-            let (content, context, kind) = moved.into_inner();
-            EditorWindow::new(window, content, context, kind)
+            let (content, context, kind, beside) = moved.into_inner();
+            EditorWindow::new(window, content, context, kind, beside)
         },
         host,
     )
@@ -166,12 +196,15 @@ pub(crate) fn failed(error: baseview::Error) -> PluginError {
     error.to_string().into()
 }
 
-/// An open window, closed when dropped.
-struct Opened(RefCell<Option<Window>>);
+/// An open window in the host's view, closed when dropped, with the windows it opened beside it.
+struct Opened {
+    window: RefCell<Option<Window>>,
+    beside: Besides,
+}
 
 impl OpenEditor for Opened {
     fn set_size(&self, width: f64, height: f64) -> Result<(), PluginError> {
-        if let Some(window) = self.0.borrow().as_ref() {
+        if let Some(window) = self.window.borrow().as_ref() {
             // A size the editor asked for is already its own, and resizing to it does nothing.
             window
                 .resize(LogicalSize::new(width, height))
@@ -181,7 +214,7 @@ impl OpenEditor for Opened {
     }
 
     fn set_scale(&self, scale: f64) -> Result<(), PluginError> {
-        if let Some(window) = self.0.borrow().as_ref() {
+        if let Some(window) = self.window.borrow().as_ref() {
             window
                 .suggest_fallback_scale_factor(scale)
                 .map_err(failed)?;
@@ -189,15 +222,33 @@ impl OpenEditor for Opened {
         Ok(())
     }
 
+    /// Shows the editor, and the windows it opened beside it.
     fn show(&self) -> Result<(), PluginError> {
-        if let Some(window) = self.0.borrow().as_ref() {
+        if let Some(window) = self.window.borrow().as_ref() {
             window.show().map_err(failed)?;
+        }
+        for beside in self
+            .beside
+            .borrow()
+            .iter()
+            .filter(|beside| beside.tracked.open.get())
+        {
+            beside.window.show().map_err(failed)?;
         }
         Ok(())
     }
 
+    /// Hides the editor, and the windows it opened beside it, which a host does not know of.
     fn hide(&self) -> Result<(), PluginError> {
-        if let Some(window) = self.0.borrow().as_ref() {
+        for beside in self
+            .beside
+            .borrow()
+            .iter()
+            .filter(|beside| beside.tracked.open.get())
+        {
+            beside.window.hide().map_err(failed)?;
+        }
+        if let Some(window) = self.window.borrow().as_ref() {
             window.hide().map_err(failed)?;
         }
         Ok(())
@@ -206,7 +257,7 @@ impl OpenEditor for Opened {
 
 impl Drop for Opened {
     fn drop(&mut self) {
-        if let Some(window) = self.0.borrow_mut().take() {
+        if let Some(window) = self.window.borrow_mut().take() {
             window.close();
         }
     }
@@ -230,6 +281,16 @@ impl HostCallbacks for Resizer {
     fn destroyed(&mut self) {}
 }
 
+/// Whether the host's menus come before the keys of a window of `kind`: the editor in a host's view, and the windows
+/// opened beside it there.
+fn host_menus<S>(kind: &Kind<S>) -> bool {
+    match kind {
+        Kind::Hosted => true,
+        Kind::Standalone => false,
+        Kind::Beside { in_host, .. } => *in_host,
+    }
+}
+
 /// When a frame is presented.
 #[derive(Clone, Copy, PartialEq)]
 enum Presenting {
@@ -240,9 +301,10 @@ enum Presenting {
 }
 
 /// A window the editor opened beside it, by its title.
-struct Beside {
+pub(crate) struct Beside {
     title: String,
     window: Window,
+    tracked: Rc<Tracked>,
 }
 
 struct EditorWindow<S> {
@@ -253,7 +315,9 @@ struct EditorWindow<S> {
     context: EditorContext,
     kind: Kind<S>,
     /// The windows this one opened, which close with it.
-    beside: RefCell<Vec<Beside>>,
+    beside: Besides,
+    /// How many frames the editor had drawn as this window, beside it, last drew.
+    followed: Cell<u64>,
     /// The parameters' normalized values the last frame showed.
     shown: RefCell<Vec<f64>>,
     /// When egui asked to be drawn again, after a delay: the timer draws then.
@@ -282,15 +346,23 @@ impl<S: 'static> EditorWindow<S> {
         content: Rc<RefCell<Content<S>>>,
         context: EditorContext,
         kind: Kind<S>,
+        beside: Besides,
     ) -> Result<Self, HandlerError> {
         let egui = Context::default();
         egui.set_zoom_factor(content.borrow().zoom);
+        // The editor zooms as it chooses, asking for the size its zoom makes: egui's own keys for it would zoom the
+        // layout without the window.
+        egui.options_mut(|options| options.zoom_with_keyboard = false);
+        if let Kind::Beside { tracked, .. } = &kind {
+            tracked.open.set(true);
+            *tracked.handle.borrow_mut() = Some(window.platform_handle());
+        }
         if let Some(style) = &content.borrow().style {
             style(&egui);
         }
         let renderer = Renderer::new(&window)?;
         #[cfg(target_os = "macos")]
-        if matches!(kind, Kind::Hosted) {
+        if host_menus(&kind) {
             view::take_edit_shortcuts(&window);
         }
         let timer = window.create_timer(CHECK)?;
@@ -301,7 +373,8 @@ impl<S: 'static> EditorWindow<S> {
             content,
             context,
             kind,
-            beside: RefCell::new(Vec::new()),
+            beside,
+            followed: Cell::new(0),
             shown: RefCell::new(Vec::new()),
             redraw_at: Cell::new(None),
             input: RefCell::new(RawInput::default()),
@@ -407,6 +480,9 @@ impl<S: 'static> EditorWindow<S> {
             let content = &mut *content;
             if self.is_editor() {
                 content.zoom = zoom;
+                content.drawn += 1;
+            } else {
+                self.followed.set(content.drawn);
             }
             let mut beside_update = match &self.kind {
                 Kind::Beside { update, .. } => Some(update.borrow_mut()),
@@ -434,7 +510,13 @@ impl<S: 'static> EditorWindow<S> {
             }
         }
         let typing = self.egui.egui_wants_keyboard_input();
-        if self.typing.replace(typing) != typing && matches!(self.kind, Kind::Hosted) {
+        // On macOS the mark has a field take the edit shortcuts before a host's menus; on Windows the host's window
+        // gives the keyboard to the editor's view in it.
+        #[cfg(target_os = "macos")]
+        let marks_typing = host_menus(&self.kind);
+        #[cfg(windows)]
+        let marks_typing = matches!(self.kind, Kind::Hosted);
+        if self.typing.replace(typing) != typing && marks_typing {
             view::set_typing(&self.window, typing);
         }
         let cursor = input::mouse_cursor(output.platform_output.cursor_icon);
@@ -455,8 +537,12 @@ impl<S: 'static> EditorWindow<S> {
         }
         if let Some(size) = asked.resize {
             // In the host's view the host is asked for the new size, and the view takes it once the host agrees; a
-            // window of its own takes it at once.
-            self.window.resize(logical(size))?;
+            // window of its own takes it at once, whether or not the user may resize it.
+            if matches!(self.kind, Kind::Hosted) {
+                self.window.resize(logical(size))?;
+            } else {
+                view::resize_own_window(&self.window, size)?;
+            }
         }
         for run in asked.after {
             run(&self.window, &self.context, &self.content);
@@ -471,19 +557,24 @@ impl<S: 'static> EditorWindow<S> {
     /// Opens `asked` beside this window, over it, or brings the window of its title to the front.
     fn open_beside(&self, asked: Auxiliary<S>) {
         let mut beside = self.beside.borrow_mut();
-        beside.retain(|open| open.window.is_open());
+        beside.retain(|open| open.tracked.open.get());
         if let Some(open) = beside.iter().find(|open| open.title == asked.title) {
-            let _ = open.window.show();
+            if let Some(handle) = open.tracked.handle.borrow().as_ref() {
+                view::to_front(handle);
+            }
             return;
         }
         let settings = WindowSettings::new()
             .with_title(asked.title.as_str())
             .with_size(logical(asked.size))
             .with_resizable(false);
+        let tracked = Rc::new(Tracked::default());
         let kind = Kind::Beside {
             update: RefCell::new(asked.update),
             over: self.window.platform_handle(),
+            in_host: host_menus(&self.kind),
             floated: Cell::new(false),
+            tracked: Rc::clone(&tracked),
         };
         let opened = create(
             settings,
@@ -491,17 +582,35 @@ impl<S: 'static> EditorWindow<S> {
             Rc::clone(&self.content),
             self.context.clone(),
             kind,
+            Besides::default(),
         )
         .and_then(|window| window.show().map(|()| window).map_err(not_opened));
         match opened {
-            Ok(window) => {
-                beside.push(Beside {
-                    title: asked.title,
-                    window,
-                });
-            }
+            Ok(window) => beside.push(Beside {
+                title: asked.title,
+                window,
+                tracked,
+            }),
             Err(error) => log::error!("{error}"),
         }
+    }
+
+    /// Whether the editor drew a frame since this window, beside it, last drew; not while a frame holds the editor.
+    fn editor_drew(&self) -> bool {
+        self.content
+            .try_borrow()
+            .is_ok_and(|content| content.drawn != self.followed.get())
+    }
+
+    /// Where a drag is, as baseview gives it: on macOS from the window's bottom, which the view's top-left origin
+    /// turns around.
+    fn drag_position(&self, position: PhysicalPosition<f64>) -> PhysicalPosition<f64> {
+        #[cfg(target_os = "macos")]
+        let position = PhysicalPosition::new(
+            position.x,
+            f64::from(self.window.size().physical.height) - position.y,
+        );
+        position
     }
 
     fn on_mouse(&self, event: MouseEvent) -> EventStatus {
@@ -557,8 +666,13 @@ impl<S: 'static> EditorWindow<S> {
                 data,
             } if matches!(self.kind, Kind::Standalone) => {
                 self.set_modifiers(&modifiers);
-                self.pointer_to(position);
-                *self.hovered.borrow_mut() = input::hovered_files(&data);
+                self.pointer_to(self.drag_position(position));
+                let files = input::hovered_files(&data);
+                // A drag of anything but files is not for the window.
+                if files.is_empty() {
+                    return EventStatus::Captured;
+                }
+                *self.hovered.borrow_mut() = files;
                 return EventStatus::AcceptDrop(DropEffect::Copy);
             }
             MouseEvent::DragDropped {
@@ -567,9 +681,13 @@ impl<S: 'static> EditorWindow<S> {
                 data,
             } if matches!(self.kind, Kind::Standalone) => {
                 self.set_modifiers(&modifiers);
-                self.pointer_to(position);
+                self.pointer_to(self.drag_position(position));
                 self.hovered.borrow_mut().clear();
-                self.input.borrow_mut().dropped_files = input::dropped_files(&data);
+                let files = input::dropped_files(&data);
+                if files.is_empty() {
+                    return EventStatus::Captured;
+                }
+                self.input.borrow_mut().dropped_files = files;
                 return EventStatus::AcceptDrop(DropEffect::Copy);
             }
             MouseEvent::DragLeft => {
@@ -698,6 +816,15 @@ impl<S: 'static> EditorWindow<S> {
     }
 }
 
+impl<S> Drop for EditorWindow<S> {
+    /// A window beside the editor tells the one that opened it that it closed.
+    fn drop(&mut self) {
+        if let Kind::Beside { tracked, .. } = &self.kind {
+            tracked.open.set(false);
+        }
+    }
+}
+
 impl<S: 'static> WindowHandler for EditorWindow<S> {
     fn draw(&self) -> Result<(), HandlerError> {
         panics::caught(Ok(()), || self.logged_frame(Presenting::WhenSeen))
@@ -764,7 +891,14 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 self.window.request_redraw();
             }
             let due = self.redraw_at.get().is_some_and(|at| at <= Instant::now());
-            if due || !self.shown.borrow().iter().copied().eq(self.values()) || self.changed() {
+            // The editor asks its `redraw_when`; a window beside it draws again when the editor drew, so that the
+            // editor alone takes what the question finds.
+            let new = if self.is_editor() {
+                self.changed()
+            } else {
+                self.editor_drew()
+            };
+            if due || !self.shown.borrow().iter().copied().eq(self.values()) || new {
                 self.window.request_redraw();
             }
         })

@@ -228,7 +228,8 @@ public:
 
 	/// Scheduled parameters reach plugframe through SetParameter, each at its frame, rather than the SDK's own slicing
 	/// of the render: plugframe splits the render itself, without allocating, and keeps the transport of the whole
-	/// render. A ramp is its start value at its start and its end value at its end.
+	/// render. A ramp is its value at its start, or at the render's first frame for one that began before it, and its end
+	/// value at its end.
 	[[nodiscard]] bool CanScheduleParameters() const AUSDK_RTSAFE override { return false; }
 
 	OSStatus ScheduleParameter(const AudioUnitParameterEvent* inParameterEvent, UInt32 inNumEvents) AUSDK_RTSAFE override
@@ -242,11 +243,23 @@ public:
 				SetParameter(event.parameter, event.scope, event.element, immediate.value, immediate.bufferOffset);
 				continue;
 			}
+			// A ramp that began before this render, as a host sends one again for each render it spans, starts here at
+			// the value it has reached; one that ended before it is its end value.
 			const auto& ramp = event.eventValues.ramp;
-			const SInt32 start = std::max<SInt32>(ramp.startBufferOffset, 0);
-			SetParameter(event.parameter, event.scope, event.element, ramp.startValue, static_cast<UInt32>(start));
+			const SInt64 start = ramp.startBufferOffset;
+			const SInt64 end = start + static_cast<SInt64>(ramp.durationInFrames);
+			if (end > 0)
+			{
+				const AudioUnitParameterValue reached =
+					start < 0 ? ramp.startValue + (ramp.endValue - ramp.startValue) * static_cast<AudioUnitParameterValue>(
+					                                                                     -start) /
+					                                  static_cast<AudioUnitParameterValue>(ramp.durationInFrames)
+					          : ramp.startValue;
+				SetParameter(event.parameter, event.scope, event.element, reached,
+				             static_cast<UInt32>(std::max<SInt64>(start, 0)));
+			}
 			SetParameter(event.parameter, event.scope, event.element, ramp.endValue,
-			             static_cast<UInt32>(start) + ramp.durationInFrames);
+			             static_cast<UInt32>(std::max<SInt64>(end, 0)));
 		}
 		return noErr;
 	}

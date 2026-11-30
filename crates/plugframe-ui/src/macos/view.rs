@@ -118,13 +118,35 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
         let own = view.window()?;
         let screen = own.screen()?;
         let size = |size: NSSize| vec2(size.width as f32, size.height as f32);
+        // A window as large as the screen, or larger, takes no more around the view than the screen leaves.
+        let outer = size(own.frame().size).min(size(screen.frame().size));
         Some(frame::fit_size(
             size(screen.visibleFrame().size),
-            size(own.frame().size),
+            outer,
             size(view.frame().size),
         ))
     })
     .flatten()
+}
+
+/// Makes the window of the view of `window` `size` logical pixels around the view, as a window of the editor's own
+/// takes the size the editor asks for: AppKit's, whether or not the user may resize it, which baseview leaves as it is.
+pub(crate) fn resize_own_window(window: &WindowContext, size: Vec2) -> Result<(), baseview::Error> {
+    with_view(window, |view| {
+        if let Some(own) = view.window() {
+            own.setContentSize(NSSize::new(f64::from(size.x), f64::from(size.y)));
+        }
+    });
+    Ok(())
+}
+
+/// Brings the window of the view of `window` to the front, the key window.
+pub(crate) fn to_front(window: &impl HasWindowHandle) {
+    with_view(window, |view| {
+        if let Some(own) = view.window() {
+            own.makeKeyAndOrderFront(None);
+        }
+    });
 }
 
 /// Puts the window of the view of `window` over the window of the view of `over`, as its child, which keeps it in front

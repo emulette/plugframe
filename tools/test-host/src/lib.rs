@@ -231,7 +231,7 @@ impl Plugin {
                 )
                 .expect(errors::PRESETS_LISTED);
                 presets.extend(discovered.presets.into_iter().map(|preset| FactoryPreset {
-                    name: preset.name.unwrap_or_default(),
+                    name: preset.name.expect(errors::PRESET_NAMED),
                     choice: Choice::Discovered {
                         location: preset.location,
                         load_key: preset.load_key,

@@ -37,7 +37,8 @@ Every host:
   follow it where the host gives them.
 - Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering
   at 100% first (REAPER's VST3 and CLAP, Logic's AU, Pro Tools' AAX).
-- About: the About button opens a window over the host's window; closing the editor closes it too.
+- About: the About button opens a window over the host's window; clicking it again brings that window to the front;
+  closed by its own button, it opens again; hiding or closing the editor hides or closes it too.
 - Fit: on a small screen (Windows at 200%, a 1366 by 768 screen), 200% asks for no more than the panel's fit, and the
   editor stays on the screen.
 
@@ -71,5 +72,5 @@ plugframe-example-window --bin plugframe-window`), on macOS and Windows:
 
 - The window opens at the editor's size and does not shrink below it.
 - Files dropped on it are listed by name; while they are dragged over it, it says to drop them.
-- A key outside the gain's field reaches egui, not another window; on macOS a ⌘ shortcut of the app's menu bar (⌘Q)
-  works over the window.
+- In the gain's field, typing, ⌘C and ⌘V on macOS or Ctrl+C and Ctrl+V on Windows edit the text; ⌘= or Ctrl+= does
+  not zoom the window.

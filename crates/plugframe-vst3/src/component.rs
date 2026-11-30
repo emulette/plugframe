@@ -41,9 +41,12 @@ unsafe impl Send for Handler {}
 pub(crate) struct Shared<P: Vst3Plugin> {
     pub(crate) instance: Instance<P>,
     handler: Mutex<Option<Handler>>,
-    /// The factory preset the host chose last, by index.
+    /// The factory preset the host chose last, by index; `NO_PROGRAM` before it chose one.
     program: AtomicUsize,
 }
+
+/// What `Shared::program` holds before the host chose a factory preset.
+const NO_PROGRAM: usize = usize::MAX;
 
 pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) shared: Arc<Shared<P>>,
@@ -71,7 +74,7 @@ impl<P: Vst3Plugin> Component<P> {
             shared: Arc::new(Shared {
                 instance: Instance::new(),
                 handler: Mutex::new(None),
-                program: AtomicUsize::new(0),
+                program: AtomicUsize::new(NO_PROGRAM),
             }),
             audio: AudioSlot::default(),
             editor: RefCell::new(None),
@@ -101,15 +104,17 @@ impl<P: Vst3Plugin> Shared<P> {
         }
     }
 
-    /// The factory preset the host chose last, by index.
-    pub(crate) fn program(&self) -> usize {
-        self.program.load(Ordering::Relaxed)
+    /// The factory preset the host chose last, by index; none before it chose one.
+    pub(crate) fn program(&self) -> Option<usize> {
+        let program = self.program.load(Ordering::Relaxed);
+        (program != NO_PROGRAM).then_some(program)
     }
 
-    /// On the host's UI thread: sets the parameters to the factory preset at `index`, if there is one, and tells the
-    /// host to read their values and the latency again.
+    /// On the host's UI thread: sets the parameters to the factory preset at `index`, if there is one and it is not the
+    /// one chosen last, and tells the host to read their values and the latency again. A host that sends the program
+    /// chosen again, as it syncs its values, leaves the parameters as the user or a restored state left them.
     pub(crate) fn choose_program(&self, index: usize) {
-        if !self.instance.apply_preset(index) {
+        if self.program() == Some(index) || !self.instance.apply_preset(index) {
             return;
         }
         self.program.store(index, Ordering::Relaxed);

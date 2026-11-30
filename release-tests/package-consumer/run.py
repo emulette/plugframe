@@ -121,7 +121,8 @@ def published() -> None:
     tools = WORK / "tools"
     # The default toolchain outside the repository, the latest stable one in the template's CI.
     env = tools_env(tools)
-    run(["cargo", "install", "--locked", "cargo-plugframe", "--version", f"~{minor}", "--root", str(tools)], WORK, env)
+    # Unlocked, as the template's CI installs it, so that a new release of one of its dependencies breaks this too.
+    run(["cargo", "install", "cargo-plugframe", "--version", f"~{minor}", "--root", str(tools)], WORK, env)
     run(["cargo", "install", "--locked", "plughost-cli", "--version", PLUGHOST_VERSION, "--root", str(tools)], WORK, env)
     plughost = str(tools / "bin" / f"plughost{EXE}")
     effect = make_effect(minor, None)

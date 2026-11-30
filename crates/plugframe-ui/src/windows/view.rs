@@ -11,19 +11,20 @@ use std::num::NonZeroIsize;
 use std::ptr::NonNull;
 
 use baseview::WindowContext;
+use baseview::dpi::LogicalSize;
 use egui::{Vec2, vec2};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    GetMonitorInfoW, IntersectRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
 use windows::Win32::UI::HiDpi::{GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GWLP_HWNDPARENT, GetAncestor, GetClientRect, GetParent, GetWindowRect, IsIconic,
-    IsWindowVisible, SetWindowLongPtrW,
+    IsWindowVisible, SW_RESTORE, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
 };
 
 use crate::frame;
@@ -113,14 +114,49 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
                 cbSize: size_of::<MONITORINFO>() as u32,
                 ..MONITORINFO::default()
             };
-            GetMonitorInfoW(
+            if !GetMonitorInfoW(
                 MonitorFromWindow(root, MONITOR_DEFAULTTONEAREST),
                 &mut monitor,
             )
             .as_bool()
-            .then(|| frame::fit_size(size(monitor.rcWork), size(outer), size(view)))
+            {
+                return None;
+            }
+            // A maximised window reaches past the monitor by its borders: only what is on the monitor is around
+            // the view.
+            let mut on_monitor = RECT::default();
+            let outer = if IntersectRect(&mut on_monitor, &outer, &monitor.rcMonitor).as_bool() {
+                on_monitor
+            } else {
+                outer
+            };
+            Some(frame::fit_size(
+                size(monitor.rcWork),
+                size(outer),
+                size(view),
+            ))
         }
     })
+}
+
+/// Makes the window of `window` `size` logical pixels around its view, as a window of the editor's own takes the size
+/// the editor asks for: baseview resizes a window on Windows whether or not the user may.
+pub(crate) fn resize_own_window(window: &WindowContext, size: Vec2) -> Result<(), baseview::Error> {
+    window.resize(LogicalSize::new(f64::from(size.x), f64::from(size.y)))
+}
+
+/// Brings the window of `window` to the front, restored if it was minimised, and gives it the keyboard.
+pub(crate) fn to_front(window: &impl HasWindowHandle) {
+    let Some(hwnd) = hwnd(window) else {
+        return;
+    };
+    // SAFETY: the window is alive while its handle is.
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
 }
 
 /// Has the top-level window the editor in `over` is in own the window of `window`, which keeps it in front of it and

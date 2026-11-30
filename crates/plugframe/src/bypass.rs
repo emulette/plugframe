@@ -189,22 +189,24 @@ impl<T: Processor> Bypassable<T> {
             playing: transport.playing,
             next: transport.position.map(|at| at + frames as i64),
         });
-        let mut changes = std::mem::take(&mut self.changes);
-        changes.sort_unstable_by_key(|change| (change.frame, change.order));
+        self.changes
+            .sort_unstable_by_key(|change| (change.frame, change.order));
         let mut next = 0;
         let mut splits = 0;
         let mut start = 0;
         while start < frames {
             // Past the last split, every change left takes effect here.
-            while let Some(change) = changes
+            while let Some(change) = self
+                .changes
                 .get(next)
+                .copied()
                 .filter(|change| change.frame <= start || splits == MAX_SPLITS)
             {
                 parameters.set_normalized(change.index, change.normalized);
                 next += 1;
             }
             let mut end = (start + part).min(frames);
-            if let Some(change) = changes.get(next).filter(|change| change.frame < end) {
+            if let Some(change) = self.changes.get(next).filter(|change| change.frame < end) {
                 end = change.frame;
                 splits += 1;
             }
@@ -234,11 +236,23 @@ impl<T: Processor> Bypassable<T> {
             start = end;
         }
         // Changes at or past the block's end are the next block's from its start.
-        for change in &changes[next..] {
+        for change in &self.changes[next..] {
             parameters.set_normalized(change.index, change.normalized);
         }
-        changes.clear();
-        self.changes = changes;
+        self.changes.clear();
+        self.given = 0;
+    }
+
+    /// Sets the parameters as every change `change_at` holds for the next block says, at once, in the order of their
+    /// frames: for a call that ends without processing a block, so that the changes do not take effect in a later block
+    /// after that block's own. Allocates nothing.
+    pub fn apply_changes(&mut self, parameters: &Parameters) {
+        self.changes
+            .sort_unstable_by_key(|change| (change.frame, change.order));
+        for change in &self.changes {
+            parameters.set_normalized(change.index, change.normalized);
+        }
+        self.changes.clear();
         self.given = 0;
     }
 
@@ -407,6 +421,20 @@ mod tests {
         play_levels(&mut processor, &parameters, 32);
         assert_eq!(processor.processor.0, [(32, 50.0)]);
         assert_eq!(parameters.plain(0usize), 100.0);
+    }
+
+    #[test]
+    fn changes_a_call_did_not_process_take_effect_before_the_next_block_s() {
+        let (parameters, mut processor) = levels(64);
+        // A call queues a change, then ends without a block.
+        processor.change_at(&parameters, 0, 40, 0.25);
+        processor.apply_changes(&parameters);
+        assert_eq!(parameters.plain(0usize), 25.0);
+        // The next block's own change is the one that holds.
+        processor.change_at(&parameters, 0, 8, 0.75);
+        play_levels(&mut processor, &parameters, 16);
+        assert_eq!(processor.processor.0, [(8, 25.0), (8, 75.0)]);
+        assert_eq!(parameters.plain(0usize), 75.0);
     }
 
     #[test]

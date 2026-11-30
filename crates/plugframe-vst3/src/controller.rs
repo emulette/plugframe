@@ -213,7 +213,11 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
     unsafe fn getParamNormalized(&self, id: ParamID) -> ParamValue {
         panics::caught(0.0, || {
             if is_program::<P>(id) {
-                return programs::normalized(P::PRESETS, self.shared.program());
+                // The program change parameter is at its default, the first preset, before the host chose one.
+                return self
+                    .shared
+                    .program()
+                    .map_or(0.0, |index| programs::normalized(P::PRESETS, index));
             }
             let parameters = &self.shared.instance.parameters;
             parameters

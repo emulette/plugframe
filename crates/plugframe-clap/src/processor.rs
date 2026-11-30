@@ -87,13 +87,23 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         // Before anything else: hosts send parameter changes in calls without audio too.
         self.take_changes(events.input);
         self.shared.edits.send(events.output);
+        // A call without audio to process takes the block's changes at once.
+        let parameters = &self.shared.instance.parameters;
         let Some(mut port) = audio.port_pair(0) else {
+            self.active.apply_changes(parameters);
             return Ok(ProcessStatus::Continue);
         };
-        let channels = port
-            .channels()?
-            .into_f32()
-            .ok_or(PluginError::Message(errors::SAMPLES_NOT_F32))?;
+        let channels = match port.channels() {
+            Ok(channels) => channels.into_f32(),
+            Err(error) => {
+                self.active.apply_changes(parameters);
+                return Err(error.into());
+            }
+        };
+        let Some(channels) = channels else {
+            self.active.apply_changes(parameters);
+            return Err(PluginError::Message(errors::SAMPLES_NOT_F32));
+        };
         let mut buffers: [&mut [f32]; MAX_CHANNELS] = [&mut [], &mut []];
         let mut taken = 0;
         for pair in channels {

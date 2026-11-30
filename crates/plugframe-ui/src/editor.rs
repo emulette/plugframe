@@ -32,6 +32,7 @@ pub fn editor<S: 'static>(
             zoom: 1.0,
             style: None,
             redraw_when: None,
+            drawn: 0,
         })),
         resize_limits: None,
     }
@@ -61,7 +62,8 @@ impl<S> EguiEditor<S> {
 
     /// Opens the editor at egui's zoom factor `zoom` (1.5 for 150%), its size the size it was made with times the zoom:
     /// the zoom a plugin kept in its state, so that the first frame draws at it and the host opens the window at its
-    /// size. The update reads the zoom it is at with `ctx.zoom_factor()`, for the plugin to keep.
+    /// size. The update reads the zoom it is at with `ctx.zoom_factor()`, for the plugin to keep. The zoom is finite and
+    /// above 0: a plugin checks the one its state gives as it restores it.
     pub fn with_zoom(self, zoom: f32) -> Self {
         {
             let mut content = self.content.borrow_mut();
@@ -76,7 +78,7 @@ impl<S: 'static> EguiEditor<S> {
     /// Opens the editor in a window of its own, as an app's, rather than in a host's view, and runs it until the user
     /// closes it, on the main thread. The window opens at the editor's size and zoom; its editor reads and changes the
     /// parameters `standalone` gives, or none, its widgets' edits setting them alone, and `Frame::resize` resizes the
-    /// window itself. Every key goes to egui; on macOS the app's menus take their shortcuts first. Files dragged onto the
+    /// window itself. The keys go to egui, not to another window; on macOS the app's menus take their shortcuts first. Files dragged onto the
     /// window reach egui as `RawInput::dropped_files`, and while they are dragged over it as `hovered_files`.
     pub fn run(self, standalone: Standalone) -> Result<(), PluginError> {
         standalone::run(self.content, standalone)

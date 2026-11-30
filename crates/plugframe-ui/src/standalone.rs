@@ -11,7 +11,7 @@ use baseview::host::Host;
 use egui::Vec2;
 use plugframe::{EditorContext, HostEdits, Parameters, PluginError, ResetRequest};
 
-use crate::window::{self, Content, Kind};
+use crate::window::{self, Besides, Content, Kind};
 
 /// How the editor's window of its own opens: its title, the least size it takes, whether the user may resize it, and
 /// the parameters its editor reads and changes.
@@ -92,6 +92,7 @@ pub(crate) fn run<S: 'static>(
         content,
         context,
         Kind::Standalone,
+        Besides::default(),
     )?;
     opened.run_until_closed().map_err(window::failed)
 }
