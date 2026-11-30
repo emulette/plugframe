@@ -17,5 +17,6 @@ cargo +nightly fuzz run settings corpus/settings seeds/settings -- -max_total_ti
 | `settings` | `Settings::from_text` reads any text; what it read writes back as text that reads as the same settings |
 
 The seeds in `seeds/` are inputs of each kind that parse; cargo-fuzz keeps what it finds in `corpus/` and failures in
-`artifacts/`, which are not committed. When a failure is fixed, keep its minimized input among the seeds and add a test
-of what it showed beside the parser.
+`artifacts/`, which are not committed. `cargo test` reads every seed too, as the targets do, and checks what the seeds
+parse to (`crates/plugframe/tests/seeds.rs`). When a failure is fixed, keep its minimized input among the seeds and add a
+test of what it showed beside the parser.
