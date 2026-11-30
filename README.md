@@ -156,7 +156,8 @@ plugframe` does not run, and loads in commercial Pro Tools only once its distrib
 **Hosts.** Pro Tools gives the sample and musical positions only during playback, and tells an AAX plugin whether it
 records from Pro Tools 2021.10 on. Logic Pro says an Audio Unit is not recording while it records, and compensates an
 AU's new latency only once playback starts again. REAPER says a CLAP plugin is not recording while it records. A VST3
-host's presets hold the whole state, parameters excluded from presets among them.
+host that does not give its state streams a state type keeps the whole state in its presets, parameters excluded from
+presets among them.
 
 ## Crates
 

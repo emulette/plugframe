@@ -96,10 +96,11 @@ Parameter::new("curve", "Curve", Range::Toggle, 0.0).excluded_from_presets(),
 
 A preset leaves it out wherever one is made or applied: a factory preset's values (naming it does not build), the
 settings the editor takes and gives back (so the default file and both A/B slots), and the state of a host that says it
-saves a preset (CLAP's state context, an AU's presets). Applying a preset, switching A and B or starting from the
-default leaves it as it is, so choosing "Warm" does not hide the curve. A project's state still holds it, as the user
-left it. VST3 hosts do not say whether they save a preset or a project, so plugframe takes every VST3 state as the
-project's, which holds it. The host's bypass is left out of presets the same way, without a declaration.
+saves a preset (CLAP's state context, a VST3 stream's state type, an AU's presets). Applying a preset, switching A and
+B or starting from the default leaves it as it is, so choosing "Warm" does not hide the curve. A project's state still
+holds it, as the user left it. A VST3 host that does not give its streams a state type does not say whether it saves a
+preset or a project, so plugframe takes its states as the project's, which hold it. The host's bypass is left out of
+presets the same way, without a declaration.
 
 ## 5. Build and check
 

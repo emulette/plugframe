@@ -1,14 +1,15 @@
 //! The plugin class: one object that is the processor and its own edit controller, as the SDK's single component
 //! effect is, so that both read the same parameters. Its buses are one main input and output, both mono or both
-//! stereo; its component state is plugframe's, the parameters and the plugin's own.
+//! stereo; its component state is plugframe's, the parameters and the plugin's own, a preset's or a project's as the
+//! host's stream says.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use plugframe::Plugin;
 use plugframe::panics;
 use plugframe::wrapper::{AudioSlot, Instance};
-use plugframe::{Plugin, StateKind};
 use vst3::Steinberg::Vst::RestartFlags_::{kLatencyChanged, kParamValuesChanged};
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
@@ -231,11 +232,10 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
                 return kInvalidArgument;
             };
             let bytes = stream::read_all(state);
-            // Few hosts say which states are presets: every state is the project's.
             if self
                 .shared
                 .instance
-                .restore(&bytes, StateKind::Project)
+                .restore(&bytes, stream::kind(state))
                 .is_err()
             {
                 return kResultFalse;
@@ -256,7 +256,7 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
             let Some(state) = (unsafe { ComRef::from_raw(state) }) else {
                 return kInvalidArgument;
             };
-            stream::write_all(state, &self.shared.instance.save(StateKind::Project))
+            stream::write_all(state, &self.shared.instance.save(stream::kind(state)))
         })
     }
 }

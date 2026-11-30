@@ -23,6 +23,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   a project's state and opens at it, opens an About window, shows its fit and fits its size requests in it.
 - `examples/window`: the plugin's editor in an app's window, which lists the files dropped on it.
 
+- A VST3 state stream whose attributes give the state type `Default` or `TrackPreset` is saved and restored as a
+  preset (`StateKind::Preset`), `Project` and a stream without a state type as the project's.
+
 ### Changed
 
 - A host's automation within a block reaches the processor at its frame: plugframe splits the block at each change
