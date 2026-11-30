@@ -16,6 +16,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   preset-load extension. Choosing one sets the parameters as the editor's choice does. A parameter whose id hashes to
   the program change parameter's numeric id does not build.
 
+- `plugframe-ui`: an app opens the plugin's editor in a window of its own with `EguiEditor::run(Standalone)`, which
+  takes every key and gives egui the files dropped on it; `Frame::open_window` opens a window beside the editor, over
+  the host's, that closes with it; `Frame::fit_size` gives the largest size that fits the screen the editor is on; and
+  `EguiEditor::with_zoom` opens the editor at a zoom the plugin kept, from its first frame. The probe keeps its zoom in
+  a project's state and opens at it, opens an About window, shows its fit and fits its size requests in it.
+- `examples/window`: the plugin's editor in an app's window, which lists the files dropped on it.
+
 ### Changed
 
 - A host's automation within a block reaches the processor at its frame: plugframe splits the block at each change

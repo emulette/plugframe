@@ -1,4 +1,4 @@
-//! The editor a plugin gives its host: egui laying out what the plugin's update shows.
+//! The editor a plugin gives its host, or opens in a window of its own: egui laying out what the plugin's update shows.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -7,6 +7,7 @@ use egui::{Context, Ui, Vec2};
 use plugframe::{Editor, EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits};
 
 use crate::frame::Frame;
+use crate::standalone::{self, Standalone};
 use crate::window;
 use crate::window::Content;
 
@@ -57,6 +58,29 @@ impl<S> EguiEditor<S> {
         self.resize_limits = Some(limits);
         self
     }
+
+    /// Opens the editor at egui's zoom factor `zoom` (1.5 for 150%), its size the size it was made with times the zoom:
+    /// the zoom a plugin kept in its state, so that the first frame draws at it and the host opens the window at its
+    /// size. The update reads the zoom it is at with `ctx.zoom_factor()`, for the plugin to keep.
+    pub fn with_zoom(self, zoom: f32) -> Self {
+        {
+            let mut content = self.content.borrow_mut();
+            content.size = content.size / content.zoom * zoom;
+            content.zoom = zoom;
+        }
+        self
+    }
+}
+
+impl<S: 'static> EguiEditor<S> {
+    /// Opens the editor in a window of its own, as an app's, rather than in a host's view, and runs it until the user
+    /// closes it, on the main thread. The window opens at the editor's size and zoom; its editor reads and changes the
+    /// parameters `standalone` gives, or none, its widgets' edits setting them alone, and `Frame::resize` resizes the
+    /// window itself. Every key goes to egui; on macOS the app's menus take their shortcuts first. Files dragged onto the
+    /// window reach egui as `RawInput::dropped_files`, and while they are dragged over it as `hovered_files`.
+    pub fn run(self, standalone: Standalone) -> Result<(), PluginError> {
+        standalone::run(self.content, standalone)
+    }
 }
 
 impl<S: 'static> Editor for EguiEditor<S> {
@@ -76,5 +100,21 @@ impl<S: 'static> Editor for EguiEditor<S> {
         context: EditorContext,
     ) -> Result<Box<dyn OpenEditor>, PluginError> {
         window::open(parent, scale, Rc::clone(&self.content), context)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::vec2;
+
+    use super::*;
+
+    #[test]
+    fn an_editor_made_at_a_zoom_opens_at_its_points_times_the_zoom() {
+        let zoomed = editor(vec2(360.0, 240.0), (), |_, _, _| {}).with_zoom(1.5);
+        assert_eq!(zoomed.size(), (540.0, 360.0));
+        assert_eq!(zoomed.content.borrow().zoom, 1.5);
+        // A zoom set again is from the size in points, not from the size zoomed.
+        assert_eq!(zoomed.with_zoom(2.0).size(), (720.0, 480.0));
     }
 }

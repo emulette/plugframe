@@ -15,7 +15,8 @@ targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are
   [meter](examples/meter/README.md) (a worker thread, redraw on data, project-only state),
   [lookahead](examples/lookahead/README.md) (latency, starts_over, tail, delayed input, processing AudioSuite),
   [analysis](examples/analysis/README.md) (analysis AudioSuite), [presets](examples/presets/README.md) (factory,
-  default, user presets, A/B)
+  default, user presets, A/B), [window](examples/window/README.md) (the editor in an app's window of its own, files
+  dropped on it)
 - [The probe](tools/probe/src/lib.rs): every feature in one plugin, for checking plugframe, not for learning
 - [Plugin API](crates/plugframe/src/lib.rs)
 - [Changes](CHANGELOG.md)
@@ -101,6 +102,22 @@ gives. AU and AAX hosts do not resize an editor. plugframe-ui's default feature 
 (about 1.4 MB); an editor that sets its own in `with_style` can turn it off. `editor(...).redraw_when(|state| ...)`
 draws the editor again when its state shows something new, as data the processor hands over, rather than at a fixed
 rate.
+
+`editor(...).with_zoom(zoom)` opens the editor at a zoom the plugin kept in its state (read with `ctx.zoom_factor()` in
+the update): the first frame draws at it and the window opens at the size times the zoom. `frame.fit_size()` is the
+largest size, in logical pixels, that fits the screen the editor is on: the work area less what the window around the
+editor takes (a host's window, or the editor's own); some hosts put a larger editor off the screen and others refuse
+it, so the editor fits the sizes it asks for in it. `frame.open_window(title, size, update)` opens a window beside the
+editor, laid out by `update` with the editor's state, over the host's window; it closes with the editor or when the
+user closes it, and a window of an open title comes to the front instead.
+
+An app opens the same editor in a window of its own with `editor.run(Standalone::new(title))`, which runs on the main
+thread until the user closes the window; `with_min_size` and `with_resizable` set the window, and `with_parameters`
+gives the editor parameters to read and change (`Parameters::new(MyPlugin::PARAMETERS)`), their edits setting them
+alone; without them `frame.context()` has none. `frame.resize` resizes the window itself. Every key goes to egui; on
+macOS the app's menu bar takes its shortcuts with ⌘ first. Files dragged onto the window reach egui as
+`RawInput::hovered_files` and `dropped_files`. A host's view takes no files. The app's menu bar, documents and bundle
+are the app's own.
 
 ## Building and checking
 

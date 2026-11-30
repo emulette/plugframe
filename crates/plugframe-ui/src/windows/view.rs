@@ -1,5 +1,5 @@
 //! The editor's window on Windows, from the window's handle, for what baseview does not give: whether it can be seen,
-//! and the keyboard while a field is typed in.
+//! the keyboard while a field is typed in, the size that fits its monitor, and the owner of a window beside it.
 //!
 //! baseview takes every key sent to its window and passes none on, so a host's shortcuts (the space bar) reach it only
 //! while one of its own windows has the keyboard focus. The editor's window takes the focus when a field of the editor
@@ -10,15 +10,23 @@ use std::ffi::c_void;
 use std::num::NonZeroIsize;
 use std::ptr::NonNull;
 
+use baseview::WindowContext;
+use egui::{Vec2, vec2};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
 use windows::Win32::UI::HiDpi::{GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GA_ROOT, GetAncestor, GetParent, IsIconic, IsWindowVisible,
+    GA_ROOT, GWLP_HWNDPARENT, GetAncestor, GetClientRect, GetParent, GetWindowRect, IsIconic,
+    IsWindowVisible, SetWindowLongPtrW,
 };
+
+use crate::frame;
 
 /// The host's window, as the window library takes a parent.
 pub(crate) struct ParentView(pub(crate) NonNull<c_void>);
@@ -79,4 +87,52 @@ pub(crate) fn set_typing(window: &impl HasWindowHandle, typing: bool) {
             let _ = SetFocus(Some(parent));
         }
     }
+}
+
+/// The largest size the editor in `window` can have on the monitor its window is on, in logical pixels: the monitor's
+/// work area, without the taskbar, less what the top-level window takes around the editor's (a host's frame and
+/// toolbar, or a window's own frame and title bar); `None` when Windows does not say.
+pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
+    let hwnd = hwnd(window)?;
+    let scale = window.size().scale_factor as f32;
+    let size = |rect: RECT| {
+        vec2(
+            (rect.right - rect.left) as f32,
+            (rect.bottom - rect.top) as f32,
+        ) / scale
+    };
+    in_dpi_of(hwnd, || {
+        // SAFETY: `hwnd` is the editor's window, alive while `window` is, and so is the top-level window it is in; the
+        // rectangles and the monitor's information are written for the calls alone.
+        unsafe {
+            let root = GetAncestor(hwnd, GA_ROOT);
+            let (mut outer, mut view) = (RECT::default(), RECT::default());
+            GetWindowRect(root, &mut outer).ok()?;
+            GetClientRect(hwnd, &mut view).ok()?;
+            let mut monitor = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..MONITORINFO::default()
+            };
+            GetMonitorInfoW(
+                MonitorFromWindow(root, MONITOR_DEFAULTTONEAREST),
+                &mut monitor,
+            )
+            .as_bool()
+            .then(|| frame::fit_size(size(monitor.rcWork), size(outer), size(view)))
+        }
+    })
+}
+
+/// Has the top-level window the editor in `over` is in own the window of `window`, which keeps it in front of it and
+/// hides it as it is minimised; whether both have windows.
+pub(crate) fn float_over(window: &impl HasWindowHandle, over: &impl HasWindowHandle) -> bool {
+    let (Some(own), Some(over)) = (hwnd(window), hwnd(over)) else {
+        return false;
+    };
+    // SAFETY: both windows are alive while their handles are; a top-level window's owner is set by this index.
+    unsafe {
+        let owner = GetAncestor(over, GA_ROOT);
+        SetWindowLongPtrW(own, GWLP_HWNDPARENT, owner.0 as isize);
+    }
+    true
 }

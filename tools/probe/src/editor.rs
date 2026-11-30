@@ -2,9 +2,11 @@
 //! system's menu of its choices), the host's bypass (a check box) and the factory presets (a menu), each of which
 //! reaches the host as edits; the peak of the last clip analysed; and what the processor last saw of the host, drawn
 //! again only when what it shows changed. Its layout is in points, and it zooms: at 150% each point is 1.5 logical
-//! pixels, and the editor asks the host for its points times the zoom.
+//! pixels, and the editor asks the host for its points times the zoom, fitted to the screen. It opens at the zoom the
+//! plugin keeps, and an About window beside it.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use plugframe::{ResizeLimits, Timecode, Transport};
 use plugframe_ui::egui::{self, Ui, Vec2, vec2};
@@ -26,32 +28,65 @@ const LIMITS: ResizeLimits = ResizeLimits {
 /// The zooms the editor offers.
 const ZOOMS: [f32; 3] = [1.0, 1.5, 2.0];
 
+/// The About window's size, in logical pixels.
+const ABOUT: Vec2 = vec2(300.0, 120.0);
+
 /// What the editor shows.
 pub struct Shown {
     last_peak: Arc<LastPeak>,
     seen: Arc<Seen>,
+    /// The zoom the plugin keeps, as the bits of an `f32`.
+    zoom: Arc<AtomicU32>,
+    /// The editor has fitted its size to the screen since it was made.
+    fitted: bool,
     /// The report as the last frame drew it.
     drawn: Vec<String>,
 }
 
-/// The editor, opening at 100%, showing `last_peak` and `seen`.
-pub fn editor(last_peak: Arc<LastPeak>, seen: Arc<Seen>) -> EguiEditor<Shown> {
+/// The editor, opening at the zoom `zoom` holds, showing `last_peak` and `seen`.
+pub fn editor(
+    last_peak: Arc<LastPeak>,
+    seen: Arc<Seen>,
+    zoom: Arc<AtomicU32>,
+) -> EguiEditor<Shown> {
+    let opening = f32::from_bits(zoom.load(Ordering::Relaxed));
     let shown = Shown {
         last_peak,
         seen,
+        zoom,
+        fitted: false,
         drawn: Vec::new(),
     };
     plugframe_ui::editor(POINTS, shown, update)
+        .with_zoom(opening)
         .with_resize_limits(LIMITS)
         .redraw_when(|shown| report(shown) != shown.drawn)
 }
 
 fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
+    let current = ui.ctx().zoom_factor();
+    shown.zoom.store(current.to_bits(), Ordering::Relaxed);
+    // A size larger than the screen, as a zoom kept from a larger screen gives, is made to fit once as the editor opens.
+    if !shown.fitted
+        && let Some(fit) = frame.fit_size()
+    {
+        shown.fitted = true;
+        if frame.size().x > fit.x || frame.size().y > fit.y {
+            frame.resize(frame.size().min(fit));
+        }
+    }
     egui::CentralPanel::default().show(ui, |ui| {
         ui.heading("plugframe Probe");
         ui.horizontal(|ui| {
             zoom(ui, frame);
             widgets::presets(ui, frame, &PRESETS);
+            if ui.button("About").clicked() {
+                frame.open_window("About plugframe Probe", ABOUT, about);
+            }
+        });
+        ui.label(match frame.fit_size() {
+            Some(fit) => format!("Fits the screen up to {:.0} by {:.0}", fit.x, fit.y),
+            None => "On no screen".to_owned(),
         });
         widgets::slider(ui, frame, GAIN);
         widgets::choice(ui, frame, LOOKAHEAD);
@@ -67,7 +102,8 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     });
 }
 
-/// The editor's size: a zoom chosen applies from the next frame, and the host is asked for the size it makes.
+/// The editor's size: a zoom chosen applies from the next frame, and the host is asked for the size it makes, no
+/// larger than fits the screen.
 fn zoom(ui: &mut Ui, frame: &mut Frame<'_, Shown>) {
     let current = ui.ctx().zoom_factor();
     ui.horizontal(|ui| {
@@ -76,9 +112,19 @@ fn zoom(ui: &mut Ui, frame: &mut Frame<'_, Shown>) {
             let label = format!("{}%", (zoom * 100.0).round());
             if ui.selectable_label(current == zoom, label).clicked() && current != zoom {
                 ui.ctx().set_zoom_factor(zoom);
-                frame.resize(POINTS * zoom);
+                let wanted = POINTS * zoom;
+                frame.resize(frame.fit_size().map_or(wanted, |fit| wanted.min(fit)));
             }
         }
+    });
+}
+
+/// The About window: a window beside the editor, over the host's.
+fn about(ui: &mut Ui, _shown: &mut Shown, _frame: &mut Frame<'_, Shown>) {
+    egui::CentralPanel::default().show(ui, |ui| {
+        ui.heading("plugframe Probe");
+        ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+        ui.label("A window beside the editor: it closes with it.");
     });
 }
 

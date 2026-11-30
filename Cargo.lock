@@ -1223,6 +1223,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugframe-example-window"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "plugframe",
+ "plugframe-clap",
+ "plugframe-glue",
+ "plugframe-test-host",
+ "plugframe-ui",
+ "plugframe-vst3",
+]
+
+[[package]]
 name = "plugframe-glue"
 version = "0.1.0"
 dependencies = [

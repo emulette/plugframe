@@ -41,6 +41,7 @@ try {
         @('plugframe-example-lookahead', 'plugframe Lookahead'),
         @('plugframe-example-analysis', 'plugframe Clips'),
         @('plugframe-example-presets', 'plugframe Presets'),
+        @('plugframe-example-window', 'plugframe Window'),
         @('plugframe-template', 'My Effect')
     )
     foreach ($example in $examples) {

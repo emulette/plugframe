@@ -141,3 +141,5 @@ out, as its SDK is yours to download.
   Tools.
 - [`examples/presets`](../examples/presets): factory presets, the user's default, the user's presets and an A/B
   comparison.
+- [`examples/window`](../examples/window): the plugin's editor in an app's window of its own, which lists the files
+  dropped on it.

@@ -4,9 +4,11 @@ The probe is a plugin with every feature plugframe has, to check plugframe, not 
 that. The verify scripts build it in every format, run every validator on it, and its bundle tests load it with
 plughost. In a DAW it shows what plugframe gets from the host, so a host can be checked against it.
 
-It is a gain with a lookahead that changes the latency, each parameter in a group of its own, factory presets, an analysis AudioSuite plugin that notes each
-clip's peak, an editor with zoom, resize limits and presets, and a panel of what the processor last saw: the sample
-rate, the latency, the bypass, the transport, the musical position, the time signature, the loop and the timecode.
+It is a gain with a lookahead that changes the latency, each parameter in a group of its own, factory presets, an
+analysis AudioSuite plugin that notes each clip's peak, an editor with zoom, resize limits and presets, and a panel of
+what the processor last saw: the sample rate, the latency, the bypass, the transport, the musical position, the time
+signature, the loop and the timecode. A project keeps the editor's zoom, which it opens at; the editor shows the size
+that fits the screen and asks for no more, and its About button opens a window beside it.
 
 ## Building
 
@@ -33,6 +35,11 @@ Every host:
 - Presets: the editor's Presets menu sets the gain or the lookahead, and the host records the change as automation.
 - Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature
   follow it where the host gives them.
+- Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering
+  at 100% first (REAPER's VST3 and CLAP, Logic's AU, Pro Tools' AAX).
+- About: the About button opens a window over the host's window; closing the editor closes it too.
+- Fit: on a small screen (Windows at 200%, a 1366 by 768 screen), 200% asks for no more than the panel's fit, and the
+  editor stays on the screen.
 
 Pro Tools (AAX, Pro Tools Developer):
 
@@ -58,3 +65,11 @@ REAPER (VST3 and CLAP):
 - Resize: dragging the window's edge resizes the editor between its size at 100% and three times it.
 - Reopen: close the editor at 150% and open it again; it opens at 150%.
 - CLAP: the processing restarts cleanly after REAPER lets a quiet plugin sleep.
+
+The editor in a window of its own, [`examples/window`](../../examples/window)'s app (`cargo run -p
+plugframe-example-window --bin plugframe-window`), on macOS and Windows:
+
+- The window opens at the editor's size and does not shrink below it.
+- Files dropped on it are listed by name; while they are dragged over it, it says to drop them.
+- A key outside the gain's field reaches egui, not another window; on macOS a ⌘ shortcut of the app's menu bar (⌘Q)
+  works over the window.

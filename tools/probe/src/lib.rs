@@ -3,19 +3,20 @@
 //! gain, ramped over 10 ms as it changes, delayed by the lookahead, which is the plugin's latency. The lookahead is not
 //! automatable, and changing it tells the host the new latency. Each parameter is in a group of its own. It has factory
 //! presets, an analysis AudioSuite plugin that notes the peak of each clip, and an editor that shows what the processor
-//! last saw of the host, to check a host against.
+//! last saw of the host, to check a host against. A project's state keeps the editor's zoom, which the editor opens at.
 mod analysis;
 mod editor;
 mod seen;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use analysis::{ClipPeak, LastPeak};
 use seen::Seen;
 
 use plugframe::{
     Analysis, Automation, Block, Editor, Param, Parameter, Parameters, Plugin, PluginError, Preset,
-    Processor, Range, Setup, Smoothed,
+    Processor, Range, Setup, Smoothed, StateKind,
 };
 use plugframe_clap::ClapPlugin;
 use plugframe_clap::features;
@@ -63,6 +64,8 @@ pub struct Probe {
     last_peak: Arc<LastPeak>,
     /// What the processor last saw of the host.
     seen: Arc<Seen>,
+    /// The editor's zoom, as the bits of an `f32`: the editor keeps it, and a project's state saves it.
+    zoom: Arc<AtomicU32>,
 }
 
 impl Probe {
@@ -85,6 +88,7 @@ impl Plugin for Probe {
         Probe {
             last_peak: Arc::default(),
             seen: Arc::default(),
+            zoom: Arc::new(AtomicU32::new(1f32.to_bits())),
         }
     }
 
@@ -112,10 +116,32 @@ impl Plugin for Probe {
         LOOKAHEAD_SAMPLES[parameters.value(LOOKAHEAD)]
     }
 
+    /// A project keeps the editor's zoom; a preset keeps nothing beside the parameters.
+    fn save(&self, kind: StateKind) -> Vec<u8> {
+        match kind {
+            StateKind::Project => self.zoom.load(Ordering::Relaxed).to_le_bytes().to_vec(),
+            StateKind::Preset => Vec::new(),
+        }
+    }
+
+    /// A state without a zoom, as 0.1.0's or a preset's, leaves the zoom as it is.
+    fn restore(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+        if let Ok(bits) = <[u8; 4]>::try_from(bytes) {
+            self.zoom.store(u32::from_le_bytes(bits), Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
+    /// The zoom is no setting: Pro Tools' Compare looks at the parameters alone.
+    fn state_matches(&self, _saved: &[u8], _kind: StateKind) -> bool {
+        true
+    }
+
     fn editor(&self) -> Option<Box<dyn Editor>> {
         Some(Box::new(editor::editor(
             Arc::clone(&self.last_peak),
             Arc::clone(&self.seen),
+            Arc::clone(&self.zoom),
         )))
     }
 
@@ -180,3 +206,27 @@ impl Processor for GainProcessor {
 plugframe_vst3::export!(Probe);
 plugframe_clap::export!(Probe);
 plugframe_glue::export!(Probe);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_keeps_the_editor_s_zoom_and_the_editor_opens_at_it() {
+        let saved = Probe::new();
+        saved.zoom.store(1.5f32.to_bits(), Ordering::Relaxed);
+        let project = saved.save(StateKind::Project);
+        assert!(saved.save(StateKind::Preset).is_empty());
+        let reopened = Probe::new();
+        assert!(reopened.restore(&project, StateKind::Project).is_ok());
+        let editor = reopened.editor().map(|editor| editor.size());
+        assert_eq!(editor, Some((540.0, 540.0)));
+        // A state without a zoom, as 0.1.0 saved, opens at 100%.
+        let earlier = Probe::new();
+        assert!(earlier.restore(&[], StateKind::Project).is_ok());
+        assert_eq!(
+            earlier.editor().map(|editor| editor.size()),
+            Some((360.0, 360.0))
+        );
+    }
+}

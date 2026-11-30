@@ -78,6 +78,8 @@ shows one idea, with a how-to beside its code:
   tail, the delayed input, a processing AudioSuite plugin.
 - [`examples/analysis`](examples/analysis): an analysis AudioSuite plugin in Pro Tools.
 - [`examples/presets`](examples/presets): factory presets, the user's default, the user's presets and an A/B comparison.
+- [`examples/window`](examples/window): the plugin's editor in an app's window of its own, which lists the files dropped
+  on it.
 
 A plugin's bundles carry its dependencies' code, whose licenses ask for their notices: generate them, for example with
 cargo-about, and name the file in the manifest's `resources`, which `cargo plugframe` copies into every bundle. An Audio
@@ -136,9 +138,12 @@ offline). A block split to fit the processor's largest gets the position and bea
 view. Widgets bound to a parameter (a slider along its taper, steps, a toggle, a choice's menu, the factory presets)
 show its text and unit and reach the host as begin, perform and end. The editor asks the host for a new size; a VST3 or
 CLAP host resizes it by the window's edges within its limits (`with_resize_limits`). It zooms with egui's zoom factor,
-and the instance keeps it while it lives, so each window opens as the last was left. It redraws when the host automates
-a parameter or when what it shows changed (`redraw_when`), opens the system's menus and dialogs, and can have the
-processor start over (`reset_processor`).
+and the instance keeps it while it lives, so each window opens as the last was left; it opens at a zoom the plugin kept
+(`with_zoom`). It redraws when the host automates a parameter or when what it shows changed (`redraw_when`), opens the
+system's menus and dialogs, and can have the processor start over (`reset_processor`). It knows the largest size that
+fits the screen it is on (`Frame::fit_size`), and opens windows beside it, over the host's, as an About window
+(`Frame::open_window`). An app opens the same editor in a window of its own (`EguiEditor::run`), which takes every key
+and the files dropped on it; the app's menu bar, files and bundle are the app's.
 
 **Formats.** VST3 and CLAP from one library; Audio Unit v2 on macOS, linked with plugframe-glue's C++ and the
 AudioUnitSDK it carries; AAX on macOS and Windows, as an insert and, given the manifest's AudioSuite ids, as a

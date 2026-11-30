@@ -12,17 +12,24 @@ use std::ffi::c_void;
 use std::ptr;
 use std::ptr::NonNull;
 
-use egui::{Pos2, pos2};
+use baseview::WindowContext;
+use egui::{Pos2, Vec2, pos2, vec2};
 use objc2::ffi::{
     OBJC_ASSOCIATION_ASSIGN, class_addMethod, objc_getAssociatedObject, objc_setAssociatedObject,
 };
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, sel};
-use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSView, NSWindowOcclusionState};
+use objc2_app_kit::{
+    NSApplication, NSEvent, NSEventModifierFlags, NSView, NSWindowOcclusionState,
+    NSWindowOrderingMode,
+};
+use objc2_foundation::NSSize;
 use objc2_quartz_core::CALayer;
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
+
+use crate::frame;
 
 /// An `NSView` of the host's or the plug-in's own, as the window library takes a parent.
 pub(crate) struct ParentView(pub(crate) NonNull<c_void>);
@@ -98,6 +105,39 @@ pub(crate) fn window_shows(window: &impl HasWindowHandle) -> bool {
             window
                 .occlusionState()
                 .contains(NSWindowOcclusionState::Visible)
+        })
+    })
+    .unwrap_or(false)
+}
+
+/// The largest size the view of `window` can have on the screen its window is on, in logical pixels: the screen's
+/// visible frame, without the menu bar and the Dock, less what the window takes around the view; `None` while the view
+/// is in no window on a screen.
+pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
+    with_view(window, |view| {
+        let own = view.window()?;
+        let screen = own.screen()?;
+        let size = |size: NSSize| vec2(size.width as f32, size.height as f32);
+        Some(frame::fit_size(
+            size(screen.visibleFrame().size),
+            size(own.frame().size),
+            size(view.frame().size),
+        ))
+    })
+    .flatten()
+}
+
+/// Puts the window of the view of `window` over the window of the view of `over`, as its child, which keeps it in front
+/// and moves it with it; whether both are in windows yet.
+pub(crate) fn float_over(window: &impl HasWindowHandle, over: &impl HasWindowHandle) -> bool {
+    let Some(child) = with_view(window, |view| view.window()).flatten() else {
+        return false;
+    };
+    with_view(over, |view| {
+        view.window().is_some_and(|parent| {
+            // SAFETY: both windows are alive while their views are; AppKit releases the child as either closes.
+            unsafe { parent.addChildWindow_ordered(&child, NSWindowOrderingMode::Above) };
+            true
         })
     })
     .unwrap_or(false)

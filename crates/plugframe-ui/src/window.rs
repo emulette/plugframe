@@ -1,5 +1,6 @@
-//! The editor's window, made by baseview in the host's view, in which egui lays out the plugin's editor and the
-//! system's renderer draws it. This module decides when to draw:
+//! The editor's windows, made by baseview, in which egui lays out the plugin's editor and the system's renderer draws
+//! it: the editor in the host's view, the editor in a window of its own (an app's), and the windows the editor opens
+//! beside it. This module decides when to draw:
 //!
 //! - when input arrives, or egui asks for another frame now (an animation);
 //! - when egui asked for another frame after a delay, or a parameter's value changed, as the host automates it, which a
@@ -15,14 +16,17 @@
 //! logical pixels, so that a layout of fixed points grows with the zoom. The editor asks the host for the size the zoom
 //! makes, with `Frame::resize`.
 //!
-//! Keys go to the host, so that its shortcuts (the space bar) reach it with the editor open, except while a field of
-//! the editor is being typed in: then they go to the field. On Windows the window takes the keyboard from the host as
-//! the typing starts and gives it back as it ends, and the typing ends when the host takes the keyboard back. A field
-//! takes the edit shortcuts with ⌘ on macOS and with Ctrl on Windows.
+//! In the host's view, keys go to the host, so that its shortcuts (the space bar) reach it with the editor open, except
+//! while a field of the editor is being typed in: then they go to the field. On Windows the window takes the keyboard
+//! from the host as the typing starts and gives it back as it ends, and the typing ends when the host takes the
+//! keyboard back. On macOS a field takes the edit shortcuts with ⌘ before the host's menus do. A field takes the edit
+//! shortcuts with ⌘ on macOS and with Ctrl on Windows. In a window of the editor's own every key goes to egui, and on
+//! macOS the app's menus take their shortcuts first, as AppKit offers them; files dragged over it reach egui as
+//! `RawInput::hovered_files` and `dropped_files`.
 //!
-//! What the editor asks for besides drawing (a new size, a menu, something to run after the frame) is done once the
-//! frame is drawn, outside egui and the editor's own state: a menu or a dialog waits for the user, and the window may
-//! draw meanwhile.
+//! What the editor asks for besides drawing (a new size, a menu, something to run after the frame, a window beside it)
+//! is done once the frame is drawn, outside egui and the editor's own state: a menu or a dialog waits for the user, and
+//! the window may draw meanwhile. The windows an editor opens close with the window that opened them.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -31,19 +35,20 @@ use std::time::{Duration, Instant};
 use baseview::dpi::{LogicalSize, PhysicalPosition};
 use baseview::host::{Host, HostCallbacks};
 use baseview::{
-    DamageArea, Event, EventStatus, HandlerError, MouseButton, MouseCursor, MouseEvent,
-    ScrollDelta, TimerHandle, Window, WindowContext, WindowEvent, WindowHandler, WindowSettings,
-    WindowSize,
+    DamageArea, DropEffect, Event, EventStatus, HandlerError, MouseButton, MouseCursor, MouseEvent,
+    PlatformHandle, ScrollDelta, TimerHandle, Window, WindowContext, WindowEvent, WindowHandler,
+    WindowSettings, WindowSize,
 };
 use egui::{
-    Context, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect,
-    TouchPhase, Ui, Vec2, ViewportId, pos2, vec2,
+    Context, HoveredFile, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2,
+    RawInput, Rect, TouchPhase, Ui, Vec2, ViewportId, pos2, vec2,
 };
-use keyboard_types::{Key, KeyState, KeyboardEvent, NamedKey};
+use keyboard_types::{Key, KeyState, KeyboardEvent};
 use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, panics};
 
 use crate::errors;
-use crate::frame::{After, Frame};
+use crate::frame::{Asked, Auxiliary, Frame};
+use crate::input::{self, Typed};
 use crate::platform::clipboard;
 use crate::platform::renderer::Renderer;
 use crate::platform::view;
@@ -75,6 +80,21 @@ pub(crate) struct Content<S> {
 /// Whether the editor's state shows something new.
 pub(crate) type Changed<S> = dyn FnMut(&mut S) -> bool;
 
+/// What a window is.
+pub(crate) enum Kind<S> {
+    /// The editor in the host's view.
+    Hosted,
+    /// The editor in a window of its own.
+    Standalone,
+    /// A window the editor opened beside it, laid out by its own update, over the window `over` that opened it.
+    Beside {
+        update: RefCell<Box<Update<S>>>,
+        over: PlatformHandle,
+        /// It is over that window already.
+        floated: Cell<bool>,
+    },
+}
+
 /// Opens the editor of `content` in `parent`, at `scale` if the host gave one.
 pub(crate) fn open<S: 'static>(
     parent: ParentWindow,
@@ -85,26 +105,45 @@ pub(crate) fn open<S: 'static>(
     let size = content.borrow().size;
     let settings = WindowSettings::new()
         .with_title(errors::TITLE)
-        .with_size(LogicalSize::new(f64::from(size.x), f64::from(size.y)))
+        .with_size(logical(size))
         .with_fallback_scale_factor(scale)
         .with_parent(&ParentView(parent.0));
     let host = Host::new().with_callbacks(Resizer(context.clone()));
-    let moved = OnThisThread((content, context));
     // The window library makes the window hidden: on Windows it shows only when asked.
-    let window = Window::create_with_host(
+    let window = create(settings, host, content, context, Kind::Hosted)?;
+    window.show().map_err(not_opened)?;
+    Ok(Box::new(Opened(RefCell::new(Some(window)))))
+}
+
+/// A window of `settings`, with `host`, in which `content` is laid out as `kind` says.
+pub(crate) fn create<S: 'static>(
+    settings: WindowSettings,
+    host: Host,
+    content: Rc<RefCell<Content<S>>>,
+    context: EditorContext,
+    kind: Kind<S>,
+) -> Result<Window, PluginError> {
+    let moved = OnThisThread((content, context, kind));
+    Window::create_with_host(
         settings,
         move |window| {
-            let (content, context) = moved.into_inner();
-            EditorWindow::new(window, content, context)
+            let (content, context, kind) = moved.into_inner();
+            EditorWindow::new(window, content, context, kind)
         },
         host,
     )
-    .and_then(|window| window.show().map(|()| window))
-    .map_err(|error| {
-        log::error!("{}: {error}", errors::EDITOR_NOT_OPENED);
-        failed(error)
-    })?;
-    Ok(Box::new(Opened(RefCell::new(Some(window)))))
+    .map_err(not_opened)
+}
+
+/// `size` as baseview takes a logical size.
+pub(crate) fn logical(size: Vec2) -> LogicalSize<f64> {
+    LogicalSize::new(f64::from(size.x), f64::from(size.y))
+}
+
+/// `error` as a window that did not open, logged.
+fn not_opened(error: baseview::Error) -> PluginError {
+    log::error!("{}: {error}", errors::EDITOR_NOT_OPENED);
+    failed(error)
 }
 
 /// What the window's builder takes: moved into it, and out of it, on the thread that opens the window.
@@ -116,13 +155,14 @@ impl<T> OnThisThread<T> {
     }
 }
 
-// SAFETY: baseview runs the builder of a window with a parent view, or drops it unrun, within `Window::create_with_host`,
-// on the thread that calls it: on macOS the main thread it requires, on Windows as the window is created. The builder
-// never reaches another thread, which its `Send` bound allows for windows of their own.
+// SAFETY: on macOS and Windows, baseview runs the builder of a window within `Window::create_with_host`, or as the
+// window first shows, or drops it unrun, on the thread that makes the window: on macOS the main thread it requires, on
+// Windows the thread whose messages the window takes. The builder never reaches another thread, which its `Send`
+// bound allows for platforms whose windows have threads of their own.
 unsafe impl<T> Send for OnThisThread<T> {}
 
 /// `error` as a plugin's error: baseview's errors cannot cross threads, their text can.
-fn failed(error: baseview::Error) -> PluginError {
+pub(crate) fn failed(error: baseview::Error) -> PluginError {
     error.to_string().into()
 }
 
@@ -199,18 +239,29 @@ enum Presenting {
     WhenSeen,
 }
 
+/// A window the editor opened beside it, by its title.
+struct Beside {
+    title: String,
+    window: Window,
+}
+
 struct EditorWindow<S> {
     window: WindowContext,
     egui: Context,
     renderer: RefCell<Renderer>,
     content: Rc<RefCell<Content<S>>>,
     context: EditorContext,
+    kind: Kind<S>,
+    /// The windows this one opened, which close with it.
+    beside: RefCell<Vec<Beside>>,
     /// The parameters' normalized values the last frame showed.
     shown: RefCell<Vec<f64>>,
     /// When egui asked to be drawn again, after a delay: the timer draws then.
     redraw_at: Cell<Option<Instant>>,
     /// Input since the last frame.
     input: RefCell<RawInput>,
+    /// The files dragged over the window, which each frame's input holds until the drag ends.
+    hovered: RefCell<Vec<HoveredFile>>,
     /// Where the pointer is, in points; `None` outside the window.
     pointer: Cell<Option<Pos2>>,
     modifiers: Cell<Modifiers>,
@@ -230,6 +281,7 @@ impl<S: 'static> EditorWindow<S> {
         window: WindowContext,
         content: Rc<RefCell<Content<S>>>,
         context: EditorContext,
+        kind: Kind<S>,
     ) -> Result<Self, HandlerError> {
         let egui = Context::default();
         egui.set_zoom_factor(content.borrow().zoom);
@@ -238,7 +290,9 @@ impl<S: 'static> EditorWindow<S> {
         }
         let renderer = Renderer::new(&window)?;
         #[cfg(target_os = "macos")]
-        view::take_edit_shortcuts(&window);
+        if matches!(kind, Kind::Hosted) {
+            view::take_edit_shortcuts(&window);
+        }
         let timer = window.create_timer(CHECK)?;
         let editor_window = Self {
             window,
@@ -246,9 +300,12 @@ impl<S: 'static> EditorWindow<S> {
             renderer: RefCell::new(renderer),
             content,
             context,
+            kind,
+            beside: RefCell::new(Vec::new()),
             shown: RefCell::new(Vec::new()),
             redraw_at: Cell::new(None),
             input: RefCell::new(RawInput::default()),
+            hovered: RefCell::new(Vec::new()),
             pointer: Cell::new(None),
             modifiers: Cell::new(Modifiers::default()),
             cursor: Cell::new(MouseCursor::Default),
@@ -257,9 +314,15 @@ impl<S: 'static> EditorWindow<S> {
             failure_logged: Cell::new(false),
             _timer: timer,
         };
-        // The view is in the host's view already, and shows with this frame.
+        // The view is in its window already, and shows with this frame.
         editor_window.frame(Presenting::Always)?;
         Ok(editor_window)
+    }
+
+    /// Whether this window is the editor itself, in the host's view or a window of its own, whose size and zoom the
+    /// editor keeps.
+    fn is_editor(&self) -> bool {
+        !matches!(self.kind, Kind::Beside { .. })
     }
 
     /// Draws a frame as `frame` does, and logs the first that fails.
@@ -308,12 +371,19 @@ impl<S: 'static> EditorWindow<S> {
             self.redraw_at.set(Some(Instant::now()));
             return Ok(());
         }
+        // Once its window is on the screen, a window beside the editor goes over the window that opened it.
+        if let Kind::Beside { over, floated, .. } = &self.kind
+            && !floated.get()
+        {
+            floated.set(view::float_over(&self.window, over));
+        }
         let size = self.window.size();
-        let logical = vec2(size.logical.width as f32, size.logical.height as f32);
+        let in_view = vec2(size.logical.width as f32, size.logical.height as f32);
         let mut input = self.input.take();
         input.time = Some(self.start.elapsed().as_secs_f64());
+        input.hovered_files.clone_from(&self.hovered.borrow());
         let zoom = self.egui.zoom_factor();
-        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, logical / zoom));
+        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, in_view / zoom));
         input
             .viewports
             .entry(ViewportId::ROOT)
@@ -324,20 +394,34 @@ impl<S: 'static> EditorWindow<S> {
             shown.clear();
             shown.extend(self.values());
         }
+        let fit = view::fit_size(&self.window);
         // egui runs a frame again when a widget asks, as a grid does when first shown, with the input in the first pass
         // only: what each pass asked for is kept, not just the last pass's.
-        let mut resize = None;
-        let mut after: Vec<After<S>> = Vec::new();
+        let mut asked = Asked {
+            resize: None,
+            after: Vec::new(),
+            windows: Vec::new(),
+        };
         let output = {
             let mut content = self.content.borrow_mut();
             let content = &mut *content;
-            content.zoom = zoom;
+            if self.is_editor() {
+                content.zoom = zoom;
+            }
+            let mut beside_update = match &self.kind {
+                Kind::Beside { update, .. } => Some(update.borrow_mut()),
+                Kind::Hosted | Kind::Standalone => None,
+            };
             self.egui.run_ui(input, |ui| {
-                let mut frame = Frame::new(&self.context, logical, zoom);
-                (content.update)(ui, &mut content.state, &mut frame);
-                let (asked, deferred) = frame.finish();
-                resize = asked.or(resize);
-                after.extend(deferred);
+                let mut frame = Frame::new(&self.context, in_view, fit, zoom);
+                match beside_update.as_mut() {
+                    Some(update) => update(ui, &mut content.state, &mut frame),
+                    None => (content.update)(ui, &mut content.state, &mut frame),
+                }
+                let pass = frame.finish();
+                asked.resize = pass.resize.or(asked.resize);
+                asked.after.extend(pass.after);
+                asked.windows.extend(pass.windows);
             })
         };
         let repaint = output
@@ -350,10 +434,10 @@ impl<S: 'static> EditorWindow<S> {
             }
         }
         let typing = self.egui.egui_wants_keyboard_input();
-        if self.typing.replace(typing) != typing {
+        if self.typing.replace(typing) != typing && matches!(self.kind, Kind::Hosted) {
             view::set_typing(&self.window, typing);
         }
-        let cursor = mouse_cursor(output.platform_output.cursor_icon);
+        let cursor = input::mouse_cursor(output.platform_output.cursor_icon);
         if self.cursor.replace(cursor) != cursor {
             self.window.set_mouse_cursor(cursor)?;
         }
@@ -369,28 +453,65 @@ impl<S: 'static> EditorWindow<S> {
             Some(delay) => self.redraw_at.set(Instant::now().checked_add(delay)),
             None => {}
         }
-        if let Some(asked) = resize {
-            // The host is asked for the new size, and the view takes it once the host agrees.
-            self.window
-                .resize(LogicalSize::new(f64::from(asked.x), f64::from(asked.y)))?;
+        if let Some(size) = asked.resize {
+            // In the host's view the host is asked for the new size, and the view takes it once the host agrees; a
+            // window of its own takes it at once.
+            self.window.resize(logical(size))?;
         }
-        for run in after {
+        for run in asked.after {
             run(&self.window, &self.context, &self.content);
             self.window.request_redraw();
+        }
+        for window in asked.windows {
+            self.open_beside(window);
         }
         Ok(())
     }
 
-    fn on_mouse(&self, event: MouseEvent) {
+    /// Opens `asked` beside this window, over it, or brings the window of its title to the front.
+    fn open_beside(&self, asked: Auxiliary<S>) {
+        let mut beside = self.beside.borrow_mut();
+        beside.retain(|open| open.window.is_open());
+        if let Some(open) = beside.iter().find(|open| open.title == asked.title) {
+            let _ = open.window.show();
+            return;
+        }
+        let settings = WindowSettings::new()
+            .with_title(asked.title.as_str())
+            .with_size(logical(asked.size))
+            .with_resizable(false);
+        let kind = Kind::Beside {
+            update: RefCell::new(asked.update),
+            over: self.window.platform_handle(),
+            floated: Cell::new(false),
+        };
+        let opened = create(
+            settings,
+            Host::default(),
+            Rc::clone(&self.content),
+            self.context.clone(),
+            kind,
+        )
+        .and_then(|window| window.show().map(|()| window).map_err(not_opened));
+        match opened {
+            Ok(window) => {
+                beside.push(Beside {
+                    title: asked.title,
+                    window,
+                });
+            }
+            Err(error) => log::error!("{error}"),
+        }
+    }
+
+    fn on_mouse(&self, event: MouseEvent) -> EventStatus {
         match event {
             MouseEvent::CursorMoved {
                 position,
                 modifiers,
             } => {
                 self.set_modifiers(&modifiers);
-                let position = self.points(position);
-                self.pointer.set(Some(position));
-                self.push(egui::Event::PointerMoved(position));
+                self.pointer_to(position);
             }
             MouseEvent::ButtonPressed { button, modifiers } => {
                 self.button(button, true, &modifiers);
@@ -425,19 +546,57 @@ impl<S: 'static> EditorWindow<S> {
                 self.pointer.set(None);
                 self.push(egui::Event::PointerGone);
             }
+            MouseEvent::DragEntered {
+                position,
+                modifiers,
+                data,
+            }
+            | MouseEvent::DragMoved {
+                position,
+                modifiers,
+                data,
+            } if matches!(self.kind, Kind::Standalone) => {
+                self.set_modifiers(&modifiers);
+                self.pointer_to(position);
+                *self.hovered.borrow_mut() = input::hovered_files(&data);
+                return EventStatus::AcceptDrop(DropEffect::Copy);
+            }
+            MouseEvent::DragDropped {
+                position,
+                modifiers,
+                data,
+            } if matches!(self.kind, Kind::Standalone) => {
+                self.set_modifiers(&modifiers);
+                self.pointer_to(position);
+                self.hovered.borrow_mut().clear();
+                self.input.borrow_mut().dropped_files = input::dropped_files(&data);
+                return EventStatus::AcceptDrop(DropEffect::Copy);
+            }
+            MouseEvent::DragLeft => {
+                self.hovered.borrow_mut().clear();
+            }
             _ => {}
         }
+        EventStatus::Captured
     }
 
-    /// Passes a key to the field being typed in, if there is one; otherwise it goes to the host.
+    /// Moves the pointer to `position`.
+    fn pointer_to(&self, position: PhysicalPosition<f64>) {
+        let position = self.points(position);
+        self.pointer.set(Some(position));
+        self.push(egui::Event::PointerMoved(position));
+    }
+
+    /// Passes a key to egui: in the host's view only to the field being typed in, if there is one, and otherwise to
+    /// the host.
     fn on_key(&self, event: KeyboardEvent) -> EventStatus {
-        if !self.egui.egui_wants_keyboard_input() {
+        if matches!(self.kind, Kind::Hosted) && !self.egui.egui_wants_keyboard_input() {
             return EventStatus::Ignored;
         }
         self.set_modifiers(&event.modifiers);
         let pressed = event.state == KeyState::Down;
         let modifiers = self.modifiers.get();
-        if let Some(key) = egui_key(&event.key) {
+        if let Some(key) = input::egui_key(&event.key) {
             self.push(egui::Event::Key {
                 key,
                 physical_key: None,
@@ -449,7 +608,7 @@ impl<S: 'static> EditorWindow<S> {
         if let Key::Character(text) = &event.key
             && pressed
         {
-            match typed(&modifiers) {
+            match input::typed(&modifiers) {
                 Typed::Shortcut => self.edit(text),
                 Typed::Text => self.push(egui::Event::Text(text.clone())),
                 #[cfg(target_os = "macos")]
@@ -559,7 +718,7 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 new_size.logical.width as f32,
                 new_size.logical.height as f32,
             );
-            if logical.x > 0.0 && logical.y > 0.0 {
+            if self.is_editor() && logical.x > 0.0 && logical.y > 0.0 {
                 self.content.borrow_mut().size = logical;
             }
             self.logged_frame(Presenting::Always)
@@ -569,9 +728,9 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
     fn on_event(&self, event: Event) -> EventStatus {
         panics::caught(EventStatus::Ignored, || match event {
             Event::Mouse(mouse) => {
-                self.on_mouse(mouse);
+                let status = self.on_mouse(mouse);
                 self.window.request_redraw();
-                EventStatus::Captured
+                status
             }
             Event::Window(WindowEvent::Focused) => {
                 self.input.borrow_mut().focused = true;
@@ -581,7 +740,7 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 self.input.borrow_mut().focused = false;
                 // The host has taken the keyboard back: the typing ends, and a click on a field starts it again.
                 #[cfg(windows)]
-                {
+                if matches!(self.kind, Kind::Hosted) {
                     self.egui.memory_mut(|memory| memory.stop_text_input());
                     self.window.request_redraw();
                 }
@@ -609,74 +768,5 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 self.window.request_redraw();
             }
         })
-    }
-}
-
-/// What a character key typed into a field is, by the modifiers held.
-enum Typed {
-    /// An edit shortcut: copy, cut, paste.
-    Shortcut,
-    /// The character itself.
-    Text,
-    /// Neither: a key with Control on macOS, which a field does not take.
-    #[cfg(target_os = "macos")]
-    Neither,
-}
-
-/// A key with ⌘ is a shortcut, one with Control is neither, and any other is text.
-#[cfg(target_os = "macos")]
-fn typed(modifiers: &Modifiers) -> Typed {
-    if modifiers.command {
-        Typed::Shortcut
-    } else if modifiers.ctrl {
-        Typed::Neither
-    } else {
-        Typed::Text
-    }
-}
-
-/// A key with Ctrl is a shortcut, unless with Alt too: Windows sends AltGr, which types characters on many keyboards,
-/// as Ctrl and Alt.
-#[cfg(windows)]
-fn typed(modifiers: &Modifiers) -> Typed {
-    if modifiers.ctrl && !modifiers.alt {
-        Typed::Shortcut
-    } else {
-        Typed::Text
-    }
-}
-
-/// The egui key for a key a field takes: editing and moving keys, and characters, as in Command-A.
-fn egui_key(key: &Key) -> Option<egui::Key> {
-    match key {
-        Key::Named(NamedKey::Enter) => Some(egui::Key::Enter),
-        Key::Named(NamedKey::Tab) => Some(egui::Key::Tab),
-        Key::Named(NamedKey::Escape) => Some(egui::Key::Escape),
-        Key::Named(NamedKey::Backspace) => Some(egui::Key::Backspace),
-        Key::Named(NamedKey::Delete) => Some(egui::Key::Delete),
-        Key::Named(NamedKey::ArrowLeft) => Some(egui::Key::ArrowLeft),
-        Key::Named(NamedKey::ArrowRight) => Some(egui::Key::ArrowRight),
-        Key::Named(NamedKey::ArrowUp) => Some(egui::Key::ArrowUp),
-        Key::Named(NamedKey::ArrowDown) => Some(egui::Key::ArrowDown),
-        Key::Named(NamedKey::Home) => Some(egui::Key::Home),
-        Key::Named(NamedKey::End) => Some(egui::Key::End),
-        Key::Character(text) => egui::Key::from_name(&text.to_uppercase()),
-        Key::Named(_) => None,
-    }
-}
-
-/// The cursor for what egui asks.
-fn mouse_cursor(icon: egui::CursorIcon) -> MouseCursor {
-    match icon {
-        egui::CursorIcon::PointingHand => MouseCursor::Hand,
-        egui::CursorIcon::Text => MouseCursor::Text,
-        egui::CursorIcon::ResizeVertical | egui::CursorIcon::ResizeRow => MouseCursor::NsResize,
-        egui::CursorIcon::ResizeHorizontal | egui::CursorIcon::ResizeColumn => {
-            MouseCursor::EwResize
-        }
-        egui::CursorIcon::ResizeNwSe => MouseCursor::NwseResize,
-        egui::CursorIcon::Grab => MouseCursor::Hand,
-        egui::CursorIcon::Grabbing => MouseCursor::HandGrabbing,
-        _ => MouseCursor::Default,
     }
 }
