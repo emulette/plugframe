@@ -1,0 +1,180 @@
+//! plugframe's probe: a plugin with every feature plugframe has, to check plugframe in hosts and in its bundle tests,
+//! not to learn from (the examples are for that). It is a gain with a lookahead: the output is the input times the
+//! gain, ramped over 10 ms as it changes, delayed by the lookahead, which is the plugin's latency. The lookahead is not
+//! automatable, and changing it tells the host the new latency. It has factory presets, an analysis AudioSuite plugin
+//! that notes the peak of each clip, and an editor that shows what the processor last saw of the host, to check a host
+//! against.
+mod analysis;
+mod editor;
+mod seen;
+
+use std::sync::Arc;
+
+use analysis::{ClipPeak, LastPeak};
+use seen::Seen;
+
+use plugframe::{
+    Analysis, Automation, Block, Editor, Param, Parameter, Parameters, Plugin, PluginError, Preset,
+    Processor, Range, Setup, Smoothed,
+};
+use plugframe_clap::ClapPlugin;
+use plugframe_clap::features;
+use plugframe_vst3::Vst3Plugin;
+
+/// The lookahead choices, in samples.
+pub const LOOKAHEAD_SAMPLES: [u32; 3] = [0, 64, 256];
+
+const PARAMETERS: [Parameter; 2] = [
+    Parameter::new(
+        "gain",
+        "Gain",
+        Range::Linear {
+            min: -24.0,
+            max: 12.0,
+        },
+        0.0,
+    )
+    .with_unit("dB"),
+    Parameter::new(
+        "lookahead",
+        "Lookahead",
+        Range::Choice(&["Off", "64", "256"]),
+        0.0,
+    )
+    .with_short_name("Look")
+    .with_automation(Automation::ChangesLatency),
+];
+/// The gain in dB.
+pub const GAIN: Param<f64> = Param::new(&PARAMETERS, 0);
+/// The lookahead's choice, an index into `LOOKAHEAD_SAMPLES`.
+pub const LOOKAHEAD: Param<usize> = Param::new(&PARAMETERS, 1);
+/// The host's bypass, which plugframe adds after the plugin's parameters.
+pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
+/// The factory presets: the editor's menu and an AU host's list them.
+pub const PRESETS: [Preset; 2] = [
+    Preset::new("Quiet", &[("gain", -12.0)]),
+    Preset::new("Look ahead", &[("lookahead", 2.0)]),
+];
+
+pub struct Probe {
+    /// The peak of the last clip analysed.
+    last_peak: Arc<LastPeak>,
+    /// What the processor last saw of the host.
+    seen: Arc<Seen>,
+}
+
+impl Probe {
+    /// The peak of the last clip analysed, in dBFS; `None` before one was.
+    pub fn last_peak_db(&self) -> Option<f64> {
+        self.last_peak.db()
+    }
+}
+
+impl Plugin for Probe {
+    const NAME: &'static str = "plugframe Probe";
+    const VENDOR: &'static str = "plugframe";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+    const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+    const PRESETS: &'static [Preset] = &PRESETS;
+
+    type Processor = GainProcessor;
+
+    fn new() -> Self {
+        Probe {
+            last_peak: Arc::default(),
+            seen: Arc::default(),
+        }
+    }
+
+    fn processor(
+        &self,
+        setup: &Setup,
+        parameters: &Parameters,
+    ) -> Result<GainProcessor, PluginError> {
+        let latency = self.latency(setup, parameters);
+        self.seen.made(setup.sample_rate, latency);
+        let latency = latency as usize;
+        Ok(GainProcessor {
+            gain: Smoothed::new(
+                linear(parameters.value(GAIN)),
+                RAMP_SECONDS,
+                setup.sample_rate,
+            ),
+            lines: vec![vec![0.0; latency + 1]; setup.channels],
+            position: 0,
+            seen: Arc::clone(&self.seen),
+        })
+    }
+
+    fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
+        LOOKAHEAD_SAMPLES[parameters.value(LOOKAHEAD)]
+    }
+
+    fn editor(&self) -> Option<Box<dyn Editor>> {
+        Some(Box::new(editor::editor(
+            Arc::clone(&self.last_peak),
+            Arc::clone(&self.seen),
+        )))
+    }
+
+    fn analysis(&self) -> Option<Box<dyn Analysis>> {
+        Some(Box::new(ClipPeak::new(Arc::clone(&self.last_peak))))
+    }
+}
+
+impl Vst3Plugin for Probe {
+    const CLASS_ID: [u32; 4] = [0x5046_5052, 0x4F42_0001, 0x6E19_C4A7, 0x3B58_92D0];
+    const SUBCATEGORIES: &'static str = "Fx|Tools";
+}
+
+impl ClapPlugin for Probe {
+    const ID: &'static str = "dev.plugframe.probe";
+    const DESCRIPTION: &'static str = "A gain with a lookahead that changes the latency";
+    const FEATURES: &'static [&'static std::ffi::CStr] = &[features::UTILITY];
+}
+
+/// How long the gain takes to move to a new value.
+pub const RAMP_SECONDS: f64 = 0.01;
+
+/// `db` as a linear gain.
+fn linear(db: f64) -> f32 {
+    10f64.powf(db / 20.0) as f32
+}
+
+/// The gain, ramped, through a delay line as long as the lookahead it was made with.
+pub struct GainProcessor {
+    gain: Smoothed,
+    lines: Vec<Vec<f32>>,
+    position: usize,
+    seen: Arc<Seen>,
+}
+
+impl Processor for GainProcessor {
+    fn process(&mut self, block: &mut Block<'_, '_>) {
+        self.seen.see(block);
+        self.gain.set_target(linear(block.plain(GAIN)));
+        let slots = self.lines.first().map_or(1, Vec::len);
+        let frames = block.frames();
+        let channels = block.channels();
+        for frame in 0..frames {
+            let gain = self.gain.advance();
+            let next = (self.position + 1) % slots;
+            for (line, channel) in self.lines.iter_mut().zip(channels.iter_mut()) {
+                line[self.position] = channel[frame];
+                channel[frame] = line[next] * gain;
+            }
+            self.position = next;
+        }
+    }
+
+    fn reset(&mut self) {
+        for line in &mut self.lines {
+            line.fill(0.0);
+        }
+        self.position = 0;
+    }
+}
+
+plugframe_vst3::export!(Probe);
+plugframe_clap::export!(Probe);
+plugframe_glue::export!(Probe);

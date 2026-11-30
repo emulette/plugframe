@@ -1,0 +1,151 @@
+//! A factory preset: a name and the plain values it gives the plugin's parameters by id, those it does not name at
+//! their defaults; parameters excluded from presets stay as they are. The host bypass is no part of one. The editor
+//! applies one as the user's edits; an AU host lists the plugin's in its preset menu.
+
+use crate::errors;
+use crate::parameter::Parameter;
+
+/// One of the plugin's factory presets.
+#[derive(Debug, Clone, Copy)]
+pub struct Preset {
+    pub name: &'static str,
+    /// Each parameter's id and plain value.
+    pub values: &'static [(&'static str, f64)],
+}
+
+impl Preset {
+    pub const fn new(name: &'static str, values: &'static [(&'static str, f64)]) -> Self {
+        Self { name, values }
+    }
+
+    /// The plain value the preset gives `parameter`: its own, or the parameter's default.
+    pub fn value(&self, parameter: &Parameter) -> f64 {
+        self.values
+            .iter()
+            .find(|(id, _)| *id == parameter.id)
+            .map_or(parameter.default, |(_, value)| *value)
+    }
+}
+
+/// The values of the parameters presets hold, as the editor takes them at run time: what the user saves as a preset
+/// of their own, or what an A/B comparison keeps in each slot. A text of one `<id> = <plain value>` a line keeps it in a
+/// file.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Settings {
+    /// Each parameter's id and plain value.
+    pub values: Vec<(String, f64)>,
+}
+
+impl Settings {
+    /// The plain value the settings give `parameter`: their own, or the parameter's default.
+    pub fn value(&self, parameter: &Parameter) -> f64 {
+        self.values
+            .iter()
+            .find(|(id, _)| id == parameter.id)
+            .map_or(parameter.default, |(_, value)| *value)
+    }
+
+    /// The settings as text, one `<id> = <plain value>` a line.
+    pub fn to_text(&self) -> String {
+        self.values
+            .iter()
+            .map(|(id, value)| format!("{id} = {value}\n"))
+            .collect()
+    }
+
+    /// The settings of `text` as `to_text` writes it; a line that is not `<id> = <number>` is left out.
+    pub fn from_text(text: &str) -> Self {
+        let values = text
+            .lines()
+            .filter_map(|line| {
+                let (id, value) = line.split_once('=')?;
+                let value: f64 = value.trim().parse().ok()?;
+                value.is_finite().then(|| (id.trim().to_owned(), value))
+            })
+            .collect();
+        Self { values }
+    }
+}
+
+/// Panics if a preset of `presets` names an id none of `parameters` has, as a misspelt one, or one excluded from
+/// presets. Evaluated as a constant, it stops the plugin's build.
+pub(crate) const fn check(parameters: &[Parameter], presets: &[Preset]) {
+    let mut preset = 0;
+    while preset < presets.len() {
+        let values = presets[preset].values;
+        let mut value = 0;
+        while value < values.len() {
+            let mut found = false;
+            let mut index = 0;
+            while index < parameters.len() {
+                found |=
+                    parameters[index].in_presets && same(parameters[index].id, values[value].0);
+                index += 1;
+            }
+            if !found {
+                panic!("{}", errors::PRESET_ID_UNKNOWN);
+            }
+            value += 1;
+        }
+        preset += 1;
+    }
+}
+
+const fn same(one: &str, other: &str) -> bool {
+    let (one, other) = (one.as_bytes(), other.as_bytes());
+    if one.len() != other.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < one.len() {
+        if one[index] != other[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parameter::Range;
+
+    const LIST: [Parameter; 2] = [
+        Parameter::new(
+            "gain",
+            "Gain",
+            Range::Linear {
+                min: -24.0,
+                max: 12.0,
+            },
+            0.0,
+        ),
+        Parameter::new("phase", "Phase", Range::Toggle, 0.0),
+    ];
+
+    #[test]
+    fn a_preset_gives_its_values_and_the_defaults_of_the_rest() {
+        let preset = Preset::new("Quiet", &[("gain", -12.0)]);
+        check(&LIST, &[preset]);
+        assert_eq!(preset.value(&LIST[0]), -12.0);
+        assert_eq!(preset.value(&LIST[1]), 0.0);
+    }
+
+    #[test]
+    fn settings_read_back_from_their_text_and_give_defaults_for_the_rest() {
+        let settings = Settings {
+            values: vec![("gain".to_owned(), -6.5)],
+        };
+        let read = Settings::from_text(&format!("{}phase = oops\n\n", settings.to_text()));
+        assert_eq!(read, settings);
+        assert_eq!(read.value(&LIST[0]), -6.5);
+        assert_eq!(read.value(&LIST[1]), 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "names no parameter")]
+    fn a_misspelt_id_fails_the_check() {
+        check(&LIST, &[Preset::new("Loud", &[("gian", 6.0)])]);
+    }
+}

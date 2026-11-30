@@ -1,0 +1,65 @@
+//! The fixed-size strings VST3 structures hold: UTF-8 `char8` arrays and UTF-16 `TChar` arrays, both nul-terminated.
+//! A text cut to fit is cut between characters, so that a host never reads half of one.
+
+use std::ffi::c_char;
+
+use vst3::Steinberg::Vst::TChar;
+
+/// Copies `text` into `target` as UTF-8, its whole characters that fit with its terminating nul.
+pub(super) fn copy_utf8(text: &str, target: &mut [c_char]) {
+    let Some((last, room)) = target.split_last_mut() else {
+        return;
+    };
+    let length = text
+        .char_indices()
+        .map(|(start, character)| start + character.len_utf8())
+        .take_while(|&end| end <= room.len())
+        .last()
+        .unwrap_or(0);
+    for (to, from) in room.iter_mut().zip(&text.as_bytes()[..length]) {
+        *to = *from as c_char;
+    }
+    if let Some(end) = room.get_mut(length) {
+        *end = 0;
+    }
+    *last = 0;
+}
+
+/// Copies `text` into `target` as UTF-16, its whole characters that fit with its terminating nul.
+pub(super) fn copy_utf16(text: &str, target: &mut [TChar]) {
+    let Some((last, room)) = target.split_last_mut() else {
+        return;
+    };
+    let mut length = 0;
+    for character in text.chars() {
+        let mut units = [0; 2];
+        let units = character.encode_utf16(&mut units);
+        let Some(to) = room.get_mut(length..length + units.len()) else {
+            break;
+        };
+        to.copy_from_slice(units);
+        length += units.len();
+    }
+    if let Some(end) = room.get_mut(length) {
+        *end = 0;
+    }
+    *last = 0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_cut_to_fit_keeps_whole_characters() {
+        let mut ascii = [1 as c_char; 4];
+        copy_utf8("Gain", &mut ascii);
+        assert_eq!(ascii, [b'G', b'a', b'i', 0].map(|byte| byte as c_char));
+        let mut utf8 = [1 as c_char; 5];
+        copy_utf8("게인", &mut utf8);
+        assert_eq!(&utf8[..4], [0xEA, 0xB2, 0x8C, 0].map(|byte| byte as c_char));
+        let mut utf16 = [1; 3];
+        copy_utf16("a🎚", &mut utf16);
+        assert_eq!(utf16, [u16::from(b'a'), 0, 0]);
+    }
+}

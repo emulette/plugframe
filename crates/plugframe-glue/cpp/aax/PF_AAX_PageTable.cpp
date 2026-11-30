@@ -1,0 +1,66 @@
+// Writes the plugin's control surface page table, which Pro Tools reads from the bundle: one control a page, every
+// parameter in the plugin's order, then the master bypass, for each of the plugin's ids, the analysis plugin's among them. Every parameter needs a page,
+// automatable or not. CMake runs it as it builds the bundle, linked with the plugin's Rust library, which knows the
+// parameters.
+
+#include <array>
+#include <cstdio>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "PF_AAX_Config.h"
+#include "plugframe.h"
+
+namespace
+{
+
+/// The master bypass's id, the SDK's cDefaultMasterBypassID, which lives in its library this tool does not link.
+const char* const cPF_MasterBypassID = "MasterBypassID";
+
+/// id, a four-character code, as text.
+std::string Code(AAX_CTypeID id)
+{
+	return std::string{ static_cast<char>(id >> 24), static_cast<char>(id >> 16), static_cast<char>(id >> 8),
+		                static_cast<char>(id) };
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+	if (argc != 2)
+	{
+		std::fputs("usage: PF_AAX_PageTable <output file>\n", stderr);
+		return 2;
+	}
+	PfPlugin* const plugin = plugframe_new("AAX page table");
+	std::ofstream out(argv[1]);
+	out << "<?xml version='1.0' encoding='US-ASCII' standalone='yes'?>\n<PageTables vers='6.4.0.89'>\n";
+	out << "\t<PageTableLayouts>\n";
+	std::vector<AAX_CTypeID> ids{ cPF_PlugInID_Mono, cPF_PlugInID_Stereo };
+#if PF_AAX_HAS_AUDIOSUITE
+	ids.push_back(cPF_PlugInID_AudioSuite_Mono);
+	ids.push_back(cPF_PlugInID_AudioSuite_Stereo);
+#endif
+#if PF_AAX_HAS_ANALYSIS
+	ids.push_back(cPF_PlugInID_Analysis);
+#endif
+	for (const AAX_CTypeID id : ids)
+		out << "\t\t<Plugin manID='" << Code(cPF_ManufacturerID) << "' prodID='" << Code(cPF_ProductID)
+		    << "' plugID='" << Code(id) << "'>\n\t\t\t<Layout>PlugframeLayout</Layout>\n\t\t</Plugin>\n";
+	out << "\t\t<PTLayout name='PlugframeLayout'>\n\t\t\t<PageTable type='Av18' pgsz='24'/>\n";
+	out << "\t\t\t<PageTable type='PgTL' pgsz='1'>\n";
+	const uint32_t count = plugframe_parameter_count(plugin);
+	for (uint32_t index = 0; index <= count; index++)
+	{
+		std::array<char, 256> id{};
+		if (index < count)
+			plugframe_parameter_label(plugin, index, PF_LABEL_ID, id.data(), id.size());
+		const std::string name = index < count ? std::string(id.data()) : std::string(cPF_MasterBypassID);
+		out << "\t\t\t\t<Page num='" << index + 1 << "'>\n\t\t\t\t\t<ID>" << name << "</ID>\n\t\t\t\t</Page>\n";
+	}
+	out << "\t\t\t</PageTable>\n\t\t</PTLayout>\n\t</PageTableLayouts>\n</PageTables>\n";
+	plugframe_free(plugin);
+	return out.good() ? 0 : 1;
+}

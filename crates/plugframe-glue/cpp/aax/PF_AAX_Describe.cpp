@@ -1,0 +1,146 @@
+// The plugin as Pro Tools discovers it: a mono and a stereo version, processing in the data model (the SDK's
+// monolithic parameters) with the transport, and asked to process over silence too, where a tail or a delay still
+// sounds; for a plugin with a processing AudioSuite plugin, each version runs offline as AudioSuite too, with the same
+// processing. A plugin with an analysis has an
+// analysis AudioSuite plugin too, an effect of its own, which hands the clips selected to it through the host
+// processor. Each window is the plugin's editor.
+
+#include <string>
+
+#include "AAX_Exception.h"
+#include "AAX_ICollection.h"
+#include "AAX_IComponentDescriptor.h"
+#include "AAX_IEffectDescriptor.h"
+#include "AAX_IPropertyMap.h"
+#include "PF_AAX_Config.h"
+#include "PF_AAX_GUI.h"
+#include "PF_AAX_HostProcessor.h"
+#include "PF_AAX_Parameters.h"
+
+namespace
+{
+
+/// One component, for stemFormat in and out. It registers the render context as the SDK's monolithic parameters lay
+/// it out, with the transport node.
+AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemFormat stemFormat, AAX_CTypeID plugInID,
+                             AAX_CTypeID audioSuiteID)
+{
+	AAX_CheckedResult err;
+	AAX_IComponentDescriptor* const component = ioDescriptor->NewComponentDescriptor();
+	if (!component)
+		return AAX_ERROR_NULL_OBJECT;
+
+	// The context fields the monolithic render call expects; the ones plugframe does not use hold placeholders.
+	err = component->AddPrivateData(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mGlobalNode), sizeof(float),
+	                                AAX_ePrivateDataOptions_DefaultOptions);
+	err = component->AddPrivateData(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mInputNode), sizeof(float),
+	                                AAX_ePrivateDataOptions_DefaultOptions);
+	err = component->AddMIDINode(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mTransportNode),
+	                             AAX_eMIDINodeType_Transport, "Transport", 0xffff);
+	for (int32_t index = 0; index < kMaxAdditionalMIDINodes; index++)
+	{
+		const AAX_CFieldIndex field =
+			index + static_cast<AAX_CFieldIndex>(offsetof(AAX_SInstrumentRenderInfo, mAdditionalInputMIDINodes) /
+			                                      sizeof(void*));
+		err = component->AddPrivateData(field, sizeof(float), AAX_ePrivateDataOptions_DefaultOptions);
+	}
+	err = component->AddAudioIn(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mAudioInputs));
+	err = component->AddAudioOut(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mAudioOutputs));
+	err = component->AddAudioBufferLength(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mNumSamples));
+	err = component->AddClock(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mClock));
+	err = component->AddPrivateData(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mMeters), sizeof(float),
+	                                AAX_ePrivateDataOptions_DefaultOptions);
+	err = component->AddPrivateData(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mPrivateData),
+	                                sizeof(AAX_SInstrumentPrivateData), AAX_ePrivateDataOptions_DefaultOptions);
+	err = component->AddDataInPort(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mCurrentStateNum), sizeof(uint64_t));
+
+	AAX_IPropertyMap* const properties = component->NewPropertyMap();
+	if (!properties)
+		return AAX_ERROR_NULL_OBJECT;
+	err = properties->AddProperty(AAX_eProperty_InputStemFormat, static_cast<int32_t>(stemFormat));
+	err = properties->AddProperty(AAX_eProperty_OutputStemFormat, static_cast<int32_t>(stemFormat));
+	err = properties->AddProperty(AAX_eProperty_CanBypass, true);
+	err = properties->AddProperty(AAX_eProperty_Constraint_Location, AAX_eConstraintLocationMask_DataModel);
+	err = properties->AddProperty(AAX_eProperty_UsesTransport, true);
+	err = properties->AddProperty(AAX_eProperty_Constraint_AlwaysProcess, true);
+	err = properties->AddProperty(AAX_eProperty_ManufacturerID, static_cast<int32_t>(cPF_ManufacturerID));
+	err = properties->AddProperty(AAX_eProperty_ProductID, static_cast<int32_t>(cPF_ProductID));
+	err = properties->AddProperty(AAX_eProperty_PlugInID_Native, static_cast<int32_t>(plugInID));
+#if PF_AAX_HAS_AUDIOSUITE
+	err = properties->AddProperty(AAX_eProperty_PlugInID_AudioSuite, static_cast<int32_t>(audioSuiteID));
+#else
+	static_cast<void>(audioSuiteID);
+#endif
+	err = component->AddProcessProc_Native(AAX_CMonolithicParameters::StaticRenderAudio, properties);
+	err = ioDescriptor->AddComponent(component);
+	return err;
+}
+
+#if PF_AAX_HAS_ANALYSIS
+/// The analysis AudioSuite plugin: mono or stereo clips, analysed by its Analyze button (the host enables the button
+/// only for an optional analysis; it analyses before rendering too), with nothing to preview since it changes nothing,
+/// and without handles, so that only the clip itself is analysed; its data model and window are the plugin's.
+AAX_Result DescribeAnalysis(AAX_ICollection* outCollection)
+{
+	AAX_CheckedResult err;
+	AAX_IEffectDescriptor* const effect = outCollection->NewDescriptor();
+	if (!effect)
+		return AAX_ERROR_NULL_OBJECT;
+	AAX_IPropertyMap* const properties = effect->NewPropertyMap();
+	if (!properties)
+		return AAX_ERROR_NULL_OBJECT;
+	err = properties->AddProperty(AAX_eProperty_ManufacturerID, static_cast<int32_t>(cPF_ManufacturerID));
+	err = properties->AddProperty(AAX_eProperty_ProductID, static_cast<int32_t>(cPF_ProductID));
+	err = properties->AddProperty(AAX_eProperty_PlugInID_AudioSuite, static_cast<int32_t>(cPF_PlugInID_Analysis));
+	err = properties->AddProperty(AAX_eProperty_NumberOfInputs, 2);
+	err = properties->AddProperty(AAX_eProperty_NumberOfOutputs, 2);
+	err = properties->AddProperty(AAX_eProperty_OptionalAnalysis, true);
+	err = properties->AddProperty(AAX_eProperty_DisablePreview, true);
+	err = properties->AddProperty(AAX_eProperty_DisableHandles, true);
+	const std::string name = std::string(cPF_Name) + " Analysis";
+	err = effect->AddName(name.c_str());
+	err = effect->AddCategory(AAX_ePlugInCategory_Effect);
+	err = effect->AddResourceInfo(AAX_eResourceType_PageTable, "PF_Pages.xml");
+	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_Parameters::Create), kAAX_ProcPtrID_Create_EffectParameters);
+	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_HostProcessor::Create), kAAX_ProcPtrID_Create_HostProcessor);
+	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_GUI::Create), kAAX_ProcPtrID_Create_EffectGUI);
+	err = effect->SetProperties(properties);
+	err = outCollection->AddEffect(cPF_AnalysisEffectID, effect);
+	return err;
+}
+#endif
+
+} // namespace
+
+AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
+{
+	AAX_CheckedResult err;
+	AAX_IEffectDescriptor* const effect = outCollection->NewDescriptor();
+	if (!effect)
+		return AAX_ERROR_NULL_OBJECT;
+
+	err = effect->AddName(cPF_Name);
+	for (const char* const* name = cPF_ShortNames; *name; name++)
+		err = effect->AddName(*name);
+	err = effect->AddCategory(cPF_Category);
+	err = effect->AddResourceInfo(AAX_eResourceType_PageTable, "PF_Pages.xml");
+	err = DescribeComponent(effect, AAX_eStemFormat_Mono, cPF_PlugInID_Mono, cPF_PlugInID_AudioSuite_Mono);
+	err = DescribeComponent(effect, AAX_eStemFormat_Stereo, cPF_PlugInID_Stereo, cPF_PlugInID_AudioSuite_Stereo);
+	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_Parameters::Create), kAAX_ProcPtrID_Create_EffectParameters);
+	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_GUI::Create), kAAX_ProcPtrID_Create_EffectGUI);
+	// The transport state notifications, which alone say whether Pro Tools records.
+	AAX_IPropertyMap* const properties = effect->NewPropertyMap();
+	if (!properties)
+		return AAX_ERROR_NULL_OBJECT;
+	err = properties->AddProperty(AAX_eProperty_ObservesTransportState, true);
+	err = effect->SetProperties(properties);
+	err = outCollection->AddEffect(cPF_EffectID, effect);
+#if PF_AAX_HAS_ANALYSIS
+	err = DescribeAnalysis(outCollection);
+#endif
+
+	err = outCollection->SetManufacturerName(cPF_Vendor);
+	err = outCollection->AddPackageName(cPF_Name);
+	err = outCollection->SetPackageVersion(cPF_PackageVersion);
+	return err;
+}

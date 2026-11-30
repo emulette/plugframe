@@ -1,0 +1,107 @@
+# plugframe
+
+> Rust framework for audio effect plugins: VST3, CLAP, Audio Unit v2 and AAX, with egui editors. plugframe is under
+> development and unreleased; this describes the repository's current code.
+
+Plugins are effects with one main input and output, mono or stereo, processed in place on 32-bit samples. Supported
+targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are macOS's. Development uses Rust 1.99.
+
+## Entry points
+
+- [Overview, setup and what is not supported](README.md)
+- [The start guide and template](template/README.md)
+- Examples, each one idea with a how-to: [gain](examples/gain/README.md) (the first plugin),
+  [meter](examples/meter/README.md) (a worker thread, redraw on data, project-only state),
+  [lookahead](examples/lookahead/README.md) (latency, starts_over, tail, delayed input, processing AudioSuite),
+  [analysis](examples/analysis/README.md) (analysis AudioSuite), [presets](examples/presets/README.md) (factory,
+  default, user presets, A/B)
+- [The probe](tools/probe/src/lib.rs): every feature in one plugin, for checking plugframe, not for learning
+- [Plugin API](crates/plugframe/src/lib.rs)
+- [Changes](CHANGELOG.md)
+
+## Writing a plugin
+
+- Implement `plugframe::Plugin`: `NAME`, `VENDOR`, `VERSION`, `PARAMETERS` (a `&'static [Parameter]`, built with
+  `Parameter::new(id, name, Range, default)` and `with_unit`, `with_short_name`, `with_automation`, `with_decimals`,
+  `with_text(format, parse)` for the plugin's own text, `excluded_from_presets` for a setting presets leave as it is;
+  `Range` is `Linear`, `Logarithmic` (above 0, as a frequency), `Skewed { factor }`, `Steps`, `Toggle` or `Choice`; a
+  range that cannot map its values fails the build), `new`, and `processor`, which allocates on the main thread before
+  processing starts. Optional: `set_role` (an AAX instance's `Role`, AudioSuite or analysis, before it processes or
+  opens its editor), `initial_values` (where a new instance's parameters start, as a user's default preset; hosts still
+  reset a parameter to its declared default), `latency`, `tail`, `save` and `restore` for state beside the parameters,
+  `PRESETS` (factory presets, `Preset::new(name, &[(id, plain)])`, the rest at their defaults; an unknown id fails the
+  build; an AU host lists them, and the editor applies one with `context.apply_preset`), `state_matches` (whether
+  restoring a saved state would leave the plugin's settings as they are, for Pro Tools' Compare; by default whether
+  `save` gives the same bytes), `editor`, `analysis`.
+- Name each parameter with a typed handle made from the list as a constant: `const GAIN: Param<f64> =
+  Param::new(&PARAMETERS, 0)`; `f64` reads a linear, logarithmic or skewed range, `i32` steps, `bool` a toggle, `usize`
+  a choice's index, and a type that does not fit the range fails the build. `Param::bypass(&PARAMETERS)` is the host
+  bypass. `value(param)` and `set_value(param, value)` read and set it as its type, on `Parameters`, `Block` and
+  `EditorContext`; a handle stands for its index wherever plugframe takes one.
+- A parameter's `id` is what sessions save; its numeric id in VST3, CLAP and AU is the id's FNV-1a hash below 2^31. Ids
+  must stay the same across versions, and two parameters may not share a numeric id, nor take the id `bypass`: such a
+  plugin does not build. `Automation::ChangesLatency` makes a parameter not automatable and tells the host the new
+  latency when it changes; the processor made next has it, at once in an AU. The processor reads parameters once a
+  block, not sample by sample.
+- `Processor::process(&mut self, block: &mut Block)` and `Processor::reset(&mut self)`, which clears delay lines and
+  tails as a host's reset asks, must not allocate, free, lock, block, log or do I/O. `Block` gives the channels to
+  process in place, `value(param)`, `plain(index)` and `normalized(index)` of the plugin's parameters, the `Transport`
+  (playing, recording, looping, position, tempo, `beats` in quarter notes, `bar_start`, `time_signature`, `loop_range`
+  in quarter notes, and the timecode from VST3 and AAX hosts; each `None` where the host gives none), the `ProcessMode`,
+  `bypassed()`, `delayed_input(channel)` (the input delayed by the latency, as the bypass gives it, in step with the
+  output, for a delta or a gain match), and `starts_over()`: the block does not follow on from the last (first after a
+  reset, playback starting, a jump while playing), where a processor whose sound must not depend on where playback
+  started resets itself. Denormals are flushed to zero while it runs. It is made and dropped on the main thread, never
+  in a process call; in `ProcessMode::Offline` a block may wait, as for a worker to make room in a ring. plugframe runs
+  the processor while bypassed and replaces its output with the input delayed by the latency.
+- Helpers for the processing: `Smoothed` ramps a value to each new target; `ring::ring` hands blocks of samples with the
+  plugin's own headers, and `ring::queue` records without samples, from the audio thread to a `Worker` thread without
+  allocating or blocking; `state::compress(bytes, level)` shrinks a large state of the plugin's own; `audit` counts
+  allocations on the audio thread in a test binary. Each plugin logs to its own file (`~/Library/Logs/<NAME>` on macOS,
+  `%LOCALAPPDATA%\<NAME>\Logs` on Windows) from its crate's `info` up; a standalone app of the plugin's logs to the same
+  file with `logging::start(name, version, env!("CARGO_CRATE_NAME"), "App")`.
+- Export with `plugframe_vst3::export!(T)` (`T: Vst3Plugin`: `CLASS_ID`, `SUBCATEGORIES`), `plugframe_clap::export!(T)`
+  (`T: ClapPlugin`: `ID`, `DESCRIPTION`, `FEATURES` from `plugframe_clap::features`) and `plugframe_glue::export!(T)`
+  for AU and AAX. The crate is a `cdylib` and a `staticlib`.
+- The manifest's `[package.metadata.plugframe]` gives `name` and `bundle-id`, and optionally `formats` (the VST3 and
+  CLAP bundles to make, `["vst3", "clap"]` by default), `copyright` (shown by the macOS bundles and AAX) and `resources`
+  (files from the package's folder every bundle carries in `Contents/Resources`, as third-party notices); `.au` gives
+  `subtype`, `manufacturer`, `vendor`; `.aax` gives `manufacturer`, `product`, `mono`, `stereo`, `vendor` and `category`
+  (`effect`, `eq`, `dynamics`, `pitch-shift`, `reverb`, `delay`, `modulation`, `harmonic`, `noise-reduction`, `dither`
+  or `sound-field`); `audiosuite-mono` and `audiosuite-stereo` for a processing AudioSuite plugin, `analysis` for a
+  plugin with an `Analysis`, `short-names` (longest first), and `effect-id` and `analysis-effect-id`, by which Pro Tools
+  keeps the plugin's settings (the bundle id, and it with `.analysis`, by default). Codes are four characters.
+
+## Editors
+
+`plugframe_ui::editor(size, state, update)` makes an `EguiEditor`, which plugframe asks for once an instance and keeps
+while it lives, so that its state, size and zoom outlive a window; `update(ui, &mut state, frame)` lays out a frame with
+`plugframe_ui::egui`, which is egui itself, not a wrapper. `plugframe_ui::widgets` gives widgets bound to a parameter's
+handle, which show its name, text and unit and reach the host as edits: `slider` (along the parameter's taper, taking
+typed text), `steps`, `toggle`, `choice` (the system's menu of its labels) and `presets` (the system's menu of the
+plugin's factory presets). For a widget of its own, `frame.context()` reads parameters and edits them with `begin`,
+`set_value`, `set_plain` or `set_normalized`, and `end`, or `edit(param, value)` for a change that is one edit;
+`settings()` and `apply_settings(&settings)` take and give back the values presets hold (`Settings`, as text with
+`to_text`/`from_text`, for the user's preset files and an A/B comparison), and `reset_processor()` has the processor
+start over before its next block, as a Reset button does; `frame.resize`, `frame.menu` and `frame.after` act once the
+frame is drawn: a menu's choice reaches its callback with the editor's state, and `frame.after(run, apply)` runs `run`,
+as `plugframe_ui::dialogs` waiting for the user, then `apply` with what it gave and the state. The editor zooms with
+egui's zoom factor (`ctx.set_zoom_factor`): its layout is in points, and it asks for its points times the zoom with
+`frame.resize`. `editor(...).with_resize_limits(ResizeLimits { min, max, aspect_ratio })` lets VST3 and CLAP hosts
+resize it by the window's edges within those logical-pixel limits; the update lays out whatever size `frame.size()`
+gives. AU and AAX hosts do not resize an editor. plugframe-ui's default feature `default-fonts` carries egui's fonts
+(about 1.4 MB); an editor that sets its own in `with_style` can turn it off. `editor(...).redraw_when(|state| ...)`
+draws the editor again when its state shows something new, as data the processor hands over, rather than at a fixed
+rate.
+
+## Building and checking
+
+- `cargo plugframe bundle` makes `target/bundles/<name>.vst3` and `.clap`, signed ad hoc on macOS; `cargo plugframe
+  validate` runs the VST3 validator and clap-validator, built from source on first use, and pluginval 1.0.4 at
+  strictness 10 on the VST3, downloaded and checked against a fixed SHA-256 on first use.
+- `cargo plugframe au` and `validate-au` (macOS) build the AU with plugframe-glue's C++ and run `auval` and pluginval;
+  validating stops if an AU of the plugin's name is installed in `~/Library/Audio/Plug-Ins/Components` already.
+- `cargo plugframe aax --aax-sdk <folder>` builds the AAX against the developer's AAX SDK. Check it with Avid's AAX
+  Validator and Pro Tools Developer; cargo-plugframe does not run them, and plughost cannot host AAX.
+- Distribution signing (Developer ID, Authenticode, PACE), notarization, installers and third-party notices are the
+  distributor's; plugframe signs ad hoc only.

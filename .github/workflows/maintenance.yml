@@ -1,0 +1,117 @@
+name: Maintenance
+
+# Manual only. Fresh dependencies, the latest stable Rust and the advisory database are inputs we
+# do not control, so a push tier would redden unchanged commits. Dispatch it before tagging a release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maintenance
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  advisories:
+    name: Fresh advisory database check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
+        with:
+          tool: cargo-deny@0.20.2
+          fallback: none
+      - name: Check the workspace against today's advisories
+        run: cargo deny --locked --all-features check advisories
+
+  stable:
+    name: Latest stable Rust on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            verify: scripts/verify-macos.sh
+          - os: windows-2022
+            verify: pwsh -NoProfile -File scripts/verify-windows.ps1
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the latest stable toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy --component rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
+        with:
+          tool: cargo-deny@0.20.2
+          fallback: none
+      - name: Test, lint, document, check dependencies
+        run: ${{ matrix.verify }}
+
+  dependencies:
+    name: ${{ matrix.dependencies }} dependencies on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022]
+        dependencies: [latest, direct-minimal]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the minimum supported toolchain
+        run: rustup show
+      - name: Install the resolver toolchain
+        if: matrix.dependencies == 'direct-minimal'
+        run: rustup toolchain install nightly --profile minimal
+      - name: Resolve latest compatible dependencies
+        if: matrix.dependencies == 'latest'
+        run: cargo update
+      - name: Resolve the lowest direct dependencies
+        if: matrix.dependencies == 'direct-minimal'
+        run: cargo +nightly update -Z direct-minimal-versions
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The crates' own tests; the bundle tests need bundles, which the CI tier builds.
+      - name: Test the resolved dependencies on the minimum supported Rust version
+        run: cargo test --locked
+
+  fuzz:
+    name: Parser fuzzing with AddressSanitizer
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install nightly and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --version 0.13.2 --locked
+      - name: Fuzz each parser for a minute
+        working-directory: fuzz
+        run: |
+          for target in state settings; do
+            mkdir -p "corpus/$target"
+            cargo +nightly fuzz run "$target" "corpus/$target" "seeds/$target" -- \
+              -max_total_time=60 -max_len=65536 -rss_limit_mb=2048
+          done
+      - name: Preserve failing fuzz inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: parser-fuzz-failures
+          path: fuzz/artifacts
+          if-no-files-found: ignore

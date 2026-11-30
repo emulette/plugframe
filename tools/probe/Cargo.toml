@@ -1,0 +1,53 @@
+[package]
+name = "plugframe-probe"
+description = "plugframe's probe: a plugin with every feature plugframe has, to check plugframe in hosts and in its bundle tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[package.metadata.plugframe]
+name = "plugframe Probe"
+bundle-id = "dev.plugframe.probe"
+
+[package.metadata.plugframe.au]
+subtype = "PfPr"
+manufacturer = "Pfrm"
+vendor = "plugframe"
+
+[package.metadata.plugframe.aax]
+manufacturer = "Pfrm"
+product = "PfPr"
+mono = "PfP1"
+stereo = "PfP2"
+audiosuite-mono = "PfQ1"
+audiosuite-stereo = "PfQ2"
+analysis = "PfPa"
+vendor = "plugframe"
+category = "effect"
+short-names = ["Pf Probe", "PfPr"]
+
+[lib]
+# cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+plugframe.workspace = true
+plugframe-clap.workspace = true
+plugframe-glue.workspace = true
+plugframe-ui.workspace = true
+plugframe-vst3.workspace = true
+
+[dev-dependencies]
+plughost = "=0.2.7"
+plugframe-test-host.workspace = true
+
+# Its own runner: it moves the user's folders aside for the plugin before any test starts a thread or a helper.
+[[test]]
+name = "it"
+harness = false

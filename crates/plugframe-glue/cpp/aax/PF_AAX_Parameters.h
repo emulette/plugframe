@@ -1,0 +1,67 @@
+// The plugin's data model: one object that holds the Rust instance and processes audio in it, as the SDK's monolithic
+// parameters allow. Its parameters are the plugin's, described by the Rust side, and the master bypass, which is
+// plugframe's host bypass; the host keeps them, and each change reaches the Rust instance. Its state is the SDK's chunk
+// of the parameters and plugframe's own. The GUI gets the Rust instance from it as custom data.
+
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "AAX_CMonolithicParameters.h"
+#include "plugframe.h"
+
+class PF_AAX_Parameters : public AAX_CMonolithicParameters
+{
+public:
+	static AAX_CEffectParameters* AAX_CALLBACK Create();
+
+	PF_AAX_Parameters();
+	~PF_AAX_Parameters() AAX_OVERRIDE;
+
+	PF_AAX_Parameters(const PF_AAX_Parameters&) = delete;
+	PF_AAX_Parameters& operator=(const PF_AAX_Parameters&) = delete;
+
+	AAX_Result EffectInit() AAX_OVERRIDE;
+	AAX_Result UpdateParameterNormalizedValue(AAX_CParamID iParameterID, double iValue,
+	                                          AAX_EUpdateSource iSource) AAX_OVERRIDE;
+	AAX_Result NotificationReceived(AAX_CTypeID inNotificationType, const void* inNotificationData,
+	                                uint32_t inNotificationDataSize) AAX_OVERRIDE;
+	void RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo, const TParamValPair* inSynchronizedParamValues[],
+	                 int32_t inNumSynchronizedParamValues) AAX_OVERRIDE;
+
+	AAX_Result GetNumberOfChunks(int32_t* oNumChunks) const AAX_OVERRIDE;
+	AAX_Result GetChunkIDFromIndex(int32_t iIndex, AAX_CTypeID* oChunkID) const AAX_OVERRIDE;
+	AAX_Result GetChunkSize(AAX_CTypeID iChunkID, uint32_t* oSize) const AAX_OVERRIDE;
+	AAX_Result GetChunk(AAX_CTypeID iChunkID, AAX_SPlugInChunk* oChunk) const AAX_OVERRIDE;
+	AAX_Result SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInChunk* iChunk) AAX_OVERRIDE;
+	AAX_Result CompareActiveChunk(const AAX_SPlugInChunk* iChunkP, AAX_CBoolean* oIsEqual) const AAX_OVERRIDE;
+	AAX_Result GetCustomData(AAX_CTypeID iDataBlockID, uint32_t inDataSize, void* oData,
+	                         uint32_t* oDataWritten) const AAX_OVERRIDE;
+
+private:
+	/// The editor's edits, which go to the host as a control surface's do.
+	static void Begin(void* context, uint32_t index);
+	static void Perform(void* context, uint32_t index, double normalized);
+	static void End(void* context, uint32_t index);
+
+	/// The index of the plugin's parameter the host calls id; -1 for none, as the master bypass.
+	int IndexOf(AAX_CParamID id) const;
+	/// What the host calls the parameter at index: the master bypass past the plugin's.
+	AAX_CParamID IdOf(uint32_t index) const;
+	/// Sets each host parameter to the Rust instance's value.
+	void PushValues();
+	/// Asks the host for the latency the parameters give, if it is not the one it has.
+	void RequestLatency();
+
+	PfPlugin* mPlugin;
+	/// Each parameter's id, by index.
+	std::vector<std::string> mIds;
+	uint32_t mChannels;
+	/// plugframe's chunk as its size was last asked for, which the host then asks for.
+	mutable std::vector<uint8_t> mStateChunk;
+	/// Whether the host records, as its transport state notifications say, for the audio thread to read.
+	std::atomic<bool> mRecording{ false };
+};

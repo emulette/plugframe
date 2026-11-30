@@ -1,0 +1,235 @@
+//! The plugin class: one object that is the processor and its own edit controller, as the SDK's single component
+//! effect is, so that both read the same parameters. Its buses are one main input and output, both mono or both
+//! stereo; its component state is plugframe's, the parameters and the plugin's own.
+
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex};
+
+use plugframe::panics;
+use plugframe::wrapper::{AudioSlot, Instance};
+use plugframe::{Plugin, StateKind};
+use vst3::Steinberg::Vst::RestartFlags_::{kLatencyChanged, kParamValuesChanged};
+use vst3::Steinberg::Vst::{
+    BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
+    IComponentHandler, IComponentHandlerTrait, IComponentTrait, IEditController,
+    IProcessContextRequirements, IoMode, MediaType, MediaTypes_, RoutingInfo,
+};
+use vst3::Steinberg::{
+    FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, kInternalError, kInvalidArgument,
+    kNotImplemented, kResultFalse, kResultOk, tresult,
+};
+use vst3::{Class, ComPtr, ComRef};
+
+use crate::Vst3Plugin;
+use crate::enums;
+use crate::errors;
+use crate::stream;
+use crate::strings;
+use crate::view::KeptEditor;
+
+/// The host's component handler.
+pub(crate) struct Handler(pub(crate) ComPtr<IComponentHandler>);
+
+// SAFETY: the host gives its handler on its UI thread and it is called there alone, as the SDK asks; the other
+// threads only move the pointer with the component, never call it.
+unsafe impl Send for Handler {}
+
+/// What the component and its editor's view share: the instance, and the host's handler.
+pub(crate) struct Shared<P: Vst3Plugin> {
+    pub(crate) instance: Instance<P>,
+    handler: Mutex<Option<Handler>>,
+}
+
+pub(crate) struct Component<P: Vst3Plugin> {
+    pub(crate) shared: Arc<Shared<P>>,
+    /// The audio thread's side while processing is active.
+    pub(crate) audio: AudioSlot<<P as Plugin>::Processor>,
+    /// The editor, made as the host first asks for a view and kept while the instance lives; on the host's UI thread
+    /// alone, as the SDK makes and closes views.
+    pub(crate) editor: RefCell<Option<KeptEditor>>,
+}
+
+impl<P: Vst3Plugin> Class for Component<P> {
+    type Interfaces = (
+        IComponent,
+        IAudioProcessor,
+        IProcessContextRequirements,
+        IEditController,
+    );
+}
+
+impl<P: Vst3Plugin> Component<P> {
+    pub(crate) fn new() -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                instance: Instance::new(),
+                handler: Mutex::new(None),
+            }),
+            audio: AudioSlot::default(),
+            editor: RefCell::new(None),
+        }
+    }
+}
+
+impl<P: Vst3Plugin> Shared<P> {
+    pub(crate) fn set_handler(&self, handler: Option<Handler>) {
+        *self.handler.lock().expect(errors::HANDLER_LOCK) = handler;
+    }
+
+    /// The host's handler, if it gave one, taken out of its lock so that the host may call back while it is used.
+    pub(crate) fn handler(&self) -> Option<ComPtr<IComponentHandler>> {
+        self.handler
+            .lock()
+            .expect(errors::HANDLER_LOCK)
+            .as_ref()
+            .map(|handler| handler.0.clone())
+    }
+
+    /// Tells the host, on its UI thread, to read again what `flags` name.
+    pub(crate) fn restart(&self, flags: i32) {
+        if let Some(handler) = self.handler() {
+            // SAFETY: the host's handler is alive while it is held, and is called on the UI thread.
+            unsafe { handler.restartComponent(flags) };
+        }
+    }
+
+    /// On the host's UI thread, after a parameter that changes the latency changed: tells the host if it did.
+    pub(crate) fn latency_may_have_changed(&self) {
+        if self.instance.update_latency() {
+            self.restart(kLatencyChanged);
+        }
+    }
+}
+
+impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
+    unsafe fn initialize(&self, _context: *mut FUnknown) -> tresult {
+        panics::caught(kInternalError, || kResultOk)
+    }
+
+    unsafe fn terminate(&self) -> tresult {
+        panics::caught(kInternalError, || {
+            self.shared.set_handler(None);
+            kResultOk
+        })
+    }
+}
+
+impl<P: Vst3Plugin> IComponentTrait for Component<P> {
+    unsafe fn getControllerClassId(&self, _class_id: *mut TUID) -> tresult {
+        panics::caught(kInternalError, || {
+            // The component is its own controller.
+            kNotImplemented
+        })
+    }
+
+    unsafe fn setIoMode(&self, _mode: IoMode) -> tresult {
+        panics::caught(kInternalError, || kResultOk)
+    }
+
+    unsafe fn getBusCount(&self, media_type: MediaType, _dir: BusDirection) -> i32 {
+        panics::caught(0, || {
+            i32::from(media_type == MediaTypes_::kAudio as MediaType)
+        })
+    }
+
+    unsafe fn getBusInfo(
+        &self,
+        media_type: MediaType,
+        dir: BusDirection,
+        index: i32,
+        bus: *mut BusInfo,
+    ) -> tresult {
+        panics::caught(kInternalError, || {
+            if media_type != MediaTypes_::kAudio as MediaType || index != 0 || bus.is_null() {
+                return kInvalidArgument;
+            }
+            // SAFETY: the host passes a valid, writable `BusInfo`, checked not null above.
+            let bus = unsafe { &mut *bus };
+            bus.mediaType = media_type;
+            bus.direction = dir;
+            bus.channelCount = self.shared.instance.prepared().bus.channels as i32;
+            let name = if dir == BusDirections_::kInput as BusDirection {
+                "Input"
+            } else {
+                "Output"
+            };
+            strings::copy_utf16(name, &mut bus.name);
+            bus.busType = enums::as_i32(BusTypes_::kMain);
+            bus.flags = enums::as_u32(BusInfo_::BusFlags_::kDefaultActive);
+            kResultOk
+        })
+    }
+
+    unsafe fn getRoutingInfo(
+        &self,
+        _in_info: *mut RoutingInfo,
+        _out_info: *mut RoutingInfo,
+    ) -> tresult {
+        panics::caught(kInternalError, || kNotImplemented)
+    }
+
+    unsafe fn activateBus(
+        &self,
+        _media_type: MediaType,
+        _dir: BusDirection,
+        _index: i32,
+        _state: TBool,
+    ) -> tresult {
+        panics::caught(kInternalError, || kResultOk)
+    }
+
+    unsafe fn setActive(&self, state: TBool) -> tresult {
+        panics::caught(kInternalError, || {
+            self.audio.set(None);
+            if state == 0 {
+                return kResultOk;
+            }
+            match self.shared.instance.activate() {
+                Ok((active, _latency)) => {
+                    self.audio.set(Some(active));
+                    kResultOk
+                }
+                Err(error) => {
+                    log::error!("{error}");
+                    kResultFalse
+                }
+            }
+        })
+    }
+
+    unsafe fn setState(&self, state: *mut IBStream) -> tresult {
+        panics::caught(kInternalError, || {
+            // SAFETY: the host passes a valid stream or null.
+            let Some(state) = (unsafe { ComRef::from_raw(state) }) else {
+                return kInvalidArgument;
+            };
+            let bytes = stream::read_all(state);
+            // Few hosts say which states are presets: every state is the project's.
+            if self
+                .shared
+                .instance
+                .restore(&bytes, StateKind::Project)
+                .is_err()
+            {
+                return kResultFalse;
+            }
+            let latency = if self.shared.instance.update_latency() {
+                kLatencyChanged
+            } else {
+                0
+            };
+            self.shared.restart(kParamValuesChanged | latency);
+            kResultOk
+        })
+    }
+
+    unsafe fn getState(&self, state: *mut IBStream) -> tresult {
+        panics::caught(kInternalError, || {
+            // SAFETY: the host passes a valid stream or null.
+            let Some(state) = (unsafe { ComRef::from_raw(state) }) else {
+                return kInvalidArgument;
+            };
+            stream::write_all(state, &self.shared.instance.save(StateKind::Project))
+        })
+    }
+}

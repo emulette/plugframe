@@ -1,0 +1,160 @@
+//! What a plugin implements: its description, the processor the host's audio thread runs, its latency and tail, and
+//! the state it keeps beside its parameters.
+
+use std::error::Error;
+
+use crate::analysis::Analysis;
+use crate::block::Block;
+use crate::editor::Editor;
+use crate::parameter::Parameter;
+use crate::parameters::Parameters;
+use crate::preset::Preset;
+
+/// Whether the host processes in real time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessMode {
+    Realtime,
+    /// Ahead of playback, as fast as the plugin can: a host's prefetch.
+    Prefetch,
+    /// Faster than real time: a bounce or an export.
+    Offline,
+}
+
+/// What an instance is to its host: Pro Tools makes an AAX plugin's instances as inserts, as processing AudioSuite
+/// plugins and as analysis AudioSuite plugins; every other host makes inserts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Processing the track's audio as it plays.
+    Insert,
+    /// Processing the clips selected, offline, each from a fresh start.
+    AudioSuite,
+    /// Analysing the clips selected through the plugin's `Analysis`, changing no audio.
+    Analysis,
+}
+
+/// What the host set processing up with.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Setup {
+    pub sample_rate: f64,
+    /// The most frames a block has.
+    pub max_frames: usize,
+    /// The channels of the main input and output: 1 or 2.
+    pub channels: usize,
+    pub mode: ProcessMode,
+}
+
+/// How long the plugin goes on sounding after its input falls silent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tail {
+    None,
+    Samples(u32),
+    Infinite,
+}
+
+/// What the host keeps a state for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateKind {
+    /// The session: everything the instance holds.
+    Project,
+    /// A preset: what makes the sound.
+    Preset,
+}
+
+/// An error a plugin gives when it cannot do what the host asks.
+pub type PluginError = Box<dyn Error + Send + Sync>;
+
+/// An audio effect with a main input and output of the same channels, mono or stereo.
+///
+/// One value of the type is one instance. The host's threads share it: the main thread describes, saves and restores
+/// it, and makes its processor, which the audio thread runs.
+pub trait Plugin: Send + Sync + Sized + 'static {
+    const NAME: &'static str;
+    const VENDOR: &'static str;
+    /// The plugin's version, as `env!("CARGO_PKG_VERSION")`.
+    const VERSION: &'static str;
+    /// The parameters, in the order hosts list them. plugframe adds the host bypass after them.
+    const PARAMETERS: &'static [Parameter];
+    /// The factory presets, which the editor can apply and an AU host lists; none by default. A preset naming an id
+    /// none of the parameters has does not build.
+    const PRESETS: &'static [Preset] = &[];
+
+    type Processor: Processor;
+
+    /// A new instance; its parameters start at their defaults, or where `initial_values` sets them.
+    fn new() -> Self;
+
+    /// Sets where a new instance's `parameters` start, as the user's default preset gives them; by default they stay at
+    /// their defaults. plugframe calls it once, after `new`. A host's reset of a parameter still goes to its default,
+    /// and a state the host restores replaces these values.
+    fn initial_values(&self, _parameters: &Parameters) {}
+
+    /// Learns what the instance is to its host, before the host sets processing up or opens the editor: an AudioSuite
+    /// instance, which processes offline (`ProcessMode::Offline` from the start), or an analysis one, which makes no
+    /// processor. Not called for an insert, which an instance is until then.
+    fn set_role(&self, _role: Role) {}
+
+    /// The processor for `setup`, starting from `parameters`, made on the main thread before processing starts. Its
+    /// latency is the one `latency` gives for the same arguments.
+    fn processor(
+        &self,
+        setup: &Setup,
+        parameters: &Parameters,
+    ) -> Result<Self::Processor, PluginError>;
+
+    /// How many samples the processor made with these arguments lags its input.
+    fn latency(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
+        0
+    }
+
+    fn tail(&self, _setup: &Setup, _parameters: &Parameters) -> Tail {
+        Tail::None
+    }
+
+    /// The state the instance keeps beside its parameters, for `kind`; plugframe saves the parameters itself.
+    fn save(&self, _kind: StateKind) -> Vec<u8> {
+        Vec::new()
+    }
+
+    /// Takes back what `save` gave, after plugframe restored the parameters.
+    fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+        Ok(())
+    }
+
+    /// Whether taking back `saved`, which `save` gave for `kind`, would leave the instance's settings as they are, for
+    /// a host that compares the state it saved with the instance's, as Pro Tools' Compare does. By default, whether
+    /// `save` gives the same bytes now; a plugin whose state holds more than its settings (measurements, how the
+    /// editor was left) compares its settings alone.
+    fn state_matches(&self, saved: &[u8], kind: StateKind) -> bool {
+        saved == self.save(kind)
+    }
+
+    /// An editor for the host to open, on the host's main thread; `None` for a plugin without one. plugframe asks once an
+    /// instance and keeps the editor while the instance lives, opening it in each window the host gives it, so that
+    /// what it holds outlives a window.
+    fn editor(&self) -> Option<Box<dyn Editor>> {
+        None
+    }
+
+    /// The analysis an analysis AudioSuite plugin runs, made once per instance; `None` for a plugin without one.
+    fn analysis(&self) -> Option<Box<dyn Analysis>> {
+        None
+    }
+}
+
+/// The plugin's processing on the host's audio thread.
+///
+/// `process` and `reset` must not allocate, free, lock, block, log or do I/O. In `ProcessMode::Offline` a block may wait,
+/// as for a worker thread to make room in a ring rather than drop what it hands on: the host renders as fast as the
+/// plugin goes, not to an audio device.
+///
+/// A processor is made on the host's main thread, as the host sets processing up, and dropped there too, as it ends
+/// processing or a new processor replaces it: never in a process call, which plugframe lets finish first. Dropping it
+/// may free and join what it holds.
+pub trait Processor: Send + 'static {
+    /// Processes one block in place.
+    fn process(&mut self, block: &mut Block<'_, '_>);
+
+    /// Clears what the processor holds of the audio it processed (delay lines, tails, levels), as it was when made,
+    /// keeping its set-up: the host's next block does not follow on from the last, as after a jump in the timeline.
+    fn reset(&mut self);
+}

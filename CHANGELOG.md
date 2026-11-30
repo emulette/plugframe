@@ -1,0 +1,46 @@
+# Changelog
+
+All notable changes to plugframe are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow [Semantic
+Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- `plugframe`: the plugin API. Typed parameter handles (`Param`) read and set a parameter as the value it is. A `Plugin`
+  sets where a new instance's parameters start, describes its parameters (linear, logarithmic, skewed, stepped, toggle
+  and choice ranges, units, text and parsing, plugframe's or its own, and whether hosts may automate them; one that
+  changes the latency is not automatable), makes its `Processor`, and reports its latency and tail. plugframe adds a
+  host bypass that keeps the latency, crossfading over 10 ms, saves the parameters by id with the plugin's own state (a
+  preset without the bypass or the parameters excluded from presets), offers factory presets (listed by AU hosts and
+  applied by the editor), compares a saved state with the instance's settings for Pro Tools' Compare
+  (`Plugin::state_matches`), and tells the host when the latency changes. A host's reset reaches `Processor::reset`,
+  `Block::starts_over` marks a block that does not follow on from the last, and denormals are flushed to zero while the
+  processor runs. A plugin two of whose parameters share a numeric id does not build.
+- `Smoothed` ramps, `ring` and `Worker` hand blocks (and `ring::queue` records without samples) to a worker thread that
+  stops as it is dropped, `state::compress` shrinks a large state at the level the plugin chooses, `audit` counts
+  allocations on the audio thread, and the log, panic containment and support folder are each plugin's; a standalone app
+  of the plugin's shares its log through `logging::start`.
+- `plugframe-vst3` and `plugframe-clap` export a plugin with `export!`, with its parameters, state, latency, tail,
+  transport (with the musical position, bar, time signature and loop range) and processing mode, and its editor.
+- `plugframe-ui`: an editor drawn with egui by Metal on macOS and Direct3D 11 on Windows, with widgets bound to a
+  parameter, whose edits reach the host as gestures, which asks the host for its size or lets a VST3 or CLAP host resize
+  it within limits and zooms with egui's zoom factor, redraws when the host automates a parameter, and opens the
+  system's menus and dialogs.
+- `plugframe-glue`: the C ABI and C++ glue for Audio Unit v2 effects, with the AudioUnitSDK, and for AAX inserts,
+  processing AudioSuite plugins and, for a plugin with an `Analysis`, analysis AudioSuite plugins, against the AAX SDK
+  the developer downloads from Avid. An AU applies a new latency at once; AU and AAX plugins get the host's musical
+  position, bar, time signature and loop range, and an AAX plugin Pro Tools' timecode.
+- `cargo-plugframe`: `bundle` and `validate` for the VST3 and CLAP formats the manifest chooses, each bundle with its
+  copyright and resources, `--features` and `--locked` passed to cargo, `validate` and `validate-au` running pluginval
+  too, `au` and `validate-au` on macOS, and `aax`, whose manifest gives the AAX category, shorter names, effect ids, and
+  whether there is a processing AudioSuite plugin. Codes must be four characters; names are escaped in the bundles'
+  property lists.
+- Examples, each one idea with a how-to: `gain` (the first plugin), `meter` (a worker thread, an editor that draws when
+  its data changes, a measurement kept in a project only), `lookahead` (a large latency the user changes, blocks that
+  do not follow on, a tail, the delayed input, a processing AudioSuite plugin), `analysis` (an analysis AudioSuite
+  plugin) and `presets` (factory presets, the user's default, the user's presets, an A/B comparison); a `template` with
+  the start guide and a CI workflow; and `tools/probe`, a plugin with every feature for checking plugframe in its
+  bundle tests and in DAWs, with the checks to make in each.

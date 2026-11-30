@@ -1,0 +1,42 @@
+//! The probe's VST3, CLAP and (on macOS) AU bundles, loaded by plughost as a host loads them: what each format's host sees of the
+//! parameters, latency, bypass and state, and what the plugin does to the audio.
+//!
+//! The runner moves the user's folders aside for the plugin before any test starts a thread or a helper, then runs
+//! every test in turn, each for every format.
+
+mod probe;
+
+use std::process::ExitCode;
+
+use plugframe_test_host::{ALL_FORMATS, Test};
+
+const TESTS: [Test; 6] = [
+    (
+        "the_gain_scales_the_audio",
+        probe::the_gain_scales_the_audio,
+    ),
+    (
+        "a_lookahead_delays_the_audio_and_tells_the_host_the_latency",
+        probe::a_lookahead_delays_the_audio_and_tells_the_host_the_latency,
+    ),
+    (
+        "bypassed_the_input_passes_delayed_by_the_latency",
+        probe::bypassed_the_input_passes_delayed_by_the_latency,
+    ),
+    (
+        "a_reset_clears_what_the_plugin_holds",
+        probe::a_reset_clears_what_the_plugin_holds,
+    ),
+    (
+        "a_saved_state_brings_the_parameters_back",
+        probe::a_saved_state_brings_the_parameters_back,
+    ),
+    (
+        "the_editor_opens_closes_and_opens_again",
+        probe::the_editor_opens_closes_and_opens_again,
+    ),
+];
+
+fn main() -> ExitCode {
+    plugframe_test_host::run(&TESTS, ALL_FORMATS)
+}

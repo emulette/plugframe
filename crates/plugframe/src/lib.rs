@@ -1,0 +1,39 @@
+//! Build audio plugins in Rust: describe the plugin and its parameters, implement its processing, and export it with
+//! the format adapters (`plugframe-vst3`, `plugframe-clap`).
+//!
+//! plugframe adds the host bypass to every plugin: the processor keeps running, and while bypassed the output is the
+//! input delayed by the plugin's latency, crossfaded as the bypass switches. It saves the parameters in the state, with
+//! whatever the plugin keeps beside them, and tells the host when a parameter that changes the latency changes it.
+
+mod analysis;
+pub mod audit;
+mod block;
+mod bypass;
+mod denormals;
+mod editor;
+mod errors;
+pub mod logging;
+pub mod panics;
+mod param;
+mod parameter;
+mod parameters;
+mod plugin;
+mod preset;
+pub mod ring;
+mod smoothed;
+pub mod state;
+pub mod support_folder;
+mod worker;
+pub mod wrapper;
+
+pub use analysis::Analysis;
+pub use block::{Block, FrameRate, TimeSignature, Timecode, Transport};
+pub use bypass::{Bypassable, ResetRequest};
+pub use editor::{Editor, EditorContext, HostEdits, OpenEditor, ParentWindow, ResizeLimits};
+pub use param::{Param, Value};
+pub use parameter::{Automation, Parameter, Range};
+pub use parameters::{BYPASS, Parameters};
+pub use plugin::{Plugin, PluginError, ProcessMode, Processor, Role, Setup, StateKind, Tail};
+pub use preset::{Preset, Settings};
+pub use smoothed::Smoothed;
+pub use worker::Worker;

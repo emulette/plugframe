@@ -1,0 +1,167 @@
+//! The editor's `NSView`, from the window's handle, for what baseview does not give: where a click is, whether the
+//! mouse has left, a layer to draw in, whether its window can be seen, and the edit shortcuts
+//! while a field is typed in.
+//!
+//! baseview passes a button press without the pointer's position, and passes pointer moves and the mouse leaving only
+//! while the editor's window is the key window. Hosts show plug-in windows that are not key, so a first click would
+//! land where the pointer was last seen, or nowhere, and the pointer would stay where it was last seen after the mouse
+//! left, showing a tooltip there. The position is read instead from the event AppKit is handing out, as baseview reads
+//! it for a move, and the mouse's place on the screen tells whether it has left.
+
+use std::ffi::c_void;
+use std::ptr;
+use std::ptr::NonNull;
+
+use egui::{Pos2, pos2};
+use objc2::ffi::{
+    OBJC_ASSOCIATION_ASSIGN, class_addMethod, objc_getAssociatedObject, objc_setAssociatedObject,
+};
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+use objc2::{MainThreadMarker, sel};
+use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSView, NSWindowOcclusionState};
+use objc2_quartz_core::CALayer;
+use raw_window_handle::{
+    AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
+};
+
+/// An `NSView` of the host's or the plug-in's own, as the window library takes a parent.
+pub(crate) struct ParentView(pub(crate) NonNull<c_void>);
+
+impl HasWindowHandle for ParentView {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let raw = RawWindowHandle::AppKit(AppKitWindowHandle::new(self.0));
+        // SAFETY: whoever gives the view keeps it alive while the window is attached to it.
+        Ok(unsafe { WindowHandle::borrow_raw(raw) })
+    }
+}
+
+/// The key the view's typing mark is kept under: the address of this static.
+static TYPING: u8 = 0;
+/// The keys a field takes with ⌘ while it is typed in: copy, cut, paste and select all.
+const EDIT_KEYS: [&str; 4] = ["c", "x", "v", "a"];
+
+/// Calls `use_view` with the view of `window`; `None` when the window has no AppKit view now.
+pub(super) fn with_view<R>(
+    window: &impl HasWindowHandle,
+    use_view: impl FnOnce(&NSView) -> R,
+) -> Option<R> {
+    let handle = window.window_handle().ok()?;
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return None;
+    };
+    // SAFETY: an AppKit window handle points to its NSView, alive while the window that gave the handle is.
+    let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+    Some(use_view(view))
+}
+
+/// Where the mouse event AppKit is handing out happened, in logical pixels from the top left of the view of `window`.
+pub(crate) fn event_position(window: &impl HasWindowHandle) -> Option<Pos2> {
+    let mtm = MainThreadMarker::new()?;
+    let event = NSApplication::sharedApplication(mtm).currentEvent()?;
+    with_view(window, |view| {
+        // The view is flipped: its origin is at the top left, as egui's.
+        let point = view.convertPoint_fromView(event.locationInWindow(), None);
+        pos2(point.x as f32, point.y as f32)
+    })
+}
+
+/// Whether the mouse is outside the view of `window` with no button held. A held button keeps the pointer: a drag goes
+/// on outside the view, as when the window's edge is dragged.
+pub(crate) fn mouse_left(window: &impl HasWindowHandle) -> bool {
+    if NSEvent::pressedMouseButtons() != 0 {
+        return false;
+    }
+    with_view(window, |view| {
+        view.window().is_none_or(|own| {
+            let in_window = own.convertPointFromScreen(NSEvent::mouseLocation());
+            let point = view.convertPoint_fromView(in_window, None);
+            !view.mouse_inRect(point, view.visibleRect())
+        })
+    })
+    .unwrap_or(true)
+}
+
+/// Puts `layer` over the view of `window`, which takes a layer of its own for it; whether it could.
+pub(super) fn add_layer(window: &impl HasWindowHandle, layer: &CALayer) -> bool {
+    with_view(window, |view| {
+        view.setWantsLayer(true);
+        view.layer().map(|own| own.addSublayer(layer)).is_some()
+    })
+    .unwrap_or(false)
+}
+
+/// Whether the window of the view of `window` can be seen now: on screen and not covered. A window that cannot be
+/// seen takes no frame from its layer, and asking for a drawable then waits for one that does not come.
+pub(crate) fn window_shows(window: &impl HasWindowHandle) -> bool {
+    with_view(window, |view| {
+        view.window().is_some_and(|window| {
+            window
+                .occlusionState()
+                .contains(NSWindowOcclusionState::Visible)
+        })
+    })
+    .unwrap_or(false)
+}
+
+/// Has the view of `window` take ⌘C, ⌘X, ⌘V and ⌘A as keys while a field of the editor is typed in. AppKit offers a key
+/// with ⌘ to the key window's views and then to the menus before it sends it as a key, and every host's Edit menu has
+/// these shortcuts: the host would copy or paste its own selection, and the field would never see the key.
+pub(crate) fn take_edit_shortcuts(window: &impl HasWindowHandle) {
+    with_view(window, |view| {
+        let method: extern "C-unwind" fn(&NSView, Sel, &NSEvent) -> Bool = perform_key_equivalent;
+        let class: *const AnyClass = view.class();
+        // SAFETY: baseview makes the view's class for this view alone and gives it no `performKeyEquivalent:`; the
+        // method has that selector's signature, `B@:@` on Apple silicon, where `BOOL` is `bool`.
+        unsafe {
+            class_addMethod(
+                class.cast_mut(),
+                sel!(performKeyEquivalent:),
+                std::mem::transmute::<extern "C-unwind" fn(&NSView, Sel, &NSEvent) -> Bool, Imp>(
+                    method,
+                ),
+                c"B@:@".as_ptr(),
+            );
+        }
+    });
+}
+
+/// Marks whether a field of the editor in the view of `window` is typed in, for the view's edit shortcuts.
+pub(crate) fn set_typing(window: &impl HasWindowHandle, typing: bool) {
+    with_view(window, |view| {
+        let object: *const NSView = view;
+        let mark = if typing {
+            object.cast::<AnyObject>().cast_mut()
+        } else {
+            ptr::null_mut()
+        };
+        // SAFETY: the mark is assigned, not retained: the view's own address, only ever compared with null.
+        unsafe {
+            objc_setAssociatedObject(
+                object.cast::<AnyObject>().cast_mut(),
+                (&raw const TYPING).cast(),
+                mark,
+                OBJC_ASSOCIATION_ASSIGN,
+            );
+        }
+    });
+}
+
+/// The view's `performKeyEquivalent:`. While a field is typed in, an edit key with ⌘ goes to the view as a key, which
+/// passes it to the field, and the host's menu does not see it. Any other key, or any key while nothing is typed in, is
+/// left to the host: the view has no subviews to offer it to.
+extern "C-unwind" fn perform_key_equivalent(view: &NSView, _: Sel, event: &NSEvent) -> Bool {
+    let object: *const NSView = view;
+    // SAFETY: reads the mark `set_typing` keeps on the view.
+    let mark = unsafe { objc_getAssociatedObject(object.cast(), (&raw const TYPING).cast()) };
+    let edit_key = event
+        .modifierFlags()
+        .contains(NSEventModifierFlags::Command)
+        && event
+            .charactersIgnoringModifiers()
+            .is_some_and(|keys| EDIT_KEYS.contains(&keys.to_string().as_str()));
+    if mark.is_null() || !edit_key {
+        return Bool::NO;
+    }
+    view.keyDown(event);
+    Bool::YES
+}

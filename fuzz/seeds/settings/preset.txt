@@ -1,0 +1,3 @@
+gain = -6
+lookahead = 1
+tone = 1000.5

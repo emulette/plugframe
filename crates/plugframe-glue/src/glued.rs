@@ -1,0 +1,192 @@
+//! One instance as the C++ glue holds it, with the plugin's type erased, so that the C functions and the AU view need
+//! not know it: only `plugframe_new`, which `export!` defines in the plugin's crate, does.
+
+use std::cell::{RefCell, RefMut};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use plugframe::wrapper::{AudioSlot, Instance, Processing};
+use plugframe::{
+    Analysis, Editor, EditorContext, HostEdits, Parameters, Plugin, Preset, ProcessMode, Role,
+    StateKind, Tail, Transport,
+};
+
+/// What the glue does with an instance, whatever its plugin. The glue calls it from its host's threads through a raw
+/// pointer, as the host calls the format's interfaces: the audio thread's side alone from the audio thread.
+pub trait Glued {
+    fn parameters(&self) -> &Arc<Parameters>;
+    /// Sets up processing; whether the plugin can run so.
+    fn prepare(&self, sample_rate: f64, channels: usize, max_frames: usize) -> bool;
+    /// Ends processing until it is set up again.
+    fn stop(&self);
+    /// Clears what the processor holds of the audio, keeping its set-up; on any thread.
+    fn reset(&self);
+    /// Makes the processor again for the processing set up, as at a new AudioSuite pass or once the host took a new
+    /// latency; whether it could.
+    fn restart(&self) -> bool;
+    fn set_offline(&self, offline: bool);
+    /// Tells the plugin what the instance is to its host; an AudioSuite one processes offline from now.
+    fn set_role(&self, role: Role);
+    /// On the audio thread: processes `channels` in place.
+    fn process(&self, channels: &mut [&mut [f32]], transport: Transport);
+    /// The latency the host was last told.
+    fn latency(&self) -> u32;
+    /// Notes the latency the parameters give now; whether it changed.
+    fn update_latency(&self) -> bool;
+    fn changes_latency(&self, index: usize) -> bool;
+    fn tail(&self) -> Tail;
+    fn save(&self, kind: StateKind) -> Vec<u8>;
+    /// Takes back a saved state; whether it was one.
+    fn restore(&self, bytes: &[u8], kind: StateKind) -> bool;
+    /// Whether taking back a saved state would leave the instance's settings as they are.
+    fn state_matches(&self, bytes: &[u8], kind: StateKind) -> bool;
+    /// The plugin's factory presets.
+    fn presets(&self) -> &'static [Preset];
+    /// Sets the parameters to the factory preset at `index`; whether there is one.
+    fn apply_preset(&self, index: usize) -> bool;
+    fn editor(&self) -> Option<Box<dyn Editor>>;
+    /// The context the editor reads and changes the instance through, its edits reaching the host through `host`.
+    fn editor_context(&self, host: Rc<dyn HostEdits>) -> EditorContext;
+    /// The instance's analysis, made the first time; `None` for a plugin without one.
+    fn analysis(&self) -> RefMut<'_, Option<Box<dyn Analysis>>>;
+}
+
+/// An instance of `P` and its audio thread's side.
+pub(crate) struct Glue<P: Plugin> {
+    instance: Instance<P>,
+    audio: AudioSlot<P::Processor>,
+    offline: AtomicBool,
+    /// The analysis, once a run asked for it.
+    analysis: RefCell<Option<Box<dyn Analysis>>>,
+}
+
+impl<P: Plugin> Glue<P> {
+    pub(crate) fn new() -> Self {
+        Self {
+            instance: Instance::new(),
+            audio: AudioSlot::default(),
+            offline: AtomicBool::new(false),
+            analysis: RefCell::new(None),
+        }
+    }
+
+    fn mode(&self) -> ProcessMode {
+        if self.offline.load(Ordering::Acquire) {
+            ProcessMode::Offline
+        } else {
+            ProcessMode::Realtime
+        }
+    }
+}
+
+impl<P: Plugin> Glued for Glue<P> {
+    fn parameters(&self) -> &Arc<Parameters> {
+        &self.instance.parameters
+    }
+
+    fn prepare(&self, sample_rate: f64, channels: usize, max_frames: usize) -> bool {
+        self.audio.set(None);
+        if !(sample_rate >= 1.0 && sample_rate.is_finite()) || !(1..=2).contains(&channels) {
+            return false;
+        }
+        self.instance.set_channels(channels);
+        self.instance.set_up(Processing {
+            sample_rate,
+            max_frames: max_frames.max(1),
+            mode: self.mode(),
+        });
+        self.restart()
+    }
+
+    fn restart(&self) -> bool {
+        self.audio.set(None);
+        match self.instance.activate() {
+            Ok((active, _latency)) => {
+                self.audio.set(Some(active));
+                true
+            }
+            Err(error) => {
+                log::error!("{error}");
+                false
+            }
+        }
+    }
+
+    fn stop(&self) {
+        self.audio.set(None);
+    }
+
+    fn reset(&self) {
+        self.audio.reset();
+    }
+
+    fn set_offline(&self, offline: bool) {
+        self.offline.store(offline, Ordering::Release);
+    }
+
+    fn set_role(&self, role: Role) {
+        log::info!("the host made an instance of role {role:?}");
+        if role == Role::AudioSuite {
+            self.set_offline(true);
+        }
+        self.instance.plugin.set_role(role);
+    }
+
+    fn process(&self, channels: &mut [&mut [f32]], transport: Transport) {
+        self.audio
+            .process(channels, &self.instance.parameters, transport, self.mode());
+    }
+
+    fn latency(&self) -> u32 {
+        self.instance.latency()
+    }
+
+    fn update_latency(&self) -> bool {
+        self.instance.update_latency()
+    }
+
+    fn changes_latency(&self, index: usize) -> bool {
+        self.instance.changes_latency(index)
+    }
+
+    fn tail(&self) -> Tail {
+        self.instance.tail()
+    }
+
+    fn save(&self, kind: StateKind) -> Vec<u8> {
+        self.instance.save(kind)
+    }
+
+    fn restore(&self, bytes: &[u8], kind: StateKind) -> bool {
+        self.instance.restore(bytes, kind).is_ok()
+    }
+
+    fn state_matches(&self, bytes: &[u8], kind: StateKind) -> bool {
+        self.instance.state_matches(bytes, kind)
+    }
+
+    fn presets(&self) -> &'static [Preset] {
+        P::PRESETS
+    }
+
+    fn apply_preset(&self, index: usize) -> bool {
+        self.instance.apply_preset(index)
+    }
+
+    fn editor(&self) -> Option<Box<dyn Editor>> {
+        self.instance.plugin.editor()
+    }
+
+    fn editor_context(&self, host: Rc<dyn HostEdits>) -> EditorContext {
+        self.instance.editor_context(host)
+    }
+
+    fn analysis(&self) -> RefMut<'_, Option<Box<dyn Analysis>>> {
+        let mut analysis = self.analysis.borrow_mut();
+        if analysis.is_none() {
+            *analysis = self.instance.plugin.analysis();
+        }
+        analysis
+    }
+}

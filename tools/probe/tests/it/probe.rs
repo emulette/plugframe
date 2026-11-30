@@ -1,0 +1,135 @@
+//! The probe's gain, lookahead, bypass, state and editor through each format.
+
+use plugframe::{Parameter, Plugin};
+use plugframe_probe::{GAIN, LOOKAHEAD, Probe, RAMP_SECONDS};
+
+use plugframe_test_host::errors;
+use plugframe_test_host::{Bundle, Format, Plugin as Hosted, SAMPLE_RATE};
+
+const BUNDLE: Bundle = Bundle {
+    name: "plugframe Probe",
+    clap_id: "dev.plugframe.probe",
+    au_unit: "aufx:PfPr:Pfrm",
+};
+
+/// Two blocks and a bit, so that a delay or a crossfade crosses a block's end.
+const LENGTH: usize = 1_300;
+/// The crossfade the bypass switches over, with a margin.
+const CROSSFADE: usize = (SAMPLE_RATE * 0.01) as usize + 2;
+
+fn parameter(index: impl Into<usize>) -> &'static Parameter {
+    &Probe::PARAMETERS[index.into()]
+}
+
+/// A ramp from 0 by 1/1000 a sample: every sample differs, so a delay shows as a shift.
+fn ramp() -> Vec<f32> {
+    (0..LENGTH).map(|frame| frame as f32 / 1_000.0).collect()
+}
+
+fn assert_close(actual: &[f32], expected: &[f32]) {
+    assert_eq!(actual.len(), expected.len());
+    for (frame, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+        assert!(
+            (actual - expected).abs() < 1e-5,
+            "frame {frame}: {actual} is not {expected}"
+        );
+    }
+}
+
+/// `input` delayed by `latency` samples, times `gain`.
+fn delayed(input: &[f32], latency: usize, gain: f32) -> Vec<f32> {
+    (0..input.len())
+        .map(|frame| {
+            frame
+                .checked_sub(latency)
+                .map_or(0.0, |at| input[at] * gain)
+        })
+        .collect()
+}
+
+pub fn the_gain_scales_the_audio(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let gain = parameter(GAIN);
+    plugin.set(gain.numeric_id(), gain.normalized(-6.0));
+    let input = ramp();
+    let output = plugin.play(&input);
+    assert_eq!(plugin.take_restart(), 0);
+    // Once the gain has ramped to its new value.
+    let ramped = (SAMPLE_RATE * RAMP_SECONDS) as usize;
+    assert_close(
+        &output[ramped..],
+        &delayed(&input, 0, 10f32.powf(-6.0 / 20.0))[ramped..],
+    );
+}
+
+pub fn a_lookahead_delays_the_audio_and_tells_the_host_the_latency(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let lookahead = parameter(LOOKAHEAD);
+    plugin.set(lookahead.numeric_id(), lookahead.normalized(2.0));
+    assert_eq!(plugin.take_restart(), 256);
+    let input = ramp();
+    assert_close(&plugin.play(&input), &delayed(&input, 256, 1.0));
+}
+
+pub fn bypassed_the_input_passes_delayed_by_the_latency(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let (gain, lookahead) = (parameter(GAIN), parameter(LOOKAHEAD));
+    plugin.set(gain.numeric_id(), gain.normalized(-12.0));
+    plugin.set(lookahead.numeric_id(), lookahead.normalized(1.0));
+    assert_eq!(plugin.take_restart(), 64);
+    plugin.bypass();
+    let input = ramp();
+    let output = plugin.play(&input);
+    // After the crossfade the output is the input, delayed by the latency but without the gain.
+    assert_close(&output[CROSSFADE..], &delayed(&input, 64, 1.0)[CROSSFADE..]);
+}
+
+pub fn a_reset_clears_what_the_plugin_holds(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let lookahead = parameter(LOOKAHEAD);
+    plugin.set(lookahead.numeric_id(), lookahead.normalized(1.0));
+    assert_eq!(plugin.take_restart(), 64);
+    let input = ramp();
+    plugin.play(&input);
+    plugin.chain.reset().expect(errors::PLUGIN_RESETS);
+    // The lookahead starts empty again: silence, then the input, not the end of what was played before.
+    assert_close(&plugin.play(&input), &delayed(&input, 64, 1.0));
+}
+
+pub fn a_saved_state_brings_the_parameters_back(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let (gain, lookahead) = (parameter(GAIN), parameter(LOOKAHEAD));
+    plugin.set(gain.numeric_id(), gain.normalized(3.5));
+    plugin.set(lookahead.numeric_id(), lookahead.normalized(1.0));
+    let state = plugin
+        .chain
+        .save_state(0, plughost::StatePurpose::Project)
+        .expect(errors::STATE_SAVES);
+    let mut reopened = Hosted::new(&BUNDLE, format, Some(state));
+    assert_eq!(
+        reopened.value(gain.numeric_id()),
+        Some(gain.normalized(3.5))
+    );
+    assert_eq!(
+        reopened.value(lookahead.numeric_id()),
+        Some(lookahead.normalized(1.0))
+    );
+    assert_eq!(reopened.take_restart(), 64);
+}
+
+pub fn the_editor_opens_closes_and_opens_again(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    plugin.chain.open_editor(0).expect(errors::EDITOR_OPENS);
+    assert!(plugin.chain.editor_open(0).expect(errors::EDITOR_OPENS));
+    // It draws and takes the host's changes while open.
+    let gain = parameter(GAIN);
+    plugin.set(gain.numeric_id(), gain.normalized(-3.0));
+    plugin.play(&ramp());
+    plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
+    assert!(!plugin.chain.editor_open(0).expect(errors::EDITOR_OPENS));
+    // The instance keeps its editor, which opens again in a new window.
+    plugin.chain.open_editor(0).expect(errors::EDITOR_OPENS);
+    assert!(plugin.chain.editor_open(0).expect(errors::EDITOR_OPENS));
+    plugin.play(&ramp());
+    plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
+}

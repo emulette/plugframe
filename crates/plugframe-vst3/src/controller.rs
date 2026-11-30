@@ -1,0 +1,214 @@
+//! The plugin class as its own edit controller: the parameters, read and set by the host on its UI thread, and the
+//! editor's view, for a plugin that has an editor.
+
+use std::cell::RefCell;
+use std::ffi::CStr;
+use std::ptr;
+use std::rc::Rc;
+use std::slice;
+use std::sync::Arc;
+
+use plugframe::panics;
+use vst3::ComRef;
+use vst3::Steinberg::Vst::{
+    IComponentHandler, IEditControllerTrait, ParamID, ParamValue, ParameterInfo, String128, TChar,
+    ViewType,
+};
+use vst3::Steinberg::{
+    FIDString, IBStream, IPlugView, kInternalError, kInvalidArgument, kResultFalse, kResultOk,
+    tresult,
+};
+
+use crate::Vst3Plugin;
+use crate::component::{Component, Handler};
+use crate::parameters;
+use crate::strings;
+use crate::view::View;
+
+/// The units a `String128` holds.
+const STRING_UNITS: usize = 128;
+
+impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
+    unsafe fn setComponentState(&self, _state: *mut IBStream) -> tresult {
+        panics::caught(kInternalError, || {
+            // The component state is this object's own, already applied by `setState`.
+            kResultOk
+        })
+    }
+
+    /// The controller keeps no state of its own: the parameters are the component's.
+    unsafe fn setState(&self, _state: *mut IBStream) -> tresult {
+        panics::caught(kInternalError, || kResultOk)
+    }
+
+    unsafe fn getState(&self, _state: *mut IBStream) -> tresult {
+        panics::caught(kInternalError, || kResultOk)
+    }
+
+    unsafe fn getParameterCount(&self) -> i32 {
+        panics::caught(0, || self.shared.instance.parameters.count() as i32)
+    }
+
+    unsafe fn getParameterInfo(&self, param_index: i32, info: *mut ParameterInfo) -> tresult {
+        panics::caught(kInternalError, || {
+            // SAFETY: the host passes a writable parameter info or null.
+            let Some(info) = (unsafe { info.as_mut() }) else {
+                return kInvalidArgument;
+            };
+            let parameters = &self.shared.instance.parameters;
+            let Some((index, parameter)) = usize::try_from(param_index)
+                .ok()
+                .and_then(|index| Some((index, parameters.info(index)?)))
+            else {
+                return kInvalidArgument;
+            };
+            parameters::info(parameters, index, parameter, info);
+            kResultOk
+        })
+    }
+
+    unsafe fn getParamStringByValue(
+        &self,
+        id: ParamID,
+        value_normalized: ParamValue,
+        string: *mut String128,
+    ) -> tresult {
+        panics::caught(kInternalError, || {
+            // SAFETY: the host passes a writable string or null.
+            let Some(string) = (unsafe { string.as_mut() }) else {
+                return kInvalidArgument;
+            };
+            let parameters = &self.shared.instance.parameters;
+            let Some(parameter) = parameters
+                .index_of(id)
+                .and_then(|index| parameters.info(index))
+            else {
+                return kInvalidArgument;
+            };
+            strings::copy_utf16(&parameter.text(parameter.plain(value_normalized)), string);
+            kResultOk
+        })
+    }
+
+    unsafe fn getParamValueByString(
+        &self,
+        id: ParamID,
+        string: *mut TChar,
+        value_normalized: *mut ParamValue,
+    ) -> tresult {
+        panics::caught(kInternalError, || {
+            let parameters = &self.shared.instance.parameters;
+            let Some(parameter) = parameters
+                .index_of(id)
+                .and_then(|index| parameters.info(index))
+            else {
+                return kInvalidArgument;
+            };
+            if string.is_null() || value_normalized.is_null() {
+                return kInvalidArgument;
+            }
+            // The text up to its nul, read no further than a String128 holds.
+            let mut length = 0;
+            // SAFETY: the host passes a nul-terminated string, checked not null above: every unit up to its nul is
+            // readable, and the loop stops at the nul.
+            while length < STRING_UNITS && unsafe { *string.add(length) } != 0 {
+                length += 1;
+            }
+            // SAFETY: the `length` units before the nul were read above.
+            let text = String::from_utf16_lossy(unsafe { slice::from_raw_parts(string, length) });
+            match parameter.parse(&text) {
+                Some(plain) => {
+                    // SAFETY: the host passes a writable value, checked not null above.
+                    unsafe { *value_normalized = parameter.normalized(plain) };
+                    kResultOk
+                }
+                None => kResultFalse,
+            }
+        })
+    }
+
+    unsafe fn normalizedParamToPlain(
+        &self,
+        id: ParamID,
+        value_normalized: ParamValue,
+    ) -> ParamValue {
+        panics::caught(0.0, || {
+            let parameters = &self.shared.instance.parameters;
+            parameters
+                .index_of(id)
+                .and_then(|index| parameters.info(index))
+                .map_or(0.0, |parameter| parameter.plain(value_normalized))
+        })
+    }
+
+    unsafe fn plainParamToNormalized(&self, id: ParamID, plain_value: ParamValue) -> ParamValue {
+        panics::caught(0.0, || {
+            let parameters = &self.shared.instance.parameters;
+            parameters
+                .index_of(id)
+                .and_then(|index| parameters.info(index))
+                .map_or(0.0, |parameter| parameter.normalized(plain_value))
+        })
+    }
+
+    unsafe fn getParamNormalized(&self, id: ParamID) -> ParamValue {
+        panics::caught(0.0, || {
+            let parameters = &self.shared.instance.parameters;
+            parameters
+                .index_of(id)
+                .map_or(0.0, |index| parameters.normalized(index))
+        })
+    }
+
+    unsafe fn setParamNormalized(&self, id: ParamID, value: ParamValue) -> tresult {
+        panics::caught(kInternalError, || {
+            let Some(index) = self.shared.instance.parameters.index_of(id) else {
+                return kInvalidArgument;
+            };
+            self.shared.instance.parameters.set_normalized(index, value);
+            // The host may have sent the same value to the processor first: the latency is checked whatever the
+            // value was.
+            if self.shared.instance.changes_latency(index) {
+                self.shared.latency_may_have_changed();
+            }
+            kResultOk
+        })
+    }
+
+    unsafe fn setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
+        panics::caught(kInternalError, || {
+            // SAFETY: the host passes a valid handler or null.
+            let handler =
+                unsafe { ComRef::from_raw(handler) }.map(|handler| Handler(handler.to_com_ptr()));
+            self.shared.set_handler(handler);
+            kResultOk
+        })
+    }
+
+    unsafe fn createView(&self, name: FIDString) -> *mut IPlugView {
+        panics::caught(ptr::null_mut(), || {
+            if name.is_null() {
+                return ptr::null_mut();
+            }
+            // SAFETY: the host passes a nul-terminated view name, checked not null above, as is the SDK constant.
+            let (name, editor) =
+                unsafe { (CStr::from_ptr(name), CStr::from_ptr(ViewType::kEditor)) };
+            if name != editor {
+                return ptr::null_mut();
+            }
+            let mut kept = self.editor.borrow_mut();
+            if kept.is_none() {
+                *kept = self
+                    .shared
+                    .instance
+                    .plugin
+                    .editor()
+                    .map(|editor| Rc::new(RefCell::new(editor)));
+            }
+            match kept.as_ref() {
+                Some(editor) => View::create(Rc::clone(editor), Arc::clone(&self.shared)),
+                None => ptr::null_mut(),
+            }
+        })
+    }
+}

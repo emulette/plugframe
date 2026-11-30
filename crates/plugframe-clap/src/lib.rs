@@ -1,0 +1,44 @@
+//! Exposes a plugframe plugin as a CLAP plugin, on clack: its audio ports, the plugin's parameters and the host bypass,
+//! its state, latency, tail, render mode and editor. clack catches a panic in any of these at the host's call and returns the
+//! call's failure.
+//!
+//! Export a plugin from its `cdylib` crate with `plugframe_clap::export!(MyPlugin);`, its type implementing
+//! [`ClapPlugin`].
+
+use std::ffi::CStr;
+
+mod edits;
+mod errors;
+mod gui;
+mod params;
+mod plugin;
+mod ports;
+mod processor;
+mod state;
+
+pub use plugin::Clap;
+
+#[doc(hidden)]
+pub use clack_plugin;
+/// The CLAP features a plugin lists in [`ClapPlugin::FEATURES`].
+pub use clack_plugin::plugin::features;
+
+/// What CLAP hosts know a plugin by, beside its plugframe description.
+pub trait ClapPlugin: plugframe::Plugin {
+    /// The id sessions save the plugin by, as `com.example.gain`.
+    const ID: &'static str;
+    const DESCRIPTION: &'static str;
+    /// The CLAP features beside `audio-effect`, `mono` and `stereo`, which every plugframe plugin has, as
+    /// `features::DYNAMICS`.
+    const FEATURES: &'static [&'static CStr];
+}
+
+/// Exports `$plugin` from the crate's library as a CLAP plugin: the entry the host looks up.
+#[macro_export]
+macro_rules! export {
+    ($plugin:ty) => {
+        $crate::clack_plugin::clack_export_entry!(
+            $crate::clack_plugin::entry::SinglePluginEntry<$crate::Clap<$plugin>>
+        );
+    };
+}

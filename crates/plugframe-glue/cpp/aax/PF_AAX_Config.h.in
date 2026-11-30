@@ -1,0 +1,31 @@
+// The plugin's identity as Pro Tools knows it, which `cargo plugframe aax` gives from the package's manifest. Sessions
+// name the plugin by these ids: changing one drops the plugin from every session made before.
+
+#pragma once
+
+#include "AAX.h"
+
+const AAX_CTypeID cPF_ManufacturerID = '@PF_AAX_MANUFACTURER@';
+const AAX_CTypeID cPF_ProductID = '@PF_AAX_PRODUCT@';
+const AAX_CTypeID cPF_PlugInID_Mono = '@PF_AAX_MONO@';
+const AAX_CTypeID cPF_PlugInID_Stereo = '@PF_AAX_STEREO@';
+/// The same processing offline, as AudioSuite; PF_AAX_HAS_AUDIOSUITE is 1 when the plugin has it.
+#define PF_AAX_HAS_AUDIOSUITE @PF_AAX_HAS_AUDIOSUITE@
+const AAX_CTypeID cPF_PlugInID_AudioSuite_Mono = '@PF_AAX_AUDIOSUITE_MONO@';
+const AAX_CTypeID cPF_PlugInID_AudioSuite_Stereo = '@PF_AAX_AUDIOSUITE_STEREO@';
+
+/// The analysis AudioSuite plugin, an effect of its own; PF_AAX_HAS_ANALYSIS is 1 when the plugin has one.
+#define PF_AAX_HAS_ANALYSIS @PF_AAX_HAS_ANALYSIS@
+const AAX_CTypeID cPF_PlugInID_Analysis = '@PF_AAX_ANALYSIS@';
+
+const char* const cPF_Name = "@PF_NAME_C@";
+/// Shorter names, for where the name does not fit, longest first; a null ends them.
+const char* const cPF_ShortNames[] = { @PF_AAX_SHORT_NAMES_C@ nullptr };
+const char* const cPF_Vendor = "@PF_VENDOR_C@";
+/// The category Pro Tools lists the plugin in.
+const uint32_t cPF_Category = AAX_ePlugInCategory_@PF_AAX_CATEGORY@;
+/// The ids Pro Tools keeps each effect's settings by.
+const AAX_CEffectID cPF_EffectID = "@PF_EFFECT_ID_C@";
+const AAX_CEffectID cPF_AnalysisEffectID = "@PF_ANALYSIS_EFFECT_ID_C@";
+/// The package's version, major, minor and patch in bytes 2, 1 and 0.
+const uint32_t cPF_PackageVersion = @PF_AAX_VERSION@;

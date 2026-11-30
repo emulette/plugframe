@@ -1,0 +1,378 @@
+//! The AU editor's view, which an AU v2 host makes with the view factory class the unit names in its Cocoa UI property:
+//! the host looks the class up by name in the bundle it is told, makes a factory, and asks it for a view of the unit.
+//! The view is a container the plugin's editor opens in, as in the host's window in other formats; it sizes itself when
+//! the editor asks, and the host follows its frame. The editor closes when the host lets the view go.
+//!
+//! The editor's edits go to the unit as a host's would, with `AudioUnitSetParameter`, and its listeners hear of them,
+//! with the begin and end of each gesture; an edit of the host bypass sets the unit's bypass property.
+//!
+//! Both classes are registered at run time under names made unique by an address in the loaded image, so that two
+//! plugins, or two builds of one, loaded in one host do not register the same class. A class registered at run time
+//! belongs to no bundle of its own: `NSBundle` places it in the host's main bundle, and that is the bundle the unit
+//! names, so that the host's lookup of the class in it finds it.
+
+use std::ffi::{CStr, CString, c_uint, c_void};
+use std::mem::offset_of;
+use std::ptr::{self, NonNull};
+use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
+
+use objc2::rc::{Allocated, Retained, Weak};
+use objc2::runtime::{
+    AnyClass, AnyObject, AnyProtocol, ClassBuilder, MessageReceiver, NSObject, Sel,
+};
+use objc2::{ClassType, MainThreadMarker, msg_send, sel};
+use objc2_app_kit::NSView;
+use objc2_foundation::{NSBundle, NSPoint, NSRect, NSSize, NSString};
+use plugframe::{HostEdits, OpenEditor, Parameters, ParentWindow, panics};
+
+use crate::abi::PfPlugin;
+use crate::errors;
+
+const FACTORY_PREFIX: &str = "PlugframeAUViewFactory_";
+const VIEW_PREFIX: &str = "PlugframeAUView_";
+/// The protocol a view factory conforms to, registered by a host that checks it.
+const FACTORY_PROTOCOL: &CStr = c"AUCocoaUIBase";
+/// The view's instance variable: its open editor, boxed, or null.
+const EDITOR_IVAR: &CStr = c"plugframeEditor";
+/// The AU glue's private property that gives a unit's instance, a `PfPlugin` pointer, in the global scope; the glue
+/// knows it as `PLUGFRAME_AU_PROPERTY_PLUGIN`.
+const PLUGIN_PROPERTY: u32 = 64_000;
+const GLOBAL_SCOPE: u32 = 0;
+/// The factory's interface version, as the Cocoa UI protocol defines it.
+const INTERFACE_VERSION: c_uint = 0;
+const BEGIN_GESTURE: u32 = 1;
+const END_GESTURE: u32 = 2;
+/// AudioToolbox's `kAudioUnitProperty_BypassEffect`, a `UInt32`.
+const BYPASS_PROPERTY: u32 = 21;
+
+/// AudioToolbox's `AudioUnitParameter`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AudioUnitParameter {
+    unit: *mut c_void,
+    id: u32,
+    scope: u32,
+    element: u32,
+}
+
+/// AudioToolbox's `AudioUnitEvent` for a parameter's gesture: its union's parameter.
+#[repr(C)]
+struct AudioUnitEvent {
+    kind: u32,
+    parameter: AudioUnitParameter,
+}
+
+#[link(name = "AudioToolbox", kind = "framework")]
+unsafe extern "C" {
+    fn AudioUnitGetProperty(
+        unit: *mut c_void,
+        id: u32,
+        scope: u32,
+        element: u32,
+        data: *mut c_void,
+        size: *mut u32,
+    ) -> i32;
+    fn AudioUnitSetProperty(
+        unit: *mut c_void,
+        id: u32,
+        scope: u32,
+        element: u32,
+        data: *const c_void,
+        size: u32,
+    ) -> i32;
+    fn AudioUnitSetParameter(
+        unit: *mut c_void,
+        id: u32,
+        scope: u32,
+        element: u32,
+        value: f32,
+        offset: u32,
+    ) -> i32;
+    fn AUParameterListenerNotify(
+        listener: *mut c_void,
+        object: *mut c_void,
+        parameter: *const AudioUnitParameter,
+    ) -> i32;
+    fn AUEventListenerNotify(
+        listener: *mut c_void,
+        object: *mut c_void,
+        event: *const AudioUnitEvent,
+    ) -> i32;
+}
+
+/// Where an AU v2 host finds the view factory: the bundle, as a `CFURLRef`, and the class name, as a `CFStringRef`,
+/// each owned by the caller; both null when they could not be made.
+#[repr(C)]
+pub struct PfCocoaView {
+    pub bundle: *mut c_void,
+    pub class_name: *mut c_void,
+}
+
+// The C header asserts the same layout, so that a field changed on one side only stops the build.
+const _: () = assert!(size_of::<PfCocoaView>() == 16 && offset_of!(PfCocoaView, class_name) == 8);
+
+/// The view factory, for the unit's Cocoa UI property; registered on first use. Called on any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn plugframe_au_cocoa_view() -> PfCocoaView {
+    panics::caught(
+        PfCocoaView {
+            bundle: ptr::null_mut(),
+            class_name: ptr::null_mut(),
+        },
+        || {
+            let class = factory_class();
+            // SAFETY: the class is registered.
+            let bundle = unsafe { NSBundle::bundleForClass(class) }.bundleURL();
+            let name = NSString::from_str(&class.name().to_string_lossy());
+            PfCocoaView {
+                bundle: Retained::into_raw(bundle).cast(),
+                class_name: Retained::into_raw(name).cast(),
+            }
+        },
+    )
+}
+
+fn factory_class() -> &'static AnyClass {
+    static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| {
+        register(FACTORY_PREFIX, NSObject::class(), |builder| {
+            if let Some(protocol) = AnyProtocol::get(FACTORY_PROTOCOL) {
+                builder.add_protocol(protocol);
+            }
+            // SAFETY: each function has the signature of the method it implements: the receiver and the selector,
+            // then the method's arguments.
+            unsafe {
+                builder.add_method(
+                    sel!(interfaceVersion),
+                    interface_version as extern "C-unwind" fn(_, _) -> _,
+                );
+                builder.add_method(
+                    sel!(uiViewForAudioUnit:withSize:),
+                    view_for_unit as extern "C-unwind" fn(_, _, _, _) -> _,
+                );
+            }
+        })
+    })
+}
+
+fn view_class() -> &'static AnyClass {
+    static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| {
+        register(VIEW_PREFIX, NSView::class(), |builder| {
+            builder.add_ivar::<*mut c_void>(EDITOR_IVAR);
+            // SAFETY: `dealloc` takes the receiver and the selector, and calls the superclass's `dealloc` last.
+            unsafe {
+                builder.add_method(sel!(dealloc), dealloc as unsafe extern "C-unwind" fn(_, _));
+            }
+        })
+    })
+}
+
+/// Registers a subclass of `superclass` named `prefix` and an address in this image, which `build` adds to; or the
+/// one registered before, when this image was loaded at the same address then.
+fn register(
+    prefix: &str,
+    superclass: &AnyClass,
+    build: impl FnOnce(&mut ClassBuilder),
+) -> &'static AnyClass {
+    let address = interface_version as extern "C-unwind" fn(_, _) -> _ as usize;
+    let name = CString::new(format!("{prefix}{address:x}")).expect(errors::AU_VIEW_CLASS_NAME);
+    let Some(mut builder) = ClassBuilder::new(&name, superclass) else {
+        return AnyClass::get(&name).expect(errors::AU_VIEW_CLASS_REGISTERED);
+    };
+    build(&mut builder);
+    builder.register()
+}
+
+extern "C-unwind" fn interface_version(_this: &AnyObject, _cmd: Sel) -> c_uint {
+    panics::caught(0, || INTERFACE_VERSION)
+}
+
+/// The editor a view holds while open; dropping it closes the editor. The view, not the editor, follows the host's
+/// size, as the host follows the view's frame.
+struct ViewEditor {
+    _open: Box<dyn OpenEditor>,
+}
+
+/// A new view of the editor of `unit`, autoreleased; null when the unit is not a plugframe plugin, the plugin has no
+/// editor, or it does not open.
+extern "C-unwind" fn view_for_unit(
+    _this: &AnyObject,
+    _cmd: Sel,
+    unit: *mut c_void,
+    _size: NSSize,
+) -> *mut AnyObject {
+    panics::caught(ptr::null_mut(), || {
+        let (Some(plugin), Some(_)) = (plugin_of(unit), MainThreadMarker::new()) else {
+            return ptr::null_mut();
+        };
+        // SAFETY: the unit gives its own instance, alive while the unit is, which it is during this call.
+        let plugin = unsafe { plugin.as_ref() };
+        let glued = plugin.glued();
+        let Some((width, height)) = plugin.with_editor(|editor| editor.size()) else {
+            return ptr::null_mut();
+        };
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height));
+        let class = view_class();
+        // SAFETY: the class derives from NSView, which `alloc` and `initWithFrame:` make an initialised instance of.
+        let view: Retained<NSView> = unsafe {
+            let allocated: Allocated<NSView> = msg_send![class, alloc];
+            msg_send![allocated, initWithFrame: frame]
+        };
+        let Some(parent) = NonNull::new(Retained::as_ptr(&view).cast_mut().cast::<c_void>()) else {
+            return ptr::null_mut();
+        };
+        let host = Rc::new(UnitHost {
+            unit,
+            parameters: Arc::clone(glued.parameters()),
+            view: Weak::from_retained(&view),
+        });
+        let context = glued.editor_context(host);
+        let open =
+            match plugin.with_editor(|editor| editor.open(ParentWindow(parent), None, context)) {
+                Some(Ok(open)) => open,
+                Some(Err(error)) => {
+                    log::error!("{error}");
+                    return ptr::null_mut();
+                }
+                None => return ptr::null_mut(),
+            };
+        let editor = Box::into_raw(Box::new(ViewEditor { _open: open }));
+        // SAFETY: the view is of the class with the editor's instance variable, a pointer, and nothing else holds it yet.
+        unsafe { *editor_slot(&view) = editor.cast() };
+        Retained::autorelease_return(view).cast()
+    })
+}
+
+/// The open editor of `view`, one of the view class.
+///
+/// # Safety
+///
+/// `view` is of the view class, and nothing else reads or writes the slot during the borrow.
+unsafe fn editor_slot(view: &NSView) -> *mut *mut c_void {
+    let ivar = view_class()
+        .instance_variable(EDITOR_IVAR)
+        .expect(errors::AU_VIEW_CLASS_REGISTERED);
+    // SAFETY: the view's class has the instance variable, a pointer, as the caller promises.
+    unsafe { ivar.load_ptr::<*mut c_void>(view) }
+}
+
+/// Closes the view's editor, if it opened, then lets AppKit free the view.
+unsafe extern "C-unwind" fn dealloc(this: *mut NSView, cmd: Sel) {
+    panics::caught((), || {
+        // SAFETY: AppKit sends `dealloc` to a view of the view class, still whole until the superclass's `dealloc`.
+        let editor = unsafe { std::mem::replace(&mut *editor_slot(&*this), ptr::null_mut()) };
+        if !editor.is_null() {
+            // SAFETY: the slot held the box `view_for_unit` made, taken out of it above; dropping it closes the editor.
+            drop(unsafe { Box::from_raw(editor.cast::<ViewEditor>()) });
+        }
+        // SAFETY: the superclass's `dealloc` takes no arguments, and is called once, last.
+        unsafe { MessageReceiver::send_super_message(this, NSView::class(), cmd, ()) }
+    })
+}
+
+/// The instance of the AU `unit`, from the glue's private property; `None` when the unit does not give one.
+fn plugin_of(unit: *mut c_void) -> Option<NonNull<PfPlugin>> {
+    let mut plugin: *mut PfPlugin = ptr::null_mut();
+    let mut size = size_of::<*mut PfPlugin>() as u32;
+    // SAFETY: the host passes its unit; the property writes one pointer, the size given.
+    let status = unsafe {
+        AudioUnitGetProperty(
+            unit,
+            PLUGIN_PROPERTY,
+            GLOBAL_SCOPE,
+            0,
+            (&raw mut plugin).cast(),
+            &mut size,
+        )
+    };
+    if status != 0 || size as usize != size_of::<*mut PfPlugin>() {
+        return None;
+    }
+    NonNull::new(plugin)
+}
+
+/// What the unit's host does for the open editor: the unit takes the edits as a host's, and the view follows the
+/// editor's size, which the host follows.
+struct UnitHost {
+    unit: *mut c_void,
+    parameters: Arc<Parameters>,
+    view: Weak<NSView>,
+}
+
+impl UnitHost {
+    /// The plugin's parameter at `index` as the unit's; `None` for the host bypass, which is the unit's property.
+    fn parameter(&self, index: usize) -> Option<AudioUnitParameter> {
+        if index == self.parameters.bypass_index() {
+            return None;
+        }
+        let parameter = self.parameters.info(index)?;
+        Some(AudioUnitParameter {
+            unit: self.unit,
+            id: parameter.numeric_id(),
+            scope: GLOBAL_SCOPE,
+            element: 0,
+        })
+    }
+
+    fn gesture(&self, index: usize, kind: u32) {
+        if let Some(parameter) = self.parameter(index) {
+            let event = AudioUnitEvent { kind, parameter };
+            // SAFETY: the unit is alive while its view is; the event is valid for the call.
+            unsafe { AUEventListenerNotify(ptr::null_mut(), ptr::null_mut(), &event) };
+        }
+    }
+}
+
+impl HostEdits for UnitHost {
+    fn begin(&self, index: usize) {
+        self.gesture(index, BEGIN_GESTURE);
+    }
+
+    fn perform(&self, index: usize, _normalized: f64) {
+        if index == self.parameters.bypass_index() {
+            let bypassed = u32::from(self.parameters.bypassed());
+            // SAFETY: the unit is alive while its view is; the property takes the `UInt32` given, of its size.
+            unsafe {
+                AudioUnitSetProperty(
+                    self.unit,
+                    BYPASS_PROPERTY,
+                    GLOBAL_SCOPE,
+                    0,
+                    (&raw const bypassed).cast(),
+                    size_of::<u32>() as u32,
+                );
+            }
+            return;
+        }
+        let Some(parameter) = self.parameter(index) else {
+            return;
+        };
+        let plain = self.parameters.plain(index) as f32;
+        // SAFETY: the unit is alive while its view is; the parameter is valid for the calls.
+        unsafe {
+            AudioUnitSetParameter(
+                parameter.unit,
+                parameter.id,
+                parameter.scope,
+                parameter.element,
+                plain,
+                0,
+            );
+            AUParameterListenerNotify(ptr::null_mut(), ptr::null_mut(), &parameter);
+        }
+    }
+
+    fn end(&self, index: usize) {
+        self.gesture(index, END_GESTURE);
+    }
+
+    fn resize(&self, width: f64, height: f64) -> bool {
+        let Some(view) = self.view.load() else {
+            return false;
+        };
+        view.setFrameSize(NSSize::new(width, height));
+        true
+    }
+}

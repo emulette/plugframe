@@ -1,0 +1,270 @@
+//! The system's dialogs for preset files, exports and the app's files on Windows: Explorer's save dialog that names a
+//! preset or picks where to export one or the lines, its open dialogs that pick a preset to import or the files and
+//! folders the app measures, moving one to the Recycle Bin, the Explorer window that shows the presets folder or a
+//! file, and a message box when one of these fails. Each runs on the window's thread, modal to its active window, and
+//! waits for the user as menus do.
+
+use std::path::{Path, PathBuf};
+
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoTaskMemFree, CoUninitialize,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+use windows::Win32::UI::Shell::{
+    FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOS_ALLOWMULTISELECT,
+    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog,
+    IFileDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName,
+    SHFILEINFOW, SHFILEOPSTRUCTW, SHFileOperationW, SHGFI_TYPENAME, SHGFI_USEFILEATTRIBUTES,
+    SHGetFileInfoW, SIGDN_FILESYSPATH, ShellExecuteW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW, SW_SHOWNORMAL};
+use windows::core::{HSTRING, Interface, PCWSTR, w};
+
+use super::errors;
+
+/// COM on this thread while this lives, as the file dialogs need it: initialised here unless it was already.
+struct Com {
+    /// Whether this initialised it, and so ends it.
+    initialised: bool,
+}
+
+impl Com {
+    fn new() -> Self {
+        // SAFETY: balanced by `drop` when it succeeds; a thread already in another apartment keeps it.
+        let initialised = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        Self { initialised }
+    }
+}
+
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.initialised {
+            // SAFETY: balances the successful `CoInitializeEx` of `new`.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// Asks in a save dialog opened on `folder`, or where the system last saved without one, titled `message`, its button
+/// `prompt`, for a file of `extension`, which its type box shows by the system's name for it, named as `suggested` at
+/// first, and returns the path chosen.
+pub fn save_path(
+    folder: Option<&Path>,
+    suggested: &str,
+    extension: &str,
+    message: &str,
+    prompt: &str,
+) -> Option<PathBuf> {
+    let _com = Com::new();
+    let pattern = format!("*.{extension}");
+    let type_name = HSTRING::from(match type_name(extension) {
+        Some(name) => format!("{name} ({pattern})"),
+        None => pattern.clone(),
+    });
+    let type_pattern = HSTRING::from(pattern);
+    // SAFETY: the dialog and the items are COM objects used on this thread while COM is initialised, and the strings
+    // outlive the calls, which copy them.
+    unsafe {
+        let dialog: IFileSaveDialog =
+            CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        if let Some(folder) = folder
+            && let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(
+                &HSTRING::from(folder.as_os_str()),
+                None,
+            )
+        {
+            dialog.SetFolder(&item).ok()?;
+        }
+        dialog
+            .SetFileTypes(&[COMDLG_FILTERSPEC {
+                pszName: PCWSTR(type_name.as_ptr()),
+                pszSpec: PCWSTR(type_pattern.as_ptr()),
+            }])
+            .ok()?;
+        dialog.SetFileName(&HSTRING::from(suggested)).ok()?;
+        dialog
+            .SetOptions(dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM)
+            .ok()?;
+        chosen_path(&dialog.cast().ok()?, message, prompt)
+    }
+}
+
+/// What the system calls files of `extension`, as Explorer names their type: the program's name for them where one is
+/// installed for it ("Microsoft Excel Worksheet"), else the extension's ("XLSX File"); `None` when it gives none.
+fn type_name(extension: &str) -> Option<String> {
+    let mut info = SHFILEINFOW::default();
+    // SAFETY: `info` is as large as the call is told, and the name a string it only reads. COM is initialised by the
+    // caller, as the shell asks.
+    let found = unsafe {
+        SHGetFileInfoW(
+            &HSTRING::from(format!(".{extension}")),
+            FILE_ATTRIBUTE_NORMAL,
+            Some(&mut info),
+            size_of::<SHFILEINFOW>() as u32,
+            SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES,
+        )
+    };
+    let length = info
+        .szTypeName
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(info.szTypeName.len());
+    (found != 0 && length > 0).then(|| String::from_utf16_lossy(&info.szTypeName[..length]))
+}
+
+/// Asks in an open dialog, titled `message`, its button `prompt`, for one file, and returns its path.
+pub fn open_path(message: &str, prompt: &str) -> Option<PathBuf> {
+    let _com = Com::new();
+    // SAFETY: the dialog is a COM object used on this thread while COM is initialised.
+    unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog
+            .SetOptions(dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST)
+            .ok()?;
+        chosen_path(&dialog.cast().ok()?, message, prompt)
+    }
+}
+
+/// Asks in an open dialog, titled `message`, its button `prompt`, for files, or for folders if `folders`, as many as
+/// wanted, and returns their paths; none when the dialog is cancelled.
+pub fn open_paths(message: &str, prompt: &str, folders: bool) -> Vec<PathBuf> {
+    let _com = Com::new();
+    // SAFETY: the dialog and the items are COM objects used on this thread while COM is initialised, and the strings
+    // outlive the calls, which copy them.
+    let chosen = unsafe {
+        || -> Option<Vec<PathBuf>> {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let kind = if folders {
+                FOS_PICKFOLDERS
+            } else {
+                FOS_FILEMUSTEXIST
+            };
+            dialog
+                .SetOptions(
+                    dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | kind,
+                )
+                .ok()?;
+            dialog.SetTitle(&HSTRING::from(message)).ok()?;
+            dialog.SetOkButtonLabel(&HSTRING::from(prompt)).ok()?;
+            // Cancelled, the dialog returns an error.
+            dialog.Show(Some(owner())).ok()?;
+            let items = dialog.GetResults().ok()?;
+            let mut paths = Vec::new();
+            for index in 0..items.GetCount().ok()? {
+                let path = items
+                    .GetItemAt(index)
+                    .ok()?
+                    .GetDisplayName(SIGDN_FILESYSPATH)
+                    .ok()?;
+                paths.push(PathBuf::from(path.to_hstring().to_os_string()));
+                CoTaskMemFree(Some(path.0.cast()));
+            }
+            Some(paths)
+        }()
+    };
+    chosen.unwrap_or_default()
+}
+
+/// Shows `dialog`, titled `message`, its button `prompt`, modal to the host's active window, and returns the path of
+/// the file chosen; `None` when none was.
+///
+/// # Safety
+///
+/// COM is initialised on this thread, as the dialog was made on it.
+unsafe fn chosen_path(dialog: &IFileDialog, message: &str, prompt: &str) -> Option<PathBuf> {
+    // SAFETY: the caller made the dialog on this thread, and the strings outlive the calls, which copy them.
+    unsafe {
+        dialog.SetTitle(&HSTRING::from(message)).ok()?;
+        dialog.SetOkButtonLabel(&HSTRING::from(prompt)).ok()?;
+        // Cancelled, the dialog returns an error.
+        dialog.Show(Some(owner())).ok()?;
+        let path = dialog
+            .GetResult()
+            .ok()?
+            .GetDisplayName(SIGDN_FILESYSPATH)
+            .ok()?;
+        let chosen = path.to_hstring();
+        CoTaskMemFree(Some(path.0.cast()));
+        Some(PathBuf::from(chosen.to_os_string()))
+    }
+}
+
+/// Moves the file at `path` to the Recycle Bin, from where it can be put back; the reason when it was not moved.
+pub fn trash(path: &Path) -> Result<(), String> {
+    // The operation takes a list of paths, each ended by a nul, the list by another.
+    let mut from: Vec<u16> = HSTRING::from(path.as_os_str()).to_vec();
+    from.extend([0, 0]);
+    let mut operation = SHFILEOPSTRUCTW {
+        hwnd: owner(),
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(from.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        ..SHFILEOPSTRUCTW::default()
+    };
+    // SAFETY: the operation's list of paths is nul-ended twice and outlives the call.
+    let code = unsafe { SHFileOperationW(&mut operation) };
+    if code != 0 || operation.fAnyOperationsAborted.as_bool() {
+        return Err(format!("{} {code:#x}", errors::RECYCLE_FAILED));
+    }
+    Ok(())
+}
+
+/// Shows `folder` in Explorer.
+pub fn show_folder(folder: &Path) {
+    // SAFETY: the strings outlive the call, which copies them.
+    unsafe {
+        ShellExecuteW(
+            Some(owner()),
+            w!("open"),
+            &HSTRING::from(folder.as_os_str()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+/// Shows the file at `path` in an Explorer window, selected.
+pub fn reveal(path: &Path) {
+    let mut select = std::ffi::OsString::from("/select,\"");
+    select.push(path.as_os_str());
+    select.push("\"");
+    // SAFETY: the strings outlive the call, which copies them.
+    unsafe {
+        ShellExecuteW(
+            Some(owner()),
+            w!("open"),
+            w!("explorer.exe"),
+            &HSTRING::from(select.as_os_str()),
+            None,
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+/// Tells the user `message`, with `detail` under it, and waits until they close the message box. The log takes the
+/// message only: the system's detail may name the user's files.
+pub fn alert(message: &str, detail: &str) {
+    log::warn!("{message}");
+    // SAFETY: the strings outlive the call, which copies them.
+    unsafe {
+        MessageBoxW(
+            Some(owner()),
+            &HSTRING::from(detail),
+            &HSTRING::from(message),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+}
+
+/// The host's active window, which a dialog is modal to.
+fn owner() -> HWND {
+    // SAFETY: reads which window of this thread is active.
+    unsafe { GetActiveWindow() }
+}

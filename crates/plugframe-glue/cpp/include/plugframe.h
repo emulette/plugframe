@@ -1,0 +1,209 @@
+// The Rust side of a plugframe plugin, as the formats' C++ glue calls it. Each function hands one host call over; the
+// instance is an opaque pointer, made by plugframe_new and freed by plugframe_free. Nothing here is a format SDK's type:
+// the glue turns what its host says into these plain values.
+//
+// Parameters are by index, the plugin's in its order, without the host bypass, which the glue sets from its format's
+// own with plugframe_set_bypass. Values are plain, as AU and AAX hosts take them.
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+extern "C" {
+
+struct PfPlugin;
+
+struct PfBytes {
+	uint8_t* data;
+	size_t len;
+};
+
+/// What the host says of a block's transport.
+struct PfTransport {
+	bool playing;
+	bool recording;
+	bool looping;
+	bool has_position;
+	/// The frames the host's timecode numbers in a second; 0 when it gives no timecode.
+	uint32_t timecode_frames;
+	/// The timeline position of the block's first frame, in samples, when has_position.
+	int64_t position;
+	/// Beats per minute; 0 when the host gives none.
+	double tempo;
+	/// The timecode of timeline position 0, in frames from 00:00:00:00 (108000 for 01:00:00:00 at 30 frames).
+	int64_t timecode_start;
+	/// The timecode's frames run 1000/1001 as fast, as 29.97's do.
+	bool timecode_pulled_down;
+	/// The timecode drops frame numbers.
+	bool timecode_drop;
+	/// The host gives beats, bar_start, the loop's quarter notes.
+	bool has_beats;
+	bool has_bar_start;
+	bool has_loop_range;
+	/// The time signature; 0 when the host gives none.
+	uint32_t time_signature_numerator;
+	uint32_t time_signature_denominator;
+	/// The musical position of the block's first frame, in quarter notes.
+	double beats;
+	/// Where the bar the block starts in began, in quarter notes.
+	double bar_start;
+	/// The loop's start and end, in quarter notes, when the host is set to loop.
+	double loop_start;
+	double loop_end;
+};
+
+/// A parameter as the glue describes it to its host.
+struct PfParameterInfo {
+	/// The numeric id sessions save it by.
+	uint32_t id;
+	/// How many steps from the least value to the most: 0 for a continuous one.
+	uint32_t steps;
+	double min;
+	double max;
+	double default_value;
+	bool automatable;
+	/// One of a few labelled choices, by index.
+	bool choice;
+	bool toggle;
+	/// Continuous, evenly in ratio from min to max, as a frequency is: drawn logarithmic. Every other continuous taper
+	/// converts through plugframe_parameter_to_normalized and plugframe_parameter_to_plain.
+	bool logarithmic;
+	/// How many steps a control surface's knob takes over the whole range.
+	uint32_t surface_steps;
+};
+
+/// How the editor's edits reach the glue's host: each is called with context and the parameter's index, the host
+/// bypass's being plugframe_parameter_count, perform with its normalized value too, on the host's main thread.
+struct PfEdits {
+	void* context;
+	void (*begin)(void* context, uint32_t index);
+	void (*perform)(void* context, uint32_t index, double normalized);
+	void (*end)(void* context, uint32_t index);
+};
+
+/// A size in logical pixels.
+struct PfSize {
+	double width;
+	double height;
+};
+
+/// How the editor asks the glue for a new size: resize is called with context and the size, and returns whether the
+/// host took it.
+struct PfResizer {
+	void* context;
+	bool (*resize)(void* context, PfSize size);
+};
+
+struct PfEditor;
+
+/// What plugframe_parameter_label writes.
+const uint32_t PF_LABEL_NAME = 0;
+const uint32_t PF_LABEL_UNIT = 1;
+const uint32_t PF_LABEL_ID = 2;
+const uint32_t PF_LABEL_SHORT_NAME = 3;
+
+/// The version of these functions and their types: a glue of another version does not link.
+void plugframe_glue_abi_3();
+
+/// format names the format in the log: "AU" or "AAX".
+PfPlugin* plugframe_new(const char* format);
+void plugframe_free(PfPlugin* plugin);
+
+uint32_t plugframe_parameter_count(const PfPlugin* plugin);
+PfParameterInfo plugframe_parameter_info(const PfPlugin* plugin, uint32_t index);
+/// Writes the name, unit or id, as kind says (PF_LABEL_*), nul-terminated; whether it fit.
+bool plugframe_parameter_label(const PfPlugin* plugin, uint32_t index, uint32_t kind, char* buffer, size_t capacity);
+/// Writes the plain value as text, without the unit, nul-terminated; whether it fit.
+/// The plugin's factory presets: how many, the name of the one at index (nul-terminated, whether it fit), and setting
+/// the parameters to it on the main thread, after which the glue gives the host the values and checks the latency.
+uint32_t plugframe_preset_count(const PfPlugin* plugin);
+bool plugframe_preset_name(const PfPlugin* plugin, uint32_t index, char* buffer, size_t capacity);
+bool plugframe_apply_preset(const PfPlugin* plugin, uint32_t index);
+bool plugframe_parameter_text(const PfPlugin* plugin, uint32_t index, double value, char* buffer, size_t capacity);
+bool plugframe_parameter_parse(const PfPlugin* plugin, uint32_t index, const char* text, double* value);
+double plugframe_parameter_value(const PfPlugin* plugin, uint32_t index);
+/// Sets the plain value; whether that changed the latency, checked only when check_latency, off the audio thread.
+bool plugframe_set_parameter(const PfPlugin* plugin, uint32_t index, double value, bool check_latency);
+double plugframe_parameter_normalized(const PfPlugin* plugin, uint32_t index);
+/// A plain value's normalized value along the parameter's taper, and back.
+double plugframe_parameter_to_normalized(const PfPlugin* plugin, uint32_t index, double value);
+double plugframe_parameter_to_plain(const PfPlugin* plugin, uint32_t index, double value);
+/// Sets the normalized value, as plugframe_set_parameter sets a plain one.
+bool plugframe_set_normalized(const PfPlugin* plugin, uint32_t index, double value, bool check_latency);
+/// Sets the host bypass, on any thread: AAX sets it on the audio thread, with the buffer it applies to.
+void plugframe_set_bypass(const PfPlugin* plugin, bool bypassed);
+/// Gives the callbacks the editor's edits reach the host by; they may be called until the instance is freed.
+void plugframe_set_edits(const PfPlugin* plugin, PfEdits edits);
+
+/// Sets up processing for channels channels, mono or stereo; whether the plugin can run so. Not called during
+/// plugframe_process.
+bool plugframe_prepare(const PfPlugin* plugin, double sample_rate, uint32_t channels, uint32_t max_frames);
+/// Ends processing until it is set up again. Not called during plugframe_process.
+void plugframe_stop(const PfPlugin* plugin);
+/// Makes the processor again for the processing set up, as at a new AudioSuite pass or once the host took a new
+/// latency; whether it could. Not called during plugframe_process.
+bool plugframe_restart(const PfPlugin* plugin);
+/// Clears what the processor holds of the audio, keeping its set-up; on any thread, allocating nothing.
+void plugframe_reset(const PfPlugin* plugin);
+void plugframe_set_offline(const PfPlugin* plugin, bool offline);
+/// What plugframe_set_role takes.
+const uint32_t PF_ROLE_AUDIOSUITE = 1;
+const uint32_t PF_ROLE_ANALYSIS = 2;
+/// Tells the plugin what the instance is to its host, before processing is set up or the editor opens; an AudioSuite
+/// instance processes offline from then.
+void plugframe_set_role(const PfPlugin* plugin, uint32_t role);
+/// Copies each input channel to its output, unless they are the same, and processes the outputs in place.
+void plugframe_process(const PfPlugin* plugin, const float* const* inputs, float* const* outputs, uint32_t channels,
+                       uint32_t frames, PfTransport transport);
+uint32_t plugframe_latency(const PfPlugin* plugin);
+/// Notes the latency the parameters give now; whether it changed.
+bool plugframe_update_latency(const PfPlugin* plugin);
+/// The tail in samples; -1 for an infinite one.
+int64_t plugframe_tail(const PfPlugin* plugin);
+
+PfBytes plugframe_save(const PfPlugin* plugin, bool preset);
+void plugframe_bytes_free(PfBytes bytes);
+bool plugframe_restore(const PfPlugin* plugin, const uint8_t* data, size_t len, bool preset);
+/// Whether restoring the state would leave the parameters and the plugin's settings as they are.
+bool plugframe_state_matches(const PfPlugin* plugin, const uint8_t* data, size_t len, bool preset);
+
+/// The plugin's analysis of clips, as an analysis AudioSuite plugin runs it: plugframe_analysis_run as the host starts a
+/// run over the clips selected; then for each clip plugframe_analysis_begin, which returns whether it is analysed,
+/// plugframe_analysis_add for each block of its channels, and plugframe_analysis_end, only after a begin that returned
+/// true.
+void plugframe_analysis_run(const PfPlugin* plugin);
+bool plugframe_analysis_begin(const PfPlugin* plugin, double sample_rate, uint32_t channels);
+void plugframe_analysis_add(const PfPlugin* plugin, const float* const* inputs, uint32_t channels, uint32_t frames);
+void plugframe_analysis_end(const PfPlugin* plugin);
+
+/// The size the plugin's editor opens at; zero for a plugin without one.
+PfSize plugframe_editor_size(const PfPlugin* plugin);
+/// Opens the editor in parent, an NSView on macOS, an HWND on Windows; null for a plugin without one or one that did not
+/// open. resizer may be called until the editor is closed.
+PfEditor* plugframe_editor_open(const PfPlugin* plugin, void* parent, PfResizer resizer);
+void plugframe_editor_close(PfEditor* editor);
+
+}
+
+// The Rust side asserts the same layouts, so that a field changed on one side only stops the build.
+static_assert(sizeof(PfEdits) == 32 && offsetof(PfEdits, begin) == 8 && offsetof(PfEdits, perform) == 16 &&
+                  offsetof(PfEdits, end) == 24,
+              "PfEdits as the Rust side lays it out");
+static_assert(sizeof(PfSize) == 16 && offsetof(PfSize, height) == 8, "PfSize as the Rust side lays it out");
+static_assert(sizeof(PfResizer) == 16 && offsetof(PfResizer, resize) == 8, "PfResizer as the Rust side lays it out");
+static_assert(sizeof(PfBytes) == 16 && offsetof(PfBytes, len) == 8, "PfBytes as the Rust side lays it out");
+static_assert(sizeof(PfTransport) == 80 && offsetof(PfTransport, has_position) == 3 &&
+                  offsetof(PfTransport, timecode_frames) == 4 && offsetof(PfTransport, position) == 8 &&
+                  offsetof(PfTransport, tempo) == 16 && offsetof(PfTransport, timecode_start) == 24 &&
+                  offsetof(PfTransport, timecode_pulled_down) == 32 && offsetof(PfTransport, timecode_drop) == 33 &&
+                  offsetof(PfTransport, has_beats) == 34 && offsetof(PfTransport, has_loop_range) == 36 &&
+                  offsetof(PfTransport, time_signature_numerator) == 40 && offsetof(PfTransport, beats) == 48 &&
+                  offsetof(PfTransport, bar_start) == 56 && offsetof(PfTransport, loop_end) == 72,
+              "PfTransport as the Rust side lays it out");
+static_assert(sizeof(PfParameterInfo) == 40 && offsetof(PfParameterInfo, steps) == 4 &&
+                  offsetof(PfParameterInfo, min) == 8 && offsetof(PfParameterInfo, max) == 16 &&
+                  offsetof(PfParameterInfo, default_value) == 24 && offsetof(PfParameterInfo, automatable) == 32 &&
+                  offsetof(PfParameterInfo, choice) == 33 && offsetof(PfParameterInfo, toggle) == 34 &&
+                  offsetof(PfParameterInfo, logarithmic) == 35 && offsetof(PfParameterInfo, surface_steps) == 36,
+              "PfParameterInfo as the Rust side lays it out");

@@ -1,0 +1,15 @@
+[package]
+name = "plugframe-test-host"
+description = "The host plugframe's examples and probe test their bundles in: plughost loading the bundles built, block by block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+plughost = "=0.2.7"

@@ -1,0 +1,247 @@
+//! The host plugframe's examples and probe test their bundles in: the plugin loaded by plughost in a helper process,
+//! from the bundles `cargo plugframe bundle` and `au` built, and played block by block. A test binary of its own
+//! (`harness = false`) runs its tests with `run`, which first gives the process a home folder of its own.
+
+use std::env::consts::EXE_SUFFIX;
+use std::fs;
+use std::io::Write;
+use std::panic;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use plughost::{
+    BlockContext, Chain, ChainSlot, Events, Layout, PluginRef, PluginState, Scanner, SpawnOptions,
+    Transport,
+};
+
+pub mod errors;
+
+/// plughost itself, for what a test asks of the chain beyond `Plugin`'s, as a state of a given purpose.
+pub use plughost;
+
+pub const SAMPLE_RATE: f64 = 48_000.0;
+pub const BLOCK: usize = 512;
+
+/// The plugin under test, as its manifest names it.
+pub struct Bundle {
+    /// `[package.metadata.plugframe] name`: the bundles' name.
+    pub name: &'static str,
+    /// `ClapPlugin::ID`.
+    pub clap_id: &'static str,
+    /// The AU's type, subtype and manufacturer, joined by colons, as `aufx:PfGn:Pfrm`.
+    pub au_unit: &'static str,
+}
+
+/// A test, by name, run once for each format.
+pub type Test = (&'static str, fn(Format));
+
+/// A plugin format the example is bundled as.
+#[derive(Clone, Copy, Debug)]
+pub enum Format {
+    Vst3,
+    Clap,
+    #[cfg(target_os = "macos")]
+    Au,
+}
+
+/// Every format the platform loads: the probe's.
+#[cfg(target_os = "macos")]
+pub const ALL_FORMATS: &[Format] = &[Format::Vst3, Format::Clap, Format::Au];
+#[cfg(windows)]
+pub const ALL_FORMATS: &[Format] = &[Format::Vst3, Format::Clap];
+/// The formats an example's tests load: its VST3 and CLAP bundles, which `cargo plugframe bundle` builds.
+pub const BUNDLE_FORMATS: &[Format] = &[Format::Vst3, Format::Clap];
+
+fn target() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target")
+}
+
+/// The `plughost` command, which is its own helper, as the verify scripts install it.
+fn helper() -> PathBuf {
+    target().join(format!("plughost/bin/plughost{EXE_SUFFIX}"))
+}
+
+fn path(bundle: &Bundle, extension: &str) -> PathBuf {
+    target().join(format!("bundles/{}.{extension}", bundle.name))
+}
+
+/// Runs each of `tests` for each of `formats`, after giving the process a home folder of its own; the exit code says
+/// whether every one passed.
+pub fn run(tests: &[Test], formats: &[Format]) -> ExitCode {
+    isolate_home();
+    let mut stdout = std::io::stdout();
+    let mut failed = 0;
+    for (name, test) in tests {
+        for &format in formats {
+            let passed = panic::catch_unwind(|| test(format)).is_ok();
+            let verdict = if passed { "ok" } else { "FAILED" };
+            writeln!(stdout, "test {name} ({format:?}) ... {verdict}")
+                .expect(errors::OUTPUT_WRITES);
+            failed += usize::from(!passed);
+        }
+    }
+    let total = tests.len() * formats.len();
+    writeln!(stdout, "{} passed, {failed} failed", total - failed).expect(errors::OUTPUT_WRITES);
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// A home folder of the test process's own, made the process's home before any test runs: the plugin writes its log
+/// under the user's folders, which a test is not to fill. plughost's helpers inherit it.
+fn isolate_home() {
+    let home = std::env::temp_dir().join(format!("plugframe-test-home-{}", std::process::id()));
+    fs::create_dir_all(&home).expect(errors::HOME_MADE);
+    // SAFETY: called from `main` before any test runs, so no other thread reads the environment yet.
+    unsafe {
+        std::env::set_var("HOME", &home);
+        std::env::set_var("APPDATA", home.join("AppData/Roaming"));
+        std::env::set_var("LOCALAPPDATA", home.join("AppData/Local"));
+    }
+}
+
+fn reference(bundle: &Bundle, format: Format) -> PluginRef {
+    assert!(helper().exists(), "{}", errors::BUNDLES_BUILT);
+    match format {
+        #[cfg(target_os = "macos")]
+        Format::Au => {
+            assert!(
+                path(bundle, "component").exists(),
+                "{}",
+                errors::BUNDLES_BUILT
+            );
+            let class: String = bundle
+                .au_unit
+                .split(':')
+                .flat_map(|code| code.bytes())
+                .map(|byte| format!("{byte:02X}"))
+                .collect();
+            // Loaded from the bundle built, installed or not.
+            PluginRef::audio_unit_bundle(path(bundle, "component"), class)
+        }
+        Format::Clap => {
+            assert!(path(bundle, "clap").exists(), "{}", errors::BUNDLES_BUILT);
+            PluginRef::clap(path(bundle, "clap"), bundle.clap_id)
+        }
+        Format::Vst3 => {
+            assert!(path(bundle, "vst3").exists(), "{}", errors::BUNDLES_BUILT);
+            let cache = std::env::temp_dir().join(format!(
+                "plugframe-scan-{}-{:?}.json",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let scanned = Scanner::new(&helper(), &cache)
+                .retry(&path(bundle, "vst3"))
+                .expect(errors::PLUGIN_LOADS);
+            let _ = fs::remove_file(&cache);
+            scanned
+                .plugins()
+                .into_iter()
+                .next()
+                .map(|(plugin, _)| plugin)
+                .expect(errors::PLUGIN_LOADS)
+        }
+    }
+}
+
+/// The plugin in a chain of its own, processing stereo.
+pub struct Plugin {
+    pub chain: Chain,
+    format: Format,
+}
+
+impl Plugin {
+    /// A new instance of `bundle` in `format`, restored from `state` if given.
+    pub fn new(bundle: &Bundle, format: Format, state: Option<PluginState>) -> Self {
+        let mut slot = ChainSlot::new(reference(bundle, format));
+        if let Some(state) = state {
+            slot = slot.with_state(state);
+        }
+        let mut chain =
+            Chain::spawn(&helper(), &[slot], &SpawnOptions::default()).expect(errors::PLUGIN_LOADS);
+        let config = chain
+            .main_bus_config(SAMPLE_RATE, BLOCK, Layout::Stereo, &[Layout::Stereo])
+            .expect(errors::PLUGIN_LOADS);
+        chain.prepare_audio(&config).expect(errors::PLUGIN_LOADS);
+        Self { chain, format }
+    }
+
+    /// Bypasses the plugin as the host's own bypass does.
+    pub fn bypass(&mut self) {
+        self.chain
+            .set_bypass(0, true)
+            .expect(errors::PARAMETER_SETS);
+    }
+
+    /// Sets the parameter whose numeric id is `id` to `normalized`.
+    pub fn set(&mut self, id: u32, normalized: f64) {
+        self.chain
+            .set_parameter(0, u64::from(id), normalized)
+            .expect(errors::PARAMETER_SETS);
+    }
+
+    /// The normalized value of the parameter whose numeric id is `id`.
+    pub fn value(&mut self, id: u32) -> Option<f64> {
+        self.chain
+            .parameters(0)
+            .expect(errors::PLUGIN_LOADS)
+            .into_iter()
+            .find(|(info, _)| info.id == u64::from(id))
+            .and_then(|(_, value)| value)
+    }
+
+    /// Takes the plugin's latency changes as its format's hosts do; the latency the chain aligns to then. A VST3 host
+    /// prepares the plugin again when it reports a new latency, a CLAP host when it asks to be; an AU host keeps the
+    /// unit running and takes the latency it reports, which the unit's processing has already.
+    pub fn take_restart(&mut self) -> u32 {
+        let changes = self.chain.take_changes().expect(errors::CHANGES_READ);
+        let restart = changes
+            .changes
+            .iter()
+            .any(|change| change.timing.restart_required);
+        let latency_changed = changes
+            .changes
+            .iter()
+            .any(|change| change.timing.latency_changed);
+        match self.format {
+            #[cfg(target_os = "macos")]
+            Format::Au if latency_changed => self.chain.reset().expect(errors::PLUGIN_RESETS),
+            Format::Vst3 if latency_changed => {
+                self.chain.reprepare_slot(0).expect(errors::PLUGIN_LOADS)
+            }
+            _ if restart => self.chain.reprepare_slot(0).expect(errors::PLUGIN_LOADS),
+            _ => {}
+        }
+        self.chain.latency()
+    }
+
+    /// Plays `samples` on both channels, block by block; the left channel out.
+    pub fn play(&mut self, samples: &[f32]) -> Vec<f32> {
+        let mut output = Vec::with_capacity(samples.len());
+        let mut produced = Events::for_block();
+        let mut position = 0;
+        for block in samples.chunks(BLOCK) {
+            let frames = block.len();
+            let input = [block, block];
+            let mut left = vec![0.0; frames];
+            let mut right = vec![0.0; frames];
+            let mut out = [left.as_mut_slice(), right.as_mut_slice()];
+            let context = BlockContext::new(frames).with_transport(Transport::new(position, true));
+            self.chain
+                .process_audio_f32(
+                    &context,
+                    &input,
+                    &mut out,
+                    &[],
+                    &Events::new(),
+                    &mut produced,
+                )
+                .expect(errors::PLUGIN_PROCESSES);
+            output.extend_from_slice(&left);
+            position += frames as i64;
+        }
+        output
+    }
+}

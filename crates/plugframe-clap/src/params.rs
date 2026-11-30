@@ -1,0 +1,136 @@
+//! The parameters as CLAP hosts see them: plain values, from each parameter's least to its most, and the changes hosts
+//! send as events. A change to a parameter that changes the latency while the plugin is active asks the host to
+//! restart it, which activates it again with the new latency.
+
+use std::ffi::CStr;
+use std::fmt;
+use std::fmt::Write;
+
+use clack_extensions::params::{
+    ParamDisplayWriter, ParamInfo, ParamInfoFlags, ParamInfoWriter, PluginAudioProcessorParams,
+    PluginMainThreadParams,
+};
+use clack_plugin::events::io::{InputEvents, OutputEvents};
+use clack_plugin::events::spaces::CoreEventSpace;
+use clack_plugin::utils::{ClapId, Cookie};
+use plugframe::Range;
+
+use crate::ClapPlugin;
+use crate::plugin::{MainThread, Shared};
+use crate::processor::AudioProcessor;
+
+/// Takes the parameter changes in `events`; whether one of them changed the latency. Allocates nothing.
+fn take_changes<P: ClapPlugin>(events: &InputEvents, shared: &Shared<'_, P>) -> bool {
+    let instance = &shared.instance;
+    let mut latency = false;
+    for event in events {
+        let Some(CoreEventSpace::ParamValue(change)) = event.as_core_event() else {
+            continue;
+        };
+        let Some(index) = change
+            .param_id()
+            .and_then(|id| instance.parameters.index_of(id.get()))
+        else {
+            continue;
+        };
+        if instance.parameters.set_plain(index, change.value()) && instance.changes_latency(index) {
+            latency = true;
+        }
+    }
+    latency
+}
+
+impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
+    fn count(&self) -> u32 {
+        self.shared.instance.parameters.count() as u32
+    }
+
+    fn get_info(&self, param_index: u32, info: &mut ParamInfoWriter) {
+        let parameters = &self.shared.instance.parameters;
+        let index = param_index as usize;
+        let Some(parameter) = parameters.info(index) else {
+            return;
+        };
+        let mut flags = ParamInfoFlags::empty();
+        if parameter.automatable() {
+            flags |= ParamInfoFlags::IS_AUTOMATABLE;
+        }
+        if parameter.step_count() > 0 {
+            flags |= ParamInfoFlags::IS_STEPPED;
+        }
+        if matches!(parameter.range, Range::Choice(_)) {
+            flags |= ParamInfoFlags::IS_ENUM;
+        }
+        if index == parameters.bypass_index() {
+            flags |= ParamInfoFlags::IS_BYPASS;
+        }
+        let (min, max) = parameter.bounds();
+        info.set(&ParamInfo {
+            id: ClapId::new(parameter.numeric_id()),
+            flags,
+            cookie: Cookie::empty(),
+            name: parameter.name.as_bytes(),
+            module: b"",
+            min_value: min,
+            max_value: max,
+            default_value: parameter.default,
+        });
+    }
+
+    fn get_value(&self, param_id: ClapId) -> Option<f64> {
+        let parameters = &self.shared.instance.parameters;
+        parameters
+            .index_of(param_id.get())
+            .map(|index| parameters.plain(index))
+    }
+
+    fn value_to_text(
+        &self,
+        param_id: ClapId,
+        value: f64,
+        writer: &mut ParamDisplayWriter,
+    ) -> fmt::Result {
+        let parameters = &self.shared.instance.parameters;
+        let parameter = parameters
+            .index_of(param_id.get())
+            .and_then(|index| parameters.info(index))
+            .ok_or(fmt::Error)?;
+        writer.write_str(&parameter.text(value))?;
+        if !parameter.unit.is_empty() {
+            write!(writer, " {}", parameter.unit)?;
+        }
+        Ok(())
+    }
+
+    fn text_to_value(&self, param_id: ClapId, text: &CStr) -> Option<f64> {
+        let parameters = &self.shared.instance.parameters;
+        let parameter = parameters
+            .index_of(param_id.get())
+            .and_then(|index| parameters.info(index))?;
+        parameter.parse(text.to_str().ok()?)
+    }
+
+    /// Changes the host sends while the plugin is inactive: the next activation takes the latency they give. The
+    /// editor's edits go out.
+    fn flush(&self, input: &InputEvents, output: &mut OutputEvents) {
+        take_changes(input, self.shared);
+        self.shared.edits.send(output);
+    }
+}
+
+impl<P: ClapPlugin> AudioProcessor<'_, P> {
+    /// Takes the changes the host sends while the plugin is active, asking the host to restart it if they changed the
+    /// latency.
+    pub(crate) fn take_changes(&self, input: &InputEvents) {
+        if take_changes(input, self.shared) {
+            self.shared.host.request_restart();
+        }
+    }
+}
+
+impl<P: ClapPlugin> PluginAudioProcessorParams for AudioProcessor<'_, P> {
+    fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
+        self.take_changes(input);
+        self.shared.edits.send(output);
+    }
+}

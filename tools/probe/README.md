@@ -1,0 +1,54 @@
+# plugframe Probe
+
+The probe is a plugin with every feature plugframe has, to check plugframe, not to learn from: the examples are for
+that. The verify scripts build it in every format, run every validator on it, and its bundle tests load it with
+plughost. In a DAW it shows what plugframe gets from the host, so a host can be checked against it.
+
+It is a gain with a lookahead that changes the latency, factory presets, an analysis AudioSuite plugin that notes each
+clip's peak, an editor with zoom, resize limits and presets, and a panel of what the processor last saw: the sample
+rate, the latency, the bypass, the transport, the musical position, the time signature, the loop and the timecode.
+
+## Building
+
+```sh
+cargo plugframe bundle -p plugframe-probe     # plugframe Probe.vst3 and .clap
+cargo plugframe au -p plugframe-probe         # macOS: plugframe Probe.component
+cargo plugframe aax -p plugframe-probe        # with AAX_SDK_DIR: plugframe Probe.aaxplugin
+```
+
+Its log is `~/Library/Logs/plugframe Probe/plugframe Probe.log` on macOS and `%LOCALAPPDATA%\plugframe
+Probe\Logs\plugframe Probe.log` on Windows.
+
+## Checks in a DAW
+
+What the validators and plughost cannot show. Each check names what to do and what to see.
+
+Every host:
+
+- Null: a copy of the track with its polarity inverted, summed with the probe's, is silent at every lookahead, and stays
+  silent after the lookahead changes during playback.
+- Presets: the editor's Presets menu sets the gain or the lookahead, and the host records the change as automation.
+- Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature
+  follow it where the host gives them.
+
+Pro Tools (AAX, Pro Tools Developer):
+
+- Bypass: automate the master bypass; the switch lands on the buffer it is drawn at, not a buffer or more later.
+- Compare: change the gain after saving a setting; Compare lights, and goes dark when the gain is back.
+- AudioSuite: the processing AudioSuite plugin renders the same as the insert, aligned; the log names its instance's
+  role AudioSuite and its processing Offline, while an insert's processing is Realtime.
+- Analysis: the analysis AudioSuite plugin's Analyze shows the last clip's peak in the editor.
+- A control surface, if there is one: the short names, and the gain in steps of 0.1 dB.
+
+Logic Pro (AU):
+
+- The preset menu lists Quiet and Look ahead, and choosing one sets the parameters.
+- The panel's beats and bar follow the playhead.
+- A lookahead changed during playback breaks the null until playback starts again: Logic compensates a new latency
+  only then, though the probe has it at once (its log shows the processing set up with it).
+
+REAPER (VST3 and CLAP):
+
+- Resize: dragging the window's edge resizes the editor between its size at 100% and three times it.
+- Reopen: close the editor at 150% and open it again; it opens at 150%.
+- CLAP: the processing restarts cleanly after REAPER lets a quiet plugin sleep.

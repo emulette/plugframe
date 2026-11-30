@@ -1,0 +1,67 @@
+//! The audio thread's side as a format adapter holds it between the host's calls: put in when the host activates
+//! processing, taken out when it deactivates it, and run for each block in between.
+
+use std::thread;
+
+use atomic_refcell::AtomicRefCell;
+
+use crate::block::Transport;
+use crate::parameters::Parameters;
+use crate::plugin::{ProcessMode, Processor};
+
+use crate::bypass::Bypassable;
+
+pub struct AudioSlot<T: Processor>(AtomicRefCell<Option<Bypassable<T>>>);
+
+impl<T: Processor> Default for AudioSlot<T> {
+    fn default() -> Self {
+        Self(AtomicRefCell::new(None))
+    }
+}
+
+impl<T: Processor> AudioSlot<T> {
+    /// Puts `active` in, or takes it out with `None`, once a process call running now has returned. Hosts are not to
+    /// process while they set processing up, but one that does has its call finished first, rather than a crash. What
+    /// was taken out is dropped here, off the audio thread.
+    pub fn set(&self, active: Option<Bypassable<T>>) {
+        self.once_free(|slot| *slot = active);
+    }
+
+    /// Resets what is active, on any thread, once a process call running now on another has returned. Allocates
+    /// nothing.
+    pub fn reset(&self) {
+        self.once_free(|slot| {
+            if let Some(active) = slot.as_mut() {
+                active.reset();
+            }
+        });
+    }
+
+    /// Runs `change` on the slot once no process call holds it: those of the audio thread are short, and only another
+    /// thread waits for one.
+    fn once_free(&self, change: impl FnOnce(&mut Option<Bypassable<T>>)) {
+        loop {
+            if let Ok(mut slot) = self.0.try_borrow_mut() {
+                change(&mut slot);
+                return;
+            }
+            thread::yield_now();
+        }
+    }
+
+    /// On the audio thread: processes `channels` in place. Leaves them as they are while processing is not active, or
+    /// is being set up.
+    pub fn process(
+        &self,
+        channels: &mut [&mut [f32]],
+        parameters: &Parameters,
+        transport: Transport,
+        mode: ProcessMode,
+    ) {
+        if let Ok(mut slot) = self.0.try_borrow_mut()
+            && let Some(active) = slot.as_mut()
+        {
+            active.process(channels, parameters, transport, mode);
+        }
+    }
+}

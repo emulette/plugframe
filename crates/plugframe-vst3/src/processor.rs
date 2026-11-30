@@ -1,0 +1,268 @@
+//! The plugin class as the host's audio processor: its buses, its processing set-up, latency and tail, and each process
+//! call, which takes the host's parameter changes and processes the audio in place.
+
+use std::ptr;
+use std::slice;
+
+use plugframe::wrapper::{MAX_CHANNELS, Processing};
+use plugframe::{FrameRate, ProcessMode, Tail, TimeSignature, Timecode, Transport, panics};
+use vst3::ComRef;
+use vst3::Steinberg::Vst::FrameRate_::FrameRateFlags_::{kDropRate, kPullDownRate};
+use vst3::Steinberg::Vst::IProcessContextRequirements_::Flags_::{
+    kNeedBarPositionMusic, kNeedCycleMusic, kNeedFrameRate, kNeedProjectTimeMusic, kNeedTempo,
+    kNeedTimeSignature, kNeedTransportState,
+};
+use vst3::Steinberg::Vst::ProcessContext_::StatesAndFlags_::{
+    kBarPositionValid, kCycleActive, kCycleValid, kPlaying, kProjectTimeMusicValid, kRecording,
+    kSmpteValid, kTempoValid, kTimeSigValid,
+};
+use vst3::Steinberg::Vst::{
+    BusDirection, IAudioProcessorTrait, IProcessContextRequirementsTrait, ProcessContext,
+    ProcessData, ProcessModes_, ProcessSetup, SpeakerArr, SpeakerArrangement, SymbolicSampleSizes_,
+    kInfiniteTail,
+};
+use vst3::Steinberg::{
+    TBool, kInternalError, kInvalidArgument, kResultFalse, kResultOk, kResultTrue, tresult,
+};
+
+use crate::Vst3Plugin;
+use crate::component::Component;
+use crate::enums;
+use crate::parameters;
+
+/// The processing mode a VST3 host names.
+fn process_mode(mode: i32) -> ProcessMode {
+    if mode == enums::as_i32(ProcessModes_::kOffline) {
+        ProcessMode::Offline
+    } else if mode == enums::as_i32(ProcessModes_::kPrefetch) {
+        ProcessMode::Prefetch
+    } else {
+        ProcessMode::Realtime
+    }
+}
+
+/// The host's timecode, when the process context gives a frame rate. With the SMPTE fields marked valid, the offset,
+/// in 1/80 frames, is the timecode of timeline position 0. Without, the positions are on the host's timecode already:
+/// REAPER gives its frame rate unmarked, and positions that count from 00:00:00:00, its project start included.
+fn timecode(context: &ProcessContext) -> Option<Timecode> {
+    let frames = context.frameRate.framesPerSecond;
+    if frames == 0 {
+        return None;
+    }
+    let start = if context.state & enums::as_u32(kSmpteValid) != 0 {
+        i64::from(context.smpteOffsetSubframes)
+    } else {
+        0
+    };
+    Some(Timecode {
+        rate: FrameRate {
+            frames_per_second: frames,
+            pulled_down: context.frameRate.flags & enums::as_u32(kPullDownRate) != 0,
+            drop: context.frameRate.flags & enums::as_u32(kDropRate) != 0,
+        },
+        start,
+    })
+}
+
+/// What the process context says of the transport.
+fn transport(context: Option<&ProcessContext>) -> Transport {
+    let Some(context) = context else {
+        return Transport::default();
+    };
+    let state = context.state;
+    let on = |flag| state & enums::as_u32(flag) != 0;
+    Transport {
+        playing: on(kPlaying),
+        recording: on(kRecording),
+        looping: on(kCycleActive),
+        position: Some(context.projectTimeSamples),
+        tempo: on(kTempoValid).then_some(context.tempo),
+        beats: on(kProjectTimeMusicValid).then_some(context.projectTimeMusic),
+        bar_start: on(kBarPositionValid).then_some(context.barPositionMusic),
+        time_signature: (on(kTimeSigValid)
+            && context.timeSigNumerator > 0
+            && context.timeSigDenominator > 0)
+            .then_some(TimeSignature {
+                numerator: context.timeSigNumerator as u32,
+                denominator: context.timeSigDenominator as u32,
+            }),
+        loop_range: (on(kCycleActive) && on(kCycleValid))
+            .then_some((context.cycleStartMusic, context.cycleEndMusic)),
+        timecode: timecode(context),
+    }
+}
+
+/// The arrangement of `channels` channels, mono or stereo.
+fn arrangement(channels: usize) -> SpeakerArrangement {
+    if channels == 1 {
+        SpeakerArr::kMono
+    } else {
+        SpeakerArr::kStereo
+    }
+}
+
+impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
+    unsafe fn setBusArrangements(
+        &self,
+        inputs: *mut SpeakerArrangement,
+        num_ins: i32,
+        outputs: *mut SpeakerArrangement,
+        num_outs: i32,
+    ) -> tresult {
+        panics::caught(kInternalError, || {
+            if num_ins != 1 || num_outs != 1 || inputs.is_null() || outputs.is_null() {
+                return kResultFalse;
+            }
+            // SAFETY: the host passes one arrangement for each bus, checked not null above.
+            let (input, output) = unsafe { (*inputs, *outputs) };
+            let channels = match input {
+                SpeakerArr::kMono => 1,
+                SpeakerArr::kStereo => 2,
+                _ => return kResultFalse,
+            };
+            if output != input {
+                return kResultFalse;
+            }
+            self.shared.instance.set_channels(channels);
+            kResultTrue
+        })
+    }
+
+    unsafe fn getBusArrangement(
+        &self,
+        _dir: BusDirection,
+        index: i32,
+        arr: *mut SpeakerArrangement,
+    ) -> tresult {
+        panics::caught(kInternalError, || {
+            if index != 0 || arr.is_null() {
+                return kInvalidArgument;
+            }
+            // SAFETY: the host passes a writable arrangement, checked not null above.
+            unsafe { *arr = arrangement(self.shared.instance.prepared().bus.channels) };
+            kResultOk
+        })
+    }
+
+    unsafe fn canProcessSampleSize(&self, symbolic_sample_size: i32) -> tresult {
+        panics::caught(kInternalError, || {
+            if symbolic_sample_size == enums::as_i32(SymbolicSampleSizes_::kSample32) {
+                kResultTrue
+            } else {
+                kResultFalse
+            }
+        })
+    }
+
+    unsafe fn getLatencySamples(&self) -> u32 {
+        panics::caught(0, || self.shared.instance.latency())
+    }
+
+    unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
+        panics::caught(kInternalError, || {
+            if setup.is_null() {
+                return kInvalidArgument;
+            }
+            // SAFETY: the host passes a valid setup, checked not null above.
+            let setup = unsafe { &*setup };
+            if !(setup.sampleRate >= 1.0 && setup.sampleRate.is_finite())
+                || setup.maxSamplesPerBlock <= 0
+                || setup.symbolicSampleSize != enums::as_i32(SymbolicSampleSizes_::kSample32)
+            {
+                return kResultFalse;
+            }
+            self.shared.instance.set_up(Processing {
+                sample_rate: setup.sampleRate,
+                max_frames: setup.maxSamplesPerBlock as usize,
+                mode: process_mode(setup.processMode),
+            });
+            kResultOk
+        })
+    }
+
+    /// Processing stops: what comes when it starts again does not follow on, so the processor forgets what it holds.
+    unsafe fn setProcessing(&self, state: TBool) -> tresult {
+        panics::caught(kInternalError, || {
+            if state == 0 {
+                self.audio.reset();
+            }
+            kResultOk
+        })
+    }
+
+    unsafe fn process(&self, data: *mut ProcessData) -> tresult {
+        panics::caught(kInternalError, || {
+            if data.is_null() {
+                return kInvalidArgument;
+            }
+            // SAFETY: the host passes valid process data for the call, checked not null above.
+            let data = unsafe { &mut *data };
+            // Before anything else: hosts send parameter changes in calls without audio too.
+            // SAFETY: the host passes valid parameter changes for the call, or null.
+            parameters::take_changes(
+                unsafe { ComRef::from_raw(data.inputParameterChanges) },
+                &self.shared.instance.parameters,
+            );
+            let frames = data.numSamples.max(0) as usize;
+            if frames == 0 || data.numInputs < 1 || data.numOutputs < 1 {
+                return kResultOk;
+            }
+            // SAFETY: the host passes `numInputs` and `numOutputs` buses, at least one each as checked above.
+            let (input, output) = unsafe { (&*data.inputs, &mut *data.outputs) };
+            let channels =
+                (input.numChannels.min(output.numChannels).max(0) as usize).min(MAX_CHANNELS);
+            let mut buffers: [&mut [f32]; MAX_CHANNELS] = [&mut [], &mut []];
+            for (channel, samples) in buffers.iter_mut().enumerate().take(channels) {
+                // SAFETY: a 32-bit bus holds `numChannels` channel pointers, each to `numSamples` samples.
+                let (from, to) = unsafe {
+                    (
+                        *input.__field0.channelBuffers32.add(channel),
+                        *output.__field0.channelBuffers32.add(channel),
+                    )
+                };
+                if from != to {
+                    // SAFETY: both point to `frames` samples; the host's input and output buffers do not overlap
+                    // unless they are the same, which is skipped.
+                    unsafe { ptr::copy_nonoverlapping(from, to, frames) };
+                }
+                // SAFETY: the output channel holds `frames` writable samples for the call, and nothing else refers to
+                // it while the slice lives.
+                *samples = unsafe { slice::from_raw_parts_mut(to, frames) };
+            }
+            output.silenceFlags = 0;
+            // SAFETY: the host passes a valid process context for the call, or null.
+            let context = unsafe { data.processContext.as_ref() };
+            self.audio.process(
+                &mut buffers[..channels],
+                &self.shared.instance.parameters,
+                transport(context),
+                process_mode(data.processMode),
+            );
+            kResultOk
+        })
+    }
+
+    unsafe fn getTailSamples(&self) -> u32 {
+        panics::caught(0, || match self.shared.instance.tail() {
+            Tail::None => 0,
+            Tail::Samples(samples) => samples,
+            Tail::Infinite => kInfiniteTail,
+        })
+    }
+}
+
+impl<P: Vst3Plugin> IProcessContextRequirementsTrait for Component<P> {
+    unsafe fn getProcessContextRequirements(&self) -> u32 {
+        panics::caught(0, || {
+            enums::as_u32(
+                kNeedTransportState
+                    | kNeedFrameRate
+                    | kNeedTempo
+                    | kNeedProjectTimeMusic
+                    | kNeedBarPositionMusic
+                    | kNeedTimeSignature
+                    | kNeedCycleMusic,
+            )
+        })
+    }
+}

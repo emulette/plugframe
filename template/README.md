@@ -1,0 +1,143 @@
+# Start a plugin of your own
+
+This folder is a small effect, a gain with a ramp, the host's bypass and an editor with a slider and a check box, made
+to be copied: it is the plugin to change into yours. It builds as VST3, CLAP, Audio Unit and AAX, and carries a GitHub
+Actions workflow that builds and checks it. The gain is walked through line by line in
+[the first example's how-to](../examples/gain/README.md).
+
+Code: [`src/lib.rs`](src/lib.rs). Manifest: [`Cargo.toml`](Cargo.toml). CI:
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+## 1. Prerequisites
+
+- Rust 1.99 or newer, from [rustup](https://rustup.rs).
+- On macOS (Apple Silicon): Xcode with its command line tools (`xcode-select --install`), CMake and Git. The Audio
+  Unit builds with them, and the validators are fetched with Git and built with CMake's Xcode generator, which needs the
+  Xcode app and not only its command line tools.
+- On Windows (x64): Visual Studio Build Tools with the "Desktop development with C++" workload, CMake and Git.
+- For AAX only: the AAX SDK, which you download from Avid's developer site; plugframe does not include it.
+
+Install the two commands the rest of this guide uses: `cargo plugframe`, which builds and validates the bundles, and
+`plughost`, which loads them as a host does:
+
+```sh
+cargo install cargo-plugframe
+cargo install plughost-cli --version 0.2.7
+```
+
+## 2. Make a project from the template
+
+Copy this folder out of plugframe's repository, hidden `.github` folder included:
+
+```sh
+cp -R plugframe/template my-effect
+```
+
+Inside the repository the template takes its versions from the workspace around it. Your copy has no workspace, so in
+its `Cargo.toml` give the package a name of your own, replace the `edition.workspace = true`,
+`rust-version.workspace = true` and `license.workspace = true` keys with values of your own, delete `[lints] workspace =
+true`, and replace each workspace dependency with its release:
+
+```toml
+edition = "2024"
+rust-version = "1.99"
+license = "MIT OR Apache-2.0"   # or your own
+
+[dependencies]
+plugframe = "0.1"
+plugframe-clap = "0.1"
+plugframe-glue = "0.1"
+plugframe-ui = "0.1"
+plugframe-vst3 = "0.1"
+```
+
+## 3. Make the names, ids and codes your own
+
+Hosts find your plugin, and sessions find it again, by names, ids and codes. Every project made from the template
+starts with the same ones, so each is yours to change before the plugin's first release, and then never again: a
+session saved with the old one cannot find the plugin or its settings. Each plugin of a vendor needs its own.
+
+| Where | What | Make it |
+| --- | --- | --- |
+| `Cargo.toml` `[package.metadata.plugframe]` | `name`, `bundle-id` | The bundles' name, and a reverse domain name of yours |
+| `Cargo.toml` `.au` | `subtype`, `manufacturer`, `vendor` | Two codes of four ASCII characters, the manufacturer's with a capital (Apple reserves lowercase ones), and your name |
+| `Cargo.toml` `.aax` | `manufacturer`, `product`, `mono`, `stereo`, `vendor` | Four codes of four characters, each different from the others, and your name |
+| `src/lib.rs` | `NAME`, `VENDOR` | The same as the manifest's `name` and `vendor` |
+| `src/lib.rs` | VST3 `CLASS_ID` | Four random 32-bit numbers: a UUID without its dashes, in groups of eight hex digits |
+| `src/lib.rs` | CLAP `ID` | A reverse domain name of yours, as `bundle-id` |
+| `src/lib.rs` | each parameter's id | The text sessions save the parameter by |
+
+A UUID for `CLASS_ID` comes from `uuidgen` on macOS or `[guid]::NewGuid().ToString('N')` in PowerShell:
+`3F2504E04F8911D39A0C0305E82C3301` is `[0x3F2504E0, 0x4F8911D3, 0x9A0C0305, 0xE82C3301]`. Rename `MyEffect` and
+`MyEffectProcessor` too if you like; no host sees them.
+
+## 4. Write your effect
+
+Your processing goes in `Processor::process`: it gets the block's channels to process in place, and the parameters'
+values by their handles, and it must not allocate, lock, block or log. What it holds between blocks lives in the
+processor's struct, made in `Plugin::processor` on the host's main thread, where allocating is allowed. A parameter is
+an entry of `PARAMETERS` and a handle made from it (`Param<f64>` and the other types, which must fit the range); a
+widget in `update` shows it in the editor. The gain's how-to explains each, and the examples at the end show the rest.
+
+## 5. Build each format
+
+```sh
+cargo plugframe bundle --release    # target/bundles/<name>.vst3 and <name>.clap
+cargo plugframe au --release        # macOS: target/bundles/<name>.component
+cargo plugframe aax --release --aax-sdk <folder>    # <name>.aaxplugin; or set AAX_SDK_DIR
+```
+
+Without `--release` the plugin is built for debugging, which is too slow to use in a session. On macOS the bundles are
+signed ad hoc, so they load on the machine that built them; signing for distribution and notarization are yours.
+
+## 6. Check what you built
+
+On the bundles built in step 5:
+
+```sh
+cargo plugframe validate        # Steinberg's validator, clap-validator, pluginval on the VST3
+cargo plugframe validate-au     # macOS: auval and pluginval on the AU
+plughost check "target/bundles/My Effect.vst3"    # also .clap and, on macOS, .component
+```
+
+The validators are built or downloaded the first time they run. `validate-au` installs the Audio Unit in your user's
+Components folder while it runs, and stops if one of its name is installed already. `plughost check` loads each class
+of the bundle, processes at six sample rates and tests the latency, the state, reset, bypass and the parameters. Avid's
+AAX Validator and Pro Tools Developer check the AAX plugin, which none of these commands do.
+
+Before you hand the bundles to anyone, give them your dependencies' notices: your bundles carry their code, and their
+licenses ask for it. Generate the notices, for example with cargo-about, and name the file in the manifest's
+`[package.metadata.plugframe] resources = ["THIRD_PARTY_NOTICES.txt"]`; `cargo plugframe` copies it into every bundle.
+An Audio Unit also carries Apple's AudioUnitSDK (Apache-2.0), and an editor egui's fonts (SIL Open Font License 1.1,
+Ubuntu Font Licence 1.0) unless you turn off `plugframe-ui`'s `default-fonts` feature.
+
+## 7. Load it in a DAW
+
+Copy each bundle, whole, into the folder the DAW scans, then rescan:
+
+| Format | macOS | Windows |
+| --- | --- | --- |
+| VST3 | `~/Library/Audio/Plug-Ins/VST3` | `C:\Program Files\Common Files\VST3`, or `%LOCALAPPDATA%\Programs\Common\VST3` |
+| CLAP | `~/Library/Audio/Plug-Ins/CLAP` | `C:\Program Files\Common Files\CLAP`, or `%LOCALAPPDATA%\Programs\Common\CLAP` |
+| Audio Unit | `~/Library/Audio/Plug-Ins/Components` | Not on Windows |
+| AAX | `/Library/Application Support/Avid/Audio/Plug-Ins` | `C:\Program Files\Common Files\Avid\Audio\Plug-Ins` |
+
+An AAX plugin loads in Pro Tools Developer as built, and in commercial Pro Tools only once PACE has signed it, which
+your distributor arranges.
+
+## 8. Build and check on every push
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds the bundles on macOS and Windows runners, runs
+`cargo plugframe validate`, and runs `plughost check` on each bundle, the Audio Unit included on macOS. It leaves AAX
+out, as its SDK is yours to download.
+
+## Next
+
+- [`examples/gain`](../examples/gain/README.md): this plugin, explained.
+- [`examples/meter`](../examples/meter): a meter measured on a worker thread, off the audio thread.
+- [`examples/lookahead`](../examples/lookahead): a lookahead limiter, which has latency and a tail, and a processing
+  AudioSuite plugin.
+- [`examples/analysis`](../examples/analysis): an analysis AudioSuite plugin that measures the clips selected in Pro
+  Tools.
+- [`examples/presets`](../examples/presets): factory presets, the user's default, the user's presets and an A/B
+  comparison.

@@ -1,0 +1,50 @@
+[package]
+name = "plugframe-example-meter"
+description = "A plugframe example: a meter that measures on a worker thread"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# The bundles' name and identifier, and the codes the AU registry and Pro Tools know the plugin by. Each plugin of a
+# vendor needs codes of its own; changing one drops the plugin from the sessions made before.
+[package.metadata.plugframe]
+name = "plugframe Meter"
+bundle-id = "dev.plugframe.example.meter"
+
+[package.metadata.plugframe.au]
+subtype = "PfMt"
+manufacturer = "Pfrm"
+vendor = "plugframe"
+
+[package.metadata.plugframe.aax]
+manufacturer = "Pfrm"
+product = "PfMt"
+mono = "PfM1"
+stereo = "PfM2"
+vendor = "plugframe"
+category = "effect"
+
+[lib]
+# cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+plugframe.workspace = true
+plugframe-clap.workspace = true
+plugframe-glue.workspace = true
+plugframe-ui.workspace = true
+plugframe-vst3.workspace = true
+
+[dev-dependencies]
+plugframe-test-host.workspace = true
+
+# Its own runner, which gives the tests a home folder of their own before any starts a thread or a helper.
+[[test]]
+name = "it"
+harness = false

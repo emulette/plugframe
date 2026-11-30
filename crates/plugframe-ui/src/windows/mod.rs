@@ -1,0 +1,8 @@
+//! The editor's Windows side: Win32 for its window, menus, dialogs and clipboard, and Direct3D 11 to draw with.
+
+pub(crate) mod clipboard;
+pub(crate) mod dialogs;
+mod errors;
+pub(crate) mod menu;
+pub(crate) mod renderer;
+pub(crate) mod view;

@@ -1,0 +1,396 @@
+//! The parameters as the glue describes them to its host and its host sets them. Parameters are by index, the
+//! plugin's in its order, without the host bypass, which the glue sets from its format's own; values are plain, as AU
+//! and AAX hosts take them, or normalized where a host's own taper gives them so.
+
+use std::ffi::{CStr, c_char};
+use std::mem::offset_of;
+use std::slice;
+
+use plugframe::{Parameter, Parameters, Range, panics};
+
+use super::plugin::{PfPlugin, glued};
+
+/// What `plugframe_parameter_label` writes: the parameter's name, its unit, or its id.
+pub const PF_LABEL_NAME: u32 = 0;
+pub const PF_LABEL_UNIT: u32 = 1;
+pub const PF_LABEL_ID: u32 = 2;
+pub const PF_LABEL_SHORT_NAME: u32 = 3;
+
+/// A parameter as the glue describes it to its host.
+#[repr(C)]
+pub struct PfParameterInfo {
+    /// The numeric id sessions save it by.
+    pub id: u32,
+    /// How many steps from the least value to the most: 0 for a continuous one.
+    pub steps: u32,
+    pub min: f64,
+    pub max: f64,
+    pub default_value: f64,
+    pub automatable: bool,
+    /// One of a few labelled choices, by index.
+    pub choice: bool,
+    pub toggle: bool,
+    /// Continuous, evenly in ratio from `min` to `max`, as a frequency is: a host that draws the control's taper draws it
+    /// logarithmic. Every other continuous taper converts through `plugframe_parameter_to_normalized` and
+    /// `plugframe_parameter_to_plain`.
+    pub logarithmic: bool,
+    /// How many steps a control surface's knob takes over the whole range.
+    pub surface_steps: u32,
+}
+
+// The C header asserts the same layout, so that a field changed on one side only stops the build.
+const _: () = assert!(
+    size_of::<PfParameterInfo>() == 40
+        && offset_of!(PfParameterInfo, steps) == 4
+        && offset_of!(PfParameterInfo, min) == 8
+        && offset_of!(PfParameterInfo, max) == 16
+        && offset_of!(PfParameterInfo, default_value) == 24
+        && offset_of!(PfParameterInfo, automatable) == 32
+        && offset_of!(PfParameterInfo, choice) == 33
+        && offset_of!(PfParameterInfo, toggle) == 34
+        && offset_of!(PfParameterInfo, logarithmic) == 35
+        && offset_of!(PfParameterInfo, surface_steps) == 36
+);
+
+/// How many parameters the plugin has, without the bypass.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_parameter_count(plugin: *const PfPlugin) -> u32 {
+    panics::caught(0, || {
+        // SAFETY: the caller passes a live instance.
+        let parameters = unsafe { glued(plugin) }.parameters();
+        parameters.bypass_index() as u32
+    })
+}
+
+/// The parameter at `index`; an empty toggle past the last.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_parameter_info(
+    plugin: *const PfPlugin,
+    index: u32,
+) -> PfParameterInfo {
+    panics::caught(missing(), || {
+        // SAFETY: the caller passes a live instance.
+        let parameters = unsafe { glued(plugin) }.parameters();
+        let Some(parameter) = plugin_parameter(parameters, index) else {
+            return missing();
+        };
+        let (min, max) = parameter.bounds();
+        PfParameterInfo {
+            id: parameter.numeric_id(),
+            steps: parameter.step_count(),
+            min,
+            max,
+            default_value: parameter.default,
+            automatable: parameter.automatable(),
+            choice: matches!(parameter.range, Range::Choice(_)),
+            toggle: parameter.range == Range::Toggle,
+            logarithmic: matches!(parameter.range, Range::Logarithmic { .. }),
+            surface_steps: parameter.surface_steps(),
+        }
+    })
+}
+
+/// What `plugframe_parameter_info` gives past the last parameter.
+fn missing() -> PfParameterInfo {
+    PfParameterInfo {
+        id: 0,
+        steps: 1,
+        min: 0.0,
+        max: 1.0,
+        default_value: 0.0,
+        automatable: false,
+        choice: false,
+        toggle: true,
+        logarithmic: false,
+        surface_steps: 1,
+    }
+}
+
+/// The plugin's parameter at `index`, not the bypass.
+fn plugin_parameter(parameters: &Parameters, index: u32) -> Option<&'static Parameter> {
+    let index = index as usize;
+    (index < parameters.bypass_index())
+        .then(|| parameters.info(index))
+        .flatten()
+}
+
+/// Writes the parameter's name, unit or id, as `kind` says (`PF_LABEL_*`), into `buffer`, `capacity` bytes,
+/// nul-terminated; whether it fit.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `buffer` holds `capacity` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_parameter_label(
+    plugin: *const PfPlugin,
+    index: u32,
+    kind: u32,
+    buffer: *mut c_char,
+    capacity: usize,
+) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        let parameters = unsafe { glued(plugin) }.parameters();
+        let Some(parameter) = plugin_parameter(parameters, index) else {
+            return false;
+        };
+        let text = match kind {
+            PF_LABEL_UNIT => parameter.unit,
+            PF_LABEL_ID => parameter.id,
+            PF_LABEL_SHORT_NAME => parameter.short_name,
+            _ => parameter.name,
+        };
+        // SAFETY: the caller passes `capacity` writable bytes.
+        unsafe { write(text, buffer, capacity) }
+    })
+}
+
+/// How many factory presets the plugin has.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_preset_count(plugin: *const PfPlugin) -> u32 {
+    panics::caught(0, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.presets().len() as u32
+    })
+}
+
+/// Writes the name of the factory preset at `index` into `buffer`, `capacity` bytes, nul-terminated; whether there is
+/// one and it fit.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `buffer` holds `capacity` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_preset_name(
+    plugin: *const PfPlugin,
+    index: u32,
+    buffer: *mut c_char,
+    capacity: usize,
+) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        let presets = unsafe { glued(plugin) }.presets();
+        let Some(preset) = presets.get(index as usize) else {
+            return false;
+        };
+        // SAFETY: the caller passes `capacity` writable bytes.
+        unsafe { write(preset.name, buffer, capacity) }
+    })
+}
+
+/// Sets the parameters to the factory preset at `index`, on the host's main thread; whether there is one. The glue then
+/// gives the host the parameters' values and checks the latency.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_apply_preset(plugin: *const PfPlugin, index: u32) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.apply_preset(index as usize)
+    })
+}
+
+/// Writes the parameter's plain `value` as text, without its unit, into `buffer`, `capacity` bytes, nul-terminated;
+/// whether it fit.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `buffer` holds `capacity` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_parameter_text(
+    plugin: *const PfPlugin,
+    index: u32,
+    value: f64,
+    buffer: *mut c_char,
+    capacity: usize,
+) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        let parameters = unsafe { glued(plugin) }.parameters();
+        let Some(parameter) = plugin_parameter(parameters, index) else {
+            return false;
+        };
+        // SAFETY: the caller passes `capacity` writable bytes.
+        unsafe { write(&parameter.text(value), buffer, capacity) }
+    })
+}
+
+/// The plain value of `text` typed for the parameter, with or without its unit, into `value`; whether it is one.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `text` is nul-terminated; `value` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_parameter_parse(
+    plugin: *const PfPlugin,
+    index: u32,
+    text: *const c_char,
+    value: *mut f64,
+) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        let parameters = unsafe { glued(plugin) }.parameters();
+        let Some(parameter) = plugin_parameter(parameters, index) else {
+            return false;
+        };
+        if text.is_null() || value.is_null() {
+            return false;
+        }
+        // SAFETY: the caller passes a nul-terminated string.
+        let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
+        match parameter.parse(&text) {
+            Some(plain) => {
+                // SAFETY: the caller passes a writable value, checked not null above.
+                unsafe { *value = plain };
+                true
+            }
+            None => false,
+        }
+    })
+}
+
+/// The parameter's plain value now.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_parameter_value(plugin: *const PfPlugin, index: u32) -> f64 {
+    panics::caught(0.0, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.parameters().plain(index as usize)
+    })
+}
+
+/// Sets the parameter to the plain `value`; whether that changed the latency, which the glue then tells its host. On
+/// any thread; it allocates nothing, and checks the latency only off the audio thread, when `check_latency`.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_set_parameter(
+    plugin: *const PfPlugin,
+    index: u32,
+    value: f64,
+    check_latency: bool,
+) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        let glued = unsafe { glued(plugin) };
+        let parameters = glued.parameters();
+        if plugin_parameter(parameters, index).is_none() {
+            return false;
+        }
+        parameters.set_plain(index as usize, value);
+        check_latency && glued.changes_latency(index as usize) && glued.update_latency()
+    })
+}
+
+/// The parameter's normalized value now.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_parameter_normalized(
+    plugin: *const PfPlugin,
+    index: u32,
+) -> f64 {
+    panics::caught(0.0, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }
+            .parameters()
+            .normalized(index as usize)
+    })
+}
+
+/// Sets the parameter to the normalized `value`, as `plugframe_set_parameter` sets a plain one.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_set_normalized(
+    plugin: *const PfPlugin,
+    index: u32,
+    value: f64,
+    check_latency: bool,
+) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        let glued = unsafe { glued(plugin) };
+        let parameters = glued.parameters();
+        if plugin_parameter(parameters, index).is_none() {
+            return false;
+        }
+        parameters.set_normalized(index as usize, value);
+        check_latency && glued.changes_latency(index as usize) && glued.update_latency()
+    })
+}
+
+/// The normalized value of the parameter's plain `value`, along its taper; 0 past the last parameter.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_parameter_to_normalized(
+    plugin: *const PfPlugin,
+    index: u32,
+    value: f64,
+) -> f64 {
+    panics::caught(0.0, || {
+        // SAFETY: the caller passes a live instance.
+        let parameters = unsafe { glued(plugin) }.parameters();
+        plugin_parameter(parameters, index).map_or(0.0, |parameter| parameter.normalized(value))
+    })
+}
+
+/// The plain value of the parameter's normalized `value`, along its taper; 0 past the last parameter.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_parameter_to_plain(
+    plugin: *const PfPlugin,
+    index: u32,
+    value: f64,
+) -> f64 {
+    panics::caught(0.0, || {
+        // SAFETY: the caller passes a live instance.
+        let parameters = unsafe { glued(plugin) }.parameters();
+        plugin_parameter(parameters, index).map_or(0.0, |parameter| parameter.plain(value))
+    })
+}
+
+/// Writes `text` into `buffer`, `capacity` bytes, nul-terminated; whether it fit.
+///
+/// # Safety
+///
+/// `buffer` holds `capacity` writable bytes.
+unsafe fn write(text: &str, buffer: *mut c_char, capacity: usize) -> bool {
+    if buffer.is_null() || text.len() >= capacity {
+        return false;
+    }
+    // SAFETY: the caller passes `capacity` writable bytes, more than the text and its nul.
+    let out = unsafe { slice::from_raw_parts_mut(buffer.cast::<u8>(), capacity) };
+    out[..text.len()].copy_from_slice(text.as_bytes());
+    out[text.len()] = 0;
+    true
+}

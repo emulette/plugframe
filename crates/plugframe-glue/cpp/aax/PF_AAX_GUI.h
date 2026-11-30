@@ -1,0 +1,38 @@
+// The plugin's window in Pro Tools: its editor, opened in the view container's view, an NSView on macOS and an HWND on
+// Windows. The editor sets its own size and asks the view container for each new one.
+
+#pragma once
+
+#include "AAX_CEffectGUI.h"
+#include "AAX_GUITypes.h"
+#include "plugframe.h"
+
+class PF_AAX_GUI : public AAX_CEffectGUI
+{
+public:
+	static AAX_IEffectGUI* AAX_CALLBACK Create();
+
+	PF_AAX_GUI();
+	~PF_AAX_GUI() AAX_OVERRIDE;
+
+	PF_AAX_GUI(const PF_AAX_GUI&) = delete;
+	PF_AAX_GUI& operator=(const PF_AAX_GUI&) = delete;
+
+	AAX_Result GetViewSize(AAX_Point* oViewSize) const AAX_OVERRIDE;
+
+protected:
+	void CreateViewContents() AAX_OVERRIDE;
+	void CreateViewContainer() AAX_OVERRIDE;
+	void DeleteViewContainer() AAX_OVERRIDE;
+
+private:
+	/// Asks the view container for the size the editor asks for; returns whether the host took it.
+	static bool Resize(void* context, PfSize size);
+
+	/// The Rust instance, from the data model; null if it does not give it.
+	const PfPlugin* Plugin() const;
+
+	PfEditor* mEditor;
+	/// The size the editor has, or is asking for, while it is open.
+	PfSize mSize;
+};

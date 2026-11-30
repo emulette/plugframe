@@ -1,0 +1,124 @@
+//! The plugin factory the host gets from the bundle: one class, the plugin.
+
+use std::ffi::c_void;
+use std::marker::PhantomData;
+
+use plugframe::panics;
+use vst3::Steinberg::{
+    FIDString, FUnknown, IPluginFactory2, IPluginFactory2Trait, IPluginFactoryTrait, PClassInfo,
+    PClassInfo_, PClassInfo2, PFactoryInfo, PFactoryInfo_, TUID, kInternalError, kInvalidArgument,
+    kResultOk, tresult,
+};
+use vst3::{Class, ComWrapper};
+
+use crate::Vst3Plugin;
+use crate::component::Component;
+use crate::enums;
+use crate::errors;
+use crate::strings;
+
+const CATEGORY: &str = "Audio Module Class";
+const SDK_VERSION: &str = "VST 3.8.0";
+
+pub(crate) struct Factory<P>(PhantomData<fn() -> P>);
+
+impl<P: Vst3Plugin> Factory<P> {
+    pub(crate) fn new() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<P: Vst3Plugin> Class for Factory<P> {
+    type Interfaces = (IPluginFactory2,);
+}
+
+/// The class id of `P`.
+pub(crate) fn class_id<P: Vst3Plugin>() -> TUID {
+    let [a, b, c, d] = P::CLASS_ID;
+    vst3::uid(a, b, c, d)
+}
+
+impl<P: Vst3Plugin> IPluginFactoryTrait for Factory<P> {
+    unsafe fn getFactoryInfo(&self, info: *mut PFactoryInfo) -> tresult {
+        panics::caught(kInternalError, || {
+            // SAFETY: the host passes a writable `PFactoryInfo` or null.
+            let Some(info) = (unsafe { info.as_mut() }) else {
+                return kInvalidArgument;
+            };
+            strings::copy_utf8(P::VENDOR, &mut info.vendor);
+            strings::copy_utf8("", &mut info.url);
+            strings::copy_utf8("", &mut info.email);
+            info.flags = enums::as_i32(PFactoryInfo_::FactoryFlags_::kNoFlags);
+            kResultOk
+        })
+    }
+
+    unsafe fn countClasses(&self) -> i32 {
+        panics::caught(0, || 1)
+    }
+
+    unsafe fn getClassInfo(&self, index: i32, info: *mut PClassInfo) -> tresult {
+        panics::caught(kInternalError, || {
+            // SAFETY: the host passes a writable `PClassInfo` or null.
+            let Some(info) = (unsafe { info.as_mut() }) else {
+                return kInvalidArgument;
+            };
+            if index != 0 {
+                return kInvalidArgument;
+            }
+            info.cid = class_id::<P>();
+            info.cardinality = enums::as_i32(PClassInfo_::ClassCardinality_::kManyInstances);
+            strings::copy_utf8(CATEGORY, &mut info.category);
+            strings::copy_utf8(P::NAME, &mut info.name);
+            kResultOk
+        })
+    }
+
+    unsafe fn createInstance(
+        &self,
+        cid: FIDString,
+        iid: FIDString,
+        obj: *mut *mut c_void,
+    ) -> tresult {
+        panics::caught(kInternalError, || {
+            if cid.is_null() || iid.is_null() || obj.is_null() {
+                return kInvalidArgument;
+            }
+            // SAFETY: a class id is 16 bytes, checked not null above.
+            if unsafe { *cid.cast::<TUID>() } != class_id::<P>() {
+                return kInvalidArgument;
+            }
+            let instance = ComWrapper::new(Component::<P>::new())
+                .to_com_ptr::<FUnknown>()
+                .expect(errors::VST3_INTERFACE);
+            let pointer = instance.as_ptr();
+            // SAFETY: `pointer` is a live object; `queryInterface` takes its own reference for the host, and `instance`
+            // releases the one it holds when it goes out of scope.
+            unsafe { ((*(*pointer).vtbl).queryInterface)(pointer, iid.cast::<TUID>(), obj) }
+        })
+    }
+}
+
+impl<P: Vst3Plugin> IPluginFactory2Trait for Factory<P> {
+    unsafe fn getClassInfo2(&self, index: i32, info: *mut PClassInfo2) -> tresult {
+        panics::caught(kInternalError, || {
+            // SAFETY: the host passes a writable `PClassInfo2` or null.
+            let Some(info) = (unsafe { info.as_mut() }) else {
+                return kInvalidArgument;
+            };
+            if index != 0 {
+                return kInvalidArgument;
+            }
+            info.cid = class_id::<P>();
+            info.cardinality = enums::as_i32(PClassInfo_::ClassCardinality_::kManyInstances);
+            strings::copy_utf8(CATEGORY, &mut info.category);
+            strings::copy_utf8(P::NAME, &mut info.name);
+            info.classFlags = 0;
+            strings::copy_utf8(P::SUBCATEGORIES, &mut info.subCategories);
+            strings::copy_utf8(P::VENDOR, &mut info.vendor);
+            strings::copy_utf8(P::VERSION, &mut info.version);
+            strings::copy_utf8(SDK_VERSION, &mut info.sdkVersion);
+            kResultOk
+        })
+    }
+}

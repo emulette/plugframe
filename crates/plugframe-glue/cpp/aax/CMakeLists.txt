@@ -1,0 +1,101 @@
+# A plugframe plugin's AAX bundle: the C++ glue built against the developer's Avid AAX SDK and linked with the plugin's
+# Rust static library. `cargo plugframe aax` builds it, passing the plugin's names, ids and version, the SDK folder, its
+# library, and where to put the bundle.
+cmake_minimum_required(VERSION 3.19)
+foreach(variable PF_NAME PF_VENDOR PF_BUNDLE_ID PF_VERSION PF_AAX_MANUFACTURER PF_AAX_PRODUCT PF_AAX_MONO PF_AAX_STEREO
+                 PF_AAX_CATEGORY PF_EFFECT_ID PF_ANALYSIS_EFFECT_ID PF_RUST_LIBRARY AAX_SDK_DIR)
+	if(NOT ${variable})
+		message(FATAL_ERROR "${variable} must be set")
+	endif()
+endforeach()
+project(PlugframeAAX VERSION ${PF_VERSION} LANGUAGES C CXX)
+
+set(PF_GLUE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
+# PF_AAX_AUDIOSUITE_MONO and _STEREO, the processing AudioSuite plugin's ids, only for a plugin that has one.
+if(PF_AAX_AUDIOSUITE_MONO AND PF_AAX_AUDIOSUITE_STEREO)
+	set(PF_AAX_HAS_AUDIOSUITE 1)
+else()
+	set(PF_AAX_HAS_AUDIOSUITE 0)
+	set(PF_AAX_AUDIOSUITE_MONO "none")
+	set(PF_AAX_AUDIOSUITE_STEREO "none")
+endif()
+# PF_AAX_SHORT_NAMES_C, the shorter names as C string literals each followed by a comma, may be empty.
+# PF_AAX_ANALYSIS, the analysis AudioSuite plugin's id, only for a plugin with an analysis.
+if(PF_AAX_ANALYSIS)
+	set(PF_AAX_HAS_ANALYSIS 1)
+else()
+	set(PF_AAX_HAS_ANALYSIS 0)
+	set(PF_AAX_ANALYSIS "none")
+endif()
+# The names go into C string literals, their backslashes and quotes escaped.
+foreach(variable PF_NAME PF_VENDOR PF_EFFECT_ID PF_ANALYSIS_EFFECT_ID)
+	string(REPLACE "\\" "\\\\" ${variable}_C "${${variable}}")
+	string(REPLACE "\"" "\\\"" ${variable}_C "${${variable}_C}")
+endforeach()
+# The package version Pro Tools reads: major, minor and patch in bytes 2, 1 and 0.
+math(EXPR PF_AAX_VERSION
+	"(${PROJECT_VERSION_MAJOR} << 16) | (${PROJECT_VERSION_MINOR} << 8) | ${PROJECT_VERSION_PATCH}")
+configure_file(PF_AAX_Config.h.in PF_AAX_Config.h @ONLY)
+
+set(AAX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+add_subdirectory(${AAX_SDK_DIR} aax_sdk EXCLUDE_FROM_ALL)
+include(${AAX_SDK_DIR}/cmake/AAX_SDKFunctions.cmake)
+
+# What the Rust library links against (`--print native-static-libs`).
+if(APPLE)
+	set(PF_RUST_SYSTEM_LIBRARIES
+		"-framework AppKit"
+		"-framework AudioToolbox"
+		"-framework CoreFoundation"
+		"-framework CoreGraphics"
+		"-framework Foundation"
+		"-framework Metal"
+		"-framework QuartzCore"
+		objc
+		iconv)
+elseif(WIN32)
+	set(PF_RUST_SYSTEM_LIBRARIES kernel32 ntdll userenv ws2_32 dbghelp)
+endif()
+
+# The page table, which only the Rust library can list the parameters for.
+add_executable(PF_AAX_PageTable PF_AAX_PageTable.cpp)
+set_target_properties(PF_AAX_PageTable PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_include_directories(PF_AAX_PageTable PRIVATE ${PF_GLUE_DIR}/include ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(PF_AAX_PageTable PRIVATE AAX_SDK::AAX_CMonolithicParameters ${PF_RUST_LIBRARY}
+	${PF_RUST_SYSTEM_LIBRARIES})
+set(PF_PAGE_TABLE ${CMAKE_CURRENT_BINARY_DIR}/PF_Pages.xml)
+add_custom_command(OUTPUT ${PF_PAGE_TABLE} COMMAND PF_AAX_PageTable ${PF_PAGE_TABLE} DEPENDS PF_AAX_PageTable)
+add_custom_target(PF_AAX_Pages DEPENDS ${PF_PAGE_TABLE})
+
+aax_plugin(TARGET_NAME PlugframeAAX
+	OUTPUT_NAME "${PF_NAME}"
+	VERSION ${PROJECT_VERSION}
+	COPYRIGHT_STRING "${PF_COPYRIGHT}"
+	BUNDLE_IDENTIFIER "${PF_BUNDLE_ID}.aax"
+)
+
+# The page table goes into the bundle on every build: the SDK's own resource copy runs only when the plugin relinks,
+# and the table changes with the parameters alone. The SDK makes the plugin a bundle target only on macOS; on Windows it
+# links the binary into the bundle's `Contents/x64`.
+if(APPLE)
+	set(PF_AAX_BUNDLE_DIR "$<TARGET_BUNDLE_DIR:PlugframeAAX>")
+else()
+	set(PF_AAX_BUNDLE_DIR "$<TARGET_FILE_DIR:PlugframeAAX>/../..")
+endif()
+add_custom_target(PF_AAX_Resources ALL
+	COMMAND ${CMAKE_COMMAND} -E copy ${PF_PAGE_TABLE} "${PF_AAX_BUNDLE_DIR}/Contents/Resources/PF_Pages.xml"
+	DEPENDS PlugframeAAX ${PF_PAGE_TABLE}
+)
+
+target_sources(PlugframeAAX PRIVATE
+	PF_AAX_Describe.cpp
+	PF_AAX_GUI.cpp
+	PF_AAX_HostProcessor.cpp
+	PF_AAX_Parameters.cpp
+)
+target_include_directories(PlugframeAAX PRIVATE ${PF_GLUE_DIR}/include ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(PlugframeAAX PRIVATE
+	AAX_SDK::AAX_CMonolithicParameters
+	${PF_RUST_LIBRARY}
+	${PF_RUST_SYSTEM_LIBRARIES}
+)

@@ -1,0 +1,27 @@
+//! The error messages of the crate and the reasons its `expect`s give.
+
+pub(crate) const PANICKED: &str = "panicked";
+pub(crate) const PREPARED_LOCK: &str = "no thread panicked while holding the processing set-up";
+pub(crate) const PROCESSING_NOT_SET_UP: &str = "processing was not set up before it was activated";
+pub(crate) const STATE_NOT_RESTORED: &str = "the state was not restored";
+pub(crate) const STATE_NOT_PLUGFRAME: &str = "not a state plugframe saved";
+pub(crate) const STATE_NEWER_VERSION: &str = "saved in a newer state format";
+pub(crate) const STATE_TRUNCATED: &str = "the state ends early";
+pub(crate) const STATE_NOT_COMPRESSED: &str = "not compressed state, or larger than its limit";
+pub(crate) const RING_WRITES_THROUGH: &str = "a new ring has room for every slot";
+pub(crate) const RING_FITS: &str = "a block is written only when it fits";
+pub(crate) const RING_SAMPLES_FOLLOW_HEADER: &str =
+    "a block's samples are written before its header";
+pub(crate) const WORKER_STARTS: &str = "the system starts a worker thread";
+pub(crate) const PARAMETER_RANGE_UNMAPPED: &str = "a parameter's range cannot map its values: a logarithmic one must be above 0, a skewed one's factor above 0, and every least below its most";
+pub(crate) const PARAMETER_TYPE_UNFIT: &str = "a parameter handle's type does not fit the parameter's range: f64 reads a linear, logarithmic or skewed range, i32 steps, bool a toggle, usize a choice";
+pub(crate) const PRESET_ID_UNKNOWN: &str = "a factory preset names no parameter of the plugin it holds: its ids are the parameters' ids, the host bypass and the parameters excluded from presets not among them";
+pub(crate) const PARAMETER_IDS_SHARED: &str = "two parameters, the host bypass among them, share a numeric id: their ids are the same, or hash the same; give one another id";
+#[cfg(test)]
+pub(crate) const TEST_PANICS: &str = "the test panics";
+#[cfg(test)]
+pub(crate) const TEST_STATE_DECODES: &str = "the state just encoded decodes";
+#[cfg(test)]
+pub(crate) const TEST_LOG_OPENS: &str = "the test's log folder can be made";
+#[cfg(test)]
+pub(crate) const TEST_LOG_READS: &str = "the test's log was written";

@@ -1,0 +1,497 @@
+//! The instance as the glue holds it: making and freeing it, processing, latency and tail, and the state.
+
+use std::cell::{Cell, RefCell};
+use std::ffi::{CStr, c_char, c_void};
+use std::mem::offset_of;
+use std::ptr;
+use std::slice;
+
+use plugframe::{
+    Editor, FrameRate, Role, StateKind, Tail, TimeSignature, Timecode, Transport, logging, panics,
+};
+
+use crate::glued::{Glue, Glued};
+
+/// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
+/// does not link with this library.
+#[unsafe(no_mangle)]
+pub extern "C" fn plugframe_glue_abi_3() {}
+
+/// One instance, as the glue holds it, with the glue's edit callbacks for its editor.
+pub struct PfPlugin {
+    glued: Box<dyn Glued>,
+    pub(crate) edits: Cell<Option<PfEdits>>,
+    /// The plugin's editor, made as the host first asks for it and kept while the instance lives, so that each window
+    /// opens as the last was left; on the host's main thread alone.
+    editor: RefCell<Option<Box<dyn Editor>>>,
+}
+
+impl PfPlugin {
+    pub(crate) fn glued(&self) -> &dyn Glued {
+        self.glued.as_ref()
+    }
+
+    /// Runs `use_editor` on the plugin's editor, made the first time; `None` for a plugin without one.
+    pub(crate) fn with_editor<R>(
+        &self,
+        use_editor: impl FnOnce(&mut Box<dyn Editor>) -> R,
+    ) -> Option<R> {
+        let mut editor = self.editor.borrow_mut();
+        if editor.is_none() {
+            *editor = self.glued.editor();
+        }
+        editor.as_mut().map(use_editor)
+    }
+}
+
+/// How the editor's edits reach the glue's host, which the glue gives with `plugframe_set_edits`: each is called with
+/// `context` and the parameter's index, the host bypass's being the plugin's parameter count, `perform` with its
+/// normalized value too, on the host's main thread.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PfEdits {
+    pub context: *mut c_void,
+    pub begin: extern "C" fn(context: *mut c_void, index: u32),
+    pub perform: extern "C" fn(context: *mut c_void, index: u32, normalized: f64),
+    pub end: extern "C" fn(context: *mut c_void, index: u32),
+}
+
+/// Bytes handed to the glue, which it gives back to `plugframe_bytes_free`.
+#[repr(C)]
+pub struct PfBytes {
+    pub data: *mut u8,
+    pub len: usize,
+}
+
+/// What the host says of a block's transport.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PfTransport {
+    pub playing: bool,
+    pub recording: bool,
+    pub looping: bool,
+    pub has_position: bool,
+    /// The frames the host's timecode numbers in a second; 0 when it gives no timecode.
+    pub timecode_frames: u32,
+    /// The timeline position of the block's first frame, in samples, when `has_position`.
+    pub position: i64,
+    /// Beats per minute; 0 when the host gives none.
+    pub tempo: f64,
+    /// The timecode of timeline position 0, in frames from 00:00:00:00 (108,000 for 01:00:00:00 at 30 frames).
+    pub timecode_start: i64,
+    /// The timecode's frames run 1000/1001 as fast, as 29.97's do.
+    pub timecode_pulled_down: bool,
+    /// The timecode drops frame numbers.
+    pub timecode_drop: bool,
+    /// The host gives `beats`, `bar_start`, the loop's quarter notes.
+    pub has_beats: bool,
+    pub has_bar_start: bool,
+    pub has_loop_range: bool,
+    /// The time signature; 0 when the host gives none.
+    pub time_signature_numerator: u32,
+    pub time_signature_denominator: u32,
+    /// The musical position of the block's first frame, in quarter notes.
+    pub beats: f64,
+    /// Where the bar the block starts in began, in quarter notes.
+    pub bar_start: f64,
+    /// The loop's start and end, in quarter notes, when the host is set to loop.
+    pub loop_start: f64,
+    pub loop_end: f64,
+}
+
+/// The sub-frames a frame of `Timecode::start` counts.
+const SUBFRAMES: i64 = 80;
+
+// The C header asserts the same layouts, so that a field changed on one side only stops the build.
+const _: () = assert!(size_of::<PfBytes>() == 16 && offset_of!(PfBytes, len) == 8);
+const _: () = assert!(
+    size_of::<PfEdits>() == 32
+        && offset_of!(PfEdits, begin) == 8
+        && offset_of!(PfEdits, perform) == 16
+        && offset_of!(PfEdits, end) == 24
+);
+const _: () = assert!(
+    size_of::<PfTransport>() == 80
+        && offset_of!(PfTransport, has_position) == 3
+        && offset_of!(PfTransport, timecode_frames) == 4
+        && offset_of!(PfTransport, position) == 8
+        && offset_of!(PfTransport, tempo) == 16
+        && offset_of!(PfTransport, timecode_start) == 24
+        && offset_of!(PfTransport, timecode_pulled_down) == 32
+        && offset_of!(PfTransport, timecode_drop) == 33
+        && offset_of!(PfTransport, has_beats) == 34
+        && offset_of!(PfTransport, has_bar_start) == 35
+        && offset_of!(PfTransport, has_loop_range) == 36
+        && offset_of!(PfTransport, time_signature_numerator) == 40
+        && offset_of!(PfTransport, time_signature_denominator) == 44
+        && offset_of!(PfTransport, beats) == 48
+        && offset_of!(PfTransport, bar_start) == 56
+        && offset_of!(PfTransport, loop_start) == 64
+        && offset_of!(PfTransport, loop_end) == 72
+);
+
+/// The most channels a stream has: stereo.
+const MAX_CHANNELS: usize = 2;
+
+/// A new instance of `P` for the glue, which frees it with `plugframe_free`; logging starts, as `format`.
+///
+/// # Safety
+///
+/// `format` is a nul-terminated string.
+pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char) -> *mut PfPlugin {
+    // SAFETY: the caller passes a nul-terminated string.
+    let format = unsafe { CStr::from_ptr(format) };
+    logging::init::<P>(&format.to_string_lossy());
+    Box::into_raw(Box::new(PfPlugin {
+        glued: Box::new(Glue::<P>::new()),
+        edits: Cell::new(None),
+        editor: RefCell::new(None),
+    }))
+}
+
+/// Frees an instance.
+///
+/// # Safety
+///
+/// `plugin` comes from `plugframe_new`, and nothing uses it after this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_free(plugin: *mut PfPlugin) {
+    panics::caught((), || {
+        // SAFETY: the caller hands back the box `plugframe_new` made, once.
+        drop(unsafe { Box::from_raw(plugin) });
+    });
+}
+
+/// The instance of `plugin`.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+pub(super) unsafe fn glued<'a>(plugin: *const PfPlugin) -> &'a dyn Glued {
+    // SAFETY: the caller passes a live instance.
+    unsafe { (*plugin).glued() }
+}
+
+/// Makes the processor again for the processing set up, as at a new AudioSuite pass or once the host took a new
+/// latency; whether it could. Not called during `plugframe_process`.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_restart(plugin: *const PfPlugin) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.restart()
+    })
+}
+
+/// Gives the callbacks the editor's edits reach the host by.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `edits` may be called until the instance is freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_set_edits(plugin: *const PfPlugin, edits: PfEdits) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { &*plugin }.edits.set(Some(edits));
+    });
+}
+
+/// Sets the host bypass, on any thread, without allocating: AAX sets it on the audio thread, with the buffer it applies
+/// to.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_set_bypass(plugin: *const PfPlugin, bypassed: bool) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        let parameters = unsafe { glued(plugin) }.parameters();
+        parameters.set_plain(parameters.bypass_index(), f64::from(u8::from(bypassed)));
+    });
+}
+
+/// Sets up processing for `channels` channels, mono or stereo, in blocks of up to `max_frames`; whether the plugin can
+/// run so. Not called during `plugframe_process`.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_prepare(
+    plugin: *const PfPlugin,
+    sample_rate: f64,
+    channels: u32,
+    max_frames: u32,
+) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.prepare(sample_rate, channels as usize, max_frames as usize)
+    })
+}
+
+/// Ends processing until it is set up again. Not called during `plugframe_process`.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_stop(plugin: *const PfPlugin) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.stop();
+    });
+}
+
+/// Clears what the processor holds of the audio (delay lines, tails), keeping its set-up, as when the host's next
+/// block does not follow on from the last. On any thread; it allocates nothing.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_reset(plugin: *const PfPlugin) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.reset();
+    });
+}
+
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_set_offline(plugin: *const PfPlugin, offline: bool) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.set_offline(offline);
+    });
+}
+
+/// What `plugframe_set_role` takes.
+pub const PF_ROLE_AUDIOSUITE: u32 = 1;
+pub const PF_ROLE_ANALYSIS: u32 = 2;
+
+/// Tells the plugin what the instance is to its host, before processing is set up or the editor opens: `role` is
+/// `PF_ROLE_AUDIOSUITE` or `PF_ROLE_ANALYSIS`. An AudioSuite instance processes offline from then.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_set_role(plugin: *const PfPlugin, role: u32) {
+    panics::caught((), || {
+        let role = match role {
+            PF_ROLE_AUDIOSUITE => Role::AudioSuite,
+            PF_ROLE_ANALYSIS => Role::Analysis,
+            _ => return,
+        };
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.set_role(role);
+    });
+}
+
+/// Copies each input channel to its output, unless they are the same, and processes the outputs in place. Allocates
+/// nothing.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `inputs` and `outputs` hold `channels` pointers, each to `frames`
+/// samples, the outputs writable and not overlapping another output.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_process(
+    plugin: *const PfPlugin,
+    inputs: *const *const f32,
+    outputs: *const *mut f32,
+    channels: u32,
+    frames: u32,
+    transport: PfTransport,
+) {
+    panics::caught((), || {
+        let channels = (channels as usize).min(MAX_CHANNELS);
+        let frames = frames as usize;
+        if frames == 0 || inputs.is_null() || outputs.is_null() {
+            return;
+        }
+        let mut buffers: [&mut [f32]; MAX_CHANNELS] = [&mut [], &mut []];
+        for (channel, samples) in buffers.iter_mut().enumerate().take(channels) {
+            // SAFETY: the caller passes `channels` pointers each.
+            let (from, to) = unsafe { (*inputs.add(channel), *outputs.add(channel)) };
+            if from != to.cast_const() {
+                // SAFETY: both point to `frames` samples; an input and its output do not overlap unless they are the
+                // same, which is skipped.
+                unsafe { ptr::copy_nonoverlapping(from, to, frames) };
+            }
+            // SAFETY: the output holds `frames` writable samples, and nothing else refers to it while the slice lives.
+            *samples = unsafe { slice::from_raw_parts_mut(to, frames) };
+        }
+        let transport = Transport {
+            playing: transport.playing,
+            recording: transport.recording,
+            looping: transport.looping,
+            position: transport.has_position.then_some(transport.position),
+            tempo: (transport.tempo > 0.0).then_some(transport.tempo),
+            beats: transport.has_beats.then_some(transport.beats),
+            bar_start: transport.has_bar_start.then_some(transport.bar_start),
+            time_signature: (transport.time_signature_numerator > 0
+                && transport.time_signature_denominator > 0)
+                .then_some(TimeSignature {
+                    numerator: transport.time_signature_numerator,
+                    denominator: transport.time_signature_denominator,
+                }),
+            loop_range: transport
+                .has_loop_range
+                .then_some((transport.loop_start, transport.loop_end)),
+            timecode: (transport.timecode_frames > 0).then(|| Timecode {
+                rate: FrameRate {
+                    frames_per_second: transport.timecode_frames,
+                    pulled_down: transport.timecode_pulled_down,
+                    drop: transport.timecode_drop,
+                },
+                start: transport.timecode_start * SUBFRAMES,
+            }),
+        };
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.process(&mut buffers[..channels], transport);
+    });
+}
+
+/// The latency the host was last told, in samples.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_latency(plugin: *const PfPlugin) -> u32 {
+    panics::caught(0, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.latency()
+    })
+}
+
+/// The tail in samples at the processing set up; -1 for an infinite one.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_tail(plugin: *const PfPlugin) -> i64 {
+    panics::caught(0, || {
+        // SAFETY: the caller passes a live instance.
+        match unsafe { glued(plugin) }.tail() {
+            Tail::None => 0,
+            Tail::Samples(samples) => i64::from(samples),
+            Tail::Infinite => -1,
+        }
+    })
+}
+
+/// The state to save: a preset's if `preset`, otherwise the project's.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_save(plugin: *const PfPlugin, preset: bool) -> PfBytes {
+    let empty = PfBytes {
+        data: ptr::null_mut(),
+        len: 0,
+    };
+    panics::caught(empty, || {
+        // SAFETY: the caller passes a live instance.
+        let bytes = unsafe { glued(plugin) }.save(kind(preset));
+        let bytes = Box::into_raw(bytes.into_boxed_slice());
+        PfBytes {
+            data: bytes.cast(),
+            len: bytes.len(),
+        }
+    })
+}
+
+/// Frees bytes `plugframe_save` gave.
+///
+/// # Safety
+///
+/// `bytes` comes from `plugframe_save`, and nothing uses it after this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_bytes_free(bytes: PfBytes) {
+    panics::caught((), || {
+        if bytes.data.is_null() {
+            return;
+        }
+        // SAFETY: the caller hands back the boxed slice `plugframe_save` made, once.
+        drop(unsafe { Box::from_raw(ptr::slice_from_raw_parts_mut(bytes.data, bytes.len)) });
+    });
+}
+
+/// Takes back a saved state; whether it was one. The glue tells its host the parameters' values, and the latency if
+/// `plugframe_update_latency` says it changed.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `data` holds `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_restore(
+    plugin: *const PfPlugin,
+    data: *const u8,
+    len: usize,
+    preset: bool,
+) -> bool {
+    panics::caught(false, || {
+        if data.is_null() {
+            return false;
+        }
+        // SAFETY: the caller passes `len` readable bytes.
+        let bytes = unsafe { slice::from_raw_parts(data, len) };
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.restore(bytes, kind(preset))
+    })
+}
+
+/// Whether taking back the `len` bytes at `data`, a state `plugframe_save` gave for `preset`, would leave the
+/// parameters and the plugin's settings as they are: AAX's Compare.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`, and `data` points to `len` readable bytes or is null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_state_matches(
+    plugin: *const PfPlugin,
+    data: *const u8,
+    len: usize,
+    preset: bool,
+) -> bool {
+    panics::caught(false, || {
+        if data.is_null() {
+            return false;
+        }
+        // SAFETY: the caller passes `len` readable bytes.
+        let bytes = unsafe { slice::from_raw_parts(data, len) };
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.state_matches(bytes, kind(preset))
+    })
+}
+
+/// Notes the latency the parameters give now; whether it changed.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_update_latency(plugin: *const PfPlugin) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.update_latency()
+    })
+}
+
+fn kind(preset: bool) -> StateKind {
+    if preset {
+        StateKind::Preset
+    } else {
+        StateKind::Project
+    }
+}

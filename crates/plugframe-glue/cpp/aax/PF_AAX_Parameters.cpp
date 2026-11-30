@@ -1,0 +1,518 @@
+#include "PF_AAX_Parameters.h"
+
+#include <array>
+#include <cstring>
+
+#include "AAX_CBinaryDisplayDelegate.h"
+#include "AAX_CBinaryTaperDelegate.h"
+#include "AAX_CLinearTaperDelegate.h"
+#include "AAX_CParameter.h"
+#include "AAX_IDisplayDelegate.h"
+#include "AAX_ITaperDelegate.h"
+#include "AAX_ITransport.h"
+#include "AAX_TransportTypes.h"
+#include "AAX_UtilsNative.h"
+#include "AAX_CString.h"
+#include "PF_AAX_Config.h"
+#include "PF_AAX_Ids.h"
+
+namespace
+{
+
+/// The longest text a parameter's value, name or id takes.
+constexpr size_t cPF_TextBytes = 256;
+/// The most frames a block is taken to have; longer ones are processed in parts.
+constexpr uint32_t cPF_MaxFrames = 4096;
+/// The ticks Pro Tools counts a quarter note in: 960,000 for positions, 960 for the ticks it displays.
+constexpr double cPF_TicksPerQuarter = 960000.0;
+constexpr double cPF_DisplayTicksPerQuarter = 960.0;
+
+/// Writes the timecode Pro Tools gives as frameRate and start, the session start in frames from 00:00:00:00, into
+/// transport; leaves it without timecode for an undeclared rate or one this does not know.
+void SetTimecode(PfTransport& transport, AAX_EFrameRate frameRate, int64_t start)
+{
+	uint32_t frames = 0;
+	bool pulledDown = false;
+	bool drop = false;
+	switch (frameRate)
+	{
+		case AAX_eFrameRate_24Frame: frames = 24; break;
+		case AAX_eFrameRate_25Frame: frames = 25; break;
+		case AAX_eFrameRate_2997NonDrop: frames = 30; pulledDown = true; break;
+		case AAX_eFrameRate_2997DropFrame: frames = 30; pulledDown = true; drop = true; break;
+		case AAX_eFrameRate_30NonDrop: frames = 30; break;
+		case AAX_eFrameRate_30DropFrame: frames = 30; drop = true; break;
+		case AAX_eFrameRate_23976: frames = 24; pulledDown = true; break;
+		case AAX_eFrameRate_47952: frames = 48; pulledDown = true; break;
+		case AAX_eFrameRate_48Frame: frames = 48; break;
+		case AAX_eFrameRate_50Frame: frames = 50; break;
+		case AAX_eFrameRate_5994NonDrop: frames = 60; pulledDown = true; break;
+		case AAX_eFrameRate_5994DropFrame: frames = 60; pulledDown = true; drop = true; break;
+		case AAX_eFrameRate_60NonDrop: frames = 60; break;
+		case AAX_eFrameRate_60DropFrame: frames = 60; drop = true; break;
+		case AAX_eFrameRate_100Frame: frames = 100; break;
+		case AAX_eFrameRate_11988NonDrop: frames = 120; pulledDown = true; break;
+		case AAX_eFrameRate_11988DropFrame: frames = 120; pulledDown = true; drop = true; break;
+		case AAX_eFrameRate_120NonDrop: frames = 120; break;
+		case AAX_eFrameRate_120DropFrame: frames = 120; drop = true; break;
+		default: return;
+	}
+	transport.timecode_frames = frames;
+	transport.timecode_start = start;
+	transport.timecode_pulled_down = pulledDown;
+	transport.timecode_drop = drop;
+}
+
+/// Writes the meter and, during playback, the musical position and the bar's start into transport: like the sample
+/// position, Pro Tools answers 0 for the tick position while stopped.
+void SetMusicalTime(PfTransport& transport, const AAX_ITransport& host)
+{
+	int64_t ticks = 0;
+	if (transport.has_position && host.GetCurrentTickPosition(&ticks) == AAX_SUCCESS)
+	{
+		transport.has_beats = true;
+		transport.beats = static_cast<double>(ticks) / cPF_TicksPerQuarter;
+	}
+	int32_t numerator = 0;
+	int32_t denominator = 0;
+	if (host.GetCurrentMeter(&numerator, &denominator) != AAX_SUCCESS || numerator <= 0 || denominator <= 0)
+		return;
+	transport.time_signature_numerator = static_cast<uint32_t>(numerator);
+	transport.time_signature_denominator = static_cast<uint32_t>(denominator);
+	// The bar from the bar and beat at the block's first sample: its beats are the meter's note value, its display
+	// ticks count within the beat.
+	int32_t bar = 0;
+	int32_t beat = 0;
+	int64_t displayTicks = 0;
+	if (transport.has_beats &&
+	    host.GetBarBeatPosition(&bar, &beat, &displayTicks, transport.position) == AAX_SUCCESS && beat >= 1)
+	{
+		const double intoBar = (beat - 1) * 4.0 / denominator + static_cast<double>(displayTicks) / cPF_DisplayTicksPerQuarter;
+		transport.has_bar_start = true;
+		transport.bar_start = transport.beats - intoBar;
+	}
+}
+
+/// A parameter's value as the Rust side writes and reads it, as a T of the host's.
+template <typename T>
+class PF_DisplayDelegate : public AAX_IDisplayDelegate<T>
+{
+public:
+	PF_DisplayDelegate(const PfPlugin* plugin, uint32_t index)
+		: mPlugin(plugin)
+		, mIndex(index)
+	{
+	}
+
+	AAX_IDisplayDelegate<T>* Clone() const AAX_OVERRIDE { return new PF_DisplayDelegate(*this); }
+
+	bool ValueToString(T value, AAX_CString* valueString) const AAX_OVERRIDE
+	{
+		std::array<char, cPF_TextBytes> text{};
+		if (!plugframe_parameter_text(mPlugin, mIndex, static_cast<double>(value), text.data(), text.size()))
+			return false;
+		*valueString = AAX_CString(text.data());
+		std::array<char, cPF_TextBytes> unit{};
+		if (plugframe_parameter_label(mPlugin, mIndex, PF_LABEL_UNIT, unit.data(), unit.size()) && unit[0] != 0)
+		{
+			*valueString += AAX_CString(" ");
+			*valueString += AAX_CString(unit.data());
+		}
+		return true;
+	}
+
+	bool ValueToString(T value, int32_t maxNumChars, AAX_CString* valueString) const AAX_OVERRIDE
+	{
+		if (!ValueToString(value, valueString))
+			return false;
+		if (maxNumChars > 0 && valueString->Length() > static_cast<uint32_t>(maxNumChars))
+			valueString->Erase(static_cast<uint32_t>(maxNumChars), valueString->Length() - maxNumChars);
+		return true;
+	}
+
+	bool StringToValue(const AAX_CString& valueString, T* value) const AAX_OVERRIDE
+	{
+		double plain = 0;
+		if (!plugframe_parameter_parse(mPlugin, mIndex, valueString.CString(), &plain))
+			return false;
+		*value = static_cast<T>(plain);
+		return true;
+	}
+
+private:
+	const PfPlugin* mPlugin;
+	uint32_t mIndex;
+};
+
+/// A continuous parameter's taper as the Rust side maps it: linear, logarithmic or skewed alike.
+class PF_TaperDelegate : public AAX_ITaperDelegate<float>
+{
+public:
+	PF_TaperDelegate(const PfPlugin* plugin, uint32_t index, float min, float max)
+		: mPlugin(plugin)
+		, mIndex(index)
+		, mMin(min)
+		, mMax(max)
+	{
+	}
+
+	AAX_ITaperDelegate<float>* Clone() const AAX_OVERRIDE { return new PF_TaperDelegate(*this); }
+	float GetMinimumValue() const AAX_OVERRIDE { return mMin; }
+	float GetMaximumValue() const AAX_OVERRIDE { return mMax; }
+
+	float ConstrainRealValue(float value) const AAX_OVERRIDE { return NormalizedToReal(RealToNormalized(value)); }
+
+	float NormalizedToReal(double normalized) const AAX_OVERRIDE
+	{
+		return static_cast<float>(plugframe_parameter_to_plain(mPlugin, mIndex, normalized));
+	}
+
+	double RealToNormalized(float value) const AAX_OVERRIDE
+	{
+		return plugframe_parameter_to_normalized(mPlugin, mIndex, static_cast<double>(value));
+	}
+
+private:
+	const PfPlugin* mPlugin;
+	uint32_t mIndex;
+	float mMin;
+	float mMax;
+};
+
+/// The host's parameter for the plugin's parameter at index, which the host calls id.
+AAX_IParameter* MakeParameter(const PfPlugin* plugin, uint32_t index, AAX_CParamID id)
+{
+	const PfParameterInfo info = plugframe_parameter_info(plugin, index);
+	std::array<char, cPF_TextBytes> name{};
+	plugframe_parameter_label(plugin, index, PF_LABEL_NAME, name.data(), name.size());
+	AAX_IParameter* parameter = nullptr;
+	if (info.toggle)
+	{
+		parameter = new AAX_CParameter<bool>(id, AAX_CString(name.data()), info.default_value >= 0.5,
+		                                     AAX_CBinaryTaperDelegate<bool>(),
+		                                     PF_DisplayDelegate<bool>(plugin, index), info.automatable);
+		parameter->SetNumberOfSteps(2);
+		parameter->SetType(AAX_eParameterType_Discrete);
+	}
+	else if (info.steps > 0)
+	{
+		parameter = new AAX_CParameter<int32_t>(
+			id, AAX_CString(name.data()), static_cast<int32_t>(info.default_value),
+			AAX_CLinearTaperDelegate<int32_t, 1>(static_cast<int32_t>(info.min), static_cast<int32_t>(info.max)),
+			PF_DisplayDelegate<int32_t>(plugin, index), info.automatable);
+		parameter->SetNumberOfSteps(info.steps + 1);
+		parameter->SetType(AAX_eParameterType_Discrete);
+	}
+	else
+	{
+		parameter = new AAX_CParameter<float>(
+			id, AAX_CString(name.data()), static_cast<float>(info.default_value),
+			PF_TaperDelegate(plugin, index, static_cast<float>(info.min), static_cast<float>(info.max)),
+			PF_DisplayDelegate<float>(plugin, index), info.automatable);
+		parameter->SetNumberOfSteps(info.surface_steps);
+		parameter->SetType(AAX_eParameterType_Continuous);
+	}
+	// Control surfaces show the short name where the name does not fit.
+	std::array<char, cPF_TextBytes> shortName{};
+	if (plugframe_parameter_label(plugin, index, PF_LABEL_SHORT_NAME, shortName.data(), shortName.size()) &&
+	    std::strcmp(shortName.data(), name.data()) != 0)
+		parameter->AddShortenedName(AAX_CString(shortName.data()));
+	return parameter;
+}
+
+} // namespace
+
+AAX_CEffectParameters* AAX_CALLBACK PF_AAX_Parameters::Create()
+{
+	return new PF_AAX_Parameters();
+}
+
+PF_AAX_Parameters::PF_AAX_Parameters()
+	: mPlugin(plugframe_new("AAX"))
+	, mChannels(1)
+{
+	plugframe_glue_abi_3();
+	plugframe_set_edits(mPlugin, PfEdits{ this, &PF_AAX_Parameters::Begin, &PF_AAX_Parameters::Perform,
+	                                      &PF_AAX_Parameters::End });
+	const uint32_t count = plugframe_parameter_count(mPlugin);
+	for (uint32_t index = 0; index < count; index++)
+	{
+		std::array<char, cPF_TextBytes> id{};
+		plugframe_parameter_label(mPlugin, index, PF_LABEL_ID, id.data(), id.size());
+		mIds.emplace_back(id.data());
+	}
+}
+
+PF_AAX_Parameters::~PF_AAX_Parameters()
+{
+	plugframe_free(mPlugin);
+}
+
+int PF_AAX_Parameters::IndexOf(AAX_CParamID id) const
+{
+	for (size_t index = 0; index < mIds.size(); index++)
+	{
+		if (AAX::IsParameterIDEqual(id, mIds[index].c_str()))
+			return static_cast<int>(index);
+	}
+	return -1;
+}
+
+AAX_CParamID PF_AAX_Parameters::IdOf(uint32_t index) const
+{
+	return index < mIds.size() ? mIds[index].c_str() : cDefaultMasterBypassID;
+}
+
+AAX_Result PF_AAX_Parameters::EffectInit()
+{
+	for (size_t index = 0; index < mIds.size(); index++)
+		mParameterManager.AddParameter(MakeParameter(mPlugin, static_cast<uint32_t>(index), mIds[index].c_str()));
+	mParameterManager.AddParameter(new AAX_CParameter<bool>(cDefaultMasterBypassID, AAX_CString("Master Bypass"),
+	                                                        false, AAX_CBinaryTaperDelegate<bool>(),
+	                                                        AAX_CBinaryDisplayDelegate<bool>("Off", "On"), true));
+	// The bypass reaches the processing with the audio it applies to, through RenderAudio.
+	AddSynchronizedParameter(*mParameterManager.GetParameterByID(cDefaultMasterBypassID));
+
+	// The analysis AudioSuite plugin processes nothing: it hands the clips it analyses to the plugin through the host
+	// processor.
+	AAX_CString effect;
+	if (Controller()->GetEffectID(&effect) == AAX_SUCCESS && effect == AAX_CString(cPF_AnalysisEffectID))
+	{
+		plugframe_set_role(mPlugin, PF_ROLE_ANALYSIS);
+		PushValues();
+		return AAX_SUCCESS;
+	}
+	AAX_CBoolean audioSuite = false;
+	if (Controller()->GetIsAudioSuite(&audioSuite) == AAX_SUCCESS && audioSuite)
+		plugframe_set_role(mPlugin, PF_ROLE_AUDIOSUITE);
+	AAX_EStemFormat stemFormat = AAX_eStemFormat_Mono;
+	AAX_Result result = Controller()->GetOutputStemFormat(&stemFormat);
+	if (result != AAX_SUCCESS)
+		return result;
+	AAX_CSampleRate sampleRate = 0;
+	result = Controller()->GetSampleRate(&sampleRate);
+	if (result != AAX_SUCCESS)
+		return result;
+	mChannels = static_cast<uint32_t>(AAX_STEM_FORMAT_CHANNEL_COUNT(stemFormat));
+	if (!plugframe_prepare(mPlugin, sampleRate, mChannels, cPF_MaxFrames))
+		return AAX_ERROR_INVALID_ARGUMENT;
+	PushValues();
+	RequestLatency();
+	return AAX_SUCCESS;
+}
+
+void PF_AAX_Parameters::PushValues()
+{
+	for (size_t index = 0; index < mIds.size(); index++)
+		SetParameterNormalizedValue(mIds[index].c_str(),
+		                            plugframe_parameter_normalized(mPlugin, static_cast<uint32_t>(index)));
+}
+
+void PF_AAX_Parameters::RequestLatency()
+{
+	const auto latency = static_cast<int32_t>(plugframe_latency(mPlugin));
+	int32_t current = -1;
+	if (Controller()->GetSignalLatency(&current) != AAX_SUCCESS || current != latency)
+		Controller()->SetSignalLatency(latency);
+}
+
+AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParameterID, double iValue,
+                                                             AAX_EUpdateSource iSource)
+{
+	const AAX_Result result =
+		AAX_CMonolithicParameters::UpdateParameterNormalizedValue(iParameterID, iValue, iSource);
+	if (result != AAX_SUCCESS)
+		return result;
+	if (AAX::IsParameterIDEqual(iParameterID, cDefaultMasterBypassID))
+		return result;
+	const int index = IndexOf(iParameterID);
+	// A change of the latency reaches the processing once the host has taken it.
+	if (index >= 0 && plugframe_set_normalized(mPlugin, static_cast<uint32_t>(index), iValue, true))
+		RequestLatency();
+	return result;
+}
+
+AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationType, const void* inNotificationData,
+                                                   uint32_t inNotificationDataSize)
+{
+	// AudioSuite has no transport to start a pass: each clip it processes starts the processing over.
+	const bool passStarts = inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
+	                        inNotificationDataSize == sizeof(int32_t) &&
+	                        *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_StartPass;
+	if (inNotificationType == AAX_eNotificationEvent_SignalLatencyChanged || passStarts)
+		plugframe_restart(mPlugin);
+	// Each analysis an analysis AudioSuite plugin runs is a pass group.
+	if (inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
+	    inNotificationDataSize == sizeof(int32_t) &&
+	    *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_BeginPassGroup)
+		plugframe_analysis_run(mPlugin);
+	// Pro Tools 2021.10 and later tell a plugin that observes the transport state whether it records; the render
+	// call's transport does not.
+	if (inNotificationType == AAX_eNotificationEvent_TransportStateChanged && inNotificationData &&
+	    inNotificationDataSize >= sizeof(AAX_TransportStateInfo_V1))
+		mRecording.store(static_cast<const AAX_TransportStateInfo_V1*>(inNotificationData)->mIsRecording != 0,
+		                 std::memory_order_relaxed);
+	if (inNotificationType == AAX_eNotificationEvent_EnteringOfflineMode)
+		plugframe_set_offline(mPlugin, true);
+	else if (inNotificationType == AAX_eNotificationEvent_ExitingOfflineMode)
+		plugframe_set_offline(mPlugin, false);
+	return AAX_CMonolithicParameters::NotificationReceived(inNotificationType, inNotificationData,
+	                                                       inNotificationDataSize);
+}
+
+void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
+                                    const TParamValPair* inSynchronizedParamValues[],
+                                    int32_t inNumSynchronizedParamValues)
+{
+	// The bypass's changes since the last buffer, in order: the last is this buffer's.
+	for (int32_t index = 0; index < inNumSynchronizedParamValues; index++)
+	{
+		bool bypassed = false;
+		const TParamValPair* const change = inSynchronizedParamValues[index];
+		if (AAX::IsParameterIDEqual(change->first, cDefaultMasterBypassID) && change->second->GetValueAsBool(&bypassed))
+			plugframe_set_bypass(mPlugin, bypassed);
+	}
+	PfTransport transport{};
+	const AAX_ITransport* const host = ioRenderInfo->mTransportNode->GetTransport();
+	if (host)
+	{
+		bool playing = false;
+		if (host->IsTransportPlaying(&playing) == AAX_SUCCESS)
+			transport.playing = playing;
+		// Pro Tools gives the position only during playback: stopped, and in AudioSuite, it answers 0.
+		int64_t position = 0;
+		if (transport.playing && host->GetCurrentNativeSampleLocation(&position) == AAX_SUCCESS)
+		{
+			transport.has_position = true;
+			transport.position = position;
+		}
+		double tempo = 0.0;
+		if (host->GetCurrentTempo(&tempo) == AAX_SUCCESS)
+			transport.tempo = tempo;
+		transport.recording = mRecording.load(std::memory_order_relaxed);
+		// Whether the host is set to loop playback.
+		bool looping = false;
+		int64_t loopStart = 0;
+		int64_t loopEnd = 0;
+		if (host->GetCurrentLoopPosition(&looping, &loopStart, &loopEnd) == AAX_SUCCESS)
+		{
+			transport.looping = looping;
+			if (looping)
+			{
+				transport.has_loop_range = true;
+				transport.loop_start = static_cast<double>(loopStart) / cPF_TicksPerQuarter;
+				transport.loop_end = static_cast<double>(loopEnd) / cPF_TicksPerQuarter;
+			}
+		}
+		SetMusicalTime(transport, *host);
+		// The session's timecode: Pro Tools gives 108000 for 01:00:00:00 at 29.97 non-drop. The HD call (Pro Tools
+		// 2023.3 on) takes any start; before it, the start is 32-bit.
+		AAX_EFrameRate frameRate = AAX_eFrameRate_Undeclared;
+		int64_t start = 0;
+		if (host->GetHDTimeCodeInfo(&frameRate, &start) != AAX_SUCCESS)
+		{
+			int32_t shortStart = 0;
+			if (host->GetTimeCodeInfo(&frameRate, &shortStart) == AAX_SUCCESS)
+				start = shortStart;
+			else
+				frameRate = AAX_eFrameRate_Undeclared;
+		}
+		SetTimecode(transport, frameRate, start);
+	}
+	plugframe_process(mPlugin, ioRenderInfo->mAudioInputs, ioRenderInfo->mAudioOutputs, mChannels,
+	                  static_cast<uint32_t>(*ioRenderInfo->mNumSamples), transport);
+}
+
+void PF_AAX_Parameters::Begin(void* context, uint32_t index)
+{
+	auto* const self = static_cast<PF_AAX_Parameters*>(context);
+	self->TouchParameter(self->IdOf(index));
+}
+
+void PF_AAX_Parameters::Perform(void* context, uint32_t index, double normalized)
+{
+	auto* const self = static_cast<PF_AAX_Parameters*>(context);
+	self->SetParameterNormalizedValue(self->IdOf(index), normalized);
+}
+
+void PF_AAX_Parameters::End(void* context, uint32_t index)
+{
+	auto* const self = static_cast<PF_AAX_Parameters*>(context);
+	self->ReleaseParameter(self->IdOf(index));
+}
+
+AAX_Result PF_AAX_Parameters::GetNumberOfChunks(int32_t* oNumChunks) const
+{
+	*oNumChunks = 2;
+	return AAX_SUCCESS;
+}
+
+AAX_Result PF_AAX_Parameters::GetChunkIDFromIndex(int32_t iIndex, AAX_CTypeID* oChunkID) const
+{
+	if (iIndex == 1)
+	{
+		*oChunkID = cPF_StateChunkID;
+		return AAX_SUCCESS;
+	}
+	return AAX_CMonolithicParameters::GetChunkIDFromIndex(iIndex, oChunkID);
+}
+
+AAX_Result PF_AAX_Parameters::GetChunkSize(AAX_CTypeID iChunkID, uint32_t* oSize) const
+{
+	if (iChunkID != cPF_StateChunkID)
+		return AAX_CMonolithicParameters::GetChunkSize(iChunkID, oSize);
+	const PfBytes bytes = plugframe_save(mPlugin, false);
+	mStateChunk.assign(bytes.data, bytes.data + bytes.len);
+	plugframe_bytes_free(bytes);
+	*oSize = static_cast<uint32_t>(mStateChunk.size());
+	return AAX_SUCCESS;
+}
+
+AAX_Result PF_AAX_Parameters::GetChunk(AAX_CTypeID iChunkID, AAX_SPlugInChunk* oChunk) const
+{
+	if (iChunkID != cPF_StateChunkID)
+		return AAX_CMonolithicParameters::GetChunk(iChunkID, oChunk);
+	oChunk->fSize = static_cast<int32_t>(mStateChunk.size());
+	oChunk->fVersion = cPF_ChunkVersion;
+	oChunk->fChunkID = iChunkID;
+	std::memcpy(oChunk->fData, mStateChunk.data(), mStateChunk.size());
+	return AAX_SUCCESS;
+}
+
+AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInChunk* iChunk)
+{
+	if (iChunkID != cPF_StateChunkID)
+		return AAX_CMonolithicParameters::SetChunk(iChunkID, iChunk);
+	const bool taken = plugframe_restore(mPlugin, reinterpret_cast<const uint8_t*>(iChunk->fData),
+	                                     static_cast<size_t>(iChunk->fSize), false);
+	if (!taken)
+		return AAX_ERROR_INCORRECT_CHUNK_SIZE;
+	// The state's values, as plugframe took them, are the host's too.
+	PushValues();
+	if (plugframe_update_latency(mPlugin))
+		RequestLatency();
+	return AAX_SUCCESS;
+}
+
+AAX_Result PF_AAX_Parameters::CompareActiveChunk(const AAX_SPlugInChunk* iChunkP, AAX_CBoolean* oIsEqual) const
+{
+	// The SDK's chunk compares the parameters; plugframe's, the plugin's settings, and what else its state holds (as a
+	// meter's measurements) the plugin leaves out.
+	if (iChunkP->fChunkID != cPF_StateChunkID)
+		return AAX_CMonolithicParameters::CompareActiveChunk(iChunkP, oIsEqual);
+	*oIsEqual = plugframe_state_matches(mPlugin, reinterpret_cast<const uint8_t*>(iChunkP->fData),
+	                                    static_cast<size_t>(iChunkP->fSize), false);
+	return AAX_SUCCESS;
+}
+
+AAX_Result PF_AAX_Parameters::GetCustomData(AAX_CTypeID iDataBlockID, uint32_t inDataSize, void* oData,
+                                            uint32_t* oDataWritten) const
+{
+	if (iDataBlockID != cPF_PluginDataID)
+		return AAX_CMonolithicParameters::GetCustomData(iDataBlockID, inDataSize, oData, oDataWritten);
+	if (inDataSize != sizeof(mPlugin))
+		return AAX_ERROR_INVALID_ARGUMENT;
+	std::memcpy(oData, &mPlugin, sizeof(mPlugin));
+	*oDataWritten = sizeof(mPlugin);
+	return AAX_SUCCESS;
+}

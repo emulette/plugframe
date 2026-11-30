@@ -1,0 +1,51 @@
+//! The error messages cargo-plugframe ends with, and the usage.
+
+pub(crate) const USAGE: &str = "usage: cargo plugframe <bundle | validate | au | validate-au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked]";
+pub(crate) const METADATA_RUNS: &str = "cargo metadata runs";
+pub(crate) const METADATA_READS: &str = "cargo metadata gives JSON of its format version 1";
+pub(crate) const PACKAGE_NOT_FOUND: &str = "no plugin package: name one with -p, whose library is a cdylib and whose manifest has [package.metadata.plugframe] with name and bundle-id";
+pub(crate) const CARGO_FAILED: &str = "cargo build failed";
+pub(crate) const LIBRARY_NOT_BUILT: &str = "cargo built the package without the library its crate types name: make it a cdylib and a staticlib";
+pub(crate) const CODE_NOT_FOUR_CHARACTERS: &str =
+    "a code in [package.metadata.plugframe] is not four ASCII characters";
+pub(crate) const BUNDLE_NOT_WRITTEN: &str = "the bundle could not be written";
+pub(crate) const FORMAT_UNKNOWN: &str =
+    "[package.metadata.plugframe] formats names a format other than vst3 and clap";
+pub(crate) const RESOURCE_NOT_COPIED: &str =
+    "a file [package.metadata.plugframe] resources names could not be copied into the bundle";
+#[cfg(target_os = "macos")]
+pub(crate) const CODESIGN_FAILED: &str = "codesign did not sign the bundle";
+pub(crate) const BUNDLE_NOT_BUILT: &str =
+    "the bundle is not built; run cargo plugframe bundle first";
+pub(crate) const COMMAND_FAILED: &str = "a command failed";
+pub(crate) const SDK_COMMIT_DIFFERS: &str =
+    "the VST3 SDK's tag no longer names the commit the validator is built from";
+pub(crate) const VST3_VALIDATOR_FAILED: &str = "the VST3 bundle failed the VST3 validator";
+pub(crate) const CLAP_VALIDATOR_FAILED: &str = "the CLAP bundle failed clap-validator";
+pub(crate) const PLUGINVAL_FAILED: &str = "the plugin failed pluginval";
+pub(crate) const PLUGINVAL_NOT_FETCHED: &str =
+    "pluginval could not be downloaded from its GitHub release and unpacked into the target folder";
+pub(crate) const PLUGINVAL_ARCHIVE_DIFFERS: &str =
+    "the pluginval archive downloaded is not the one plugframe checked; its SHA-256 is";
+#[cfg(target_os = "macos")]
+pub(crate) const AU_METADATA_MISSING: &str =
+    "the package's [package.metadata.plugframe.au] names no subtype, manufacturer and vendor";
+pub(crate) const METADATA_FAILED: &str = "cargo metadata failed";
+pub(crate) const GLUE_NOT_FOUND: &str =
+    "the package does not depend on plugframe-glue, whose C++ the AU is built from";
+#[cfg(target_os = "macos")]
+pub(crate) const AU_NOT_BUILT: &str = "CMake did not build the AU";
+#[cfg(target_os = "macos")]
+pub(crate) const AU_NOT_INSTALLED: &str =
+    "the AU could not be installed in ~/Library/Audio/Plug-Ins/Components";
+#[cfg(target_os = "macos")]
+pub(crate) const AU_INSTALLED_ALREADY: &str = "an AU of the plugin's name is installed already, which validating would replace and then remove; move it aside first";
+#[cfg(target_os = "macos")]
+pub(crate) const AUVAL_FAILED: &str = "the AU failed auval";
+pub(crate) const AAX_METADATA_MISSING: &str = "the package's [package.metadata.plugframe.aax] names no manufacturer, product, mono, stereo, vendor and category (and analysis, for a plugin with an analysis)";
+pub(crate) const AAX_AUDIOSUITE_HALF: &str = "give both aax.audiosuite-mono and aax.audiosuite-stereo for a processing AudioSuite plugin, or neither";
+pub(crate) const AAX_CATEGORY_UNKNOWN: &str = "aax.category is none of effect, eq, dynamics, pitch-shift, reverb, delay, modulation, harmonic, noise-reduction, dither and sound-field";
+pub(crate) const AAX_SDK_MISSING: &str = "no AAX SDK: download it from Avid's developer site, and pass its folder with --aax-sdk or AAX_SDK_DIR";
+pub(crate) const AAX_NOT_BUILT: &str = "CMake did not build the AAX plugin";
+pub(crate) const AAX_NOTICE_NOT_COPIED: &str =
+    "the AAX SDK's notice could not be copied into the bundle";

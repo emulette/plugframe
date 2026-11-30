@@ -1,0 +1,479 @@
+//! One instance as every format adapter holds it: the plugin, its parameters' values, what the host set processing up
+//! with, and the latency the host was last told.
+
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use crate::bypass::{Bypassable, ResetRequest};
+use crate::editor::{EditorContext, HostEdits};
+use crate::errors;
+use crate::parameters::{self, Parameters};
+use crate::plugin::{Plugin, PluginError, StateKind, Tail};
+use crate::preset;
+use crate::state;
+use crate::wrapper::setup::{Bus, Prepared, Processing};
+
+/// The processor the audio thread runs, with its host bypass.
+pub type Active<P> = Bypassable<<P as Plugin>::Processor>;
+
+pub struct Instance<P: Plugin> {
+    pub plugin: P,
+    pub parameters: Arc<Parameters>,
+    /// The main buses' channels, and what processing was set up with, once it was.
+    prepared: Mutex<Prepared>,
+    /// The latency the host was last told, in samples.
+    latency: AtomicU32,
+    /// The editor's requests that the processor start over.
+    reset_request: ResetRequest,
+}
+
+impl<P: Plugin> Default for Instance<P> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<P: Plugin> Instance<P> {
+    /// A new instance, stereo, its parameters where the plugin's `initial_values` sets them. A plugin two of whose parameters hosts could not tell
+    /// apart does not build.
+    pub fn new() -> Self {
+        const {
+            parameters::check(P::PARAMETERS);
+            preset::check(P::PARAMETERS, P::PRESETS);
+        };
+        let plugin = P::new();
+        let parameters = Parameters::new(P::PARAMETERS);
+        plugin.initial_values(&parameters);
+        Self {
+            plugin,
+            parameters: Arc::new(parameters),
+            prepared: Mutex::new(Prepared::default()),
+            latency: AtomicU32::new(0),
+            reset_request: ResetRequest::default(),
+        }
+    }
+
+    pub fn prepared(&self) -> Prepared {
+        *self.prepared.lock().expect(errors::PREPARED_LOCK)
+    }
+
+    /// Sets the main buses' channels, which the host may change only while processing is not active.
+    pub fn set_channels(&self, channels: usize) {
+        self.prepared.lock().expect(errors::PREPARED_LOCK).bus = Bus { channels };
+    }
+
+    /// Notes what the host set processing up with, and the latency it gives, which hosts ask for before activating.
+    pub fn set_up(&self, processing: Processing) {
+        self.prepared
+            .lock()
+            .expect(errors::PREPARED_LOCK)
+            .processing = Some(processing);
+        self.update_latency();
+    }
+
+    /// The latency the host was last told.
+    pub fn latency(&self) -> u32 {
+        self.latency.load(Ordering::Relaxed)
+    }
+
+    /// Notes the latency the parameters give now at the processing set up; whether it changed. Call it on the main
+    /// thread after a parameter that changes the latency changed, and tell the host if it did.
+    pub fn update_latency(&self) -> bool {
+        self.latency_now()
+            .is_some_and(|latency| self.latency.swap(latency, Ordering::Relaxed) != latency)
+    }
+
+    /// Whether the parameters give another latency now, at the processing set up, than the host was last told; the
+    /// latency the host was told stays as it is, for a format that tells the host only as it activates the plugin.
+    pub fn latency_changes(&self) -> bool {
+        self.latency_now()
+            .is_some_and(|latency| latency != self.latency())
+    }
+
+    /// The latency the parameters give now, at the processing set up; none before it is.
+    fn latency_now(&self) -> Option<u32> {
+        let setup = self.prepared().setup()?;
+        Some(self.plugin.latency(&setup, &self.parameters))
+    }
+
+    /// Whether the parameter at `index` changes the latency.
+    pub fn changes_latency(&self, index: usize) -> bool {
+        self.parameters
+            .info(index)
+            .is_some_and(|parameter| parameter.changes_latency())
+    }
+
+    /// The tail at the processing set up; none before it is.
+    pub fn tail(&self) -> Tail {
+        match self.prepared().setup() {
+            Some(setup) => self.plugin.tail(&setup, &self.parameters),
+            None => Tail::None,
+        }
+    }
+
+    /// The processor for the processing set up, with its bypass, and the latency it has, which the host is told.
+    /// Allocates; call it as processing starts.
+    pub fn activate(&self) -> Result<(Active<P>, u32), PluginError> {
+        let setup = self
+            .prepared()
+            .setup()
+            .ok_or(errors::PROCESSING_NOT_SET_UP)?;
+        // The processor and its latency from the same values: a host or the editor may change them meanwhile.
+        let parameters = self.parameters.snapshot();
+        let latency = self.plugin.latency(&setup, &parameters);
+        self.latency.store(latency, Ordering::Relaxed);
+        let processor = self.plugin.processor(&setup, &parameters)?;
+        let active = Bypassable::new(
+            processor,
+            setup.channels,
+            latency,
+            setup.max_frames,
+            setup.sample_rate,
+            parameters.bypassed(),
+        )
+        .with_reset_request(self.reset_request.clone());
+        log::info!(
+            "processing set up: {} Hz, {} channels, blocks of up to {} frames, {:?}, latency {latency}",
+            setup.sample_rate,
+            setup.channels,
+            setup.max_frames,
+            setup.mode
+        );
+        Ok((active, latency))
+    }
+
+    /// The context an editor of the instance reads and changes it through, its edits reaching the host through
+    /// `host`.
+    pub fn editor_context(&self, host: Rc<dyn HostEdits>) -> EditorContext {
+        EditorContext::new(
+            Arc::clone(&self.parameters),
+            host,
+            self.reset_request.clone(),
+        )
+    }
+
+    /// The state to save for `kind`.
+    pub fn save(&self, kind: StateKind) -> Vec<u8> {
+        state::encode(&self.parameters, &self.plugin.save(kind), kind)
+    }
+
+    /// Takes back a saved state.
+    pub fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
+        let saved = state::decode(bytes)
+            .inspect_err(|error| log::warn!("{}: {error}", errors::STATE_NOT_RESTORED))?;
+        state::apply(&saved, &self.parameters, kind);
+        self.plugin.restore(&saved.plugin, kind)
+    }
+
+    /// Sets the parameters to the factory preset at `index`; whether there is one. The format adapter tells the host
+    /// the new values and checks the latency.
+    pub fn apply_preset(&self, index: usize) -> bool {
+        let Some(preset) = P::PRESETS.get(index) else {
+            return false;
+        };
+        for (index, parameter) in P::PARAMETERS.iter().enumerate() {
+            if parameter.in_presets {
+                self.parameters.set_plain(index, preset.value(parameter));
+            }
+        }
+        log::info!("factory preset {:?} applied", preset.name);
+        true
+    }
+
+    /// Whether taking back the saved state `bytes` would leave the parameters and the plugin's settings as they are;
+    /// not for a state plugframe did not save.
+    pub fn state_matches(&self, bytes: &[u8], kind: StateKind) -> bool {
+        state::decode(bytes).is_ok_and(|saved| {
+            state::matches(&saved, &self.parameters, kind)
+                && self.plugin.state_matches(&saved.plugin, kind)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::block::Block;
+    use crate::parameter::{Automation, Parameter, Range};
+    use crate::plugin::{ProcessMode, Processor, Setup};
+    use crate::preset::Preset;
+    use crate::wrapper::Processing;
+
+    const LOOKAHEAD: [Parameter; 1] =
+        [
+            Parameter::new("lookahead", "Lookahead", Range::Choice(&["Off", "On"]), 0.0)
+                .with_automation(Automation::ChangesLatency),
+        ];
+
+    struct Passing;
+
+    impl Processor for Passing {
+        fn process(&mut self, _block: &mut Block<'_, '_>) {}
+
+        fn reset(&mut self) {}
+    }
+
+    /// 64 samples late with its lookahead on.
+    struct Lookahead;
+
+    impl Plugin for Lookahead {
+        const NAME: &'static str = "Lookahead";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Lookahead
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
+            64 * parameters.plain(0usize) as u32
+        }
+    }
+
+    /// Its lookahead as its processor was made with it, and its latency from the lookahead.
+    struct Racing {
+        made_with: AtomicU32,
+    }
+
+    impl Plugin for Racing {
+        const NAME: &'static str = "Racing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Racing {
+                made_with: AtomicU32::new(0),
+            }
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            self.made_with
+                .store(parameters.plain(0usize) as u32, Ordering::Relaxed);
+            Ok(Passing)
+        }
+
+        fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
+            64 * parameters.plain(0usize) as u32
+        }
+    }
+
+    #[test]
+    fn the_latency_is_the_processor_s_while_a_host_changes_the_parameters() {
+        let instance = Instance::<Racing>::new();
+        instance.set_up(Processing {
+            sample_rate: 48_000.0,
+            max_frames: 64,
+            mode: ProcessMode::Realtime,
+        });
+        let parameters = Arc::clone(&instance.parameters);
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let toggling = {
+            let done = Arc::clone(&done);
+            std::thread::spawn(move || {
+                let mut on = false;
+                while !done.load(Ordering::Relaxed) {
+                    on = !on;
+                    parameters.set_plain(0usize, f64::from(u8::from(on)));
+                }
+            })
+        };
+        for _ in 0..20_000 {
+            let (_, latency) = instance.activate().expect(errors::TEST_PANICS);
+            assert_eq!(
+                latency,
+                64 * instance.plugin.made_with.load(Ordering::Relaxed)
+            );
+        }
+        done.store(true, Ordering::Relaxed);
+        toggling.join().expect(errors::TEST_PANICS);
+    }
+
+    #[test]
+    fn a_restored_state_s_latency_is_seen_and_the_host_s_kept() {
+        let saved = Instance::<Lookahead>::new();
+        saved.parameters.set_plain(0usize, 1.0);
+        let state = saved.save(StateKind::Project);
+        let instance = Instance::<Lookahead>::new();
+        assert!(!instance.latency_changes(), "before processing is set up");
+        instance.set_up(Processing {
+            sample_rate: 48_000.0,
+            max_frames: 64,
+            mode: ProcessMode::Realtime,
+        });
+        assert!(!instance.latency_changes());
+        assert!(instance.restore(&state, StateKind::Project).is_ok());
+        assert!(instance.latency_changes());
+        assert_eq!(instance.latency(), 0);
+        assert!(instance.update_latency());
+        assert_eq!(instance.latency(), 64);
+        assert!(!instance.latency_changes());
+    }
+
+    /// A target it keeps as a setting beside its parameters, and a count of the lines it heard, which is none.
+    struct Counting {
+        target: AtomicU32,
+        heard: AtomicU32,
+    }
+
+    impl Plugin for Counting {
+        const NAME: &'static str = "Counting";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Counting {
+                target: AtomicU32::new(18),
+                heard: AtomicU32::new(0),
+            }
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn save(&self, _kind: StateKind) -> Vec<u8> {
+            [&self.target, &self.heard]
+                .map(|value| value.load(Ordering::Relaxed))
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect()
+        }
+
+        fn state_matches(&self, saved: &[u8], _kind: StateKind) -> bool {
+            saved.get(..4) == Some(&self.target.load(Ordering::Relaxed).to_le_bytes()[..])
+        }
+    }
+
+    #[test]
+    fn a_state_matches_while_its_parameters_and_the_plugin_s_settings_do() {
+        let instance = Instance::<Counting>::new();
+        let state = instance.save(StateKind::Project);
+        assert!(instance.state_matches(&state, StateKind::Project));
+        instance.plugin.heard.store(3, Ordering::Relaxed);
+        assert!(
+            instance.state_matches(&state, StateKind::Project),
+            "what was heard is no setting"
+        );
+        instance.plugin.target.store(23, Ordering::Relaxed);
+        assert!(!instance.state_matches(&state, StateKind::Project));
+        instance.plugin.target.store(18, Ordering::Relaxed);
+        instance.parameters.set_plain(0usize, 1.0);
+        assert!(!instance.state_matches(&state, StateKind::Project));
+        assert!(!instance.state_matches(b"not a state", StateKind::Project));
+    }
+
+    /// Starts with its lookahead on, as a user's default preset could have it.
+    struct LookingAhead;
+
+    impl Plugin for LookingAhead {
+        const NAME: &'static str = "Looking ahead";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            LookingAhead
+        }
+
+        fn initial_values(&self, parameters: &Parameters) {
+            parameters.set_plain(0usize, 1.0);
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+    }
+
+    #[test]
+    fn a_new_instance_starts_where_the_plugin_sets_it_and_a_state_still_restores() {
+        let instance = Instance::<LookingAhead>::new();
+        assert_eq!(instance.parameters.plain(0usize), 1.0);
+        assert_eq!(
+            LOOKAHEAD[0].default, 0.0,
+            "the default stays the host's reset"
+        );
+        let state = Instance::<Lookahead>::new().save(StateKind::Project);
+        assert!(instance.restore(&state, StateKind::Project).is_ok());
+        assert_eq!(instance.parameters.plain(0usize), 0.0);
+    }
+
+    /// Two factory presets of the lookahead.
+    struct Presets;
+
+    impl Plugin for Presets {
+        const NAME: &'static str = "Presets";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
+        const PRESETS: &'static [Preset] = &[
+            Preset::new("Ahead", &[("lookahead", 1.0)]),
+            Preset::new("Default", &[]),
+        ];
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Presets
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+    }
+
+    #[test]
+    fn a_factory_preset_sets_its_values_and_the_defaults_of_the_rest() {
+        let instance = Instance::<Presets>::new();
+        assert!(instance.apply_preset(0));
+        assert_eq!(instance.parameters.plain(0usize), 1.0);
+        assert!(instance.apply_preset(1));
+        assert_eq!(instance.parameters.plain(0usize), 0.0);
+        assert!(!instance.apply_preset(2));
+    }
+
+    #[test]
+    fn by_default_a_state_matches_while_the_plugin_saves_the_same() {
+        let instance = Instance::<Lookahead>::new();
+        let preset = instance.save(StateKind::Preset);
+        instance
+            .parameters
+            .set_normalized(instance.parameters.bypass_index(), 1.0);
+        assert!(
+            instance.state_matches(&preset, StateKind::Preset),
+            "a preset leaves the bypass out"
+        );
+        instance.parameters.set_plain(0usize, 1.0);
+        assert!(!instance.state_matches(&preset, StateKind::Preset));
+    }
+}

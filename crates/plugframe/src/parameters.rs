@@ -1,0 +1,227 @@
+//! The values of an instance's parameters, shared by the host's threads: hosts and the editor set them, the audio
+//! thread reads them. Each is held normalized, as hosts give it.
+//!
+//! Hosts see the plugin's parameters followed by the host bypass, which plugframe adds and handles itself.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::errors;
+use crate::param::{Param, Value};
+use crate::parameter::{Parameter, Range};
+
+/// The host bypass: on, the output is the input delayed by the plugin's latency.
+pub const BYPASS: Parameter =
+    Parameter::new("bypass", "Bypass", Range::Toggle, 0.0).with_short_name("Byp");
+
+/// Panics if two of the parameters `list` describes and the bypass have one numeric id (the same id, or ids whose
+/// hashes are the same), which hosts could not tell apart, or if a range cannot map its values: a logarithmic one
+/// not above 0, a skewed one's factor not above 0, or a continuous one whose least is not below its most. Evaluated as
+/// a constant, it stops the plugin's build.
+pub(crate) const fn check(list: &[Parameter]) {
+    let mut index = 0;
+    while index < list.len() {
+        let range_maps = match list[index].range {
+            Range::Linear { min, max } => min < max,
+            Range::Logarithmic { min, max } => 0.0 < min && min < max,
+            Range::Skewed { min, max, factor } => min < max && factor > 0.0,
+            Range::Steps { min, max } => min < max,
+            Range::Toggle | Range::Choice(_) => true,
+        };
+        if !range_maps {
+            panic!("{}", errors::PARAMETER_RANGE_UNMAPPED);
+        }
+        let id = list[index].numeric_id();
+        if id == BYPASS.numeric_id() {
+            panic!("{}", errors::PARAMETER_IDS_SHARED);
+        }
+        let mut other = index + 1;
+        while other < list.len() {
+            if list[other].numeric_id() == id {
+                panic!("{}", errors::PARAMETER_IDS_SHARED);
+            }
+            other += 1;
+        }
+        index += 1;
+    }
+}
+
+/// The values of the parameters `list` describes, then of the bypass.
+pub struct Parameters {
+    list: &'static [Parameter],
+    /// Each parameter's numeric id, by index, so that the audio thread finds a host's change without hashing.
+    ids: Box<[u32]>,
+    values: Box<[AtomicU64]>,
+}
+
+impl Parameters {
+    /// Every parameter at its default.
+    pub fn new(list: &'static [Parameter]) -> Self {
+        let all = || list.iter().chain([&BYPASS]);
+        Self {
+            list,
+            ids: all().map(Parameter::numeric_id).collect(),
+            values: all()
+                .map(|parameter| AtomicU64::new(parameter.default_normalized().to_bits()))
+                .collect(),
+        }
+    }
+
+    /// The values now, held apart, so that what reads them twice reads the same while a host or the editor changes
+    /// them. Allocates.
+    pub(crate) fn snapshot(&self) -> Self {
+        Self {
+            list: self.list,
+            ids: self.ids.clone(),
+            values: self
+                .values
+                .iter()
+                .map(|value| AtomicU64::new(value.load(Ordering::Relaxed)))
+                .collect(),
+        }
+    }
+
+    /// How many parameters hosts see: the plugin's and the bypass.
+    pub fn count(&self) -> usize {
+        self.values.len()
+    }
+
+    /// The parameter at `index` as hosts list them, an index or a `Param`; the bypass after the plugin's.
+    pub fn info(&self, index: impl Into<usize>) -> Option<&'static Parameter> {
+        let index = index.into();
+        match self.list.get(index) {
+            Some(parameter) => Some(parameter),
+            None if index == self.list.len() => Some(&BYPASS),
+            None => None,
+        }
+    }
+
+    /// The index of the parameter whose numeric id is `id`. Allocates nothing.
+    pub fn index_of(&self, id: u32) -> Option<usize> {
+        self.ids.iter().position(|&own| own == id)
+    }
+
+    /// The index of the parameter whose id is `id`.
+    pub fn index_of_id(&self, id: &str) -> Option<usize> {
+        (0..self.count()).find(|&index| self.info(index).is_some_and(|p| p.id == id))
+    }
+
+    /// The bypass's index.
+    pub fn bypass_index(&self) -> usize {
+        self.list.len()
+    }
+
+    /// The normalized value of the parameter at `index`; 0 past the last.
+    pub fn normalized(&self, index: impl Into<usize>) -> f64 {
+        self.values
+            .get(index.into())
+            .map_or(0.0, |value| f64::from_bits(value.load(Ordering::Relaxed)))
+    }
+
+    /// The plain value of the parameter at `index`; 0 past the last.
+    pub fn plain(&self, index: impl Into<usize>) -> f64 {
+        let index = index.into();
+        self.info(index)
+            .map_or(0.0, |parameter| parameter.plain(self.normalized(index)))
+    }
+
+    /// Sets the parameter at `index` to `normalized`, clamped from 0 to 1, a stepped one to its nearest step; whether
+    /// that changed its value. Nothing past the last.
+    pub fn set_normalized(&self, index: impl Into<usize>, normalized: f64) -> bool {
+        let index = index.into();
+        let (Some(parameter), Some(value)) = (self.info(index), self.values.get(index)) else {
+            return false;
+        };
+        let normalized = parameter.normalized(parameter.plain(normalized));
+        value.swap(normalized.to_bits(), Ordering::Relaxed) != normalized.to_bits()
+    }
+
+    /// Sets the parameter at `index` to the plain value `plain`; whether that changed its value.
+    pub fn set_plain(&self, index: impl Into<usize>, plain: f64) -> bool {
+        let index = index.into();
+        match self.info(index) {
+            Some(parameter) => self.set_normalized(index, parameter.normalized(plain)),
+            None => false,
+        }
+    }
+
+    /// The value of the parameter `param`.
+    pub fn value<T: Value>(&self, param: Param<T>) -> T {
+        T::from_plain(self.plain(param))
+    }
+
+    /// Sets the parameter `param` to `value`; whether that changed its value.
+    pub fn set_value<T: Value>(&self, param: Param<T>, value: T) -> bool {
+        self.set_plain(param, value.to_plain())
+    }
+
+    /// Whether the host bypasses the plugin.
+    pub fn bypassed(&self) -> bool {
+        self.normalized(self.bypass_index()) >= 0.5
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIST: [Parameter; 1] = [Parameter::new(
+        "mix",
+        "Mix",
+        Range::Linear {
+            min: 0.0,
+            max: 100.0,
+        },
+        50.0,
+    )];
+
+    #[test]
+    fn the_bypass_follows_the_plugins_parameters() {
+        let parameters = Parameters::new(&LIST);
+        assert_eq!(parameters.count(), 2);
+        assert_eq!(parameters.info(1usize).map(|p| p.id), Some("bypass"));
+        assert_eq!(parameters.index_of(BYPASS.numeric_id()), Some(1));
+        assert!(!parameters.bypassed());
+        assert!(parameters.set_normalized(1usize, 1.0));
+        assert!(parameters.bypassed());
+    }
+
+    #[test]
+    fn distinct_ids_pass_the_check() {
+        check(&LIST);
+    }
+
+    #[test]
+    #[should_panic(expected = "share a numeric id")]
+    fn an_id_given_twice_fails_the_check() {
+        check(&[LIST[0], LIST[0]]);
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot map")]
+    fn a_logarithmic_range_from_0_fails_the_check() {
+        check(&[Parameter::new(
+            "frequency",
+            "Frequency",
+            Range::Logarithmic {
+                min: 0.0,
+                max: 20_000.0,
+            },
+            1_000.0,
+        )]);
+    }
+
+    #[test]
+    #[should_panic(expected = "share a numeric id")]
+    fn the_bypass_s_id_fails_the_check() {
+        check(&[Parameter::new("bypass", "Bypass", Range::Toggle, 0.0)]);
+    }
+
+    #[test]
+    fn a_value_set_again_is_no_change() {
+        let parameters = Parameters::new(&LIST);
+        assert_eq!(parameters.plain(0usize), 50.0);
+        assert!(!parameters.set_plain(0usize, 50.0));
+        assert!(parameters.set_plain(0usize, 150.0));
+        assert_eq!(parameters.plain(0usize), 100.0);
+    }
+}
