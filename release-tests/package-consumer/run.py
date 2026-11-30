@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Build a plugin from the packaged crates alone, as a project outside the workspace would after a release.
+"""Build a plugin from plugframe's crates alone, as a project outside the workspace would.
 
-Packages the six published crates, unpacks them, installs `cargo plugframe` from its package, makes an effect from the
-template that depends on the packages by version (each version patched to its unpacked package), bundles it, on macOS
-as an Audio Unit too, and runs `plughost check` on each bundle. Run from a checkout, after the verify script installed
-plughost's command in `target/plughost`.
+By default, from the packaged crates, before a release: packages the six published crates, unpacks them, installs
+`cargo plugframe` from its package, makes an effect from the template that depends on the packages by version (each
+version patched to its unpacked package), bundles it, on macOS as an Audio Unit too, and runs `plughost check` on each
+bundle. Run from a checkout, after the verify script installed plughost's command in `target/plughost`.
+
+With `--published`, from crates.io, after a release: makes the effect from the template on the current releases of the
+workspace's minor version, installs `cargo plugframe` and plughost's command from crates.io, and runs the template's
+own CI steps on it: the bundles in release, the format validators, `plughost check`, and on macOS the Audio Unit.
 """
 
 import os
@@ -21,6 +25,8 @@ WORK = Path(tempfile.gettempdir()) / "plugframe-package-consumer"
 CRATES = ["plugframe", "plugframe-vst3", "plugframe-clap", "plugframe-glue", "plugframe-ui", "cargo-plugframe"]
 MACOS = sys.platform == "darwin"
 EXE = ".exe" if os.name == "nt" else ""
+# The plughost the template's CI installs.
+PLUGHOST_VERSION = "0.2.7"
 
 
 def run(command: list[str], cwd: Path, env: dict[str, str] | None = None) -> None:
@@ -34,8 +40,9 @@ def version() -> str:
     return line.split('"')[1]
 
 
-def consumer_manifest(template: str, version: str, unpacked: Path) -> str:
-    """The template's manifest as a project of its own writes it: release versions, no workspace."""
+def consumer_manifest(template: str, requirement: str, unpacked: Path | None) -> str:
+    """The template's manifest as a project of its own writes it: plugframe's crates at `requirement`, no workspace,
+    and each crate patched to its package in `unpacked`, if given."""
     lines = []
     for line in template.splitlines():
         if line.startswith(("edition.workspace", "rust-version.workspace", "license.workspace")):
@@ -44,28 +51,44 @@ def consumer_manifest(template: str, version: str, unpacked: Path) -> str:
             lines.append(f'{key} = "{value}"')
         elif line.startswith("plugframe") and ".workspace = true" in line:
             name = line.split(".")[0]
-            lines.append(f'{name} = "={version}"')
+            lines.append(f'{name} = "{requirement}"')
         elif line.startswith(("[lints]", "workspace = true")):
             continue
         else:
             lines.append(line)
     lines.append("")
     lines.append("[workspace]")
-    lines.append("")
-    lines.append("[patch.crates-io]")
-    for name in CRATES:
-        if name != "cargo-plugframe":
-            path = (unpacked / f"{name}-{version}").as_posix()
-            lines.append(f'{name} = {{ path = "{path}" }}')
+    if unpacked is not None:
+        lines.append("")
+        lines.append("[patch.crates-io]")
+        for name in CRATES:
+            if name != "cargo-plugframe":
+                path = (unpacked / f"{name}-{version()}").as_posix()
+                lines.append(f'{name} = {{ path = "{path}" }}')
     return "\n".join(lines) + "\n"
 
 
-def main() -> None:
+def make_effect(requirement: str, unpacked: Path | None) -> Path:
+    """The template as a project of its own in the work folder, its crates at `requirement`."""
+    effect = WORK / "effect"
+    shutil.copytree(ROOT / "template" / "src", effect / "src")
+    manifest = consumer_manifest((ROOT / "template" / "Cargo.toml").read_text(encoding="utf-8"), requirement, unpacked)
+    (effect / "Cargo.toml").write_text(manifest, encoding="utf-8")
+    return effect
+
+
+def tools_env(tools: Path) -> dict[str, str]:
+    """The environment that finds the tools installed in `tools`."""
+    env = dict(os.environ, PATH=str(tools / "bin") + os.pathsep + os.environ["PATH"])
+    env.pop("CARGO_TARGET_DIR", None)
+    return env
+
+
+def packaged() -> None:
     plughost = ROOT / "target" / "plughost" / "bin" / f"plughost{EXE}"
     if not plughost.exists():
         sys.exit(f"plughost's command is not installed in {plughost.parent}: run the verify script first")
     release = version()
-    shutil.rmtree(WORK, ignore_errors=True)
     unpacked = WORK / "crates"
     unpacked.mkdir(parents=True)
     packages = [argument for name in CRATES for argument in ("-p", name)]
@@ -75,19 +98,14 @@ def main() -> None:
             archive.extractall(unpacked, filter="data")
     tools = WORK / "tools"
     run(["cargo", "install", "--locked", "--path", str(unpacked / f"cargo-plugframe-{release}"), "--root", str(tools)], ROOT)
-
-    effect = WORK / "effect"
-    shutil.copytree(ROOT / "template" / "src", effect / "src")
-    manifest = consumer_manifest((ROOT / "template" / "Cargo.toml").read_text(encoding="utf-8"), release, unpacked)
-    (effect / "Cargo.toml").write_text(manifest, encoding="utf-8")
+    effect = make_effect(f"={release}", unpacked)
     # The repository's pinned toolchain, which the effect outside it would not find on its own.
     toolchain = next(
         line.split('"')[1]
         for line in (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8").splitlines()
         if line.startswith("channel")
     )
-    env = dict(os.environ, PATH=str(tools / "bin") + os.pathsep + os.environ["PATH"], RUSTUP_TOOLCHAIN=toolchain)
-    env.pop("CARGO_TARGET_DIR", None)
+    env = dict(tools_env(tools), RUSTUP_TOOLCHAIN=toolchain)
     run(["cargo", "plugframe", "bundle"], effect, env)
     bundles = effect / "target" / "bundles"
     run([str(plughost), "check", str(bundles / "My Effect.vst3")], effect)
@@ -96,6 +114,35 @@ def main() -> None:
         run(["cargo", "plugframe", "au"], effect, env)
         run([str(plughost), "check", str(bundles / "My Effect.component")], effect)
     print("The packaged crates build a plugin that passes plughost check.")
+
+
+def published() -> None:
+    minor = ".".join(version().split(".")[:2])
+    tools = WORK / "tools"
+    # The default toolchain outside the repository, the latest stable one in the template's CI.
+    env = tools_env(tools)
+    run(["cargo", "install", "--locked", "cargo-plugframe", "--version", f"~{minor}", "--root", str(tools)], WORK, env)
+    run(["cargo", "install", "--locked", "plughost-cli", "--version", PLUGHOST_VERSION, "--root", str(tools)], WORK, env)
+    plughost = str(tools / "bin" / f"plughost{EXE}")
+    effect = make_effect(minor, None)
+    run(["cargo", "plugframe", "bundle", "--release"], effect, env)
+    run(["cargo", "plugframe", "validate"], effect, env)
+    bundles = effect / "target" / "bundles"
+    run([plughost, "check", str(bundles / "My Effect.vst3")], effect, env)
+    run([plughost, "check", str(bundles / "My Effect.clap")], effect, env)
+    if MACOS:
+        run(["cargo", "plugframe", "au", "--release"], effect, env)
+        run([plughost, "check", str(bundles / "My Effect.component")], effect, env)
+    print(f"The template on crates.io's plugframe {minor} passes its CI's checks.")
+
+
+def main() -> None:
+    shutil.rmtree(WORK, ignore_errors=True)
+    WORK.mkdir(parents=True)
+    if sys.argv[1:] == ["--published"]:
+        published()
+    else:
+        packaged()
 
 
 if __name__ == "__main__":

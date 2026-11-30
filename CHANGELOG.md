@@ -25,6 +25,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   preset (`StateKind::Preset`), `Project` and a stream without a state type as the project's.
 - Each crate has a README of its own on crates.io, and the README and crate documentation link to the release's files.
 - `cargo test` reads the fuzz seeds and checks what they parse to.
+- `release-tests/package-consumer/run.py --published` builds the template on crates.io's current releases through the
+  template's CI steps; the Maintenance workflow runs it on macOS and Windows.
 
 ### Changed
 
