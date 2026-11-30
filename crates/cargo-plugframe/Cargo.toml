@@ -7,9 +7,12 @@ rust-version.workspace = true
 license.workspace = true
 readme.workspace = true
 repository.workspace = true
-publish.workspace = true
 keywords = ["audio", "plugin", "vst3", "clap", "cargo-subcommand"]
 categories = ["multimedia::audio", "development-tools::cargo-plugins"]
+
+# plugframe builds for macOS on Apple Silicon and Windows x64 alone.
+[package.metadata.docs.rs]
+targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
 
 [lints]
 workspace = true

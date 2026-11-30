@@ -25,8 +25,10 @@ jobs:
         include:
           - os: macos-15
             verify: scripts/verify-macos.sh
+            python: python3
           - os: windows-2022
             verify: pwsh -NoProfile -File scripts/verify-windows.ps1
+            python: python
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -36,9 +38,11 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-deny@0.20.2
           fallback: none
       - name: Test, lint, document, check dependencies
         run: ${{ matrix.verify }}
+      - name: Build a plugin from the packaged crates alone
+        run: ${{ matrix.python }} release-tests/package-consumer/run.py

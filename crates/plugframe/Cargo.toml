@@ -7,9 +7,12 @@ rust-version.workspace = true
 license.workspace = true
 readme.workspace = true
 repository.workspace = true
-publish.workspace = true
 keywords = ["audio", "plugin", "vst3", "clap", "aax"]
 categories = ["multimedia::audio"]
+
+# plugframe builds for macOS on Apple Silicon and Windows x64 alone.
+[package.metadata.docs.rs]
+targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
 
 [lints]
 workspace = true
@@ -19,4 +22,4 @@ atomic_refcell = "0.1.14"
 jiff = "1.0.3"
 log = "0.4.35"
 miniz_oxide = "0.9.1"
-rtrb = "0.3.6"
+rtrb = "0.4.1"
