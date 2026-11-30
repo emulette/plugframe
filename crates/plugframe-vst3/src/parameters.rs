@@ -1,4 +1,5 @@
-//! The parameters as VST3 hosts see them: their info, and the changes hosts send with a process call.
+//! The parameters as VST3 hosts see them: their info, and the changes hosts send with a process call, each at its
+//! frame within the block.
 
 use plugframe::{Parameter, Parameters};
 use vst3::ComRef;
@@ -38,11 +39,13 @@ pub(crate) fn info(
     info.flags = flags;
 }
 
-/// Takes the parameters from the changes the host sends with a process call: the last point of each queue. Allocates
+/// Takes the parameters' changes the host sends with a process call: every point of each queue, which `change`
+/// gets as the parameter's index, the frame within the block it takes effect at, and its normalized value. Allocates
 /// nothing.
 pub(crate) fn take_changes(
     changes: Option<ComRef<'_, IParameterChanges>>,
     parameters: &Parameters,
+    mut change: impl FnMut(usize, usize, f64),
 ) {
     let Some(changes) = changes else {
         return;
@@ -60,14 +63,13 @@ pub(crate) fn take_changes(
         let Some(parameter) = parameters.index_of(id) else {
             continue;
         };
-        if points < 1 {
-            continue;
-        }
-        let mut offset = 0;
-        let mut value = 0.0;
-        // SAFETY: as above; the last point is within the count, and the out values outlive the call.
-        if unsafe { queue.getPoint(points - 1, &mut offset, &mut value) } == kResultOk {
-            parameters.set_normalized(parameter, value);
+        for point in 0..points {
+            let mut offset = 0;
+            let mut value = 0.0;
+            // SAFETY: as above; the point is within the count, and the out values outlive the call.
+            if unsafe { queue.getPoint(point, &mut offset, &mut value) } == kResultOk {
+                change(parameter, offset.max(0) as usize, value);
+            }
         }
     }
 }

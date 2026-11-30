@@ -2,9 +2,10 @@
 // and handles the stream formats and the class info; this hands each host call on to the Rust instance, which it holds.
 //
 // - The parameters are the plugin's, each group of them a clump, without plugframe's host bypass: AU has its own, the bypass property, which the
-//   render passes on, so that the plugin keeps its latency while bypassed. Their values live in the SDK's global
-//   element, where hosts set and schedule them; each render passes them on. A parameter that changes the latency is not
-//   set in real time; setting it makes the processor again with the new latency and tells the host.
+//   render passes on, so that the plugin keeps its latency while bypassed. Hosts set and schedule them through the SDK's
+//   global element, which passes each value on to plugframe at the frame of the next render it names. A parameter that
+//   changes the latency is not set in real time; setting it makes the processor again with the new latency and tells
+//   the host.
 // - Processing is set up when the host initializes the unit, and ends when it uninitializes it; a reset clears what
 //   the processor holds.
 // - Each block goes to the plugin with the transport the host callbacks give during the render.
@@ -213,15 +214,41 @@ public:
 		return noErr;
 	}
 
+	/// The value takes effect from the frame of the next render the offset names, which plugframe splits the render at.
 	OSStatus SetParameter(AudioUnitParameterID inID, AudioUnitScope inScope, AudioUnitElement inElement,
 	                      AudioUnitParameterValue inValue, UInt32 inBufferOffsetInFrames) override
 	{
 		const OSStatus result = AUEffectBase::SetParameter(inID, inScope, inElement, inValue, inBufferOffsetInFrames);
 		const int index = IndexOf(inScope, inID);
 		if (result == noErr && index >= 0 &&
-		    plugframe_set_parameter(mPlugin, static_cast<uint32_t>(index), inValue, true))
+		    plugframe_set_parameter_at(mPlugin, static_cast<uint32_t>(index), inValue, inBufferOffsetInFrames))
 			LatencyChanged();
 		return result;
+	}
+
+	/// Scheduled parameters reach plugframe through SetParameter, each at its frame, rather than the SDK's own slicing
+	/// of the render: plugframe splits the render itself, without allocating, and keeps the transport of the whole
+	/// render. A ramp is its start value at its start and its end value at its end.
+	[[nodiscard]] bool CanScheduleParameters() const AUSDK_RTSAFE override { return false; }
+
+	OSStatus ScheduleParameter(const AudioUnitParameterEvent* inParameterEvent, UInt32 inNumEvents) AUSDK_RTSAFE override
+	{
+		for (UInt32 index = 0; index < inNumEvents; index++)
+		{
+			const AudioUnitParameterEvent& event = inParameterEvent[index];
+			if (event.eventType == kParameterEvent_Immediate)
+			{
+				const auto& immediate = event.eventValues.immediate;
+				SetParameter(event.parameter, event.scope, event.element, immediate.value, immediate.bufferOffset);
+				continue;
+			}
+			const auto& ramp = event.eventValues.ramp;
+			const SInt32 start = std::max<SInt32>(ramp.startBufferOffset, 0);
+			SetParameter(event.parameter, event.scope, event.element, ramp.startValue, static_cast<UInt32>(start));
+			SetParameter(event.parameter, event.scope, event.element, ramp.endValue,
+			             static_cast<UInt32>(start) + ramp.durationInFrames);
+		}
+		return noErr;
 	}
 
 	/// The name of a clump, which is a group of the plugin's parameters, numbered from 1 as the glue numbers them.
@@ -394,9 +421,6 @@ public:
 		const UInt32 channels = inBuffer.mNumberBuffers;
 		if (channels > cPF_MaxChannels || outBuffer.mNumberBuffers != channels)
 			return kAudioUnitErr_FormatNotSupported;
-		for (size_t index = 0; index < mIds.size(); index++)
-			plugframe_set_parameter(mPlugin, static_cast<uint32_t>(index), Globals()->GetParameter(mIds[index]),
-			                        false);
 		plugframe_set_bypass(mPlugin, IsBypassEffect());
 		std::array<const float*, cPF_MaxChannels> inputs{};
 		std::array<float*, cPF_MaxChannels> outputs{};

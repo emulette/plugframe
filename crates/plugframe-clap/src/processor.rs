@@ -20,7 +20,7 @@ use crate::plugin::{MainThread, Shared};
 
 pub struct AudioProcessor<'a, P: ClapPlugin> {
     pub(crate) shared: &'a Shared<'a, P>,
-    active: Active<P>,
+    pub(crate) active: Active<P>,
     sample_rate: f64,
     /// The tail at activation, which the audio thread answers with without locking.
     tail: Tail,

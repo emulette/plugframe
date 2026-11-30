@@ -127,13 +127,16 @@ bool plugframe_apply_preset(const PfPlugin* plugin, uint32_t index);
 bool plugframe_parameter_text(const PfPlugin* plugin, uint32_t index, double value, char* buffer, size_t capacity);
 bool plugframe_parameter_parse(const PfPlugin* plugin, uint32_t index, const char* text, double* value);
 double plugframe_parameter_value(const PfPlugin* plugin, uint32_t index);
-/// Sets the plain value; whether that changed the latency, checked only when check_latency, off the audio thread.
-bool plugframe_set_parameter(const PfPlugin* plugin, uint32_t index, double value, bool check_latency);
+/// Sets the plain value from frame frame of the next block on, as a host's automation within a block does: at once at
+/// frame 0, or while no block is being processed. A parameter that changes the latency changes at once; whether that
+/// changed the latency. On any thread, allocating nothing.
+bool plugframe_set_parameter_at(const PfPlugin* plugin, uint32_t index, double value, uint32_t frame);
 double plugframe_parameter_normalized(const PfPlugin* plugin, uint32_t index);
 /// A plain value's normalized value along the parameter's taper, and back.
 double plugframe_parameter_to_normalized(const PfPlugin* plugin, uint32_t index, double value);
 double plugframe_parameter_to_plain(const PfPlugin* plugin, uint32_t index, double value);
-/// Sets the normalized value, as plugframe_set_parameter sets a plain one.
+/// Sets the normalized value at once; whether that changed the latency, checked only when check_latency, off the audio
+/// thread.
 bool plugframe_set_normalized(const PfPlugin* plugin, uint32_t index, double value, bool check_latency);
 /// Sets the host bypass, on any thread: AAX sets it on the audio thread, with the buffer it applies to.
 void plugframe_set_bypass(const PfPlugin* plugin, bool bypassed);

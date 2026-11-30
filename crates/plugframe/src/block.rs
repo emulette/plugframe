@@ -54,7 +54,8 @@ pub struct Transport {
     pub timecode: Option<Timecode>,
 }
 
-/// One block of audio.
+/// One block of audio: the host's, or a part of it, split where the block is longer than the processor was set up for
+/// or where the host changes a parameter within it, so that the values the block gives hold for all its frames.
 pub struct Block<'a, 'b> {
     channels: &'a mut [&'b mut [f32]],
     delayed_input: &'a [&'a [f32]],

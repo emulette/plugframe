@@ -46,7 +46,11 @@ targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are
   must stay the same across versions, and two parameters may not share a numeric id, nor take the id `bypass`: such a
   plugin does not build. `Automation::ChangesLatency` makes a parameter not automatable and tells the host the new
   latency when it changes; the processor made next has it, at once in an AU. The processor reads parameters once a
-  block, not sample by sample.
+  block, not sample by sample. A host's change at a frame within a block (a VST3 queue's point, a CLAP event's time,
+  an AU's buffer offset or scheduled event) splits the block there, and the processor gets each part with the values
+  from its start; changes at one frame are one split, taking effect in the host's order. A block splits at most 32
+  times: the changes after the 32nd split take effect at it, earlier than asked. A change of a parameter that changes
+  the latency takes effect at once. AAX takes a change at the start of its buffer.
 - `Processor::process(&mut self, block: &mut Block)` and `Processor::reset(&mut self)`, which clears delay lines and
   tails as a host's reset asks, must not allocate, free, lock, block, log or do I/O. `Block` gives the channels to
   process in place, `value(param)`, `plain(index)` and `normalized(index)` of the plugin's parameters, the `Transport`

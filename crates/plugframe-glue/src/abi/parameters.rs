@@ -318,28 +318,33 @@ pub unsafe extern "C" fn plugframe_parameter_value(plugin: *const PfPlugin, inde
     })
 }
 
-/// Sets the parameter to the plain `value`; whether that changed the latency, which the glue then tells its host. On
-/// any thread; it allocates nothing, and checks the latency only off the audio thread, when `check_latency`.
+/// Sets the parameter to the plain `value` from frame `frame` of the next block on, as a host's automation within a
+/// block does: at once at frame 0, or while no block is being processed. A parameter that changes the latency changes
+/// at once; whether that changed the latency, which the glue then tells its host. On any thread; it allocates nothing.
 ///
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plugframe_set_parameter(
+pub unsafe extern "C" fn plugframe_set_parameter_at(
     plugin: *const PfPlugin,
     index: u32,
     value: f64,
-    check_latency: bool,
+    frame: u32,
 ) -> bool {
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
         let glued = unsafe { glued(plugin) };
         let parameters = glued.parameters();
-        if plugin_parameter(parameters, index).is_none() {
+        let Some(parameter) = plugin_parameter(parameters, index) else {
             return false;
+        };
+        if parameter.changes_latency() {
+            parameters.set_plain(index as usize, value);
+            return glued.update_latency();
         }
-        parameters.set_plain(index as usize, value);
-        check_latency && glued.changes_latency(index as usize) && glued.update_latency()
+        glued.change_at(index as usize, frame as usize, parameter.normalized(value));
+        false
     })
 }
 
@@ -361,7 +366,8 @@ pub unsafe extern "C" fn plugframe_parameter_normalized(
     })
 }
 
-/// Sets the parameter to the normalized `value`, as `plugframe_set_parameter` sets a plain one.
+/// Sets the parameter to the normalized `value` at once; whether that changed the latency, which the glue then tells its
+/// host. On any thread; it allocates nothing, and checks the latency only off the audio thread, when `check_latency`.
 ///
 /// # Safety
 ///

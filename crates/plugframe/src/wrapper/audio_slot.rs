@@ -49,6 +49,19 @@ impl<T: Processor> AudioSlot<T> {
         }
     }
 
+    /// Sets the parameter at `index` of `parameters` to `normalized` from `frame` of the next block on, as
+    /// `Bypassable::change_at` does; at once while processing is not active, or another thread is processing. Allocates
+    /// nothing.
+    pub fn change_at(&self, parameters: &Parameters, index: usize, frame: usize, normalized: f64) {
+        if let Ok(mut slot) = self.0.try_borrow_mut()
+            && let Some(active) = slot.as_mut()
+        {
+            active.change_at(parameters, index, frame, normalized);
+        } else {
+            parameters.set_normalized(index, normalized);
+        }
+    }
+
     /// On the audio thread: processes `channels` in place. Leaves them as they are while processing is not active, or
     /// is being set up.
     pub fn process(

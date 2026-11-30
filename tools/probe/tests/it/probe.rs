@@ -186,3 +186,20 @@ pub fn a_state_saved_by_0_1_0_brings_its_parameters_back(format: Format) {
     );
     assert_eq!(plugin.take_restart(), 64);
 }
+
+pub fn automation_within_a_block_takes_effect_at_its_frame(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let gain = parameter(GAIN);
+    // Past the first block, inside the second.
+    let at = 700;
+    let input = vec![0.5; LENGTH];
+    let output = plugin.play_automated(&input, &[(gain.numeric_id(), at, gain.normalized(-6.0))]);
+    // Before the change the gain is still 0 dB; from it, it ramps down, and once ramped it is -6 dB.
+    assert_close(&output[..at], &input[..at]);
+    assert!(output[at] < input[at], "frame {at}: {}", output[at]);
+    let ramped = at + (SAMPLE_RATE * RAMP_SECONDS) as usize;
+    assert_close(
+        &output[ramped..],
+        &delayed(&input, 0, 10f32.powf(-6.0 / 20.0))[ramped..],
+    );
+}

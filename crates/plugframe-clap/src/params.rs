@@ -1,5 +1,5 @@
 //! The parameters as CLAP hosts see them: plain values, from each parameter's least to its most, each in the module of
-//! its group, and the changes hosts send as events. A change to a parameter that changes the latency while the plugin is active asks the host to
+//! its group, and the changes hosts send as events, each at its frame. A change to a parameter that changes the latency while the plugin is active asks the host to
 //! restart it, which activates it again with the new latency.
 
 use std::ffi::CStr;
@@ -19,22 +19,35 @@ use crate::ClapPlugin;
 use crate::plugin::{MainThread, Shared};
 use crate::processor::AudioProcessor;
 
-/// Takes the parameter changes in `events`; whether one of them changed the latency. Allocates nothing.
-fn take_changes<P: ClapPlugin>(events: &InputEvents, shared: &Shared<'_, P>) -> bool {
+/// Takes the parameter changes in `events`, each as `change` gets it: the parameter's index, the event's frame within
+/// the block, and the normalized value. A parameter that changes the latency changes at once; whether one did.
+/// Allocates nothing.
+fn take_changes<P: ClapPlugin>(
+    events: &InputEvents,
+    shared: &Shared<'_, P>,
+    mut change: impl FnMut(usize, usize, f64),
+) -> bool {
     let instance = &shared.instance;
     let mut latency = false;
     for event in events {
-        let Some(CoreEventSpace::ParamValue(change)) = event.as_core_event() else {
+        let Some(CoreEventSpace::ParamValue(value)) = event.as_core_event() else {
             continue;
         };
-        let Some(index) = change
+        let Some((index, parameter)) = value
             .param_id()
             .and_then(|id| instance.parameters.index_of(id.get()))
+            .and_then(|index| Some((index, instance.parameters.info(index)?)))
         else {
             continue;
         };
-        if instance.parameters.set_plain(index, change.value()) && instance.changes_latency(index) {
-            latency = true;
+        if parameter.changes_latency() {
+            latency |= instance.parameters.set_plain(index, value.value());
+        } else {
+            change(
+                index,
+                event.header().time() as usize,
+                parameter.normalized(value.value()),
+            );
         }
     }
     latency
@@ -113,17 +126,24 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
     /// Changes the host sends while the plugin is inactive: the next activation takes the latency they give. The
     /// editor's edits go out.
     fn flush(&self, input: &InputEvents, output: &mut OutputEvents) {
-        take_changes(input, self.shared);
+        let parameters = &self.shared.instance.parameters;
+        take_changes(input, self.shared, |index, _, normalized| {
+            parameters.set_normalized(index, normalized);
+        });
         self.shared.edits.send(output);
     }
 }
 
 impl<P: ClapPlugin> AudioProcessor<'_, P> {
-    /// Takes the changes the host sends while the plugin is active, asking the host to restart it if they changed the
-    /// latency.
-    pub(crate) fn take_changes(&self, input: &InputEvents) {
-        if take_changes(input, self.shared) {
-            self.shared.host.request_restart();
+    /// Takes the changes the host sends while the plugin is active, each from its frame of the block to come, asking
+    /// the host to restart the plugin if they changed the latency.
+    pub(crate) fn take_changes(&mut self, input: &InputEvents) {
+        let shared = self.shared;
+        let active = &mut self.active;
+        if take_changes(input, shared, |index, frame, normalized| {
+            active.change_at(&shared.instance.parameters, index, frame, normalized);
+        }) {
+            shared.host.request_restart();
         }
     }
 }

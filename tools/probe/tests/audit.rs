@@ -1,5 +1,6 @@
 //! The processing allocates nothing on the audio thread: blocks of every length up to the most, with the gain moving,
-//! the bypass switching on and off, and a reset after each, through the processor plugframe runs for every format.
+//! within the block too, and the bypass switching on and off, more changes than a block splits at, and a reset after
+//! each, through the processor plugframe runs for every format.
 
 use plugframe::audit;
 use plugframe::wrapper::{AudioSlot, Instance, Processing};
@@ -35,6 +36,15 @@ fn processing_allocates_nothing() {
                 instance
                     .parameters
                     .set_plain(bypass, f64::from(u8::from(bypassed)));
+                // Within the block, past its splits, and past its end.
+                for frame in (1..frames * 2).step_by(frames.div_ceil(40).max(1)) {
+                    slot.change_at(
+                        &instance.parameters,
+                        GAIN.into(),
+                        frame,
+                        frame as f64 / (frames * 2) as f64,
+                    );
+                }
                 let mut channels = [&mut left[..frames], &mut right[..frames]];
                 slot.process(
                     &mut channels,

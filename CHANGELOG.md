@@ -16,6 +16,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   preset-load extension. Choosing one sets the parameters as the editor's choice does. A parameter whose id hashes to
   the program change parameter's numeric id does not build.
 
+### Changed
+
+- A host's automation within a block reaches the processor at its frame: plugframe splits the block at each change
+  (a VST3 queue's points, a CLAP event's time, an AU's buffer offset), at most 32 times a block, the changes past the
+  last split taking effect there. The processor's contract is the same, each part read as a block; the host bypass
+  switches at its frame too. AAX takes a change at the start of its buffer, as before.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added

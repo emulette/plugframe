@@ -1,6 +1,11 @@
 //! The host bypass on the audio thread. The processor always runs, so that it is ready when the bypass ends, and each
 //! channel's input goes through a delay line as long as the latency. While bypassed, the output is that delayed
 //! input, so the latency the host compensates for stays the same; switching crossfades between the two.
+//!
+//! A host's parameter change at a frame within the block splits the block there: the processor gets the part before
+//! it with the values before, and the part from it with the change, reading the parameters once a part. A block splits
+//! at most `MAX_SPLITS` times; the changes after the last split take effect there, earlier than the host asked. Changes
+//! at the same frame are one split, and take effect in the order the host gave them.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +17,10 @@ use crate::plugin::{ProcessMode, Processor};
 
 /// How long the crossfade takes when the bypass switches.
 const CROSSFADE_S: f64 = 0.01;
+/// The most times the host's parameter changes split one block.
+const MAX_SPLITS: usize = 32;
+/// The most parameter changes within a block held for its process call; one more takes effect at once.
+const CHANGES: usize = 1024;
 /// How far a block's position may be from where the last one ended and still follow on: hosts that give the position in
 /// seconds round it to a sample.
 const POSITION_SLACK: i64 = 1;
@@ -41,6 +50,16 @@ impl ResetRequest {
     }
 }
 
+/// A host's change of a parameter at a frame of the next block.
+#[derive(Clone, Copy)]
+struct Change {
+    frame: usize,
+    /// The order the host gave it in, among the block's changes.
+    order: usize,
+    index: usize,
+    normalized: f64,
+}
+
 /// The processor with its bypass, for blocks of up to `max_frames` frames.
 pub struct Bypassable<T: Processor> {
     processor: T,
@@ -57,6 +76,10 @@ pub struct Bypassable<T: Processor> {
     left: Option<Left>,
     /// The editor's requests to start over.
     reset_request: Option<ResetRequest>,
+    /// The host's parameter changes within the next block.
+    changes: Vec<Change>,
+    /// How many changes the host gave for the next block, which orders those at one frame.
+    given: usize,
 }
 
 impl<T: Processor> Bypassable<T> {
@@ -80,6 +103,8 @@ impl<T: Processor> Bypassable<T> {
             sample_rate,
             left: None,
             reset_request: None,
+            changes: Vec::with_capacity(CHANGES),
+            given: 0,
         }
     }
 
@@ -87,6 +112,35 @@ impl<T: Processor> Bypassable<T> {
     pub fn with_reset_request(mut self, request: ResetRequest) -> Self {
         self.reset_request = Some(request);
         self
+    }
+
+    /// Sets the parameter at `index` of `parameters` to `normalized` from `frame` of the next block on, as a host's
+    /// automation within a block does: at once at frame 0, and at a frame past the block's end once the block is
+    /// processed. Allocates nothing; once the block holds as many changes as it can, a change takes effect at once and
+    /// the parameter's earlier changes in the block are dropped.
+    pub fn change_at(
+        &mut self,
+        parameters: &Parameters,
+        index: usize,
+        frame: usize,
+        normalized: f64,
+    ) {
+        if frame == 0 {
+            parameters.set_normalized(index, normalized);
+            return;
+        }
+        if self.changes.len() == self.changes.capacity() {
+            self.changes.retain(|change| change.index != index);
+            parameters.set_normalized(index, normalized);
+            return;
+        }
+        self.changes.push(Change {
+            frame,
+            order: self.given,
+            index,
+            normalized,
+        });
+        self.given += 1;
     }
 
     /// Whether a block with `transport` does not follow on from the last block (`Block::starts_over`).
@@ -106,8 +160,8 @@ impl<T: Processor> Bypassable<T> {
         }
     }
 
-    /// Processes `channels` in place, in parts no longer than the blocks it was made for, with denormals flushed to
-    /// zero. Allocates nothing.
+    /// Processes `channels` in place, in parts no longer than the blocks it was made for and split at the host's
+    /// parameter changes (`change_at`), with denormals flushed to zero. Allocates nothing.
     pub fn process(
         &mut self,
         channels: &mut [&mut [f32]],
@@ -119,7 +173,6 @@ impl<T: Processor> Bypassable<T> {
         if self.reset_request.as_ref().is_some_and(ResetRequest::take) {
             self.reset();
         }
-        let bypassed = parameters.bypassed();
         let count = channels.len().min(self.lines.len());
         let frames = channels.first().map_or(0, |channel| channel.len());
         let part = self.delayed.first().map_or(1, Vec::len);
@@ -136,9 +189,26 @@ impl<T: Processor> Bypassable<T> {
             playing: transport.playing,
             next: transport.position.map(|at| at + frames as i64),
         });
+        let mut changes = std::mem::take(&mut self.changes);
+        changes.sort_unstable_by_key(|change| (change.frame, change.order));
+        let mut next = 0;
+        let mut splits = 0;
         let mut start = 0;
         while start < frames {
-            let end = (start + part).min(frames);
+            // Past the last split, every change left takes effect here.
+            while let Some(change) = changes
+                .get(next)
+                .filter(|change| change.frame <= start || splits == MAX_SPLITS)
+            {
+                parameters.set_normalized(change.index, change.normalized);
+                next += 1;
+            }
+            let mut end = (start + part).min(frames);
+            if let Some(change) = changes.get(next).filter(|change| change.frame < end) {
+                end = change.frame;
+                splits += 1;
+            }
+            let bypassed = parameters.bypassed();
             self.delay(&channels[..count], start, end);
             let mut slices: [&mut [f32]; 2] = [&mut [], &mut []];
             for (slot, channel) in slices.iter_mut().zip(channels.iter_mut()) {
@@ -163,6 +233,13 @@ impl<T: Processor> Bypassable<T> {
             self.mix(&mut slices[..count], end - start, bypassed);
             start = end;
         }
+        // Changes at or past the block's end are the next block's from its start.
+        for change in &changes[next..] {
+            parameters.set_normalized(change.index, change.normalized);
+        }
+        changes.clear();
+        self.changes = changes;
+        self.given = 0;
     }
 
     /// `transport` as it is `frames` into its block: its position and its musical position moved on. Its musical
@@ -272,6 +349,101 @@ mod tests {
             ProcessMode::Realtime,
         );
         samples
+    }
+
+    const LEVEL: [Parameter; 1] = [Parameter::new(
+        "level",
+        "Level",
+        crate::parameter::Range::Linear {
+            min: 0.0,
+            max: 100.0,
+        },
+        0.0,
+    )];
+
+    /// Notes each part's length and the level it read.
+    struct Levels(Vec<(usize, f64)>);
+
+    impl Processor for Levels {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            self.0.push((block.frames(), block.plain(0usize)));
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    fn levels(max_frames: usize) -> (Parameters, Bypassable<Levels>) {
+        let processor = Bypassable::new(
+            Levels(Vec::with_capacity(64)),
+            1,
+            0,
+            max_frames,
+            48_000.0,
+            false,
+        );
+        (Parameters::new(&LEVEL), processor)
+    }
+
+    fn play_levels(processor: &mut Bypassable<Levels>, parameters: &Parameters, frames: usize) {
+        let mut samples = vec![0.0; frames];
+        processor.process(
+            &mut [samples.as_mut_slice()],
+            parameters,
+            Transport::default(),
+            ProcessMode::Realtime,
+        );
+    }
+
+    #[test]
+    fn a_change_within_a_block_reaches_the_processor_from_its_frame() {
+        let (parameters, mut processor) = levels(64);
+        processor.change_at(&parameters, 0, 10, 0.5);
+        processor.change_at(&parameters, 0, 0, 0.25);
+        play_levels(&mut processor, &parameters, 32);
+        assert_eq!(processor.processor.0, [(10, 25.0), (22, 50.0)]);
+        // A change past the block's end is the next block's from its start.
+        processor.processor.0.clear();
+        processor.change_at(&parameters, 0, 40, 1.0);
+        play_levels(&mut processor, &parameters, 32);
+        assert_eq!(processor.processor.0, [(32, 50.0)]);
+        assert_eq!(parameters.plain(0usize), 100.0);
+    }
+
+    #[test]
+    fn changes_at_one_frame_are_one_split_and_keep_the_host_s_order() {
+        let (parameters, mut processor) = levels(64);
+        processor.change_at(&parameters, 0, 8, 0.75);
+        processor.change_at(&parameters, 0, 8, 0.5);
+        play_levels(&mut processor, &parameters, 16);
+        assert_eq!(processor.processor.0, [(8, 0.0), (8, 50.0)]);
+    }
+
+    #[test]
+    fn changes_past_the_last_split_take_effect_there() {
+        let (parameters, mut processor) = levels(128);
+        let changes = MAX_SPLITS + 8;
+        for frame in 1..=changes {
+            processor.change_at(&parameters, 0, frame, frame as f64 / 100.0);
+        }
+        play_levels(&mut processor, &parameters, 64);
+        let parts = &processor.processor.0;
+        assert_eq!(parts.len(), MAX_SPLITS + 1);
+        assert_eq!(parts[MAX_SPLITS - 1], (1, (MAX_SPLITS - 1) as f64));
+        // The last split, at the cap, takes every change left, the last one's value.
+        assert_eq!(parts[MAX_SPLITS], (64 - MAX_SPLITS, changes as f64));
+    }
+
+    #[test]
+    fn a_split_block_switches_the_bypass_at_its_frame() {
+        let parameters = Parameters::new(&LIST);
+        let bypass = parameters.bypass_index();
+        // A step short of instant: the crossfade takes one sample at a rate of 100 Hz.
+        let mut processor = Bypassable::new(Inverted { line: [0.0; 2] }, 1, 0, 8, 100.0, false);
+        processor.change_at(&parameters, bypass, 2, 1.0);
+        assert_eq!(
+            play(&mut processor, &parameters, &[1.0, 2.0, 3.0, 4.0]),
+            [0.0, 0.0, 3.0, 4.0]
+        );
     }
 
     /// Notes, for each block, whether it started over.

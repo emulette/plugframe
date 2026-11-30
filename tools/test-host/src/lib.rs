@@ -11,8 +11,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use plughost::{
-    BlockContext, Chain, ChainSlot, Events, FactoryPresetId, HostIdentity, Layout, PluginRef,
-    PluginState, PresetDiscoveryTarget, PresetLocation, Scanner, SpawnOptions, Transport,
+    AutomationEvent, BlockContext, Chain, ChainSlot, Events, FactoryPresetId, HostIdentity, Layout,
+    ParameterChange, PluginRef, PluginState, PresetDiscoveryTarget, PresetLocation, Scanner,
+    SpawnOptions, Transport,
 };
 
 pub mod errors;
@@ -304,22 +305,43 @@ impl Plugin {
 
     /// Plays `samples` on both channels, block by block; the left channel out.
     pub fn play(&mut self, samples: &[f32]) -> Vec<f32> {
+        self.play_automated(samples, &[])
+    }
+
+    /// Plays `samples` as `play` does, the host automating the parameters as `automation` says: each change a
+    /// parameter's numeric id, the frame of `samples` it takes effect at, and its normalized value, in the order of
+    /// their frames.
+    pub fn play_automated(
+        &mut self,
+        samples: &[f32],
+        automation: &[(u32, usize, f64)],
+    ) -> Vec<f32> {
         let mut output = Vec::with_capacity(samples.len());
         let mut produced = Events::for_block();
         let mut position = 0;
-        for block in samples.chunks(BLOCK) {
+        for (block, start) in samples.chunks(BLOCK).zip((0..).step_by(BLOCK)) {
             let frames = block.len();
             let input = [block, block];
             let mut left = vec![0.0; frames];
             let mut right = vec![0.0; frames];
             let mut out = [left.as_mut_slice(), right.as_mut_slice()];
+            let changes: Vec<AutomationEvent> = automation
+                .iter()
+                .filter(|(_, frame, _)| (start..start + frames).contains(frame))
+                .map(|&(id, frame, value)| {
+                    AutomationEvent::new(
+                        0,
+                        ParameterChange::new(u64::from(id), frame - start, value),
+                    )
+                })
+                .collect();
             let context = BlockContext::new(frames).with_transport(Transport::new(position, true));
             self.chain
                 .process_audio_f32(
                     &context,
                     &input,
                     &mut out,
-                    &[],
+                    &changes,
                     &Events::new(),
                     &mut produced,
                 )

@@ -28,6 +28,9 @@ pub trait Glued {
     fn set_offline(&self, offline: bool);
     /// Tells the plugin what the instance is to its host; an AudioSuite one processes offline from now.
     fn set_role(&self, role: Role);
+    /// Sets the parameter at `index` to `normalized` from `frame` of the next block on, as
+    /// `AudioSlot::change_at` does.
+    fn change_at(&self, index: usize, frame: usize, normalized: f64);
     /// On the audio thread: processes `channels` in place.
     fn process(&self, channels: &mut [&mut [f32]], transport: Transport);
     /// The latency the host was last told.
@@ -131,6 +134,11 @@ impl<P: Plugin> Glued for Glue<P> {
             self.set_offline(true);
         }
         self.instance.plugin.set_role(role);
+    }
+
+    fn change_at(&self, index: usize, frame: usize, normalized: f64) {
+        self.audio
+            .change_at(&self.instance.parameters, index, frame, normalized);
     }
 
     fn process(&self, channels: &mut [&mut [f32]], transport: Transport) {

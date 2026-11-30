@@ -1,5 +1,5 @@
 //! The plugin class as the host's audio processor: its buses, its processing set-up, latency and tail, and each process
-//! call, which takes the host's parameter changes and processes the audio in place.
+//! call, which takes the host's parameter changes, each at its frame, and processes the audio in place.
 
 use std::ptr;
 use std::slice;
@@ -197,16 +197,20 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             }
             // SAFETY: the host passes valid process data for the call, checked not null above.
             let data = unsafe { &mut *data };
-            // Before anything else: hosts send parameter changes in calls without audio too.
-            // SAFETY: the host passes valid parameter changes for the call, or null.
-            parameters::take_changes(
-                unsafe { ComRef::from_raw(data.inputParameterChanges) },
-                &self.shared.instance.parameters,
-            );
+            let parameters = &self.shared.instance.parameters;
             let frames = data.numSamples.max(0) as usize;
+            // SAFETY: the host passes valid parameter changes for the call, or null.
+            let changes = unsafe { ComRef::from_raw(data.inputParameterChanges) };
+            // Hosts send parameter changes in calls without audio too: those take effect at once.
             if frames == 0 || data.numInputs < 1 || data.numOutputs < 1 {
+                parameters::take_changes(changes, parameters, |index, _, value| {
+                    parameters.set_normalized(index, value);
+                });
                 return kResultOk;
             }
+            parameters::take_changes(changes, parameters, |index, frame, value| {
+                self.audio.change_at(parameters, index, frame, value);
+            });
             // SAFETY: the host passes `numInputs` and `numOutputs` buses, at least one each as checked above.
             let (input, output) = unsafe { (&*data.inputs, &mut *data.outputs) };
             let channels =
@@ -234,7 +238,7 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             let context = unsafe { data.processContext.as_ref() };
             self.audio.process(
                 &mut buffers[..channels],
-                &self.shared.instance.parameters,
+                parameters,
                 transport(context),
                 process_mode(data.processMode),
             );

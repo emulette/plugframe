@@ -25,6 +25,9 @@ What the validators and plughost cannot show. Each check names what to do and wh
 
 Every host:
 
+- Automation: render a constant tone through the probe with the gain automated in steps shorter than the host's
+  block; each step's level change starts where the step is drawn, not at the block's start before it (AAX: at the
+  start of the buffer it is in).
 - Null: a copy of the track with its polarity inverted, summed with the probe's, is silent at every lookahead, and stays
   silent after the lookahead changes during playback.
 - Presets: the editor's Presets menu sets the gain or the lookahead, and the host records the change as automation.
