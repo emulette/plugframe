@@ -61,8 +61,8 @@ jobs:
     needs: release-ref
     uses: ./.github/workflows/ci.yml
 
-  # The environment is where a required reviewer belongs: an upload cannot be undone. Its secret CARGO_REGISTRY_TOKEN
-  # publishes the crates; once they exist on crates.io, trusted publishing can replace it.
+  # The environment is where a required reviewer belongs: an upload cannot be undone. crates.io trusts this workflow
+  # in this environment to publish each crate, so no registry credential is stored in the repository.
   #
   # Re-run safe: each crate is skipped when crates.io already serves this version.
   #
@@ -74,6 +74,9 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Check out exact release revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -83,10 +86,15 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup show
 
+      # Exchanges this job's OIDC identity for a token that expires in 30 minutes and is revoked when the job ends.
+      - name: Mint a short-lived crates.io token
+        id: crates-io-auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
       # Every crate but cargo-plugframe requires the exact version of plugframe, so plugframe goes first.
       - name: Publish in dependency order
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           version="${RELEASE_TAG#v}"
