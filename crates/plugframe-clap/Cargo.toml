@@ -30,4 +30,4 @@ clack-extensions = { version = "0.2.0", features = [
 clack-plugin = "0.2.0"
 log = "0.4.35"
 plugframe.workspace = true
-rtrb = "0.3.6"
+rtrb = "0.4.1"
