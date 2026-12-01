@@ -15,6 +15,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `cargo plugframe aax` leaves no file in the bundle's `Contents/Resources` that the manifest's `resources` no longer
   names: the folder is emptied before each build and its page table, SDK notice and resources written again, as the
   other bundles are made anew.
+- `cargo plugframe validate-au` no longer passes on another AU: it stops, naming the bundles, when an AU in
+  `~/Library/Audio/Plug-Ins/Components` or `/Library/Audio/Plug-Ins/Components` declares the plugin's type, subtype and
+  manufacturer, which the registry could give auval and pluginval in the build's place.
 
 ## [0.1.1] - 2026-12-01
 

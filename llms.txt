@@ -133,7 +133,9 @@ are the app's own.
   validate` runs the VST3 validator and clap-validator, built from source on first use, and pluginval 1.0.4 at
   strictness 10 on the VST3, downloaded and checked against a fixed SHA-256 on first use.
 - `cargo plugframe au` and `validate-au` (macOS) build the AU with plugframe-glue's C++ and run `auval` and pluginval;
-  validating stops if an AU of the plugin's name is installed in `~/Library/Audio/Plug-Ins/Components` already.
+  validating stops if an AU of the plugin's name is installed in `~/Library/Audio/Plug-Ins/Components` already, or an AU
+  of its type, subtype and manufacturer there or in `/Library/Audio/Plug-Ins/Components`, which auval could check
+  instead.
 - `cargo plugframe aax --aax-sdk <folder>` builds the AAX against the developer's AAX SDK. Check it with Avid's AAX
   Validator and Pro Tools Developer; cargo-plugframe does not run them, and plughost cannot host AAX.
 - Distribution signing (Developer ID, Authenticode, PACE), notarization, installers and third-party notices are the

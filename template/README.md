@@ -101,9 +101,10 @@ plughost check "target/bundles/My Effect.vst3"    # also .clap and, on macOS, .c
 ```
 
 The validators are built or downloaded the first time they run. `validate-au` installs the Audio Unit in your user's
-Components folder while it runs, and stops if one of its name is installed already. `plughost check` loads each class
-of the bundle, processes at six sample rates and tests the latency, the state, reset, bypass and the parameters. Avid's
-AAX Validator and Pro Tools Developer check the AAX plugin, which none of these commands do.
+Components folder while it runs, and stops if one of its name, or another of its codes, is installed already.
+`plughost check` loads each class of the bundle, processes at six sample rates and tests the latency, the state,
+reset, bypass and the parameters. Avid's AAX Validator and Pro Tools Developer check the AAX plugin, which none of these
+commands do.
 
 Before you hand the bundles to anyone, give them your dependencies' notices: your bundles carry their code, and their
 licenses ask for it. Generate the notices, for example with cargo-about, and name the file in the manifest's
