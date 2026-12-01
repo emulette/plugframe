@@ -33,6 +33,8 @@ pub(crate) const AU_METADATA_MISSING: &str =
 pub(crate) const METADATA_FAILED: &str = "cargo metadata failed";
 pub(crate) const GLUE_NOT_FOUND: &str =
     "the package does not depend on plugframe-glue, whose C++ the AU is built from";
+pub(crate) const CMAKE_BUILD_NOT_REMOVED: &str =
+    "the CMake build folder, configured from another plugframe-glue, could not be removed";
 #[cfg(target_os = "macos")]
 pub(crate) const AU_NOT_BUILT: &str = "CMake did not build the AU";
 #[cfg(target_os = "macos")]
@@ -49,3 +51,7 @@ pub(crate) const AAX_SDK_MISSING: &str = "no AAX SDK: download it from Avid's de
 pub(crate) const AAX_NOT_BUILT: &str = "CMake did not build the AAX plugin";
 pub(crate) const AAX_NOTICE_NOT_COPIED: &str =
     "the AAX SDK's notice could not be copied into the bundle";
+#[cfg(test)]
+pub(crate) const TEST_FOLDER_WRITTEN: &str = "the test's temporary folder can be written";
+#[cfg(test)]
+pub(crate) const TEST_CMAKE_RUNS: &str = "cmake runs";

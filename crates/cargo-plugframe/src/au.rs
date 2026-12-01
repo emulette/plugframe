@@ -51,11 +51,13 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Strin
         fs::remove_dir_all(&bundle)
             .map_err(|error| format!("{}: {error}", errors::BUNDLE_NOT_WRITTEN))?;
     }
+    let source = glue.join("cpp/au");
+    glue::clear_stale_build(&cmake_build, &source)?;
     let define = |name: &str, value: &str| format!("-D{name}={value}");
     command::run(
         Command::new("cmake")
             .arg("-S")
-            .arg(glue.join("cpp/au"))
+            .arg(&source)
             .arg("-B")
             .arg(&cmake_build)
             .arg(define("PF_NAME", &package.bundle_name))

@@ -80,11 +80,13 @@ pub(crate) fn build(
         .join("aax-build")
         .join(&package.name);
     let bundles = package.target_directory.join("bundles");
+    let source = glue.join("cpp/aax");
+    glue::clear_stale_build(&cmake_build, &source)?;
     let define = |name: &str, value: &str| format!("-D{name}={value}");
     command::run(
         Command::new("cmake")
             .arg("-S")
-            .arg(glue.join("cpp/aax"))
+            .arg(&source)
             .arg("-B")
             .arg(&cmake_build)
             .arg(define("PF_NAME", &package.bundle_name))

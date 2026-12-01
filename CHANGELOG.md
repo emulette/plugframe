@@ -5,6 +5,14 @@ All notable changes to plugframe are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `cargo plugframe au` and `aax` build after a change of plugframe-glue: a CMake build folder configured from another
+  plugframe-glue's sources, or from sources no longer there, is removed before configuring, which CMake would refuse;
+  one configured from the same sources is kept. Update `cargo-plugframe` before the crates for it to take effect.
+
 ## [0.1.1] - 2026-12-01
 
 ### Added
@@ -82,5 +90,6 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   the start guide and a CI workflow; and `tools/probe`, a plugin with every feature for checking plugframe in its
   bundle tests and in DAWs, with the checks to make in each.
 
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.1.1...HEAD
 [0.1.1]: https://github.com/emulette/plugframe/releases/tag/v0.1.1
 [0.1.0]: https://github.com/emulette/plugframe/releases/tag/v0.1.0
