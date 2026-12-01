@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make the probe's DAW checks that REAPER can script, in its VST3 and CLAP formats, on macOS.
+"""Make the probe's DAW checks that REAPER can script, in its VST3 and CLAP formats, on macOS and Windows.
 
 Builds the probe's bundles, and runs REAPER with a configuration of its own in a new folder, whose only plug-ins are
 those bundles, so that the REAPER the user runs keeps its settings and plug-in caches. REAPER runs checks.lua, which
@@ -13,8 +13,9 @@ renders and chooses presets, and quits; this reads the renders and checks:
 - reopen: a project saved after choosing a preset (setting the lookahead, for CLAP) and editing the gain opens again
   with the edit.
 
-The configuration takes REAPER's licence and CoreAudio devices from the user's REAPER folder, if there are any, so that
-REAPER asks nothing as it starts. The folder is kept, its path printed, with the renders and REAPER's projects.
+The configuration takes REAPER's licence and audio devices (CoreAudio's on macOS, the audioconfig section on Windows)
+from the user's REAPER folder, if there are any, so that REAPER asks nothing as it starts. The folder is kept, its path
+printed, with the renders and REAPER's projects.
 """
 
 import argparse
@@ -33,8 +34,18 @@ import errors
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
 BUNDLES = ["plugframe Probe.vst3", "plugframe Probe.clap"]
-REAPER = Path("/Applications/REAPER.app/Contents/MacOS/REAPER")
-USER_RESOURCES = Path.home() / "Library" / "Application Support" / "REAPER"
+if sys.platform == "win32":
+    REAPER = Path(os.environ["ProgramFiles"]) / "REAPER (x64)" / "reaper.exe"
+    USER_RESOURCES = Path(os.environ["APPDATA"]) / "REAPER"
+    # The configuration's keys for the folders REAPER finds VST3 and CLAP plug-ins in.
+    PLUGIN_PATHS = ["vstpath64", "clap_path_win64"]
+    # REAPER for Windows adds the system's VST3 folders to the path, and 0x4000 to this, unless 0x4000 is set.
+    VST_FULL_STATE = 49989
+else:
+    REAPER = Path("/Applications/REAPER.app/Contents/MacOS/REAPER")
+    USER_RESOURCES = Path.home() / "Library" / "Application Support" / "REAPER"
+    PLUGIN_PATHS = ["vstpath_arm64", "clap_path_macos-aarch64"]
+    VST_FULL_STATE = 33605
 RATE = 48000
 CHANNELS = 2
 INPUT_SECONDS = 1
@@ -106,29 +117,47 @@ def inputs(work: Path) -> None:
     write_wav(work / "noise.wav", [sample * 0.5 for sample in noise])
 
 
+def user_devices() -> tuple[list[str], list[str]]:
+    """The user's audio devices: the lines for the configuration's REAPER section (CoreAudio's, on macOS), and the
+    sections after it (the audioconfig section, on Windows)."""
+    user_ini = USER_RESOURCES / "reaper.ini"
+    if not user_ini.exists():
+        return [], []
+    lines = user_ini.read_text(encoding="utf-8", errors="replace").splitlines()
+    if sys.platform != "win32":
+        return [line for line in lines if line.startswith("coreaudio")], []
+    section: list[str] = []
+    for line in lines:
+        if line.startswith("["):
+            if section:
+                break
+            if line.lower() == "[audioconfig]":
+                section.append(line)
+        elif section:
+            section.append(line)
+    return [], section
+
+
 def configure(work: Path) -> Path:
     """REAPER's configuration in `work`, whose plug-ins are the probe's bundles in `work/plugins`."""
     plugins = work / "plugins"
     plugins.mkdir()
     for bundle in BUNDLES:
-        shutil.copytree(ROOT / "target" / "bundles" / bundle, plugins / bundle, symlinks=True)
+        source = ROOT / "target" / "bundles" / bundle
+        # A Windows CLAP is a file, not a bundle.
+        if source.is_dir():
+            shutil.copytree(source, plugins / bundle, symlinks=True)
+        else:
+            shutil.copy(source, plugins / bundle)
     licence = USER_RESOURCES / "reaper-reginfo2.ini"
     if licence.exists():
         shutil.copy(licence, work / licence.name)
-    devices = []
-    user_ini = USER_RESOURCES / "reaper.ini"
-    if user_ini.exists():
-        devices = [
-            line
-            for line in user_ini.read_text(encoding="utf-8", errors="replace").splitlines()
-            if line.startswith("coreaudio")
-        ]
+    devices, device_sections = user_devices()
     lines = [
         "[REAPER]",
-        f"vstpath_arm64={plugins}",
-        f"clap_path_macos-aarch64={plugins}",
+        *(f"{key}={plugins}" for key in PLUGIN_PATHS),
         # Without these, REAPER takes the configuration for a first run's, and adds the system's plug-in folders.
-        "vstfullstate=33605",
+        f"vstfullstate={VST_FULL_STATE}",
         "renderclosewhendone=4",
         "splashimage=",
         *devices,
@@ -137,6 +166,7 @@ def configure(work: Path) -> Path:
         "BR - StartupVersionCheck=0 0 0",
         "[verchk]",
         "lastt=4102444800",
+        *device_sections,
     ]
     ini = work / "reaper.ini"
     ini.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -227,8 +257,8 @@ def main() -> None:
     parser.add_argument("--reaper", type=Path, default=REAPER, help="REAPER's executable")
     parser.add_argument("--no-build", action="store_true", help="check the bundles already in target/bundles")
     arguments = parser.parse_args()
-    if sys.platform != "darwin":
-        sys.exit(errors.NOT_MACOS)
+    if sys.platform not in ("darwin", "win32"):
+        sys.exit(errors.UNSUPPORTED_PLATFORM)
     if not arguments.reaper.exists():
         sys.exit(errors.REAPER_MISSING.format(path=arguments.reaper))
     if not arguments.no_build:
