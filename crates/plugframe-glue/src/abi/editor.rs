@@ -285,9 +285,14 @@ mod tests {
                 context.edit(GAIN, -6.0);
                 assert_eq!(context.value(GAIN), -6.0);
             });
-            CONTEXT.with(|kept| kept.borrow_mut().take());
             plugframe_free(plugin);
         }
+        // A context the plugin kept past its instance reaches nothing.
+        CONTEXT.with(|kept| {
+            if let Some(context) = kept.borrow_mut().take() {
+                context.edit(GAIN, 3.0);
+            }
+        });
         EDITS.with(|edits| {
             assert_eq!(*edits.borrow(), [("begin", 0), ("perform", 0), ("end", 0)]);
         });

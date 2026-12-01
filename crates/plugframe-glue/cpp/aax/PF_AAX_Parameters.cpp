@@ -290,6 +290,7 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	if (Controller()->GetEffectID(&effect) == AAX_SUCCESS && effect == AAX_CString(cPF_AnalysisEffectID))
 	{
 		plugframe_set_role(mPlugin, PF_ROLE_ANALYSIS);
+		mAnalysis = true;
 		plugframe_host_connected(mPlugin);
 		PushValues();
 		return AAX_SUCCESS;
@@ -359,7 +360,8 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	    inNotificationDataSize == sizeof(int32_t) &&
 	    *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_BeginPassGroup)
 		plugframe_analysis_run(mPlugin);
-	if (inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
+	// A processing AudioSuite plugin's pass groups end too: only an analysis's run ends in its analysis.
+	if (mAnalysis && inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
 	    inNotificationDataSize == sizeof(int32_t) &&
 	    *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_EndPassGroup)
 		plugframe_analysis_end_run(mPlugin);

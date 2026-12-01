@@ -178,19 +178,20 @@ fn declaring(folders: &[PathBuf], codes: [&str; 3]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Whether the property list of `bundle` declares a unit of `codes`; not if it has none that `plutil` reads.
+/// Whether the property list of `bundle` declares a unit of `codes`; not if it has none that `plutil` reads. Only the
+/// units are converted: `plutil` gives no JSON of a list that holds data or dates elsewhere.
 fn declares(bundle: &Path, codes: [&str; 3]) -> bool {
     let Ok(output) = Command::new("plutil")
-        .args(["-convert", "json", "-o", "-"])
+        .args(["-extract", "AudioComponents", "json", "-o", "-"])
         .arg(bundle.join("Contents/Info.plist"))
         .output()
     else {
         return false;
     };
-    let Ok(plist) = serde_json::from_slice::<Value>(&output.stdout) else {
+    let Ok(units) = serde_json::from_slice::<Value>(&output.stdout) else {
         return false;
     };
-    plist["AudioComponents"].as_array().is_some_and(|units| {
+    units.as_array().is_some_and(|units| {
         units.iter().any(|unit| {
             unit["type"] == codes[0]
                 && unit["subtype"] == codes[1]

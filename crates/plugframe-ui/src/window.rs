@@ -350,6 +350,9 @@ struct EditorWindow<S> {
     start: Instant,
     /// A frame failed and the log says so: the window library drops the errors, and a failure repeats every frame.
     failure_logged: Cell<bool>,
+    /// The editor's resize limits changed since the host was last told, which the timer tells it: a frame may run while
+    /// the host opens the editor, and a host that asks for the limits again at once must not find it busy.
+    limits_untold: Cell<bool>,
     /// Keeps the timer running while the window lives.
     _timer: TimerHandle,
     /// The executable's icons an app's window shows, kept while it lives.
@@ -406,6 +409,7 @@ impl<S: 'static> EditorWindow<S> {
             typing: Cell::new(false),
             start: Instant::now(),
             failure_logged: Cell::new(false),
+            limits_untold: Cell::new(false),
             _timer: timer,
             #[cfg(windows)]
             _icons: icons,
@@ -587,7 +591,7 @@ impl<S: 'static> EditorWindow<S> {
             self.window.request_redraw();
         }
         if asked.resize_limits.is_some() {
-            self.context.resize_limits_changed();
+            self.limits_untold.set(true);
         }
         for title in asked.closing {
             self.close(&title);
@@ -945,6 +949,9 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
 
     fn on_timer(&self, _timer: &TimerHandle) {
         panics::caught((), || {
+            if self.limits_untold.take() {
+                self.context.resize_limits_changed();
+            }
             // The window that opened this one asked it to close.
             if let Kind::Beside { tracked, .. } = &self.kind
                 && tracked.close.get()

@@ -55,14 +55,14 @@ pub fn editor(
     };
     plugframe_ui::editor(POINTS, shown, update)
         .with_zoom(opening)
-        .with_resize_limits(limits(opening))
+        .with_resize_limits(limits(opening, None))
         .redraw_when(|shown| report(shown) != shown.drawn)
 }
 
 fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     let current = ui.ctx().zoom_factor();
     shown.zoom.store(current.to_bits(), Ordering::Relaxed);
-    frame.set_resize_limits(limits(current));
+    frame.set_resize_limits(limits(current, frame.fit_size()));
     // A size larger than the screen, as a zoom kept from a larger screen gives, is made to fit once as the editor opens.
     if !shown.fitted
         && let Some(fit) = frame.fit_size()
@@ -100,9 +100,10 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
 }
 
 /// How far the user may resize the editor at `zoom`, by its edges or a VST3 or CLAP host's window's: from its size at
-/// the zoom to three times its size at 100%, in logical pixels; the layout fills whatever size the window has.
-fn limits(zoom: f32) -> ResizeLimits {
-    let least = POINTS * zoom;
+/// the zoom, no larger than `fit` where it is known, to three times its size at 100%, in logical pixels; the layout
+/// fills whatever size the window has.
+fn limits(zoom: f32, fit: Option<Vec2>) -> ResizeLimits {
+    let least = fit.map_or(POINTS * zoom, |fit| (POINTS * zoom).min(fit));
     ResizeLimits {
         min: (f64::from(least.x), f64::from(least.y)),
         max: (LARGEST, LARGEST),
@@ -120,6 +121,8 @@ fn zoom(ui: &mut Ui, frame: &mut Frame<'_, Shown>) {
             let label = format!("{}%", (zoom * 100.0).round());
             if ui.selectable_label(current == zoom, label).clicked() && current != zoom {
                 ui.ctx().set_zoom_factor(zoom);
+                // The host is asked for the new size within the new zoom's limits, not the last.
+                frame.set_resize_limits(limits(zoom, frame.fit_size()));
                 let wanted = POINTS * zoom;
                 frame.resize(frame.fit_size().map_or(wanted, |fit| wanted.min(fit)));
             }

@@ -33,7 +33,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - AAX: a .tfx preset is restored as a preset (`StateKind::Preset`), the bypass and the parameters excluded from presets
   left as they are, as Pro Tools says it opens one; a session, pasted settings, a duplicated track and an undo are
-  restored as the project's, and a session opened after a .tfx preset without plugframe's state is the project's too.
+  restored as the project's, and a session opened after a .tfx preset without plugframe's state is the project's too;
+  an undo, pasted settings or a duplicated track that comes next on that instance is still taken as a preset.
   Pro Tools keeps one state for both, so `Plugin::restore` gets a project's bytes as a
   `Preset`: take from them what a preset holds. The SDK's own chunk no longer holds the parameters excluded from presets
   (plugframe's state keeps them for the session), and Compare compares the parameters presets hold and the plugin's
