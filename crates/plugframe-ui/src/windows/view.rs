@@ -183,8 +183,6 @@ pub(crate) fn float_over(window: &impl HasWindowHandle, over: &impl HasWindowHan
     true
 }
 
-/// The DPI Windows draws at 100%.
-const BASE_DPI: f32 = 96.0;
 /// The executable's icon an app's window shows: its icon resource 1.
 const APP_ICON: PCWSTR = PCWSTR(std::ptr::without_provenance(1));
 
@@ -200,11 +198,11 @@ impl Drop for Icons {
     }
 }
 
-/// Opens the app's window of `window`, of `size` logical pixels around its view, in the middle of the work area of the
-/// primary monitor, which baseview makes it on, at its top left, and gives it the executable's icon resource 1, if
-/// it has one, at the sizes of the monitor's DPI, in its title bar and the taskbar. Called before the window first shows,
-/// and before baseview resizes its view for the monitor's DPI: the window is placed by the size it has then.
-pub(crate) fn dress_app_window(window: &WindowContext, size: Vec2) -> Icons {
+/// Opens the app's window of `window` in the middle of the work area of the primary monitor, which baseview makes it
+/// on, at its top left, and gives it the executable's icon resource 1, if it has one, at the sizes of the monitor's DPI,
+/// in its title bar and the taskbar. Called as the window is made, at its size for the monitor's DPI, before it first
+/// shows.
+pub(crate) fn dress_app_window(window: &WindowContext) -> Icons {
     let Some(hwnd) = hwnd(window) else {
         return Icons(Vec::new());
     };
@@ -213,25 +211,20 @@ pub(crate) fn dress_app_window(window: &WindowContext, size: Vec2) -> Icons {
         // written for the calls alone, and each icon loaded is the window's until `Icons` destroys it.
         unsafe {
             let dpi = GetDpiForWindow(hwnd);
-            let scale = dpi as f32 / BASE_DPI;
-            let (mut outer, mut view) = (RECT::default(), RECT::default());
+            let mut outer = RECT::default();
             let mut monitor = MONITORINFO {
                 cbSize: size_of::<MONITORINFO>() as u32,
                 ..MONITORINFO::default()
             };
             if GetWindowRect(hwnd, &mut outer).is_ok()
-                && GetClientRect(hwnd, &mut view).is_ok()
                 && GetMonitorInfoW(
                     MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY),
                     &mut monitor,
                 )
                 .as_bool()
             {
-                // The frame and title bar around the view, and the view at the monitor's DPI.
-                let width = (outer.right - outer.left) - (view.right - view.left)
-                    + (size.x * scale).round() as i32;
-                let height = (outer.bottom - outer.top) - (view.bottom - view.top)
-                    + (size.y * scale).round() as i32;
+                let width = outer.right - outer.left;
+                let height = outer.bottom - outer.top;
                 let work = monitor.rcWork;
                 let x = work.left + ((work.right - work.left) - width).max(0) / 2;
                 let y = work.top + ((work.bottom - work.top) - height).max(0) / 2;

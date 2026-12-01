@@ -380,8 +380,7 @@ impl<S: 'static> EditorWindow<S> {
         // An app's window opens in the middle of the screen with the executable's icon; on macOS baseview opens it in the
         // middle, and the app's bundle gives the icon.
         #[cfg(windows)]
-        let icons = matches!(kind, Kind::Standalone)
-            .then(|| view::dress_app_window(&window, content.borrow().size));
+        let icons = matches!(kind, Kind::Standalone).then(|| view::dress_app_window(&window));
         let renderer = Renderer::new(&window)?;
         #[cfg(target_os = "macos")]
         if host_menus(&kind) {

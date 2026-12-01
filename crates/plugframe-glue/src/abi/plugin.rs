@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char, c_void};
 use std::mem::offset_of;
 use std::ptr;
+use std::rc::Rc;
 use std::slice;
 
 use plugframe::{
@@ -38,7 +39,9 @@ pub unsafe extern "C" fn plugframe_log_info(text: *const c_char) {
 /// One instance, as the glue holds it, with the glue's edit callbacks for its editor.
 pub struct PfPlugin {
     glued: Box<dyn Glued>,
-    pub(crate) edits: Cell<Option<PfEdits>>,
+    /// The glue's edit callbacks, which the context outside the editor shares: once the instance is freed they are
+    /// gone, and an edit through a context the plugin kept reaches nothing.
+    pub(crate) edits: Rc<Cell<Option<PfEdits>>>,
     /// The plugin's editor, made as the host first asks for it and kept while the instance lives, so that each window
     /// opens as the last was left; on the host's main thread alone.
     editor: RefCell<Option<Box<dyn Editor>>>,
@@ -162,7 +165,7 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char) -> *mut PfPlugin 
     logging::init::<P>(&format.to_string_lossy());
     Box::into_raw(Box::new(PfPlugin {
         glued: Box::new(Glue::<P>::new()),
-        edits: Cell::new(None),
+        edits: Rc::default(),
         editor: RefCell::new(None),
     }))
 }
@@ -176,7 +179,9 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char) -> *mut PfPlugin 
 pub unsafe extern "C" fn plugframe_free(plugin: *mut PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller hands back the box `plugframe_new` made, once.
-        drop(unsafe { Box::from_raw(plugin) });
+        let plugin = unsafe { Box::from_raw(plugin) };
+        plugin.edits.set(None);
+        drop(plugin);
     });
 }
 

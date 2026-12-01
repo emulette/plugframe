@@ -375,8 +375,12 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 		plugframe_set_offline(mPlugin, false);
 	// The chunks a .tfx preset gives come next. Pasted settings, a duplicated track and an undo come without a word, as
 	// a session's chunks do: the word is for the next chunk of plugframe's alone.
+	// A .tfx preset without plugframe's chunk, as one saved before the plugin was plugframe's, leaves the word unused: a
+	// session opening afterwards is no preset.
 	if (inNotificationType == AAX_eNotificationEvent_PresetOpened)
 		mPresetOpened = true;
+	else if (inNotificationType == AAX_eNotificationEvent_SessionBeingOpened)
+		mPresetOpened = false;
 	return AAX_CMonolithicParameters::NotificationReceived(inNotificationType, inNotificationData,
 	                                                       inNotificationDataSize);
 }

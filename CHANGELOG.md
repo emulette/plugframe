@@ -33,7 +33,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - AAX: a .tfx preset is restored as a preset (`StateKind::Preset`), the bypass and the parameters excluded from presets
   left as they are, as Pro Tools says it opens one; a session, pasted settings, a duplicated track and an undo are
-  restored as the project's. Pro Tools keeps one state for both, so `Plugin::restore` gets a project's bytes as a
+  restored as the project's, and a session opened after a .tfx preset without plugframe's state is the project's too.
+  Pro Tools keeps one state for both, so `Plugin::restore` gets a project's bytes as a
   `Preset`: take from them what a preset holds. The SDK's own chunk no longer holds the parameters excluded from presets
   (plugframe's state keeps them for the session), and Compare compares the parameters presets hold and the plugin's
   settings, so a .tfx preset just opened compares equal.
@@ -43,6 +44,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   `plugframe_log_info` logs for the glue, `plugframe_matches_as_preset` replaces `plugframe_state_matches`, and
   `plugframe_gain_reduction_meter` and `plugframe_gain_reduction` give the gain reduction meter, and
   `plugframe_host_connected` and `plugframe_analysis_end_run` give the context outside the editor and a run's end.
+  `plugframe_glue::Glued`, the instance as the glue holds it, which nothing outside the glue can hand it, changes with
+  them: `state_matches` is `matches_as_preset`, and `gain_reduction` and `host_context` are new.
 
 ### Fixed
 

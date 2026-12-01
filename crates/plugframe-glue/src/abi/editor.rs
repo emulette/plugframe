@@ -3,6 +3,7 @@
 //! its host. Its edits reach the host through the callbacks the glue gave with `plugframe_set_edits`, by the
 //! parameter's index; the host bypass's is the plugin's parameter count, and the glue edits its format's own bypass.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::mem::offset_of;
 use std::ptr::{self, NonNull};
@@ -121,32 +122,33 @@ pub unsafe extern "C" fn plugframe_host_connected(plugin: *const PfPlugin) {
         // SAFETY: the caller passes a live instance.
         let plugin = unsafe { &*plugin };
         let host = Rc::new(InstanceHost {
-            edits: plugin.edits.get(),
+            edits: Rc::clone(&plugin.edits),
         });
         plugin.glued().host_context(host);
     });
 }
 
-/// What the glue's host does for the instance outside its editor: its edits, and no size to ask for.
+/// What the glue's host does for the instance outside its editor: its edits, while the instance lives, and no size to
+/// ask for.
 struct InstanceHost {
-    edits: Option<PfEdits>,
+    edits: Rc<Cell<Option<PfEdits>>>,
 }
 
 impl HostEdits for InstanceHost {
     fn begin(&self, index: usize) {
-        if let Some(edits) = self.edits {
+        if let Some(edits) = self.edits.get() {
             (edits.begin)(edits.context, index as u32);
         }
     }
 
     fn perform(&self, index: usize, normalized: f64) {
-        if let Some(edits) = self.edits {
+        if let Some(edits) = self.edits.get() {
             (edits.perform)(edits.context, index as u32, normalized);
         }
     }
 
     fn end(&self, index: usize) {
-        if let Some(edits) = self.edits {
+        if let Some(edits) = self.edits.get() {
             (edits.end)(edits.context, index as u32);
         }
     }
