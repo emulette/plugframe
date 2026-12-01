@@ -6,19 +6,19 @@ bundles.
 
 ## Installation
 
-plugframe 0.1.0 requires Rust 1.99 or newer. Supported platforms are macOS on Apple Silicon (`aarch64-apple-darwin`) and
+plugframe 0.1.1 requires Rust 1.99 or newer. Supported platforms are macOS on Apple Silicon (`aarch64-apple-darwin`) and
 Windows x64 (`x86_64-pc-windows-msvc`).
 
 ```toml
 [dependencies]
-plugframe = "0.1.0"
-plugframe-vst3 = "0.1.0"
-plugframe-clap = "0.1.0"
-plugframe-glue = "0.1.0"  # Audio Unit and AAX
-plugframe-ui = "0.1.0"    # an egui editor
+plugframe = "0.1.1"
+plugframe-vst3 = "0.1.1"
+plugframe-clap = "0.1.1"
+plugframe-glue = "0.1.1"  # Audio Unit and AAX
+plugframe-ui = "0.1.1"    # an egui editor
 ```
 
-Building the bundles takes `cargo plugframe` (`cargo install cargo-plugframe --version 0.1.0`), and CMake for the Audio
+Building the bundles takes `cargo plugframe` (`cargo install cargo-plugframe --version 0.1.1`), and CMake for the Audio
 Unit, the AAX plugin and the validators it builds; on macOS, Xcode, and on Windows, Visual Studio's C++ tools. An AAX
 plugin also takes the AAX SDK, which developers download from Avid and plugframe does not include.
 

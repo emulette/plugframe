@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "atomic_refcell",
  "jiff",
@@ -208,9 +208,9 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "rtrb"
-version = "0.3.6"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "342e1478a6e1c839e7405033eabfdc954d4d5dabd39f34e83420a43a95acfb04"
+checksum = "5974e397833d890f2f74963408e0d4a6cd8eda2f6a445ae06750291b5d7a997e"
 
 [[package]]
 name = "serde_core"
