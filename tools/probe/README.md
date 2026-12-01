@@ -57,6 +57,9 @@ Pro Tools (AAX, Pro Tools Developer):
 
 - Bypass: automate the master bypass; the switch lands on the buffer it is drawn at, not a buffer or more later.
 - Compare: change the gain after saving a setting; Compare lights, and goes dark when the gain is back.
+- Presets: at 150% and bypassed, open a .tfx preset saved at 100% and not bypassed; the gain is the preset's, the
+  editor stays at 150% and bypassed, and Compare stays dark. Paste settings onto another insert and duplicate the track:
+  their editors open at the zoom copied. Save the session, open it again: the zoom and the bypass come back.
 - AudioSuite: the processing AudioSuite plugin renders the same as the insert, aligned; the log names its instance's
   role AudioSuite and its processing Offline, while an insert's processing is Realtime.
 - Analysis: the analysis AudioSuite plugin's Analyze shows the last clip's peak in the editor.
@@ -67,6 +70,8 @@ Logic Pro (AU):
 - Groups: the parameter list shows the gain under Level and the lookahead under Timing.
 - The preset menu lists Quiet and Look ahead, and choosing one sets the parameters.
 - The panel's beats and bar follow the playhead.
+- The log says whether Logic restores a project through `ClassInfoFromDocument` ("the host restores the class info
+  from a document"): open a saved project, then a `.aupreset`, and note which notes it.
 - A lookahead changed during playback breaks the null until playback starts again: Logic compensates a new latency
   only then, though the probe has it at once (its log shows the processing set up with it).
 

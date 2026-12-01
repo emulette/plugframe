@@ -125,10 +125,10 @@ impl Plugin for Probe {
         }
     }
 
-    /// A state without a zoom, as 0.1.0's or a preset's, leaves the zoom as it is; a zoom that is not a finite one
-    /// above 0 is no state the probe saved.
-    fn restore(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
-        if bytes.is_empty() {
+    /// A state without a zoom, as 0.1.0's, or a preset's, even in a project's bytes as an AAX .tfx preset brings them,
+    /// leaves the zoom as it is; a zoom that is not a finite one above 0 is no state the probe saved.
+    fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
+        if kind == StateKind::Preset || bytes.is_empty() {
             return Ok(());
         }
         let zoom = <[u8; 4]>::try_from(bytes)
@@ -242,6 +242,10 @@ mod tests {
         );
         let earlier = Probe::new();
         assert!(earlier.restore(&[], StateKind::Project).is_ok());
+        assert!(
+            earlier.restore(&project, StateKind::Preset).is_ok(),
+            "a .tfx preset's project bytes leave the zoom"
+        );
         assert_eq!(
             earlier.editor().map(|editor| editor.size()),
             Some((360.0, 360.0))

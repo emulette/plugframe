@@ -36,11 +36,13 @@ pub struct PfParameterInfo {
     pub logarithmic: bool,
     /// How many steps a control surface's knob takes over the whole range.
     pub surface_steps: u32,
+    /// A preset holds it: it is not excluded from presets.
+    pub in_presets: bool,
 }
 
 // The C header asserts the same layout, so that a field changed on one side only stops the build.
 const _: () = assert!(
-    size_of::<PfParameterInfo>() == 40
+    size_of::<PfParameterInfo>() == 48
         && offset_of!(PfParameterInfo, steps) == 4
         && offset_of!(PfParameterInfo, min) == 8
         && offset_of!(PfParameterInfo, max) == 16
@@ -50,6 +52,7 @@ const _: () = assert!(
         && offset_of!(PfParameterInfo, toggle) == 34
         && offset_of!(PfParameterInfo, logarithmic) == 35
         && offset_of!(PfParameterInfo, surface_steps) == 36
+        && offset_of!(PfParameterInfo, in_presets) == 40
 );
 
 /// How many parameters the plugin has, without the bypass.
@@ -94,6 +97,7 @@ pub unsafe extern "C" fn plugframe_parameter_info(
             toggle: parameter.range == Range::Toggle,
             logarithmic: matches!(parameter.range, Range::Logarithmic { .. }),
             surface_steps: parameter.surface_steps(),
+            in_presets: parameter.in_presets,
         }
     })
 }
@@ -111,6 +115,7 @@ fn missing() -> PfParameterInfo {
         toggle: true,
         logarithmic: false,
         surface_steps: 1,
+        in_presets: false,
     }
 }
 

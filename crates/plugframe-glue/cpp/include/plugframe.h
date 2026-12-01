@@ -71,6 +71,8 @@ struct PfParameterInfo {
 	bool logarithmic;
 	/// How many steps a control surface's knob takes over the whole range.
 	uint32_t surface_steps;
+	/// A preset holds it: it is not excluded from presets.
+	bool in_presets;
 };
 
 /// How the editor's edits reach the glue's host: each is called with context and the parameter's index, the host
@@ -104,7 +106,10 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_4();
+void plugframe_glue_abi_5();
+
+/// Logs text, nul-terminated, at info in the plugin's log: what a host did that only the glue sees.
+void plugframe_log_info(const char* text);
 
 /// format names the format in the log: "AU" or "AAX".
 PfPlugin* plugframe_new(const char* format);
@@ -172,8 +177,9 @@ int64_t plugframe_tail(const PfPlugin* plugin);
 PfBytes plugframe_save(const PfPlugin* plugin, bool preset);
 void plugframe_bytes_free(PfBytes bytes);
 bool plugframe_restore(const PfPlugin* plugin, const uint8_t* data, size_t len, bool preset);
-/// Whether restoring the state would leave the parameters and the plugin's settings as they are.
-bool plugframe_state_matches(const PfPlugin* plugin, const uint8_t* data, size_t len, bool preset);
+/// Whether restoring a project's state as a preset would leave the parameters and the plugin's settings as they are, as
+/// Pro Tools' Compare asks of a .tfx preset, which holds a project's state.
+bool plugframe_matches_as_preset(const PfPlugin* plugin, const uint8_t* data, size_t len);
 
 /// The plugin's analysis of clips, as an analysis AudioSuite plugin runs it: plugframe_analysis_run as the host starts a
 /// run over the clips selected; then for each clip plugframe_analysis_begin, which returns whether it is analysed,
@@ -208,9 +214,10 @@ static_assert(sizeof(PfTransport) == 80 && offsetof(PfTransport, has_position) =
                   offsetof(PfTransport, time_signature_numerator) == 40 && offsetof(PfTransport, beats) == 48 &&
                   offsetof(PfTransport, bar_start) == 56 && offsetof(PfTransport, loop_end) == 72,
               "PfTransport as the Rust side lays it out");
-static_assert(sizeof(PfParameterInfo) == 40 && offsetof(PfParameterInfo, steps) == 4 &&
+static_assert(sizeof(PfParameterInfo) == 48 && offsetof(PfParameterInfo, steps) == 4 &&
                   offsetof(PfParameterInfo, min) == 8 && offsetof(PfParameterInfo, max) == 16 &&
                   offsetof(PfParameterInfo, default_value) == 24 && offsetof(PfParameterInfo, automatable) == 32 &&
                   offsetof(PfParameterInfo, choice) == 33 && offsetof(PfParameterInfo, toggle) == 34 &&
-                  offsetof(PfParameterInfo, logarithmic) == 35 && offsetof(PfParameterInfo, surface_steps) == 36,
+                  offsetof(PfParameterInfo, logarithmic) == 35 && offsetof(PfParameterInfo, surface_steps) == 36 &&
+                  offsetof(PfParameterInfo, in_presets) == 40,
               "PfParameterInfo as the Rust side lays it out");

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstring>
+#include <utility>
 
 #include "AAX_CBinaryDisplayDelegate.h"
 #include "AAX_CBinaryTaperDelegate.h"
@@ -231,7 +232,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	: mPlugin(plugframe_new("AAX"))
 	, mChannels(1)
 {
-	plugframe_glue_abi_4();
+	plugframe_glue_abi_5();
 	plugframe_set_edits(mPlugin, PfEdits{ this, &PF_AAX_Parameters::Begin, &PF_AAX_Parameters::Perform,
 	                                      &PF_AAX_Parameters::End });
 	const uint32_t count = plugframe_parameter_count(mPlugin);
@@ -266,7 +267,13 @@ AAX_CParamID PF_AAX_Parameters::IdOf(uint32_t index) const
 AAX_Result PF_AAX_Parameters::EffectInit()
 {
 	for (size_t index = 0; index < mIds.size(); index++)
+	{
 		mParameterManager.AddParameter(MakeParameter(mPlugin, static_cast<uint32_t>(index), mIds[index].c_str()));
+		// The SDK's chunk, which a .tfx preset sets as a session does, leaves out what presets leave out; plugframe's
+		// chunk keeps it for the session.
+		if (!plugframe_parameter_info(mPlugin, static_cast<uint32_t>(index)).in_presets)
+			FilterParameterIDOnSave(mIds[index].c_str());
+	}
 	mParameterManager.AddParameter(new AAX_CParameter<bool>(cDefaultMasterBypassID, AAX_CString("Master Bypass"),
 	                                                        false, AAX_CBinaryTaperDelegate<bool>(),
 	                                                        AAX_CBinaryDisplayDelegate<bool>("Off", "On"), true));
@@ -356,6 +363,10 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 		plugframe_set_offline(mPlugin, true);
 	else if (inNotificationType == AAX_eNotificationEvent_ExitingOfflineMode)
 		plugframe_set_offline(mPlugin, false);
+	// The chunks a .tfx preset gives come next. Pasted settings, a duplicated track and an undo come without a word, as
+	// a session's chunks do: the word is for the next chunk of plugframe's alone.
+	if (inNotificationType == AAX_eNotificationEvent_PresetOpened)
+		mPresetOpened = true;
 	return AAX_CMonolithicParameters::NotificationReceived(inNotificationType, inNotificationData,
 	                                                       inNotificationDataSize);
 }
@@ -483,8 +494,10 @@ AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInCh
 {
 	if (iChunkID != cPF_StateChunkID)
 		return AAX_CMonolithicParameters::SetChunk(iChunkID, iChunk);
+	// Saved as a project's, it is taken as a preset's from a .tfx preset: the bypass and what presets leave out stay.
+	const bool preset = std::exchange(mPresetOpened, false);
 	const bool taken = plugframe_restore(mPlugin, reinterpret_cast<const uint8_t*>(iChunk->fData),
-	                                     static_cast<size_t>(iChunk->fSize), false);
+	                                     static_cast<size_t>(iChunk->fSize), preset);
 	if (!taken)
 		return AAX_ERROR_INCORRECT_CHUNK_SIZE;
 	// The state's values, as plugframe took them, are the host's too.
@@ -496,12 +509,13 @@ AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInCh
 
 AAX_Result PF_AAX_Parameters::CompareActiveChunk(const AAX_SPlugInChunk* iChunkP, AAX_CBoolean* oIsEqual) const
 {
-	// The SDK's chunk compares the parameters; plugframe's, the plugin's settings, and what else its state holds (as a
-	// meter's measurements) the plugin leaves out.
+	// The SDK's chunk compares the parameters presets hold; plugframe's, a project's state, those as a preset's and the
+	// plugin's settings, so that a .tfx preset just opened, which leaves the bypass and what presets leave out as they
+	// were, compares equal. What else its state holds (as a meter's measurements) the plugin leaves out.
 	if (iChunkP->fChunkID != cPF_StateChunkID)
 		return AAX_CMonolithicParameters::CompareActiveChunk(iChunkP, oIsEqual);
-	*oIsEqual = plugframe_state_matches(mPlugin, reinterpret_cast<const uint8_t*>(iChunkP->fData),
-	                                    static_cast<size_t>(iChunkP->fSize), false);
+	*oIsEqual = plugframe_matches_as_preset(mPlugin, reinterpret_cast<const uint8_t*>(iChunkP->fData),
+	                                        static_cast<size_t>(iChunkP->fSize));
 	return AAX_SUCCESS;
 }
 

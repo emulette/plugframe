@@ -15,7 +15,25 @@ use crate::glued::{Glue, Glued};
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
 #[unsafe(no_mangle)]
-pub extern "C" fn plugframe_glue_abi_4() {}
+pub extern "C" fn plugframe_glue_abi_5() {}
+
+/// Logs `text`, a nul-terminated string, at `info` in the plugin's log, as the glue's: what a host did that only the
+/// glue sees.
+///
+/// # Safety
+///
+/// `text` is a nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_log_info(text: *const c_char) {
+    panics::caught((), || {
+        if text.is_null() {
+            return;
+        }
+        // SAFETY: the caller passes a nul-terminated string.
+        let text = unsafe { CStr::from_ptr(text) };
+        log::info!("{}", text.to_string_lossy());
+    });
+}
 
 /// One instance, as the glue holds it, with the glue's edit callbacks for its editor.
 pub struct PfPlugin {
@@ -453,18 +471,17 @@ pub unsafe extern "C" fn plugframe_restore(
     })
 }
 
-/// Whether taking back the `len` bytes at `data`, a state `plugframe_save` gave for `preset`, would leave the
-/// parameters and the plugin's settings as they are: AAX's Compare.
+/// Whether taking back the `len` bytes at `data`, a project's state `plugframe_save` gave, as a preset would leave the
+/// parameters and the plugin's settings as they are: AAX's Compare of a .tfx preset, which holds a project's state.
 ///
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`, and `data` points to `len` readable bytes or is null.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plugframe_state_matches(
+pub unsafe extern "C" fn plugframe_matches_as_preset(
     plugin: *const PfPlugin,
     data: *const u8,
     len: usize,
-    preset: bool,
 ) -> bool {
     panics::caught(false, || {
         if data.is_null() {
@@ -473,7 +490,7 @@ pub unsafe extern "C" fn plugframe_state_matches(
         // SAFETY: the caller passes `len` readable bytes.
         let bytes = unsafe { slice::from_raw_parts(data, len) };
         // SAFETY: the caller passes a live instance.
-        unsafe { glued(plugin) }.state_matches(bytes, kind(preset))
+        unsafe { glued(plugin) }.matches_as_preset(bytes)
     })
 }
 

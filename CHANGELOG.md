@@ -20,6 +20,19 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   CLAP host is told they changed (`HostEdits::resize_limits_changed`, which does nothing by default, through
   `EditorContext::resize_limits_changed`). The probe's least size is its size at the zoom chosen.
 
+### Changed
+
+- AAX: a .tfx preset is restored as a preset (`StateKind::Preset`), the bypass and the parameters excluded from presets
+  left as they are, as Pro Tools says it opens one; a session, pasted settings, a duplicated track and an undo are
+  restored as the project's. Pro Tools keeps one state for both, so `Plugin::restore` gets a project's bytes as a
+  `Preset`: take from them what a preset holds. The SDK's own chunk no longer holds the parameters excluded from presets
+  (plugframe's state keeps them for the session), and Compare compares the parameters presets hold and the plugin's
+  settings, so a .tfx preset just opened compares equal.
+- AU: the unit offers `kAudioUnitProperty_ClassInfoFromDocument` and takes a state through it as the project's, as
+  through `ClassInfo`, noting it in the log, to learn which hosts restore documents through it.
+- `plugframe-glue`'s C ABI is `plugframe_glue_abi_5`: a parameter's info says whether presets hold it,
+  `plugframe_log_info` logs for the glue, and `plugframe_matches_as_preset` replaces `plugframe_state_matches`.
+
 ### Fixed
 
 - `cargo plugframe au` and `aax` build after a change of plugframe-glue: a CMake build folder configured from another

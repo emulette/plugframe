@@ -47,8 +47,8 @@ pub trait Glued {
     fn save(&self, kind: StateKind) -> Vec<u8>;
     /// Takes back a saved state; whether it was one.
     fn restore(&self, bytes: &[u8], kind: StateKind) -> bool;
-    /// Whether taking back a saved state would leave the instance's settings as they are.
-    fn state_matches(&self, bytes: &[u8], kind: StateKind) -> bool;
+    /// Whether taking back a project's state as a preset would leave the instance's settings as they are.
+    fn matches_as_preset(&self, bytes: &[u8]) -> bool;
     /// The plugin's factory presets.
     fn presets(&self) -> &'static [Preset];
     /// Sets the parameters to the factory preset at `index`; whether there is one.
@@ -179,8 +179,8 @@ impl<P: Plugin> Glued for Glue<P> {
         self.instance.restore(bytes, kind).is_ok()
     }
 
-    fn state_matches(&self, bytes: &[u8], kind: StateKind) -> bool {
-        self.instance.state_matches(bytes, kind)
+    fn matches_as_preset(&self, bytes: &[u8]) -> bool {
+        self.instance.matches_as_preset(bytes)
     }
 
     fn presets(&self) -> &'static [Preset] {

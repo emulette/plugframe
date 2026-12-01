@@ -181,6 +181,16 @@ impl<P: Plugin> Instance<P> {
         true
     }
 
+    /// Whether taking back the project's state `bytes` as a preset would leave the parameters and the plugin's settings
+    /// as they are, as Pro Tools' Compare asks of a .tfx preset, which holds a project's state: the parameters presets
+    /// hold, and the plugin's own state as the project's it is. Not for a state plugframe did not save.
+    pub fn matches_as_preset(&self, bytes: &[u8]) -> bool {
+        state::decode(bytes).is_ok_and(|saved| {
+            state::matches(&saved, &self.parameters, StateKind::Preset)
+                && self.plugin.state_matches(&saved.plugin, StateKind::Project)
+        })
+    }
+
     /// Whether taking back the saved state `bytes` would leave the parameters and the plugin's settings as they are;
     /// not for a state plugframe did not save.
     pub fn state_matches(&self, bytes: &[u8], kind: StateKind) -> bool {
@@ -383,6 +393,29 @@ mod tests {
         instance.parameters.set_plain(0usize, 1.0);
         assert!(!instance.state_matches(&state, StateKind::Project));
         assert!(!instance.state_matches(b"not a state", StateKind::Project));
+    }
+
+    #[test]
+    fn a_project_s_state_compared_as_a_preset_leaves_out_the_bypass_but_not_the_plugin_s_settings()
+    {
+        let instance = Instance::<Counting>::new();
+        let project = instance.save(StateKind::Project);
+        instance
+            .parameters
+            .set_normalized(instance.parameters.bypass_index(), 1.0);
+        assert!(!instance.state_matches(&project, StateKind::Project));
+        assert!(
+            instance.matches_as_preset(&project),
+            "a preset leaves the bypass out"
+        );
+        instance.plugin.target.store(23, Ordering::Relaxed);
+        assert!(
+            !instance.matches_as_preset(&project),
+            "the plugin's settings come from the project's state"
+        );
+        instance.plugin.target.store(18, Ordering::Relaxed);
+        instance.parameters.set_plain(0usize, 1.0);
+        assert!(!instance.matches_as_preset(&project));
     }
 
     /// Starts with its lookahead on, as a user's default preset could have it.

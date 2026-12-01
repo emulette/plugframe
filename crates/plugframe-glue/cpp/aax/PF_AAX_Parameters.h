@@ -1,7 +1,8 @@
 // The plugin's data model: one object that holds the Rust instance and processes audio in it, as the SDK's monolithic
 // parameters allow. Its parameters are the plugin's, described by the Rust side, and the master bypass, which is
 // plugframe's host bypass; the host keeps them, and each change reaches the Rust instance. Its state is the SDK's chunk
-// of the parameters and plugframe's own. The GUI gets the Rust instance from it as custom data.
+// of the parameters presets hold and plugframe's own, a project's but for the one a .tfx preset gives, which is taken as
+// a preset's. The GUI gets the Rust instance from it as custom data.
 
 #pragma once
 
@@ -64,4 +65,6 @@ private:
 	mutable std::vector<uint8_t> mStateChunk;
 	/// Whether the host records, as its transport state notifications say, for the audio thread to read.
 	std::atomic<bool> mRecording{ false };
+	/// The host said the next chunk of plugframe's it sets comes from a .tfx preset.
+	bool mPresetOpened = false;
 };

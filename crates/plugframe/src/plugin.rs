@@ -119,7 +119,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
         Vec::new()
     }
 
-    /// Takes back what `save` gave, after plugframe restored the parameters.
+    /// Takes back what `save` gave, after plugframe restored the parameters. A preset's may come in what `save` gave for
+    /// a project: Pro Tools keeps one state for its sessions and its .tfx presets, so an AAX plugin's .tfx preset comes
+    /// back as `StateKind::Preset` in a project's bytes, of which the plugin takes what a preset holds.
     fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
         Ok(())
     }
