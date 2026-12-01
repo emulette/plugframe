@@ -352,6 +352,9 @@ struct EditorWindow<S> {
     failure_logged: Cell<bool>,
     /// Keeps the timer running while the window lives.
     _timer: TimerHandle,
+    /// The executable's icons an app's window shows, kept while it lives.
+    #[cfg(windows)]
+    _icons: Option<view::Icons>,
 }
 
 impl<S: 'static> EditorWindow<S> {
@@ -374,6 +377,11 @@ impl<S: 'static> EditorWindow<S> {
         if let Some(style) = &content.borrow().style {
             style(&egui);
         }
+        // An app's window opens in the middle of the screen with the executable's icon; on macOS baseview opens it in the
+        // middle, and the app's bundle gives the icon.
+        #[cfg(windows)]
+        let icons = matches!(kind, Kind::Standalone)
+            .then(|| view::dress_app_window(&window, content.borrow().size));
         let renderer = Renderer::new(&window)?;
         #[cfg(target_os = "macos")]
         if host_menus(&kind) {
@@ -400,6 +408,8 @@ impl<S: 'static> EditorWindow<S> {
             start: Instant::now(),
             failure_logged: Cell::new(false),
             _timer: timer,
+            #[cfg(windows)]
+            _icons: icons,
         };
         // The view is in its window already, and shows with this frame.
         editor_window.frame(Presenting::Always)?;

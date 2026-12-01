@@ -1,5 +1,6 @@
 //! The editor's window on Windows, from the window's handle, for what baseview does not give: whether it can be seen,
-//! the keyboard while a field is typed in, the size that fits its monitor, and the owner of a window beside it.
+//! the keyboard while a field is typed in, the size that fits its monitor, the owner of a window beside it, and where an
+//! app's window opens and its icon.
 //!
 //! baseview takes every key sent to its window and passes none on, so a host's shortcuts (the space bar) reach it only
 //! while one of its own windows has the keyboard focus. The editor's window takes the focus when a field of the editor
@@ -16,16 +17,25 @@ use egui::{Vec2, vec2};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, IntersectRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    GetMonitorInfoW, IntersectRect, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+    MONITORINFO, MonitorFromWindow,
 };
-use windows::Win32::UI::HiDpi::{GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    GetDpiForWindow, GetSystemMetricsForDpi, GetWindowDpiAwarenessContext,
+    SetThreadDpiAwarenessContext,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GA_ROOT, GWLP_HWNDPARENT, GetAncestor, GetClientRect, GetParent, GetWindowRect, IsIconic,
-    IsWindowVisible, SW_RESTORE, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
+    DestroyIcon, GA_ROOT, GWLP_HWNDPARENT, GetAncestor, GetClientRect, GetParent, GetWindowRect,
+    HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, IsWindowVisible, LR_DEFAULTCOLOR,
+    LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_RESTORE, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, WM_SETICON,
 };
+use windows::core::PCWSTR;
 
 use crate::frame;
 
@@ -171,4 +181,97 @@ pub(crate) fn float_over(window: &impl HasWindowHandle, over: &impl HasWindowHan
         SetWindowLongPtrW(own, GWLP_HWNDPARENT, owner.0 as isize);
     }
     true
+}
+
+/// The DPI Windows draws at 100%.
+const BASE_DPI: f32 = 96.0;
+/// The executable's icon an app's window shows: its icon resource 1.
+const APP_ICON: PCWSTR = PCWSTR(std::ptr::without_provenance(1));
+
+/// The icons a window was given, destroyed once it is gone.
+pub(crate) struct Icons(Vec<HICON>);
+
+impl Drop for Icons {
+    fn drop(&mut self) {
+        for icon in &self.0 {
+            // SAFETY: the icon was loaded for the window alone, which no longer shows it.
+            let _ = unsafe { DestroyIcon(*icon) };
+        }
+    }
+}
+
+/// Opens the app's window of `window`, of `size` logical pixels around its view, in the middle of the work area of the
+/// primary monitor, which baseview makes it on, at its top left, and gives it the executable's icon resource 1, if
+/// it has one, at the sizes of the monitor's DPI, in its title bar and the taskbar. Called before the window first shows,
+/// and before baseview resizes its view for the monitor's DPI: the window is placed by the size it has then.
+pub(crate) fn dress_app_window(window: &WindowContext, size: Vec2) -> Icons {
+    let Some(hwnd) = hwnd(window) else {
+        return Icons(Vec::new());
+    };
+    in_dpi_of(hwnd, || {
+        // SAFETY: `hwnd` is the app's window, alive while `window` is; the rectangles and the monitor's information are
+        // written for the calls alone, and each icon loaded is the window's until `Icons` destroys it.
+        unsafe {
+            let dpi = GetDpiForWindow(hwnd);
+            let scale = dpi as f32 / BASE_DPI;
+            let (mut outer, mut view) = (RECT::default(), RECT::default());
+            let mut monitor = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..MONITORINFO::default()
+            };
+            if GetWindowRect(hwnd, &mut outer).is_ok()
+                && GetClientRect(hwnd, &mut view).is_ok()
+                && GetMonitorInfoW(
+                    MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY),
+                    &mut monitor,
+                )
+                .as_bool()
+            {
+                // The frame and title bar around the view, and the view at the monitor's DPI.
+                let width = (outer.right - outer.left) - (view.right - view.left)
+                    + (size.x * scale).round() as i32;
+                let height = (outer.bottom - outer.top) - (view.bottom - view.top)
+                    + (size.y * scale).round() as i32;
+                let work = monitor.rcWork;
+                let x = work.left + ((work.right - work.left) - width).max(0) / 2;
+                let y = work.top + ((work.bottom - work.top) - height).max(0) / 2;
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    x,
+                    y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            let Ok(executable) = GetModuleHandleW(None) else {
+                return Icons(Vec::new());
+            };
+            let mut icons = Vec::new();
+            for (kind, across, down) in [
+                (ICON_BIG, SM_CXICON, SM_CYICON),
+                (ICON_SMALL, SM_CXSMICON, SM_CYSMICON),
+            ] {
+                if let Ok(icon) = LoadImageW(
+                    Some(executable.into()),
+                    APP_ICON,
+                    IMAGE_ICON,
+                    GetSystemMetricsForDpi(across, dpi),
+                    GetSystemMetricsForDpi(down, dpi),
+                    LR_DEFAULTCOLOR,
+                ) {
+                    let icon = HICON(icon.0);
+                    SendMessageW(
+                        hwnd,
+                        WM_SETICON,
+                        Some(WPARAM(kind as usize)),
+                        Some(LPARAM(icon.0 as isize)),
+                    );
+                    icons.push(icon);
+                }
+            }
+            Icons(icons)
+        }
+    })
 }
