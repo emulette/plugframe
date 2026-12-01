@@ -92,7 +92,7 @@ pub(super) fn write_all(stream: ComRef<'_, IBStream>, bytes: &[u8]) -> tresult {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::{Cell, RefCell};
     use std::ffi::c_void;
 
@@ -162,7 +162,7 @@ mod tests {
     }
 
     /// A host's stream in memory, with attributes whose state type is the one given, if any.
-    struct Stream {
+    pub(crate) struct Stream {
         bytes: RefCell<Vec<u8>>,
         at: Cell<usize>,
         attributes: vst3::ComPtr<IAttributeList>,
@@ -170,7 +170,10 @@ mod tests {
 
     impl Stream {
         /// A stream holding `bytes`, whose attributes give `state_type`, as the host passes it.
-        fn host(state_type: Option<&'static str>, bytes: Vec<u8>) -> vst3::ComPtr<IBStream> {
+        pub(crate) fn host(
+            state_type: Option<&'static str>,
+            bytes: Vec<u8>,
+        ) -> vst3::ComPtr<IBStream> {
             let attributes = ComWrapper::new(Attributes(state_type))
                 .to_com_ptr::<IAttributeList>()
                 .expect(errors::VST3_INTERFACE);

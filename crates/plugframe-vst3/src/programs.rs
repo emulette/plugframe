@@ -1,7 +1,9 @@
 //! The factory presets as VST3 hosts see them: the root unit's program list, with a preset's name for each program,
 //! and its program change parameter, which hosts list after the bypass and set to choose a preset. Choosing one sets
 //! the parameters on the host's UI thread, as the editor's choice does, and tells the host to read their values again.
-//! A plugin without factory presets has neither.
+//! The parameter is at the preset chosen last, by the host or the editor, the first before one is. Once a preset is
+//! chosen or a state restored, a host that sets it to the preset it is at, as one syncing its values does, leaves the
+//! parameters as they are. A plugin without factory presets has neither.
 
 use plugframe::{Parameter, Parameters, Preset, Range};
 use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{kIsList, kIsProgramChange};
@@ -81,13 +83,15 @@ pub(crate) fn normalized(presets: &[Preset], index: usize) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use plugframe::{Block, Plugin, PluginError, Processor, Setup};
+    use plugframe::{Block, Plugin, PluginError, Processor, Setup, StateKind};
+    use vst3::Steinberg::Vst::IComponentTrait;
     use vst3::Steinberg::Vst::{IEditControllerTrait, IUnitInfoTrait, String128};
     use vst3::Steinberg::kResultOk;
 
     use super::*;
     use crate::Vst3Plugin;
     use crate::component::Component;
+    use crate::stream::tests::Stream;
 
     const GAIN: [Parameter; 1] = [Parameter::new(
         "gain",
@@ -192,6 +196,39 @@ mod tests {
             assert_eq!(component.setParamNormalized(PROGRAM_ID, 0.0), kResultOk);
             assert_eq!(component.shared.instance.parameters.plain(0usize), -12.0);
         }
+    }
+
+    #[test]
+    fn the_editor_s_preset_moves_the_program_so_the_host_can_choose_the_one_it_showed() {
+        let component = Component::<Presetted>::new();
+        let parameters = &component.shared.instance.parameters;
+        // SAFETY: the component is alive for each call.
+        unsafe {
+            assert_eq!(component.setParamNormalized(PROGRAM_ID, 1.0), kResultOk);
+            component.shared.instance.apply_preset(0);
+            component.shared.preset_applied(&Presetted::PRESETS[0]);
+            assert_eq!(component.getParamNormalized(PROGRAM_ID), 0.0);
+            assert_eq!(component.setParamNormalized(PROGRAM_ID, 1.0), kResultOk);
+        }
+        assert_eq!(parameters.plain(0usize), 6.0);
+    }
+
+    #[test]
+    fn a_restored_project_survives_the_host_sending_the_program_back() {
+        let saved = Component::<Presetted>::new();
+        saved.shared.instance.parameters.set_plain(0usize, 3.0);
+        let project = Stream::host(None, saved.shared.instance.save(StateKind::Project));
+        let restored = Component::<Presetted>::new();
+        // SAFETY: the component and the stream are alive for each call.
+        unsafe {
+            assert_eq!(
+                IComponentTrait::setState(&restored, project.as_ptr()),
+                kResultOk
+            );
+            let synced = restored.getParamNormalized(PROGRAM_ID);
+            assert_eq!(restored.setParamNormalized(PROGRAM_ID, synced), kResultOk);
+        }
+        assert_eq!(restored.shared.instance.parameters.plain(0usize), 3.0);
     }
 
     const PRESETS: [Preset; 3] = [

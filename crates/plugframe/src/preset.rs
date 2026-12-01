@@ -68,10 +68,18 @@ impl Settings {
 }
 
 /// Panics if a preset of `presets` names an id none of `parameters` has, as a misspelt one, or one excluded from
-/// presets. Evaluated as a constant, it stops the plugin's build.
+/// presets, or if two presets share a name, which hosts know a preset by. Evaluated as a constant, it stops the
+/// plugin's build.
 pub(crate) const fn check(parameters: &[Parameter], presets: &[Preset]) {
     let mut preset = 0;
     while preset < presets.len() {
+        let mut other = preset + 1;
+        while other < presets.len() {
+            if same(presets[preset].name, presets[other].name) {
+                panic!("{}", errors::PRESET_NAME_SHARED);
+            }
+            other += 1;
+        }
         let values = presets[preset].values;
         let mut value = 0;
         while value < values.len() {
@@ -147,5 +155,17 @@ mod tests {
     #[should_panic(expected = "names no parameter")]
     fn a_misspelt_id_fails_the_check() {
         check(&LIST, &[Preset::new("Loud", &[("gian", 6.0)])]);
+    }
+
+    #[test]
+    #[should_panic(expected = "share a name")]
+    fn presets_of_one_name_fail_the_check() {
+        check(
+            &LIST,
+            &[
+                Preset::new("Loud", &[("gain", 6.0)]),
+                Preset::new("Loud", &[("gain", 3.0)]),
+            ],
+        );
     }
 }

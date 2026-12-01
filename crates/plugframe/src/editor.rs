@@ -27,6 +27,9 @@ pub trait HostEdits {
     fn end(&self, index: usize);
     /// Asks the host to make the editor `width` by `height` logical pixels; whether it did.
     fn resize(&self, width: f64, height: f64) -> bool;
+    /// The editor set the parameters to the factory preset `preset`, so that a host that shows the preset chosen shows
+    /// it. Nothing by default.
+    fn preset_applied(&self, _preset: &Preset) {}
 }
 
 /// What an open editor reads and changes the instance through: its parameters, and the host.
@@ -110,7 +113,8 @@ impl EditorContext {
         self.end(param);
     }
 
-    /// Sets the plugin's parameters to `preset`'s values, each change an edit of its own, as the user's.
+    /// Sets the plugin's parameters to `preset`'s values, each change an edit of its own, as the user's, and tells the
+    /// host which factory preset it was.
     pub fn apply_preset(&self, preset: &Preset) {
         for index in 0..self.parameters.bypass_index() {
             if let Some(parameter) = self
@@ -123,6 +127,7 @@ impl EditorContext {
                 self.end(index);
             }
         }
+        self.host.preset_applied(preset);
     }
 
     /// The values of the parameters presets hold, as they are now: to save as the user's preset, or to keep in an A/B
@@ -260,6 +265,32 @@ mod tests {
         fn resize(&self, _width: f64, _height: f64) -> bool {
             false
         }
+
+        fn preset_applied(&self, _preset: &Preset) {
+            self.0.borrow_mut().push(("preset applied", 0));
+        }
+    }
+
+    #[test]
+    fn a_factory_preset_comes_as_edits_then_tells_the_host_it_was_applied() {
+        use crate::parameter::Range;
+        const LIST: [Parameter; 1] = [Parameter::new("phase", "Phase", Range::Toggle, 0.0)];
+        let host = Rc::new(Noting::default());
+        let context = EditorContext::new(
+            Arc::new(Parameters::new(&LIST)),
+            Rc::clone(&host) as Rc<dyn HostEdits>,
+            ResetRequest::default(),
+        );
+        context.apply_preset(&Preset::new("Inverted", &[("phase", 1.0)]));
+        assert_eq!(
+            *host.0.borrow(),
+            [
+                ("begin", 0),
+                ("perform", 0),
+                ("end", 0),
+                ("preset applied", 0)
+            ]
+        );
     }
 
     #[test]

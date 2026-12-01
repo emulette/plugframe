@@ -7,9 +7,9 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use plugframe::Plugin;
 use plugframe::panics;
 use plugframe::wrapper::{AudioSlot, Instance};
+use plugframe::{Plugin, Preset};
 use vst3::Steinberg::Vst::RestartFlags_::{kLatencyChanged, kParamValuesChanged};
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
@@ -41,11 +41,13 @@ unsafe impl Send for Handler {}
 pub(crate) struct Shared<P: Vst3Plugin> {
     pub(crate) instance: Instance<P>,
     handler: Mutex<Option<Handler>>,
-    /// The factory preset the host chose last, by index; `NO_PROGRAM` before it chose one.
+    /// The factory preset chosen last, by the host or the editor, by index; `NO_PROGRAM` before one is chosen or a
+    /// state restored.
     program: AtomicUsize,
 }
 
-/// What `Shared::program` holds before the host chose a factory preset.
+/// What `Shared::program` holds before a factory preset is chosen or a state restored: the program change parameter is
+/// at the first preset, and choosing that one applies it.
 const NO_PROGRAM: usize = usize::MAX;
 
 pub(crate) struct Component<P: Vst3Plugin> {
@@ -104,7 +106,7 @@ impl<P: Vst3Plugin> Shared<P> {
         }
     }
 
-    /// The factory preset the host chose last, by index; none before it chose one.
+    /// The factory preset chosen last, by index; none before one is chosen or a state restored.
     pub(crate) fn program(&self) -> Option<usize> {
         let program = self.program.load(Ordering::Relaxed);
         (program != NO_PROGRAM).then_some(program)
@@ -112,7 +114,8 @@ impl<P: Vst3Plugin> Shared<P> {
 
     /// On the host's UI thread: sets the parameters to the factory preset at `index`, if there is one and it is not the
     /// one chosen last, and tells the host to read their values and the latency again. A host that sends the program
-    /// chosen again, as it syncs its values, leaves the parameters as the user or a restored state left them.
+    /// change parameter's value back, as it syncs its values, leaves the parameters as the user or a restored state left
+    /// them.
     pub(crate) fn choose_program(&self, index: usize) {
         if self.program() == Some(index) || !self.instance.apply_preset(index) {
             return;
@@ -124,6 +127,28 @@ impl<P: Vst3Plugin> Shared<P> {
             0
         };
         self.restart(kParamValuesChanged | latency);
+    }
+
+    /// On the host's UI thread, after the editor set the parameters to the factory preset `preset`: the program change
+    /// parameter takes it, and the host reads it again.
+    pub(crate) fn preset_applied(&self, preset: &Preset) {
+        let Some(index) = P::PRESETS
+            .iter()
+            .position(|factory| factory.name == preset.name)
+        else {
+            return;
+        };
+        if self.program.swap(index, Ordering::Relaxed) != index {
+            self.restart(kParamValuesChanged);
+        }
+    }
+
+    /// After a state is restored: the program change parameter's value, the first preset if none was chosen, counts as
+    /// chosen, so that a host sending it back as it syncs its values leaves the restored parameters as they are.
+    fn keep_program(&self) {
+        let _ = self
+            .program
+            .compare_exchange(NO_PROGRAM, 0, Ordering::Relaxed, Ordering::Relaxed);
     }
 
     /// On the host's UI thread, after a parameter that changes the latency changed: tells the host if it did.
@@ -245,6 +270,7 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
             {
                 return kResultFalse;
             }
+            self.shared.keep_program();
             let latency = if self.shared.instance.update_latency() {
                 kLatencyChanged
             } else {

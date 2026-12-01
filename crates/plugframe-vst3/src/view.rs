@@ -12,7 +12,7 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use plugframe::{Editor, HostEdits, OpenEditor, ParentWindow, panics};
+use plugframe::{Editor, HostEdits, OpenEditor, ParentWindow, Preset, panics};
 #[cfg(windows)]
 use vst3::Steinberg::IPlugViewContentScaleSupport;
 #[cfg(windows)]
@@ -368,5 +368,9 @@ impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
         }
         frame.size.set(previous);
         false
+    }
+
+    fn preset_applied(&self, preset: &Preset) {
+        self.shared.preset_applied(preset);
     }
 }

@@ -1,5 +1,6 @@
 //! The factory presets as CLAP hosts see them: a preset-discovery factory beside the plugin factory, whose one provider
-//! lists the presets inside the plugin, each by its index as its load key, and the preset-load extension, which loads
+//! lists the presets inside the plugin, each by its name as its load key, which stays the preset's as presets are added
+//! or reordered, and the preset-load extension, which loads
 //! one by that key on the main thread, as the editor's choice does, and asks the host to read the values again. A
 //! plugin without factory presets has no preset-discovery factory.
 
@@ -133,9 +134,9 @@ impl<'a, P: ClapPlugin> ProviderImpl<'a> for Provider<P> {
         if location != Location::Plugin {
             return Ok(());
         }
-        for (name, key) in listed(P::PRESETS)? {
+        for name in listed(P::PRESETS)? {
             receiver
-                .begin_preset(Some(&name), Some(&key))
+                .begin_preset(Some(&name), Some(&name))
                 .map_err(|_| PluginError::Message(errors::PRESET_REFUSED))?
                 .add_plugin_id(UniversalPluginId::clap(&self.id))
                 .set_flags(Flags::IS_FACTORY_CONTENT);
@@ -144,28 +145,21 @@ impl<'a, P: ClapPlugin> ProviderImpl<'a> for Provider<P> {
     }
 }
 
-/// The load key of the preset at `index`: its index as text.
-fn load_key(index: usize) -> CString {
-    CString::new(index.to_string()).expect(errors::DIGITS_NOT_NUL)
-}
-
-/// Each preset of `presets` as the provider lists it, in order: its name and its load key.
-fn listed(presets: &[Preset]) -> Result<Vec<(CString, CString)>, PluginError> {
+/// The name of each preset of `presets`, in order, as the provider lists it: its name and its load key, which no two
+/// presets share.
+fn listed(presets: &[Preset]) -> Result<Vec<CString>, PluginError> {
     presets
         .iter()
-        .enumerate()
-        .map(|(index, preset)| {
-            let name = CString::new(preset.name)
-                .map_err(|_| PluginError::Message(errors::PRESET_TEXT_NUL))?;
-            Ok((name, load_key(index)))
+        .map(|preset| {
+            CString::new(preset.name).map_err(|_| PluginError::Message(errors::PRESET_TEXT_NUL))
         })
         .collect()
 }
 
 /// The index of the preset of `presets` that `load_key` names.
 fn preset_index(presets: &[Preset], load_key: Option<&CStr>) -> Option<usize> {
-    let index: usize = load_key?.to_str().ok()?.parse().ok()?;
-    (index < presets.len()).then_some(index)
+    let name = load_key?.to_str().ok()?;
+    presets.iter().position(|preset| preset.name == name)
 }
 
 impl<P: ClapPlugin> PluginPresetLoadImpl for MainThread<'_, P> {
@@ -201,31 +195,27 @@ mod tests {
 
     #[test]
     fn the_provider_lists_the_presets_by_name_in_order() {
-        let names: Vec<(String, String)> = listed(&PRESETS)
+        let names: Vec<String> = listed(&PRESETS)
             .into_iter()
             .flatten()
-            .map(|(name, key)| {
-                (
-                    name.to_string_lossy().into_owned(),
-                    key.to_string_lossy().into_owned(),
-                )
-            })
+            .map(|name| name.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(
-            names,
-            [
-                ("Quiet".to_owned(), "0".to_owned()),
-                ("Loud".to_owned(), "1".to_owned())
-            ]
-        );
+        assert_eq!(names, ["Quiet", "Loud"]);
     }
 
     #[test]
-    fn a_preset_s_load_key_is_its_index() {
-        for index in 0..PRESETS.len() {
-            assert_eq!(preset_index(&PRESETS, Some(&load_key(index))), Some(index));
+    fn a_preset_s_load_key_is_its_name_wherever_it_is_listed() {
+        for (index, name) in listed(&PRESETS).into_iter().flatten().enumerate() {
+            assert_eq!(preset_index(&PRESETS, Some(&name)), Some(index));
         }
-        assert_eq!(preset_index(&PRESETS, Some(c"2")), None);
+        // A preset added before it leaves a kept key naming the same preset.
+        const REORDERED: [Preset; 3] = [
+            Preset::new("Wide", &[]),
+            Preset::new("Loud", &[]),
+            Preset::new("Quiet", &[]),
+        ];
+        assert_eq!(preset_index(&REORDERED, Some(c"Loud")), Some(1));
+        assert_eq!(preset_index(&PRESETS, Some(c"1")), None);
         assert_eq!(preset_index(&PRESETS, Some(c"loud")), None);
         assert_eq!(preset_index(&PRESETS, None), None);
     }

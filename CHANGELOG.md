@@ -13,8 +13,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   `Parameters::groups` and `Parameters::group` give the groups and a parameter's.
 - VST3 and CLAP hosts list the factory presets: a VST3 plugin has them as the root unit's program list, chosen by a
   program change parameter listed after the bypass, and a CLAP plugin through a preset-discovery provider and the
-  preset-load extension. Choosing one sets the parameters as the editor's choice does. A parameter whose id hashes to
-  the program change parameter's numeric id does not build.
+  preset-load extension, each preset by its name. Choosing one sets the parameters as the editor's choice does. The
+  program change parameter is at the preset chosen last, in the host or the editor; once a preset is chosen or a state
+  restored, setting it to the one it is at, as a host syncing its values does, leaves the parameters as they are. A
+  parameter whose id hashes to the program change parameter's numeric id does not build, nor do two factory presets of
+  one name.
 - `plugframe-ui`: an app opens the plugin's editor in a window of its own with `EguiEditor::run(Standalone)`, which
   takes the keys and gives egui the files dropped on it; `Frame::open_window` opens a window beside the editor, over
   the host's, that closes with it; `Frame::fit_size` gives the largest size that fits the screen the editor is on; and
@@ -30,6 +33,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `Parameter` has a new public field, `group`, so a `Parameter` written as a struct literal no longer builds: make it
+  with `Parameter::new` and its `with_*` methods, or end the literal with `..Parameter::new(..)`.
 - A host's automation within a block reaches the processor at its frame: plugframe splits the block at each change
   (a VST3 queue's points, a CLAP event's time, an AU's buffer offset), at most 32 times a block, the changes past the
   last split taking effect there. The processor's contract is the same, each part read as a block; the host bypass
