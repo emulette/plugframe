@@ -28,8 +28,9 @@ const LIMITS: ResizeLimits = ResizeLimits {
 /// The zooms the editor offers.
 const ZOOMS: [f32; 3] = [1.0, 1.5, 2.0];
 
-/// The About window's size, in logical pixels.
+/// The About window's size, in logical pixels, and its title, which opens and closes it.
 const ABOUT: Vec2 = vec2(300.0, 120.0);
+const ABOUT_TITLE: &str = "About plugframe Probe";
 
 /// What the editor shows.
 pub struct Shown {
@@ -81,7 +82,7 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
             zoom(ui, frame);
             widgets::presets(ui, frame, &PRESETS);
             if ui.button("About").clicked() {
-                frame.open_window("About plugframe Probe", ABOUT, about);
+                frame.open_window(ABOUT_TITLE, ABOUT, about);
             }
         });
         ui.label(match frame.fit_size() {
@@ -119,13 +120,16 @@ fn zoom(ui: &mut Ui, frame: &mut Frame<'_, Shown>) {
     });
 }
 
-/// The About window: a window beside the editor, over the host's.
-fn about(ui: &mut Ui, _shown: &mut Shown, _frame: &mut Frame<'_, Shown>) {
+/// The About window: a window beside the editor, over the host's, which a click or Esc closes.
+fn about(ui: &mut Ui, _shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     egui::CentralPanel::default().show(ui, |ui| {
         ui.heading("plugframe Probe");
         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-        ui.label("A window beside the editor: it closes with it.");
+        ui.label("A window beside the editor: a click or Esc closes it.");
     });
+    if ui.input(|input| input.pointer.primary_clicked() || input.key_pressed(egui::Key::Escape)) {
+        frame.close_window(ABOUT_TITLE);
+    }
 }
 
 /// What the editor shows of the last clip analysed and of what the processor last saw of the host, a line each.

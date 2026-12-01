@@ -144,7 +144,7 @@ and the instance keeps it while it lives, so each window opens as the last was l
 (`with_zoom`). It redraws when the host automates a parameter or when what it shows changed (`redraw_when`), opens the
 system's menus and dialogs, and can have the processor start over (`reset_processor`). It knows the largest size that
 fits the screen it is on (`Frame::fit_size`), and opens windows beside it, over the host's, as an About window
-(`Frame::open_window`). An app opens the same editor in a window of its own (`EguiEditor::run`), which takes the keys
+(`Frame::open_window`), which it or they can close (`Frame::close_window`). An app opens the same editor in a window of its own (`EguiEditor::run`), which takes the keys
 and the files dropped on it; the app's menu bar, files and bundle are the app's.
 
 **Formats.** VST3 and CLAP from one library; Audio Unit v2 on macOS, linked with plugframe-glue's C++ and the

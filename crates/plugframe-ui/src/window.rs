@@ -93,6 +93,8 @@ pub(crate) enum Kind<S> {
     Standalone,
     /// A window the editor opened beside it, laid out by its own update, over the window `over` that opened it.
     Beside {
+        /// Its title, which the editor knows it by.
+        title: String,
         update: RefCell<Box<Update<S>>>,
         over: PlatformHandle,
         /// It opened from the editor in a host's view, or from a window beside it: the host's menus come before its keys.
@@ -105,11 +107,13 @@ pub(crate) enum Kind<S> {
 }
 
 /// What a window knows of a window it opened beside it, which that one keeps up to date: whether it is still open, as
-/// baseview does not say on macOS, and its handle, to bring it to the front.
+/// baseview does not say on macOS, and its handle, to bring it to the front; and what it asks of that one, to close,
+/// which that window does itself, as a window closes only once its own handlers are done.
 #[derive(Default)]
 pub(crate) struct Tracked {
     open: Cell<bool>,
     handle: RefCell<Option<PlatformHandle>>,
+    close: Cell<bool>,
 }
 
 /// The windows a window opened beside it, which hide, show and close with it.
@@ -477,6 +481,7 @@ impl<S: 'static> EditorWindow<S> {
             resize: None,
             after: Vec::new(),
             windows: Vec::new(),
+            closing: Vec::new(),
         };
         let output = {
             let mut content = self.content.borrow_mut();
@@ -508,6 +513,7 @@ impl<S: 'static> EditorWindow<S> {
                 asked.resize = pass.resize.or(asked.resize);
                 asked.after.extend(pass.after);
                 asked.windows.extend(pass.windows);
+                asked.closing.extend(pass.closing);
             })
         };
         let repaint = output
@@ -558,10 +564,32 @@ impl<S: 'static> EditorWindow<S> {
             run(&self.window, &self.context, &self.content);
             self.window.request_redraw();
         }
+        for title in asked.closing {
+            self.close(&title);
+        }
         for window in asked.windows {
             self.open_beside(window);
         }
         Ok(())
+    }
+
+    /// Closes this window if it is a window beside the editor titled `title`, or else asks the open window of that title
+    /// beside this one to close.
+    fn close(&self, title: &str) {
+        if let Kind::Beside { title: own, .. } = &self.kind
+            && own == title
+        {
+            self.window.request_close();
+            return;
+        }
+        if let Some(open) = self
+            .beside
+            .borrow()
+            .iter()
+            .find(|open| open.title == title && open.tracked.open.get())
+        {
+            open.tracked.close.set(true);
+        }
     }
 
     /// Opens `asked` beside this window, over it, or brings the window of its title to the front.
@@ -580,6 +608,7 @@ impl<S: 'static> EditorWindow<S> {
             .with_resizable(false);
         let tracked = Rc::new(Tracked::default());
         let kind = Kind::Beside {
+            title: asked.title.clone(),
             update: RefCell::new(asked.update),
             over: self.window.platform_handle(),
             in_host: host_menus(&self.kind),
@@ -891,6 +920,13 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
 
     fn on_timer(&self, _timer: &TimerHandle) {
         panics::caught((), || {
+            // The window that opened this one asked it to close.
+            if let Kind::Beside { tracked, .. } = &self.kind
+                && tracked.close.get()
+            {
+                self.window.request_close();
+                return;
+            }
             if !view::window_shows(&self.window) {
                 return;
             }

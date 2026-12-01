@@ -12,6 +12,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Plugin::LOG_CRATES` names crates besides the plugin's own, as its screen's or measurement's, whose lines its log keeps
   from `info` up; `logging::start_with_crates` does the same for a standalone app. Other crates log their warnings and
   errors, as before.
+- `plugframe-ui`: `Frame::close_window` closes a window `Frame::open_window` opened, by its title, from its own update,
+  as an About window that closes on a click or Esc, or from the editor's; it can be opened again. The probe's About window
+  closes so.
 
 ### Fixed
 

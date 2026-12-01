@@ -29,6 +29,8 @@ pub(crate) struct Asked<S> {
     pub(crate) resize: Option<Vec2>,
     pub(crate) after: Vec<After<S>>,
     pub(crate) windows: Vec<Auxiliary<S>>,
+    /// The titles of the windows to close.
+    pub(crate) closing: Vec<String>,
 }
 
 /// One frame of the editor whose state is `S`.
@@ -42,6 +44,7 @@ pub struct Frame<'a, S> {
     resize: Option<Vec2>,
     after: Vec<After<S>>,
     windows: Vec<Auxiliary<S>>,
+    closing: Vec<String>,
 }
 
 /// The largest size an editor in a view of `view` logical pixels can have within a screen's work area of `work`, its
@@ -66,6 +69,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             resize: None,
             after: Vec::new(),
             windows: Vec::new(),
+            closing: Vec::new(),
         }
     }
 
@@ -111,6 +115,13 @@ impl<'a, S: 'static> Frame<'a, S> {
         });
     }
 
+    /// Closes the window titled `title` once the frame is drawn: this frame's window if it is a window `open_window`
+    /// opened under that title, as an About window that closes on a click or Esc, or else the window of that title this
+    /// frame's window opened. No window of the title, nothing. A window closed can be opened again under its title.
+    pub fn close_window(&mut self, title: impl Into<String>) {
+        self.closing.push(title.into());
+    }
+
     /// Opens the system's menu of `items` under `anchor`, in points, once the frame is drawn, over the host's windows,
     /// so it is not cut to the editor; once the menu closes, `chosen` gets the item chosen and the editor's state.
     pub fn menu<T: 'static>(
@@ -145,6 +156,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             resize: self.resize,
             after: self.after,
             windows: self.windows,
+            closing: self.closing,
         }
     }
 }

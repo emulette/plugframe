@@ -118,7 +118,8 @@ editor takes (a host's window, or the editor's own); some hosts put a larger edi
 it, so the editor fits the sizes it asks for in it. `frame.open_window(title, size, update)` opens a window beside the
 editor, laid out by `update` with the editor's state, over the host's window, drawn again when the editor is; it hides,
 shows and closes with the editor, or closes when the user closes it, and a window of an open title comes to the front
-instead.
+instead. `frame.close_window(title)` closes it from code: in its own `update`, as an About window that closes on a click
+or Esc, or in the editor's.
 
 An app opens the same editor in a window of its own with `editor.run(Standalone::new(title))`, which runs on the main
 thread until the user closes the window; `with_min_size` and `with_resizable` set the window, and `with_parameters`
