@@ -79,6 +79,21 @@ pub unsafe extern "C" fn plugframe_analysis_add(
     });
 }
 
+/// The host ended the run over the clips selected.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_analysis_end_run(plugin: *const PfPlugin) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        if let Some(analysis) = unsafe { glued(plugin) }.analysis().as_mut() {
+            analysis.end_run();
+        }
+    });
+}
+
 /// The clip ends, after a begin that returned true.
 ///
 /// # Safety
@@ -107,8 +122,8 @@ mod tests {
     use crate::abi::plugin::{new, plugframe_free};
 
     thread_local! {
-        /// What the test plugin's analysis saw: each clip's frames, and the runs begun.
-        static SEEN: Rc<RefCell<(Vec<usize>, usize)>> = Rc::default();
+        /// What the test plugin's analysis saw: each clip's frames, and the runs begun and ended.
+        static SEEN: Rc<RefCell<(Vec<usize>, usize, usize)>> = Rc::default();
     }
 
     struct Counting;
@@ -132,6 +147,10 @@ mod tests {
         }
 
         fn end_clip(&mut self) {}
+
+        fn end_run(&mut self) {
+            SEEN.with(|seen| seen.borrow_mut().2 += 1);
+        }
     }
 
     struct Passing;
@@ -181,8 +200,9 @@ mod tests {
             plugframe_analysis_add(plugin, inputs.as_ptr(), 2, 10);
             plugframe_analysis_end(plugin);
             assert!(!plugframe_analysis_begin(plugin, 48_000.0, 6));
+            plugframe_analysis_end_run(plugin);
             plugframe_free(plugin);
         }
-        SEEN.with(|seen| assert_eq!(*seen.borrow(), (vec![74], 1)));
+        SEEN.with(|seen| assert_eq!(*seen.borrow(), (vec![74], 1, 1)));
     }
 }

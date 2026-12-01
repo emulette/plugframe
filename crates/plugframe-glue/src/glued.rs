@@ -58,6 +58,8 @@ pub trait Glued {
     fn editor(&self) -> Option<Box<dyn Editor>>;
     /// The context the editor reads and changes the instance through, its edits reaching the host through `host`.
     fn editor_context(&self, host: Rc<dyn HostEdits>) -> EditorContext;
+    /// Gives the plugin its context outside the editor, its edits reaching the host through `host`.
+    fn host_context(&self, host: Rc<dyn HostEdits>);
     /// The instance's analysis, made the first time; `None` for a plugin without one.
     fn analysis(&self) -> RefMut<'_, Option<Box<dyn Analysis>>>;
 }
@@ -203,6 +205,12 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn editor_context(&self, host: Rc<dyn HostEdits>) -> EditorContext {
         self.instance.editor_context(host)
+    }
+
+    fn host_context(&self, host: Rc<dyn HostEdits>) {
+        self.instance
+            .plugin
+            .host_context(self.instance.editor_context(host));
     }
 
     fn analysis(&self) -> RefMut<'_, Option<Box<dyn Analysis>>> {

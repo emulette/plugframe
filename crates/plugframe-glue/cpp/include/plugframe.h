@@ -149,6 +149,9 @@ bool plugframe_set_normalized(const PfPlugin* plugin, uint32_t index, double val
 void plugframe_set_bypass(const PfPlugin* plugin, bool bypassed);
 /// Gives the callbacks the editor's edits reach the host by; they may be called until the instance is freed.
 void plugframe_set_edits(const PfPlugin* plugin, PfEdits edits);
+/// Gives the plugin its context outside the editor, whose edits reach the host through the callbacks plugframe_set_edits
+/// gave; on the host's main thread, once the host's parameters are there to take them.
+void plugframe_host_connected(const PfPlugin* plugin);
 
 /// Sets up processing for channels channels, mono or stereo; whether the plugin can run so. Not called during
 /// plugframe_process.
@@ -194,6 +197,8 @@ void plugframe_analysis_run(const PfPlugin* plugin);
 bool plugframe_analysis_begin(const PfPlugin* plugin, double sample_rate, uint32_t channels);
 void plugframe_analysis_add(const PfPlugin* plugin, const float* const* inputs, uint32_t channels, uint32_t frames);
 void plugframe_analysis_end(const PfPlugin* plugin);
+/// The host ended the run.
+void plugframe_analysis_end_run(const PfPlugin* plugin);
 
 /// The size the plugin's editor opens at; zero for a plugin without one.
 PfSize plugframe_editor_size(const PfPlugin* plugin);

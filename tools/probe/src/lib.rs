@@ -4,20 +4,22 @@
 //! automatable, and changing it tells the host the new latency. Each parameter is in a group of its own. It has factory
 //! presets, an analysis AudioSuite plugin that notes the peak of each clip, and an editor that shows what the processor
 //! last saw of the host, to check a host against. A project's state keeps the editor's zoom, which the editor opens at.
+//! An AAX instance keeps its context outside the editor on the main thread, through which its analysis, as a run of
+//! clips ends, sets the gain that would bring the last clip's peak to -6 dBFS; the log says on which threads.
 mod analysis;
 mod editor;
 mod errors;
 mod seen;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use analysis::{ClipPeak, LastPeak};
 use seen::Seen;
 
 use plugframe::{
-    Analysis, Automation, Block, Editor, Param, Parameter, Parameters, Plugin, PluginError, Preset,
-    Processor, Range, Setup, Smoothed, StateKind,
+    Analysis, Automation, Block, Editor, EditorContext, Param, Parameter, Parameters, Plugin,
+    PluginError, Preset, Processor, Range, Setup, Smoothed, StateKind,
 };
 use plugframe_clap::ClapPlugin;
 use plugframe_clap::features;
@@ -67,7 +69,12 @@ pub struct Probe {
     seen: Arc<Seen>,
     /// The editor's zoom, as the bits of an `f32`: the editor keeps it, and a project's state saves it.
     zoom: Arc<AtomicU32>,
+    /// Which instance it is, by which its context outside the editor is kept.
+    id: u64,
 }
+
+/// The next instance's id.
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 impl Probe {
     /// The peak of the last clip analysed, in dBFS; `None` before one was.
@@ -92,6 +99,7 @@ impl Plugin for Probe {
             last_peak: Arc::default(),
             seen: Arc::default(),
             zoom: Arc::new(AtomicU32::new(1f32.to_bits())),
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
         }
     }
 
@@ -157,7 +165,19 @@ impl Plugin for Probe {
     }
 
     fn analysis(&self) -> Option<Box<dyn Analysis>> {
-        Some(Box::new(ClipPeak::new(Arc::clone(&self.last_peak))))
+        Some(Box::new(ClipPeak::new(
+            Arc::clone(&self.last_peak),
+            self.id,
+        )))
+    }
+
+    /// Kept on the main thread, where it is given, for the analysis to set the gain through as a run ends.
+    fn host_context(&self, context: EditorContext) {
+        log::info!(
+            "context outside the editor given on thread {:?}",
+            std::thread::current().id()
+        );
+        analysis::keep_context(self.id, context);
     }
 }
 
@@ -223,13 +243,54 @@ impl Processor for GainProcessor {
     }
 }
 
+impl Drop for Probe {
+    fn drop(&mut self) {
+        analysis::drop_context(self.id);
+    }
+}
+
 plugframe_vst3::export!(Probe);
 plugframe_clap::export!(Probe);
 plugframe_glue::export!(Probe);
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
+    use plugframe::HostEdits;
+    use plugframe::wrapper::Instance;
+
     use super::*;
+
+    /// A host that takes the edits and asks for no size.
+    struct Taking;
+
+    impl HostEdits for Taking {
+        fn begin(&self, _index: usize) {}
+
+        fn perform(&self, _index: usize, _normalized: f64) {}
+
+        fn end(&self, _index: usize) {}
+
+        fn resize(&self, _width: f64, _height: f64) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_run_s_end_sets_the_gain_through_the_context_outside_the_editor() {
+        let instance = Instance::<Probe>::new();
+        instance
+            .plugin
+            .host_context(instance.editor_context(Rc::new(Taking)));
+        let mut analysis = instance.plugin.analysis().expect(errors::TEST_ANALYSIS);
+        assert!(analysis.begin_clip(48_000.0, 1));
+        analysis.add(&[&[0.5, -0.25]]);
+        analysis.end_clip();
+        analysis.end_run();
+        // A peak of 0.5, -6.02 dBFS, wants 0.02 dB more to be at -6 dBFS.
+        assert!((instance.parameters.value(GAIN) - 0.0206).abs() < 0.001);
+    }
 
     #[test]
     fn a_project_keeps_the_editor_s_zoom_and_the_editor_opens_at_it() {

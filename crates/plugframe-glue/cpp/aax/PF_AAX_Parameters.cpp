@@ -284,16 +284,20 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 
 	// The analysis AudioSuite plugin processes nothing: it hands the clips it analyses to the plugin through the host
 	// processor.
+	// The plugin's edits outside its editor reach the parameters just added, as the editor's do; it gets their context
+	// once it knows its role.
 	AAX_CString effect;
 	if (Controller()->GetEffectID(&effect) == AAX_SUCCESS && effect == AAX_CString(cPF_AnalysisEffectID))
 	{
 		plugframe_set_role(mPlugin, PF_ROLE_ANALYSIS);
+		plugframe_host_connected(mPlugin);
 		PushValues();
 		return AAX_SUCCESS;
 	}
 	AAX_CBoolean audioSuite = false;
 	if (Controller()->GetIsAudioSuite(&audioSuite) == AAX_SUCCESS && audioSuite)
 		plugframe_set_role(mPlugin, PF_ROLE_AUDIOSUITE);
+	plugframe_host_connected(mPlugin);
 	AAX_EStemFormat stemFormat = AAX_eStemFormat_Mono;
 	AAX_Result result = Controller()->GetOutputStemFormat(&stemFormat);
 	if (result != AAX_SUCCESS)
@@ -355,6 +359,10 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	    inNotificationDataSize == sizeof(int32_t) &&
 	    *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_BeginPassGroup)
 		plugframe_analysis_run(mPlugin);
+	if (inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
+	    inNotificationDataSize == sizeof(int32_t) &&
+	    *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_EndPassGroup)
+		plugframe_analysis_end_run(mPlugin);
 	// Pro Tools 2021.10 and later tell a plugin that observes the transport state whether it records; the render
 	// call's transport does not.
 	if (inNotificationType == AAX_eNotificationEvent_TransportStateChanged && inNotificationData &&

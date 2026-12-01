@@ -109,6 +109,53 @@ pub unsafe extern "C" fn plugframe_editor_close(editor: *mut PfEditor) {
     });
 }
 
+/// Gives the plugin its context outside its editor (`Plugin::host_context`), its edits reaching the host through the
+/// callbacks `plugframe_set_edits` gave, as the editor's do; on the host's main thread, once those are given.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_host_connected(plugin: *const PfPlugin) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        let plugin = unsafe { &*plugin };
+        let host = Rc::new(InstanceHost {
+            edits: plugin.edits.get(),
+        });
+        plugin.glued().host_context(host);
+    });
+}
+
+/// What the glue's host does for the instance outside its editor: its edits, and no size to ask for.
+struct InstanceHost {
+    edits: Option<PfEdits>,
+}
+
+impl HostEdits for InstanceHost {
+    fn begin(&self, index: usize) {
+        if let Some(edits) = self.edits {
+            (edits.begin)(edits.context, index as u32);
+        }
+    }
+
+    fn perform(&self, index: usize, normalized: f64) {
+        if let Some(edits) = self.edits {
+            (edits.perform)(edits.context, index as u32, normalized);
+        }
+    }
+
+    fn end(&self, index: usize) {
+        if let Some(edits) = self.edits {
+            (edits.end)(edits.context, index as u32);
+        }
+    }
+
+    fn resize(&self, _width: f64, _height: f64) -> bool {
+        false
+    }
+}
+
 /// What the glue's host does for the open editor.
 struct GlueHost {
     edits: Option<PfEdits>,
@@ -136,5 +183,111 @@ impl HostEdits for GlueHost {
 
     fn resize(&self, width: f64, height: f64) -> bool {
         (self.resizer.resize)(self.resizer.context, PfSize { width, height })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use plugframe::{
+        Block, EditorContext, Param, Parameter, Parameters, Plugin, PluginError, Processor, Range,
+        Setup,
+    };
+
+    use super::*;
+    use crate::abi::plugin::{new, plugframe_free, plugframe_set_edits};
+
+    const PARAMETERS: [Parameter; 1] = [Parameter::new(
+        "gain",
+        "Gain",
+        Range::Linear {
+            min: -24.0,
+            max: 12.0,
+        },
+        0.0,
+    )];
+    const GAIN: Param<f64> = Param::new(&PARAMETERS, 0);
+
+    thread_local! {
+        /// The context the test plugin was given outside its editor.
+        static CONTEXT: RefCell<Option<EditorContext>> = const { RefCell::new(None) };
+        /// What reached the glue's callbacks: each edit's kind and parameter.
+        static EDITS: RefCell<Vec<(&'static str, u32)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    extern "C" fn begin(_context: *mut c_void, index: u32) {
+        EDITS.with(|edits| edits.borrow_mut().push(("begin", index)));
+    }
+
+    extern "C" fn perform(_context: *mut c_void, index: u32, _normalized: f64) {
+        EDITS.with(|edits| edits.borrow_mut().push(("perform", index)));
+    }
+
+    extern "C" fn end(_context: *mut c_void, index: u32) {
+        EDITS.with(|edits| edits.borrow_mut().push(("end", index)));
+    }
+
+    struct Passing;
+
+    impl Processor for Passing {
+        fn process(&mut self, _block: &mut Block<'_, '_>) {}
+
+        fn reset(&mut self) {}
+    }
+
+    struct Connected;
+
+    impl Plugin for Connected {
+        const NAME: &'static str = "Connected";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Connected
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn host_context(&self, context: EditorContext) {
+            CONTEXT.with(|kept| *kept.borrow_mut() = Some(context));
+        }
+    }
+
+    #[test]
+    fn edits_outside_the_editor_reach_the_host_as_the_editor_s_do() {
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
+        unsafe {
+            let plugin = new::<Connected>(c"test".as_ptr());
+            plugframe_set_edits(
+                plugin,
+                PfEdits {
+                    context: ptr::null_mut(),
+                    begin,
+                    perform,
+                    end,
+                },
+            );
+            plugframe_host_connected(plugin);
+            CONTEXT.with(|kept| {
+                let kept = kept.borrow();
+                let context = kept.as_ref().expect(crate::errors::TEST_CONTEXT_GIVEN);
+                context.edit(GAIN, -6.0);
+                assert_eq!(context.value(GAIN), -6.0);
+            });
+            CONTEXT.with(|kept| kept.borrow_mut().take());
+            plugframe_free(plugin);
+        }
+        EDITS.with(|edits| {
+            assert_eq!(*edits.borrow(), [("begin", 0), ("perform", 0), ("end", 0)]);
+        });
     }
 }

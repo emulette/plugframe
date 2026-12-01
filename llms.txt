@@ -42,7 +42,9 @@ targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are
   `save` gives the same bytes), `editor`, `analysis`, `LOG_CRATES`, `GAIN_REDUCTION_METER` (shows the host the gain the
   processor lowers, from `Processor::gain_reduction`: Pro Tools' gain reduction meter, for AAX, which takes 1 less the
   gain, from 0 for none toward 1). An AAX .tfx preset holds a project's state, so `restore` gets a project's bytes as a
-  `StateKind::Preset`: take from them what a preset holds.
+  `StateKind::Preset`: take from them what a preset holds. `host_context(context)` gives, on the host's main thread, the
+  instance's `EditorContext` outside its editor (AAX only, as the instance is set up), whose edits reach the host as the
+  editor's; keep it on that thread, as in a `thread_local` by instance. `Analysis::end_run` follows a run's last clip.
 - Name each parameter with a typed handle made from the list as a constant: `const GAIN: Param<f64> =
   Param::new(&PARAMETERS, 0)`; `f64` reads a linear, logarithmic or skewed range, `i32` steps, `bool` a toggle, `usize`
   a choice's index, and a type that does not fit the range fails the build. `Param::bypass(&PARAMETERS)` is the host

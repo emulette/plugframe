@@ -14,4 +14,9 @@ pub trait Analysis {
     fn add(&mut self, channels: &[&[f32]]);
 
     fn end_clip(&mut self);
+
+    /// The host ended the run: AAX's end of a pass group, which Pro Tools tells the instance's data model of, as it tells
+    /// it of the start. Where its results set parameters, this is where an analysis hands them over, as through the
+    /// context `Plugin::host_context` gave, on the host's main thread if the host tells it there.
+    fn end_run(&mut self) {}
 }

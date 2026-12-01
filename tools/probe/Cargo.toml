@@ -37,6 +37,7 @@ crate-type = ["lib", "cdylib", "staticlib"]
 workspace = true
 
 [dependencies]
+log = "0.4.35"
 plugframe.workspace = true
 plugframe-clap.workspace = true
 plugframe-glue.workspace = true

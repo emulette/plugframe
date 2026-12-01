@@ -1251,6 +1251,7 @@ dependencies = [
 name = "plugframe-probe"
 version = "0.1.1"
 dependencies = [
+ "log",
  "plugframe",
  "plugframe-clap",
  "plugframe-glue",

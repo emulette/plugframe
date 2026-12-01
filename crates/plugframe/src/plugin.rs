@@ -5,7 +5,7 @@ use std::error::Error;
 
 use crate::analysis::Analysis;
 use crate::block::Block;
-use crate::editor::Editor;
+use crate::editor::{Editor, EditorContext};
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 use crate::preset::Preset;
@@ -121,6 +121,13 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     fn save(&self, _kind: StateKind) -> Vec<u8> {
         Vec::new()
     }
+
+    /// Gives the instance's context outside its editor, on the host's main thread: edits made through it reach the host
+    /// as the editor's do (`begin`, `set_value`, `end`, or `edit`), for what sets the parameters without the editor, as
+    /// an analysis that hands its results to an insert. The context is the main thread's: keep it there, as in a
+    /// `thread_local`, with what knows which instance it is. AAX gives it as the instance is set up; VST3, CLAP and AU
+    /// hosts do not yet. Nothing by default.
+    fn host_context(&self, _context: EditorContext) {}
 
     /// Takes back what `save` gave, after plugframe restored the parameters. A preset's may come in what `save` gave for
     /// a project: Pro Tools keeps one state for its sessions and its .tfx presets, so an AAX plugin's .tfx preset comes
