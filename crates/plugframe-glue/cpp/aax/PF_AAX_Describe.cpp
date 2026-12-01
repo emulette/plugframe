@@ -3,7 +3,8 @@
 // sounds; for a plugin with a processing AudioSuite plugin, each version runs offline as AudioSuite too, with the same
 // processing. A plugin with an analysis has an
 // analysis AudioSuite plugin too, an effect of its own, which hands the clips selected to it through the host
-// processor. Each window is the plugin's editor.
+// processor. Each window is the plugin's editor. A plugin that shows its gain reduction has Pro Tools' gain reduction
+// meter, in its mixer and inserts.
 
 #include <string>
 
@@ -15,6 +16,7 @@
 #include "PF_AAX_Config.h"
 #include "PF_AAX_GUI.h"
 #include "PF_AAX_HostProcessor.h"
+#include "PF_AAX_Ids.h"
 #include "PF_AAX_Parameters.h"
 
 namespace
@@ -48,8 +50,12 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 	err = component->AddAudioOut(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mAudioOutputs));
 	err = component->AddAudioBufferLength(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mNumSamples));
 	err = component->AddClock(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mClock));
-	err = component->AddPrivateData(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mMeters), sizeof(float),
-	                                AAX_ePrivateDataOptions_DefaultOptions);
+	// The gain reduction meter's tap, for a plugin that shows it; otherwise a placeholder.
+	if (plugframe_gain_reduction_meter())
+		err = component->AddMeters(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mMeters), &cPF_GainReductionMeterID, 1);
+	else
+		err = component->AddPrivateData(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mMeters), sizeof(float),
+		                                AAX_ePrivateDataOptions_DefaultOptions);
 	err = component->AddPrivateData(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mPrivateData),
 	                                sizeof(AAX_SInstrumentPrivateData), AAX_ePrivateDataOptions_DefaultOptions);
 	err = component->AddDataInPort(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mCurrentStateNum), sizeof(uint64_t));
@@ -134,6 +140,15 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 		return AAX_ERROR_NULL_OBJECT;
 	err = properties->AddProperty(AAX_eProperty_ObservesTransportState, true);
 	err = effect->SetProperties(properties);
+	if (plugframe_gain_reduction_meter())
+	{
+		AAX_IPropertyMap* const meter = effect->NewPropertyMap();
+		if (!meter)
+			return AAX_ERROR_NULL_OBJECT;
+		err = meter->AddProperty(AAX_eProperty_Meter_Type, AAX_eMeterType_CLGain);
+		err = meter->AddProperty(AAX_eProperty_Meter_Orientation, AAX_eMeterOrientation_TopRight);
+		err = effect->AddMeterDescription(cPF_GainReductionMeterID, "Gain Reduction", meter);
+	}
 	err = outCollection->AddEffect(cPF_EffectID, effect);
 #if PF_AAX_HAS_ANALYSIS
 	err = DescribeAnalysis(outCollection);

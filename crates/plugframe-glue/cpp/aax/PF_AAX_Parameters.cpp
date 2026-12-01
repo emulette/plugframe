@@ -1,6 +1,7 @@
 #include "PF_AAX_Parameters.h"
 
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -231,6 +232,7 @@ AAX_CEffectParameters* AAX_CALLBACK PF_AAX_Parameters::Create()
 PF_AAX_Parameters::PF_AAX_Parameters()
 	: mPlugin(plugframe_new("AAX"))
 	, mChannels(1)
+	, mGainReductionMeter(plugframe_gain_reduction_meter())
 {
 	plugframe_glue_abi_5();
 	plugframe_set_edits(mPlugin, PfEdits{ this, &PF_AAX_Parameters::Begin, &PF_AAX_Parameters::Perform,
@@ -432,6 +434,9 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 	}
 	plugframe_process(mPlugin, ioRenderInfo->mAudioInputs, ioRenderInfo->mAudioOutputs, mChannels,
 	                  static_cast<uint32_t>(*ioRenderInfo->mNumSamples), transport);
+	// The gain reduction meter takes one value a buffer, from 0 for none toward 1, as 1 less the gain.
+	if (mGainReductionMeter)
+		*ioRenderInfo->mMeters[0] = 1.0f - std::pow(10.0f, -plugframe_gain_reduction(mPlugin) / 20.0f);
 }
 
 void PF_AAX_Parameters::Begin(void* context, uint32_t index)

@@ -80,6 +80,8 @@ pub struct Bypassable<T: Processor> {
     changes: Vec<Change>,
     /// How many changes the host gave for the next block, which orders those at one frame.
     given: usize,
+    /// The most the processor lowered the gain over the last block's parts it processed unbypassed, in decibels.
+    reduction: f32,
 }
 
 impl<T: Processor> Bypassable<T> {
@@ -105,6 +107,7 @@ impl<T: Processor> Bypassable<T> {
             reset_request: None,
             changes: Vec::with_capacity(CHANGES),
             given: 0,
+            reduction: 0.0,
         }
     }
 
@@ -194,6 +197,7 @@ impl<T: Processor> Bypassable<T> {
         let mut next = 0;
         let mut splits = 0;
         let mut start = 0;
+        self.reduction = 0.0;
         while start < frames {
             // Past the last split, every change left takes effect here.
             while let Some(change) = self
@@ -232,6 +236,9 @@ impl<T: Processor> Bypassable<T> {
             );
             starts_over = false;
             self.processor.process(&mut block);
+            if !bypassed {
+                self.reduction = self.reduction.max(self.processor.gain_reduction());
+            }
             self.mix(&mut slices[..count], end - start, bypassed);
             start = end;
         }
@@ -269,6 +276,12 @@ impl<T: Processor> Bypassable<T> {
             transport.beats = transport.beats.map(|beats| beats + quarters);
         }
         transport
+    }
+
+    /// How far the processor lowered the gain over the last block, in decibels: the most of the block's parts, 0 for the
+    /// parts processed while bypassed, whose output is not heard.
+    pub fn gain_reduction(&self) -> f32 {
+        self.reduction
     }
 
     /// Clears the delay lines and resets the processor, as at the start; the bypass stays as it is. Allocates nothing.
@@ -472,6 +485,44 @@ mod tests {
             play(&mut processor, &parameters, &[1.0, 2.0, 3.0, 4.0]),
             [0.0, 0.0, 3.0, 4.0]
         );
+    }
+
+    /// Lowers the gain by as many decibels as its level reads, in each part.
+    struct Reducing(f32);
+
+    impl Processor for Reducing {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            self.0 = block.plain(0usize) as f32;
+        }
+
+        fn reset(&mut self) {}
+
+        fn gain_reduction(&self) -> f32 {
+            self.0
+        }
+    }
+
+    #[test]
+    fn a_block_s_gain_reduction_is_the_most_of_its_parts_heard() {
+        let parameters = Parameters::new(&LEVEL);
+        let mut processor = Bypassable::new(Reducing(0.0), 1, 0, 64, 48_000.0, false);
+        let play = |processor: &mut Bypassable<Reducing>| {
+            let mut samples = [0.0; 32];
+            processor.process(
+                &mut [samples.as_mut_slice()],
+                &parameters,
+                Transport::default(),
+                ProcessMode::Realtime,
+            );
+            processor.gain_reduction()
+        };
+        processor.change_at(&parameters, 0, 0, 0.25);
+        processor.change_at(&parameters, 0, 10, 0.5);
+        processor.change_at(&parameters, 0, 20, 0.1);
+        assert_eq!(play(&mut processor), 50.0);
+        assert_eq!(play(&mut processor), 10.0, "each block's own");
+        processor.change_at(&parameters, parameters.bypass_index(), 0, 1.0);
+        assert_eq!(play(&mut processor), 0.0, "a bypassed block's is not heard");
     }
 
     /// Notes, for each block, whether it started over.

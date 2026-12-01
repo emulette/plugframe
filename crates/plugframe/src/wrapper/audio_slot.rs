@@ -90,4 +90,14 @@ impl<T: Processor> AudioSlot<T> {
             active.process(channels, parameters, transport, mode);
         }
     }
+
+    /// On the audio thread, after `process`: how far the processor lowered the gain over the block, in decibels
+    /// (`Bypassable::gain_reduction`); 0 while processing is not active, or is being set up.
+    pub fn gain_reduction(&self) -> f32 {
+        self.0
+            .try_borrow()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(Bypassable::gain_reduction))
+            .unwrap_or(0.0)
+    }
 }

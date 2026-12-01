@@ -63,6 +63,8 @@ Pro Tools (AAX, Pro Tools Developer):
 - AudioSuite: the processing AudioSuite plugin renders the same as the insert, aligned; the log names its instance's
   role AudioSuite and its processing Offline, while an insert's processing is Realtime.
 - Analysis: the analysis AudioSuite plugin's Analyze shows the last clip's peak in the editor.
+- Gain reduction: the gain at -6 dB shows 6 dB in the insert's and the mixer's gain reduction meter, and none while
+  bypassed or at 0 dB and above.
 - A control surface, if there is one: the short names, and the gain in steps of 0.1 dB.
 
 Logic Pro (AU):

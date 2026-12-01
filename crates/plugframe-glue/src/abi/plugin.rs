@@ -379,6 +379,20 @@ pub unsafe extern "C" fn plugframe_process(
     });
 }
 
+/// On the audio thread, after `plugframe_process`: how far the processor lowered the gain over the block, at most, in
+/// decibels: 0 for none, 6 for a gain 6 dB down.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_gain_reduction(plugin: *const PfPlugin) -> f32 {
+    panics::caught(0.0, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.gain_reduction()
+    })
+}
+
 /// The latency the host was last told, in samples.
 ///
 /// # Safety

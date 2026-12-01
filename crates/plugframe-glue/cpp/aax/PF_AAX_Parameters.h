@@ -61,6 +61,8 @@ private:
 	/// Each parameter's id, by index.
 	std::vector<std::string> mIds;
 	uint32_t mChannels;
+	/// The plugin shows its gain reduction: the render context has its meter's tap.
+	bool mGainReductionMeter;
 	/// plugframe's chunk as its size was last asked for, which the host then asks for.
 	mutable std::vector<uint8_t> mStateChunk;
 	/// Whether the host records, as its transport state notifications say, for the audio thread to read.

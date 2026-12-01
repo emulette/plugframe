@@ -82,6 +82,8 @@ impl Plugin for Probe {
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
     const PARAMETERS: &'static [Parameter] = &PARAMETERS;
     const PRESETS: &'static [Preset] = &PRESETS;
+    /// The gain below 0 dB shows in Pro Tools' gain reduction meter.
+    const GAIN_REDUCTION_METER: bool = true;
 
     type Processor = GainProcessor;
 
@@ -110,6 +112,7 @@ impl Plugin for Probe {
             lines: vec![vec![0.0; latency + 1]; setup.channels],
             position: 0,
             seen: Arc::clone(&self.seen),
+            reduction: 0.0,
         })
     }
 
@@ -183,6 +186,8 @@ pub struct GainProcessor {
     lines: Vec<Vec<f32>>,
     position: usize,
     seen: Arc<Seen>,
+    /// How far below 0 dB the gain went in the last block, in decibels.
+    reduction: f32,
 }
 
 impl Processor for GainProcessor {
@@ -192,8 +197,10 @@ impl Processor for GainProcessor {
         let slots = self.lines.first().map_or(1, Vec::len);
         let frames = block.frames();
         let channels = block.channels();
+        let mut lowest = 1.0f32;
         for frame in 0..frames {
             let gain = self.gain.advance();
+            lowest = lowest.min(gain);
             let next = (self.position + 1) % slots;
             for (line, channel) in self.lines.iter_mut().zip(channels.iter_mut()) {
                 line[self.position] = channel[frame];
@@ -201,6 +208,11 @@ impl Processor for GainProcessor {
             }
             self.position = next;
         }
+        self.reduction = -20.0 * lowest.log10();
+    }
+
+    fn gain_reduction(&self) -> f32 {
+        self.reduction
     }
 
     fn reset(&mut self) {

@@ -38,6 +38,8 @@ pub trait Glued {
     fn apply_changes(&self) {}
     /// On the audio thread: processes `channels` in place.
     fn process(&self, channels: &mut [&mut [f32]], transport: Transport);
+    /// On the audio thread, after `process`: how far the processor lowered the gain over the block, in decibels.
+    fn gain_reduction(&self) -> f32;
     /// The latency the host was last told.
     fn latency(&self) -> u32;
     /// Notes the latency the parameters give now; whether it changed.
@@ -153,6 +155,10 @@ impl<P: Plugin> Glued for Glue<P> {
     fn process(&self, channels: &mut [&mut [f32]], transport: Transport) {
         self.audio
             .process(channels, &self.instance.parameters, transport, self.mode());
+    }
+
+    fn gain_reduction(&self) -> f32 {
+        self.audio.gain_reduction()
     }
 
     fn latency(&self) -> u32 {

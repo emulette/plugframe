@@ -10,3 +10,6 @@ const int32_t cPF_ChunkVersion = 1;
 
 /// The custom data block through which the GUI gets the Rust instance from the data model.
 const AAX_CTypeID cPF_PluginDataID = 'PFpl';
+
+/// The gain reduction meter, for a plugin that shows it.
+const AAX_CTypeID cPF_GainReductionMeterID = 'PFgr';

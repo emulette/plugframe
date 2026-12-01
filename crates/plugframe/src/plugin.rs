@@ -81,6 +81,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// starts with (`env!("CARGO_CRATE_NAME")` of each, as `meter_ui`): the plugin's screen or measurement in crates of
     /// their own. None by default; other crates log only their warnings and errors.
     const LOG_CRATES: &'static [&'static str] = &[];
+    /// Whether the plugin shows the host the gain its processor lowers, `Processor::gain_reduction`, in the host's gain
+    /// reduction meter: Pro Tools' in its mixer and inserts, for AAX. Not by default.
+    const GAIN_REDUCTION_METER: bool = false;
 
     type Processor: Processor;
 
@@ -163,4 +166,11 @@ pub trait Processor: Send + 'static {
     /// Clears what the processor holds of the audio it processed (delay lines, tails, levels), as it was when made,
     /// keeping its set-up: the host's next block does not follow on from the last, as after a jump in the timeline.
     fn reset(&mut self);
+
+    /// How far the processor lowered the gain over the block it last processed, at most, in decibels: 0 for none, 6 for a
+    /// gain 6 dB down. Read after each block, on the audio thread, for a plugin with `Plugin::GAIN_REDUCTION_METER`; a
+    /// block split at the host's automation gives the most of its parts. 0 by default.
+    fn gain_reduction(&self) -> f32 {
+        0.0
+    }
 }

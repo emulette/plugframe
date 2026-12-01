@@ -1,6 +1,6 @@
 //! The processing allocates nothing on the audio thread: blocks of every length up to the most, with the gain moving,
 //! within the block too, and the bypass switching on and off, more changes than a block splits at, and a reset after
-//! each, through the processor plugframe runs for every format.
+//! each, through the processor plugframe runs for every format, and the gain reduction read after each block.
 
 use plugframe::audit;
 use plugframe::wrapper::{AudioSlot, Instance, Processing};
@@ -29,6 +29,7 @@ fn processing_allocates_nothing() {
     let mut left = vec![0.25; MAX_FRAMES * 2];
     let mut right = vec![-0.25; MAX_FRAMES * 2];
     let bypass = instance.parameters.bypass_index();
+    let mut most_reduced = 0.0f32;
     let calls = audit::allocator_calls(|| {
         for frames in [1, 7, MAX_FRAMES, MAX_FRAMES * 2] {
             for bypassed in [false, true, false] {
@@ -52,9 +53,11 @@ fn processing_allocates_nothing() {
                     Transport::default(),
                     ProcessMode::Realtime,
                 );
+                most_reduced = most_reduced.max(slot.gain_reduction());
                 slot.reset();
             }
         }
     });
     assert_eq!(calls, 0);
+    assert!(most_reduced > 0.0, "the gain went below 0 dB");
 }

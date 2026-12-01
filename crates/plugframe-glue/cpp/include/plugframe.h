@@ -114,6 +114,8 @@ void plugframe_log_info(const char* text);
 /// format names the format in the log: "AU" or "AAX".
 PfPlugin* plugframe_new(const char* format);
 void plugframe_free(PfPlugin* plugin);
+/// Whether the plugin shows the host its gain reduction, without an instance: as the AAX plugin is described.
+bool plugframe_gain_reduction_meter();
 
 uint32_t plugframe_parameter_count(const PfPlugin* plugin);
 PfParameterInfo plugframe_parameter_info(const PfPlugin* plugin, uint32_t index);
@@ -168,6 +170,9 @@ void plugframe_set_role(const PfPlugin* plugin, uint32_t role);
 /// Copies each input channel to its output, unless they are the same, and processes the outputs in place.
 void plugframe_process(const PfPlugin* plugin, const float* const* inputs, float* const* outputs, uint32_t channels,
                        uint32_t frames, PfTransport transport);
+/// After plugframe_process, on the audio thread: how far the processor lowered the gain over the block, at most, in
+/// decibels: 0 for none, 6 for a gain 6 dB down.
+float plugframe_gain_reduction(const PfPlugin* plugin);
 uint32_t plugframe_latency(const PfPlugin* plugin);
 /// Notes the latency the parameters give now; whether it changed.
 bool plugframe_update_latency(const PfPlugin* plugin);

@@ -19,6 +19,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   that follows its view or zoom: its own edges, VST3's `checkSizeConstraint` and CLAP's resize hints follow them, and a
   CLAP host is told they changed (`HostEdits::resize_limits_changed`, which does nothing by default, through
   `EditorContext::resize_limits_changed`). The probe's least size is its size at the zoom chosen.
+- `Plugin::GAIN_REDUCTION_METER` shows the host how far the processor lowers the gain, which
+  `Processor::gain_reduction` gives after each block in decibels (0 by default): an AAX plugin has Pro Tools' gain
+  reduction meter in its mixer and inserts, which takes 1 less the gain each buffer. A block split at automation gives the
+  most of its parts, and a bypassed part none. The probe shows its gain below 0 dB there.
 
 ### Changed
 
@@ -31,7 +35,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AU: the unit offers `kAudioUnitProperty_ClassInfoFromDocument` and takes a state through it as the project's, as
   through `ClassInfo`, noting it in the log, to learn which hosts restore documents through it.
 - `plugframe-glue`'s C ABI is `plugframe_glue_abi_5`: a parameter's info says whether presets hold it,
-  `plugframe_log_info` logs for the glue, and `plugframe_matches_as_preset` replaces `plugframe_state_matches`.
+  `plugframe_log_info` logs for the glue, `plugframe_matches_as_preset` replaces `plugframe_state_matches`, and
+  `plugframe_gain_reduction_meter` and `plugframe_gain_reduction` give the gain reduction meter.
 
 ### Fixed
 

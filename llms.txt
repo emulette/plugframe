@@ -39,7 +39,10 @@ targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are
   restored, leaves the parameters as they are when set to the one it is at; CLAP hosts through a preset-discovery provider, each preset's load key its name; AU hosts as
   factory presets; and the editor applies one with `context.apply_preset`), `state_matches` (whether
   restoring a saved state would leave the plugin's settings as they are, for Pro Tools' Compare; by default whether
-  `save` gives the same bytes), `editor`, `analysis`.
+  `save` gives the same bytes), `editor`, `analysis`, `LOG_CRATES`, `GAIN_REDUCTION_METER` (shows the host the gain the
+  processor lowers, from `Processor::gain_reduction`: Pro Tools' gain reduction meter, for AAX, which takes 1 less the
+  gain, from 0 for none toward 1). An AAX .tfx preset holds a project's state, so `restore` gets a project's bytes as a
+  `StateKind::Preset`: take from them what a preset holds.
 - Name each parameter with a typed handle made from the list as a constant: `const GAIN: Param<f64> =
   Param::new(&PARAMETERS, 0)`; `f64` reads a linear, logarithmic or skewed range, `i32` steps, `bool` a toggle, `usize`
   a choice's index, and a type that does not fit the range fails the build. `Param::bypass(&PARAMETERS)` is the host
@@ -55,7 +58,8 @@ targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are
   times: the changes after the 32nd split take effect at it, earlier than asked. A change of a parameter that changes
   the latency takes effect at once. AAX takes a change at the start of its buffer.
 - `Processor::process(&mut self, block: &mut Block)` and `Processor::reset(&mut self)`, which clears delay lines and
-  tails as a host's reset asks, must not allocate, free, lock, block, log or do I/O. `Block` gives the channels to
+  tails as a host's reset asks, and `Processor::gain_reduction(&self)` (the most the last block lowered the gain, in dB,
+  6 for 6 dB down; a block split at automation gives the most of its parts, a bypassed part none), must not allocate, free, lock, block, log or do I/O. `Block` gives the channels to
   process in place, `value(param)`, `plain(index)` and `normalized(index)` of the plugin's parameters, the `Transport`
   (playing, recording, looping, position, tempo, `beats` in quarter notes, `bar_start`, `time_signature`, `loop_range`
   in quarter notes, and the timecode from VST3 and AAX hosts; each `None` where the host gives none), the `ProcessMode`,

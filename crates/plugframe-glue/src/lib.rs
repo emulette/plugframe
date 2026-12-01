@@ -21,7 +21,13 @@ pub use abi::{
 pub use au_view::{PfCocoaView, plugframe_au_cocoa_view};
 pub use glued::Glued;
 
-/// Exports `$plugin` from the crate's static library for the C++ glue: `plugframe_new`, which makes an instance.
+/// Whether `P` shows the host its gain reduction (`Plugin::GAIN_REDUCTION_METER`), for `export!`.
+pub fn gain_reduction_meter<P: plugframe::Plugin>() -> bool {
+    P::GAIN_REDUCTION_METER
+}
+
+/// Exports `$plugin` from the crate's static library for the C++ glue: `plugframe_new`, which makes an instance, and
+/// `plugframe_gain_reduction_meter`, which says what the plugin shows the host before there is one.
 #[macro_export]
 macro_rules! export {
     ($plugin:ty) => {
@@ -36,6 +42,12 @@ macro_rules! export {
         ) -> *mut $crate::PfPlugin {
             // SAFETY: the caller passes a nul-terminated string.
             unsafe { $crate::new::<$plugin>(format) }
+        }
+
+        /// Whether the plugin shows the host its gain reduction, as the AAX plugin is described.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn plugframe_gain_reduction_meter() -> bool {
+            $crate::gain_reduction_meter::<$plugin>()
         }
     };
 }
