@@ -127,6 +127,17 @@ pub(crate) fn build(
             .arg(define("CMAKE_BUILD_TYPE", "Release")),
         errors::AAX_NOT_BUILT,
     )?;
+    // CMake builds into the bundle a build before left, so the resources are put back from nothing: the page table by
+    // the build, which writes it every time, the SDK's notice and the manifest's resources after it, and no file the
+    // manifest no longer names.
+    let resources = bundles
+        .join(format!("{}.aaxplugin", package.bundle_name))
+        .join("Contents")
+        .join("Resources");
+    if resources.exists() {
+        fs::remove_dir_all(&resources)
+            .map_err(|error| format!("{}: {error}", errors::BUNDLE_NOT_WRITTEN))?;
+    }
     command::run(
         Command::new("cmake")
             .arg("--build")
@@ -136,10 +147,6 @@ pub(crate) fn build(
     )?;
     let notice = fs::read_to_string(sdk.join("LICENSE.txt"))
         .map_err(|error| format!("{}: {error}", errors::AAX_NOTICE_NOT_COPIED))?;
-    let resources = bundles
-        .join(format!("{}.aaxplugin", package.bundle_name))
-        .join("Contents")
-        .join("Resources");
     fs::create_dir_all(&resources)
         .and_then(|()| fs::write(resources.join(NOTICE), notice))
         .map_err(|error| format!("{}: {error}", errors::AAX_NOTICE_NOT_COPIED))?;
