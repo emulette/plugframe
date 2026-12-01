@@ -77,6 +77,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// The factory presets, which the editor can apply and VST3, CLAP and AU hosts list; none by default. A preset naming an id
     /// none of the parameters has does not build.
     const PRESETS: &'static [Preset] = &[];
+    /// The crates besides the plugin's own whose lines its log keeps from `info` up, by the name their log lines' target
+    /// starts with (`env!("CARGO_CRATE_NAME")` of each, as `meter_ui`): the plugin's screen or measurement in crates of
+    /// their own. None by default; other crates log only their warnings and errors.
+    const LOG_CRATES: &'static [&'static str] = &[];
 
     type Processor: Processor;
 

@@ -7,7 +7,8 @@
 //! one. The audio thread does not log. Without a log file (no such folder, or one the host's sandbox keeps out),
 //! nothing is logged.
 //!
-//! The plugin's own crate and plugframe's log from `info` up; other crates only their warnings and errors.
+//! The plugin's own crate, the crates it names in `Plugin::LOG_CRATES` and plugframe's log from `info` up; other crates
+//! only their warnings and errors.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -35,22 +36,31 @@ struct FileLogger {
     file: Mutex<File>,
     /// The host process and its id, and the format.
     source: String,
-    /// The plugin crate's name, whose lines are logged from `info` up.
-    own_target: String,
+    /// The names of the crates whose lines are logged from `info` up: the plugin's and those it names.
+    own_targets: Vec<String>,
 }
 
-/// Starts logging for this process to the log of `P`, loaded as `format`. Later calls do nothing.
+/// Starts logging for this process to the log of `P`, loaded as `format`: the plugin's crate and `P::LOG_CRATES` log
+/// from `info` up. Later calls do nothing.
 pub fn init<P: Plugin>(format: &str) {
     let type_name = std::any::type_name::<P>();
     let own_crate = type_name.split("::").next().unwrap_or(type_name);
-    start(P::NAME, P::VERSION, own_crate, format);
+    let mut crates = vec![own_crate];
+    crates.extend_from_slice(P::LOG_CRATES);
+    start_with_crates(P::NAME, P::VERSION, &crates, format);
 }
 
 /// Starts logging for this process to the log named `name`, without a plugin, as a standalone app of the plugin's does
 /// to share its log: `own_crate` (`env!("CARGO_CRATE_NAME")`) is the crate whose lines are logged from `info` up, and
 /// `source` names what logs, where a plugin names its format, as `App`. Later calls, and `init`'s, do nothing.
 pub fn start(name: &str, version: &str, own_crate: &str, source: &str) {
-    let logger = LOGGER.get_or_init(|| open(name, source, own_crate));
+    start_with_crates(name, version, &[own_crate], source);
+}
+
+/// `start` for an app whose lines come from several crates of its own: each of `crates` (`env!("CARGO_CRATE_NAME")` of
+/// each) is logged from `info` up.
+pub fn start_with_crates(name: &str, version: &str, crates: &[&str], source: &str) {
+    let logger = LOGGER.get_or_init(|| open(name, source, crates));
     if let Some(logger) = logger
         && log::set_logger(logger).is_ok()
     {
@@ -60,8 +70,8 @@ pub fn start(name: &str, version: &str, own_crate: &str, source: &str) {
     }
 }
 
-fn open(name: &str, format: &str, own_target: &str) -> Option<FileLogger> {
-    open_in(folder(name)?, name, format, own_target)
+fn open(name: &str, format: &str, own_targets: &[&str]) -> Option<FileLogger> {
+    open_in(folder(name)?, name, format, own_targets)
 }
 
 #[cfg(target_os = "macos")]
@@ -83,7 +93,7 @@ fn folder(name: &str) -> Option<PathBuf> {
 }
 
 /// The logger of the log in `folder`.
-fn open_in(folder: PathBuf, name: &str, format: &str, own_target: &str) -> Option<FileLogger> {
+fn open_in(folder: PathBuf, name: &str, format: &str, own_targets: &[&str]) -> Option<FileLogger> {
     fs::create_dir_all(&folder).ok()?;
     let file_name = format!("{name}.log");
     let old_file_name = format!("{name}.old.log");
@@ -101,7 +111,10 @@ fn open_in(folder: PathBuf, name: &str, format: &str, own_target: &str) -> Optio
         old_file_name,
         file: Mutex::new(file),
         source: format!("{process}[{}] {format}", std::process::id()),
-        own_target: own_target.to_owned(),
+        own_targets: own_targets
+            .iter()
+            .map(|&target| target.to_owned())
+            .collect(),
     })
 }
 
@@ -139,7 +152,9 @@ fn same_file(one: &fs::Metadata, other: &fs::Metadata) -> bool {
 impl Log for FileLogger {
     fn enabled(&self, metadata: &Metadata) -> bool {
         let target = metadata.target();
-        target.starts_with(&self.own_target)
+        self.own_targets
+            .iter()
+            .any(|own| target.starts_with(own.as_str()))
             || target.starts_with(FRAMEWORK_TARGET)
             || metadata.level() <= Level::Warn
     }
@@ -181,10 +196,11 @@ mod tests {
     fn other_crates_log_only_their_warnings() {
         let folder = std::env::temp_dir().join(format!("plugframe-log-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
-        let logger =
-            open_in(folder.clone(), "Test", "test", "own_plugin").expect(errors::TEST_LOG_OPENS);
+        let logger = open_in(folder.clone(), "Test", "test", &["own_plugin", "own_ui"])
+            .expect(errors::TEST_LOG_OPENS);
         let lines = [
             (Level::Info, "own_plugin::dsp", "own"),
+            (Level::Info, "own_ui::meter", "named"),
             (Level::Info, "plugframe::wrapper", "framework"),
             (Level::Warn, "baseview", "other"),
             (Level::Info, "baseview", "chatter"),
@@ -200,6 +216,7 @@ mod tests {
         }
         let logged = fs::read_to_string(folder.join("Test.log")).expect(errors::TEST_LOG_READS);
         assert!(logged.contains("INFO own"));
+        assert!(logged.contains("INFO named"));
         assert!(logged.contains("INFO framework"));
         assert!(logged.contains("WARN other"));
         assert!(!logged.contains("chatter"));

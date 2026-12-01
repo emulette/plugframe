@@ -7,6 +7,12 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Plugin::LOG_CRATES` names crates besides the plugin's own, as its screen's or measurement's, whose lines its log keeps
+  from `info` up; `logging::start_with_crates` does the same for a standalone app. Other crates log their warnings and
+  errors, as before.
+
 ### Fixed
 
 - `cargo plugframe au` and `aax` build after a change of plugframe-glue: a CMake build folder configured from another
