@@ -25,6 +25,12 @@ Probe\Logs\plugframe Probe.log` on Windows.
 
 What the validators and plughost cannot show. Each check names what to do and what to see.
 
+On macOS, `python3 tools/probe/reaper/run.py` makes the checks REAPER can script, in its VST3 and CLAP formats: the
+automation and the null at each lookahead from renders, REAPER's factory preset menu, and a project reopened after a
+preset and an edit. It builds the probe and runs REAPER with a configuration of its own, whose only plug-ins are the
+probe's bundles, so the REAPER you use keeps its settings; it takes REAPER's licence and audio devices from your REAPER
+folder, so that REAPER asks nothing as it starts.
+
 Every host:
 
 - Automation: render a constant tone through the probe with the gain automated in steps shorter than the host's
@@ -62,7 +68,11 @@ Logic Pro (AU):
 REAPER (VST3 and CLAP):
 
 - Groups: the parameter list shows the gain under Level and the lookahead under Timing.
-- Factory presets: the preset menu lists Quiet and Look ahead, in both formats, and choosing one sets the parameters.
+- Factory presets: the VST3 preset menu lists Quiet and Look ahead, and choosing one sets the parameters (REAPER has no
+  CLAP preset discovery).
+- Reopen a preset: choose Look ahead, change the gain, save the project and open it again; the gain is as changed.
+- The editor's preset: choose Quiet in REAPER's VST3 preset menu, then Look ahead in the editor's Presets menu; REAPER's
+  menu shows Look ahead, and choosing Quiet there sets it again.
 - Resize: dragging the window's edge resizes the editor between its size at 100% and three times it.
 - Reopen: close the editor at 150% and open it again; it opens at 150%.
 - CLAP: the processing restarts cleanly after REAPER lets a quiet plugin sleep.

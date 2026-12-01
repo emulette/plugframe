@@ -16,3 +16,4 @@ _netrc
 /fuzz/artifacts/
 /fuzz/corpus/
 /fuzz/coverage/
+__pycache__/
