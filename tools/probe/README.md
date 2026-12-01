@@ -45,6 +45,8 @@ Every host:
   at 100% first (REAPER's VST3 and CLAP, Logic's AU, Pro Tools' AAX).
 - About: the About button opens a window over the host's window; clicking it again brings that window to the front;
   closed by its own button, it opens again; hiding or closing the editor hides or closes it too.
+- Resize: dragging the editor's bottom right grip, or its right or bottom edge, resizes it between its size at 100% and
+  three times it (Logic's AU and Pro Tools' AAX too, which have no window edges that resize it).
 - Fit: on a small screen (Windows at 200%, a 1366 by 768 screen), 200% asks for no more than the panel's fit, and the
   editor stays on the screen.
 

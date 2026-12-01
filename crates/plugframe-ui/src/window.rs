@@ -44,8 +44,9 @@ use egui::{
     RawInput, Rect, TouchPhase, Ui, Vec2, ViewportId, pos2, vec2,
 };
 use keyboard_types::{Key, KeyState, KeyboardEvent};
-use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, panics};
+use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits, panics};
 
+use crate::edges;
 use crate::errors;
 use crate::frame::{Asked, Auxiliary, Frame};
 use crate::input::{self, Typed};
@@ -77,6 +78,8 @@ pub(crate) struct Content<S> {
     pub(crate) redraw_when: Option<Box<Changed<S>>>,
     /// How many frames the editor drew, which the windows beside it follow.
     pub(crate) drawn: u64,
+    /// How far the user may resize the editor; none for an editor that sets its own size.
+    pub(crate) resize_limits: Option<ResizeLimits>,
 }
 
 /// Whether the editor's state shows something new.
@@ -494,7 +497,14 @@ impl<S: 'static> EditorWindow<S> {
                     Some(update) => update(ui, &mut content.state, &mut frame),
                     None => (content.update)(ui, &mut content.state, &mut frame),
                 }
-                let pass = frame.finish();
+                let mut pass = frame.finish();
+                // Over the editor in a host's view; a window of its own has the system's edges.
+                if matches!(self.kind, Kind::Hosted)
+                    && let Some(limits) = &content.resize_limits
+                    && let Some(size) = edges::dragged(ui, limits, in_view, zoom)
+                {
+                    pass.resize = Some(size);
+                }
                 asked.resize = pass.resize.or(asked.resize);
                 asked.after.extend(pass.after);
                 asked.windows.extend(pass.windows);

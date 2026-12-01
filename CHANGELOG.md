@@ -21,8 +21,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`: an app opens the plugin's editor in a window of its own with `EguiEditor::run(Standalone)`, which
   takes the keys and gives egui the files dropped on it; `Frame::open_window` opens a window beside the editor, over
   the host's, that closes with it; `Frame::fit_size` gives the largest size that fits the screen the editor is on; and
-  `EguiEditor::with_zoom` opens the editor at a zoom the plugin kept, from its first frame. The probe keeps its zoom in
-  a project's state and opens at it, opens an About window, shows its fit and fits its size requests in it.
+  `EguiEditor::with_zoom` opens the editor at a zoom the plugin kept, from its first frame. An editor with resize
+  limits draws its right and bottom edges and a grip at its bottom right corner over itself, which resize it within
+  them in every host, AU and AAX hosts among them. The probe keeps its zoom in a project's state and opens at it, opens
+  an About window, shows its fit and fits its size requests in it.
 - `examples/window`: the plugin's editor in an app's window, which lists the files dropped on it.
 - A VST3 state stream whose attributes give the state type `Default` or `TrackPreset` is saved and restored as a
   preset (`StateKind::Preset`), `Project` and a stream without a state type as the project's.

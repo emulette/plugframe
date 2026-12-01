@@ -15,7 +15,6 @@ use crate::window::Content;
 /// `Plugin::editor` gave for as long as the instance lives, and its next window opens as the last was left.
 pub struct EguiEditor<S> {
     content: Rc<RefCell<Content<S>>>,
-    resize_limits: Option<ResizeLimits>,
 }
 
 /// An editor of `size` logical pixels, whose `update` lays out `state` in each frame with egui.
@@ -33,8 +32,8 @@ pub fn editor<S: 'static>(
             style: None,
             redraw_when: None,
             drawn: 0,
+            resize_limits: None,
         })),
-        resize_limits: None,
     }
 }
 
@@ -53,10 +52,12 @@ impl<S> EguiEditor<S> {
         self
     }
 
-    /// Lets VST3 and CLAP hosts resize the editor by its window's edges within `limits`; the update lays out whatever
-    /// size the window has, which `Frame::size` gives.
-    pub fn with_resize_limits(mut self, limits: ResizeLimits) -> Self {
-        self.resize_limits = Some(limits);
+    /// Lets the user resize the editor within `limits`: by the edges it draws over itself in a host's view, its right
+    /// and bottom edges and a grip at its bottom right corner, in every host, and by the window's edges in VST3 and
+    /// CLAP hosts. The edges take the pointer within 4 points of the editor's right and bottom. The update lays out
+    /// whatever size the window has, which `Frame::size` gives.
+    pub fn with_resize_limits(self, limits: ResizeLimits) -> Self {
+        self.content.borrow_mut().resize_limits = Some(limits);
         self
     }
 
@@ -92,7 +93,7 @@ impl<S: 'static> Editor for EguiEditor<S> {
     }
 
     fn resize_limits(&self) -> Option<ResizeLimits> {
-        self.resize_limits
+        self.content.borrow().resize_limits
     }
 
     fn open(

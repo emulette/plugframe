@@ -98,9 +98,11 @@ start over before its next block, as a Reset button does; `frame.resize`, `frame
 frame is drawn: a menu's choice reaches its callback with the editor's state, and `frame.after(run, apply)` runs `run`,
 as `plugframe_ui::dialogs` waiting for the user, then `apply` with what it gave and the state. The editor zooms with
 egui's zoom factor (`ctx.set_zoom_factor`): its layout is in points, and it asks for its points times the zoom with
-`frame.resize`. `editor(...).with_resize_limits(ResizeLimits { min, max, aspect_ratio })` lets VST3 and CLAP hosts
-resize it by the window's edges within those logical-pixel limits; the update lays out whatever size `frame.size()`
-gives. AU and AAX hosts do not resize an editor. plugframe-ui's default feature `default-fonts` carries egui's fonts
+`frame.resize`. `editor(...).with_resize_limits(ResizeLimits { min, max, aspect_ratio })` lets the user resize it
+within those logical-pixel limits: by its right and bottom edges and a grip at its bottom right corner, which the editor
+draws over itself in a host's view in every host and which take the pointer within 4 points of those edges, and by the
+window's edges in VST3 and CLAP hosts (AU and AAX hosts have none); the update lays out whatever size `frame.size()`
+gives. plugframe-ui's default feature `default-fonts` carries egui's fonts
 (about 1.4 MB); an editor that sets its own in `with_style` can turn it off. `editor(...).redraw_when(|state| ...)`
 draws the editor again when its state shows something new, as data the processor hands over, rather than at a fixed
 rate.

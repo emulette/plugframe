@@ -18,8 +18,8 @@ use crate::{BYPASS, GAIN, LOOKAHEAD, PRESETS};
 
 /// The editor's size in points.
 const POINTS: Vec2 = vec2(360.0, 360.0);
-/// How far a VST3 or CLAP host may resize the editor by its window's edges: from its size at 100% to three times it,
-/// in logical pixels; the layout fills whatever size the window has.
+/// How far the user may resize the editor, by its edges or a VST3 or CLAP host's window's: from its size at 100% to
+/// three times it, in logical pixels; the layout fills whatever size the window has.
 const LIMITS: ResizeLimits = ResizeLimits {
     min: (360.0, 360.0),
     max: (1080.0, 1080.0),
