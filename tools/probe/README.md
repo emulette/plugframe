@@ -46,8 +46,10 @@ Every host:
 - About: the About button opens a window over the host's window; clicking it again brings that window to the front;
   closed by its own button, or by a click in it or Esc, it opens again; hiding or closing the editor hides or closes it
   too.
-- Resize: dragging the editor's bottom right grip, or its right or bottom edge, resizes it between its size at 100% and
-  three times it (Logic's AU and Pro Tools' AAX too, which have no window edges that resize it).
+- Resize: dragging the editor's bottom right grip, or its right or bottom edge, resizes it between its size at the zoom
+  chosen and three times its size at 100% (Logic's AU and Pro Tools' AAX too, which have no window edges that resize
+  it). At 150% the least size is 540 by 540 from the next frame on: a drag stops there, in the editor's edges and a VST3
+  or CLAP host's window's, without snapping back.
 - Fit: on a small screen (Windows at 200%, a 1366 by 768 screen), 200% asks for no more than the panel's fit, and the
   editor stays on the screen.
 

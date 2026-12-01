@@ -104,7 +104,8 @@ egui's zoom factor (`ctx.set_zoom_factor`): its layout is in points, and it asks
 within those logical-pixel limits: by its right and bottom edges and a grip at its bottom right corner, which the editor
 draws over itself in a host's view in every host and which take the pointer within 4 points of those edges, and by the
 window's edges in VST3 and CLAP hosts (AU and AAX hosts have none); the update lays out whatever size `frame.size()`
-gives. plugframe-ui's default feature `default-fonts` carries egui's fonts
+gives. `frame.set_resize_limits(limits)` changes them from the next frame on, for a least size that follows the view or
+the zoom; the size stays, and an editor outside them asks for one within with `frame.resize`. plugframe-ui's default feature `default-fonts` carries egui's fonts
 (about 1.4 MB); an editor that sets its own in `with_style` can turn it off. `editor(...).redraw_when(|state| ...)`
 draws the editor again when its state shows something new, as data the processor hands over, rather than at a fixed
 rate.

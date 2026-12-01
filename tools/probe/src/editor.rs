@@ -18,13 +18,8 @@ use crate::{BYPASS, GAIN, LOOKAHEAD, PRESETS};
 
 /// The editor's size in points.
 const POINTS: Vec2 = vec2(360.0, 360.0);
-/// How far the user may resize the editor, by its edges or a VST3 or CLAP host's window's: from its size at 100% to
-/// three times it, in logical pixels; the layout fills whatever size the window has.
-const LIMITS: ResizeLimits = ResizeLimits {
-    min: (360.0, 360.0),
-    max: (1080.0, 1080.0),
-    aspect_ratio: None,
-};
+/// The most the user may resize the editor to, in logical pixels: three times its size at 100%.
+const LARGEST: f64 = 1080.0;
 /// The zooms the editor offers.
 const ZOOMS: [f32; 3] = [1.0, 1.5, 2.0];
 
@@ -60,13 +55,14 @@ pub fn editor(
     };
     plugframe_ui::editor(POINTS, shown, update)
         .with_zoom(opening)
-        .with_resize_limits(LIMITS)
+        .with_resize_limits(limits(opening))
         .redraw_when(|shown| report(shown) != shown.drawn)
 }
 
 fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     let current = ui.ctx().zoom_factor();
     shown.zoom.store(current.to_bits(), Ordering::Relaxed);
+    frame.set_resize_limits(limits(current));
     // A size larger than the screen, as a zoom kept from a larger screen gives, is made to fit once as the editor opens.
     if !shown.fitted
         && let Some(fit) = frame.fit_size()
@@ -101,6 +97,17 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
             ui.label(line);
         }
     });
+}
+
+/// How far the user may resize the editor at `zoom`, by its edges or a VST3 or CLAP host's window's: from its size at
+/// the zoom to three times its size at 100%, in logical pixels; the layout fills whatever size the window has.
+fn limits(zoom: f32) -> ResizeLimits {
+    let least = POINTS * zoom;
+    ResizeLimits {
+        min: (f64::from(least.x), f64::from(least.y)),
+        max: (LARGEST, LARGEST),
+        aspect_ratio: None,
+    }
 }
 
 /// The editor's size: a zoom chosen applies from the next frame, and the host is asked for the size it makes, no

@@ -138,7 +138,7 @@ offline). A block split to fit the processor's largest gets the position and bea
 **Editor.** An editor drawn with egui (`plugframe-ui`), by Metal on macOS and Direct3D 11 on Windows, in the host's
 view. Widgets bound to a parameter (a slider along its taper, steps, a toggle, a choice's menu, the factory presets)
 show its text and unit and reach the host as begin, perform and end. The editor asks the host for a new size; within
-its limits (`with_resize_limits`) the user resizes it by its right and bottom edges and the grip at its bottom right
+its limits (`with_resize_limits`, changed while it runs with `Frame::set_resize_limits`) the user resizes it by its right and bottom edges and the grip at its bottom right
 corner, which it draws over itself in every host, and by the window's edges in a VST3 or CLAP host. It zooms with egui's zoom factor,
 and the instance keeps it while it lives, so each window opens as the last was left; it opens at a zoom the plugin kept
 (`with_zoom`). It redraws when the host automates a parameter or when what it shows changed (`redraw_when`), opens the

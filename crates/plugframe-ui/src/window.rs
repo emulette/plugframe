@@ -82,6 +82,13 @@ pub(crate) struct Content<S> {
     pub(crate) resize_limits: Option<ResizeLimits>,
 }
 
+impl<S> Content<S> {
+    /// Takes `limits` as how far the user may resize the editor; whether they are new.
+    pub(crate) fn take_limits(&mut self, limits: ResizeLimits) -> bool {
+        self.resize_limits.replace(limits) != Some(limits)
+    }
+}
+
 /// Whether the editor's state shows something new.
 pub(crate) type Changed<S> = dyn FnMut(&mut S) -> bool;
 
@@ -479,6 +486,7 @@ impl<S: 'static> EditorWindow<S> {
         // only: what each pass asked for is kept, not just the last pass's.
         let mut asked = Asked {
             resize: None,
+            resize_limits: None,
             after: Vec::new(),
             windows: Vec::new(),
             closing: Vec::new(),
@@ -503,6 +511,11 @@ impl<S: 'static> EditorWindow<S> {
                     None => (content.update)(ui, &mut content.state, &mut frame),
                 }
                 let mut pass = frame.finish();
+                if let Some(limits) = pass.resize_limits
+                    && content.take_limits(limits)
+                {
+                    asked.resize_limits = Some(limits);
+                }
                 // Over the editor in a host's view; a window of its own has the system's edges.
                 if matches!(self.kind, Kind::Hosted)
                     && let Some(limits) = &content.resize_limits
@@ -563,6 +576,9 @@ impl<S: 'static> EditorWindow<S> {
         for run in asked.after {
             run(&self.window, &self.context, &self.content);
             self.window.request_redraw();
+        }
+        if asked.resize_limits.is_some() {
+            self.context.resize_limits_changed();
         }
         for title in asked.closing {
             self.close(&title);

@@ -313,4 +313,11 @@ impl HostEdits for GuiHost {
         self.sizing.size.set(previous);
         false
     }
+
+    /// The host asks for the resize hints and the size again.
+    fn resize_limits_changed(&self) {
+        if let Some(gui) = &self.gui {
+            gui.resize_hints_changed(&self.host);
+        }
+    }
 }

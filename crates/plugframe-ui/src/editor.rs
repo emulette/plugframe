@@ -120,4 +120,24 @@ mod tests {
         // A zoom set again is from the size in points, not from the size zoomed.
         assert_eq!(zoomed.with_zoom(2.0).size(), (720.0, 480.0));
     }
+
+    #[test]
+    fn limits_set_while_running_are_the_ones_hosts_get() {
+        let made = ResizeLimits {
+            min: (450.0, 280.0),
+            max: (1800.0, 1120.0),
+            aspect_ratio: None,
+        };
+        let doubled = ResizeLimits {
+            min: (900.0, 560.0),
+            ..made
+        };
+        let resizable = editor(vec2(900.0, 560.0), (), |_, _, _| {}).with_resize_limits(made);
+        assert!(resizable.content.borrow_mut().take_limits(doubled));
+        assert_eq!(resizable.resize_limits(), Some(doubled));
+        assert!(
+            !resizable.content.borrow_mut().take_limits(doubled),
+            "the same limits again are not new"
+        );
+    }
 }

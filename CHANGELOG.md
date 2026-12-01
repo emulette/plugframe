@@ -15,6 +15,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`: `Frame::close_window` closes a window `Frame::open_window` opened, by its title, from its own update,
   as an About window that closes on a click or Esc, or from the editor's; it can be opened again. The probe's About window
   closes so.
+- `plugframe-ui`: `Frame::set_resize_limits` changes the editor's resize limits from the next frame on, for a least size
+  that follows its view or zoom: its own edges, VST3's `checkSizeConstraint` and CLAP's resize hints follow them, and a
+  CLAP host is told they changed (`HostEdits::resize_limits_changed`, which does nothing by default, through
+  `EditorContext::resize_limits_changed`). The probe's least size is its size at the zoom chosen.
 
 ### Fixed
 

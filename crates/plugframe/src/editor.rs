@@ -30,6 +30,8 @@ pub trait HostEdits {
     /// The editor set the parameters to the factory preset `preset`, so that a host that shows the preset chosen shows
     /// it. Nothing by default.
     fn preset_applied(&self, _preset: &Preset) {}
+    /// The editor's resize limits changed, so that a host that asked for them asks again. Nothing by default.
+    fn resize_limits_changed(&self) {}
 }
 
 /// What an open editor reads and changes the instance through: its parameters, and the host.
@@ -172,6 +174,11 @@ impl EditorContext {
     /// Asks the host to make the editor `width` by `height` logical pixels; whether it did.
     pub fn request_resize(&self, width: f64, height: f64) -> bool {
         self.host.resize(width, height)
+    }
+
+    /// Tells the host the editor's resize limits changed, as `Editor::resize_limits` gives them now.
+    pub fn resize_limits_changed(&self) {
+        self.host.resize_limits_changed();
     }
 }
 

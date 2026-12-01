@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use baseview::WindowContext;
 use egui::{Rect, Ui, Vec2};
-use plugframe::EditorContext;
+use plugframe::{EditorContext, ResizeLimits};
 
 use crate::menu::Item;
 use crate::platform::menu;
@@ -27,6 +27,7 @@ pub(crate) struct Auxiliary<S> {
 /// What a frame asked for once it is drawn.
 pub(crate) struct Asked<S> {
     pub(crate) resize: Option<Vec2>,
+    pub(crate) resize_limits: Option<ResizeLimits>,
     pub(crate) after: Vec<After<S>>,
     pub(crate) windows: Vec<Auxiliary<S>>,
     /// The titles of the windows to close.
@@ -42,6 +43,7 @@ pub struct Frame<'a, S> {
     /// egui's zoom factor: logical pixels per point.
     zoom: f32,
     resize: Option<Vec2>,
+    resize_limits: Option<ResizeLimits>,
     after: Vec<After<S>>,
     windows: Vec<Auxiliary<S>>,
     closing: Vec<String>,
@@ -67,6 +69,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             fit,
             zoom,
             resize: None,
+            resize_limits: None,
             after: Vec::new(),
             windows: Vec::new(),
             closing: Vec::new(),
@@ -96,6 +99,15 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// its size in points times the zoom. A window of the editor's own takes the size itself.
     pub fn resize(&mut self, size: Vec2) {
         self.resize = Some(size);
+    }
+
+    /// Lets the user resize the editor within `limits` from the next frame on, in place of those it had: by the edges it
+    /// draws over itself and, in VST3 and CLAP hosts, by the window's edges, as `EguiEditor::with_resize_limits` does,
+    /// for an editor whose least size changes with its view or zoom. An editor made without limits is one the host
+    /// may not resize: VST3 hosts ask only as it opens. The size stays as it is; an editor outside the new limits asks
+    /// for one within them with `resize`.
+    pub fn set_resize_limits(&mut self, limits: ResizeLimits) {
+        self.resize_limits = Some(limits);
     }
 
     /// Opens a window of `size` logical pixels titled `title` beside the editor, once the frame is drawn, as an About
@@ -154,6 +166,7 @@ impl<'a, S: 'static> Frame<'a, S> {
     pub(crate) fn finish(self) -> Asked<S> {
         Asked {
             resize: self.resize,
+            resize_limits: self.resize_limits,
             after: self.after,
             windows: self.windows,
             closing: self.closing,
