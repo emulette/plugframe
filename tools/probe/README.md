@@ -88,7 +88,8 @@ REAPER (VST3 and CLAP):
 - Reopen a preset: choose Look ahead, change the gain, save the project and open it again; the gain is as changed.
 - The editor's preset: choose Quiet in REAPER's VST3 preset menu, then Look ahead in the editor's Presets menu; REAPER's
   menu shows Look ahead, and choosing Quiet there sets it again.
-- Resize: dragging the window's edge resizes the editor between its size at 100% and three times it.
+- Resize: dragging the window's edge resizes the editor between its size at the zoom chosen and three times its size at
+  100%.
 - Reopen: close the editor at 150% and open it again; it opens at 150%.
 - CLAP: the processing restarts cleanly after REAPER lets a quiet plugin sleep.
 
