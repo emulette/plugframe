@@ -1,6 +1,6 @@
 # plugframe-ui
 
-Editors for [plugframe](https://github.com/emulette/plugframe/blob/v0.1.1/README.md) plugins, drawn with [egui](https://github.com/emilk/egui) by Metal on macOS and
+Editors for [plugframe](https://github.com/emulette/plugframe/blob/v0.1.2/README.md) plugins, drawn with [egui](https://github.com/emilk/egui) by Metal on macOS and
 Direct3D 11 on Windows, in a host's view or in a window of their own.
 
 A plugin returns an editor from `Plugin::editor`; its update lays out each frame with egui, which is egui itself, not a
@@ -22,7 +22,7 @@ changes, opens the system's menus and dialogs, and opens windows beside it. An a
 its own (`EguiEditor::run`), which takes the files dropped on it. The default feature `default-fonts` carries egui's
 fonts.
 
-plugframe 0.1.1 builds for macOS on Apple Silicon and Windows x64 with Rust 1.99 or newer. The
-[README](https://github.com/emulette/plugframe/blob/v0.1.1/README.md) has the whole picture, and [`llms.txt`](https://github.com/emulette/plugframe/blob/v0.1.1/llms.txt) the API's contract.
+plugframe 0.1.2 builds for macOS on Apple Silicon and Windows x64 with Rust 1.99 or newer. The
+[README](https://github.com/emulette/plugframe/blob/v0.1.2/README.md) has the whole picture, and [`llms.txt`](https://github.com/emulette/plugframe/blob/v0.1.2/llms.txt) the API's contract.
 
 Licensed under either the Apache License, Version 2.0 or the MIT license, at your option.
