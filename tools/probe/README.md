@@ -75,8 +75,6 @@ Logic Pro (AU):
 - Groups: the parameter list shows the gain under Level and the lookahead under Timing.
 - The preset menu lists Quiet and Look ahead, and choosing one sets the parameters.
 - The panel's beats and bar follow the playhead.
-- The log says whether Logic restores a project through `ClassInfoFromDocument` ("the host restores the class info
-  from a document"): open a saved project, then a `.aupreset`, and note which notes it.
 - A lookahead changed during playback breaks the null until playback starts again: Logic compensates a new latency
   only then, though the probe has it at once (its log shows the processing set up with it).
 

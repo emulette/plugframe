@@ -18,24 +18,6 @@ use crate::glued::{Glue, Glued};
 #[unsafe(no_mangle)]
 pub extern "C" fn plugframe_glue_abi_5() {}
 
-/// Logs `text`, a nul-terminated string, at `info` in the plugin's log, as the glue's: what a host did that only the
-/// glue sees.
-///
-/// # Safety
-///
-/// `text` is a nul-terminated string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn plugframe_log_info(text: *const c_char) {
-    panics::caught((), || {
-        if text.is_null() {
-            return;
-        }
-        // SAFETY: the caller passes a nul-terminated string.
-        let text = unsafe { CStr::from_ptr(text) };
-        log::info!("{}", text.to_string_lossy());
-    });
-}
-
 /// One instance, as the glue holds it, with the glue's edit callbacks for its editor.
 pub struct PfPlugin {
     glued: Box<dyn Glued>,

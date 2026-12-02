@@ -160,7 +160,9 @@ records from Pro Tools 2021.10 on. Logic Pro says an Audio Unit is not recording
 AU's new latency only once playback starts again. REAPER says a CLAP plugin is not recording while it records, and lists
 no CLAP plugin's factory presets, having no CLAP preset discovery. A VST3
 host that does not give its state streams a state type keeps the whole state in its presets, parameters excluded from
-presets among them.
+presets among them. An AU plugin restores a preset as it restores a project: Logic Pro tells the two apart, but REAPER
+restores a project as Logic Pro restores a preset. So an AU preset keeps the whole state too, and restores the bypass
+and the parameters excluded from presets with the rest.
 
 ## Crates
 

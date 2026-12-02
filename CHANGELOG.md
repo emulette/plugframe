@@ -39,12 +39,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   `Preset`: take from them what a preset holds. The SDK's own chunk no longer holds the parameters excluded from presets
   (plugframe's state keeps them for the session), and Compare compares the parameters presets hold and the plugin's
   settings, so a .tfx preset just opened compares equal.
-- AU: the unit offers `kAudioUnitProperty_ClassInfoFromDocument` and takes a state through it as the project's, as
-  through `ClassInfo`, noting it in the log, to learn which hosts restore documents through it.
 - `plugframe-glue`'s C ABI is `plugframe_glue_abi_5`: a parameter's info says whether presets hold it,
-  `plugframe_log_info` logs for the glue, `plugframe_matches_as_preset` replaces `plugframe_state_matches`, and
-  `plugframe_gain_reduction_meter` and `plugframe_gain_reduction` give the gain reduction meter, and
-  `plugframe_host_connected` and `plugframe_analysis_end_run` give the context outside the editor and a run's end.
+  `plugframe_matches_as_preset` replaces `plugframe_state_matches`, `plugframe_gain_reduction_meter` and
+  `plugframe_gain_reduction` give the gain reduction meter, and `plugframe_host_connected` and
+  `plugframe_analysis_end_run` give the context outside the editor and a run's end.
   `plugframe_glue::Glued`, the instance as the glue holds it, which nothing outside the glue can hand it, changes with
   them: `state_matches` is `matches_as_preset`, and `gain_reduction` and `host_context` are new.
 

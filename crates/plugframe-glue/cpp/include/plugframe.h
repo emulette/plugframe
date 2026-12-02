@@ -108,9 +108,6 @@ const uint32_t PF_LABEL_SHORT_NAME = 3;
 /// The version of these functions and their types: a glue of another version does not link.
 void plugframe_glue_abi_5();
 
-/// Logs text, nul-terminated, at info in the plugin's log: what a host did that only the glue sees.
-void plugframe_log_info(const char* text);
-
 /// format names the format in the log: "AU" or "AAX".
 PfPlugin* plugframe_new(const char* format);
 void plugframe_free(PfPlugin* plugin);

@@ -296,11 +296,6 @@ public:
 					outDataSize = sizeof(mPlugin);
 					outWritable = false;
 					return noErr;
-				// Offered, so that a host that restores a document's state through it can: whether one does, the log says.
-				case kAudioUnitProperty_ClassInfoFromDocument:
-					outDataSize = sizeof(CFPropertyListRef);
-					outWritable = true;
-					return noErr;
 				default: break;
 			}
 		}
@@ -365,17 +360,6 @@ public:
 			SetBypassEffect(bypassed != 0);
 			PropertyChanged(kAudioUnitProperty_BypassEffect, kAudioUnitScope_Global, 0);
 			return noErr;
-		}
-		// A document's state, as the class info is, taken as a project's as the class info is too, until hosts are known
-		// to restore projects through it alone; the log notes each, to find out.
-		if (inScope == kAudioUnitScope_Global && inID == kAudioUnitProperty_ClassInfoFromDocument)
-		{
-			if (inDataSize != sizeof(CFPropertyListRef))
-				return kAudioUnitErr_InvalidPropertyValue;
-			CFPropertyListRef plist = nullptr;
-			std::memcpy(&plist, inData, sizeof(plist));
-			plugframe_log_info("AU: the host restores the class info from a document");
-			return RestoreState(plist);
 		}
 		return AUEffectBase::SetProperty(inID, inScope, inElement, inData, inDataSize);
 	}
