@@ -281,7 +281,8 @@ pub const PF_ROLE_AUDIOSUITE: u32 = 1;
 pub const PF_ROLE_ANALYSIS: u32 = 2;
 
 /// Tells the plugin what the instance is to its host, before processing is set up or the editor opens: `role` is
-/// `PF_ROLE_AUDIOSUITE` or `PF_ROLE_ANALYSIS`. An AudioSuite instance processes offline from then.
+/// `PF_ROLE_AUDIOSUITE` or `PF_ROLE_ANALYSIS`. An AudioSuite instance processes offline from then, its blocks neither
+/// playing nor at a position, whatever the transport the glue gives: each clip starts over as its pass does.
 ///
 /// # Safety
 ///
@@ -513,5 +514,107 @@ fn kind(preset: bool) -> StateKind {
         StateKind::Preset
     } else {
         StateKind::Project
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use plugframe::{Block, Parameter, Parameters, Plugin, PluginError, Processor, Setup};
+
+    use super::*;
+
+    /// The test plugin's latency, longer than the blocks Pro Tools processes AudioSuite clips in.
+    const LATENCY: usize = 2_048;
+    const BLOCK: usize = 1_024;
+
+    /// Delays its input by the latency, starting over from silence where a block does not follow on.
+    struct Delaying;
+
+    impl Processor for Delaying {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            for channel in 0..block.channels().len() {
+                let delayed = block.delayed_input(channel).to_vec();
+                block.channels()[channel].copy_from_slice(&delayed);
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    struct Delayed;
+
+    impl Plugin for Delayed {
+        const NAME: &'static str = "Delayed";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        type Processor = Delaying;
+
+        fn new() -> Self {
+            Delayed
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Delaying, PluginError> {
+            Ok(Delaying)
+        }
+
+        fn latency(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
+            LATENCY as u32
+        }
+    }
+
+    #[test]
+    fn an_audiosuite_clip_is_processed_on_from_block_to_block() {
+        // Pro Tools says an AudioSuite clip plays, from a position that does not move.
+        let transport = PfTransport {
+            playing: true,
+            recording: false,
+            looping: false,
+            has_position: true,
+            timecode_frames: 0,
+            position: 0,
+            tempo: 120.0,
+            timecode_start: 0,
+            timecode_pulled_down: false,
+            timecode_drop: false,
+            has_beats: false,
+            has_bar_start: false,
+            has_loop_range: false,
+            time_signature_numerator: 4,
+            time_signature_denominator: 4,
+            beats: 0.0,
+            bar_start: 0.0,
+            loop_start: 0.0,
+            loop_end: 0.0,
+        };
+        let input = [0.5f32; BLOCK];
+        let mut output = [0.0f32; BLOCK];
+        let mut heard = Vec::new();
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
+        // buffer holds a block.
+        unsafe {
+            let plugin = new::<Delayed>(c"test".as_ptr());
+            plugframe_set_role(plugin, PF_ROLE_AUDIOSUITE);
+            assert!(plugframe_prepare(plugin, 48_000.0, 1, 4_096));
+            for _ in 0..4 {
+                plugframe_process(
+                    plugin,
+                    [input.as_ptr()].as_ptr(),
+                    [output.as_mut_ptr()].as_ptr(),
+                    1,
+                    BLOCK as u32,
+                    transport,
+                );
+                heard.extend_from_slice(&output);
+            }
+            plugframe_free(plugin);
+        }
+        // The clip comes out delayed by the latency, and from there whole.
+        assert!(heard[..LATENCY].iter().all(|&sample| sample == 0.0));
+        assert!(heard[LATENCY..].iter().all(|&sample| sample == 0.5));
     }
 }

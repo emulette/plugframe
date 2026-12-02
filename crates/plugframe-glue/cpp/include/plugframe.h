@@ -165,7 +165,8 @@ void plugframe_set_offline(const PfPlugin* plugin, bool offline);
 const uint32_t PF_ROLE_AUDIOSUITE = 1;
 const uint32_t PF_ROLE_ANALYSIS = 2;
 /// Tells the plugin what the instance is to its host, before processing is set up or the editor opens; an AudioSuite
-/// instance processes offline from then.
+/// instance processes offline from then, its blocks neither playing nor at a position: each clip starts over as its pass
+/// does.
 void plugframe_set_role(const PfPlugin* plugin, uint32_t role);
 /// Copies each input channel to its output, unless they are the same, and processes the outputs in place.
 void plugframe_process(const PfPlugin* plugin, const float* const* inputs, float* const* outputs, uint32_t channels,

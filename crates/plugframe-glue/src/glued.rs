@@ -26,7 +26,8 @@ pub trait Glued {
     /// latency; whether it could.
     fn restart(&self) -> bool;
     fn set_offline(&self, offline: bool);
-    /// Tells the plugin what the instance is to its host; an AudioSuite one processes offline from now.
+    /// Tells the plugin what the instance is to its host; an AudioSuite one processes offline, without playback, from
+    /// now.
     fn set_role(&self, role: Role);
     /// Sets the parameter at `index` to `normalized` from `frame` of the next block on, as
     /// `AudioSlot::change_at` does; at once by default.
@@ -69,6 +70,8 @@ pub(crate) struct Glue<P: Plugin> {
     instance: Instance<P>,
     audio: AudioSlot<P::Processor>,
     offline: AtomicBool,
+    /// The instance is a processing AudioSuite plugin's, whose clips are processed without playback.
+    audiosuite: AtomicBool,
     /// The analysis, once a run asked for it.
     analysis: RefCell<Option<Box<dyn Analysis>>>,
 }
@@ -79,6 +82,7 @@ impl<P: Plugin> Glue<P> {
             instance: Instance::new(),
             audio: AudioSlot::default(),
             offline: AtomicBool::new(false),
+            audiosuite: AtomicBool::new(false),
             analysis: RefCell::new(None),
         }
     }
@@ -140,6 +144,7 @@ impl<P: Plugin> Glued for Glue<P> {
     fn set_role(&self, role: Role) {
         log::info!("the host made an instance of role {role:?}");
         if role == Role::AudioSuite {
+            self.audiosuite.store(true, Ordering::Release);
             self.set_offline(true);
         }
         self.instance.plugin.set_role(role);
@@ -155,6 +160,19 @@ impl<P: Plugin> Glued for Glue<P> {
     }
 
     fn process(&self, channels: &mut [&mut [f32]], transport: Transport) {
+        // Pro Tools says an AudioSuite clip plays from a position that does not move, which would start every block
+        // over: a clip is processed without playback, and starts over only as its pass does.
+        let transport = if self.audiosuite.load(Ordering::Acquire) {
+            Transport {
+                playing: false,
+                position: None,
+                beats: None,
+                bar_start: None,
+                ..transport
+            }
+        } else {
+            transport
+        };
         self.audio
             .process(channels, &self.instance.parameters, transport, self.mode());
     }

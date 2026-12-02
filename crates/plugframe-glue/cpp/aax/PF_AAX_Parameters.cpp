@@ -407,7 +407,8 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		bool playing = false;
 		if (host->IsTransportPlaying(&playing) == AAX_SUCCESS)
 			transport.playing = playing;
-		// Pro Tools gives the position only during playback: stopped, and in AudioSuite, it answers 0.
+		// Pro Tools gives the position only during playback: stopped, it answers 0. In AudioSuite it says it plays from
+		// a position that does not move, which the Rust side leaves out.
 		int64_t position = 0;
 		if (transport.playing && host->GetCurrentNativeSampleLocation(&position) == AAX_SUCCESS)
 		{
