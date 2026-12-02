@@ -119,17 +119,23 @@ the host bypass and parameters `excluded_from_presets` (a setting of the view ra
 list them in their preset menus (a VST3 plugin's program list, with a program change parameter after the bypass; a CLAP
 plugin's preset-discovery provider; an AU's factory presets); AAX hosts do not see them. The editor takes the values
 presets hold as `Settings` and gives them back as the user's edits, for presets of the user's own and an A/B
-comparison. Pro Tools' Compare lights while the parameters or the plugin's settings differ from the state saved
-(`Plugin::state_matches`).
+comparison. Pro Tools keeps one state for a session and a .tfx preset: an AAX plugin restores a .tfx preset as a
+preset, leaving the bypass and the parameters excluded from presets as they are, so `Plugin::restore` gets a project's
+bytes as `StateKind::Preset` and takes from them what a preset holds. Pro Tools' Compare lights while the parameters
+presets hold or the plugin's settings differ from the state saved (`Plugin::state_matches`).
 
 **Processing.** A reset from the host (CLAP's, an AU's, a VST3 or CLAP host stopping processing) clears what the
 processor holds, through `Processor::reset`, without allocating. `Block::starts_over` marks a block that does not follow
 on from the last: the first after the processor was made or reset, playback starting, and a jump while playing, for
 hosts that do not reset a plugin as playback starts, as Pro Tools does not. Denormals are flushed to zero while the
 processor runs. A processor is made and dropped on the host's main thread, never in a process call, and may wait in
-offline processing. `Smoothed` ramps a value; `ring` and `Worker` hand blocks of samples, and `ring::queue` records
+offline processing. A plugin with `Plugin::GAIN_REDUCTION_METER` gives after each block how far it lowered the gain
+(`Processor::gain_reduction`), which an AAX plugin shows in Pro Tools' gain reduction meter; the other formats have no
+such meter. `Smoothed` ramps a value; `ring` and `Worker` hand blocks of samples, and `ring::queue` records
 without them, from the audio thread to a worker thread without allocating or blocking; `state::compress` shrinks a large
-state; `audit` counts allocations on the audio thread in a test binary.
+state; `audit` counts allocations on the audio thread in a test binary. Each plugin logs to a file of its own, the
+lines of its crate and of the crates it names in `Plugin::LOG_CRATES` from `info` up and other crates' warnings and
+errors.
 
 **Transport.** Playing, recording, looping, position, tempo, the position in quarter notes, the bar's start, the time
 signature, the loop's range, the timecode VST3 and AAX hosts give, and the processing mode (real time, prefetch,
@@ -151,9 +157,12 @@ and the files dropped on it; the app's menu bar, files and bundle are the app's.
 AudioUnitSDK it carries; AAX on macOS and Windows, as an insert and, given the manifest's AudioSuite ids, as a
 processing AudioSuite plugin, each clip processed from a fresh start, with an analysis AudioSuite plugin for a plugin
 with an `Analysis`. `Plugin::set_role` tells an AudioSuite or analysis instance what it is before it processes or opens
-its editor. The manifest gives the category Pro Tools lists the plugin in, its shorter names, and the effect ids Pro
-Tools keeps its settings by. An AAX plugin is checked with Avid's AAX Validator and Pro Tools Developer, which `cargo
-plugframe` does not run, and loads in commercial Pro Tools only once its distributor signs it with PACE.
+its editor. An AAX instance gets its context outside the editor on the host's main thread (`Plugin::host_context`),
+whose edits reach the host as the editor's do, as an analysis handing its result to an insert; `Analysis::end_run` tells
+the analysis a run ended. VST3, CLAP and AU instances get no such context. The manifest gives the category Pro Tools
+lists the plugin in, its shorter names, and the effect ids Pro Tools keeps its settings by. An AAX plugin is checked
+with Avid's AAX Validator and Pro Tools Developer, which `cargo plugframe` does not run, and loads in commercial Pro
+Tools only once its distributor signs it with PACE.
 
 **Hosts.** Pro Tools gives the sample and musical positions only during playback, and tells an AAX plugin whether it
 records from Pro Tools 2021.10 on. Logic Pro says an Audio Unit is not recording while it records, and compensates an

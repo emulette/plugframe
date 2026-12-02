@@ -44,7 +44,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   `plugframe_gain_reduction` give the gain reduction meter, and `plugframe_host_connected` and
   `plugframe_analysis_end_run` give the context outside the editor and a run's end.
   `plugframe_glue::Glued`, the instance as the glue holds it, which nothing outside the glue can hand it, changes with
-  them: `state_matches` is `matches_as_preset`, and `gain_reduction` and `host_context` are new.
+  them: `state_matches` is `matches_as_preset`, and `gain_reduction` and `host_context` are new. So does
+  `plugframe_glue::PfParameterInfo`, the info the glue's C++ reads, which is not `#[non_exhaustive]`: its new field
+  `in_presets` stops code that builds one with a struct literal from compiling.
 
 ### Fixed
 

@@ -69,6 +69,9 @@ Pro Tools (AAX, Pro Tools Developer):
 - Gain reduction: the gain at -6 dB shows 6 dB in the insert's and the mixer's gain reduction meter, and none while
   bypassed or at 0 dB and above.
 - A control surface, if there is one: the short names, and the gain in steps of 0.1 dB.
+- A size refused (Windows): with About open, choose a zoom whose size Pro Tools does not take, as 200% on a screen
+  where it does not fit; the zoom chosen still takes effect, About still closes on a click, and a drag stops at the
+  least size of the zoom chosen.
 
 Logic Pro (AU):
 
@@ -95,6 +98,9 @@ The editor in a window of its own, [`examples/window`](../../examples/window)'s 
 plugframe-example-window --bin plugframe-window`), on macOS and Windows:
 
 - The window opens at the editor's size and does not shrink below it.
+- On Windows it opens in the middle of the primary monitor's work area, at 100% and at 200%, without showing first at
+  the screen's top left. An app whose executable has icon resource 1 shows that icon in its title bar and the taskbar;
+  the example has none, and shows Windows' default.
 - Files dropped on it are listed by name; while they are dragged over it, it says to drop them.
 - In the gain's field, typing, ⌘C and ⌘V on macOS or Ctrl+C and Ctrl+V on Windows edit the text; ⌘= or Ctrl+= does
   not zoom the window.
