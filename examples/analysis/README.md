@@ -38,6 +38,12 @@ The AudioSuite menu lists the analysis plugin under the bundles' name with " Ana
 Analysis". Pro Tools keeps the plugin's settings by effect ids, which are the bundle id, and it with `.analysis`, unless
 the manifest's `effect-id` and `analysis-effect-id` say otherwise.
 
+A plugin that processes too, as a leveler that measures the clips before it rides them, can make this its one AudioSuite
+plugin instead of having a processing one beside it: with `analysis-renders = true`, and no `audiosuite-mono` and
+`audiosuite-stereo`, the AudioSuite menu lists it under the plugin's own name and category, Analyze runs the analysis
+and Render runs the processor on each clip, aligned with it. Its instance's role is `Role::AudioSuite`, and it gets the
+context outside the editor, through which `end_run` may set its own parameters.
+
 ## 3. The `Analysis` trait
 
 `Plugin::analysis` gives the analysis, made once an instance. Pro Tools drives it in runs over the clips selected:

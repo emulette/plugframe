@@ -112,7 +112,8 @@ category = "dynamics"
 
 In Pro Tools the same plugin then processes the clips selected, offline, from the AudioSuite menu. AudioSuite has no
 transport to start a pass, so plugframe makes the processor again at the start of each clip: each clip starts over, with
-an empty delay and no gain reduction, whatever was processed before it. The plugin needs no code for that; `starts_over`
+an empty delay and no gain reduction, whatever was processed before it, and goes on from block to block, its blocks
+neither playing nor at a position, whatever Pro Tools says of its transport. The plugin needs no code for that; `starts_over`
 is for the insert, where playback starts without a reset.
 
 ## 7. Build and check

@@ -2,7 +2,7 @@
 
 > Rust framework for audio effect plugins: VST3, CLAP, Audio Unit v2 and AAX, with egui editors.
 
-This reference describes plugframe 0.1.2 and requires Rust 1.99 or newer.
+This reference describes plugframe 0.1.3 and requires Rust 1.99 or newer.
 
 Plugins are effects with one main input and output, mono or stereo, processed in place on 32-bit samples. Supported
 targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are macOS's. Development uses Rust 1.99.
@@ -44,7 +44,10 @@ targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are
   gain, from 0 for none toward 1). An AAX .tfx preset holds a project's state, so `restore` gets a project's bytes as a
   `StateKind::Preset`: take from them what a preset holds. `host_context(context)` gives, on the host's main thread, the
   instance's `EditorContext` outside its editor (AAX only, as the instance is set up), whose edits reach the host as the
-  editor's; keep it on that thread, as in a `thread_local` by instance. `Analysis::end_run` follows a run's last clip.
+  editor's; keep it on that thread, as in a `thread_local` by instance. An analysis AudioSuite instance's run is one
+  Analyze, Render or preview: `Analysis::begin_run` comes before its first pass, and `end_run` after its last, analysis
+  or render, on the host's main thread, so what `end_run` sets takes effect from the next run on. An AudioSuite
+  instance's blocks neither play nor have a position: each clip starts over from a new processor.
 - Name each parameter with a typed handle made from the list as a constant: `const GAIN: Param<f64> =
   Param::new(&PARAMETERS, 0)`; `f64` reads a linear, logarithmic or skewed range, `i32` steps, `bool` a toggle, `usize`
   a choice's index, and a type that does not fit the range fails the build. `Param::bypass(&PARAMETERS)` is the host
@@ -88,8 +91,13 @@ targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are
   `subtype`, `manufacturer`, `vendor`; `.aax` gives `manufacturer`, `product`, `mono`, `stereo`, `vendor` and `category`
   (`effect`, `eq`, `dynamics`, `pitch-shift`, `reverb`, `delay`, `modulation`, `harmonic`, `noise-reduction`, `dither`
   or `sound-field`); `audiosuite-mono` and `audiosuite-stereo` for a processing AudioSuite plugin, `analysis` for a
-  plugin with an `Analysis`, `short-names` (longest first), and `effect-id` and `analysis-effect-id`, by which Pro Tools
-  keeps the plugin's settings (the bundle id, and it with `.analysis`, by default). Codes are four characters.
+  plugin with an `Analysis` (an analysis AudioSuite plugin of its own, "<name> Analysis", whose Render leaves the audio
+  as it is), `analysis-renders = true` to make that analysis AudioSuite plugin the plugin's one AudioSuite plugin
+  instead, listed under its name and category, whose Analyze runs the `Analysis` and whose Render runs the processor
+  on each clip, aligned with it (it reads ahead by the latency; its instance's role is `AudioSuite`, with the
+  `host_context` and the runs; not with `audiosuite-mono` and `-stereo`), `short-names` (longest first), and
+  `effect-id` and `analysis-effect-id`, by which Pro Tools keeps the plugin's settings (the bundle id, and it with
+  `.analysis`, by default). Codes are four characters.
 
 ## Editors
 

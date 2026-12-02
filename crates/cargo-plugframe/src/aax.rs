@@ -15,7 +15,7 @@ use crate::cargo;
 use crate::command;
 use crate::errors;
 use crate::glue;
-use crate::package::Package;
+use crate::package::{Aax, Package};
 
 const SDK_VARIABLE: &str = "AAX_SDK_DIR";
 const NOTICE: &str = "AAX_SDK_NOTICE.txt";
@@ -51,6 +51,21 @@ fn c_strings(names: &[String]) -> String {
         .collect()
 }
 
+/// An error for AudioSuite plugins the manifest cannot have: a processing one of one width alone, or an analysis one
+/// that renders where there is none, or beside a processing one.
+fn check_audiosuite(aax: &Aax) -> Result<(), &'static str> {
+    if aax.audiosuite_mono.is_some() != aax.audiosuite_stereo.is_some() {
+        return Err(errors::AAX_AUDIOSUITE_HALF);
+    }
+    if aax.analysis_renders && aax.analysis.is_none() {
+        return Err(errors::AAX_ANALYSIS_RENDERS_WITHOUT_ANALYSIS);
+    }
+    if aax.analysis_renders && aax.audiosuite_mono.is_some() {
+        return Err(errors::AAX_ANALYSIS_RENDERS_WITH_AUDIOSUITE);
+    }
+    Ok(())
+}
+
 /// Builds the static library and the bundle, against the SDK in `sdk`, or the one `AAX_SDK_DIR` names.
 pub(crate) fn build(
     package: &Package,
@@ -60,9 +75,7 @@ pub(crate) fn build(
     let aax = package.aax.as_ref().ok_or(errors::AAX_METADATA_MISSING)?;
     let category = category(&aax.category)
         .ok_or_else(|| format!("{}: {:?}", errors::AAX_CATEGORY_UNKNOWN, aax.category))?;
-    if aax.audiosuite_mono.is_some() != aax.audiosuite_stereo.is_some() {
-        return Err(errors::AAX_AUDIOSUITE_HALF.to_owned());
-    }
+    check_audiosuite(aax)?;
     let sdk = match sdk {
         Some(sdk) => sdk.to_path_buf(),
         None => PathBuf::from(env::var_os(SDK_VARIABLE).ok_or(errors::AAX_SDK_MISSING)?),
@@ -117,6 +130,10 @@ pub(crate) fn build(
                 "PF_AAX_ANALYSIS",
                 aax.analysis.as_deref().unwrap_or_default(),
             ))
+            .arg(define(
+                "PF_AAX_ANALYSIS_RENDERS",
+                if aax.analysis_renders { "1" } else { "0" },
+            ))
             .arg(define("PF_RUST_LIBRARY", &library.to_string_lossy()))
             .arg(define("AAX_SDK_DIR", &sdk.to_string_lossy()))
             .arg(define(
@@ -151,4 +168,42 @@ pub(crate) fn build(
         .and_then(|()| fs::write(resources.join(NOTICE), notice))
         .map_err(|error| format!("{}: {error}", errors::AAX_NOTICE_NOT_COPIED))?;
     bundle::copy_resources(package, &resources)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn aax(audiosuite: bool, analysis: bool, analysis_renders: bool) -> Aax {
+        let code = |present: bool, code: &str| present.then(|| code.to_owned());
+        Aax {
+            manufacturer: "Pfrm".to_owned(),
+            product: "PfTs".to_owned(),
+            mono: "PfT1".to_owned(),
+            stereo: "PfT2".to_owned(),
+            audiosuite_mono: code(audiosuite, "PfT3"),
+            audiosuite_stereo: code(audiosuite, "PfT4"),
+            analysis: code(analysis, "PfT5"),
+            analysis_renders,
+            vendor: "plugframe".to_owned(),
+            category: "effect".to_owned(),
+            effect_id: "dev.plugframe.test".to_owned(),
+            analysis_effect_id: "dev.plugframe.test.analysis".to_owned(),
+            short_names: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn an_analysis_that_renders_is_the_one_audiosuite_plugin() {
+        assert_eq!(check_audiosuite(&aax(false, true, true)), Ok(()));
+        assert_eq!(check_audiosuite(&aax(true, true, false)), Ok(()));
+        assert_eq!(
+            check_audiosuite(&aax(false, false, true)),
+            Err(errors::AAX_ANALYSIS_RENDERS_WITHOUT_ANALYSIS)
+        );
+        assert_eq!(
+            check_audiosuite(&aax(true, true, true)),
+            Err(errors::AAX_ANALYSIS_RENDERS_WITH_AUDIOSUITE)
+        );
+    }
 }

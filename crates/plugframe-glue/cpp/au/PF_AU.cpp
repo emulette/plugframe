@@ -61,7 +61,7 @@ public:
 		: AUEffectBase(unit, true)
 		, mPlugin(plugframe_new("AU"))
 	{
-		plugframe_glue_abi_5();
+		plugframe_glue_abi_6();
 		const UInt32 count = plugframe_parameter_count(mPlugin);
 		mIds.reserve(count);
 		for (UInt32 index = 0; index < count; index++)

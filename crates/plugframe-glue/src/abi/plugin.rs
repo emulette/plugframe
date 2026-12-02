@@ -6,6 +6,7 @@ use std::mem::offset_of;
 use std::ptr;
 use std::rc::Rc;
 use std::slice;
+use std::sync::atomic::AtomicU32;
 
 use plugframe::{
     Editor, FrameRate, Role, StateKind, Tail, TimeSignature, Timecode, Transport, logging, panics,
@@ -16,7 +17,7 @@ use crate::glued::{Glue, Glued};
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
 #[unsafe(no_mangle)]
-pub extern "C" fn plugframe_glue_abi_5() {}
+pub extern "C" fn plugframe_glue_abi_6() {}
 
 /// One instance, as the glue holds it, with the glue's edit callbacks for its editor.
 pub struct PfPlugin {
@@ -27,6 +28,9 @@ pub struct PfPlugin {
     /// The plugin's editor, made as the host first asks for it and kept while the instance lives, so that each window
     /// opens as the last was left; on the host's main thread alone.
     editor: RefCell<Option<Box<dyn Editor>>>,
+    /// The frames of the clip an AudioSuite render is yet to give the processor ahead of its first window: as many as
+    /// its latency. On the render's thread alone.
+    pub(crate) unprimed: AtomicU32,
 }
 
 impl PfPlugin {
@@ -149,6 +153,7 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char) -> *mut PfPlugin 
         glued: Box::new(Glue::<P>::new()),
         edits: Rc::default(),
         editor: RefCell::new(None),
+        unprimed: AtomicU32::new(0),
     }))
 }
 
@@ -518,17 +523,17 @@ fn kind(preset: bool) -> StateKind {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use plugframe::{Block, Parameter, Parameters, Plugin, PluginError, Processor, Setup};
 
     use super::*;
 
     /// The test plugin's latency, longer than the blocks Pro Tools processes AudioSuite clips in.
-    const LATENCY: usize = 2_048;
+    pub(crate) const LATENCY: usize = 2_048;
     const BLOCK: usize = 1_024;
 
     /// Delays its input by the latency, starting over from silence where a block does not follow on.
-    struct Delaying;
+    pub(crate) struct Delaying;
 
     impl Processor for Delaying {
         fn process(&mut self, block: &mut Block<'_, '_>) {
@@ -541,7 +546,7 @@ mod tests {
         fn reset(&mut self) {}
     }
 
-    struct Delayed;
+    pub(crate) struct Delayed;
 
     impl Plugin for Delayed {
         const NAME: &'static str = "Delayed";

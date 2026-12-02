@@ -234,7 +234,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	, mChannels(1)
 	, mGainReductionMeter(plugframe_gain_reduction_meter())
 {
-	plugframe_glue_abi_5();
+	plugframe_glue_abi_6();
 	plugframe_set_edits(mPlugin, PfEdits{ this, &PF_AAX_Parameters::Begin, &PF_AAX_Parameters::Perform,
 	                                      &PF_AAX_Parameters::End });
 	const uint32_t count = plugframe_parameter_count(mPlugin);
@@ -282,14 +282,14 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	// The bypass reaches the processing with the audio it applies to, through RenderAudio.
 	AddSynchronizedParameter(*mParameterManager.GetParameterByID(cDefaultMasterBypassID));
 
-	// The analysis AudioSuite plugin processes nothing: it hands the clips it analyses to the plugin through the host
-	// processor.
+	// The analysis AudioSuite plugin hands the clips it analyses to the plugin, and processes those it renders where it
+	// renders through the processing, through the host processor, which sets the processing up for each clip.
 	// The plugin's edits outside its editor reach the parameters just added, as the editor's do; it gets their context
 	// once it knows its role.
 	AAX_CString effect;
 	if (Controller()->GetEffectID(&effect) == AAX_SUCCESS && effect == AAX_CString(cPF_AnalysisEffectID))
 	{
-		plugframe_set_role(mPlugin, PF_ROLE_ANALYSIS);
+		plugframe_set_role(mPlugin, PF_AAX_ANALYSIS_RENDERS ? PF_ROLE_AUDIOSUITE : PF_ROLE_ANALYSIS);
 		mAnalysis = true;
 		plugframe_host_connected(mPlugin);
 		PushValues();
@@ -340,8 +340,9 @@ AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParam
 	if (AAX::IsParameterIDEqual(iParameterID, cDefaultMasterBypassID))
 		return result;
 	const int index = IndexOf(iParameterID);
-	// A change of the latency reaches the processing once the host has taken it.
-	if (index >= 0 && plugframe_set_normalized(mPlugin, static_cast<uint32_t>(index), iValue, true))
+	// A change of the latency reaches the processing once the host has taken it. The analysis AudioSuite plugin tells
+	// the host no latency: one that renders aligns each clip by itself, at the latency it has as the clip starts.
+	if (index >= 0 && plugframe_set_normalized(mPlugin, static_cast<uint32_t>(index), iValue, !mAnalysis))
 		RequestLatency();
 	return result;
 }
@@ -353,15 +354,16 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	const bool passStarts = inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
 	                        inNotificationDataSize == sizeof(int32_t) &&
 	                        *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_StartPass;
-	// The analysis AudioSuite plugin's instance has no processing to start over.
+	// The analysis AudioSuite plugin's instance has no processing to start over: one that renders sets it up afresh
+	// as each clip's render starts.
 	if (!mAnalysis && (inNotificationType == AAX_eNotificationEvent_SignalLatencyChanged || passStarts))
 		plugframe_restart(mPlugin);
-	// Each analysis an analysis AudioSuite plugin runs is a pass group.
-	if (inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
+	// A run of an analysis AudioSuite plugin is a pass group: every analysis and render pass of one Analyze, Render or
+	// preview, the group ending after the last of them. A processing AudioSuite plugin's pass groups are no runs.
+	if (mAnalysis && inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
 	    inNotificationDataSize == sizeof(int32_t) &&
 	    *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_BeginPassGroup)
 		plugframe_analysis_run(mPlugin);
-	// A processing AudioSuite plugin's pass groups end too: only an analysis's run ends in its analysis.
 	if (mAnalysis && inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
 	    inNotificationDataSize == sizeof(int32_t) &&
 	    *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_EndPassGroup)
@@ -523,7 +525,7 @@ AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInCh
 		return AAX_ERROR_INCORRECT_CHUNK_SIZE;
 	// The state's values, as plugframe took them, are the host's too.
 	PushValues();
-	if (plugframe_update_latency(mPlugin))
+	if (!mAnalysis && plugframe_update_latency(mPlugin))
 		RequestLatency();
 	return AAX_SUCCESS;
 }

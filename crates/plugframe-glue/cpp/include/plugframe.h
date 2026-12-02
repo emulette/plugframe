@@ -106,7 +106,7 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_5();
+void plugframe_glue_abi_6();
 
 /// format names the format in the log: "AU" or "AAX".
 PfPlugin* plugframe_new(const char* format);
@@ -198,6 +198,20 @@ void plugframe_analysis_end(const PfPlugin* plugin);
 /// The host ended the run.
 void plugframe_analysis_end_run(const PfPlugin* plugin);
 
+/// How the glue reads the clip a render processes: read writes up to frames frames from location, in frames from the
+/// clip's start, into each of channels, and returns how many it wrote: fewer, or none, past the clip's end.
+struct PfClipReader {
+	void* context;
+	uint32_t (*read)(void* context, int64_t location, uint32_t frames, float* const* channels);
+};
+/// An AudioSuite render through the processing, as an analysis AudioSuite plugin that renders too runs it: before each
+/// clip, plugframe_render_begin, which sets processing up afresh as plugframe_prepare does and returns whether the
+/// plugin can run so; then plugframe_render for each window of the clip, at its location in frames from the clip's
+/// start, which writes the processor's output for it, aligned: the processor reads ahead of the window by its latency.
+bool plugframe_render_begin(const PfPlugin* plugin, double sample_rate, uint32_t channels, uint32_t max_frames);
+void plugframe_render(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels,
+                      int64_t location, uint32_t frames);
+
 /// The size the plugin's editor opens at; zero for a plugin without one.
 PfSize plugframe_editor_size(const PfPlugin* plugin);
 /// Opens the editor in parent, an NSView on macOS, an HWND on Windows; null for a plugin without one or one that did not
@@ -214,6 +228,8 @@ static_assert(sizeof(PfEdits) == 32 && offsetof(PfEdits, begin) == 8 && offsetof
 static_assert(sizeof(PfSize) == 16 && offsetof(PfSize, height) == 8, "PfSize as the Rust side lays it out");
 static_assert(sizeof(PfResizer) == 16 && offsetof(PfResizer, resize) == 8, "PfResizer as the Rust side lays it out");
 static_assert(sizeof(PfBytes) == 16 && offsetof(PfBytes, len) == 8, "PfBytes as the Rust side lays it out");
+static_assert(sizeof(PfClipReader) == 16 && offsetof(PfClipReader, read) == 8,
+              "PfClipReader as the Rust side lays it out");
 static_assert(sizeof(PfTransport) == 80 && offsetof(PfTransport, has_position) == 3 &&
                   offsetof(PfTransport, timecode_frames) == 4 && offsetof(PfTransport, position) == 8 &&
                   offsetof(PfTransport, tempo) == 16 && offsetof(PfTransport, timecode_start) == 24 &&

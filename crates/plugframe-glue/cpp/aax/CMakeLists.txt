@@ -27,6 +27,13 @@ else()
 	set(PF_AAX_HAS_ANALYSIS 0)
 	set(PF_AAX_ANALYSIS "none")
 endif()
+# PF_AAX_ANALYSIS_RENDERS, 1 when the analysis AudioSuite plugin renders through the processing too, in place of the
+# processing AudioSuite plugin.
+if(PF_AAX_HAS_ANALYSIS AND PF_AAX_ANALYSIS_RENDERS)
+	set(PF_AAX_ANALYSIS_RENDERS 1)
+else()
+	set(PF_AAX_ANALYSIS_RENDERS 0)
+endif()
 # The names go into C string literals, their backslashes and quotes escaped.
 foreach(variable PF_NAME PF_VENDOR PF_EFFECT_ID PF_ANALYSIS_EFFECT_ID)
 	string(REPLACE "\\" "\\\\" ${variable}_C "${${variable}}")

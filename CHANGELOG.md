@@ -5,6 +5,33 @@ All notable changes to plugframe are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-02
+
+### Added
+
+- AAX: the manifest's `analysis-renders = true` makes the analysis AudioSuite plugin the plugin's one AudioSuite plugin,
+  in place of a processing one (`audiosuite-mono` and `audiosuite-stereo`, which `cargo plugframe aax` then refuses):
+  Pro Tools lists it under the plugin's name and category, its Analyze runs the plugin's `Analysis` and its Render runs
+  the processor on each clip from a fresh start, aligned with the clip, reading ahead of each window by the latency.
+  Its instance's role is `Role::AudioSuite`, with the context outside the editor and the analysis runs, so that
+  `Analysis::end_run` may set its own parameters. A plugin with `analysis` alone keeps its separate
+  "<name> Analysis" plugin, whose Render leaves the audio as it is. The probe's one AudioSuite plugin is such a plugin.
+
+### Changed
+
+- `Analysis::begin_run` and `end_run` say what a run is: one Analyze, Render or preview, AAX's pass group, `end_run`
+  coming after its last pass, analysis or render. A processing AudioSuite instance no longer begins runs, which it never
+  ended.
+- `plugframe-glue`'s C ABI is `plugframe_glue_abi_6`: `plugframe_render_begin`, `plugframe_render` and
+  `PfClipReader` render a clip through the processing.
+
+### Fixed
+
+- AAX: a processing AudioSuite plugin renders each clip whole. Pro Tools says an AudioSuite clip plays from a position
+  that does not move, so every block of 1024 frames started over: a latency longer than a block rendered silence, and a
+  shorter one a gap as long as the latency in every block. An AudioSuite instance's blocks now neither play nor have a
+  position; each clip still starts over as its pass does.
+
 ## [0.1.2] - 2026-12-02
 
 ### Added
@@ -144,6 +171,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   the start guide and a CI workflow; and `tools/probe`, a plugin with every feature for checking plugframe in its
   bundle tests and in DAWs, with the checks to make in each.
 
+[0.1.3]: https://github.com/emulette/plugframe/releases/tag/v0.1.3
 [0.1.2]: https://github.com/emulette/plugframe/releases/tag/v0.1.2
 [0.1.1]: https://github.com/emulette/plugframe/releases/tag/v0.1.1
 [0.1.0]: https://github.com/emulette/plugframe/releases/tag/v0.1.0

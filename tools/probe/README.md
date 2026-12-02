@@ -4,10 +4,10 @@ The probe is a plugin with every feature plugframe has, to check plugframe, not 
 that. The verify scripts build it in every format, run every validator on it, and its bundle tests load it with
 plughost. In a DAW it shows what plugframe gets from the host, so a host can be checked against it.
 
-It is a gain with a lookahead that changes the latency, each parameter in a group of its own, factory presets, an
-analysis AudioSuite plugin that notes each clip's peak, an editor with zoom, resize limits and presets, and a panel of
-what the processor last saw: the sample rate, the latency, the bypass, the transport, the musical position, the time
-signature, the loop and the timecode. A project keeps the editor's zoom, which it opens at; the editor shows the size
+It is a gain with a lookahead that changes the latency, each parameter in a group of its own, factory presets, one
+AudioSuite plugin that both processes the clips and notes each clip's peak, an editor with zoom, resize limits and
+presets, and a panel of what the processor last saw: the sample rate, the latency, the bypass, the transport, the
+musical position, the time signature, the loop and the timecode. A project keeps the editor's zoom, which it opens at; the editor shows the size
 that fits the screen and asks for no more, and its About button opens a window beside it.
 
 ## Building
@@ -60,12 +60,14 @@ Pro Tools (AAX, Pro Tools Developer):
 - Presets: at 150% and bypassed, open a .tfx preset saved at 100% and not bypassed; the gain is the preset's, the
   editor stays at 150% and bypassed, and Compare stays dark. Paste settings onto another insert and duplicate the track:
   their editors open at the zoom copied. Save the session, open it again: the zoom and the bypass come back.
-- AudioSuite: the processing AudioSuite plugin renders the same as the insert, aligned; the log names its instance's
-  role AudioSuite and its processing Offline, while an insert's processing is Realtime.
-- Analysis: the analysis AudioSuite plugin's Analyze shows the last clip's peak in the editor, and sets its gain to the
-  one that would bring that peak to -6 dBFS, which its window shows. The log's "analysis run ended on thread" names the
-  thread "context outside the editor given on thread" does, the main thread, or the analysis may not set parameters
-  there.
+- AudioSuite: the AudioSuite menu lists one plugframe Probe, with Analyze and Render. At each lookahead, Render renders
+  the same as the insert, aligned, without a gap every 1024 samples; the log names its instance's role AudioSuite and
+  its processing Offline, while an insert's processing is Realtime.
+- Analysis: Analyze shows the last clip's peak in the editor, and sets the AudioSuite plugin's gain to the one that
+  would bring that peak to -6 dBFS, which its window shows. The log's "analysis run ended on thread" names the thread
+  "context outside the editor given on thread" does, the main thread, or the analysis may not set parameters there. A
+  Render's "analysis run ended" comes after its clips' "processing set up", so the gain it sets does not change that
+  render.
 - Gain reduction: the gain at -6 dB shows 6 dB in the insert's and the mixer's gain reduction meter, and none while
   bypassed or at 0 dB and above.
 - A control surface, if there is one: the short names, and the gain in steps of 0.1 dB.

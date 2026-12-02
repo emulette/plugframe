@@ -2,7 +2,7 @@
 //! not to learn from (the examples are for that). It is a gain with a lookahead: the output is the input times the
 //! gain, ramped over 10 ms as it changes, delayed by the lookahead, which is the plugin's latency. The lookahead is not
 //! automatable, and changing it tells the host the new latency. Each parameter is in a group of its own. It has factory
-//! presets, an analysis AudioSuite plugin that notes the peak of each clip, and an editor that shows what the processor
+//! presets, one AudioSuite plugin that both processes the clips and notes the peak of each, and an editor that shows what the processor
 //! last saw of the host, to check a host against. A project's state keeps the editor's zoom, which the editor opens at.
 //! An AAX instance keeps its context outside the editor on the main thread, through which its analysis, as a run of
 //! clips ends, sets the gain that would bring the last clip's peak to -6 dBFS; the log says on which threads.

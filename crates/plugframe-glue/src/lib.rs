@@ -14,8 +14,8 @@ mod errors;
 mod glued;
 
 pub use abi::{
-    PF_LABEL_ID, PF_LABEL_NAME, PF_LABEL_UNIT, PfBytes, PfEditor, PfEdits, PfParameterInfo,
-    PfPlugin, PfResizer, PfSize, PfTransport, new,
+    PF_LABEL_ID, PF_LABEL_NAME, PF_LABEL_UNIT, PfBytes, PfClipReader, PfEditor, PfEdits,
+    PfParameterInfo, PfPlugin, PfResizer, PfSize, PfTransport, new,
 };
 #[cfg(target_os = "macos")]
 pub use au_view::{PfCocoaView, plugframe_au_cocoa_view};

@@ -6,19 +6,19 @@ bundles.
 
 ## Installation
 
-plugframe 0.1.2 requires Rust 1.99 or newer. Supported platforms are macOS on Apple Silicon (`aarch64-apple-darwin`) and
+plugframe 0.1.3 requires Rust 1.99 or newer. Supported platforms are macOS on Apple Silicon (`aarch64-apple-darwin`) and
 Windows x64 (`x86_64-pc-windows-msvc`).
 
 ```toml
 [dependencies]
-plugframe = "0.1.2"
-plugframe-vst3 = "0.1.2"
-plugframe-clap = "0.1.2"
-plugframe-glue = "0.1.2"  # Audio Unit and AAX
-plugframe-ui = "0.1.2"    # an egui editor
+plugframe = "0.1.3"
+plugframe-vst3 = "0.1.3"
+plugframe-clap = "0.1.3"
+plugframe-glue = "0.1.3"  # Audio Unit and AAX
+plugframe-ui = "0.1.3"    # an egui editor
 ```
 
-Building the bundles takes `cargo plugframe` (`cargo install cargo-plugframe --version 0.1.2`), and CMake for the Audio
+Building the bundles takes `cargo plugframe` (`cargo install cargo-plugframe --version 0.1.3`), and CMake for the Audio
 Unit, the AAX plugin and the validators it builds; on macOS, Xcode, and on Windows, Visual Studio's C++ tools. An AAX
 plugin also takes the AAX SDK, which developers download from Avid and plugframe does not include.
 
@@ -69,17 +69,17 @@ if an AU of its name is installed there already, or an AU of its codes there or 
 in its place. The validators are built from their sources, and pluginval downloaded
 and checked against a fixed SHA-256, the first time each is needed.
 
-[`template`](https://github.com/emulette/plugframe/blob/v0.1.2/template/README.md) is an effect to start a plugin of your own from, with the start guide in its README. Each example
+[`template`](https://github.com/emulette/plugframe/blob/v0.1.3/template/README.md) is an effect to start a plugin of your own from, with the start guide in its README. Each example
 shows one idea, with a how-to beside its code:
 
-- [`examples/gain`](https://github.com/emulette/plugframe/blob/v0.1.2/examples/gain/README.md): the first plugin to read: a parameter, a ramp, the bypass, an editor, the formats.
-- [`examples/meter`](https://github.com/emulette/plugframe/blob/v0.1.2/examples/meter/README.md): work on a worker thread, an editor that draws when its data changes, a measurement
+- [`examples/gain`](https://github.com/emulette/plugframe/blob/v0.1.3/examples/gain/README.md): the first plugin to read: a parameter, a ramp, the bypass, an editor, the formats.
+- [`examples/meter`](https://github.com/emulette/plugframe/blob/v0.1.3/examples/meter/README.md): work on a worker thread, an editor that draws when its data changes, a measurement
   kept in a project but not in a preset.
-- [`examples/lookahead`](https://github.com/emulette/plugframe/blob/v0.1.2/examples/lookahead/README.md): a large latency that the user changes, blocks that do not follow on, a
+- [`examples/lookahead`](https://github.com/emulette/plugframe/blob/v0.1.3/examples/lookahead/README.md): a large latency that the user changes, blocks that do not follow on, a
   tail, the delayed input, a processing AudioSuite plugin.
-- [`examples/analysis`](https://github.com/emulette/plugframe/blob/v0.1.2/examples/analysis/README.md): an analysis AudioSuite plugin in Pro Tools.
-- [`examples/presets`](https://github.com/emulette/plugframe/blob/v0.1.2/examples/presets/README.md): factory presets, the user's default, the user's presets and an A/B comparison.
-- [`examples/window`](https://github.com/emulette/plugframe/blob/v0.1.2/examples/window/README.md): the plugin's editor in an app's window of its own, which lists the files dropped
+- [`examples/analysis`](https://github.com/emulette/plugframe/blob/v0.1.3/examples/analysis/README.md): an analysis AudioSuite plugin in Pro Tools.
+- [`examples/presets`](https://github.com/emulette/plugframe/blob/v0.1.3/examples/presets/README.md): factory presets, the user's default, the user's presets and an A/B comparison.
+- [`examples/window`](https://github.com/emulette/plugframe/blob/v0.1.3/examples/window/README.md): the plugin's editor in an app's window of its own, which lists the files dropped
   on it.
 
 A plugin's bundles carry its dependencies' code, whose licenses ask for their notices: generate them, for example with
@@ -156,8 +156,11 @@ and the files dropped on it; the app's menu bar, files and bundle are the app's.
 **Formats.** VST3 and CLAP from one library; Audio Unit v2 on macOS, linked with plugframe-glue's C++ and the
 AudioUnitSDK it carries; AAX on macOS and Windows, as an insert and, given the manifest's AudioSuite ids, as a
 processing AudioSuite plugin, each clip processed from a fresh start, with an analysis AudioSuite plugin for a plugin
-with an `Analysis`. `Plugin::set_role` tells an AudioSuite or analysis instance what it is before it processes or opens
-its editor. An AAX instance gets its context outside the editor on the host's main thread (`Plugin::host_context`),
+with an `Analysis`. With the manifest's `analysis-renders = true`, the analysis AudioSuite plugin is the plugin's one
+AudioSuite plugin instead, under its name: Analyze runs the `Analysis`, and Render runs the processor on each clip,
+aligned with it. `Plugin::set_role` tells an AudioSuite or analysis instance what it is before it processes or opens
+its editor. An analysis run is one Analyze, Render or preview: `Analysis::end_run` comes after its last pass, analysis or
+render. An AAX instance gets its context outside the editor on the host's main thread (`Plugin::host_context`),
 whose edits reach the host as the editor's do, as an analysis handing its result to an insert; `Analysis::end_run` tells
 the analysis a run ended. VST3, CLAP and AU instances get no such context. The manifest gives the category Pro Tools
 lists the plugin in, its shorter names, and the effect ids Pro Tools keeps its settings by. An AAX plugin is checked
@@ -165,7 +168,10 @@ with Avid's AAX Validator and Pro Tools Developer, which `cargo plugframe` does 
 Tools only once its distributor signs it with PACE.
 
 **Hosts.** Pro Tools gives the sample and musical positions only during playback, and tells an AAX plugin whether it
-records from Pro Tools 2021.10 on. Logic Pro says an Audio Unit is not recording while it records, and compensates an
+records from Pro Tools 2021.10 on. It says an AudioSuite clip plays, from a position that does not move: an AudioSuite
+instance's blocks neither play nor have a position, and each clip starts over as its pass does. It tells an analysis
+AudioSuite instance of its runs from Pro Tools 12.0 on, and does not overwrite the files of an AudioSuite plugin that
+reads ahead, as one with `analysis-renders` does. Logic Pro says an Audio Unit is not recording while it records, and compensates an
 AU's new latency only once playback starts again. REAPER says a CLAP plugin is not recording while it records, and lists
 no CLAP plugin's factory presets, having no CLAP preset discovery. A VST3
 host that does not give its state streams a state type keeps the whole state in its presets, parameters excluded from
@@ -189,12 +195,12 @@ and the parameters excluded from presets with the rest.
 `scripts/verify-macos.sh` and `scripts/verify-windows.ps1` run every check: the format validators and
 [plughost](https://github.com/emulette/plughost)'s `plughost check` on the bundles, the bundle tests, which load them
 with plughost to test what a host sees and hears, every other test, formatting, Clippy, documentation and dependency
-checks. [`tools/probe`](https://github.com/emulette/plugframe/blob/v0.1.2/tools/probe/README.md) is a plugin with every feature, which the scripts check in every format, with the
-checks to make in a DAW. [`fuzz`](https://github.com/emulette/plugframe/blob/v0.1.2/fuzz/README.md) fuzzes the parsers of what hosts and users hand a plugin.
+checks. [`tools/probe`](https://github.com/emulette/plugframe/blob/v0.1.3/tools/probe/README.md) is a plugin with every feature, which the scripts check in every format, with the
+checks to make in a DAW. [`fuzz`](https://github.com/emulette/plugframe/blob/v0.1.3/fuzz/README.md) fuzzes the parsers of what hosts and users hand a plugin.
 
 ## License
 
-Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.1.2/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.1.2/LICENSE-MIT), at your
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.1.3/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.1.3/LICENSE-MIT), at your
 option.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this project by you, as

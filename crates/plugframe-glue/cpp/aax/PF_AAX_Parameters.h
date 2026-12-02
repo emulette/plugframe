@@ -67,7 +67,8 @@ private:
 	mutable std::vector<uint8_t> mStateChunk;
 	/// Whether the host records, as its transport state notifications say, for the audio thread to read.
 	std::atomic<bool> mRecording{ false };
-	/// The instance is the analysis AudioSuite plugin's, whose runs end in its analysis.
+	/// The instance is the analysis AudioSuite plugin's, whose runs end in its analysis, and whose host processor sets
+	/// up any processing.
 	bool mAnalysis = false;
 	/// The host said the next chunk of plugframe's it sets comes from a .tfx preset.
 	bool mPresetOpened = false;
