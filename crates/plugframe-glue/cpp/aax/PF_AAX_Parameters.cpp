@@ -353,7 +353,8 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	const bool passStarts = inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
 	                        inNotificationDataSize == sizeof(int32_t) &&
 	                        *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_StartPass;
-	if (inNotificationType == AAX_eNotificationEvent_SignalLatencyChanged || passStarts)
+	// The analysis AudioSuite plugin's instance has no processing to start over.
+	if (!mAnalysis && (inNotificationType == AAX_eNotificationEvent_SignalLatencyChanged || passStarts))
 		plugframe_restart(mPlugin);
 	// Each analysis an analysis AudioSuite plugin runs is a pass group.
 	if (inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&

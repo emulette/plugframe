@@ -53,6 +53,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`: on Windows an app's window (`EguiEditor::run`) opens in the middle of the primary monitor's work area,
   at the size it takes at the monitor's DPI, rather than at the screen's top left, and shows the executable's icon
   resource 1, if it has one, at that DPI's sizes in its title bar and the taskbar.
+- AAX: an analysis AudioSuite plugin's instance no longer logs "processing was not set up before it was activated" as
+  each Analyze starts: it has no processing for a pass's start or a latency change to start over.
 - `cargo plugframe au` and `aax` build after a change of plugframe-glue: a CMake build folder configured from another
   plugframe-glue's sources, or from sources no longer there, is removed before configuring, which CMake would refuse;
   one configured from the same sources is kept. Update `cargo-plugframe` before the crates for it to take effect.
