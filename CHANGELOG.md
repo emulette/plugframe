@@ -48,6 +48,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `plugframe-ui`: a frame whose resize fails still does the rest of what it asked for: what `Frame::after` and a menu's
+  choice run, the new resize limits, and the windows it closes and opens. The failure is logged.
 - `plugframe-ui`: on Windows an app's window (`EguiEditor::run`) opens in the middle of the primary monitor's work area,
   at the size it takes at the monitor's DPI, rather than at the screen's top left, and shows the executable's icon
   resource 1, if it has one, at that DPI's sizes in its title bar and the taskbar.

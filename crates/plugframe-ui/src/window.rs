@@ -579,11 +579,15 @@ impl<S: 'static> EditorWindow<S> {
         }
         if let Some(size) = asked.resize {
             // In the host's view the host is asked for the new size, and the view takes it once the host agrees; a
-            // window of its own takes it at once, whether or not the user may resize it.
-            if matches!(self.kind, Kind::Hosted) {
-                self.window.resize(logical(size))?;
+            // window of its own takes it at once, whether or not the user may resize it. A resize that fails is logged,
+            // and the frame's other requests, which do not hang on it, still run.
+            let resized = if matches!(self.kind, Kind::Hosted) {
+                self.window.resize(logical(size))
             } else {
-                view::resize_own_window(&self.window, size)?;
+                view::resize_own_window(&self.window, size)
+            };
+            if let Err(error) = resized {
+                log::error!("{}: {error}", errors::EDITOR_NOT_RESIZED);
             }
         }
         for run in asked.after {
