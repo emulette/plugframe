@@ -321,3 +321,236 @@ impl HostEdits for GuiHost {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::ffi::{CStr, c_char, c_void};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
+    use clap_sys::ext::gui::{CLAP_EXT_GUI, clap_host_gui};
+    use clap_sys::host::clap_host;
+    use clap_sys::version::CLAP_VERSION;
+    use plugframe::{
+        Block, EditorContext, Parameter, Parameters, Plugin, Processor, Setup, wrapper,
+    };
+
+    use super::*;
+    use crate::plugin::Shared;
+
+    const NARROW: ResizeLimits = ResizeLimits {
+        min: (300.0, 200.0),
+        max: (1200.0, 800.0),
+        aspect_ratio: None,
+    };
+    const WIDE: ResizeLimits = ResizeLimits {
+        min: (450.0, 300.0),
+        max: (1200.0, 800.0),
+        aspect_ratio: None,
+    };
+
+    thread_local! {
+        /// The limits the editor has now, which the test changes as an editor's frame would.
+        static LIMITS: Cell<ResizeLimits> = const { Cell::new(NARROW) };
+        /// The context the editor opened with.
+        static CONTEXT: RefCell<Option<EditorContext>> = const { RefCell::new(None) };
+    }
+
+    /// How often the host was told the resize hints changed.
+    static HINTS_CHANGED: AtomicUsize = AtomicUsize::new(0);
+
+    struct Passing;
+
+    impl Processor for Passing {
+        fn process(&mut self, _block: &mut Block<'_, '_>) {}
+
+        fn reset(&mut self) {}
+    }
+
+    /// An editor whose limits are `LIMITS`, which keeps its context in `CONTEXT` and draws nothing.
+    struct Limited;
+
+    impl Editor for Limited {
+        fn size(&self) -> (f64, f64) {
+            (300.0, 200.0)
+        }
+
+        fn resize_limits(&self) -> Option<ResizeLimits> {
+            Some(LIMITS.get())
+        }
+
+        fn open(
+            &mut self,
+            _parent: ParentWindow,
+            _scale: Option<f64>,
+            context: EditorContext,
+        ) -> Result<Box<dyn OpenEditor>, plugframe::PluginError> {
+            CONTEXT.set(Some(context));
+            Ok(Box::new(Shown))
+        }
+    }
+
+    struct Shown;
+
+    impl OpenEditor for Shown {
+        fn set_size(&self, _width: f64, _height: f64) -> Result<(), plugframe::PluginError> {
+            Ok(())
+        }
+
+        fn set_scale(&self, _scale: f64) -> Result<(), plugframe::PluginError> {
+            Ok(())
+        }
+
+        fn show(&self) -> Result<(), plugframe::PluginError> {
+            Ok(())
+        }
+
+        fn hide(&self) -> Result<(), plugframe::PluginError> {
+            Ok(())
+        }
+    }
+
+    struct Resizable;
+
+    impl Plugin for Resizable {
+        const NAME: &'static str = "Resizable";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Resizable
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, plugframe::PluginError> {
+            Ok(Passing)
+        }
+
+        fn editor(&self) -> Option<Box<dyn Editor>> {
+            Some(Box::new(Limited))
+        }
+    }
+
+    impl ClapPlugin for Resizable {
+        const ID: &'static str = "dev.plugframe.test.resizable";
+        const DESCRIPTION: &'static str = "";
+        const FEATURES: &'static [&'static CStr] = &[];
+    }
+
+    unsafe extern "C" fn resize_hints_changed(_host: *const clap_host) {
+        HINTS_CHANGED.fetch_add(1, Ordering::Relaxed);
+    }
+
+    unsafe extern "C" fn refused(_host: *const clap_host) -> bool {
+        false
+    }
+
+    unsafe extern "C" fn resize_refused(
+        _host: *const clap_host,
+        _width: u32,
+        _height: u32,
+    ) -> bool {
+        false
+    }
+
+    static HOST_GUI: clap_host_gui = clap_host_gui {
+        resize_hints_changed: Some(resize_hints_changed),
+        request_resize: Some(resize_refused),
+        request_show: Some(refused),
+        request_hide: Some(refused),
+        closed: None,
+    };
+
+    /// The host's gui extension, and no other.
+    unsafe extern "C" fn extension(_host: *const clap_host, id: *const c_char) -> *const c_void {
+        // SAFETY: clack passes an extension's nul-terminated id.
+        if unsafe { CStr::from_ptr(id) } == CLAP_EXT_GUI {
+            std::ptr::from_ref(&HOST_GUI).cast()
+        } else {
+            std::ptr::null()
+        }
+    }
+
+    static HOST: clap_host = clap_host {
+        clap_version: CLAP_VERSION,
+        host_data: std::ptr::null_mut(),
+        name: c"test".as_ptr(),
+        vendor: c"plugframe".as_ptr(),
+        url: c"".as_ptr(),
+        version: c"0".as_ptr(),
+        get_extension: Some(extension),
+        request_restart: None,
+        request_process: None,
+        request_callback: None,
+    };
+
+    /// Whether the editor gives the host resize hints, and the least size it takes.
+    fn hints_and_least_size(main_thread: &MainThread<'_, Resizable>) -> (bool, Option<GuiSize>) {
+        let least = main_thread.adjust_size(GuiSize {
+            width: 1,
+            height: 1,
+        });
+        (main_thread.get_resize_hints().is_some(), least)
+    }
+
+    #[test]
+    fn the_host_is_told_the_limits_changed_and_gets_the_new_ones() {
+        let raw = NonNull::from(&HOST);
+        let shared = Shared {
+            instance: wrapper::Instance::<Resizable>::new(),
+            // SAFETY: the host is a static, valid for the test.
+            host: unsafe { HostSharedHandle::from_raw(raw) },
+            offline: AtomicBool::new(false),
+            active: AtomicBool::new(false),
+            edits: Arc::new(crate::edits::Edits::new()),
+            has_editor: true,
+        };
+        let main_thread = MainThread {
+            shared: &shared,
+            // SAFETY: as above.
+            host: unsafe { HostMainThreadHandle::from_raw(raw) },
+            latency: None,
+            params: None,
+            gui: Gui::default(),
+        };
+        let configuration = GuiConfiguration {
+            api_type: API,
+            is_floating: false,
+        };
+        assert!(main_thread.create(configuration).is_ok());
+        assert_eq!(
+            hints_and_least_size(&main_thread),
+            (
+                true,
+                Some(GuiSize {
+                    width: 300,
+                    height: 200
+                })
+            )
+        );
+        // The editor ignores its parent, which only needs to be a window's pointer.
+        let parent = HostWindow::from_generic_ptr(API, NonNull::<c_void>::dangling().as_ptr());
+        assert!(main_thread.set_parent(parent).is_ok());
+
+        LIMITS.set(WIDE);
+        CONTEXT.with_borrow(|context| context.as_ref().map(EditorContext::resize_limits_changed));
+        assert_eq!(HINTS_CHANGED.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            hints_and_least_size(&main_thread),
+            (
+                true,
+                Some(GuiSize {
+                    width: 450,
+                    height: 300
+                })
+            )
+        );
+        main_thread.destroy();
+    }
+}
