@@ -26,6 +26,9 @@ const BYPASSES: [(&str, bool); 2] = [("Bypass on", true), ("Bypass off", false)]
 pub(crate) struct Menu {
     /// The child is open.
     child: bool,
+    /// The pointer was over More in the menu's last frame: the child opens as it moves onto More, so that the left
+    /// arrow key closes it while the pointer stays there.
+    over_more: bool,
     /// The item last chosen.
     pub(crate) chosen: Option<&'static str>,
 }
@@ -35,6 +38,7 @@ pub(crate) fn button(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown
     let response = ui.button("Menu");
     if response.hovered() && ui.input(|input| input.pointer.primary_pressed()) {
         shown.menu.child = false;
+        shown.menu.over_more = false;
         frame.open_popup(response.rect, ROOT, root);
     }
 }
@@ -57,7 +61,9 @@ fn root(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
             }
             ui.separator();
             let more = ui.selectable_label(shown.menu.child, "More ▸");
-            if more.hovered() && !shown.menu.child {
+            let entered = more.hovered() && !shown.menu.over_more;
+            shown.menu.over_more = more.hovered();
+            if entered && !shown.menu.child {
                 shown.menu.child = true;
                 frame.open_popup(more.rect, MORE, child);
             }

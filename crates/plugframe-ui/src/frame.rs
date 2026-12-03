@@ -236,11 +236,12 @@ impl<'a, S: 'static> Frame<'a, S> {
     }
 
     /// A frame in no window, for an editor's tests: the editor's update runs with it in an egui context of the test's
-    /// own, and what it asked for reads back with `asked_resize`, `asked_limits`, `opened_windows`, `closed_windows`,
-    /// `take_popup` and `asked_popups_closed`. The editor is `size` logical pixels, at zoom 1, on no screen, as `with_zoom` and
+    /// own, and what it asked for reads back with `asked_resize`, `asked_limits`, `opened_windows`, `closed_windows` and
+    /// `asked_popups_closed`. The editor is `size` logical pixels, at zoom 1, on no screen, as `with_zoom` and
     /// `with_fit_size` change; `context` is its instance's, made with `plugframe::NoHost` where the test has no host.
-    /// Nothing it asks for is done: no window or popup opens or closes, and no menu, dialog or `after` runs. egui leaves the
-    /// font atlas in the output of the test's run for a renderer, which a test without one clears (`textures_delta`).
+    /// Nothing it asks for is done until the test does it: no window or popup opens or closes, and no menu, dialog or
+    /// `after` runs, but `take_menus`, `run_after`, `take_windows` and `take_popup` give the test what it asked for. egui
+    /// leaves the font atlas in the output of the test's run for a renderer, which a test without one clears (`textures_delta`).
     pub fn detached(context: &'a EditorContext, size: Vec2) -> Self {
         Self::new(context, size, None, 1.0)
     }
@@ -437,10 +438,11 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// The popups an editor opens are a chain, each but the first opened by the one before. A popup opened from the
     /// editor closes those open, and one opened from a popup closes that popup's child and those under it, as when the
     /// pointer moves to another row. The deepest popup takes the keys, all of them, while it is open, and gives them back
-    /// to the one that opened it as it closes. They all close on Esc, on a click outside them, which goes no further,
-    /// when the keys go to a window neither the editor's nor theirs, and when the editor's window closes, moves or
-    /// zooms. While the pointer is pressed in the editor, its moves and its release go to the popup under it, which
-    /// chooses as it will.
+    /// to the one that opened it as it closes. They all close on Esc, on a click outside them (one in the window that
+    /// opened them goes no further), when the keys go to a window neither the editor's nor theirs, and when the editor's
+    /// window closes, hides, moves or zooms. While the pointer is pressed in the editor, its moves and its release go to
+    /// the popup under it, which chooses as it will. A window a popup opens beside it with `open_window` is the
+    /// editor's, and stays open as the popups close.
     pub fn open_popup(
         &mut self,
         anchor: Rect,
@@ -844,7 +846,7 @@ mod tests {
             );
         });
         assert_eq!(frame.asked_popups_closed(), None);
-        let mut popup = frame.take_popup().expect("the frame asked for a popup");
+        let mut popup = frame.take_popup().expect(crate::errors::TEST_POPUP);
         assert!(frame.take_popup().is_none());
         assert_eq!((popup.anchor(), popup.size()), (anchor, vec2(120.0, 200.0)));
         let mut popup_frame = Frame::detached(&context, popup.size());
@@ -853,9 +855,7 @@ mod tests {
         });
         // A frame that closes its child and opens another reads back both, the window closing first.
         assert_eq!(popup_frame.asked_popups_closed(), Some(PopupsClosed::Child));
-        let mut child = popup_frame
-            .take_popup()
-            .expect("the popup asked for its child");
+        let mut child = popup_frame.take_popup().expect(crate::errors::TEST_POPUP);
         assert_eq!(child.size(), vec2(100.0, 60.0));
         let mut child_frame = Frame::detached(&context, child.size());
         run(&mut child_frame, &mut menu, |ui, menu, frame| {

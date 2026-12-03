@@ -56,7 +56,7 @@ use crate::platform::clipboard;
 use crate::platform::renderer::Renderer;
 use crate::platform::view;
 use crate::platform::view::ParentView;
-use crate::popups::{Drag, Group, Shown};
+use crate::popups::{Group, Shown};
 use crate::resizing::{Asker, Learnt, Sizing};
 use crate::scaling::Scaling;
 
@@ -448,12 +448,14 @@ impl<S: 'static> EditorWindow<S> {
             ..
         } = &kind
         {
+            if !view::place_popup(&window, opener, *anchor, *size, *depth > 0) {
+                return Err(HandlerError::from(errors::PopupNotPlaced));
+            }
             shown.open.set(true);
             *shown.handle.borrow_mut() = Some(window.platform_handle());
-            view::place_popup(&window, opener, *anchor, *size, *depth > 0);
         }
         let popups = (!matches!(kind, Kind::Popup { .. }))
-            .then(|| Rc::new(Group::new(window.platform_handle())));
+            .then(|| Rc::new(Group::new(window.platform_handle(), Rc::clone(&beside))));
         if let Some(style) = &content.borrow().style {
             style(&egui);
         }
@@ -784,6 +786,12 @@ impl<S: 'static> EditorWindow<S> {
         let Some(asked) = asked else {
             return;
         };
+        // The popups stay open while a menu or a dialog opened from one of them, or from the window that opened them,
+        // waits for the user: on Windows the timer runs meanwhile, and the menu's window is not theirs.
+        let group = self.popup_group().map(|(group, _)| group);
+        if let Some(group) = &group {
+            group.set_waiting(!asked.after.is_empty());
+        }
         for after in asked.after {
             match after {
                 After::Menu(menu) => menu.pop_up(&self.window, &self.context, &self.content),
@@ -793,6 +801,9 @@ impl<S: 'static> EditorWindow<S> {
                 }
             }
             self.window.request_redraw();
+        }
+        if let Some(group) = &group {
+            group.set_waiting(false);
         }
         if asked.resize_limits.is_some() {
             self.limits_untold.set(true);
@@ -879,28 +890,46 @@ impl<S: 'static> EditorWindow<S> {
         }
     }
 
-    /// Gives this popup the pointer pressed in the window that opened its group, if it is over it: where it moved, and
-    /// its release, which the popup's update takes as it will.
-    fn dragged_over(&self, drag: Drag) {
-        let Some(at) = view::pointer_in_view(&self.window) else {
-            if self.pointer.take().is_some() {
-                self.push(egui::Event::PointerGone);
-                self.window.request_redraw();
-            }
+    /// Gives this popup the pointer as it moves over it and leaves it, as baseview does not on macOS while another window
+    /// is the key window, as a child popup is, nor while a press in the window that opened the group holds it.
+    fn follow_pointer(&self) {
+        let at = view::pointer_in_view(&self.window)
+            .map(|at| (at.to_vec2() / self.egui.zoom_factor()).to_pos2());
+        if at == self.pointer.get() {
             return;
-        };
-        let pos = (at.to_vec2() / self.egui.zoom_factor()).to_pos2();
-        self.pointer.set(Some(pos));
-        self.push(egui::Event::PointerMoved(pos));
-        if drag == Drag::Released {
+        }
+        self.pointer.set(at);
+        self.push(at.map_or(egui::Event::PointerGone, egui::Event::PointerMoved));
+        self.window.request_redraw();
+    }
+
+    /// Gives this popup the release of the pointer pressed in the window that opened its group, if it is over it, which
+    /// the popup's update takes as it will.
+    fn released_over(&self) {
+        self.follow_pointer();
+        if let Some(pos) = self.pointer.get() {
             self.push(egui::Event::PointerButton {
                 pos,
                 button: PointerButton::Primary,
                 pressed: false,
                 modifiers: self.modifiers.get(),
             });
+            self.window.request_redraw();
         }
-        self.window.request_redraw();
+    }
+
+    /// Where the windows this window opens beside it go, and the window they go over: a popup's are those of the window
+    /// that opened its group, so that they outlive it.
+    fn beside_of(&self) -> Option<(Besides, PlatformHandle)> {
+        match &self.kind {
+            Kind::Popup { group, .. } => {
+                let group = group.upgrade()?;
+                Some((group.besides(), group.base()))
+            }
+            Kind::Hosted { .. } | Kind::Standalone | Kind::Beside { .. } => {
+                Some((Rc::clone(&self.beside), self.window.platform_handle()))
+            }
+        }
     }
 
     /// The popups this window opened, if any is open.
@@ -917,8 +946,10 @@ impl<S: 'static> EditorWindow<S> {
             self.close_beside();
             return;
         }
-        if let Some(open) = self
-            .beside
+        let Some((beside, _)) = self.beside_of() else {
+            return;
+        };
+        if let Some(open) = beside
             .borrow()
             .iter()
             .find(|open| open.title == title && open.tracked.open.get())
@@ -935,9 +966,13 @@ impl<S: 'static> EditorWindow<S> {
         self.window.request_close();
     }
 
-    /// Opens `asked` beside this window, over it, or brings the window of its title to the front.
+    /// Opens `asked` beside this window, over it, or brings the window of its title to the front; from a popup, beside
+    /// the window that opened its group.
     fn open_beside(&self, asked: AskedWindow<S>) {
-        let mut beside = self.beside.borrow_mut();
+        let Some((beside, over)) = self.beside_of() else {
+            return;
+        };
+        let mut beside = beside.borrow_mut();
         beside.retain(|open| open.tracked.open.get());
         if let Some(open) = beside.iter().find(|open| open.title == asked.title) {
             if let Some(handle) = open.tracked.handle.borrow().as_ref() {
@@ -953,7 +988,7 @@ impl<S: 'static> EditorWindow<S> {
         let kind = Kind::Beside {
             title: asked.title.clone(),
             update: RefCell::new(asked.update),
-            over: self.window.platform_handle(),
+            over,
             in_host: host_menus(&self.kind),
             floated: Cell::new(false),
             tracked: Rc::clone(&tracked),
@@ -1004,11 +1039,6 @@ impl<S: 'static> EditorWindow<S> {
             } => {
                 self.set_modifiers(&modifiers);
                 self.pointer_to(position);
-                if let Some(group) = self.popups_open()
-                    && view::mouse_pressed()
-                {
-                    group.drag(Drag::Moved);
-                }
             }
             // A press in a window whose popups are open closes them, and goes no further.
             MouseEvent::ButtonPressed { .. } if self.popups_open().is_some() => {
@@ -1024,7 +1054,7 @@ impl<S: 'static> EditorWindow<S> {
             }
             MouseEvent::ButtonReleased { button, modifiers } => {
                 if let Some(group) = self.popups_open() {
-                    group.drag(Drag::Released);
+                    group.released();
                 }
                 self.button(button, false, &modifiers);
             }
@@ -1316,8 +1346,10 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                     self.window.request_close();
                     return;
                 }
-                if let Some(drag) = shown.drag.take() {
-                    self.dragged_over(drag);
+                if shown.released.take() {
+                    self.released_over();
+                } else {
+                    self.follow_pointer();
                 }
             }
             if let Some(group) = &self.popups {

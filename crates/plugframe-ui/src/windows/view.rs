@@ -348,16 +348,29 @@ pub(crate) fn place_popup(
                 GWLP_HWNDPARENT,
                 GetAncestor(opener, GA_ROOT).0 as isize,
             );
-            SetWindowPos(
-                own,
-                None,
-                placed.min.x as i32,
-                placed.min.y as i32,
-                placed.width() as i32,
-                placed.height() as i32,
-                SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE,
-            )
-            .is_ok()
+            // A popup moved onto a monitor of another DPI than the one baseview made it on takes the size of that DPI
+            // as it moves: given its size again, at the DPI it has now.
+            let mut outer = RECT::default();
+            for _ in 0..2 {
+                if SetWindowPos(
+                    own,
+                    None,
+                    placed.min.x as i32,
+                    placed.min.y as i32,
+                    placed.width() as i32,
+                    placed.height() as i32,
+                    SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+                .is_err()
+                    || GetWindowRect(own, &mut outer).is_err()
+                {
+                    return false;
+                }
+                if (rect(outer).size() - placed.size()).abs().max_elem() < 1.0 {
+                    break;
+                }
+            }
+            true
         }
     })
 }

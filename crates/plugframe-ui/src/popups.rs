@@ -1,7 +1,8 @@
 //! The popups a window of the editor opens outside it: a group of a root popup, which the window opened, and the chain
 //! of popups under it, each opened by the one before. The window that opened the root keeps the group, which closes as
-//! a whole when that window closes, moves or zooms, when the keys go to a window outside it, and on a click outside it;
-//! a popup closes itself, once its own handlers are done, when the group asks.
+//! a whole when that window closes, hides, moves or zooms, when the keys go to a window outside it, and on a click
+//! outside it; a popup closes itself, once its own handlers are done, when the group asks. The windows a popup opens
+//! beside it are that window's, and outlive the group.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -10,6 +11,7 @@ use baseview::{PlatformHandle, Window, WindowContext};
 use egui::Pos2;
 
 use crate::platform::view;
+use crate::window::Besides;
 
 /// What the group knows of one of its popups, which the popup keeps up to date, and what the group asks of it.
 #[derive(Default)]
@@ -19,15 +21,8 @@ pub(crate) struct Shown {
     pub(crate) handle: RefCell<Option<PlatformHandle>>,
     /// The group asked it to close.
     pub(crate) close: Cell<bool>,
-    /// The pointer pressed in the window that opened the group moved, or was released, since the popup last looked.
-    pub(crate) drag: Cell<Option<Drag>>,
-}
-
-/// What the pointer pressed in the window that opened the group did.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Drag {
-    Moved,
-    Released,
+    /// The pointer pressed in the window that opened the group was released since the popup last looked.
+    pub(crate) released: Cell<bool>,
 }
 
 /// One popup of the group, `depth` popups under the root.
@@ -47,8 +42,10 @@ struct Opened {
 
 /// The popups a window opened, from the root down.
 pub(crate) struct Group {
-    /// The window that opened the root, which takes the keys back as the group closes.
+    /// The window that opened the root, which takes the keys back as the group closes, and the windows beside it, which
+    /// the popups open theirs among.
     base: PlatformHandle,
+    besides: Besides,
     popups: RefCell<Vec<Popup>>,
     opened: Cell<Option<Opened>>,
     /// A mouse button was held as the timer last looked, so that only a new press closes the group.
@@ -56,17 +53,34 @@ pub(crate) struct Group {
     /// The keys went to the group's windows or the base's since the root opened, so that only their going elsewhere
     /// closes it.
     had_keys: Cell<bool>,
+    /// A menu or a dialog opened from the group or the base waits for the user: the group stays open meanwhile.
+    waiting: Cell<bool>,
 }
 
 impl Group {
-    pub(crate) fn new(base: PlatformHandle) -> Self {
+    pub(crate) fn new(base: PlatformHandle, besides: Besides) -> Self {
         Self {
             base,
+            besides,
             popups: RefCell::new(Vec::new()),
             opened: Cell::new(None),
             held: Cell::new(false),
             had_keys: Cell::new(false),
+            waiting: Cell::new(false),
         }
+    }
+
+    pub(crate) fn base(&self) -> PlatformHandle {
+        self.base.clone()
+    }
+
+    pub(crate) fn besides(&self) -> Besides {
+        Rc::clone(&self.besides)
+    }
+
+    /// Notes whether a menu or a dialog opened from the group or the base waits for the user.
+    pub(crate) fn set_waiting(&self, waiting: bool) {
+        self.waiting.set(waiting);
     }
 
     /// The popups open and not asked to close, from the root down, by their handles.
@@ -140,19 +154,26 @@ impl Group {
         });
     }
 
-    /// Tells the popups open that the pointer pressed in the base window did `drag`.
-    pub(crate) fn drag(&self, drag: Drag) {
+    /// Tells the popups open that the pointer pressed in the base window was released.
+    pub(crate) fn released(&self) {
         for popup in self.popups.borrow().iter() {
-            popup.shown.drag.set(Some(drag));
+            popup.shown.released.set(true);
         }
     }
 
-    /// Closes the group if the base window, `base` drawing at `zoom`, moved or zoomed since the root opened, if the
-    /// keys went to a window neither the base's nor the group's, or on a new press of a mouse button outside the group.
+    /// Lets the popups closed by now go, and closes the group if the base window, `base` drawing at `zoom`, hid, moved
+    /// or zoomed since the root opened, if the keys went to a window neither the base's nor the group's, or on a new
+    /// press of a mouse button outside the group; not while a menu or a dialog waits for the user.
     pub(crate) fn check(&self, base: &WindowContext, zoom: f32) {
+        self.popups
+            .borrow_mut()
+            .retain(|popup| popup.shown.open.get());
         let Some(opened) = self.opened.get() else {
             return;
         };
+        if self.waiting.get() {
+            return;
+        }
         let open: Vec<_> = self
             .open_handles()
             .into_iter()
@@ -169,9 +190,10 @@ impl Group {
         let keys_ours = view::keys_within(&ours);
         let keys_left = self.had_keys.get() && !keys_ours;
         self.had_keys.set(self.had_keys.get() || keys_ours);
+        let hidden = !view::window_shows(base);
         let moved = view::origin_on_screen(base) != opened.at;
         let zoomed = zoom != opened.zoom;
-        if moved || zoomed || keys_left || (new_press && !view::pointer_over(&open)) {
+        if hidden || moved || zoomed || keys_left || (new_press && !view::pointer_over(&open)) {
             self.close_from(0);
         }
     }

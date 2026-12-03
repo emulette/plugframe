@@ -10,6 +10,22 @@ pub(crate) const EDITOR_NOT_RESIZED: &str = "the editor's window did not resize"
 const RESIZE_REFUSED: &str = "the host refused to resize the editor";
 #[cfg(test)]
 pub(crate) const TEST_PANICS: &str = "the test panics";
+#[cfg(test)]
+pub(crate) const TEST_POPUP: &str = "the test's frame asked for a popup";
+
+const POPUP_NOT_PLACED: &str = "the popup could not be placed beside the window that opened it";
+
+/// A popup's window could not be placed and styled: the window that opened it is in no window on a screen.
+#[derive(Debug)]
+pub(crate) struct PopupNotPlaced;
+
+impl fmt::Display for PopupNotPlaced {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(POPUP_NOT_PLACED)
+    }
+}
+
+impl std::error::Error for PopupNotPlaced {}
 
 /// The host did not resize its window to the editor's new size.
 #[derive(Debug)]
