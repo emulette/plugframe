@@ -13,7 +13,7 @@ use std::ptr;
 use std::ptr::NonNull;
 
 use baseview::WindowContext;
-use egui::{Pos2, Vec2, pos2, vec2};
+use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use objc2::ffi::{
     OBJC_ASSOCIATION_ASSIGN, class_addMethod, objc_getAssociatedObject, objc_setAssociatedObject,
 };
@@ -23,7 +23,7 @@ use objc2_app_kit::{
     NSApplication, NSEvent, NSEventModifierFlags, NSView, NSWindowOcclusionState,
     NSWindowOrderingMode,
 };
-use objc2_foundation::NSSize;
+use objc2_foundation::{NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
@@ -110,18 +110,29 @@ pub(crate) fn window_shows(window: &impl HasWindowHandle) -> bool {
     .unwrap_or(false)
 }
 
-/// The largest size the view of `window` can have on the screen its window is on, in logical pixels: the screen's
-/// visible frame, without the menu bar and the Dock, less what the window takes around the view; `None` while the view
-/// is in no window on a screen.
+/// The largest size the view of `window` can have on the screen its window is on, in logical pixels: from the window's
+/// top left corner to the right and bottom edges of the screen's visible frame, without the menu bar and the Dock, less
+/// what the window takes around the view; `None` while the view is in no window on a screen.
 pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
     with_view(window, |view| {
         let own = view.window()?;
         let screen = own.screen()?;
         let size = |size: NSSize| vec2(size.width as f32, size.height as f32);
+        // AppKit's y runs up from the bottom of the first screen; the fit's runs down.
+        let down = |rect: NSRect| {
+            Rect::from_min_size(
+                pos2(
+                    rect.origin.x as f32,
+                    -(rect.origin.y + rect.size.height) as f32,
+                ),
+                size(rect.size),
+            )
+        };
+        let outer = down(own.frame());
         // A window as large as the screen, or larger, takes no more around the view than the screen leaves.
-        let outer = size(own.frame().size).min(size(screen.frame().size));
+        let outer = Rect::from_min_size(outer.min, outer.size().min(size(screen.frame().size)));
         Some(frame::fit_size(
-            size(screen.visibleFrame().size),
+            down(screen.visibleFrame()),
             outer,
             size(view.frame().size),
         ))

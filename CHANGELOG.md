@@ -21,6 +21,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   least size no larger than the screen's, so that the editor keeps its size in points; `Frame::asked_zoom` and
   `with_resize_limits` read and set them on a detached frame.
 
+### Fixed
+
+- `plugframe-ui`: `Frame::fit_size` runs from the window's top left corner to the work area's right and bottom edges, so
+  that an editor whose window is away from the screen's top left corner no longer grows off the screen.
+
 ## [0.1.3] - 2026-12-02
 
 ### Added

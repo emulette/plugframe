@@ -59,11 +59,13 @@ pub struct Frame<'a, S> {
     closing: Vec<String>,
 }
 
-/// The largest size an editor in a view of `view` logical pixels can have within a screen's work area of `work`, its
-/// window being `outer` around the view: the work area less what the window takes around the view, its frame and
-/// title bar, or a host's toolbar. None of it below 0.
-pub(crate) fn fit_size(work: Vec2, outer: Vec2, view: Vec2) -> Vec2 {
-    (work - (outer - view).max(Vec2::ZERO)).max(Vec2::ZERO)
+/// The largest size an editor in a view of `view` logical pixels can have within a screen's work area `work`, its
+/// window being `outer` around the view, both with y down: from the window's top left corner to the work area's right
+/// and bottom edges, no more than the work area, less what the window takes around the view, its frame and title bar,
+/// or a host's toolbar. None of it below 0.
+pub(crate) fn fit_size(work: Rect, outer: Rect, view: Vec2) -> Vec2 {
+    let room = (work.max - outer.min).min(work.size());
+    (room - (outer.size() - view).max(Vec2::ZERO)).max(Vec2::ZERO)
 }
 
 impl<'a, S: 'static> Frame<'a, S> {
@@ -141,9 +143,10 @@ impl<'a, S: 'static> Frame<'a, S> {
         self.size
     }
 
-    /// The largest size the editor can have on the screen it is on, in logical pixels: the screen's work area, without
-    /// the menu bar, the Dock or the taskbar, less what the window around the editor takes (a host's window, or a
-    /// window of the editor's own, with its title bar); `None` while the window is on no screen. A size larger than this
+    /// The largest size the editor can have on the screen it is on, in logical pixels: from the top left corner of the
+    /// window around the editor (a host's window, or a window of the editor's own, with its title bar) to the right and
+    /// bottom edges of the screen's work area, without the menu bar, the Dock or the taskbar, less what that window
+    /// takes around the editor; `None` while the window is on no screen. A size larger than this
     /// goes off the screen in some hosts and is refused by others: an editor fits the size it asks for in it, as it
     /// opens and as it zooms.
     pub fn fit_size(&self) -> Option<Vec2> {
@@ -318,7 +321,7 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use egui::{Context, RawInput, vec2};
+    use egui::{Context, RawInput, pos2, vec2};
     use plugframe::{NoHost, Parameters, ResetRequest};
 
     use super::*;
@@ -465,22 +468,61 @@ mod tests {
         assert_eq!(frame.closed_windows().count(), 0);
     }
 
+    fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+        Rect::from_min_size(pos2(x, y), vec2(width, height))
+    }
+
     #[test]
     fn the_fit_is_the_work_area_less_the_window_around_the_view() {
-        // A 1440 by 875 work area, a window with a 28-point title bar and a host's 40-point toolbar around the view.
+        // A 1440 by 875 work area below a 25-point menu bar, and a window at its top left with a 28-point title bar and
+        // a host's 40-point toolbar around the view.
+        let work = rect(0.0, 25.0, 1440.0, 875.0);
         assert_eq!(
-            fit_size(vec2(1440.0, 875.0), vec2(800.0, 668.0), vec2(800.0, 600.0)),
+            fit_size(work, rect(0.0, 25.0, 800.0, 668.0), vec2(800.0, 600.0)),
             vec2(1440.0, 807.0)
         );
         // A window without a frame around the view fits the work area.
         assert_eq!(
-            fit_size(vec2(1280.0, 720.0), vec2(400.0, 300.0), vec2(400.0, 300.0)),
-            vec2(1280.0, 720.0)
+            fit_size(work, rect(0.0, 25.0, 400.0, 300.0), vec2(400.0, 300.0)),
+            vec2(1440.0, 875.0)
         );
         // A window larger than the work area still leaves no negative size.
         assert_eq!(
-            fit_size(vec2(100.0, 100.0), vec2(300.0, 400.0), vec2(100.0, 100.0)),
+            fit_size(
+                rect(0.0, 0.0, 100.0, 100.0),
+                rect(0.0, 0.0, 300.0, 400.0),
+                vec2(100.0, 100.0)
+            ),
             vec2(0.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn the_fit_runs_from_the_window_to_the_work_areas_edges() {
+        let work = rect(0.0, 25.0, 1440.0, 875.0);
+        // A window 600 points in and 100 down has 840 by 775 points to the edges, less its title bar and toolbar.
+        assert_eq!(
+            fit_size(work, rect(600.0, 125.0, 800.0, 668.0), vec2(800.0, 600.0)),
+            vec2(840.0, 707.0)
+        );
+        // On a second screen to the right, the work area's own left edge counts.
+        assert_eq!(
+            fit_size(
+                rect(1440.0, 0.0, 1920.0, 1080.0),
+                rect(2400.0, 0.0, 400.0, 300.0),
+                vec2(400.0, 300.0)
+            ),
+            vec2(960.0, 1080.0)
+        );
+        // A window partly off the work area's left or top edge has no more than the work area.
+        assert_eq!(
+            fit_size(work, rect(-200.0, 0.0, 400.0, 300.0), vec2(400.0, 300.0)),
+            vec2(1440.0, 875.0)
+        );
+        // A window past the work area's right edge has none.
+        assert_eq!(
+            fit_size(work, rect(1500.0, 25.0, 400.0, 300.0), vec2(400.0, 300.0)),
+            vec2(0.0, 875.0)
         );
     }
 }

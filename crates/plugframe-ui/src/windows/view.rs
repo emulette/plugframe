@@ -13,7 +13,7 @@ use std::ptr::NonNull;
 
 use baseview::WindowContext;
 use baseview::dpi::LogicalSize;
-use egui::{Vec2, vec2};
+use egui::{Rect, Vec2, pos2};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
@@ -30,7 +30,7 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GA_ROOT, GWLP_HWNDPARENT, GetAncestor, GetClientRect, GetParent, GetWindowRect,
-    HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, IsWindowVisible, LR_DEFAULTCOLOR,
+    HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, IsWindowVisible, IsZoomed, LR_DEFAULTCOLOR,
     LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_RESTORE, SWP_NOACTIVATE,
     SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, WM_SETICON,
@@ -100,17 +100,18 @@ pub(crate) fn set_typing(window: &impl HasWindowHandle, typing: bool) {
     }
 }
 
-/// The largest size the editor in `window` can have on the monitor its window is on, in logical pixels: the monitor's
-/// work area, without the taskbar, less what the top-level window takes around the editor's (a host's frame and
-/// toolbar, or a window's own frame and title bar); `None` when Windows does not say.
+/// The largest size the editor in `window` can have on the monitor its window is on, in logical pixels: from the
+/// top-level window's top left corner to the right and bottom edges of the monitor's work area, without the taskbar,
+/// less what the top-level window takes around the editor's (a host's frame and toolbar, or a window's own frame and
+/// title bar); `None` when Windows does not say.
 pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
     let hwnd = hwnd(window)?;
     let scale = window.size().scale_factor as f32;
-    let size = |rect: RECT| {
-        vec2(
-            (rect.right - rect.left) as f32,
-            (rect.bottom - rect.top) as f32,
-        ) / scale
+    let logical = |rect: RECT| {
+        Rect::from_min_max(
+            pos2(rect.left as f32, rect.top as f32) / scale,
+            pos2(rect.right as f32, rect.bottom as f32) / scale,
+        )
     };
     in_dpi_of(hwnd, || {
         // SAFETY: `hwnd` is the editor's window, alive while `window` is, and so is the top-level window it is in; the
@@ -135,15 +136,17 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
             // A maximised window reaches past the monitor by its borders: only what is on the monitor is around
             // the view.
             let mut on_monitor = RECT::default();
-            let outer = if IntersectRect(&mut on_monitor, &outer, &monitor.rcMonitor).as_bool() {
+            let outer = if IsZoomed(root).as_bool()
+                && IntersectRect(&mut on_monitor, &outer, &monitor.rcMonitor).as_bool()
+            {
                 on_monitor
             } else {
                 outer
             };
             Some(frame::fit_size(
-                size(monitor.rcWork),
-                size(outer),
-                size(view),
+                logical(monitor.rcWork),
+                logical(outer),
+                logical(view).size(),
             ))
         }
     })

@@ -132,14 +132,14 @@ something new, as data the processor hands over, rather than at a fixed rate.
 `editor(...).with_zoom(zoom)` opens the editor at a zoom the plugin kept in its state (read with `ctx.zoom_factor()` in
 the update), finite and above 0, which the plugin checks as it restores it: the first frame draws at it and the window
 opens at the size times the zoom. egui's own zoom keys are off: the editor zooms as it chooses, with the size it asks
-for. `frame.fit_size()` is the
-largest size, in logical pixels, that fits the screen the editor is on: the work area less what the window around the
-editor takes (a host's window, or the editor's own); some hosts put a larger editor off the screen and others refuse
-it, so the editor fits the sizes it asks for in it. `frame.open_window(title, size, update)` opens a window beside the
-editor, laid out by `update` with the editor's state, over the host's window, drawn again when the editor is; it hides,
-shows and closes with the editor, or closes when the user closes it, and a window of an open title comes to the front
-instead. `frame.close_window(title)` closes it from code: in its own `update`, as an About window that closes on a click
-or Esc, or in the editor's.
+for. `frame.fit_size()` is the largest size, in logical pixels, that fits the screen the editor is on where its window
+is: from the window's top left corner to the work area's right and bottom edges, less what the window around the editor
+takes (a host's window, or the editor's own); some hosts put a larger editor off the screen and others refuse it, so the
+editor fits the sizes it asks for in it. `frame.open_window(title, size, update)` opens a window beside the editor, laid
+out by `update` with the editor's state, over the host's window, drawn again when the editor is; it hides, shows and
+closes with the editor, or closes when the user closes it, and a window of an open title comes to the front instead.
+`frame.close_window(title)` closes it from code: in its own `update`, as an About window that closes on a click or Esc,
+or in the editor's.
 
 An app opens the same editor in a window of its own with `editor.run(Standalone::new(title))`, which runs on the main
 thread until the user closes the window; `with_min_size` and `with_resizable` set the window, and `with_parameters`
