@@ -171,6 +171,25 @@ pub(crate) fn to_front(window: &impl HasWindowHandle) {
     });
 }
 
+/// Makes the window of the view of `over` the key window again, its view the first to take keys, if the window of the
+/// view of `window`, which it opened, is the key window now, as that one closes; a window `over` closed meanwhile is
+/// left alone.
+pub(crate) fn give_keys_back(window: &impl HasWindowHandle, over: &impl HasWindowHandle) {
+    let key = with_view(window, |view| view.window().is_some_and(|own| own.isKeyWindow()));
+    if key != Some(true) {
+        return;
+    }
+    with_view(over, |view| {
+        if let Some(own) = view.window()
+            && own.isVisible()
+        {
+            own.makeKeyWindow();
+            // The editor's view first, which passes on what it does not take.
+            own.makeFirstResponder(Some(view));
+        }
+    });
+}
+
 /// Puts the window of the view of `window` over the window of the view of `over`, as its child, which keeps it in front
 /// and moves it with it; whether both are in windows yet.
 pub(crate) fn float_over(window: &impl HasWindowHandle, over: &impl HasWindowHandle) -> bool {

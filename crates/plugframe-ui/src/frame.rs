@@ -288,7 +288,8 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// window: `update` lays it out with the editor's state, as the editor's update does, whatever size the editor
     /// has. It opens to the right of the window the editor is in, or to its left where the right has no room, its top
     /// along that window's, within the screen; it stays in front of that window, and closes with the editor or when
-    /// the user closes it. While a window of the title is open, it comes to the front instead.
+    /// the user closes it. It takes the keys as it opens, and gives them back to the editor's window as it closes, if it
+    /// still has them. While a window of the title is open, it comes to the front instead, taking the keys.
     pub fn open_window(
         &mut self,
         title: impl Into<String>,

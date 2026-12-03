@@ -540,12 +540,14 @@ impl<S: 'static> EditorWindow<S> {
         }
         // Once its window is on the screen, a window beside the editor goes over the window that opened it, and beside
         // it on the screen.
+        // It takes the keys as it opens, being in front.
         if let Kind::Beside { over, floated, .. } = &self.kind
             && !floated.get()
             && view::float_over(&self.window, over)
         {
             floated.set(true);
             view::place_beside(&self.window, over);
+            view::to_front(&self.window);
         }
         let size = self.window.size();
         let in_view = vec2(size.logical.width as f32, size.logical.height as f32);
@@ -755,7 +757,7 @@ impl<S: 'static> EditorWindow<S> {
         if let Kind::Beside { title: own, .. } = &self.kind
             && own == title
         {
-            self.window.request_close();
+            self.close_beside();
             return;
         }
         if let Some(open) = self
@@ -766,6 +768,14 @@ impl<S: 'static> EditorWindow<S> {
         {
             open.tracked.close.set(true);
         }
+    }
+
+    /// Closes this window, beside the editor, giving the keys it has back to the window that opened it.
+    fn close_beside(&self) {
+        if let Kind::Beside { over, .. } = &self.kind {
+            view::give_keys_back(&self.window, over);
+        }
+        self.window.request_close();
     }
 
     /// Opens `asked` beside this window, over it, or brings the window of its title to the front.
@@ -1083,6 +1093,13 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 self.window.request_redraw();
                 status
             }
+            // The user closes a window beside the editor: the window that opened it takes the keys it had.
+            Event::Window(WindowEvent::WillClose) => {
+                if let Kind::Beside { over, .. } = &self.kind {
+                    view::give_keys_back(&self.window, over);
+                }
+                EventStatus::Captured
+            }
             Event::Window(WindowEvent::Focused) => {
                 self.input.borrow_mut().focused = true;
                 EventStatus::Captured
@@ -1112,7 +1129,7 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
             if let Kind::Beside { tracked, .. } = &self.kind
                 && tracked.close.get()
             {
-                self.window.request_close();
+                self.close_beside();
                 return;
             }
             if !view::window_shows(&self.window) {

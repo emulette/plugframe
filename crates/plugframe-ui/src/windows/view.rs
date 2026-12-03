@@ -29,7 +29,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, GA_ROOT, GetCursorPos, GWLP_HWNDPARENT, GetAncestor, GetClientRect, GetParent, GetWindowRect,
+    DestroyIcon, GA_ROOT, GetCursorPos, GetForegroundWindow, IsWindow, GWLP_HWNDPARENT, GetAncestor, GetClientRect, GetParent, GetWindowRect,
     HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, IsWindowVisible, IsZoomed, LR_DEFAULTCOLOR,
     LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_RESTORE, SWP_NOACTIVATE,
     SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
@@ -194,6 +194,20 @@ pub(crate) fn to_front(window: &impl HasWindowHandle) {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         }
         let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+/// Brings the top-level window the editor in `over` is in to the front again, if the window of `window`, which it
+/// opened, is in front now, as that one closes; a window `over` closed meanwhile is left alone.
+pub(crate) fn give_keys_back(window: &impl HasWindowHandle, over: &impl HasWindowHandle) {
+    let (Some(own), Some(over)) = (hwnd(window), hwnd(over)) else {
+        return;
+    };
+    // SAFETY: the window closing is alive while its handle is; the editor's is checked to be a window still.
+    unsafe {
+        if GetForegroundWindow() == own && IsWindow(Some(over)).as_bool() {
+            let _ = SetForegroundWindow(GetAncestor(over, GA_ROOT));
+        }
     }
 }
 

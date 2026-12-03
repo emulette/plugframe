@@ -161,7 +161,8 @@ the window moves; some
 hosts put a larger editor off the screen and others refuse it, so the editor fits the sizes it asks for in it.
 `frame.open_window(title, size, update)` opens a window beside the editor, laid out by `update` with the editor's state,
 to the right of the host's window (or to its left where the right has no room, within the screen) and in front of it,
-drawn again when the editor is; it hides, shows and closes with the editor, or closes when the user closes it, and a
+drawn again when the editor is, taking the keys as it opens or comes to the front and giving them back to the editor's
+window as it closes; it hides, shows and closes with the editor, or closes when the user closes it, and a
 window of an open title comes to the front instead. `frame.close_window(title)` closes it from code: in its own
 `update`, as an About window that closes on a click or Esc, or in the editor's.
 

@@ -29,6 +29,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `plugframe-ui`: a window `Frame::open_window` opens takes the keys as it opens or comes to the front, and gives them
+  back to the editor's window as it closes, so that Esc closes the window in front: it took none, and Esc went to the
+  editor behind it, as to a panel the editor took the keys for.
+
 - `plugframe-ui`: the edges and the grip an editor draws over itself measure a drag on the screen, so that a host that
   moves the editor under the pointer as it resizes, as Logic Pro centres it in a window wider than it, no longer has
   it twitch and follow one way alone; the grip is larger, three lines in the text's colour, where it was two faint
