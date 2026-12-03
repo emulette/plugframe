@@ -13,16 +13,87 @@ use crate::platform::menu;
 use crate::scaling::{self, Scaling};
 use crate::window::{Content, Update};
 
+/// What waits for the user, as a dialog, giving what applies its result to the editor's state.
+type Run<S> = Box<dyn FnOnce(&EditorContext) -> Box<dyn FnOnce(&mut S)>>;
+/// A menu's item chosen, by its index among the items, applied to the editor's state.
+type Chosen<S> = Box<dyn FnOnce(usize, &mut S, &EditorContext)>;
+
 /// Something to do once the frame is drawn, outside egui; it borrows the editor's state only once what it waited for,
 /// a menu or a dialog, is done, as the window may draw meanwhile.
-pub(crate) type After<S> = Box<dyn FnOnce(&WindowContext, &EditorContext, &RefCell<Content<S>>)>;
+pub(crate) enum After<S> {
+    Menu(AskedMenu<S>),
+    /// What waits for the user, as a dialog, then what it gave applied to the editor's state.
+    Run(Run<S>),
+}
 
-/// A window the editor asks to open beside it.
-pub(crate) struct Auxiliary<S> {
+/// A menu a frame asked for with `Frame::menu`. The window shows it once the frame is drawn; a test takes it from a
+/// detached frame with `Frame::take_menus`, reads its items, and chooses one as the user would.
+pub struct AskedMenu<S> {
+    /// Under which it opens, in points, and the zoom it was asked at.
+    anchor: Rect,
+    zoom: f32,
+    /// The items as asked, each choice's value its index among them.
+    items: Vec<Item<usize>>,
+    chosen: Chosen<S>,
+}
+
+impl<S> AskedMenu<S> {
+    /// The rectangle, in points, the menu opens under.
+    pub fn anchor(&self) -> Rect {
+        self.anchor
+    }
+
+    /// The items, as the frame asked for them, each choice's value its index among them.
+    pub fn items(&self) -> &[Item<usize>] {
+        &self.items
+    }
+
+    /// Chooses the item at `index` among `items`, as the user does: the frame's `chosen` gets its value, `state` and
+    /// `context`. An index of no choice, as a note's, chooses nothing, as closing the menu does.
+    pub fn choose(self, index: usize, state: &mut S, context: &EditorContext) {
+        if matches!(self.items.get(index), Some(Item::Choice { .. })) {
+            (self.chosen)(index, state, context);
+        }
+    }
+
+    /// Shows the system's menu in `window`, and has `chosen` take the item the user chose, if any.
+    pub(crate) fn pop_up(
+        self,
+        window: &WindowContext,
+        context: &EditorContext,
+        content: &RefCell<Content<S>>,
+    ) {
+        let at = self.anchor.left_bottom() * self.zoom;
+        if let Some(index) = menu::pop_up(window, at, self.items) {
+            (self.chosen)(index, &mut content.borrow_mut().state, context);
+        }
+    }
+}
+
+/// A window a frame asked to open beside the editor with `Frame::open_window`. The window opens it once the frame is
+/// drawn; a test takes it from a detached frame with `Frame::take_windows` and draws it with its update.
+pub struct AskedWindow<S> {
     pub(crate) title: String,
     /// Its size in logical pixels.
     pub(crate) size: Vec2,
     pub(crate) update: Box<Update<S>>,
+}
+
+impl<S> AskedWindow<S> {
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// Its size in logical pixels.
+    pub fn size(&self) -> Vec2 {
+        self.size
+    }
+
+    /// Lays the window out with the editor's state, as the window beside the editor does each frame, in `frame`, a
+    /// detached frame of the window's size in a test.
+    pub fn update(&mut self, ui: &mut Ui, state: &mut S, frame: &mut Frame<'_, S>) {
+        (self.update)(ui, state, frame);
+    }
 }
 
 /// What a frame asked for once it is drawn.
@@ -34,7 +105,7 @@ pub(crate) struct Asked<S> {
     pub(crate) resize: Option<Vec2>,
     pub(crate) resize_limits: Option<ResizeLimits>,
     pub(crate) after: Vec<After<S>>,
-    pub(crate) windows: Vec<Auxiliary<S>>,
+    pub(crate) windows: Vec<AskedWindow<S>>,
     /// The titles of the windows to close.
     pub(crate) closing: Vec<String>,
     /// The editor takes the keys until the next frame.
@@ -68,7 +139,7 @@ pub struct Frame<'a, S> {
     resize: Option<Vec2>,
     resize_limits: Option<ResizeLimits>,
     after: Vec<After<S>>,
-    windows: Vec<Auxiliary<S>>,
+    windows: Vec<AskedWindow<S>>,
     closing: Vec<String>,
     keys: bool,
 }
@@ -296,7 +367,7 @@ impl<'a, S: 'static> Frame<'a, S> {
         size: Vec2,
         update: impl FnMut(&mut Ui, &mut S, &mut Frame<'_, S>) + 'static,
     ) {
-        self.windows.push(Auxiliary {
+        self.windows.push(AskedWindow {
             title: title.into(),
             size,
             update: Box::new(update),
@@ -318,11 +389,42 @@ impl<'a, S: 'static> Frame<'a, S> {
         items: Vec<Item<T>>,
         chosen: impl FnOnce(T, &mut S, &EditorContext) + 'static,
     ) {
-        let zoom = self.zoom;
-        self.after.push(Box::new(move |window, context, content| {
-            if let Some(choice) = menu::pop_up(window, anchor.left_bottom() * zoom, items) {
-                chosen(choice, &mut content.borrow_mut().state, context);
-            }
+        let mut choices = Vec::with_capacity(items.len());
+        let items = items
+            .into_iter()
+            .enumerate()
+            .map(|(index, item)| match item {
+                Item::Choice {
+                    label,
+                    checked,
+                    choice,
+                } => {
+                    choices.push(Some(choice));
+                    Item::Choice {
+                        label,
+                        checked,
+                        choice: index,
+                    }
+                }
+                Item::Note(label) => {
+                    choices.push(None);
+                    Item::Note(label)
+                }
+                Item::Separator => {
+                    choices.push(None);
+                    Item::Separator
+                }
+            })
+            .collect();
+        self.after.push(After::Menu(AskedMenu {
+            anchor,
+            zoom: self.zoom,
+            items,
+            chosen: Box::new(move |index, state, context| {
+                if let Some(Some(choice)) = choices.into_iter().nth(index) {
+                    chosen(choice, state, context);
+                }
+            }),
         }));
     }
 
@@ -333,10 +435,10 @@ impl<'a, S: 'static> Frame<'a, S> {
         run: impl FnOnce(&EditorContext) -> T + 'static,
         apply: impl FnOnce(T, &mut S) + 'static,
     ) {
-        self.after.push(Box::new(move |_, context, content| {
+        self.after.push(After::Run(Box::new(move |context| {
             let done = run(context);
-            apply(done, &mut content.borrow_mut().state);
-        }));
+            Box::new(move |state: &mut S| apply(done, state))
+        })));
     }
 
     /// Has the editor take the keys in a host's view until the next frame, as it does while a field of it is typed in:
@@ -430,6 +532,39 @@ impl<'a, S: 'static> Frame<'a, S> {
         (resize, limits)
     }
 
+    /// The menus the frame asked for with `menu`, in the order it asked, taken from it, as a test reads their items and
+    /// chooses one.
+    pub fn take_menus(&mut self) -> Vec<AskedMenu<S>> {
+        let mut menus = Vec::new();
+        let mut kept = Vec::new();
+        for after in self.after.drain(..) {
+            match after {
+                After::Menu(menu) => menus.push(menu),
+                run @ After::Run(_) => kept.push(run),
+            }
+        }
+        self.after = kept;
+        menus
+    }
+
+    /// Runs what the frame asked to run with `after`, in the order it asked, as the window does once the frame is
+    /// drawn, applying what each gave to `state`.
+    pub fn run_after(&mut self, state: &mut S) {
+        let mut kept = Vec::new();
+        for after in self.after.drain(..) {
+            match after {
+                After::Run(run) => run(self.context)(state),
+                menu @ After::Menu(_) => kept.push(menu),
+            }
+        }
+        self.after = kept;
+    }
+
+    /// The windows the frame asked `open_window` for, in the order it asked, taken from it, as a test draws them.
+    pub fn take_windows(&mut self) -> Vec<AskedWindow<S>> {
+        std::mem::take(&mut self.windows)
+    }
+
     /// The titles of the windows the frame asked `open_window` for, in the order it asked.
     pub fn opened_windows(&self) -> impl Iterator<Item = &str> {
         self.windows.iter().map(|window| window.title.as_str())
@@ -508,6 +643,90 @@ mod tests {
         assert_eq!(frame.closed_windows().collect::<Vec<_>>(), ["About"]);
         assert_eq!(frame.opened_windows().collect::<Vec<_>>(), ["Help"]);
         assert!(!about_open);
+    }
+
+    /// What a test editor's update asked for once it is drawn: a menu's choice, a dialog's result and a window's.
+    #[derive(Default)]
+    struct Chosen {
+        size: Option<&'static str>,
+        file: Option<&'static str>,
+        drawn: u32,
+    }
+
+    #[test]
+    fn a_test_chooses_a_menu_item_runs_what_comes_after_and_draws_a_window() {
+        let context = context();
+        let mut frame = Frame::detached(&context, vec2(400.0, 300.0)).with_zoom(2.0);
+        let mut chosen = Chosen::default();
+        run(&mut frame, &mut chosen, |_, _, frame| {
+            frame.menu(
+                Rect::from_min_size(pos2(10.0, 20.0), vec2(80.0, 16.0)),
+                vec![
+                    Item::Note("Sizes".to_owned()),
+                    Item::choice("Small", false, "small"),
+                    Item::Separator,
+                    Item::choice("Large", true, "large"),
+                ],
+                |size, chosen: &mut Chosen, _| chosen.size = Some(size),
+            );
+            frame.after(|_| "song.wav", |file, chosen| chosen.file = Some(file));
+            frame.open_window("Help", vec2(300.0, 200.0), |_, chosen, _| chosen.drawn += 1);
+        });
+        // Nothing is done until the test does it, as the window does once the frame is drawn.
+        assert!(chosen.size.is_none() && chosen.file.is_none());
+        let mut menus = frame.take_menus();
+        assert_eq!(menus.len(), 1);
+        let menu = menus.remove(0);
+        assert_eq!(menu.anchor().min, pos2(10.0, 20.0));
+        let labels: Vec<_> = menu
+            .items()
+            .iter()
+            .map(|item| match item {
+                Item::Choice { label, checked, .. } => {
+                    format!("{label}{}", if *checked { " *" } else { "" })
+                }
+                Item::Note(label) => format!("({label})"),
+                Item::Separator => "-".to_owned(),
+            })
+            .collect();
+        assert_eq!(labels, ["(Sizes)", "Small", "-", "Large *"]);
+        menu.choose(3, &mut chosen, &context);
+        assert_eq!(chosen.size, Some("large"));
+        frame.run_after(&mut chosen);
+        assert_eq!(chosen.file, Some("song.wav"));
+        // Taken and run, they are not done again.
+        assert!(frame.take_menus().is_empty());
+        let mut windows = frame.take_windows();
+        assert_eq!(windows.len(), 1);
+        assert_eq!(
+            (windows[0].title(), windows[0].size()),
+            ("Help", vec2(300.0, 200.0))
+        );
+        let mut window_frame = Frame::detached(&context, windows[0].size());
+        run(&mut window_frame, &mut chosen, |ui, chosen, frame| {
+            windows[0].update(ui, chosen, frame);
+        });
+        assert_eq!(chosen.drawn, 1);
+    }
+
+    #[test]
+    fn choosing_no_choice_chooses_nothing() {
+        let context = context();
+        let mut frame = Frame::detached(&context, vec2(400.0, 300.0));
+        let mut chosen = Chosen::default();
+        run(&mut frame, &mut chosen, |_, _, frame| {
+            frame.menu(
+                Rect::ZERO,
+                vec![
+                    Item::Note("Nothing".to_owned()),
+                    Item::choice("Small", false, "small"),
+                ],
+                |size, chosen: &mut Chosen, _| chosen.size = Some(size),
+            );
+        });
+        let menu = frame.take_menus().remove(0);
+        menu.choose(0, &mut chosen, &context);
+        assert!(chosen.size.is_none());
     }
 
     #[test]

@@ -50,7 +50,7 @@ use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimi
 use crate::drawing::Drawing;
 use crate::edges;
 use crate::errors;
-use crate::frame::{Asked, Auxiliary, Frame};
+use crate::frame::{After, Asked, AskedWindow, Frame};
 use crate::input::{self, Typed};
 use crate::platform::clipboard;
 use crate::platform::renderer::Renderer;
@@ -736,8 +736,14 @@ impl<S: 'static> EditorWindow<S> {
         let Some(asked) = asked else {
             return;
         };
-        for run in asked.after {
-            run(&self.window, &self.context, &self.content);
+        for after in asked.after {
+            match after {
+                After::Menu(menu) => menu.pop_up(&self.window, &self.context, &self.content),
+                After::Run(run) => {
+                    let apply = run(&self.context);
+                    apply(&mut self.content.borrow_mut().state);
+                }
+            }
             self.window.request_redraw();
         }
         if asked.resize_limits.is_some() {
@@ -779,7 +785,7 @@ impl<S: 'static> EditorWindow<S> {
     }
 
     /// Opens `asked` beside this window, over it, or brings the window of its title to the front.
-    fn open_beside(&self, asked: Auxiliary<S>) {
+    fn open_beside(&self, asked: AskedWindow<S>) {
         let mut beside = self.beside.borrow_mut();
         beside.retain(|open| open.tracked.open.get());
         if let Some(open) = beside.iter().find(|open| open.title == asked.title) {

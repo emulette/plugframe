@@ -187,8 +187,12 @@ refuses every resize): `EditorContext::new(Arc::new(Parameters::new(MyPlugin::PA
 ResetRequest::default())`. A frame `with_zoom` leaves the test's egui context at zoom 1: an update that reads
 `ctx.zoom_factor()` has the test set the same zoom on it. The test runs the update with it in an egui context of its own
 and reads what it asked for back: `asked_resize()`, `asked_limits()`, `asked_zoom()`, `asked_keys()`, `opened_windows()`
-and `closed_windows()` (titles). Nothing it asks for is done, and the test clears the font atlas egui leaves in its
-output (`textures_delta`).
+and `closed_windows()` (titles). Nothing it asks for is done until the test does it: `take_menus()` gives each menu
+`menu` asked for (`AskedMenu`), whose `items()` it reads and whose `choose(index, &mut state, &context)` runs `chosen`
+with the item at `index`, as the user's choice does; `run_after(&mut state)` runs what `after` asked to run;
+`take_windows()` gives each window `open_window` asked for (`AskedWindow`), whose `update(ui, &mut state, &mut frame)`
+draws it in a detached frame of its `size()`. The test clears the font atlas egui leaves in its output
+(`textures_delta`).
 
 ## Building and checking
 

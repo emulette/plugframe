@@ -20,6 +20,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   and context outside the editor, activated, processed block by block with a transport and a key, its parameters
   changed at a frame, its gain reduction, latency, editor's context and state, so that a plugin's tests need not hold
   `wrapper`'s instance and processor.
+- `plugframe-ui`: a test drives what an update asked for on a detached frame: `Frame::take_menus` gives each menu it
+  asked for, as an `AskedMenu` whose items it reads and one of which it chooses, running `chosen`;
+  `Frame::run_after` runs what it asked to run after the frame; `Frame::take_windows` gives each window it asked to
+  open, as an `AskedWindow` it draws with the window's update in a detached frame of its own.
 - VST3: the log has each edit of the editor's begin and end, the thread each came on, how many values it sent, and how
   many the host sent the parameter meanwhile, in process calls and through `setParamNormalized`, for finding out why a
   host in a touch or latch mode records no edits and sends the parameter back to its automation's value, as REAPER is

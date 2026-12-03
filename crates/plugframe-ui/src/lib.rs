@@ -29,7 +29,7 @@ mod window;
 
 pub use editor::{EguiEditor, editor};
 pub use egui;
-pub use frame::Frame;
+pub use frame::{AskedMenu, AskedWindow, Frame};
 pub use menu::Item;
 pub use standalone::Standalone;
 /// The system's dialogs: to ask where to save or which files to open, to tell the user something failed, and to show
