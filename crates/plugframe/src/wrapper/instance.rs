@@ -2,8 +2,9 @@
 //! with, and the latency the host was last told.
 
 use std::rc::Rc;
+use std::sync::Arc;
+#[cfg(test)]
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
 
 use crate::bypass::{Bypassable, ResetRequest};
 use crate::editor::{EditorContext, HostEdits};
@@ -12,7 +13,7 @@ use crate::parameters::{self, Parameters};
 use crate::plugin::{Plugin, PluginError, StateKind, Tail};
 use crate::preset;
 use crate::state;
-use crate::wrapper::setup::{Bus, Prepared, Processing};
+use crate::wrapper::setup::{Bus, Configured, Prepared, Processing};
 
 /// The processor the audio thread runs, with its host bypass.
 pub type Active<P> = Bypassable<<P as Plugin>::Processor>;
@@ -20,10 +21,9 @@ pub type Active<P> = Bypassable<<P as Plugin>::Processor>;
 pub struct Instance<P: Plugin> {
     pub plugin: P,
     pub parameters: Arc<Parameters>,
-    /// The main buses' channels, and what processing was set up with, once it was.
-    prepared: Mutex<Prepared>,
-    /// The latency the host was last told, in samples.
-    latency: AtomicU32,
+    /// The main buses' channels, what processing was set up with, once it was, and the latency the host was last told,
+    /// which the editor's context reads too.
+    configured: Arc<Configured>,
     /// The editor's requests that the processor start over.
     reset_request: ResetRequest,
 }
@@ -48,40 +48,38 @@ impl<P: Plugin> Instance<P> {
         Self {
             plugin,
             parameters: Arc::new(parameters),
-            prepared: Mutex::new(Prepared::default()),
-            latency: AtomicU32::new(0),
+            configured: Arc::default(),
             reset_request: ResetRequest::default(),
         }
     }
 
     pub fn prepared(&self) -> Prepared {
-        *self.prepared.lock().expect(errors::PREPARED_LOCK)
+        self.configured.prepared()
     }
 
     /// Sets the main buses' channels, which the host may change only while processing is not active.
     pub fn set_channels(&self, channels: usize) {
-        self.prepared.lock().expect(errors::PREPARED_LOCK).bus = Bus { channels };
+        self.configured
+            .change(|prepared| prepared.bus = Bus { channels });
     }
 
     /// Notes what the host set processing up with, and the latency it gives, which hosts ask for before activating.
     pub fn set_up(&self, processing: Processing) {
-        self.prepared
-            .lock()
-            .expect(errors::PREPARED_LOCK)
-            .processing = Some(processing);
+        self.configured
+            .change(|prepared| prepared.processing = Some(processing));
         self.update_latency();
     }
 
     /// The latency the host was last told.
     pub fn latency(&self) -> u32 {
-        self.latency.load(Ordering::Relaxed)
+        self.configured.latency()
     }
 
     /// Notes the latency the parameters give now at the processing set up; whether it changed. Call it on the main
     /// thread after a parameter that changes the latency changed, and tell the host if it did.
     pub fn update_latency(&self) -> bool {
         self.latency_now()
-            .is_some_and(|latency| self.latency.swap(latency, Ordering::Relaxed) != latency)
+            .is_some_and(|latency| self.configured.tell_latency(latency) != latency)
     }
 
     /// Whether the parameters give another latency now, at the processing set up, than the host was last told; the
@@ -122,7 +120,7 @@ impl<P: Plugin> Instance<P> {
         // The processor and its latency from the same values: a host or the editor may change them meanwhile.
         let parameters = self.parameters.snapshot();
         let latency = self.plugin.latency(&setup, &parameters);
-        self.latency.store(latency, Ordering::Relaxed);
+        self.configured.tell_latency(latency);
         let processor = self.plugin.processor(&setup, &parameters)?;
         let active = Bypassable::new(
             processor,
@@ -144,13 +142,14 @@ impl<P: Plugin> Instance<P> {
     }
 
     /// The context an editor of the instance reads and changes it through, its edits reaching the host through
-    /// `host`.
+    /// `host`, with the instance's latency and processing set-up.
     pub fn editor_context(&self, host: Rc<dyn HostEdits>) -> EditorContext {
         EditorContext::new(
             Arc::clone(&self.parameters),
             host,
             self.reset_request.clone(),
         )
+        .with_configured(Arc::clone(&self.configured))
     }
 
     /// The state to save for `kind`.
@@ -313,6 +312,42 @@ mod tests {
         }
         done.store(true, Ordering::Relaxed);
         toggling.join().expect(errors::TEST_PANICS);
+    }
+
+    #[test]
+    fn an_editor_reads_the_set_up_and_the_latency_the_host_was_told() {
+        let instance = Instance::<Lookahead>::new();
+        let context = instance.editor_context(Rc::new(crate::editor::NoHost));
+        assert_eq!(context.setup(), None);
+        assert_eq!(context.latency(), None, "before processing is set up");
+        instance.set_channels(1);
+        instance.set_up(Processing {
+            sample_rate: 48_000.0,
+            max_frames: 64,
+            mode: ProcessMode::Realtime,
+        });
+        assert_eq!(
+            context.setup(),
+            Some(Setup {
+                sample_rate: 48_000.0,
+                max_frames: 64,
+                channels: 1,
+                mode: ProcessMode::Realtime,
+            })
+        );
+        assert_eq!(context.latency(), Some(0));
+        // A lookahead switched on changes the latency once the host is told.
+        instance.parameters.set_plain(0usize, 1.0);
+        assert_eq!(context.latency(), Some(0));
+        assert!(instance.update_latency());
+        assert_eq!(context.latency(), Some(64));
+        // A context made without the instance knows neither.
+        let own = EditorContext::new(
+            Arc::clone(&instance.parameters),
+            Rc::new(crate::editor::NoHost),
+            ResetRequest::default(),
+        );
+        assert_eq!((own.setup(), own.latency()), (None, None));
     }
 
     #[test]

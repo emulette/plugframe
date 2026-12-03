@@ -21,6 +21,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   `Frame::set_base_size` gives it a new base as its view changes, keeping the zoom; `Frame::base_size`,
   `Frame::asked_base_size` and `Frame::with_scaling` read and set them in a test.
 
+- `EditorContext::latency` gives the latency the host was last told, the one it compensates, and
+  `EditorContext::setup` what it set processing up with, for an editor that shows them; each is `None` before
+  processing is set up, and for a context made with `EditorContext::new`, as a test's.
+
 ### Changed
 
 - `plugframe-ui`: `Frame::fit_size` leaves to the editor the room a host's window leaves on both sides of an editor

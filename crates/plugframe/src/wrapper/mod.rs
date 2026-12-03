@@ -7,4 +7,5 @@ mod setup;
 
 pub use audio_slot::AudioSlot;
 pub use instance::{Active, Instance};
+pub(crate) use setup::Configured;
 pub use setup::{Bus, MAX_CHANNELS, Prepared, Processing};

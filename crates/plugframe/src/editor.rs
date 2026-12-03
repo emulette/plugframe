@@ -10,8 +10,9 @@ use crate::bypass::ResetRequest;
 use crate::param::{Param, Value};
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
-use crate::plugin::PluginError;
+use crate::plugin::{PluginError, Setup};
 use crate::preset::{Preset, Settings};
+use crate::wrapper::Configured;
 
 /// The host's view the editor opens in: an `NSView` on macOS, an `HWND` on Windows.
 #[derive(Debug, Clone, Copy)]
@@ -51,17 +52,21 @@ impl HostEdits for NoHost {
     }
 }
 
-/// What an open editor reads and changes the instance through: its parameters, and the host.
+/// What an open editor reads and changes the instance through: its parameters, the host, and the processing the host
+/// set up.
 #[derive(Clone)]
 pub struct EditorContext {
     parameters: Arc<Parameters>,
     host: Rc<dyn HostEdits>,
     reset_request: ResetRequest,
+    /// The instance's processing set-up and latency; none for a context made without an instance.
+    configured: Option<Arc<Configured>>,
 }
 
 impl EditorContext {
-    /// The context a format adapter gives an editor of the instance whose parameters are `parameters` and whose
-    /// processor takes `reset_request`; `Instance::editor_context` makes it.
+    /// The context of an editor of `parameters`, whose processor takes `reset_request`, as a test or a window of the
+    /// editor's own makes it: it knows no processing set-up or latency. A format adapter makes an instance's with
+    /// `Instance::editor_context`, which knows them.
     pub fn new(
         parameters: Arc<Parameters>,
         host: Rc<dyn HostEdits>,
@@ -71,7 +76,30 @@ impl EditorContext {
             parameters,
             host,
             reset_request,
+            configured: None,
         }
+    }
+
+    /// The context, reading the processing set-up and latency in `configured`.
+    pub(crate) fn with_configured(mut self, configured: Arc<Configured>) -> Self {
+        self.configured = Some(configured);
+        self
+    }
+
+    /// The latency the host was last told, in samples: the one it compensates for. `None` before processing is set up,
+    /// and for a context made with `new`.
+    pub fn latency(&self) -> Option<u32> {
+        let configured = self.configured.as_ref()?;
+        configured
+            .prepared()
+            .processing
+            .map(|_| configured.latency())
+    }
+
+    /// What the host set processing up with: the sample rate, the most frames a block has, the channels and the mode.
+    /// `None` before processing is set up, and for a context made with `new`.
+    pub fn setup(&self) -> Option<Setup> {
+        self.configured.as_ref()?.prepared().setup()
     }
 
     /// Has the processor start over before its next block, clearing what it holds of the audio, as a Reset button

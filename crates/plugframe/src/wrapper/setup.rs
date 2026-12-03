@@ -1,5 +1,9 @@
 //! What the host told an instance about processing, between its calls.
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use crate::errors;
 use crate::plugin::{ProcessMode, Setup};
 
 /// The channels of the main input and output.
@@ -37,6 +41,34 @@ impl Default for Prepared {
 
 /// The most channels a bus has: stereo.
 pub const MAX_CHANNELS: usize = 2;
+
+/// What the host set an instance's processing up with, and the latency it was last told: the instance's, which its
+/// editor's context reads.
+#[derive(Debug, Default)]
+pub(crate) struct Configured {
+    prepared: Mutex<Prepared>,
+    /// The latency the host was last told, in samples.
+    latency: AtomicU32,
+}
+
+impl Configured {
+    pub(crate) fn prepared(&self) -> Prepared {
+        *self.prepared.lock().expect(errors::PREPARED_LOCK)
+    }
+
+    pub(crate) fn change(&self, change: impl FnOnce(&mut Prepared)) {
+        change(&mut self.prepared.lock().expect(errors::PREPARED_LOCK));
+    }
+
+    pub(crate) fn latency(&self) -> u32 {
+        self.latency.load(Ordering::Relaxed)
+    }
+
+    /// Notes `latency` as the one the host is told; the one it was told before.
+    pub(crate) fn tell_latency(&self, latency: u32) -> u32 {
+        self.latency.swap(latency, Ordering::Relaxed)
+    }
+}
 
 impl Prepared {
     /// The plugin's set-up, once processing was set up.

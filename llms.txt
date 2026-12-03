@@ -110,7 +110,8 @@ plugin's factory presets). For a widget of its own, `frame.context()` reads para
 `set_value`, `set_plain` or `set_normalized`, and `end`, or `edit(param, value)` for a change that is one edit;
 `settings()` and `apply_settings(&settings)` take and give back the values presets hold (`Settings`, as text with
 `to_text`/`from_text`, for the user's preset files and an A/B comparison), and `reset_processor()` has the processor
-start over before its next block, as a Reset button does; `frame.resize`, `frame.menu` and `frame.after` act once the
+start over before its next block, as a Reset button does; `latency()` is the latency the host was last told, the one it compensates, and `setup()` the
+processing it set up (`Setup`), each `None` before processing is set up and for a context made with `EditorContext::new`; `frame.resize`, `frame.menu` and `frame.after` act once the
 frame is drawn: a menu's choice reaches its callback with the editor's state, and `frame.after(run, apply)` runs `run`,
 as `plugframe_ui::dialogs` waiting for the user, then `apply` with what it gave and the state. The editor zooms with
 `frame.set_zoom(zoom)`, finite and above 0, read back with `ctx.zoom_factor()`: its layout stays in points, and the
