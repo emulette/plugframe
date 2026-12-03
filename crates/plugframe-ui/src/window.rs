@@ -97,8 +97,8 @@ pub(crate) type Changed<S> = dyn FnMut(&mut S) -> bool;
 
 /// What a window is.
 pub(crate) enum Kind<S> {
-    /// The editor in the host's view.
-    Hosted,
+    /// The editor in the host's view, which the open editor is told takes the keys while each frame says so.
+    Hosted { keys: Rc<Cell<bool>> },
     /// The editor in a window of its own.
     Standalone,
     /// A window the editor opened beside it, laid out by its own update, over the window `over` that opened it.
@@ -148,13 +148,16 @@ pub(crate) fn open<S: 'static>(
         sizing: Rc::clone(&sizing),
     });
     let beside = Besides::default();
+    let keys = Rc::new(Cell::new(false));
     // The window library makes the window hidden: on Windows it shows only when asked.
     let window = create(
         settings,
         host,
         content,
         context,
-        Kind::Hosted,
+        Kind::Hosted {
+            keys: Rc::clone(&keys),
+        },
         Rc::clone(&beside),
         sizing,
     )?;
@@ -162,6 +165,7 @@ pub(crate) fn open<S: 'static>(
     Ok(Box::new(Opened {
         window: RefCell::new(Some(window)),
         beside,
+        keys,
     }))
 }
 
@@ -223,6 +227,8 @@ pub(crate) fn failed(error: baseview::Error) -> PluginError {
 struct Opened {
     window: RefCell<Option<Window>>,
     beside: Besides,
+    /// Whether the editor takes the keys, as its last frame said.
+    keys: Rc<Cell<bool>>,
 }
 
 impl OpenEditor for Opened {
@@ -276,6 +282,12 @@ impl OpenEditor for Opened {
         }
         Ok(())
     }
+
+    /// Whether a field of the editor is typed in, or the editor took the keys with `Frame::take_keys`, as its last frame
+    /// said.
+    fn takes_keys(&self) -> bool {
+        self.keys.get()
+    }
 }
 
 impl Drop for Opened {
@@ -313,7 +325,7 @@ impl HostCallbacks for Resizer {
 /// opened beside it there.
 fn host_menus<S>(kind: &Kind<S>) -> bool {
     match kind {
-        Kind::Hosted => true,
+        Kind::Hosted { .. } => true,
         Kind::Standalone => false,
         Kind::Beside { in_host, .. } => *in_host,
     }
@@ -576,7 +588,7 @@ impl<S: 'static> EditorWindow<S> {
             }
             let mut beside_update = match &self.kind {
                 Kind::Beside { update, .. } => Some(update.borrow_mut()),
-                Kind::Hosted | Kind::Standalone => None,
+                Kind::Hosted { .. } | Kind::Standalone => None,
             };
             // Each pass starts from the limits the frame started with, as from its size and zoom: a zoom a pass asks
             // for scales them once.
@@ -599,7 +611,7 @@ impl<S: 'static> EditorWindow<S> {
                     asked.resize_limits = Some(limits);
                 }
                 // Over the editor in a host's view; a window of its own has the system's edges.
-                let by_edges = if matches!(self.kind, Kind::Hosted)
+                let by_edges = if matches!(self.kind, Kind::Hosted { .. })
                     && let Some(limits) = &content.resize_limits
                 {
                     edges::dragged(ui, limits, in_view, zoom)
@@ -634,6 +646,9 @@ impl<S: 'static> EditorWindow<S> {
             }
         }
         self.keys.set(asked.keys);
+        if let Kind::Hosted { keys } = &self.kind {
+            keys.set(asked.keys || self.egui.egui_wants_keyboard_input());
+        }
         // On macOS the mark has a field take the edit shortcuts before a host's menus; on Windows the host's window
         // gives the keyboard to the editor's view in it, for a field or for the editor that takes the keys.
         #[cfg(target_os = "macos")]
@@ -643,7 +658,7 @@ impl<S: 'static> EditorWindow<S> {
         );
         #[cfg(windows)]
         let (marks_typing, typing) = (
-            matches!(self.kind, Kind::Hosted),
+            matches!(self.kind, Kind::Hosted { .. }),
             self.egui.egui_wants_keyboard_input() || asked.keys,
         );
         if self.typing.replace(typing) != typing && marks_typing {
@@ -679,7 +694,7 @@ impl<S: 'static> EditorWindow<S> {
             // In the host's view the host is asked for the new size, and the view takes it once the host agrees; a
             // window of its own takes it at once, whether or not the user may resize it. A resize that fails is logged,
             // and the frame's other requests, which do not hang on it, still run.
-            let resized = if matches!(self.kind, Kind::Hosted) {
+            let resized = if matches!(self.kind, Kind::Hosted { .. }) {
                 self.window.resize(logical(size))
             } else {
                 view::resize_own_window(&self.window, size)
@@ -804,7 +819,7 @@ impl<S: 'static> EditorWindow<S> {
             MouseEvent::ButtonPressed { button, modifiers } => {
                 // A click in the editor that takes the keys takes the keyboard back from the host's window.
                 #[cfg(windows)]
-                if matches!(self.kind, Kind::Hosted) && self.keys.get() {
+                if matches!(self.kind, Kind::Hosted { .. }) && self.keys.get() {
                     view::set_typing(&self.window, true);
                 }
                 self.button(button, true, &modifiers);
@@ -892,7 +907,7 @@ impl<S: 'static> EditorWindow<S> {
     /// Passes a key to egui: in the host's view only to the field being typed in, if there is one, or while the editor
     /// takes the keys, and otherwise to the host.
     fn on_key(&self, event: KeyboardEvent) -> EventStatus {
-        if matches!(self.kind, Kind::Hosted)
+        if matches!(self.kind, Kind::Hosted { .. })
             && !self.keys.get()
             && !self.egui.egui_wants_keyboard_input()
         {
@@ -1054,7 +1069,7 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 self.input.borrow_mut().focused = false;
                 // The host has taken the keyboard back: the typing ends, and a click on a field starts it again.
                 #[cfg(windows)]
-                if matches!(self.kind, Kind::Hosted) {
+                if matches!(self.kind, Kind::Hosted { .. }) {
                     self.egui.memory_mut(|memory| memory.stop_text_input());
                     self.window.request_redraw();
                 }

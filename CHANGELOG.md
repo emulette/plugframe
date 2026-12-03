@@ -7,7 +7,16 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `OpenEditor::takes_keys` says whether the open editor takes the keys now, false by default; a `plugframe-ui` editor
+  takes them while a field of it is typed in or it asks for them with `Frame::take_keys`.
+
 ### Fixed
+
+- VST3: an editor that takes the keys tells the host it took a key it is sent (`onKeyDown` and `onKeyUp`), so that the
+  host does not take it as its own shortcut too: REAPER took Esc, which closed a panel the editor drew over itself, to
+  close its FX window as well.
 
 - `plugframe-ui`: an editor that asks for a size in a frame drawn for a size the host refused no longer overflows the
   stack and crashes the host. REAPER refuses a CLAP editor's size on macOS, and the window, put back to the size it

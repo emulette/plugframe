@@ -120,7 +120,9 @@ ratio fits by one factor, keeping it. The zoom stays if the host refuses the siz
 zoom and limits back and asks for the size it had. In a host's view the keys go to the host, so that its shortcuts (the
 space bar) reach it with the editor open, except while a field of the editor is typed in; `frame.take_keys()`, in each
 frame the editor wants them, gives them to egui then too, as for Esc to close a panel it draws over itself (on Windows
-the editor's view takes the keyboard, and a click in it takes it back from the host).
+the editor's view takes the keyboard, and a click in it takes it back from the host). Meanwhile a VST3 host that asks
+whether the editor took a key (`onKeyDown`) is told it did (`OpenEditor::takes_keys`, false by default for an editor of
+a plugin's own), so that it does not take the key as its shortcut too, as REAPER takes Esc to close its FX window.
 `editor(...).with_resize_limits(ResizeLimits { min, max, aspect_ratio })` lets the user resize it within those
 logical-pixel limits: by its right and bottom edges and a grip at its bottom right corner, which the editor draws over
 itself in a host's view in every host and which take the pointer within 4 points of those edges, and by the window's
