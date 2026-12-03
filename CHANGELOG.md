@@ -14,6 +14,12 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`: `Frame::resize_adjusted` says the host took the size the editor last asked for but gave it another
   while it answered, as a host that fits it to the screen does, which `Frame::dragged` says too;
   `Frame::with_resize_adjusted` sets it on a detached frame.
+- `plugframe-ui`: `EguiEditor::with_scaling(least, most)` has an editor's zoom follow its size: its size in points is
+  its base, each frame zooms it by the smaller of its width and height over the base's, and the user resizes it from
+  `least` to `most` times the base in the base's proportions, a host that keeps neither drawing it smaller rather than
+  cut. `Frame::scale_to` asks for the base times a zoom fitted to the screen, as a menu of sizes, and
+  `Frame::set_base_size` gives it a new base as its view changes, keeping the zoom; `Frame::base_size`,
+  `Frame::asked_base_size` and `Frame::with_scaling` read and set them in a test.
 
 ### Changed
 

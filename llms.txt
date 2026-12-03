@@ -139,6 +139,17 @@ zoom; the size stays, and an editor outside them asks for one within with `frame
 `editor(...).redraw_when(|state| ...)` draws the editor again when its state shows something new, as data the processor
 hands over, rather than at a fixed rate.
 
+`editor(size, ...).with_scaling(least, most)` has the zoom follow the editor's size, as other resizable plugins' does:
+`size` in points is its base, each frame zooms it by the smaller of its width and height over the base's (the layout
+fills what the other side leaves over), and its resize limits run from `least` to `most` times the base in the base's
+proportions, in place of `with_resize_limits`'; a host that keeps neither (REAPER) has it drawn smaller rather than
+cut. `frame.scale_to(zoom)` asks for the base times a zoom, within the limits and shrunk to `frame.fit_size()` keeping
+the proportions, as a menu of sizes does (the zoom it has fits it to the screen); `frame.set_base_size(points)` gives an
+editor whose views have sizes of their own a new base as its view changes, keeping the zoom, with the range's limits
+around it; `frame.base_size()` reads it. The plugin keeps `ctx.zoom_factor()` and opens at it with `with_zoom`.
+`set_zoom` and limits of the editor's own stay for an editor that does not scale. On a detached frame,
+`with_scaling(base, least, most)` sets it and `asked_base_size()` reads it back.
+
 `editor(...).with_zoom(zoom)` opens the editor at a zoom the plugin kept in its state (read with `ctx.zoom_factor()` in
 the update), finite and above 0, which the plugin checks as it restores it: the first frame draws at it and the window
 opens at the size times the zoom. egui's own zoom keys are off: the editor zooms as it chooses, with the size it asks

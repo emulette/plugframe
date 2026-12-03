@@ -10,6 +10,7 @@ use plugframe::{EditorContext, ResizeLimits};
 
 use crate::menu::Item;
 use crate::platform::menu;
+use crate::scaling::{self, Scaling};
 use crate::window::{Content, Update};
 
 /// Something to do once the frame is drawn, outside egui; it borrows the editor's state only once what it waited for,
@@ -28,6 +29,8 @@ pub(crate) struct Auxiliary<S> {
 pub(crate) struct Asked<S> {
     /// The zoom to draw at from the next frame on.
     pub(crate) zoom: Option<f32>,
+    /// The base size, in points, a scaling editor scales from from the next frame on.
+    pub(crate) base: Option<Vec2>,
     pub(crate) resize: Option<Vec2>,
     pub(crate) resize_limits: Option<ResizeLimits>,
     pub(crate) after: Vec<After<S>>,
@@ -56,6 +59,12 @@ pub struct Frame<'a, S> {
     limits: Option<ResizeLimits>,
     /// The zoom `set_zoom` asked for.
     zoom_to: Option<f32>,
+    /// How the editor scales with its size, if it does, as the frame starts.
+    scaling: Option<Scaling>,
+    /// The zoom `scale_to` asked for.
+    scale_to: Option<f32>,
+    /// The base size `set_base_size` asked for.
+    base_to: Option<Vec2>,
     resize: Option<Vec2>,
     resize_limits: Option<ResizeLimits>,
     after: Vec<After<S>>,
@@ -98,6 +107,9 @@ impl<'a, S: 'static> Frame<'a, S> {
             adjusted: false,
             limits: None,
             zoom_to: None,
+            scaling: None,
+            scale_to: None,
+            base_to: None,
             resize: None,
             resize_limits: None,
             after: Vec::new(),
@@ -134,6 +146,21 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// before that set them is.
     pub fn with_resize_limits(mut self, limits: ResizeLimits) -> Self {
         self.limits = Some(limits);
+        self
+    }
+
+    /// The frame, its editor scaling with its size from the base size `base`, in points, within the zoom range `least`
+    /// to `most`, as an editor made `with_scaling` does: its resize limits are the range's, unless `with_resize_limits`
+    /// gives others.
+    pub fn with_scaling(mut self, base: Vec2, least: f32, most: f32) -> Self {
+        let scaling = Scaling { base, least, most };
+        self.scaling = Some(scaling);
+        self.limits = self.limits.or(Some(scaling.limits()));
+        self
+    }
+
+    pub(crate) fn with_scaling_of(mut self, scaling: Option<Scaling>) -> Self {
+        self.scaling = scaling;
         self
     }
 
@@ -218,6 +245,34 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// editor that undoes the zoom then sets the zoom and the limits it had back, and asks for the size it had.
     pub fn set_zoom(&mut self, zoom: f32) {
         self.zoom_to = (zoom != self.zoom).then_some(zoom);
+    }
+
+    /// Asks the host to make an editor that scales with its size (`EguiEditor::with_scaling`) its base size times `zoom`,
+    /// once the frame is drawn, as a menu of sizes does: within its resize limits, and shrunk to `fit_size`, where it is
+    /// known, keeping its proportions; the zoom follows the size the host gives. To fit the editor to the screen, ask
+    /// for the zoom it has. A size asked for with `resize` is asked for in its place; an editor that does not scale asks
+    /// for nothing. `zoom` is finite and above 0.
+    pub fn scale_to(&mut self, zoom: f32) {
+        self.scale_to = Some(zoom);
+    }
+
+    /// Has an editor that scales with its size scale from `base`, in points, from the next frame on, as one whose views
+    /// have sizes of their own does as its view changes: asks for `base` times the zoom it has, fitted as `scale_to`
+    /// fits it, and sets the resize limits of its zoom range around `base`, unless the frame sets limits of its own. An
+    /// editor that does not scale asks for nothing.
+    pub fn set_base_size(&mut self, base: Vec2) {
+        self.base_to = Some(base);
+    }
+
+    /// The base size, in points, of an editor that scales with its size, as the frame starts; `None` for one that does
+    /// not.
+    pub fn base_size(&self) -> Option<Vec2> {
+        self.scaling.map(|scaling| scaling.base)
+    }
+
+    /// The base size the frame asked for with `set_base_size`, the last if it asked more than once.
+    pub fn asked_base_size(&self) -> Option<Vec2> {
+        self.scaling.and(self.base_to)
     }
 
     /// Lets the user resize the editor within `limits` from the next frame on, in place of those it had: by the edges it
@@ -315,8 +370,29 @@ impl<'a, S: 'static> Frame<'a, S> {
         self.zoomed().1
     }
 
-    /// The size and the limits the frame asks for, with the ones a zoom makes where the frame asked for none.
+    /// The size and the limits the frame asks for, with the ones a zoom, a scale or a base size makes where the frame
+    /// asked for none.
     fn zoomed(&self) -> (Option<Vec2>, Option<ResizeLimits>) {
+        if let Some(scaling) = self.scaling
+            && (self.scale_to.is_some() || self.base_to.is_some())
+        {
+            let scaling = Scaling {
+                base: self.base_to.unwrap_or(scaling.base),
+                ..scaling
+            };
+            let limits = self
+                .resize_limits
+                .or_else(|| self.base_to.map(|_| scaling.limits()));
+            let zoom = self.scale_to.unwrap_or(self.zoom);
+            let resize = self.resize.or_else(|| {
+                Some(scaling::fitted(
+                    scaling.base * zoom,
+                    limits.or(self.limits),
+                    self.fit,
+                ))
+            });
+            return (resize, limits);
+        }
         let Some(zoom) = self.zoom_to else {
             return (self.resize, self.resize_limits);
         };
@@ -367,6 +443,7 @@ impl<'a, S: 'static> Frame<'a, S> {
         let (resize, resize_limits) = self.zoomed();
         Asked {
             zoom: self.zoom_to,
+            base: self.scaling.and(self.base_to),
             resize,
             resize_limits,
             after: self.after,
@@ -539,6 +616,58 @@ mod tests {
         frame.set_zoom(2.0);
         assert_eq!(frame.asked_resize(), Some(vec2(1076.0, 807.0)));
         assert_eq!(frame.asked_limits().unwrap().min, (1076.0, 807.0));
+    }
+
+    #[test]
+    fn a_scaling_editor_asks_for_its_base_times_a_zoom_fitted_to_the_screen() {
+        let context = context();
+        let mut frame = Frame::<()>::detached(&context, vec2(400.0, 300.0))
+            .with_scaling(vec2(400.0, 300.0), 0.5, 3.0)
+            .with_fit_size(vec2(1400.0, 900.0));
+        assert_eq!(frame.base_size(), Some(vec2(400.0, 300.0)));
+        frame.scale_to(2.0);
+        assert_eq!(frame.asked_resize(), Some(vec2(800.0, 600.0)));
+        // 300% does not fit the screen's height: the size shrinks to it, keeping the proportions.
+        frame.scale_to(3.0);
+        assert_eq!(frame.asked_resize(), Some(vec2(1200.0, 900.0)));
+        let mut frame = Frame::<()>::detached(&context, vec2(400.0, 300.0))
+            .with_scaling(vec2(400.0, 300.0), 0.5, 3.0)
+            .with_fit_size(vec2(1400.0, 600.0));
+        frame.scale_to(3.0);
+        assert_eq!(frame.asked_resize(), Some(vec2(800.0, 600.0)));
+        assert_eq!(frame.asked_limits(), None, "the limits stay the range's");
+    }
+
+    #[test]
+    fn a_new_base_keeps_the_zoom_and_sets_the_range_s_limits_around_it() {
+        // A meter at 150% that turns from its full view to a compact one.
+        let context = context();
+        let mut frame = Frame::<()>::detached(&context, vec2(600.0, 450.0))
+            .with_zoom(1.5)
+            .with_scaling(vec2(400.0, 300.0), 0.5, 2.0);
+        frame.set_base_size(vec2(400.0, 120.0));
+        assert_eq!(frame.asked_base_size(), Some(vec2(400.0, 120.0)));
+        assert_eq!(frame.asked_resize(), Some(vec2(600.0, 180.0)));
+        assert_eq!(
+            frame.asked_limits(),
+            Some(ResizeLimits {
+                min: (200.0, 60.0),
+                max: (800.0, 240.0),
+                aspect_ratio: Some((400, 120)),
+            })
+        );
+    }
+
+    #[test]
+    fn an_editor_that_does_not_scale_asks_for_no_scale() {
+        let context = context();
+        let mut frame = Frame::<()>::detached(&context, vec2(400.0, 300.0));
+        frame.scale_to(2.0);
+        frame.set_base_size(vec2(200.0, 100.0));
+        assert_eq!(frame.base_size(), None);
+        assert_eq!(frame.asked_base_size(), None);
+        assert_eq!(frame.asked_resize(), None);
+        assert_eq!(frame.asked_limits(), None);
     }
 
     #[test]

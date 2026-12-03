@@ -57,6 +57,7 @@ use crate::platform::renderer::Renderer;
 use crate::platform::view;
 use crate::platform::view::ParentView;
 use crate::resizing::{Asker, Learnt, Sizing};
+use crate::scaling::Scaling;
 
 /// How often the window looks for a frame egui asked for after a delay, and for parameters the host changed.
 const CHECK: Duration = Duration::from_millis(16);
@@ -83,6 +84,8 @@ pub(crate) struct Content<S> {
     pub(crate) drawn: u64,
     /// How far the user may resize the editor; none for an editor that sets its own size.
     pub(crate) resize_limits: Option<ResizeLimits>,
+    /// How the editor's zoom follows its size; none for one whose zoom is its own.
+    pub(crate) scaling: Option<Scaling>,
 }
 
 impl<S> Content<S> {
@@ -549,6 +552,11 @@ impl<S: 'static> EditorWindow<S> {
         let mut input = self.input.take();
         input.time = Some(self.start.elapsed().as_secs_f64());
         input.hovered_files.clone_from(&self.hovered.borrow());
+        // An editor that scales with its size zooms as its size says, from this frame on.
+        let scaling = self.content.borrow().scaling.filter(|_| self.is_editor());
+        if let Some(zoom) = scaling.and_then(|scaling| scaling.zoom_for(in_view)) {
+            self.egui.options_mut(|options| options.zoom_factor = zoom);
+        }
         let zoom = self.egui.zoom_factor();
         input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, in_view / zoom));
         input
@@ -574,6 +582,7 @@ impl<S: 'static> EditorWindow<S> {
         // only: what each pass asked for is kept, not just the last pass's.
         let mut asked = Asked {
             zoom: None,
+            base: None,
             resize: None,
             resize_limits: None,
             after: Vec::new(),
@@ -599,6 +608,7 @@ impl<S: 'static> EditorWindow<S> {
             let limits = content.resize_limits.filter(|_| self.is_editor());
             self.egui.run_ui(input, |ui| {
                 let mut frame = Frame::new(&self.context, in_view, fit, zoom)
+                    .with_scaling_of(scaling)
                     .with_resize_refused(learnt.refused)
                     .with_dragged(learnt.dragged)
                     .with_resize_adjusted(learnt.adjusted);
@@ -634,6 +644,12 @@ impl<S: 'static> EditorWindow<S> {
                     };
                 }
                 asked.zoom = pass.zoom.or(asked.zoom);
+                if let Some(base) = pass.base
+                    && let Some(scaling) = content.scaling.as_mut()
+                {
+                    scaling.base = base;
+                    asked.base = Some(base);
+                }
                 asked.resize = pass.resize.or(asked.resize);
                 asked.after.extend(pass.after);
                 asked.windows.extend(pass.windows);

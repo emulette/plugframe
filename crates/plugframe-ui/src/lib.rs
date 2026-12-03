@@ -22,6 +22,7 @@ mod platform;
 #[path = "windows/mod.rs"]
 mod platform;
 mod resizing;
+mod scaling;
 mod standalone;
 pub mod widgets;
 mod window;

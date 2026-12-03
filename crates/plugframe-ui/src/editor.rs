@@ -7,6 +7,7 @@ use egui::{Context, Ui, Vec2};
 use plugframe::{Editor, EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits};
 
 use crate::frame::Frame;
+use crate::scaling::Scaling;
 use crate::standalone::{self, Standalone};
 use crate::window;
 use crate::window::Content;
@@ -33,6 +34,7 @@ pub fn editor<S: 'static>(
             redraw_when: None,
             drawn: 0,
             resize_limits: None,
+            scaling: None,
         })),
     }
 }
@@ -58,6 +60,28 @@ impl<S> EguiEditor<S> {
     /// whatever size the window has, which `Frame::size` gives.
     pub fn with_resize_limits(self, limits: ResizeLimits) -> Self {
         self.content.borrow_mut().resize_limits = Some(limits);
+        self
+    }
+
+    /// Has the editor's zoom follow its size, as other resizable plugins' do: the size it was made with, in points, is its
+    /// base, and each frame zooms it by the smaller of its width and height over the base's, the layout filling what the
+    /// other side leaves over. The user resizes it from `least` to `most` times its base, keeping the base's proportions:
+    /// these are its resize limits, in place of `with_resize_limits`'. A host that keeps neither, as REAPER does, has it
+    /// drawn smaller rather than cut. `Frame::scale_to` asks for the base times a zoom, as a menu of sizes does, and
+    /// `Frame::set_base_size` gives an editor whose views have sizes of their own a new base as its view changes,
+    /// keeping its zoom. The update reads the zoom with `ctx.zoom_factor()`, for the plugin to keep, and `with_zoom`
+    /// opens the editor at it. `least` and `most` are finite, above 0, and `least` is no more than `most`.
+    pub fn with_scaling(self, least: f32, most: f32) -> Self {
+        {
+            let mut content = self.content.borrow_mut();
+            let scaling = Scaling {
+                base: content.size / content.zoom,
+                least,
+                most,
+            };
+            content.scaling = Some(scaling);
+            content.resize_limits = Some(scaling.limits());
+        }
         self
     }
 
@@ -121,6 +145,27 @@ mod tests {
         assert_eq!(zoomed.content.borrow().zoom, 1.5);
         // A zoom set again is from the size in points, not from the size zoomed.
         assert_eq!(zoomed.with_zoom(2.0).size(), (720.0, 480.0));
+    }
+
+    #[test]
+    fn a_scaling_editor_scales_from_its_size_in_points_within_its_range() {
+        let scaling = editor(vec2(400.0, 300.0), (), |_, _, _| {})
+            .with_zoom(1.5)
+            .with_scaling(0.5, 2.0);
+        assert_eq!(
+            scaling.content.borrow().scaling.map(|scaling| scaling.base),
+            Some(vec2(400.0, 300.0))
+        );
+        assert_eq!(
+            scaling.resize_limits(),
+            Some(ResizeLimits {
+                min: (200.0, 150.0),
+                max: (800.0, 600.0),
+                aspect_ratio: Some((400, 300)),
+            })
+        );
+        // Opened at a zoom the plugin kept, it opens at its base times the zoom.
+        assert_eq!(scaling.with_zoom(2.0).size(), (800.0, 600.0));
     }
 
     #[test]
