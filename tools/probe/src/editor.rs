@@ -225,6 +225,11 @@ fn report(shown: &Shown) -> Vec<String> {
             "active"
         }
     ));
+    lines.push(match seen.key_channels() {
+        Some(1) => "Key: mono".to_owned(),
+        Some(channels) => format!("Key: {channels} channels"),
+        None => "Key: none".to_owned(),
+    });
     lines.push(format!(
         "{}, {}, {}",
         flag(transport.playing, "playing"),

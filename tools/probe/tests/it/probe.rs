@@ -1,9 +1,10 @@
-//! The probe's gain, lookahead, bypass, state and editor through each format.
+//! The probe's gain, lookahead, bypass, key, state and editor through each format.
 
 use plugframe::{Parameter, Plugin};
-use plugframe_probe::{GAIN, LOOKAHEAD, Probe, RAMP_SECONDS};
+use plugframe_probe::{GAIN, KEY, KEY_LISTEN, LOOKAHEAD, Probe, RAMP_SECONDS};
 
 use plugframe_test_host::errors;
+use plugframe_test_host::plughost::Layout;
 use plugframe_test_host::{Bundle, Format, Plugin as Hosted, SAMPLE_RATE, state};
 
 const BUNDLE: Bundle = Bundle {
@@ -136,8 +137,8 @@ pub fn the_editor_opens_closes_and_opens_again(format: Format) {
 
 pub fn each_parameter_is_listed_in_its_group(format: Format) {
     let mut plugin = Hosted::new(&BUNDLE, format, None);
-    let (gain, lookahead) = (parameter(GAIN), parameter(LOOKAHEAD));
-    for (parameter, group) in [(gain, "Level"), (lookahead, "Timing")] {
+    let (gain, lookahead, key) = (parameter(GAIN), parameter(LOOKAHEAD), parameter(KEY));
+    for (parameter, group) in [(gain, "Level"), (lookahead, "Timing"), (key, "Key")] {
         let details = plugin
             .chain
             .parameter_details(0, u64::from(parameter.numeric_id()))
@@ -202,4 +203,36 @@ pub fn automation_within_a_block_takes_effect_at_its_frame(format: Format) {
         &output[ramped..],
         &delayed(&input, 0, 10f32.powf(-6.0 / 20.0))[ramped..],
     );
+}
+
+/// The key the tests play: a falling ramp, unlike the input's.
+fn key() -> Vec<f32> {
+    (0..LENGTH).map(|frame| -(frame as f32) / 2_000.0).collect()
+}
+
+/// Listening to a key of `layout`, the output is the key, a mono key on both channels, delayed by the lookahead.
+fn listened(format: Format, layout: Layout) {
+    let mut plugin = Hosted::with_key(&BUNDLE, format, layout);
+    let (listen, lookahead) = (parameter(KEY), parameter(LOOKAHEAD));
+    plugin.set(listen.numeric_id(), listen.normalized(KEY_LISTEN as f64));
+    plugin.set(lookahead.numeric_id(), lookahead.normalized(1.0));
+    assert_eq!(plugin.take_restart(), 64);
+    let key = key();
+    assert_close(&plugin.play_keyed(&ramp(), &key), &delayed(&key, 64, 1.0));
+}
+
+pub fn a_mono_key_listened_to_is_the_output(format: Format) {
+    listened(format, Layout::Mono);
+}
+
+pub fn a_stereo_key_listened_to_is_the_output(format: Format) {
+    listened(format, Layout::Stereo);
+}
+
+pub fn without_a_key_listening_is_silent(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let listen = parameter(KEY);
+    plugin.set(listen.numeric_id(), listen.normalized(KEY_LISTEN as f64));
+    let output = plugin.play(&ramp());
+    assert!(output.iter().all(|&sample| sample == 0.0));
 }

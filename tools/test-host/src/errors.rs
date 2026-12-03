@@ -13,4 +13,5 @@ pub const PLUGIN_RESETS: &str = "plughost resets the plugin";
 pub const PRESETS_LISTED: &str = "the plugin's factory presets are listed";
 pub const PRESET_NAMED: &str = "each factory preset the provider lists has a name";
 pub const PRESET_CHOSEN: &str = "the factory preset is chosen";
+pub const KEY_BUS: &str = "the plugin has an auxiliary input for the key";
 pub const STATE_READ: &str = "the state file holds a state plughost saved";

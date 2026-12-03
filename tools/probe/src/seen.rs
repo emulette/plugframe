@@ -1,5 +1,6 @@
 //! What the processor last saw of its host, for the editor to show beside what the host says it does: its transport,
-//! its musical time, its timecode, whether it bypasses the plugin, and the set-up and latency the processor was made with. The processor
+//! its musical time, its timecode, whether it bypasses the plugin, the key's channels, and the set-up and latency the
+//! processor was made with. The processor
 //! writes it each block, field by field, without allocating; the editor reads what is there.
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
@@ -48,6 +49,8 @@ pub struct Seen {
     timecode_drop: AtomicBool,
     /// In 1/80 frames.
     timecode_start: AtomicI64,
+    /// The key's channels; 0 for no key.
+    key_channels: AtomicU32,
     /// As bits; 0 before a processor was made.
     sample_rate: AtomicU64,
     latency: AtomicU32,
@@ -72,6 +75,7 @@ impl Default for Seen {
             timecode_pulled_down: AtomicBool::new(false),
             timecode_drop: AtomicBool::new(false),
             timecode_start: AtomicI64::new(0),
+            key_channels: AtomicU32::new(0),
             sample_rate: AtomicU64::new(0),
             latency: AtomicU32::new(0),
         }
@@ -93,6 +97,10 @@ impl Seen {
         self.recording.store(transport.recording, Ordering::Relaxed);
         self.looping.store(transport.looping, Ordering::Relaxed);
         self.bypassed.store(block.bypassed(), Ordering::Relaxed);
+        self.key_channels.store(
+            block.key().map_or(0, |key| key.len() as u32),
+            Ordering::Relaxed,
+        );
         self.position
             .store(transport.position.unwrap_or(NO_POSITION), Ordering::Relaxed);
         self.tempo.store(transport.tempo);
@@ -157,6 +165,11 @@ impl Seen {
     /// Whether the last block was bypassed.
     pub fn bypassed(&self) -> bool {
         self.bypassed.load(Ordering::Relaxed)
+    }
+
+    /// The channels of the last block's key; `None` for no key.
+    pub fn key_channels(&self) -> Option<u32> {
+        Some(self.key_channels.load(Ordering::Relaxed)).filter(|channels| *channels > 0)
     }
 
     /// The sample rate and latency the processor was made with; `None` before one was.

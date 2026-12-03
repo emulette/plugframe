@@ -4,13 +4,14 @@ The probe is a plugin with every feature plugframe has, to check plugframe, not 
 that. The verify scripts build it in every format, run every validator on it, and its bundle tests load it with
 plughost. In a DAW it shows what plugframe gets from the host, so a host can be checked against it.
 
-It is a gain with a lookahead that changes the latency, each parameter in a group of its own, factory presets, one
-AudioSuite plugin that both processes the clips and notes each clip's peak, an editor with zoom, resize limits and
-presets, and a panel of what the processor last saw: the sample rate, the latency, the bypass, the transport, the
-musical position, the time signature, the loop and the timecode. A project keeps the editor's zoom, which it opens
-at; the editor shows the size that fits the screen and asks for no more, and whether the host last refused its size
-or the user dragged it; its About button opens a window beside the host's, and its Panel button a panel over the
-editor that takes the keys.
+It is a gain with a lookahead that changes the latency, a key input that its Key parameter set to Listen plays in place
+of the input (a mono key on both channels, no key as silence), each parameter in a group of its own, factory presets,
+one AudioSuite plugin that both processes the clips and notes each clip's peak, an editor with zoom, resize limits and
+presets, and a panel of what the processor last saw: the sample rate, the latency, the bypass, the key, the transport,
+the musical position, the time signature, the loop and the timecode. A project keeps the editor's zoom, which it opens
+at; the editor shows the size that fits the screen and asks for no more, and whether the host last refused its size or
+the user dragged it; its About button opens a window beside the host's, and its Panel button a panel over the editor
+that takes the keys.
 
 ## Building
 
@@ -41,6 +42,10 @@ Every host:
 - Null: a copy of the track with its polarity inverted, summed with the probe's, is silent at every lookahead, and stays
   silent after the lookahead changes during playback.
 - Presets: the editor's Presets menu sets the gain or the lookahead, and the host records the change as automation.
+- Key: route a track to the probe's sidechain (REAPER: the probe's pins 3 and 4; Logic: the Side Chain menu; Pro
+  Tools: the key input, mono) and set Key to Listen: the output is that track, delayed by the lookahead, and the panel
+  shows "Key: mono" or "Key: 2 channels"; with no key routed it shows "Key: none" (in VST3 hosts that turn the bus off,
+  and AU and AAX) and Listen is silent.
 - Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature
   follow it where the host gives them.
 - Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering

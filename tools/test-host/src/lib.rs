@@ -11,9 +11,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use plughost::{
-    AutomationEvent, BlockContext, Chain, ChainSlot, Events, FactoryPresetId, HostIdentity, Layout,
-    ParameterChange, PluginRef, PluginState, PresetDiscoveryTarget, PresetLocation, Scanner,
-    SpawnOptions, Transport,
+    AudioBusConfig, AudioBusRole, AudioDirection, AudioInputRoute, AudioSource, AutomationEvent,
+    BlockContext, Chain, ChainSlot, Events, FactoryPresetId, HostIdentity, Layout, ParameterChange,
+    PluginRef, PluginState, PresetDiscoveryTarget, PresetLocation, Scanner, SpawnOptions,
+    Transport,
 };
 
 pub mod errors;
@@ -176,6 +177,8 @@ enum Choice {
 pub struct Plugin {
     pub chain: Chain,
     format: Format,
+    /// The channels of the key the chain plays into the plugin's auxiliary input; 0 for none.
+    key_channels: usize,
     /// Where its CLAP bundle is, whose preset providers list its CLAP presets.
     clap_bundle: PathBuf,
 }
@@ -196,6 +199,38 @@ impl Plugin {
         Self {
             chain,
             format,
+            key_channels: 0,
+            clap_bundle: path(bundle, "clap"),
+        }
+    }
+
+    /// A new instance of `bundle` in `format` with a key of `key`'s layout, which `play_keyed` plays into its first
+    /// auxiliary input, turned on as a host turns it on when the user picks a key.
+    pub fn with_key(bundle: &Bundle, format: Format, key: Layout) -> Self {
+        let slot = ChainSlot::new(reference(bundle, format));
+        let mut chain =
+            Chain::spawn(&helper(), &[slot], &SpawnOptions::default()).expect(errors::PLUGIN_LOADS);
+        let mut config = chain
+            .main_bus_config(SAMPLE_RATE, BLOCK, Layout::Stereo, &[Layout::Stereo])
+            .expect(errors::PLUGIN_LOADS);
+        let aux = chain
+            .audio_buses(0)
+            .expect(errors::PLUGIN_LOADS)
+            .into_iter()
+            .find(|bus| {
+                bus.direction == AudioDirection::Input && bus.role == AudioBusRole::Auxiliary
+            })
+            .expect(errors::KEY_BUS);
+        config.inputs.push(key);
+        config.slots[0].inputs.push(AudioInputRoute::new(
+            AudioBusConfig::new(aux.id, key, true),
+            AudioSource::External { bus: 1 },
+        ));
+        chain.prepare_audio(&config).expect(errors::PLUGIN_LOADS);
+        Self {
+            chain,
+            format,
+            key_channels: key.channels(),
             clap_bundle: path(bundle, "clap"),
         }
     }
@@ -308,6 +343,11 @@ impl Plugin {
         self.play_automated(samples, &[])
     }
 
+    /// Plays `samples` as `play` does, with `key`, as long, on each of the key's channels.
+    pub fn play_keyed(&mut self, samples: &[f32], key: &[f32]) -> Vec<f32> {
+        self.play_blocks(samples, Some(key), &[])
+    }
+
     /// Plays `samples` as `play` does, the host automating the parameters as `automation` says: each change a
     /// parameter's numeric id, the frame of `samples` it takes effect at, and its normalized value, in the order of
     /// their frames.
@@ -316,12 +356,28 @@ impl Plugin {
         samples: &[f32],
         automation: &[(u32, usize, f64)],
     ) -> Vec<f32> {
+        self.play_blocks(samples, None, automation)
+    }
+
+    /// Plays `samples` block by block, with `key` on each of the key's channels where the instance has one.
+    fn play_blocks(
+        &mut self,
+        samples: &[f32],
+        key: Option<&[f32]>,
+        automation: &[(u32, usize, f64)],
+    ) -> Vec<f32> {
         let mut output = Vec::with_capacity(samples.len());
         let mut produced = Events::for_block();
         let mut position = 0;
         for (block, start) in samples.chunks(BLOCK).zip((0..).step_by(BLOCK)) {
             let frames = block.len();
-            let input = [block, block];
+            let mut input = vec![block, block];
+            if let Some(key) = key {
+                input.extend(std::iter::repeat_n(
+                    &key[start..start + frames],
+                    self.key_channels,
+                ));
+            }
             let mut left = vec![0.0; frames];
             let mut right = vec![0.0; frames];
             let mut out = [left.as_mut_slice(), right.as_mut_slice()];

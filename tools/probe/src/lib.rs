@@ -3,7 +3,9 @@
 //! gain, ramped over 10 ms as it changes, delayed by the lookahead, which is the plugin's latency. The lookahead is not
 //! automatable, and changing it tells the host the new latency. Each parameter is in a group of its own. It has factory
 //! presets, one AudioSuite plugin that both processes the clips and notes the peak of each, and an editor that shows what the processor
-//! last saw of the host, to check a host against. A project's state keeps the editor's zoom, which the editor opens at.
+//! last saw of the host, to check a host against. It takes a key input: its Key parameter set to Listen, the output is
+//! the key, a mono key on both channels, in place of the input, and no key is silence. A project's state keeps the
+//! editor's zoom, which the editor opens at.
 //! An AAX instance keeps its context outside the editor on the main thread, through which its analysis, as a run of
 //! clips ends, sets the gain that would bring the last clip's peak to -6 dBFS; the log says on which threads.
 mod analysis;
@@ -28,7 +30,7 @@ use plugframe_vst3::Vst3Plugin;
 /// The lookahead choices, in samples.
 pub const LOOKAHEAD_SAMPLES: [u32; 3] = [0, 64, 256];
 
-const PARAMETERS: [Parameter; 2] = [
+const PARAMETERS: [Parameter; 3] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -49,11 +51,15 @@ const PARAMETERS: [Parameter; 2] = [
     .with_short_name("Look")
     .with_automation(Automation::ChangesLatency)
     .with_group("Timing"),
+    Parameter::new("key", "Key", Range::Choice(&["Off", "Listen"]), 0.0).with_group("Key"),
 ];
 /// The gain in dB.
 pub const GAIN: Param<f64> = Param::new(&PARAMETERS, 0);
 /// The lookahead's choice, an index into `LOOKAHEAD_SAMPLES`.
 pub const LOOKAHEAD: Param<usize> = Param::new(&PARAMETERS, 1);
+/// The key's choice: Off, or `KEY_LISTEN`, the key in place of the input.
+pub const KEY: Param<usize> = Param::new(&PARAMETERS, 2);
+pub const KEY_LISTEN: usize = 1;
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
@@ -91,6 +97,7 @@ impl Plugin for Probe {
     const PRESETS: &'static [Preset] = &PRESETS;
     /// The gain below 0 dB shows in Pro Tools' gain reduction meter.
     const GAIN_REDUCTION_METER: bool = true;
+    const SIDECHAIN: bool = true;
 
     type Processor = GainProcessor;
 
@@ -216,14 +223,21 @@ impl Processor for GainProcessor {
         self.gain.set_target(linear(block.plain(GAIN)));
         let slots = self.lines.first().map_or(1, Vec::len);
         let frames = block.frames();
+        // Listening, the key in place of the input: a mono key on every channel, and no key silence.
+        let listen = (block.value(KEY) == KEY_LISTEN).then(|| block.key().unwrap_or(&[]));
         let channels = block.channels();
         let mut lowest = 1.0f32;
         for frame in 0..frames {
             let gain = self.gain.advance();
             lowest = lowest.min(gain);
             let next = (self.position + 1) % slots;
-            for (line, channel) in self.lines.iter_mut().zip(channels.iter_mut()) {
-                line[self.position] = channel[frame];
+            for (index, (line, channel)) in
+                self.lines.iter_mut().zip(channels.iter_mut()).enumerate()
+            {
+                line[self.position] = match listen {
+                    Some(key) => key.get(index).or(key.last()).map_or(0.0, |key| key[frame]),
+                    None => channel[frame],
+                };
                 channel[frame] = line[next] * gain;
             }
             self.position = next;
