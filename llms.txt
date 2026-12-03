@@ -145,6 +145,12 @@ app's menu bar takes its shortcuts with ⌘ first. Files dragged onto the window
 `RawInput::hovered_files` and `dropped_files`. A host's view takes no files. The app's menu bar, documents and bundle
 are the app's own.
 
+An editor's update is tested without a window: `Frame::detached(&context, size)` is a frame in none, at zoom 1 and on
+no screen unless `with_zoom` and `with_fit_size` say otherwise, for a context made with `plugframe::NoHost` (no host:
+it takes no edits and refuses every resize). The test runs the update with it in an egui context of its own and reads
+what it asked for back: `asked_resize()`, `asked_limits()`, `opened_windows()` and `closed_windows()` (titles). Nothing
+it asks for is done, and the test clears the font atlas egui leaves in its output (`textures_delta`).
+
 ## Building and checking
 
 - `cargo plugframe bundle` makes `target/bundles/<name>.vst3` and `.clap`, signed ad hoc on macOS; `cargo plugframe

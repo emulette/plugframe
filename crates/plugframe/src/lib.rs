@@ -34,7 +34,9 @@ pub mod wrapper;
 pub use analysis::Analysis;
 pub use block::{Block, FrameRate, TimeSignature, Timecode, Transport};
 pub use bypass::{Bypassable, ResetRequest};
-pub use editor::{Editor, EditorContext, HostEdits, OpenEditor, ParentWindow, ResizeLimits};
+pub use editor::{
+    Editor, EditorContext, HostEdits, NoHost, OpenEditor, ParentWindow, ResizeLimits,
+};
 pub use param::{Param, Value};
 pub use parameter::{Automation, Parameter, Range};
 pub use parameters::{BYPASS, Parameters};

@@ -34,6 +34,23 @@ pub trait HostEdits {
     fn resize_limits_changed(&self) {}
 }
 
+/// No host: it takes no edits, which set the parameters alone, and refuses every resize. For an editor's tests, which
+/// make its context with it, and for a window of the editor's own, which has no host to tell.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoHost;
+
+impl HostEdits for NoHost {
+    fn begin(&self, _index: usize) {}
+
+    fn perform(&self, _index: usize, _normalized: f64) {}
+
+    fn end(&self, _index: usize) {}
+
+    fn resize(&self, _width: f64, _height: f64) -> bool {
+        false
+    }
+}
+
 /// What an open editor reads and changes the instance through: its parameters, and the host.
 #[derive(Clone)]
 pub struct EditorContext {

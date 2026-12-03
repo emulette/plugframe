@@ -5,6 +5,16 @@ All notable changes to plugframe are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `plugframe::NoHost`, a host that takes no edits and refuses every resize, for an editor's tests; an app's window of
+  its own uses it.
+- `plugframe-ui`: `Frame::detached(&context, size)`, a frame in no window for testing an editor's update, with
+  `with_zoom` and `with_fit_size`; `Frame::asked_resize`, `asked_limits`, `opened_windows` and `closed_windows` read back
+  what the update asked for.
+
 ## [0.1.3] - 2026-12-02
 
 ### Added

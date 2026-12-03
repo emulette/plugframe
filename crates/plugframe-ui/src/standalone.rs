@@ -9,7 +9,7 @@ use std::sync::Arc;
 use baseview::WindowSettings;
 use baseview::host::Host;
 use egui::Vec2;
-use plugframe::{EditorContext, HostEdits, Parameters, PluginError, ResetRequest};
+use plugframe::{EditorContext, NoHost, Parameters, PluginError, ResetRequest};
 
 use crate::window::{self, Besides, Content, Kind};
 
@@ -50,22 +50,6 @@ impl Standalone {
     pub fn with_parameters(mut self, parameters: Arc<Parameters>) -> Self {
         self.parameters = Some(parameters);
         self
-    }
-}
-
-/// No host: an edit sets the parameter alone, and a resize is the window's own.
-struct NoHost;
-
-impl HostEdits for NoHost {
-    fn begin(&self, _index: usize) {}
-
-    fn perform(&self, _index: usize, _normalized: f64) {}
-
-    fn end(&self, _index: usize) {}
-
-    /// The window resizes as `Frame::resize` asks; there is no host to ask.
-    fn resize(&self, _width: f64, _height: f64) -> bool {
-        false
     }
 }
 

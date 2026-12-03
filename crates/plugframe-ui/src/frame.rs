@@ -76,6 +76,28 @@ impl<'a, S: 'static> Frame<'a, S> {
         }
     }
 
+    /// A frame in no window, for an editor's tests: the editor's update runs with it in an egui context of the test's
+    /// own, and what it asked for reads back with `asked_resize`, `asked_limits`, `opened_windows` and
+    /// `closed_windows`. The editor is `size` logical pixels, at zoom 1, on no screen, as `with_zoom` and
+    /// `with_fit_size` change; `context` is its instance's, made with `plugframe::NoHost` where the test has no host.
+    /// Nothing it asks for is done: no window opens or closes, and no menu, dialog or `after` runs. egui leaves the
+    /// font atlas in the output of the test's run for a renderer, which a test without one clears (`textures_delta`).
+    pub fn detached(context: &'a EditorContext, size: Vec2) -> Self {
+        Self::new(context, size, None, 1.0)
+    }
+
+    /// The frame, its editor zoomed by egui's zoom factor `zoom`, as its update's egui context is.
+    pub fn with_zoom(mut self, zoom: f32) -> Self {
+        self.zoom = zoom;
+        self
+    }
+
+    /// The frame, its editor on a screen where `fit` logical pixels fit, as `fit_size` gives it.
+    pub fn with_fit_size(mut self, fit: Vec2) -> Self {
+        self.fit = Some(fit);
+        self
+    }
+
     /// The instance: its parameters, and the edits the host is told of.
     pub fn context(&self) -> &EditorContext {
         self.context
@@ -163,6 +185,26 @@ impl<'a, S: 'static> Frame<'a, S> {
         }));
     }
 
+    /// The size the frame asked the host for with `resize`, the last if it asked more than once.
+    pub fn asked_resize(&self) -> Option<Vec2> {
+        self.resize
+    }
+
+    /// The resize limits the frame set with `set_resize_limits`, the last if it set them more than once.
+    pub fn asked_limits(&self) -> Option<ResizeLimits> {
+        self.resize_limits
+    }
+
+    /// The titles of the windows the frame asked `open_window` for, in the order it asked.
+    pub fn opened_windows(&self) -> impl Iterator<Item = &str> {
+        self.windows.iter().map(|window| window.title.as_str())
+    }
+
+    /// The titles of the windows the frame asked `close_window` for, in the order it asked.
+    pub fn closed_windows(&self) -> impl Iterator<Item = &str> {
+        self.closing.iter().map(String::as_str)
+    }
+
     pub(crate) fn finish(self) -> Asked<S> {
         Asked {
             resize: self.resize,
@@ -176,9 +218,75 @@ impl<'a, S: 'static> Frame<'a, S> {
 
 #[cfg(test)]
 mod tests {
-    use egui::vec2;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use egui::{Context, RawInput, vec2};
+    use plugframe::{NoHost, Parameters, ResetRequest};
 
     use super::*;
+
+    fn context() -> EditorContext {
+        EditorContext::new(
+            Arc::new(Parameters::new(&[])),
+            Rc::new(NoHost),
+            ResetRequest::default(),
+        )
+    }
+
+    /// Runs `update` once with `frame` in an egui context of its own, with `state`.
+    fn run<S: 'static>(
+        frame: &mut Frame<'_, S>,
+        state: &mut S,
+        mut update: impl FnMut(&mut Ui, &mut S, &mut Frame<'_, S>),
+    ) {
+        let mut output =
+            Context::default().run_ui(RawInput::default(), |ui| update(ui, state, frame));
+        // No renderer takes the font atlas.
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_detached_frame_reads_back_what_the_update_asked_for() {
+        const LIMITS: ResizeLimits = ResizeLimits {
+            min: (400.0, 300.0),
+            max: (1600.0, 1200.0),
+            aspect_ratio: None,
+        };
+        let context = context();
+        let mut frame = Frame::detached(&context, vec2(800.0, 600.0))
+            .with_zoom(1.5)
+            .with_fit_size(vec2(1000.0, 700.0));
+        let mut about_open = true;
+        run(&mut frame, &mut about_open, |_, about_open, frame| {
+            // An update that grows its editor to what fits, closes its About and opens a window of its own.
+            let fit = frame.fit_size().unwrap_or(frame.size());
+            frame.resize(fit);
+            frame.set_resize_limits(LIMITS);
+            if *about_open {
+                frame.close_window("About");
+                *about_open = false;
+            }
+            frame.open_window("Help", vec2(300.0, 200.0), |_, _, _| {});
+        });
+        assert_eq!(frame.asked_resize(), Some(vec2(1000.0, 700.0)));
+        assert_eq!(frame.asked_limits(), Some(LIMITS));
+        assert_eq!(frame.closed_windows().collect::<Vec<_>>(), ["About"]);
+        assert_eq!(frame.opened_windows().collect::<Vec<_>>(), ["Help"]);
+        assert!(!about_open);
+    }
+
+    #[test]
+    fn a_detached_frame_asks_for_nothing_by_itself() {
+        let context = context();
+        let frame = Frame::<()>::detached(&context, vec2(800.0, 600.0));
+        assert_eq!(frame.size(), vec2(800.0, 600.0));
+        assert_eq!(frame.fit_size(), None);
+        assert_eq!(frame.asked_resize(), None);
+        assert_eq!(frame.asked_limits(), None);
+        assert_eq!(frame.opened_windows().count(), 0);
+        assert_eq!(frame.closed_windows().count(), 0);
+    }
 
     #[test]
     fn the_fit_is_the_work_area_less_the_window_around_the_view() {
