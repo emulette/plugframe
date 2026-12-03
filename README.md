@@ -131,13 +131,14 @@ hosts that do not reset a plugin as playback starts, as Pro Tools does not. Deno
 processor runs. A processor is made and dropped on the host's main thread, never in a process call, and may wait in
 offline processing. A plugin with `Plugin::GAIN_REDUCTION_METER` gives after each block how far it lowered the gain
 (`Processor::gain_reduction`), which an AAX plugin shows in Pro Tools' gain reduction meter; the other formats have no
-such meter. A plugin with `Plugin::SIDECHAIN` takes a key input, which its processor reads as `Block::key`, in step
-with the block: a mono or stereo auxiliary input in VST3, CLAP and AU, and Pro Tools' mono side-chain input in AAX;
-`None` while the user picks no key. `Smoothed` ramps a value; `ring` and `Worker` hand blocks of samples, and `ring::queue` records
-without them, from the audio thread to a worker thread without allocating or blocking; `state::compress` shrinks a large
-state; `audit` counts allocations on the audio thread in a test binary. Each plugin logs to a file of its own, the
-lines of its crate and of the crates it names in `Plugin::LOG_CRATES` from `info` up and other crates' warnings and
-errors.
+such meter. A plugin with `Plugin::SIDECHAIN` takes a key input, which its processor reads as `Block::key`, in step with
+the block: a mono or stereo auxiliary input in VST3, CLAP and AU, and Pro Tools' mono side-chain input in AAX; `None`
+while the user picks no key. `Smoothed` ramps a value; `ring` and `Worker` hand blocks of samples, and `ring::queue`
+records without them, from the audio thread to a worker thread without allocating or blocking; `state::compress` shrinks
+a large state; `audit` counts allocations on the audio thread in a test binary; `testing::TestHost` holds an instance as
+a host does, for a plugin's tests: set up, processed block by block with a transport and a key, its gain reduction, its
+editor's context and its state. Each plugin logs to a file of its own, the lines of its crate and of the crates it names
+in `Plugin::LOG_CRATES` from `info` up and other crates' warnings and errors.
 
 **Transport.** Playing, recording, looping, position, tempo, the position in quarter notes, the bar's start, the time
 signature, the loop's range, the timecode VST3 and AAX hosts give, and the processing mode (real time, prefetch,

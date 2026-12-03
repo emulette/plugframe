@@ -16,6 +16,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   element, Sidechain; AAX Pro Tools' side-chain input, a mono key, on the track and in AudioSuite. The key is held
   before the outputs are written, so that a host that gives it in an output's buffer does not lose it.
   `AudioSlot::hold_key` and `Bypassable::hold_key` hold it for a wrapper's block.
+- `plugframe::testing::TestHost`, a host for a plugin's tests without a format: an instance of a given channels, role
+  and context outside the editor, activated, processed block by block with a transport and a key, its parameters
+  changed at a frame, its gain reduction, latency, editor's context and state, so that a plugin's tests need not hold
+  `wrapper`'s instance and processor.
 - VST3: the log has each edit of the editor's begin and end, the thread each came on, how many values it sent, and how
   many the host sent the parameter meanwhile, in process calls and through `setParamNormalized`, for finding out why a
   host in a touch or latch mode records no edits and sends the parameter back to its automation's value, as REAPER is

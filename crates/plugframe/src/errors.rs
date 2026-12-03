@@ -27,3 +27,5 @@ pub(crate) const TEST_STATE_DECODES: &str = "the state just encoded decodes";
 pub(crate) const TEST_LOG_OPENS: &str = "the test's log folder can be made";
 #[cfg(test)]
 pub(crate) const TEST_LOG_READS: &str = "the test's log was written";
+#[cfg(test)]
+pub(crate) const TEST_LOCK: &str = "no test thread panicked while holding the lock";

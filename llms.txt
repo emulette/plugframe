@@ -79,11 +79,14 @@ targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are
 - Helpers for the processing: `Smoothed` ramps a value to each new target; `ring::ring` hands blocks of samples with the
   plugin's own headers, and `ring::queue` records without samples, from the audio thread to a `Worker` thread without
   allocating or blocking; `state::compress(bytes, level)` shrinks a large state of the plugin's own; `audit` counts
-  allocations on the audio thread in a test binary. Each plugin logs to its own file (`~/Library/Logs/<NAME>` on macOS,
-  `%LOCALAPPDATA%\<NAME>\Logs` on Windows) from its crate's `info` up, and from `info` up too for the crates it names in
-  `Plugin::LOG_CRATES` (its screen's or measurement's, as `meter_ui`); a standalone app of the plugin's logs to the same
-  file with `logging::start(name, version, env!("CARGO_CRATE_NAME"), "App")`, or `logging::start_with_crates` for an app
-  of several crates.
+  allocations on the audio thread in a test binary; `testing::TestHost::<MyPlugin>::new()` holds an instance as a host
+  does, for the plugin's tests: `with_channels`, `with_host`, `set_role`, `give_host_context`, `activate(sample_rate,
+  max_frames, mode)` (the latency told), `process` and `process_keyed` (a block with a transport, and a key),
+  `change_at`, `gain_reduction`, `latency_changes`, `editor_context`, `save` and `restore`. Each plugin logs to its own
+  file (`~/Library/Logs/<NAME>` on macOS, `%LOCALAPPDATA%\<NAME>\Logs` on Windows) from its crate's `info` up, and from
+  `info` up too for the crates it names in `Plugin::LOG_CRATES` (its screen's or measurement's, as `meter_ui`); a
+  standalone app of the plugin's logs to the same file with `logging::start(name, version, env!("CARGO_CRATE_NAME"),
+  "App")`, or `logging::start_with_crates` for an app of several crates.
 - Export with `plugframe_vst3::export!(T)` (`T: Vst3Plugin`: `CLASS_ID`, `SUBCATEGORIES`), `plugframe_clap::export!(T)`
   (`T: ClapPlugin`: `ID`, `DESCRIPTION`, `FEATURES` from `plugframe_clap::features`) and `plugframe_glue::export!(T)`
   for AU and AAX. The crate is a `cdylib` and a `staticlib`.

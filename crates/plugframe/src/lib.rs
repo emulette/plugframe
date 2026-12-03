@@ -28,6 +28,7 @@ pub mod ring;
 mod smoothed;
 pub mod state;
 pub mod support_folder;
+pub mod testing;
 mod worker;
 pub mod wrapper;
 
