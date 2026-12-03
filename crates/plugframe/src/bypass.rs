@@ -623,7 +623,7 @@ mod tests {
         let parameters = Parameters::new(&LIST);
         let mut processor = Bypassable::new(Keyed(Vec::with_capacity(4)), 1, 0, 8, 48_000.0, false);
         let (left, right) = ([1.0; 4], [2.0; 4]);
-        let mut play = |processor: &mut Bypassable<Keyed>, key: Option<&[&[f32]]>| {
+        let play = |processor: &mut Bypassable<Keyed>, key: Option<&[&[f32]]>| {
             let mut samples = [0.0; 4];
             processor.hold_key(key);
             processor.process(
