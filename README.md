@@ -143,15 +143,20 @@ offline). A block split to fit the processor's largest gets the position and bea
 
 **Editor.** An editor drawn with egui (`plugframe-ui`), by Metal on macOS and Direct3D 11 on Windows, in the host's
 view. Widgets bound to a parameter (a slider along its taper, steps, a toggle, a choice's menu, the factory presets)
-show its text and unit and reach the host as begin, perform and end. The editor asks the host for a new size; within
-its limits (`with_resize_limits`, changed while it runs with `Frame::set_resize_limits`) the user resizes it by its right and bottom edges and the grip at its bottom right
-corner, which it draws over itself in every host, and by the window's edges in a VST3 or CLAP host. It zooms with egui's zoom factor,
-and the instance keeps it while it lives, so each window opens as the last was left; it opens at a zoom the plugin kept
+show its text and unit and reach the host as begin, perform and end. The editor asks the host for a new size, and learns
+whether the host refused it or the user dragged it (`Frame::resize_refused`, `Frame::dragged`); within its limits
+(`with_resize_limits`, changed while it runs with `Frame::set_resize_limits`) the user resizes it by its right and
+bottom edges and the grip at its bottom right corner, which it draws over itself in every host, and by the window's
+edges in a VST3 or CLAP host. It zooms (`Frame::set_zoom`), keeping its size and limits in points, and the instance
+keeps the zoom while it lives, so each window opens as the last was left; it opens at a zoom the plugin kept
 (`with_zoom`). It redraws when the host automates a parameter or when what it shows changed (`redraw_when`), opens the
 system's menus and dialogs, and can have the processor start over (`reset_processor`). It knows the largest size that
-fits the screen it is on (`Frame::fit_size`), and opens windows beside it, over the host's, as an About window
-(`Frame::open_window`), which it or they can close (`Frame::close_window`). An app opens the same editor in a window of its own (`EguiEditor::run`), which takes the keys
-and the files dropped on it; the app's menu bar, files and bundle are the app's.
+fits the screen it is on (`Frame::fit_size`), and opens windows beside the host's window, as an About window
+(`Frame::open_window`), which it or they can close (`Frame::close_window`). In a host's view the keys reach the host,
+except while a field is typed in or the editor takes them (`Frame::take_keys`), as for Esc to close a panel over it. Its
+update is tested without a window (`Frame::detached`, with `plugframe::NoHost`). An app opens the same editor in a
+window of its own (`EguiEditor::run`), which takes the keys and the files dropped on it; the app's menu bar, files and
+bundle are the app's.
 
 **Formats.** VST3 and CLAP from one library; Audio Unit v2 on macOS, linked with plugframe-glue's C++ and the
 AudioUnitSDK it carries; AAX on macOS and Windows, as an insert and, given the manifest's AudioSuite ids, as a

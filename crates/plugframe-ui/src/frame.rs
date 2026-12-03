@@ -34,6 +34,8 @@ pub(crate) struct Asked<S> {
     pub(crate) windows: Vec<Auxiliary<S>>,
     /// The titles of the windows to close.
     pub(crate) closing: Vec<String>,
+    /// The editor takes the keys until the next frame.
+    pub(crate) keys: bool,
 }
 
 /// One frame of the editor whose state is `S`.
@@ -57,6 +59,7 @@ pub struct Frame<'a, S> {
     after: Vec<After<S>>,
     windows: Vec<Auxiliary<S>>,
     closing: Vec<String>,
+    keys: bool,
 }
 
 /// The largest size an editor in a view of `view` logical pixels can have within a screen's work area `work`, its
@@ -89,6 +92,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             after: Vec::new(),
             windows: Vec::new(),
             closing: Vec::new(),
+            keys: false,
         }
     }
 
@@ -250,6 +254,21 @@ impl<'a, S: 'static> Frame<'a, S> {
         }));
     }
 
+    /// Has the editor take the keys in a host's view until the next frame, as it does while a field of it is typed in:
+    /// Esc to close a panel it draws over itself, or keys of its own. Keys go to the host otherwise, so that its
+    /// shortcuts (the space bar) reach it with the editor open. An editor asks in each frame it takes them in, and only
+    /// while it must: the host's shortcuts do not reach the host meanwhile. On Windows the editor's view takes the
+    /// keyboard from the host's window as the editor starts asking, and gives it back as it stops; a click in the host's
+    /// window takes it back meanwhile. A window of the editor's own, or beside it, gives egui every key.
+    pub fn take_keys(&mut self) {
+        self.keys = true;
+    }
+
+    /// Whether the frame asked for the keys with `take_keys`.
+    pub fn asked_keys(&self) -> bool {
+        self.keys
+    }
+
     /// The zoom the frame asked for with `set_zoom`, the last if it asked more than once.
     pub fn asked_zoom(&self) -> Option<f32> {
         self.zoom_to
@@ -313,6 +332,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             after: self.after,
             windows: self.windows,
             closing: self.closing,
+            keys: self.keys,
         }
     }
 }
@@ -370,6 +390,21 @@ mod tests {
         assert_eq!(frame.closed_windows().collect::<Vec<_>>(), ["About"]);
         assert_eq!(frame.opened_windows().collect::<Vec<_>>(), ["Help"]);
         assert!(!about_open);
+    }
+
+    #[test]
+    fn an_editor_takes_the_keys_while_its_panel_is_open() {
+        let context = context();
+        let update = |_: &mut Ui, open: &mut bool, frame: &mut Frame<'_, bool>| {
+            if *open {
+                frame.take_keys();
+            }
+        };
+        for open in [true, false] {
+            let mut frame = Frame::detached(&context, vec2(800.0, 600.0));
+            run(&mut frame, &mut open.clone(), update);
+            assert_eq!(frame.asked_keys(), open);
+        }
     }
 
     const LIMITS: ResizeLimits = ResizeLimits {
@@ -467,6 +502,7 @@ mod tests {
         assert_eq!(frame.asked_limits(), None);
         assert_eq!(frame.opened_windows().count(), 0);
         assert_eq!(frame.closed_windows().count(), 0);
+        assert!(!frame.asked_keys());
     }
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {

@@ -17,9 +17,9 @@
 //! makes, with `Frame::resize`.
 //!
 //! In the host's view, keys go to the host, so that its shortcuts (the space bar) reach it with the editor open, except
-//! while a field of the editor is being typed in: then they go to the field. On Windows the window takes the keyboard
-//! from the host as the typing starts and gives it back as it ends, and the typing ends when the host takes the
-//! keyboard back. On macOS a field takes the edit shortcuts with ⌘ before the host's menus do. A field takes the edit
+//! while a field of the editor is being typed in, or the editor asks for them with `Frame::take_keys`: then they go to
+//! egui. On Windows the window takes the keyboard from the host as the typing, or the asking, starts and gives it back
+//! as it ends, and the typing ends when the host takes the keyboard back. On macOS a field takes the edit shortcuts with ⌘ before the host's menus do. A field takes the edit
 //! shortcuts with ⌘ on macOS and with Ctrl on Windows. In a window of the editor's own the keys go to egui, and on
 //! macOS the app's menus take their shortcuts first, as AppKit offers them; files dragged over it reach egui as
 //! `RawInput::hovered_files` and `dropped_files`.
@@ -359,8 +359,10 @@ struct EditorWindow<S> {
     modifiers: Cell<Modifiers>,
     /// The cursor shown over the view.
     cursor: Cell<MouseCursor>,
-    /// A field of the editor is being typed in, as the view was last told.
+    /// A field of the editor is being typed in, or on Windows the editor takes the keys, as the view was last told.
     typing: Cell<bool>,
+    /// The editor took the keys in the last frame, with `Frame::take_keys`.
+    keys: Cell<bool>,
     start: Instant,
     /// A frame failed and the log says so: the window library drops the errors, and a failure repeats every frame.
     failure_logged: Cell<bool>,
@@ -423,6 +425,7 @@ impl<S: 'static> EditorWindow<S> {
             modifiers: Cell::new(Modifiers::default()),
             cursor: Cell::new(MouseCursor::Default),
             typing: Cell::new(false),
+            keys: Cell::new(false),
             start: Instant::now(),
             failure_logged: Cell::new(false),
             limits_untold: Cell::new(false),
@@ -530,6 +533,7 @@ impl<S: 'static> EditorWindow<S> {
             after: Vec::new(),
             windows: Vec::new(),
             closing: Vec::new(),
+            keys: false,
         };
         let output = {
             let mut content = self.content.borrow_mut();
@@ -586,6 +590,7 @@ impl<S: 'static> EditorWindow<S> {
                 asked.after.extend(pass.after);
                 asked.windows.extend(pass.windows);
                 asked.closing.extend(pass.closing);
+                asked.keys |= pass.keys;
             })
         };
         let repaint = output
@@ -597,13 +602,19 @@ impl<S: 'static> EditorWindow<S> {
                 clipboard::set_text(text);
             }
         }
-        let typing = self.egui.egui_wants_keyboard_input();
+        self.keys.set(asked.keys);
         // On macOS the mark has a field take the edit shortcuts before a host's menus; on Windows the host's window
-        // gives the keyboard to the editor's view in it.
+        // gives the keyboard to the editor's view in it, for a field or for the editor that takes the keys.
         #[cfg(target_os = "macos")]
-        let marks_typing = host_menus(&self.kind);
+        let (marks_typing, typing) = (
+            host_menus(&self.kind),
+            self.egui.egui_wants_keyboard_input(),
+        );
         #[cfg(windows)]
-        let marks_typing = matches!(self.kind, Kind::Hosted);
+        let (marks_typing, typing) = (
+            matches!(self.kind, Kind::Hosted),
+            self.egui.egui_wants_keyboard_input() || asked.keys,
+        );
         if self.typing.replace(typing) != typing && marks_typing {
             view::set_typing(&self.window, typing);
         }
@@ -751,6 +762,11 @@ impl<S: 'static> EditorWindow<S> {
                 self.pointer_to(position);
             }
             MouseEvent::ButtonPressed { button, modifiers } => {
+                // A click in the editor that takes the keys takes the keyboard back from the host's window.
+                #[cfg(windows)]
+                if matches!(self.kind, Kind::Hosted) && self.keys.get() {
+                    view::set_typing(&self.window, true);
+                }
                 self.button(button, true, &modifiers);
             }
             MouseEvent::ButtonReleased { button, modifiers } => {
@@ -833,10 +849,13 @@ impl<S: 'static> EditorWindow<S> {
         self.push(egui::Event::PointerMoved(position));
     }
 
-    /// Passes a key to egui: in the host's view only to the field being typed in, if there is one, and otherwise to
-    /// the host.
+    /// Passes a key to egui: in the host's view only to the field being typed in, if there is one, or while the editor
+    /// takes the keys, and otherwise to the host.
     fn on_key(&self, event: KeyboardEvent) -> EventStatus {
-        if matches!(self.kind, Kind::Hosted) && !self.egui.egui_wants_keyboard_input() {
+        if matches!(self.kind, Kind::Hosted)
+            && !self.keys.get()
+            && !self.egui.egui_wants_keyboard_input()
+        {
             return EventStatus::Ignored;
         }
         self.set_modifiers(&event.modifiers);

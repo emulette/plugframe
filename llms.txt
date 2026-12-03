@@ -115,8 +115,11 @@ frame is drawn: a menu's choice reaches its callback with the editor's state, an
 as `plugframe_ui::dialogs` waiting for the user, then `apply` with what it gave and the state. The editor zooms with
 `frame.set_zoom(zoom)`, finite and above 0, read back with `ctx.zoom_factor()`: its layout stays in points, and the
 frame asks for the size and the resize limits times the change, the least size no larger than `frame.fit_size()`; a
-`frame.resize` or `frame.set_resize_limits` in the same update is used in their place.
-`editor(...).with_resize_limits(ResizeLimits { min, max, aspect_ratio })` lets the user resize it within those
+`frame.resize` or `frame.set_resize_limits` in the same update is used in their place. In a host's view the keys go to
+the host, so that its shortcuts (the space bar) reach it with the editor open, except while a field of the editor is
+typed in; `frame.take_keys()`, in each frame the editor wants them, gives them to egui then too, as for Esc to close a
+panel it draws over itself (on Windows the editor's view takes the keyboard, and a click in it takes it back from the
+host). `editor(...).with_resize_limits(ResizeLimits { min, max, aspect_ratio })` lets the user resize it within those
 logical-pixel limits: by its right and bottom edges and a grip at its bottom right corner, which the editor draws over
 itself in a host's view in every host and which take the pointer within 4 points of those edges, and by the window's
 edges in VST3 and CLAP hosts (AU and AAX hosts have none); the update lays out whatever size `frame.size()` gives.

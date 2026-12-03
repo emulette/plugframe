@@ -20,6 +20,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`: `Frame::set_zoom(zoom)` zooms the editor and asks for its size and resize limits times the change, the
   least size no larger than the screen's, so that the editor keeps its size in points; `Frame::asked_zoom` and
   `with_resize_limits` read and set them on a detached frame.
+- `plugframe-ui`: `Frame::take_keys()` gives the editor in a host's view the keys until the next frame, outside a field
+  as well, as for Esc to close a panel it draws over itself; on Windows its view takes the keyboard from the host's
+  window, and a click in it takes it back. `Frame::asked_keys` reads it on a detached frame.
 
 ### Fixed
 
