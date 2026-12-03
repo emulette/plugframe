@@ -191,8 +191,8 @@ end
 
 -- The editor's own edits of the gain, recorded: in Touch, playing, the open editor moves the gain while Move Gain is
 -- on, and REAPER writes the gain's envelope as it does a knob the user drags. A script's TrackFX_SetParamNormalized
--- does not pass through the plugin's edits, so the probe makes them. The envelope's points after it, and the gain
--- REAPER reads at the end of the last edit, which a knob that snaps back to the envelope would not be at.
+-- does not pass through the plugin's edits, so the probe makes them. The envelope's points before and after them,
+-- which the editor's edits written raise.
 local function touch(format)
   clear()
   local track = track_with(work .. "/dc.wav")

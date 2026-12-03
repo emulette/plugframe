@@ -133,7 +133,7 @@ offline processing. A plugin with `Plugin::GAIN_REDUCTION_METER` gives after eac
 (`Processor::gain_reduction`), which an AAX plugin shows in Pro Tools' gain reduction meter; the other formats have no
 such meter. A plugin with `Plugin::SIDECHAIN` takes a key input, which its processor reads as `Block::key`, in step with
 the block: a mono or stereo auxiliary input in VST3, CLAP and AU, and Pro Tools' mono side-chain input in AAX; `None`
-while the user picks no key. `Smoothed` ramps a value; `ring` and `Worker` hand blocks of samples, and `ring::queue`
+while the host gives no key, or silence where it keeps the input on without one. `Smoothed` ramps a value; `ring` and `Worker` hand blocks of samples, and `ring::queue`
 records without them, from the audio thread to a worker thread without allocating or blocking; `state::compress` shrinks
 a large state; `audit` counts allocations on the audio thread in a test binary; `testing::TestHost` holds an instance as
 a host does, for a plugin's tests: set up, processed block by block with a transport and a key, its gain reduction, its

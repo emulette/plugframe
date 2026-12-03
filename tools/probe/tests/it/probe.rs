@@ -205,20 +205,29 @@ pub fn automation_within_a_block_takes_effect_at_its_frame(format: Format) {
     );
 }
 
-/// The key the tests play: a falling ramp, unlike the input's.
-fn key() -> Vec<f32> {
-    (0..LENGTH).map(|frame| -(frame as f32) / 2_000.0).collect()
+/// The key's channels the tests play: falling ramps, unlike the input's and each other's.
+fn key(layout: Layout) -> Vec<Vec<f32>> {
+    (1..=layout.channels())
+        .map(|channel| {
+            (0..LENGTH)
+                .map(|frame| -(frame as f32) / (2_000.0 * channel as f32))
+                .collect()
+        })
+        .collect()
 }
 
-/// Listening to a key of `layout`, the output is the key, a mono key on both channels, delayed by the lookahead.
+/// Listening to a key of `layout`, each output channel is its key channel, a mono key on both, delayed by the
+/// lookahead.
 fn listened(format: Format, layout: Layout) {
     let mut plugin = Hosted::with_key(&BUNDLE, format, layout);
     let (listen, lookahead) = (parameter(KEY), parameter(LOOKAHEAD));
     plugin.set(listen.numeric_id(), listen.normalized(KEY_LISTEN as f64));
     plugin.set(lookahead.numeric_id(), lookahead.normalized(1.0));
     assert_eq!(plugin.take_restart(), 64);
-    let key = key();
-    assert_close(&plugin.play_keyed(&ramp(), &key), &delayed(&key, 64, 1.0));
+    let key = key(layout);
+    let [left, right] = plugin.play_keyed(&ramp(), &key);
+    assert_close(&left, &delayed(&key[0], 64, 1.0));
+    assert_close(&right, &delayed(&key[key.len() - 1], 64, 1.0));
 }
 
 pub fn a_mono_key_listened_to_is_the_output(format: Format) {

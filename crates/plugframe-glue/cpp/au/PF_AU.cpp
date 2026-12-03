@@ -113,10 +113,10 @@ public:
 		const OSStatus result = AUEffectBase::Initialize();
 		if (result != noErr)
 			return result;
-		if (mSidechain && Input(cPF_KeyElement).GetStreamFormat().mChannelsPerFrame > cPF_MaxChannels)
-			return kAudioUnitErr_FormatNotSupported;
 		if (!plugframe_prepare(mPlugin, GetSampleRate(), GetNumberOfChannels(), GetMaxFramesPerSlice()))
 			return kAudioUnitErr_FormatNotSupported;
+		for (std::vector<float>& channel : mKeyCopy)
+			channel.assign(GetMaxFramesPerSlice(), 0.0F);
 		PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
 		return noErr;
 	}
@@ -455,7 +455,8 @@ public:
 		return AUEffectBase::ValidFormat(inScope, inElement, inNewFormat);
 	}
 
-	/// Pulls the key, where the host feeds the key's element, before the base pulls the main input and processes.
+	/// Pulls the key, where the host feeds the key's element, and copies it before the base pulls the main input and
+	/// processes: a host may render the main input into the buffers it gave the key.
 	OSStatus Render(AudioUnitRenderActionFlags& ioActionFlags, const AudioTimeStamp& inTimeStamp,
 	                UInt32 nFrames) AUSDK_RTSAFE override
 	{
@@ -470,7 +471,10 @@ public:
 				const AudioBufferList& buffers = key.GetBufferList();
 				mKeyChannels = std::min(buffers.mNumberBuffers, cPF_MaxChannels);
 				for (UInt32 channel = 0; channel < mKeyChannels; channel++)
-					mKey[channel] = static_cast<const float*>(buffers.mBuffers[channel].mData);
+				{
+					std::memcpy(mKeyCopy[channel].data(), buffers.mBuffers[channel].mData, nFrames * sizeof(float));
+					mKey[channel] = mKeyCopy[channel].data();
+				}
 			}
 		}
 		return AUEffectBase::Render(ioActionFlags, inTimeStamp, nFrames);
@@ -608,6 +612,8 @@ private:
 	PfPlugin* const mPlugin;
 	/// The plugin takes a key input, on the key's element.
 	const bool mSidechain;
+	/// The key as the host gave it in this render, held in buffers of the slice's most frames.
+	std::array<std::vector<float>, cPF_MaxChannels> mKeyCopy;
 	/// The key the render pulled, for the block it processes: its channels, none where the host feeds no key.
 	std::array<const float*, cPF_MaxChannels> mKey{};
 	UInt32 mKeyChannels{ 0 };

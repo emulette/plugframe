@@ -87,8 +87,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     const GAIN_REDUCTION_METER: bool = false;
     /// Whether the plugin takes a key input, a sidechain: another track's audio, which `Block::key` gives the processor
     /// beside the main input, as a ducker's or a keyed gate's. Its channels are the host's choice, mono or stereo,
-    /// whatever the main input's: Pro Tools gives a mono key alone. Hosts leave it off until the user picks a key.
-    /// Not by default.
+    /// whatever the main input's: Pro Tools gives a mono key alone. Whether a key that is not routed reaches the
+    /// processor as none or as silence is the host's: a VST3 host turns the bus off and Pro Tools gives none, while a
+    /// CLAP host that does not turn the port off, and an AU host that keeps the element connected, give silence. Not
+    /// by default.
     const SIDECHAIN: bool = false;
 
     type Processor: Processor;

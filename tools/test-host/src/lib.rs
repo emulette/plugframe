@@ -177,8 +177,6 @@ enum Choice {
 pub struct Plugin {
     pub chain: Chain,
     format: Format,
-    /// The channels of the key the chain plays into the plugin's auxiliary input; 0 for none.
-    key_channels: usize,
     /// Where its CLAP bundle is, whose preset providers list its CLAP presets.
     clap_bundle: PathBuf,
 }
@@ -199,7 +197,6 @@ impl Plugin {
         Self {
             chain,
             format,
-            key_channels: 0,
             clap_bundle: path(bundle, "clap"),
         }
     }
@@ -230,7 +227,6 @@ impl Plugin {
         Self {
             chain,
             format,
-            key_channels: key.channels(),
             clap_bundle: path(bundle, "clap"),
         }
     }
@@ -343,9 +339,10 @@ impl Plugin {
         self.play_automated(samples, &[])
     }
 
-    /// Plays `samples` as `play` does, with `key`, as long, on each of the key's channels.
-    pub fn play_keyed(&mut self, samples: &[f32], key: &[f32]) -> Vec<f32> {
-        self.play_blocks(samples, Some(key), &[])
+    /// Plays `samples` as `play` does, with `key`, one channel as long for each of the key's channels; both channels
+    /// out.
+    pub fn play_keyed(&mut self, samples: &[f32], key: &[Vec<f32>]) -> [Vec<f32>; 2] {
+        self.play_blocks(samples, key, &[])
     }
 
     /// Plays `samples` as `play` does, the host automating the parameters as `automation` says: each change a
@@ -356,28 +353,27 @@ impl Plugin {
         samples: &[f32],
         automation: &[(u32, usize, f64)],
     ) -> Vec<f32> {
-        self.play_blocks(samples, None, automation)
+        let [left, _] = self.play_blocks(samples, &[], automation);
+        left
     }
 
-    /// Plays `samples` block by block, with `key` on each of the key's channels where the instance has one.
+    /// Plays `samples` block by block on both channels, with `key`'s channels on the key's; both channels out.
     fn play_blocks(
         &mut self,
         samples: &[f32],
-        key: Option<&[f32]>,
+        key: &[Vec<f32>],
         automation: &[(u32, usize, f64)],
-    ) -> Vec<f32> {
-        let mut output = Vec::with_capacity(samples.len());
+    ) -> [Vec<f32>; 2] {
+        let mut output = [
+            Vec::with_capacity(samples.len()),
+            Vec::with_capacity(samples.len()),
+        ];
         let mut produced = Events::for_block();
         let mut position = 0;
         for (block, start) in samples.chunks(BLOCK).zip((0..).step_by(BLOCK)) {
             let frames = block.len();
             let mut input = vec![block, block];
-            if let Some(key) = key {
-                input.extend(std::iter::repeat_n(
-                    &key[start..start + frames],
-                    self.key_channels,
-                ));
-            }
+            input.extend(key.iter().map(|channel| &channel[start..start + frames]));
             let mut left = vec![0.0; frames];
             let mut right = vec![0.0; frames];
             let mut out = [left.as_mut_slice(), right.as_mut_slice()];
@@ -402,7 +398,8 @@ impl Plugin {
                     &mut produced,
                 )
                 .expect(errors::PLUGIN_PROCESSES);
-            output.extend_from_slice(&left);
+            output[0].extend_from_slice(&left);
+            output[1].extend_from_slice(&right);
             position += frames as i64;
         }
         output

@@ -45,8 +45,9 @@ Every host:
 - Presets: the editor's Presets menu sets the gain or the lookahead, and the host records the change as automation.
 - Key: route a track to the probe's sidechain (REAPER: the probe's pins 3 and 4; Logic: the Side Chain menu; Pro
   Tools: the key input, mono) and set Key to Listen: the output is that track, delayed by the lookahead, and the panel
-  shows "Key: mono" or "Key: 2 channels"; with no key routed it shows "Key: none" (in VST3 hosts that turn the bus off,
-  and AU and AAX) and Listen is silent.
+  shows "Key: mono" or "Key: 2 channels"; with no key routed Listen is silent, and the panel shows "Key: none" where
+  the host gives no key (VST3 hosts that turn the bus off, Pro Tools) or the key's channels where it gives silence (a
+  CLAP host that keeps the port on, Logic, which keeps the Side Chain element connected).
 - Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature
   follow it where the host gives them.
 - Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering

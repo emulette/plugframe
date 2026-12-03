@@ -145,7 +145,8 @@ impl<P: Plugin> TestHost<P> {
     }
 
     /// Processes `channels` in place as `process` does, with `key` as the block's key input, each of its channels as
-    /// long as the block's; `None` for no key, as a host that gives none.
+    /// long as the block's; `None` for no key, as a host that gives none. A plugin without a key input
+    /// (`Plugin::SIDECHAIN` false) gets none, as from every host.
     pub fn process_keyed(
         &mut self,
         channels: &mut [&mut [f32]],
@@ -155,7 +156,7 @@ impl<P: Plugin> TestHost<P> {
         let Some((active, mode)) = &mut self.active else {
             return;
         };
-        active.hold_key(key);
+        active.hold_key(key.filter(|_| P::SIDECHAIN));
         active.process(channels, &self.instance.parameters, transport, *mode);
     }
 
@@ -318,6 +319,42 @@ mod tests {
         let context = host.editor_context();
         assert_eq!(context.latency(), Some(0));
         assert_eq!(context.setup().map(|setup| setup.channels), Some(1));
+    }
+
+    /// `Tested`'s processor, without a key input.
+    struct Unkeyed;
+
+    impl Plugin for Unkeyed {
+        const NAME: &'static str = "Unkeyed";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+        type Processor = Keyed;
+
+        fn new() -> Self {
+            Unkeyed
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Keyed, PluginError> {
+            Ok(Keyed { reduction: 0.0 })
+        }
+    }
+
+    #[test]
+    fn a_plugin_without_a_key_input_gets_no_key() {
+        let mut host = TestHost::<Unkeyed>::new().with_channels(1);
+        assert_eq!(
+            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
+            Some(0)
+        );
+        let mut samples = [1.0f32; 4];
+        let key = [0.25f32; 4];
+        host.process_keyed(&mut [&mut samples], Some(&[&key]), Transport::default());
+        assert_eq!(samples, [1.0; 4]);
     }
 
     #[test]
