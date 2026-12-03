@@ -15,6 +15,12 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   while it answered, as a host that fits it to the screen does, which `Frame::dragged` says too;
   `Frame::with_resize_adjusted` sets it on a detached frame.
 
+### Changed
+
+- `plugframe-ui`: `Frame::fit_size` leaves to the editor the room a host's window leaves on both sides of an editor
+  narrower than its least width, as Pro Tools' does, rather than taking it for the window's frame, and is new in the
+  frame after the window moves, which now draws one.
+
 ### Fixed
 
 - VST3: an editor that takes the keys tells the host it took a key it is sent (`onKeyDown` and `onKeyUp`), so that the
