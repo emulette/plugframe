@@ -14,6 +14,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`: `Frame::detached(&context, size)`, a frame in no window for testing an editor's update, with
   `with_zoom` and `with_fit_size`; `Frame::asked_resize`, `asked_limits`, `opened_windows` and `closed_windows` read back
   what the update asked for.
+- `plugframe-ui`: `Frame::resize_refused` says the host refused the size the editor last asked for, and
+  `Frame::dragged` that its size changed other than as it asked (the user dragged an edge, or the host gave a size of its
+  own), in the frame that follows; `Frame::with_resize_refused` and `with_dragged` set them on a detached frame.
 
 ## [0.1.3] - 2026-12-02
 

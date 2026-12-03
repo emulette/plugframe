@@ -54,6 +54,7 @@ use crate::platform::clipboard;
 use crate::platform::renderer::Renderer;
 use crate::platform::view;
 use crate::platform::view::ParentView;
+use crate::resizing::{Asker, Sizing};
 
 /// How often the window looks for a frame egui asked for after a delay, and for parameters the host changed.
 const CHECK: Duration = Duration::from_millis(16);
@@ -139,7 +140,11 @@ pub(crate) fn open<S: 'static>(
         .with_size(logical(size))
         .with_fallback_scale_factor(scale)
         .with_parent(&ParentView(parent.0));
-    let host = Host::new().with_callbacks(Resizer(context.clone()));
+    let sizing = Rc::new(Sizing::default());
+    let host = Host::new().with_callbacks(Resizer {
+        context: context.clone(),
+        sizing: Rc::clone(&sizing),
+    });
     let beside = Besides::default();
     // The window library makes the window hidden: on Windows it shows only when asked.
     let window = create(
@@ -149,6 +154,7 @@ pub(crate) fn open<S: 'static>(
         context,
         Kind::Hosted,
         Rc::clone(&beside),
+        sizing,
     )?;
     window.show().map_err(not_opened)?;
     Ok(Box::new(Opened {
@@ -158,7 +164,7 @@ pub(crate) fn open<S: 'static>(
 }
 
 /// A window of `settings`, with `host`, in which `content` is laid out as `kind` says, the windows it opens beside it
-/// in `beside`.
+/// in `beside`, and what it knows of its size in `sizing`, which the host's callbacks share.
 pub(crate) fn create<S: 'static>(
     settings: WindowSettings,
     host: Host,
@@ -166,13 +172,14 @@ pub(crate) fn create<S: 'static>(
     context: EditorContext,
     kind: Kind<S>,
     beside: Besides,
+    sizing: Rc<Sizing>,
 ) -> Result<Window, PluginError> {
-    let moved = OnThisThread((content, context, kind, beside));
+    let moved = OnThisThread((content, context, kind, beside, sizing));
     Window::create_with_host(
         settings,
         move |window| {
-            let (content, context, kind, beside) = moved.into_inner();
-            EditorWindow::new(window, content, context, kind, beside)
+            let (content, context, kind, beside, sizing) = moved.into_inner();
+            EditorWindow::new(window, content, context, kind, beside, sizing)
         },
         host,
     )
@@ -277,17 +284,22 @@ impl Drop for Opened {
     }
 }
 
-/// Passes the window's resize requests to the host.
-struct Resizer(EditorContext);
+/// Passes the window's resize requests to the host, and notes the ones it refuses.
+struct Resizer {
+    context: EditorContext,
+    sizing: Rc<Sizing>,
+}
 
 impl HostCallbacks for Resizer {
     fn request_resize(&mut self, new_size: WindowSize) -> Result<(), HandlerError> {
         if self
-            .0
+            .context
             .request_resize(new_size.logical.width, new_size.logical.height)
         {
+            self.sizing.accepted();
             Ok(())
         } else {
+            self.sizing.refused();
             Err(HandlerError::from(errors::ResizeRefused))
         }
     }
@@ -330,6 +342,8 @@ struct EditorWindow<S> {
     kind: Kind<S>,
     /// The windows this one opened, which close with it.
     beside: Besides,
+    /// What the editor's window knows of its size between frames; a window beside it keeps its own size.
+    sizing: Rc<Sizing>,
     /// How many frames the editor had drawn as this window, beside it, last drew.
     followed: Cell<u64>,
     /// The parameters' normalized values the last frame showed.
@@ -367,6 +381,7 @@ impl<S: 'static> EditorWindow<S> {
         context: EditorContext,
         kind: Kind<S>,
         beside: Besides,
+        sizing: Rc<Sizing>,
     ) -> Result<Self, HandlerError> {
         let egui = Context::default();
         egui.set_zoom_factor(content.borrow().zoom);
@@ -398,6 +413,7 @@ impl<S: 'static> EditorWindow<S> {
             context,
             kind,
             beside,
+            sizing,
             followed: Cell::new(0),
             shown: RefCell::new(Vec::new()),
             redraw_at: Cell::new(None),
@@ -495,6 +511,13 @@ impl<S: 'static> EditorWindow<S> {
             shown.extend(self.values());
         }
         let fit = view::fit_size(&self.window);
+        let (refused, dragged) = if self.is_editor() {
+            self.sizing.frame(in_view)
+        } else {
+            (false, false)
+        };
+        // Who asked for the size the frame asks the window to, if it asks.
+        let mut asker = Asker::Editor;
         // egui runs a frame again when a widget asks, as a grid does when first shown, with the input in the first pass
         // only: what each pass asked for is kept, not just the last pass's.
         let mut asked = Asked {
@@ -518,7 +541,9 @@ impl<S: 'static> EditorWindow<S> {
                 Kind::Hosted | Kind::Standalone => None,
             };
             self.egui.run_ui(input, |ui| {
-                let mut frame = Frame::new(&self.context, in_view, fit, zoom);
+                let mut frame = Frame::new(&self.context, in_view, fit, zoom)
+                    .with_resize_refused(refused)
+                    .with_dragged(dragged);
                 match beside_update.as_mut() {
                     Some(update) => update(ui, &mut content.state, &mut frame),
                     None => (content.update)(ui, &mut content.state, &mut frame),
@@ -530,11 +555,22 @@ impl<S: 'static> EditorWindow<S> {
                     asked.resize_limits = Some(limits);
                 }
                 // Over the editor in a host's view; a window of its own has the system's edges.
-                if matches!(self.kind, Kind::Hosted)
+                let by_edges = if matches!(self.kind, Kind::Hosted)
                     && let Some(limits) = &content.resize_limits
-                    && let Some(size) = edges::dragged(ui, limits, in_view, zoom)
                 {
+                    edges::dragged(ui, limits, in_view, zoom)
+                } else {
+                    None
+                };
+                if let Some(size) = by_edges {
                     pass.resize = Some(size);
+                }
+                if pass.resize.is_some() {
+                    asker = if by_edges.is_some() {
+                        Asker::Edges
+                    } else {
+                        Asker::Editor
+                    };
                 }
                 asked.resize = pass.resize.or(asked.resize);
                 asked.after.extend(pass.after);
@@ -578,6 +614,10 @@ impl<S: 'static> EditorWindow<S> {
             None => {}
         }
         if let Some(size) = asked.resize {
+            // A size the window has already brings no answer from the host.
+            if self.is_editor() && (size - in_view).abs().max_elem() > 0.5 {
+                self.sizing.asking(asker, size, in_view);
+            }
             // In the host's view the host is asked for the new size, and the view takes it once the host agrees; a
             // window of its own takes it at once, whether or not the user may resize it. A resize that fails is logged,
             // and the frame's other requests, which do not hang on it, still run.
@@ -655,6 +695,7 @@ impl<S: 'static> EditorWindow<S> {
             self.context.clone(),
             kind,
             Besides::default(),
+            Rc::default(),
         )
         .and_then(|window| window.show().map(|()| window).map_err(not_opened));
         match opened {

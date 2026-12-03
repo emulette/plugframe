@@ -77,6 +77,7 @@ pub(crate) fn run<S: 'static>(
         context,
         Kind::Standalone,
         Besides::default(),
+        Rc::default(),
     )?;
     opened.run_until_closed().map_err(window::failed)
 }

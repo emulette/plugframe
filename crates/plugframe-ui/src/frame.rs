@@ -42,6 +42,10 @@ pub struct Frame<'a, S> {
     fit: Option<Vec2>,
     /// egui's zoom factor: logical pixels per point.
     zoom: f32,
+    /// The host refused the size the editor last asked for, since the frame before.
+    refused: bool,
+    /// The editor's size changed since the frame before other than as the editor asked.
+    dragged: bool,
     resize: Option<Vec2>,
     resize_limits: Option<ResizeLimits>,
     after: Vec<After<S>>,
@@ -68,6 +72,8 @@ impl<'a, S: 'static> Frame<'a, S> {
             size,
             fit,
             zoom,
+            refused: false,
+            dragged: false,
             resize: None,
             resize_limits: None,
             after: Vec::new(),
@@ -98,6 +104,18 @@ impl<'a, S: 'static> Frame<'a, S> {
         self
     }
 
+    /// The frame, `resize_refused` saying `refused`.
+    pub fn with_resize_refused(mut self, refused: bool) -> Self {
+        self.refused = refused;
+        self
+    }
+
+    /// The frame, `dragged` saying `dragged`.
+    pub fn with_dragged(mut self, dragged: bool) -> Self {
+        self.dragged = dragged;
+        self
+    }
+
     /// The instance: its parameters, and the edits the host is told of.
     pub fn context(&self) -> &EditorContext {
         self.context
@@ -115,6 +133,22 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// opens and as it zooms.
     pub fn fit_size(&self) -> Option<Vec2> {
         self.fit
+    }
+
+    /// Whether the host refused the size the editor last asked for with `resize`, since the frame before: the editor
+    /// keeps the size it had, which this frame's `size` gives. In the frame that follows the refusal alone. An editor's
+    /// window of its own refuses no size.
+    pub fn resize_refused(&self) -> bool {
+        self.refused
+    }
+
+    /// Whether the editor's size changed since the frame before other than as the editor asked: the user dragged the
+    /// edges the editor draws or the window's, or the host gave it a size of its own, as in place of one the editor
+    /// asked for. A size the editor asked for with `resize`, as the window takes it, and the way back from one the
+    /// host refused, are not dragged. In the frame that first has the new size alone; an editor that keeps the user's
+    /// size with its state keeps `size` then.
+    pub fn dragged(&self) -> bool {
+        self.dragged
     }
 
     /// Asks the host to make the editor `size` logical pixels, once the frame is drawn: an editor that zooms asks for

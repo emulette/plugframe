@@ -19,6 +19,7 @@ mod platform;
 #[cfg(windows)]
 #[path = "windows/mod.rs"]
 mod platform;
+mod resizing;
 mod standalone;
 pub mod widgets;
 mod window;
