@@ -17,6 +17,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`: `Frame::resize_refused` says the host refused the size the editor last asked for, and
   `Frame::dragged` that its size changed other than as it asked (the user dragged an edge, or the host gave a size of its
   own), in the frame that follows; `Frame::with_resize_refused` and `with_dragged` set them on a detached frame.
+- `plugframe-ui`: `Frame::set_zoom(zoom)` zooms the editor and asks for its size and resize limits times the change, the
+  least size no larger than the screen's, so that the editor keeps its size in points; `Frame::asked_zoom` and
+  `with_resize_limits` read and set them on a detached frame.
 
 ## [0.1.3] - 2026-12-02
 

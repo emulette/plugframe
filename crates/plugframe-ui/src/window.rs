@@ -521,6 +521,7 @@ impl<S: 'static> EditorWindow<S> {
         // egui runs a frame again when a widget asks, as a grid does when first shown, with the input in the first pass
         // only: what each pass asked for is kept, not just the last pass's.
         let mut asked = Asked {
+            zoom: None,
             resize: None,
             resize_limits: None,
             after: Vec::new(),
@@ -544,6 +545,11 @@ impl<S: 'static> EditorWindow<S> {
                 let mut frame = Frame::new(&self.context, in_view, fit, zoom)
                     .with_resize_refused(refused)
                     .with_dragged(dragged);
+                if self.is_editor()
+                    && let Some(limits) = content.resize_limits
+                {
+                    frame = frame.with_resize_limits(limits);
+                }
                 match beside_update.as_mut() {
                     Some(update) => update(ui, &mut content.state, &mut frame),
                     None => (content.update)(ui, &mut content.state, &mut frame),
@@ -572,6 +578,7 @@ impl<S: 'static> EditorWindow<S> {
                         Asker::Editor
                     };
                 }
+                asked.zoom = pass.zoom.or(asked.zoom);
                 asked.resize = pass.resize.or(asked.resize);
                 asked.after.extend(pass.after);
                 asked.windows.extend(pass.windows);
@@ -612,6 +619,11 @@ impl<S: 'static> EditorWindow<S> {
             Some(Duration::ZERO) => self.window.request_redraw(),
             Some(delay) => self.redraw_at.set(Instant::now().checked_add(delay)),
             None => {}
+        }
+        // The zoom comes before the size it asks for, which a window may draw at before this returns.
+        if let Some(zoom) = asked.zoom {
+            self.egui.set_zoom_factor(zoom);
+            self.window.request_redraw();
         }
         if let Some(size) = asked.resize {
             // A size the window has already brings no answer from the host.

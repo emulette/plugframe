@@ -113,19 +113,21 @@ plugin's factory presets). For a widget of its own, `frame.context()` reads para
 start over before its next block, as a Reset button does; `frame.resize`, `frame.menu` and `frame.after` act once the
 frame is drawn: a menu's choice reaches its callback with the editor's state, and `frame.after(run, apply)` runs `run`,
 as `plugframe_ui::dialogs` waiting for the user, then `apply` with what it gave and the state. The editor zooms with
-egui's zoom factor (`ctx.set_zoom_factor`): its layout is in points, and it asks for its points times the zoom with
-`frame.resize`. `editor(...).with_resize_limits(ResizeLimits { min, max, aspect_ratio })` lets the user resize it
-within those logical-pixel limits: by its right and bottom edges and a grip at its bottom right corner, which the editor
-draws over itself in a host's view in every host and which take the pointer within 4 points of those edges, and by the
-window's edges in VST3 and CLAP hosts (AU and AAX hosts have none); the update lays out whatever size `frame.size()`
-gives. `frame.resize_refused()` says the host refused the size the editor last asked for (the editor keeps the size it
-had), and `frame.dragged()` that the size changed other than as the editor asked (the user dragged an edge, or the host
-gave a size of its own), each in the frame that follows alone: an editor that keeps the user's size with its state keeps
-`frame.size()` then. `frame.set_resize_limits(limits)` changes them from the next frame on, for a least size that follows the view or
-the zoom; the size stays, and an editor outside them asks for one within with `frame.resize`. plugframe-ui's default feature `default-fonts` carries egui's fonts
-(about 1.4 MB); an editor that sets its own in `with_style` can turn it off. `editor(...).redraw_when(|state| ...)`
-draws the editor again when its state shows something new, as data the processor hands over, rather than at a fixed
-rate.
+`frame.set_zoom(zoom)`, finite and above 0, read back with `ctx.zoom_factor()`: its layout stays in points, and the
+frame asks for the size and the resize limits times the change, the least size no larger than `frame.fit_size()`; a
+`frame.resize` or `frame.set_resize_limits` in the same update is used in their place.
+`editor(...).with_resize_limits(ResizeLimits { min, max, aspect_ratio })` lets the user resize it within those
+logical-pixel limits: by its right and bottom edges and a grip at its bottom right corner, which the editor draws over
+itself in a host's view in every host and which take the pointer within 4 points of those edges, and by the window's
+edges in VST3 and CLAP hosts (AU and AAX hosts have none); the update lays out whatever size `frame.size()` gives.
+`frame.resize_refused()` says the host refused the size the editor last asked for (the editor keeps the size it had),
+and `frame.dragged()` that the size changed other than as the editor asked (the user dragged an edge, or the host gave a
+size of its own), each in the frame that follows alone: an editor that keeps the user's size with its state keeps
+`frame.size()` then. `frame.set_resize_limits(limits)` changes them from the next frame on, for a least size that
+follows the view or the zoom; the size stays, and an editor outside them asks for one within with `frame.resize`.
+plugframe-ui's default feature `default-fonts` carries egui's fonts (about 1.4 MB); an editor that sets its own in
+`with_style` can turn it off. `editor(...).redraw_when(|state| ...)` draws the editor again when its state shows
+something new, as data the processor hands over, rather than at a fixed rate.
 
 `editor(...).with_zoom(zoom)` opens the editor at a zoom the plugin kept in its state (read with `ctx.zoom_factor()` in
 the update), finite and above 0, which the plugin checks as it restores it: the first frame draws at it and the window
@@ -148,11 +150,12 @@ app's menu bar takes its shortcuts with ⌘ first. Files dragged onto the window
 `RawInput::hovered_files` and `dropped_files`. A host's view takes no files. The app's menu bar, documents and bundle
 are the app's own.
 
-An editor's update is tested without a window: `Frame::detached(&context, size)` is a frame in none, at zoom 1 and on
-no screen unless `with_zoom`, `with_fit_size`, `with_resize_refused` and `with_dragged` say otherwise, for a context made with `plugframe::NoHost` (no host:
-it takes no edits and refuses every resize). The test runs the update with it in an egui context of its own and reads
-what it asked for back: `asked_resize()`, `asked_limits()`, `opened_windows()` and `closed_windows()` (titles). Nothing
-it asks for is done, and the test clears the font atlas egui leaves in its output (`textures_delta`).
+An editor's update is tested without a window: `Frame::detached(&context, size)` is a frame in none, at zoom 1 and on no
+screen unless `with_zoom`, `with_fit_size`, `with_resize_limits`, `with_resize_refused` and `with_dragged` say
+otherwise, for a context made with `plugframe::NoHost` (no host: it takes no edits and refuses every resize). The test
+runs the update with it in an egui context of its own and reads what it asked for back: `asked_resize()`,
+`asked_limits()`, `asked_zoom()`, `opened_windows()` and `closed_windows()` (titles). Nothing it asks for is done, and
+the test clears the font atlas egui leaves in its output (`textures_delta`).
 
 ## Building and checking
 

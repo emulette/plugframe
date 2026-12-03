@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 
 use baseview::WindowContext;
-use egui::{Rect, Ui, Vec2};
+use egui::{Rect, Ui, Vec2, vec2};
 use plugframe::{EditorContext, ResizeLimits};
 
 use crate::menu::Item;
@@ -26,6 +26,8 @@ pub(crate) struct Auxiliary<S> {
 
 /// What a frame asked for once it is drawn.
 pub(crate) struct Asked<S> {
+    /// The zoom to draw at from the next frame on.
+    pub(crate) zoom: Option<f32>,
     pub(crate) resize: Option<Vec2>,
     pub(crate) resize_limits: Option<ResizeLimits>,
     pub(crate) after: Vec<After<S>>,
@@ -46,6 +48,10 @@ pub struct Frame<'a, S> {
     refused: bool,
     /// The editor's size changed since the frame before other than as the editor asked.
     dragged: bool,
+    /// The resize limits the editor has as the frame starts.
+    limits: Option<ResizeLimits>,
+    /// The zoom `set_zoom` asked for.
+    zoom_to: Option<f32>,
     resize: Option<Vec2>,
     resize_limits: Option<ResizeLimits>,
     after: Vec<After<S>>,
@@ -74,6 +80,8 @@ impl<'a, S: 'static> Frame<'a, S> {
             zoom,
             refused: false,
             dragged: false,
+            limits: None,
+            zoom_to: None,
             resize: None,
             resize_limits: None,
             after: Vec::new(),
@@ -101,6 +109,13 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// The frame, its editor on a screen where `fit` logical pixels fit, as `fit_size` gives it.
     pub fn with_fit_size(mut self, fit: Vec2) -> Self {
         self.fit = Some(fit);
+        self
+    }
+
+    /// The frame, its editor resizable within `limits` as it starts, as an editor made `with_resize_limits` or a frame
+    /// before that set them is.
+    pub fn with_resize_limits(mut self, limits: ResizeLimits) -> Self {
+        self.limits = Some(limits);
         self
     }
 
@@ -155,6 +170,18 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// its size in points times the zoom. A window of the editor's own takes the size itself.
     pub fn resize(&mut self, size: Vec2) {
         self.resize = Some(size);
+    }
+
+    /// Zooms the editor to `zoom`, egui's zoom factor, from the next frame on, and keeps its size and resize limits in
+    /// points: asks the host for the size it has times the change in zoom, within the limits and no larger than
+    /// `fit_size`, where it is known, and sets limits that many times its own, the least no larger than `fit_size`
+    /// either. Limits the frame sets with `set_resize_limits`, before or after, are the new zoom's in their place, and a
+    /// size it asks for with `resize` is asked for in place of the one the zoom makes. Nothing at the zoom the editor
+    /// has. `zoom` is finite and above 0.
+    pub fn set_zoom(&mut self, zoom: f32) {
+        if zoom != self.zoom {
+            self.zoom_to = Some(zoom);
+        }
     }
 
     /// Lets the user resize the editor within `limits` from the next frame on, in place of those it had: by the edges it
@@ -219,14 +246,48 @@ impl<'a, S: 'static> Frame<'a, S> {
         }));
     }
 
-    /// The size the frame asked the host for with `resize`, the last if it asked more than once.
-    pub fn asked_resize(&self) -> Option<Vec2> {
-        self.resize
+    /// The zoom the frame asked for with `set_zoom`, the last if it asked more than once.
+    pub fn asked_zoom(&self) -> Option<f32> {
+        self.zoom_to
     }
 
-    /// The resize limits the frame set with `set_resize_limits`, the last if it set them more than once.
+    /// The size the frame asks the host for: the one it asked for with `resize`, the last if it asked more than once,
+    /// or else the one `set_zoom` makes.
+    pub fn asked_resize(&self) -> Option<Vec2> {
+        self.zoomed().0
+    }
+
+    /// The resize limits the frame sets: the ones it set with `set_resize_limits`, the last if it set them more than
+    /// once, or else the ones `set_zoom` makes.
     pub fn asked_limits(&self) -> Option<ResizeLimits> {
-        self.resize_limits
+        self.zoomed().1
+    }
+
+    /// The size and the limits the frame asks for, with the ones a zoom makes where the frame asked for none.
+    fn zoomed(&self) -> (Option<Vec2>, Option<ResizeLimits>) {
+        let Some(zoom) = self.zoom_to else {
+            return (self.resize, self.resize_limits);
+        };
+        let change = f64::from(zoom / self.zoom);
+        let fit = self.fit.map(|fit| (f64::from(fit.x), f64::from(fit.y)));
+        let within = |(width, height): (f64, f64)| {
+            fit.map_or((width, height), |fit| (width.min(fit.0), height.min(fit.1)))
+        };
+        let limits = self.resize_limits.or_else(|| {
+            self.limits.map(|limits| ResizeLimits {
+                min: within((limits.min.0 * change, limits.min.1 * change)),
+                max: (limits.max.0 * change, limits.max.1 * change),
+                aspect_ratio: limits.aspect_ratio,
+            })
+        });
+        let resize = self.resize.or_else(|| {
+            let size = self.size * zoom / self.zoom;
+            let (width, height) = (f64::from(size.x), f64::from(size.y));
+            let (width, height) =
+                within(limits.map_or((width, height), |limits| limits.constrain(width, height)));
+            Some(vec2(width as f32, height as f32))
+        });
+        (resize, limits)
     }
 
     /// The titles of the windows the frame asked `open_window` for, in the order it asked.
@@ -240,9 +301,11 @@ impl<'a, S: 'static> Frame<'a, S> {
     }
 
     pub(crate) fn finish(self) -> Asked<S> {
+        let (resize, resize_limits) = self.zoomed();
         Asked {
-            resize: self.resize,
-            resize_limits: self.resize_limits,
+            zoom: self.zoom_to,
+            resize,
+            resize_limits,
             after: self.after,
             windows: self.windows,
             closing: self.closing,
@@ -282,11 +345,6 @@ mod tests {
 
     #[test]
     fn a_detached_frame_reads_back_what_the_update_asked_for() {
-        const LIMITS: ResizeLimits = ResizeLimits {
-            min: (400.0, 300.0),
-            max: (1600.0, 1200.0),
-            aspect_ratio: None,
-        };
         let context = context();
         let mut frame = Frame::detached(&context, vec2(800.0, 600.0))
             .with_zoom(1.5)
@@ -308,6 +366,91 @@ mod tests {
         assert_eq!(frame.closed_windows().collect::<Vec<_>>(), ["About"]);
         assert_eq!(frame.opened_windows().collect::<Vec<_>>(), ["Help"]);
         assert!(!about_open);
+    }
+
+    const LIMITS: ResizeLimits = ResizeLimits {
+        min: (600.0, 400.0),
+        max: (1600.0, 1200.0),
+        aspect_ratio: None,
+    };
+
+    #[test]
+    fn a_zoom_keeps_the_size_and_the_limits_in_points() {
+        let context = context();
+        let mut frame =
+            Frame::<()>::detached(&context, vec2(800.0, 600.0)).with_resize_limits(LIMITS);
+        frame.set_zoom(1.5);
+        assert_eq!(frame.asked_zoom(), Some(1.5));
+        assert_eq!(frame.asked_resize(), Some(vec2(1200.0, 900.0)));
+        assert_eq!(
+            frame.asked_limits(),
+            Some(ResizeLimits {
+                min: (900.0, 600.0),
+                max: (2400.0, 1800.0),
+                aspect_ratio: None,
+            })
+        );
+    }
+
+    #[test]
+    fn a_zoom_fits_the_size_and_the_least_size_to_the_screen() {
+        let context = context();
+        let mut frame = Frame::<()>::detached(&context, vec2(800.0, 600.0))
+            .with_resize_limits(LIMITS)
+            .with_fit_size(vec2(1400.0, 900.0));
+        frame.set_zoom(2.5);
+        assert_eq!(frame.asked_resize(), Some(vec2(1400.0, 900.0)));
+        let limits = frame.asked_limits().unwrap();
+        assert_eq!(limits.min, (1400.0, 900.0));
+        assert_eq!(limits.max, (4000.0, 3000.0));
+    }
+
+    #[test]
+    fn a_zoom_grows_a_size_below_the_least_up_to_it() {
+        // A window the host left smaller than the least size.
+        let context = context();
+        let mut frame =
+            Frame::<()>::detached(&context, vec2(500.0, 300.0)).with_resize_limits(LIMITS);
+        frame.set_zoom(1.25);
+        assert_eq!(frame.asked_resize(), Some(vec2(750.0, 500.0)));
+    }
+
+    #[test]
+    fn a_zoom_from_a_zoomed_editor_changes_it_by_the_ratio() {
+        let context = context();
+        let mut frame = Frame::<()>::detached(&context, vec2(1600.0, 1200.0)).with_zoom(2.0);
+        frame.set_zoom(1.0);
+        assert_eq!(frame.asked_resize(), Some(vec2(800.0, 600.0)));
+        // An editor without limits has none to change.
+        assert_eq!(frame.asked_limits(), None);
+    }
+
+    #[test]
+    fn the_limits_and_the_size_the_frame_sets_are_the_zooms() {
+        let context = context();
+        let own = ResizeLimits {
+            min: (1000.0, 700.0),
+            max: (2000.0, 1400.0),
+            aspect_ratio: None,
+        };
+        let mut frame =
+            Frame::<()>::detached(&context, vec2(800.0, 600.0)).with_resize_limits(LIMITS);
+        frame.set_zoom(1.5);
+        frame.set_resize_limits(own);
+        assert_eq!(frame.asked_limits(), Some(own));
+        // The size the zoom makes is within the frame's limits.
+        assert_eq!(frame.asked_resize(), Some(vec2(1200.0, 900.0)));
+        frame.resize(vec2(1100.0, 800.0));
+        assert_eq!(frame.asked_resize(), Some(vec2(1100.0, 800.0)));
+    }
+
+    #[test]
+    fn a_zoom_the_editor_has_asks_for_nothing() {
+        let context = context();
+        let mut frame = Frame::<()>::detached(&context, vec2(800.0, 600.0)).with_zoom(1.5);
+        frame.set_zoom(1.5);
+        assert_eq!(frame.asked_zoom(), None);
+        assert_eq!(frame.asked_resize(), None);
     }
 
     #[test]
