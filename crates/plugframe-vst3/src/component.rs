@@ -1,10 +1,11 @@
 //! The plugin class: one object that is the processor and its own edit controller, as the SDK's single component
 //! effect is, so that both read the same parameters. Its buses are one main input and output, both mono or both
-//! stereo; its component state is plugframe's, the parameters and the plugin's own, a preset's or a project's as the
-//! host's stream says.
+//! stereo, and for a plugin with a key input an auxiliary input bus, mono or stereo, which the host turns on as the
+//! user picks a key; its component state is plugframe's, the parameters and the plugin's own, a preset's or a
+//! project's as the host's stream says.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use plugframe::panics;
@@ -50,10 +51,31 @@ pub(crate) struct Shared<P: Vst3Plugin> {
 /// at the first preset, and choosing that one applies it.
 const NO_PROGRAM: usize = usize::MAX;
 
+/// The key input's bus, for a plugin with one: its channels, and whether the host turned it on.
+pub(crate) struct KeyBus {
+    pub(crate) channels: AtomicUsize,
+    pub(crate) active: AtomicBool,
+}
+
+impl Default for KeyBus {
+    /// Stereo, off until the host turns it on.
+    fn default() -> Self {
+        Self {
+            channels: AtomicUsize::new(2),
+            active: AtomicBool::new(false),
+        }
+    }
+}
+
+/// The index of the key input's bus among the input buses.
+pub(crate) const KEY_BUS: i32 = 1;
+
 pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) shared: Arc<Shared<P>>,
     /// The audio thread's side while processing is active.
     pub(crate) audio: AudioSlot<<P as Plugin>::Processor>,
+    /// The key input's bus, for a plugin with one.
+    pub(crate) key: KeyBus,
     /// The editor, made as the host first asks for a view and kept while the instance lives; on the host's UI thread
     /// alone, as the SDK makes and closes views.
     pub(crate) editor: RefCell<Option<KeptEditor>>,
@@ -79,6 +101,7 @@ impl<P: Vst3Plugin> Component<P> {
                 program: AtomicUsize::new(NO_PROGRAM),
             }),
             audio: AudioSlot::default(),
+            key: KeyBus::default(),
             editor: RefCell::new(None),
         }
     }
@@ -159,6 +182,16 @@ impl<P: Vst3Plugin> Shared<P> {
     }
 }
 
+impl<P: Vst3Plugin> Component<P> {
+    /// Whether the bus `index` of `media_type` in `dir` is the key input's.
+    pub(crate) fn is_key_bus(&self, media_type: MediaType, dir: BusDirection, index: i32) -> bool {
+        P::SIDECHAIN
+            && media_type == MediaTypes_::kAudio as MediaType
+            && dir == BusDirections_::kInput as BusDirection
+            && index == KEY_BUS
+    }
+}
+
 impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
     unsafe fn initialize(&self, _context: *mut FUnknown) -> tresult {
         panics::caught(kInternalError, || kResultOk)
@@ -184,9 +217,15 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
         panics::caught(kInternalError, || kResultOk)
     }
 
-    unsafe fn getBusCount(&self, media_type: MediaType, _dir: BusDirection) -> i32 {
+    unsafe fn getBusCount(&self, media_type: MediaType, dir: BusDirection) -> i32 {
         panics::caught(0, || {
-            i32::from(media_type == MediaTypes_::kAudio as MediaType)
+            if media_type != MediaTypes_::kAudio as MediaType {
+                0
+            } else if P::SIDECHAIN && dir == BusDirections_::kInput as BusDirection {
+                2
+            } else {
+                1
+            }
         })
     }
 
@@ -198,13 +237,25 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
         bus: *mut BusInfo,
     ) -> tresult {
         panics::caught(kInternalError, || {
-            if media_type != MediaTypes_::kAudio as MediaType || index != 0 || bus.is_null() {
+            let key = self.is_key_bus(media_type, dir, index);
+            if media_type != MediaTypes_::kAudio as MediaType
+                || !(index == 0 || key)
+                || bus.is_null()
+            {
                 return kInvalidArgument;
             }
             // SAFETY: the host passes a valid, writable `BusInfo`, checked not null above.
             let bus = unsafe { &mut *bus };
             bus.mediaType = media_type;
             bus.direction = dir;
+            if key {
+                // Off until the user picks a key.
+                bus.channelCount = self.key.channels.load(Ordering::Relaxed) as i32;
+                strings::copy_utf16("Sidechain", &mut bus.name);
+                bus.busType = enums::as_i32(BusTypes_::kAux);
+                bus.flags = 0;
+                return kResultOk;
+            }
             bus.channelCount = self.shared.instance.prepared().bus.channels as i32;
             let name = if dir == BusDirections_::kInput as BusDirection {
                 "Input"
@@ -226,14 +277,21 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
         panics::caught(kInternalError, || kNotImplemented)
     }
 
+    /// The host turns a bus on or off: the key input's is off until the user picks a key, and the processor gets none
+    /// while it is.
     unsafe fn activateBus(
         &self,
-        _media_type: MediaType,
-        _dir: BusDirection,
-        _index: i32,
-        _state: TBool,
+        media_type: MediaType,
+        dir: BusDirection,
+        index: i32,
+        state: TBool,
     ) -> tresult {
-        panics::caught(kInternalError, || kResultOk)
+        panics::caught(kInternalError, || {
+            if self.is_key_bus(media_type, dir, index) {
+                self.key.active.store(state != 0, Ordering::Relaxed);
+            }
+            kResultOk
+        })
     }
 
     unsafe fn setActive(&self, state: TBool) -> tresult {

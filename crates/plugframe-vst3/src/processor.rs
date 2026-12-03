@@ -1,8 +1,10 @@
 //! The plugin class as the host's audio processor: its buses, its processing set-up, latency and tail, and each process
-//! call, which takes the host's parameter changes, each at its frame, and processes the audio in place.
+//! call, which takes the host's parameter changes, each at its frame, and processes the audio in place, the key input's
+//! audio held first where there is one.
 
 use std::ptr;
 use std::slice;
+use std::sync::atomic::Ordering;
 
 use plugframe::wrapper::{MAX_CHANNELS, Processing};
 use plugframe::{FrameRate, ProcessMode, Tail, TimeSignature, Timecode, Transport, panics};
@@ -17,16 +19,16 @@ use vst3::Steinberg::Vst::ProcessContext_::StatesAndFlags_::{
     kSmpteValid, kTempoValid, kTimeSigValid,
 };
 use vst3::Steinberg::Vst::{
-    BusDirection, IAudioProcessorTrait, IProcessContextRequirementsTrait, ProcessContext,
-    ProcessData, ProcessModes_, ProcessSetup, SpeakerArr, SpeakerArrangement, SymbolicSampleSizes_,
-    kInfiniteTail,
+    BusDirection, IAudioProcessorTrait, IProcessContextRequirementsTrait, MediaType, MediaTypes_,
+    ProcessContext, ProcessData, ProcessModes_, ProcessSetup, SpeakerArr, SpeakerArrangement,
+    SymbolicSampleSizes_, kInfiniteTail,
 };
 use vst3::Steinberg::{
     TBool, kInternalError, kInvalidArgument, kResultFalse, kResultOk, kResultTrue, tresult,
 };
 
 use crate::Vst3Plugin;
-use crate::component::Component;
+use crate::component::{Component, KEY_BUS};
 use crate::enums;
 use crate::parameters;
 
@@ -92,6 +94,42 @@ fn transport(context: Option<&ProcessContext>) -> Transport {
     }
 }
 
+impl<P: Vst3Plugin> Component<P> {
+    /// Holds the key input's audio for the process call `data` of `frames` frames: none while its bus is off or holds
+    /// no channels.
+    fn hold_key(&self, data: &ProcessData, frames: usize) {
+        if !P::SIDECHAIN || !self.key.active.load(Ordering::Relaxed) || data.numInputs <= KEY_BUS {
+            self.audio.hold_key(None);
+            return;
+        }
+        // SAFETY: the host passes `numInputs` buses, more than the key's index as checked above.
+        let bus = unsafe { &*data.inputs.add(KEY_BUS as usize) };
+        // SAFETY: processing is set up in 32-bit samples only, so the buses hold `channelBuffers32`.
+        let buffers = unsafe { bus.__field0.channelBuffers32 };
+        if bus.numChannels <= 0 || buffers.is_null() {
+            self.audio.hold_key(None);
+            return;
+        }
+        let mut key: [&[f32]; 2] = [&[], &[]];
+        let channels = (bus.numChannels as usize).min(key.len());
+        for (channel, samples) in key.iter_mut().enumerate().take(channels) {
+            // SAFETY: a 32-bit bus holds `numChannels` channel pointers, each to `numSamples` samples, which nothing
+            // writes while the slices live: they end with this call, before the outputs are written.
+            *samples = unsafe { slice::from_raw_parts(*buffers.add(channel), frames) };
+        }
+        self.audio.hold_key(Some(&key[..channels]));
+    }
+}
+
+/// The channels of `arrangement`, mono or stereo; `None` for any other.
+fn channels(arrangement: SpeakerArrangement) -> Option<usize> {
+    match arrangement {
+        SpeakerArr::kMono => Some(1),
+        SpeakerArr::kStereo => Some(2),
+        _ => None,
+    }
+}
+
 /// The arrangement of `channels` channels, mono or stereo.
 fn arrangement(channels: usize) -> SpeakerArrangement {
     if channels == 1 {
@@ -110,36 +148,54 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
         num_outs: i32,
     ) -> tresult {
         panics::caught(kInternalError, || {
-            if num_ins != 1 || num_outs != 1 || inputs.is_null() || outputs.is_null() {
+            let buses = if P::SIDECHAIN { 1..=2 } else { 1..=1 };
+            if !buses.contains(&num_ins) || num_outs != 1 || inputs.is_null() || outputs.is_null() {
                 return kResultFalse;
             }
             // SAFETY: the host passes one arrangement for each bus, checked not null above.
             let (input, output) = unsafe { (*inputs, *outputs) };
-            let channels = match input {
-                SpeakerArr::kMono => 1,
-                SpeakerArr::kStereo => 2,
-                _ => return kResultFalse,
+            let Some(main) = channels(input) else {
+                return kResultFalse;
             };
             if output != input {
                 return kResultFalse;
             }
-            self.shared.instance.set_channels(channels);
+            // The key's arrangement is its own, mono or stereo.
+            let key = if num_ins == 2 {
+                // SAFETY: as above, the second bus's.
+                match channels(unsafe { *inputs.add(1) }) {
+                    Some(key) => Some(key),
+                    None => return kResultFalse,
+                }
+            } else {
+                None
+            };
+            self.shared.instance.set_channels(main);
+            if let Some(key) = key {
+                self.key.channels.store(key, Ordering::Relaxed);
+            }
             kResultTrue
         })
     }
 
     unsafe fn getBusArrangement(
         &self,
-        _dir: BusDirection,
+        dir: BusDirection,
         index: i32,
         arr: *mut SpeakerArrangement,
     ) -> tresult {
         panics::caught(kInternalError, || {
-            if index != 0 || arr.is_null() {
+            let key = self.is_key_bus(MediaTypes_::kAudio as MediaType, dir, index);
+            if !(index == 0 || key) || arr.is_null() {
                 return kInvalidArgument;
             }
+            let channels = if key {
+                self.key.channels.load(Ordering::Relaxed)
+            } else {
+                self.shared.instance.prepared().bus.channels
+            };
             // SAFETY: the host passes a writable arrangement, checked not null above.
-            unsafe { *arr = arrangement(self.shared.instance.prepared().bus.channels) };
+            unsafe { *arr = arrangement(channels) };
             kResultOk
         })
     }
@@ -211,6 +267,8 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             parameters::take_changes(changes, parameters, |index, frame, value| {
                 self.audio.change_at(parameters, index, frame, value);
             });
+            // The key, held before the outputs are written, which a host may give the key's buffers as.
+            self.hold_key(data, frames);
             // SAFETY: the host passes `numInputs` and `numOutputs` buses, at least one each as checked above.
             let (input, output) = unsafe { (&*data.inputs, &mut *data.outputs) };
             let channels =
