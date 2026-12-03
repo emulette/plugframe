@@ -508,6 +508,7 @@ mod tests {
             host: unsafe { HostSharedHandle::from_raw(raw) },
             offline: AtomicBool::new(false),
             active: AtomicBool::new(false),
+            key: Default::default(),
             edits: Arc::new(crate::edits::Edits::new()),
             has_editor: true,
         };

@@ -20,6 +20,7 @@ workspace = true
 [dependencies]
 clack-extensions = { version = "0.2.0", features = [
     "audio-ports",
+    "audio-ports-activation",
     "clack-plugin",
     "configurable-audio-ports",
     "gui",

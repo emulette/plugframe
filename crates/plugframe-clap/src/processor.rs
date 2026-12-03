@@ -1,5 +1,6 @@
 //! The plugin while the host has it active: activation makes the processor, each process call takes the parameter
-//! changes and processes the audio in place, and a reset clears what the processor holds.
+//! changes, holds the key's audio where there is one, and processes the audio in place, and a reset clears what the
+//! processor holds.
 
 use std::sync::atomic::Ordering;
 
@@ -17,6 +18,7 @@ use plugframe::{ProcessMode, Tail, TimeSignature, Transport};
 use crate::ClapPlugin;
 use crate::errors;
 use crate::plugin::{MainThread, Shared};
+use crate::ports::KEY_PORT;
 
 pub struct AudioProcessor<'a, P: ClapPlugin> {
     pub(crate) shared: &'a Shared<'a, P>,
@@ -89,6 +91,8 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         self.shared.edits.send(events.output);
         // A call without audio to process takes the block's changes at once.
         let parameters = &self.shared.instance.parameters;
+        // Before the outputs are written, which a host may give the key's buffers as.
+        self.hold_key(&audio);
         let Some(mut port) = audio.port_pair(0) else {
             self.active.apply_changes(parameters);
             return Ok(ProcessStatus::Continue);
@@ -149,6 +153,26 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
 }
 
 impl<P: ClapPlugin> AudioProcessor<'_, P> {
+    /// Holds the key's audio for the call: none while its port is off, or holds no 32-bit channels.
+    fn hold_key(&mut self, audio: &ProcessAudio) {
+        let channels = (P::SIDECHAIN && self.shared.key.active.load(Ordering::Relaxed))
+            .then(|| audio.input_port(KEY_PORT as usize))
+            .flatten()
+            .and_then(|port| port.channels().ok())
+            .and_then(|channels| channels.into_f32());
+        let Some(channels) = channels.filter(|channels| channels.channel_count() > 0) else {
+            self.active.hold_key(None);
+            return;
+        };
+        let mut key: [&[f32]; 2] = [&[], &[]];
+        let mut taken = 0;
+        for (slot, samples) in key.iter_mut().zip(channels.iter()) {
+            *slot = samples;
+            taken += 1;
+        }
+        self.active.hold_key(Some(&key[..taken]));
+    }
+
     /// What the host's transport event says. The timeline position is in seconds, at 2^31 steps a second, which the
     /// sample rate turns back into the host's sample.
     fn transport(&self, time: &TransportEvent) -> Transport {

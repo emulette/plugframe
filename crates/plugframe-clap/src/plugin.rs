@@ -7,9 +7,10 @@
 
 use std::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use clack_extensions::audio_ports::PluginAudioPorts;
+use clack_extensions::audio_ports_activation::PluginAudioPortsActivation;
 use clack_extensions::configurable_audio_ports::PluginConfigurableAudioPorts;
 use clack_extensions::gui::PluginGui;
 use clack_extensions::latency::{HostLatency, PluginLatency, PluginLatencyImpl};
@@ -52,6 +53,9 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
             .register::<PluginTail>()
             .register::<PluginGui>()
             .register::<PluginPresetLoad>();
+        if P::SIDECHAIN {
+            builder.register::<PluginAudioPortsActivation>();
+        }
     }
 }
 
@@ -77,6 +81,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             host,
             offline: AtomicBool::new(false),
             active: AtomicBool::new(false),
+            key: KeyPort::default(),
             edits: Arc::new(Edits::new()),
             has_editor,
         })
@@ -105,6 +110,8 @@ pub struct Shared<'a, P: ClapPlugin> {
     pub(crate) offline: AtomicBool,
     /// The host has the plugin active, from its activation to its deactivation.
     pub(crate) active: AtomicBool,
+    /// The key's port, for a plugin with a key input.
+    pub(crate) key: KeyPort,
     /// The editor's edits on their way to the host.
     pub(crate) edits: Arc<Edits>,
     /// The plugin gives an editor.
@@ -112,6 +119,22 @@ pub struct Shared<'a, P: ClapPlugin> {
 }
 
 impl<'a, P: ClapPlugin> PluginShared<'a> for Shared<'a, P> {}
+
+/// The key's port: its channels, and whether the host has it on.
+pub(crate) struct KeyPort {
+    pub(crate) channels: AtomicUsize,
+    pub(crate) active: AtomicBool,
+}
+
+impl Default for KeyPort {
+    /// Stereo, and on, as every port is until the host turns it off.
+    fn default() -> Self {
+        Self {
+            channels: AtomicUsize::new(2),
+            active: AtomicBool::new(true),
+        }
+    }
+}
 
 pub struct MainThread<'a, P: ClapPlugin> {
     pub(crate) shared: &'a Shared<'a, P>,
