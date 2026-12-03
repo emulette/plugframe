@@ -16,6 +16,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   element, Sidechain; AAX Pro Tools' side-chain input, a mono key, on the track and in AudioSuite. The key is held
   before the outputs are written, so that a host that gives it in an output's buffer does not lose it.
   `AudioSlot::hold_key` and `Bypassable::hold_key` hold it for a wrapper's block.
+- VST3: the log has each edit of the editor's begin and end, the thread each came on, how many values it sent, and how
+  many the host sent the parameter meanwhile, in process calls and through `setParamNormalized`, for finding out why a
+  host in a touch or latch mode records no edits and sends the parameter back to its automation's value, as REAPER is
+  reported to.
 - `OpenEditor::takes_keys` says whether the open editor takes the keys now, false by default; a `plugframe-ui` editor
   takes them while a field of it is typed in or it asks for them with `Frame::take_keys`.
 - `plugframe-ui`: `Frame::resize_adjusted` says the host took the size the editor last asked for but gave it another

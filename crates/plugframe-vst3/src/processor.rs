@@ -30,6 +30,7 @@ use vst3::Steinberg::{
 use crate::Vst3Plugin;
 use crate::component::{Component, KEY_BUS};
 use crate::enums;
+use crate::gestures::Source;
 use crate::parameters;
 
 /// The processing mode a VST3 host names.
@@ -260,11 +261,17 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             // Hosts send parameter changes in calls without audio too: those take effect at once.
             if frames == 0 || data.numInputs < 1 || data.numOutputs < 1 {
                 parameters::take_changes(changes, parameters, |index, _, value| {
+                    self.shared
+                        .gestures
+                        .host_sent(index, value, Source::Process);
                     parameters.set_normalized(index, value);
                 });
                 return kResultOk;
             }
             parameters::take_changes(changes, parameters, |index, frame, value| {
+                self.shared
+                    .gestures
+                    .host_sent(index, value, Source::Process);
                 self.audio.change_at(parameters, index, frame, value);
             });
             // The key, held before the outputs are written, which a host may give the key's buffers as.

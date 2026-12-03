@@ -21,6 +21,7 @@ use vst3::Steinberg::{
 
 use crate::Vst3Plugin;
 use crate::component::{Component, Handler};
+use crate::gestures::Source;
 use crate::parameters;
 use crate::programs;
 use crate::strings;
@@ -237,6 +238,7 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             let Some(index) = self.shared.instance.parameters.index_of(id) else {
                 return kInvalidArgument;
             };
+            self.shared.gestures.host_sent(index, value, Source::Set);
             self.shared.instance.parameters.set_normalized(index, value);
             // The host may have sent the same value to the processor first: the latency is checked whatever the
             // value was.
