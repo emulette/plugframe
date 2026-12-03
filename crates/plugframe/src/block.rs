@@ -101,8 +101,8 @@ impl<'a, 'b> Block<'a, 'b> {
     /// the latency: a processor that looks ahead delays the key as it delays the main input. `None` for a plugin
     /// without a key input (`Plugin::SIDECHAIN`), and while the host gives no key: the user picked none, or the host
     /// turned it off. A key that is there may be silent, which is the processor's to see; one that is not is for the
-    /// editor to show.
-    pub fn key(&self) -> Option<&[&[f32]]> {
+    /// editor to show. It outlives the borrow of the block, so that the processor reads it while it writes the channels.
+    pub fn key(&self) -> Option<&'a [&'a [f32]]> {
         self.key
     }
 
