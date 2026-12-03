@@ -24,10 +24,15 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   as well, as for Esc to close a panel it draws over itself; on Windows its view takes the keyboard from the host's
   window, and a click in it takes it back. `Frame::asked_keys` reads it on a detached frame.
 
+### Changed
+
+- `plugframe-ui`: `Frame::fit_size` runs from the window's top left corner to the work area's right and bottom edges, a
+  window partly off the work area counting as moved onto it, so that an editor whose window is away from the screen's
+  top left corner no longer grows off the screen; a window on the screen still has room for its size. A maximised
+  window on Windows no longer counts its border below the work area as taken around the editor.
+
 ### Fixed
 
-- `plugframe-ui`: `Frame::fit_size` runs from the window's top left corner to the work area's right and bottom edges, so
-  that an editor whose window is away from the screen's top left corner no longer grows off the screen.
 - `plugframe-ui`: a window `Frame::open_window` opens goes to the right of the window the editor is in, or to its left
   where the right has no room, within the screen, rather than in the middle of the screen (macOS) or at its top left
   (Windows), over the editor.
@@ -53,6 +58,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   `PfClipReader` render a clip through the processing.
 
 ### Fixed
+
 
 - AAX: a processing AudioSuite plugin renders each clip whole. Pro Tools says an AudioSuite clip plays from a position
   that does not move, so every block of 1024 frames started over: a latency longer than a block rendered silence, and a
@@ -103,6 +109,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   `in_presets` stops code that builds one with a struct literal from compiling.
 
 ### Fixed
+
 
 - `plugframe-ui`: a frame whose resize fails still does the rest of what it asked for: what `Frame::after` and a menu's
   choice run, the new resize limits, and the windows it closes and opens. The failure is logged.

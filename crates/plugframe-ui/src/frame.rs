@@ -64,10 +64,12 @@ pub struct Frame<'a, S> {
 
 /// The largest size an editor in a view of `view` logical pixels can have within a screen's work area `work`, its
 /// window being `outer` around the view, both with y down: from the window's top left corner to the work area's right
-/// and bottom edges, no more than the work area, less what the window takes around the view, its frame and title bar,
-/// or a host's toolbar. None of it below 0.
+/// and bottom edges, the corner of a window partly off the work area taken as moved onto it, so that a window that
+/// fits the work area has room for at least its size; less what the window takes around the view, its frame and title
+/// bar, or a host's toolbar. None of it below 0.
 pub(crate) fn fit_size(work: Rect, outer: Rect, view: Vec2) -> Vec2 {
-    let room = (work.max - outer.min).min(work.size());
+    let corner = outer.min.min(work.max - outer.size()).max(work.min);
+    let room = work.max - corner;
     (room - (outer.size() - view).max(Vec2::ZERO)).max(Vec2::ZERO)
 }
 
@@ -106,7 +108,8 @@ impl<'a, S: 'static> Frame<'a, S> {
         Self::new(context, size, None, 1.0)
     }
 
-    /// The frame, its editor zoomed by egui's zoom factor `zoom`, as its update's egui context is.
+    /// The frame, its editor zoomed by egui's zoom factor `zoom`. The test sets the same zoom on its egui context
+    /// (`set_zoom_factor`) for an update that reads it there.
     pub fn with_zoom(mut self, zoom: f32) -> Self {
         self.zoom = zoom;
         self
@@ -150,16 +153,18 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// The largest size the editor can have on the screen it is on, in logical pixels: from the top left corner of the
     /// window around the editor (a host's window, or a window of the editor's own, with its title bar) to the right and
     /// bottom edges of the screen's work area, without the menu bar, the Dock or the taskbar, less what that window
-    /// takes around the editor; `None` while the window is on no screen. A size larger than this
-    /// goes off the screen in some hosts and is refused by others: an editor fits the size it asks for in it, as it
-    /// opens and as it zooms.
+    /// takes around the editor; `None` while the window is on no screen. A window partly off the work area counts as
+    /// moved onto it, so a window on the screen has room for at least the editor's size. A size larger than this goes
+    /// off the screen in some hosts and is refused by others: an editor fits the size it asks for in it, as it opens
+    /// and as it zooms.
     pub fn fit_size(&self) -> Option<Vec2> {
         self.fit
     }
 
     /// Whether the host refused the size the editor last asked for with `resize`, since the frame before: the editor
-    /// keeps the size it had, which this frame's `size` gives. In the frame that follows the refusal alone. An editor's
-    /// window of its own refuses no size.
+    /// goes back to the size it had, which this frame's `size` gives on macOS and a later frame's on Windows, where the
+    /// window still has the size refused as the refusal arrives. In the frame that follows the refusal alone. An
+    /// editor's window of its own refuses no size.
     pub fn resize_refused(&self) -> bool {
         self.refused
     }
@@ -182,13 +187,13 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// Zooms the editor to `zoom`, egui's zoom factor, from the next frame on, and keeps its size and resize limits in
     /// points: asks the host for the size it has times the change in zoom, within the limits and no larger than
     /// `fit_size`, where it is known, and sets limits that many times its own, the least no larger than `fit_size`
-    /// either. Limits the frame sets with `set_resize_limits`, before or after, are the new zoom's in their place, and a
-    /// size it asks for with `resize` is asked for in place of the one the zoom makes. Nothing at the zoom the editor
-    /// has. `zoom` is finite and above 0.
+    /// either. Limits the frame sets with `set_resize_limits`, before or after, are the new zoom's in their place,
+    /// and a size it asks for with `resize` is asked for in place of the one the zoom makes; an editor with an aspect
+    /// ratio fits it by one factor, keeping it. The last call in a frame counts, and one at the zoom the editor has
+    /// asks for nothing. `zoom` is finite and above 0. The zoom and the limits stay if the host refuses the size: an
+    /// editor that undoes the zoom then sets the zoom and the limits it had back, and asks for the size it had.
     pub fn set_zoom(&mut self, zoom: f32) {
-        if zoom != self.zoom {
-            self.zoom_to = Some(zoom);
-        }
+        self.zoom_to = (zoom != self.zoom).then_some(zoom);
     }
 
     /// Lets the user resize the editor within `limits` from the next frame on, in place of those it had: by the edges it
@@ -258,8 +263,8 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// Esc to close a panel it draws over itself, or keys of its own. Keys go to the host otherwise, so that its
     /// shortcuts (the space bar) reach it with the editor open. An editor asks in each frame it takes them in, and only
     /// while it must: the host's shortcuts do not reach the host meanwhile. On Windows the editor's view takes the
-    /// keyboard from the host's window as the editor starts asking, and gives it back as it stops; a click in the host's
-    /// window takes it back meanwhile. A window of the editor's own, or beside it, gives egui every key.
+    /// keyboard from the host's window as the editor starts asking, and gives it back as it stops; a click in the
+    /// host's window takes it back meanwhile. A window of the editor's own, or beside it, gives egui every key.
     pub fn take_keys(&mut self) {
         self.keys = true;
     }
@@ -293,12 +298,21 @@ impl<'a, S: 'static> Frame<'a, S> {
         };
         let change = f64::from(zoom / self.zoom);
         let fit = self.fit.map(|fit| (f64::from(fit.x), f64::from(fit.y)));
-        let within = |(width, height): (f64, f64)| {
-            fit.map_or((width, height), |fit| (width.min(fit.0), height.min(fit.1)))
+        // A size of an aspect ratio of its own fits by one factor across, keeping it.
+        let within = |(width, height): (f64, f64), keeps_ratio: bool| match fit {
+            None => (width, height),
+            Some(fit) if keeps_ratio => {
+                let factor = (fit.0 / width).min(fit.1 / height).min(1.0);
+                (width * factor, height * factor)
+            }
+            Some(fit) => (width.min(fit.0), height.min(fit.1)),
         };
         let limits = self.resize_limits.or_else(|| {
             self.limits.map(|limits| ResizeLimits {
-                min: within((limits.min.0 * change, limits.min.1 * change)),
+                min: within(
+                    (limits.min.0 * change, limits.min.1 * change),
+                    limits.aspect_ratio.is_some(),
+                ),
                 max: (limits.max.0 * change, limits.max.1 * change),
                 aspect_ratio: limits.aspect_ratio,
             })
@@ -306,8 +320,10 @@ impl<'a, S: 'static> Frame<'a, S> {
         let resize = self.resize.or_else(|| {
             let size = self.size * zoom / self.zoom;
             let (width, height) = (f64::from(size.x), f64::from(size.y));
-            let (width, height) =
-                within(limits.map_or((width, height), |limits| limits.constrain(width, height)));
+            let (width, height) = within(
+                limits.map_or((width, height), |limits| limits.constrain(width, height)),
+                limits.is_some_and(|limits| limits.aspect_ratio.is_some()),
+            );
             Some(vec2(width as f32, height as f32))
         });
         (resize, limits)
@@ -484,6 +500,34 @@ mod tests {
     }
 
     #[test]
+    fn a_zoom_fits_an_editor_of_an_aspect_ratio_keeping_it() {
+        let context = context();
+        let limits = ResizeLimits {
+            aspect_ratio: Some((4, 3)),
+            ..LIMITS
+        };
+        let mut frame = Frame::<()>::detached(&context, vec2(800.0, 600.0))
+            .with_resize_limits(ResizeLimits {
+                min: (600.0, 450.0),
+                ..limits
+            })
+            .with_fit_size(vec2(1440.0, 807.0));
+        frame.set_zoom(2.0);
+        assert_eq!(frame.asked_resize(), Some(vec2(1076.0, 807.0)));
+        assert_eq!(frame.asked_limits().unwrap().min, (1076.0, 807.0));
+    }
+
+    #[test]
+    fn the_last_zoom_a_frame_asks_for_counts() {
+        let context = context();
+        let mut frame = Frame::<()>::detached(&context, vec2(800.0, 600.0));
+        frame.set_zoom(1.5);
+        frame.set_zoom(1.0);
+        assert_eq!(frame.asked_zoom(), None);
+        assert_eq!(frame.asked_resize(), None);
+    }
+
+    #[test]
     fn a_zoom_the_editor_has_asks_for_nothing() {
         let context = context();
         let mut frame = Frame::<()>::detached(&context, vec2(800.0, 600.0)).with_zoom(1.5);
@@ -556,10 +600,19 @@ mod tests {
             fit_size(work, rect(-200.0, 0.0, 400.0, 300.0), vec2(400.0, 300.0)),
             vec2(1440.0, 875.0)
         );
-        // A window past the work area's right edge has none.
+        // A window hanging off the right or bottom edge has room as if moved onto the work area: at least its size.
         assert_eq!(
-            fit_size(work, rect(1500.0, 25.0, 400.0, 300.0), vec2(400.0, 300.0)),
-            vec2(0.0, 875.0)
+            fit_size(work, rect(1300.0, 800.0, 400.0, 300.0), vec2(400.0, 300.0)),
+            vec2(400.0, 300.0)
+        );
+        // A window larger than the work area has the work area less what it takes around the view.
+        assert_eq!(
+            fit_size(
+                work,
+                rect(100.0, 100.0, 1600.0, 1000.0),
+                vec2(1600.0, 960.0)
+            ),
+            vec2(1440.0, 835.0)
         );
     }
 }

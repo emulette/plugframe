@@ -81,10 +81,7 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     }
     if frame.resize_refused() {
         shown.sizing = "refused";
-        log::info!(
-            "The host refused the editor's size; it stays {:?}",
-            frame.size()
-        );
+        log::info!("The host refused the editor's size");
     } else if frame.dragged() {
         shown.sizing = "dragged";
         log::info!("The editor's size was dragged to {:?}", frame.size());

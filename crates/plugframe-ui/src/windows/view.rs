@@ -133,13 +133,13 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
             {
                 return None;
             }
-            // A maximised window reaches past the monitor by its borders: only what is on the monitor is around
+            // A maximised window reaches past the work area by its borders: only what is on the work area is around
             // the view.
-            let mut on_monitor = RECT::default();
+            let mut on_work = RECT::default();
             let outer = if IsZoomed(root).as_bool()
-                && IntersectRect(&mut on_monitor, &outer, &monitor.rcMonitor).as_bool()
+                && IntersectRect(&mut on_work, &outer, &monitor.rcWork).as_bool()
             {
-                on_monitor
+                on_work
             } else {
                 outer
             };
@@ -218,16 +218,23 @@ pub(crate) fn place_beside(window: &impl HasWindowHandle, over: &impl HasWindowH
             {
                 return;
             }
-            let corner = placing::beside(rect(monitor.rcWork), rect(parent), rect(outer).size());
-            let _ = SetWindowPos(
-                own,
-                None,
-                corner.x as i32,
-                corner.y as i32,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-            );
+            // A window moved onto a monitor of another DPI takes the size of that DPI as it moves: placed again at it.
+            for _ in 0..2 {
+                let size = rect(outer).size();
+                let corner = placing::beside(rect(monitor.rcWork), rect(parent), size);
+                let _ = SetWindowPos(
+                    own,
+                    None,
+                    corner.x as i32,
+                    corner.y as i32,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                if GetWindowRect(own, &mut outer).is_err() || rect(outer).size() == size {
+                    break;
+                }
+            }
         }
     });
 }

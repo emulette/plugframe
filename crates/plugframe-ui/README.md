@@ -16,9 +16,11 @@ fn editor(&self) -> Option<Box<dyn Editor>> {
 }
 ```
 
-Widgets bound to a parameter reach the host as edits; the editor zooms, opens at a zoom the plugin kept, knows the size
-that fits the screen, resizes by its edges within its limits, redraws when the host automates a parameter or its data
-changes, opens the system's menus and dialogs, and opens windows beside it. An app opens the same editor in a window of
+Widgets bound to a parameter reach the host as edits; the editor zooms (`Frame::set_zoom`), opens at a zoom the plugin
+kept, knows the size that fits the screen, resizes by its edges within its limits, learns whether the host refused a
+size or the user dragged it, takes the keys when it asks (`Frame::take_keys`), redraws when the host automates a
+parameter or its data changes, opens the system's menus and dialogs, and opens windows beside it. Its update is tested
+without a window (`Frame::detached`). An app opens the same editor in a window of
 its own (`EguiEditor::run`), which takes the files dropped on it. The default feature `default-fonts` carries egui's
 fonts.
 

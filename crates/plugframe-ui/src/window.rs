@@ -12,17 +12,17 @@
 //! window can be seen yet: they are the frames the host shows the view with, on macOS in the same Core Animation
 //! transaction, so the view never shows empty. Other frames are drawn only while the window can be seen.
 //!
-//! The editor may zoom with egui's zoom factor (`egui::Context::set_zoom_factor`): its points are then that many
-//! logical pixels, so that a layout of fixed points grows with the zoom. The editor asks the host for the size the zoom
-//! makes, with `Frame::resize`.
+//! The editor may zoom with `Frame::set_zoom`, which sets egui's zoom factor from the next frame: its points are then
+//! that many logical pixels, so that a layout of fixed points grows with the zoom, and the window asks the host for the
+//! size and the limits the zoom makes.
 //!
 //! In the host's view, keys go to the host, so that its shortcuts (the space bar) reach it with the editor open, except
 //! while a field of the editor is being typed in, or the editor asks for them with `Frame::take_keys`: then they go to
 //! egui. On Windows the window takes the keyboard from the host as the typing, or the asking, starts and gives it back
-//! as it ends, and the typing ends when the host takes the keyboard back. On macOS a field takes the edit shortcuts with ⌘ before the host's menus do. A field takes the edit
-//! shortcuts with ⌘ on macOS and with Ctrl on Windows. In a window of the editor's own the keys go to egui, and on
-//! macOS the app's menus take their shortcuts first, as AppKit offers them; files dragged over it reach egui as
-//! `RawInput::hovered_files` and `dropped_files`.
+//! as it ends, and the typing ends when the host takes the keyboard back. On macOS a field takes the edit shortcuts
+//! with ⌘ before the host's menus do. A field takes the edit shortcuts with ⌘ on macOS and with Ctrl on Windows. In a
+//! window of the editor's own the keys go to egui, and on macOS the app's menus take their shortcuts first, as AppKit
+//! offers them; files dragged over it reach egui as `RawInput::hovered_files` and `dropped_files`.
 //!
 //! What the editor asks for besides drawing (a new size, a menu, something to run after the frame, a window beside it)
 //! is done once the frame is drawn, outside egui and the editor's own state: a menu or a dialog waits for the user, and
@@ -386,7 +386,9 @@ impl<S: 'static> EditorWindow<S> {
         sizing: Rc<Sizing>,
     ) -> Result<Self, HandlerError> {
         let egui = Context::default();
-        egui.set_zoom_factor(content.borrow().zoom);
+        // The zoom applies at once, as the first frame lays out: egui's `set_zoom_factor` waits for a pass.
+        let zoom = content.borrow().zoom;
+        egui.options_mut(|options| options.zoom_factor = zoom);
         // The editor zooms as it chooses, asking for the size its zoom makes: egui's own keys for it would zoom the
         // layout without the window.
         egui.options_mut(|options| options.zoom_with_keyboard = false);
@@ -548,13 +550,14 @@ impl<S: 'static> EditorWindow<S> {
                 Kind::Beside { update, .. } => Some(update.borrow_mut()),
                 Kind::Hosted | Kind::Standalone => None,
             };
+            // Each pass starts from the limits the frame started with, as from its size and zoom: a zoom a pass asks
+            // for scales them once.
+            let limits = content.resize_limits.filter(|_| self.is_editor());
             self.egui.run_ui(input, |ui| {
                 let mut frame = Frame::new(&self.context, in_view, fit, zoom)
                     .with_resize_refused(refused)
                     .with_dragged(dragged);
-                if self.is_editor()
-                    && let Some(limits) = content.resize_limits
-                {
+                if let Some(limits) = limits {
                     frame = frame.with_resize_limits(limits);
                 }
                 match beside_update.as_mut() {
@@ -634,9 +637,10 @@ impl<S: 'static> EditorWindow<S> {
             Some(delay) => self.redraw_at.set(Instant::now().checked_add(delay)),
             None => {}
         }
-        // The zoom comes before the size it asks for, which a window may draw at before this returns.
+        // The zoom comes before the size it asks for, which a window may draw at before this returns: at once, as egui's
+        // `set_zoom_factor` would apply it in the pass after, laid out at the size before.
         if let Some(zoom) = asked.zoom {
-            self.egui.set_zoom_factor(zoom);
+            self.egui.options_mut(|options| options.zoom_factor = zoom);
             self.window.request_redraw();
         }
         if let Some(size) = asked.resize {
