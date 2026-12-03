@@ -4,7 +4,8 @@
 // processing. A plugin with an analysis has an analysis AudioSuite plugin too, an effect of its own, which hands the
 // clips selected to it through the host processor, and may render through the processing in place of the processing
 // AudioSuite plugin. Each window is the plugin's editor. A plugin that shows its gain reduction has Pro Tools' gain
-// reduction meter, in its mixer and inserts.
+// reduction meter, in its mixer and inserts. A plugin with a key input has Pro Tools' side-chain input, a mono key, on
+// the track and in AudioSuite.
 
 #include <string>
 
@@ -59,6 +60,8 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 	err = component->AddPrivateData(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mPrivateData),
 	                                sizeof(AAX_SInstrumentPrivateData), AAX_ePrivateDataOptions_DefaultOptions);
 	err = component->AddDataInPort(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mCurrentStateNum), sizeof(uint64_t));
+	if (plugframe_sidechain())
+		err = component->AddSideChainIn(AAX_FIELD_INDEX(PF_SRenderInfo, mSideChainP));
 
 	AAX_IPropertyMap* const properties = component->NewPropertyMap();
 	if (!properties)
@@ -150,6 +153,8 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 	if (!properties)
 		return AAX_ERROR_NULL_OBJECT;
 	err = properties->AddProperty(AAX_eProperty_ObservesTransportState, true);
+	if (plugframe_sidechain())
+		err = properties->AddProperty(AAX_eProperty_SupportsSideChainInput, true);
 	err = effect->SetProperties(properties);
 	if (plugframe_gain_reduction_meter())
 	{

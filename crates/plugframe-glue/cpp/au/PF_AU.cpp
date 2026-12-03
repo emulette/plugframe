@@ -1,6 +1,8 @@
 // A plugframe plugin as an AU v2 effect: one input, one output, mono or stereo. The SDK's effect base pulls the input
 // and handles the stream formats and the class info; this hands each host call on to the Rust instance, which it holds.
 //
+// - A plugin with a key input has a second input element, Sidechain, mono or stereo, which each render pulls before
+//   the main input and hands the plugin as the key; an element the host feeds nothing gives no key.
 // - The parameters are the plugin's, each group of them a clump, without plugframe's host bypass: AU has its own, the bypass property, which the
 //   render passes on, so that the plugin keeps its latency while bypassed. Hosts set and schedule them through the SDK's
 //   global element, which passes each value on to plugframe at the frame of the next render it names. A parameter that
@@ -37,6 +39,9 @@ constexpr size_t cPF_PresetNameBytes = 256;
 constexpr Float64 cPF_InfiniteTailSeconds = 3600.0;
 constexpr size_t cPF_TextCapacity = 256;
 
+/// The input element the key comes in on, for a plugin with a key input.
+constexpr AudioUnitElement cPF_KeyElement = 1;
+
 /// The class info's key for plugframe's state.
 CFStringRef StateKey()
 {
@@ -60,8 +65,9 @@ public:
 	explicit PF_AU(AudioComponentInstance unit)
 		: AUEffectBase(unit, true)
 		, mPlugin(plugframe_new("AU"))
+		, mSidechain(plugframe_sidechain())
 	{
-		plugframe_glue_abi_6();
+		plugframe_glue_abi_7();
 		const UInt32 count = plugframe_parameter_count(mPlugin);
 		mIds.reserve(count);
 		for (UInt32 index = 0; index < count; index++)
@@ -93,11 +99,22 @@ public:
 	PF_AU& operator=(const PF_AU&) = delete;
 	PF_AU& operator=(PF_AU&&) = delete;
 
+	/// The key's element, named for the host, once the base made the main ones.
+	void CreateExtendedElements() override
+	{
+		if (!mSidechain)
+			return;
+		SetNumberOfElements(kAudioUnitScope_Input, cPF_KeyElement + 1);
+		Input(cPF_KeyElement).SetName(CFSTR("Sidechain"));
+	}
+
 	OSStatus Initialize() override
 	{
 		const OSStatus result = AUEffectBase::Initialize();
 		if (result != noErr)
 			return result;
+		if (mSidechain && Input(cPF_KeyElement).GetStreamFormat().mChannelsPerFrame > cPF_MaxChannels)
+			return kAudioUnitErr_FormatNotSupported;
 		if (!plugframe_prepare(mPlugin, GetSampleRate(), GetNumberOfChannels(), GetMaxFramesPerSlice()))
 			return kAudioUnitErr_FormatNotSupported;
 		PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
@@ -428,6 +445,37 @@ public:
 		return noErr;
 	}
 
+	/// The key's element, mono or stereo, as the main ones are.
+	bool ValidFormat(AudioUnitScope inScope, AudioUnitElement inElement,
+	                 const AudioStreamBasicDescription& inNewFormat) override
+	{
+		if (inScope == kAudioUnitScope_Input && inElement == cPF_KeyElement &&
+		    inNewFormat.mChannelsPerFrame > cPF_MaxChannels)
+			return false;
+		return AUEffectBase::ValidFormat(inScope, inElement, inNewFormat);
+	}
+
+	/// Pulls the key, where the host feeds the key's element, before the base pulls the main input and processes.
+	OSStatus Render(AudioUnitRenderActionFlags& ioActionFlags, const AudioTimeStamp& inTimeStamp,
+	                UInt32 nFrames) AUSDK_RTSAFE override
+	{
+		mKeyChannels = 0;
+		if (mSidechain)
+		{
+			ausdk::AUInputElement& key = Input(cPF_KeyElement);
+			// The key's flags are its own: a silent key says nothing of the output.
+			AudioUnitRenderActionFlags flags = 0;
+			if (key.IsActive() && key.PullInput(flags, inTimeStamp, cPF_KeyElement, nFrames) == noErr)
+			{
+				const AudioBufferList& buffers = key.GetBufferList();
+				mKeyChannels = std::min(buffers.mNumberBuffers, cPF_MaxChannels);
+				for (UInt32 channel = 0; channel < mKeyChannels; channel++)
+					mKey[channel] = static_cast<const float*>(buffers.mBuffers[channel].mData);
+			}
+		}
+		return AUEffectBase::Render(ioActionFlags, inTimeStamp, nFrames);
+	}
+
 	OSStatus ProcessBufferLists(AudioUnitRenderActionFlags& /*ioActionFlags*/, const AudioBufferList& inBuffer,
 	                            AudioBufferList& outBuffer, UInt32 inFramesToProcess) AUSDK_RTSAFE override
 	{
@@ -442,7 +490,8 @@ public:
 			inputs[channel] = static_cast<const float*>(inBuffer.mBuffers[channel].mData);
 			outputs[channel] = static_cast<float*>(outBuffer.mBuffers[channel].mData);
 		}
-		plugframe_process(mPlugin, inputs.data(), outputs.data(), channels, inFramesToProcess, Transport());
+		plugframe_process(mPlugin, inputs.data(), outputs.data(), channels, inFramesToProcess,
+		                  mKeyChannels > 0 ? mKey.data() : nullptr, mKeyChannels, Transport());
 		return noErr;
 	}
 
@@ -557,6 +606,11 @@ private:
 	}
 
 	PfPlugin* const mPlugin;
+	/// The plugin takes a key input, on the key's element.
+	const bool mSidechain;
+	/// The key the render pulled, for the block it processes: its channels, none where the host feeds no key.
+	std::array<const float*, cPF_MaxChannels> mKey{};
+	UInt32 mKeyChannels{ 0 };
 	/// Each parameter's id, by index.
 	std::vector<AudioUnitParameterID> mIds;
 	/// The factory presets, by index, with their names.

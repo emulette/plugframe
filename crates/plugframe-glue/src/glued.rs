@@ -37,6 +37,9 @@ pub trait Glued {
     /// On the audio thread: sets the parameters as the changes held for the next block say, at once, for a call that
     /// processes no block; nothing by default.
     fn apply_changes(&self) {}
+    /// On the audio thread, before `process`: holds the key input's channels for its block, as
+    /// `AudioSlot::hold_key` does; `None` for none.
+    fn hold_key(&self, key: Option<&[&[f32]]>);
     /// On the audio thread: processes `channels` in place.
     fn process(&self, channels: &mut [&mut [f32]], transport: Transport);
     /// On the audio thread, after `process`: how far the processor lowered the gain over the block, in decibels.
@@ -175,6 +178,10 @@ impl<P: Plugin> Glued for Glue<P> {
         };
         self.audio
             .process(channels, &self.instance.parameters, transport, self.mode());
+    }
+
+    fn hold_key(&self, key: Option<&[&[f32]]>) {
+        self.audio.hold_key(key);
     }
 
     fn gain_reduction(&self) -> f32 {

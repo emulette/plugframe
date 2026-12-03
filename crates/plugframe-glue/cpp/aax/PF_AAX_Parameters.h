@@ -7,12 +7,24 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 #include "AAX_CMonolithicParameters.h"
 #include "plugframe.h"
+
+/// The render context: the SDK's monolithic one, and for a plugin with a key input the side-chain field after it,
+/// which points to the index of the key's channel among the audio inputs, 0 while the user routes no key. The SDK's
+/// render passes the context on as it is.
+struct PF_SRenderInfo
+{
+	AAX_SInstrumentRenderInfo mBase;
+	int32_t* mSideChainP;
+};
+static_assert(offsetof(PF_SRenderInfo, mSideChainP) == sizeof(AAX_SInstrumentRenderInfo),
+              "the side-chain field follows the SDK's context, a field of its own");
 
 class PF_AAX_Parameters : public AAX_CMonolithicParameters
 {
@@ -63,6 +75,8 @@ private:
 	uint32_t mChannels;
 	/// The plugin shows its gain reduction: the render context has its meter's tap.
 	bool mGainReductionMeter;
+	/// The plugin takes a key input: the render context has the side-chain field.
+	bool mSidechain;
 	/// plugframe's chunk as its size was last asked for, which the host then asks for.
 	mutable std::vector<uint8_t> mStateChunk;
 	/// Whether the host records, as its transport state notifications say, for the audio thread to read.

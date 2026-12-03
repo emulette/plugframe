@@ -17,7 +17,7 @@ use crate::glued::{Glue, Glued};
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
 #[unsafe(no_mangle)]
-pub extern "C" fn plugframe_glue_abi_6() {}
+pub extern "C" fn plugframe_glue_abi_7() {}
 
 /// One instance, as the glue holds it, with the glue's edit callbacks for its editor.
 pub struct PfPlugin {
@@ -305,13 +305,35 @@ pub unsafe extern "C" fn plugframe_set_role(plugin: *const PfPlugin, role: u32) 
     });
 }
 
-/// Copies each input channel to its output, unless they are the same, and processes the outputs in place. Allocates
-/// nothing.
+/// Holds the key input's `channels` channels for the block, copied out before the outputs are written, which a host
+/// may give the key's buffers as: none for a null `key` or no channels. Allocates nothing.
+///
+/// # Safety
+///
+/// `key` is null or holds `channels` pointers, each to `frames` readable samples.
+unsafe fn hold_key(glued: &dyn Glued, key: *const *const f32, channels: u32, frames: usize) {
+    if key.is_null() || channels == 0 {
+        glued.hold_key(None);
+        return;
+    }
+    let mut channels_key: [&[f32]; MAX_CHANNELS] = [&[], &[]];
+    let count = (channels as usize).min(MAX_CHANNELS);
+    for (channel, samples) in channels_key.iter_mut().enumerate().take(count) {
+        // SAFETY: the caller passes `channels` pointers, each to `frames` samples, which nothing writes while the
+        // slices live: they end with this call.
+        *samples = unsafe { slice::from_raw_parts(*key.add(channel), frames) };
+    }
+    glued.hold_key(Some(&channels_key[..count]));
+}
+
+/// Holds the key's `key_channels` channels, if any, then copies each input channel to its output, unless they are the
+/// same, and processes the outputs in place. Allocates nothing.
 ///
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`; `inputs` and `outputs` hold `channels` pointers, each to `frames`
-/// samples, the outputs writable and not overlapping another output.
+/// samples, the outputs writable and not overlapping another output; `key` is null or holds `key_channels` pointers,
+/// each to `frames` samples.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn plugframe_process(
     plugin: *const PfPlugin,
@@ -319,6 +341,8 @@ pub unsafe extern "C" fn plugframe_process(
     outputs: *const *mut f32,
     channels: u32,
     frames: u32,
+    key: *const *const f32,
+    key_channels: u32,
     transport: PfTransport,
 ) {
     panics::caught((), || {
@@ -329,6 +353,8 @@ pub unsafe extern "C" fn plugframe_process(
             unsafe { glued(plugin) }.apply_changes();
             return;
         }
+        // SAFETY: the caller passes a live instance, and `key_channels` pointers to `frames` samples or a null `key`.
+        unsafe { hold_key(glued(plugin), key, key_channels, frames) };
         let mut buffers: [&mut [f32]; MAX_CHANNELS] = [&mut [], &mut []];
         for (channel, samples) in buffers.iter_mut().enumerate().take(channels) {
             // SAFETY: the caller passes `channels` pointers each.
@@ -572,10 +598,9 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn an_audiosuite_clip_is_processed_on_from_block_to_block() {
-        // Pro Tools says an AudioSuite clip plays, from a position that does not move.
-        let transport = PfTransport {
+    /// A transport that plays, from a position that does not move, as Pro Tools says an AudioSuite clip does.
+    fn transport() -> PfTransport {
+        PfTransport {
             playing: true,
             recording: false,
             looping: false,
@@ -595,7 +620,12 @@ pub(crate) mod tests {
             bar_start: 0.0,
             loop_start: 0.0,
             loop_end: 0.0,
-        };
+        }
+    }
+
+    #[test]
+    fn an_audiosuite_clip_is_processed_on_from_block_to_block() {
+        let transport = transport();
         let input = [0.5f32; BLOCK];
         let mut output = [0.0f32; BLOCK];
         let mut heard = Vec::new();
@@ -612,6 +642,8 @@ pub(crate) mod tests {
                     [output.as_mut_ptr()].as_ptr(),
                     1,
                     BLOCK as u32,
+                    ptr::null(),
+                    0,
                     transport,
                 );
                 heard.extend_from_slice(&output);
@@ -621,5 +653,77 @@ pub(crate) mod tests {
         // The clip comes out delayed by the latency, and from there whole.
         assert!(heard[..LATENCY].iter().all(|&sample| sample == 0.0));
         assert!(heard[LATENCY..].iter().all(|&sample| sample == 0.5));
+    }
+
+    /// Writes its key, the first channel's, to every output: the key a host gave in the output's own buffer as well.
+    struct Listening;
+
+    impl Processor for Listening {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let key = block.key().map(|key| key[0].to_vec());
+            for channel in block.channels() {
+                match &key {
+                    Some(key) => channel.copy_from_slice(key),
+                    None => channel.fill(-1.0),
+                }
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    struct Keyed;
+
+    impl Plugin for Keyed {
+        const NAME: &'static str = "Keyed";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const SIDECHAIN: bool = true;
+        type Processor = Listening;
+
+        fn new() -> Self {
+            Keyed
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Listening, PluginError> {
+            Ok(Listening)
+        }
+    }
+
+    #[test]
+    fn the_key_is_held_before_the_outputs_are_written_over_it() {
+        let input = [0.5f32; BLOCK];
+        let mut output = [0.25f32; BLOCK];
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
+        // buffer holds a block.
+        unsafe {
+            let plugin = new::<Keyed>(c"test".as_ptr());
+            assert!(plugframe_prepare(plugin, 48_000.0, 1, BLOCK as u32));
+            // The host gives the key in the output's buffer, which the input is copied to first.
+            let out = output.as_mut_ptr();
+            let process = |key: *const *const f32, key_channels: u32| {
+                plugframe_process(
+                    plugin,
+                    [input.as_ptr()].as_ptr(),
+                    [out].as_ptr(),
+                    1,
+                    BLOCK as u32,
+                    key,
+                    key_channels,
+                    transport(),
+                )
+            };
+            process([out.cast_const()].as_ptr(), 1);
+            assert!(output.iter().all(|&sample| sample == 0.25));
+            // No key: none for the block.
+            process(ptr::null(), 0);
+            assert!(output.iter().all(|&sample| sample == -1.0));
+            plugframe_free(plugin);
+        }
     }
 }

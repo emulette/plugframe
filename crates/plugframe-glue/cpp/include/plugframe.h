@@ -106,13 +106,15 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_6();
+void plugframe_glue_abi_7();
 
 /// format names the format in the log: "AU" or "AAX".
 PfPlugin* plugframe_new(const char* format);
 void plugframe_free(PfPlugin* plugin);
 /// Whether the plugin shows the host its gain reduction, without an instance: as the AAX plugin is described.
 bool plugframe_gain_reduction_meter();
+/// Whether the plugin takes a key input, without an instance: as the AU's and the AAX plugin's inputs are described.
+bool plugframe_sidechain();
 
 uint32_t plugframe_parameter_count(const PfPlugin* plugin);
 PfParameterInfo plugframe_parameter_info(const PfPlugin* plugin, uint32_t index);
@@ -168,9 +170,11 @@ const uint32_t PF_ROLE_ANALYSIS = 2;
 /// instance processes offline from then, its blocks neither playing nor at a position: each clip starts over as its pass
 /// does.
 void plugframe_set_role(const PfPlugin* plugin, uint32_t role);
-/// Copies each input channel to its output, unless they are the same, and processes the outputs in place.
+/// Holds the key's key_channels channels, each of frames samples, for the block: null for none. Then copies each input
+/// channel to its output, unless they are the same, and processes the outputs in place. The key may be in an output's
+/// buffer: it is held before the outputs are written.
 void plugframe_process(const PfPlugin* plugin, const float* const* inputs, float* const* outputs, uint32_t channels,
-                       uint32_t frames, PfTransport transport);
+                       uint32_t frames, const float* const* key, uint32_t key_channels, PfTransport transport);
 /// After plugframe_process, on the audio thread: how far the processor lowered the gain over the block, at most, in
 /// decibels: 0 for none, 6 for a gain 6 dB down.
 float plugframe_gain_reduction(const PfPlugin* plugin);

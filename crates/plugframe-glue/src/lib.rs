@@ -26,8 +26,14 @@ pub fn gain_reduction_meter<P: plugframe::Plugin>() -> bool {
     P::GAIN_REDUCTION_METER
 }
 
+/// Whether `P` takes a key input (`Plugin::SIDECHAIN`), for `export!`.
+pub fn sidechain<P: plugframe::Plugin>() -> bool {
+    P::SIDECHAIN
+}
+
 /// Exports `$plugin` from the crate's static library for the C++ glue: `plugframe_new`, which makes an instance, and
-/// `plugframe_gain_reduction_meter`, which says what the plugin shows the host before there is one.
+/// `plugframe_gain_reduction_meter` and `plugframe_sidechain`, which say what the plugin shows the host and takes
+/// before there is one.
 #[macro_export]
 macro_rules! export {
     ($plugin:ty) => {
@@ -48,6 +54,12 @@ macro_rules! export {
         #[unsafe(no_mangle)]
         pub extern "C" fn plugframe_gain_reduction_meter() -> bool {
             $crate::gain_reduction_meter::<$plugin>()
+        }
+
+        /// Whether the plugin takes a key input, as the AU's and the AAX plugin's buses are described.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn plugframe_sidechain() -> bool {
+            $crate::sidechain::<$plugin>()
         }
     };
 }

@@ -233,8 +233,9 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	: mPlugin(plugframe_new("AAX"))
 	, mChannels(1)
 	, mGainReductionMeter(plugframe_gain_reduction_meter())
+	, mSidechain(plugframe_sidechain())
 {
-	plugframe_glue_abi_6();
+	plugframe_glue_abi_7();
 	plugframe_set_edits(mPlugin, PfEdits{ this, &PF_AAX_Parameters::Begin, &PF_AAX_Parameters::Perform,
 	                                      &PF_AAX_Parameters::End });
 	const uint32_t count = plugframe_parameter_count(mPlugin);
@@ -450,8 +451,16 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		}
 		SetTimecode(transport, frameRate, start);
 	}
+	// The key, a mono channel among the inputs, where the user routes one.
+	const float* const* key = nullptr;
+	if (mSidechain)
+	{
+		const int32_t* const index = reinterpret_cast<PF_SRenderInfo*>(ioRenderInfo)->mSideChainP;
+		if (index && *index > 0)
+			key = &ioRenderInfo->mAudioInputs[*index];
+	}
 	plugframe_process(mPlugin, ioRenderInfo->mAudioInputs, ioRenderInfo->mAudioOutputs, mChannels,
-	                  static_cast<uint32_t>(*ioRenderInfo->mNumSamples), transport);
+	                  static_cast<uint32_t>(*ioRenderInfo->mNumSamples), key, key ? 1 : 0, transport);
 	// The gain reduction meter takes one value a buffer, from 0 for none toward 1, as 1 less the gain.
 	if (mGainReductionMeter)
 		*ioRenderInfo->mMeters[0] = 1.0f - std::pow(10.0f, -plugframe_gain_reduction(mPlugin) / 20.0f);
