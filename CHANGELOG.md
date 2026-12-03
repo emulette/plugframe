@@ -9,6 +9,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A key input: a plugin whose `Plugin::SIDECHAIN` is true has a second input, mono or stereo, that its processor
+  reads in each block as `Block::key`, in step with the block and not delayed by the latency; `None` while the host
+  gives no key. VST3 gives it an auxiliary input bus, Sidechain, that the host turns on as the user picks a key; CLAP
+  a second input port, Sidechain, that the host may turn off through `audio-ports-activation`; AU a second input
+  element, Sidechain; AAX Pro Tools' side-chain input, a mono key, on the track and in AudioSuite. The key is held
+  before the outputs are written, so that a host that gives it in an output's buffer does not lose it.
+  `AudioSlot::hold_key` and `Bypassable::hold_key` hold it for a wrapper's block.
 - `OpenEditor::takes_keys` says whether the open editor takes the keys now, false by default; a `plugframe-ui` editor
   takes them while a field of it is typed in or it asks for them with `Frame::take_keys`.
 - `plugframe-ui`: `Frame::resize_adjusted` says the host took the size the editor last asked for but gave it another
@@ -20,13 +27,15 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   cut. `Frame::scale_to` asks for the base times a zoom fitted to the screen, as a menu of sizes, and
   `Frame::set_base_size` gives it a new base as its view changes, keeping the zoom; `Frame::base_size`,
   `Frame::asked_base_size` and `Frame::with_scaling` read and set them in a test.
-
 - `EditorContext::latency` gives the latency the host was last told, the one it compensates, and
   `EditorContext::setup` what it set processing up with, for an editor that shows them; each is `None` before
   processing is set up, and for a context made with `EditorContext::new`, as a test's.
 
 ### Changed
 
+- `plugframe-glue`: the C ABI is version 7 (`plugframe_glue_abi_7`): `plugframe_process` takes the key's channels
+  and their count, null and 0 for none; `export!` defines `plugframe_sidechain`, which says whether the plugin takes a
+  key before there is an instance; and `Glued::hold_key` holds the key for the next `process`.
 - `plugframe-ui`: `Frame::fit_size` leaves to the editor the room a host's window leaves on both sides of an editor
   narrower than its least width, as Pro Tools' does, rather than taking it for the window's frame, and is new in the
   frame after the window moves, which now draws one.
@@ -36,16 +45,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`: a window `Frame::open_window` opens takes the keys as it opens or comes to the front, and gives them
   back to the editor's window as it closes, so that Esc closes the window in front: it took none, and Esc went to the
   editor behind it, as to a panel the editor took the keys for.
-
 - `plugframe-ui`: the edges and the grip an editor draws over itself measure a drag on the screen, so that a host that
   moves the editor under the pointer as it resizes, as Logic Pro centres it in a window wider than it, no longer has
   it twitch and follow one way alone; the grip is larger, three lines in the text's colour, where it was two faint
   ones.
-
 - VST3: an editor that takes the keys tells the host it took a key it is sent (`onKeyDown` and `onKeyUp`), so that the
   host does not take it as its own shortcut too: REAPER took Esc, which closed a panel the editor drew over itself, to
   close its FX window as well.
-
 - `plugframe-ui`: an editor that asks for a size in a frame drawn for a size the host refused no longer overflows the
   stack and crashes the host. REAPER refuses a CLAP editor's size on macOS, and the window, put back to the size it
   had, drew the next frame within the resize the frame before had asked for, again and again. A frame is no longer
