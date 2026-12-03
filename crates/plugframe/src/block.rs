@@ -59,6 +59,7 @@ pub struct Transport {
 pub struct Block<'a, 'b> {
     channels: &'a mut [&'b mut [f32]],
     delayed_input: &'a [&'a [f32]],
+    key: Option<&'a [&'a [f32]]>,
     parameters: &'a Parameters,
     transport: Transport,
     mode: ProcessMode,
@@ -81,12 +82,28 @@ impl<'a, 'b> Block<'a, 'b> {
         Self {
             channels,
             delayed_input,
+            key: None,
             parameters,
             transport,
             mode,
             bypassed,
             starts_over,
         }
+    }
+
+    /// The block, its key input's channels `key`, each as long as the block's; `None` while there is no key.
+    pub fn with_key(mut self, key: Option<&'a [&'a [f32]]>) -> Self {
+        self.key = key;
+        self
+    }
+
+    /// The key input's channels, one or two, as the host chose, read-only and in step with the block, not delayed by
+    /// the latency: a processor that looks ahead delays the key as it delays the main input. `None` for a plugin
+    /// without a key input (`Plugin::SIDECHAIN`), and while the host gives no key: the user picked none, or the host
+    /// turned it off. A key that is there may be silent, which is the processor's to see; one that is not is for the
+    /// editor to show.
+    pub fn key(&self) -> Option<&[&[f32]]> {
+        self.key
     }
 
     /// The channels, to process in place: each holds the input, and what it holds after `process` is the output.

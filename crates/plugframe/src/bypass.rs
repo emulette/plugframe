@@ -3,7 +3,11 @@
 //! input, so the latency the host compensates for stays the same; switching crossfades between the two.
 //!
 //! A host's parameter change at a frame within the block splits the block there: the processor gets the part before
-//! it with the values before, and the part from it with the change, reading the parameters once a part. A block splits
+//! it with the values before, and the part from it with the change, reading the parameters once a part.
+//!
+//! The key input, a sidechain, is held before the block is processed, copied out of the host's buffers before the
+//! output is written, as a host may give the key in a buffer it gives for the output too; each part gets the key's same
+//! frames, not delayed. A block splits
 //! at most `MAX_SPLITS` times; the changes after the last split take effect there, earlier than the host asked. Changes
 //! at the same frame are one split, and take effect in the order the host gave them.
 
@@ -24,6 +28,8 @@ const CHANGES: usize = 1024;
 /// How far a block's position may be from where the last one ended and still follow on: hosts that give the position in
 /// seconds round it to a sample.
 const POSITION_SLACK: i64 = 1;
+/// The most channels a key input has: stereo.
+const MAX_KEY_CHANNELS: usize = 2;
 
 /// Where the last block left the transport.
 #[derive(Clone, Copy)]
@@ -82,6 +88,10 @@ pub struct Bypassable<T: Processor> {
     given: usize,
     /// The most the processor lowered the gain over the last block's parts it processed unbypassed, in decibels.
     reduction: f32,
+    /// The key input's channels for the next block, as `hold_key` copied them.
+    key: Vec<Vec<f32>>,
+    /// How many of `key`'s channels, and of their frames, the next block has; none while it has no key.
+    held: Option<(usize, usize)>,
 }
 
 impl<T: Processor> Bypassable<T> {
@@ -108,7 +118,30 @@ impl<T: Processor> Bypassable<T> {
             changes: Vec::with_capacity(CHANGES),
             given: 0,
             reduction: 0.0,
+            key: vec![vec![0.0; max_frames.max(1)]; MAX_KEY_CHANNELS],
+            held: None,
         }
+    }
+
+    /// Holds `key`, the key input's channels, for the next block, copied out of the host's buffers, which it may give
+    /// for the output too: call it before writing the output. `None`, or no channels, for a block without a key. The
+    /// key's frames past the most a block has here are none of it, as are its channels past the second. Allocates
+    /// nothing.
+    pub fn hold_key(&mut self, key: Option<&[&[f32]]>) {
+        self.held = key.filter(|key| !key.is_empty()).map(|key| {
+            let channels = key.len().min(MAX_KEY_CHANNELS);
+            let capacity = self.key.first().map_or(0, Vec::len);
+            let frames = key[..channels]
+                .iter()
+                .map(|channel| channel.len())
+                .min()
+                .unwrap_or(0)
+                .min(capacity);
+            for (held, given) in self.key.iter_mut().zip(&key[..channels]) {
+                held[..frames].copy_from_slice(&given[..frames]);
+            }
+            (channels, frames)
+        });
     }
 
     /// Starts over before the next block whenever `request` is made.
@@ -225,6 +258,14 @@ impl<T: Processor> Bypassable<T> {
             for (slot, line) in delayed.iter_mut().zip(&self.delayed) {
                 *slot = &line[..end - start];
             }
+            // The key's frames of the part, where the key held reaches them.
+            let mut key: [&[f32]; MAX_KEY_CHANNELS] = [&[], &[]];
+            let held = self.held.filter(|&(_, frames)| end <= frames);
+            if let Some((channels, _)) = held {
+                for (slot, line) in key.iter_mut().zip(&self.key).take(channels) {
+                    *slot = &line[start..end];
+                }
+            }
             let mut block = Block::new(
                 &mut slices[..count],
                 &delayed[..count],
@@ -233,7 +274,8 @@ impl<T: Processor> Bypassable<T> {
                 mode,
                 bypassed,
                 starts_over,
-            );
+            )
+            .with_key(held.map(|(channels, _)| &key[..channels]));
             starts_over = false;
             self.processor.process(&mut block);
             if !bypassed {
@@ -248,6 +290,7 @@ impl<T: Processor> Bypassable<T> {
         }
         self.changes.clear();
         self.given = 0;
+        self.held = None;
     }
 
     /// Sets the parameters as every change `change_at` holds for the next block says, at once, in the order of their
@@ -523,6 +566,94 @@ mod tests {
         assert_eq!(play(&mut processor), 10.0, "each block's own");
         processor.change_at(&parameters, parameters.bypass_index(), 0, 1.0);
         assert_eq!(play(&mut processor), 0.0, "a bypassed block's is not heard");
+    }
+
+    /// Notes, for each part, its key's channels and the key's first sample in each, or none, and writes 9 over its
+    /// output.
+    struct Keyed(Vec<Option<Vec<f32>>>);
+
+    impl Processor for Keyed {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let key = block
+                .key()
+                .map(|key| key.iter().map(|channel| channel[0]).collect());
+            self.0.push(key);
+            for channel in block.channels() {
+                channel.fill(9.0);
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn the_key_is_held_from_before_the_output_is_written_and_split_with_the_block() {
+        let parameters = Parameters::new(&LEVEL);
+        let mut processor =
+            Bypassable::new(Keyed(Vec::with_capacity(8)), 2, 0, 64, 48_000.0, false);
+        // A mono key, beside a stereo main input, in a buffer the host gives for the output too.
+        let mut shared: Vec<f32> = (0..16).map(|frame| frame as f32).collect();
+        processor.hold_key(Some(&[&shared[..]]));
+        let mut other = [0.0; 16];
+        processor.change_at(&parameters, 0, 10, 0.5);
+        processor.process(
+            &mut [&mut shared[..], &mut other[..]],
+            &parameters,
+            Transport::default(),
+            ProcessMode::Realtime,
+        );
+        assert_eq!(
+            processor.processor.0,
+            [Some(vec![0.0]), Some(vec![10.0])],
+            "each part has the key's same frames, though the output was written"
+        );
+        // The next block has no key until one is held for it.
+        let mut samples = [0.0; 8];
+        processor.process(
+            &mut [&mut samples[..]],
+            &parameters,
+            Transport::default(),
+            ProcessMode::Realtime,
+        );
+        assert_eq!(processor.processor.0[2], None);
+    }
+
+    #[test]
+    fn a_stereo_key_reaches_a_mono_processor_and_no_key_is_none() {
+        let parameters = Parameters::new(&LIST);
+        let mut processor = Bypassable::new(Keyed(Vec::with_capacity(4)), 1, 0, 8, 48_000.0, false);
+        let (left, right) = ([1.0; 4], [2.0; 4]);
+        let mut play = |processor: &mut Bypassable<Keyed>, key: Option<&[&[f32]]>| {
+            let mut samples = [0.0; 4];
+            processor.hold_key(key);
+            processor.process(
+                &mut [&mut samples[..]],
+                &parameters,
+                Transport::default(),
+                ProcessMode::Realtime,
+            );
+        };
+        play(&mut processor, Some(&[&left[..], &right[..]]));
+        play(&mut processor, None);
+        play(&mut processor, Some(&[]));
+        assert_eq!(processor.processor.0, [Some(vec![1.0, 2.0]), None, None]);
+    }
+
+    #[test]
+    fn a_block_longer_than_the_key_held_has_no_key_past_it() {
+        // A host block longer than the most it set up for: the key's frames past that are none of it.
+        let parameters = Parameters::new(&LIST);
+        let mut processor = Bypassable::new(Keyed(Vec::with_capacity(4)), 1, 0, 4, 48_000.0, false);
+        let key = [3.0; 6];
+        processor.hold_key(Some(&[&key[..]]));
+        let mut samples = [0.0; 6];
+        processor.process(
+            &mut [&mut samples[..]],
+            &parameters,
+            Transport::default(),
+            ProcessMode::Realtime,
+        );
+        assert_eq!(processor.processor.0, [Some(vec![3.0]), None]);
     }
 
     /// Notes, for each block, whether it started over.

@@ -63,7 +63,8 @@ pub enum StateKind {
 /// An error a plugin gives when it cannot do what the host asks.
 pub type PluginError = Box<dyn Error + Send + Sync>;
 
-/// An audio effect with a main input and output of the same channels, mono or stereo.
+/// An audio effect with a main input and output of the same channels, mono or stereo, and a key input if it asks for
+/// one (`SIDECHAIN`).
 ///
 /// One value of the type is one instance. The host's threads share it: the main thread describes, saves and restores
 /// it, and makes its processor, which the audio thread runs.
@@ -84,6 +85,11 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// Whether the plugin shows the host the gain its processor lowers, `Processor::gain_reduction`, in the host's gain
     /// reduction meter: Pro Tools' in its mixer and inserts, for AAX. Not by default.
     const GAIN_REDUCTION_METER: bool = false;
+    /// Whether the plugin takes a key input, a sidechain: another track's audio, which `Block::key` gives the processor
+    /// beside the main input, as a ducker's or a keyed gate's. Its channels are the host's choice, mono or stereo,
+    /// whatever the main input's: Pro Tools gives a mono key alone. Hosts leave it off until the user picks a key.
+    /// Not by default.
+    const SIDECHAIN: bool = false;
 
     type Processor: Processor;
 

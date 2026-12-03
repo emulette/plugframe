@@ -29,11 +29,11 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, GA_ROOT, GetCursorPos, GetForegroundWindow, IsWindow, GWLP_HWNDPARENT, GetAncestor, GetClientRect, GetParent, GetWindowRect,
-    HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, IsWindowVisible, IsZoomed, LR_DEFAULTCOLOR,
-    LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_RESTORE, SWP_NOACTIVATE,
-    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, WM_SETICON,
+    DestroyIcon, GA_ROOT, GWLP_HWNDPARENT, GetAncestor, GetClientRect, GetCursorPos,
+    GetForegroundWindow, GetParent, GetWindowRect, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON,
+    IsIconic, IsWindow, IsWindowVisible, IsZoomed, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON,
+    SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_RESTORE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_SETICON,
 };
 use windows::core::PCWSTR;
 

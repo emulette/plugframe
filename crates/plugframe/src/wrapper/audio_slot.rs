@@ -75,7 +75,18 @@ impl<T: Processor> AudioSlot<T> {
         }
     }
 
-    /// On the audio thread: processes `channels` in place. Leaves them as they are while processing is not active, or
+    /// On the audio thread: holds the key input's channels `key` for the next `process`, as `Bypassable::hold_key`
+    /// does, copied out of the host's buffers before the output is written; `None` for a block without a key. Nothing
+    /// while processing is not active. Allocates nothing.
+    pub fn hold_key(&self, key: Option<&[&[f32]]>) {
+        if let Ok(mut slot) = self.0.try_borrow_mut()
+            && let Some(active) = slot.as_mut()
+        {
+            active.hold_key(key);
+        }
+    }
+
+    /// On the audio thread: processes `channels` in place, with the key `hold_key` held for it, if any. Leaves them as they are while processing is not active, or
     /// is being set up.
     pub fn process(
         &self,

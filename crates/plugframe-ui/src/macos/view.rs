@@ -175,7 +175,9 @@ pub(crate) fn to_front(window: &impl HasWindowHandle) {
 /// view of `window`, which it opened, is the key window now, as that one closes; a window `over` closed meanwhile is
 /// left alone.
 pub(crate) fn give_keys_back(window: &impl HasWindowHandle, over: &impl HasWindowHandle) {
-    let key = with_view(window, |view| view.window().is_some_and(|own| own.isKeyWindow()));
+    let key = with_view(window, |view| {
+        view.window().is_some_and(|own| own.isKeyWindow())
+    });
     if key != Some(true) {
         return;
     }
