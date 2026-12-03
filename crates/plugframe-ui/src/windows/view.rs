@@ -17,10 +17,10 @@ use egui::{Rect, Vec2, pos2};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
-use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, IntersectRect, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
-    MONITORINFO, MonitorFromWindow,
+    ClientToScreen, GetMonitorInfoW, IntersectRect, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
@@ -118,9 +118,21 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
         // rectangles and the monitor's information are written for the calls alone.
         unsafe {
             let root = GetAncestor(hwnd, GA_ROOT);
-            let (mut outer, mut view) = (RECT::default(), RECT::default());
+            let (mut outer, mut view, mut content) =
+                (RECT::default(), RECT::default(), RECT::default());
             GetWindowRect(root, &mut outer).ok()?;
-            GetClientRect(hwnd, &mut view).ok()?;
+            GetWindowRect(hwnd, &mut view).ok()?;
+            GetClientRect(root, &mut content).ok()?;
+            let mut corner = POINT::default();
+            if !ClientToScreen(root, &mut corner).as_bool() {
+                return None;
+            }
+            let content = RECT {
+                left: corner.x,
+                top: corner.y,
+                right: corner.x + content.right,
+                bottom: corner.y + content.bottom,
+            };
             let mut monitor = MONITORINFO {
                 cbSize: size_of::<MONITORINFO>() as u32,
                 ..MONITORINFO::default()
@@ -146,7 +158,8 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
             Some(frame::fit_size(
                 logical(monitor.rcWork),
                 logical(outer),
-                logical(view).size(),
+                logical(content),
+                logical(view),
             ))
         }
     })

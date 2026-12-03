@@ -144,7 +144,9 @@ the update), finite and above 0, which the plugin checks as it restores it: the 
 opens at the size times the zoom. egui's own zoom keys are off: the editor zooms as it chooses, with the size it asks
 for. `frame.fit_size()` is the largest size, in logical pixels, that fits the screen the editor is on where its window
 is: from the window's top left corner to the work area's right and bottom edges (a window partly off the work area
-counting as moved onto it), less what the window around the editor takes (a host's window, or the editor's own); some
+counting as moved onto it), less what the window around the editor takes (a host's window, or the editor's own), the room a host leaves on both
+sides of an editor narrower than its window's least width (Pro Tools) left to the editor, and new in the frame after
+the window moves; some
 hosts put a larger editor off the screen and others refuse it, so the editor fits the sizes it asks for in it.
 `frame.open_window(title, size, update)` opens a window beside the editor, laid out by `update` with the editor's state,
 to the right of the host's window (or to its left where the right has no room, within the screen) and in front of it,

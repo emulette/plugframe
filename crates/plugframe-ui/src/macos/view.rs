@@ -129,13 +129,17 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
         let own = view.window()?;
         let screen = own.screen()?;
         let size = |size: NSSize| vec2(size.width as f32, size.height as f32);
-        let outer = down(own.frame());
+        let frame = own.frame();
+        let outer = down(frame);
         // A window as large as the screen, or larger, takes no more around the view than the screen leaves.
         let outer = Rect::from_min_size(outer.min, outer.size().min(size(screen.frame().size)));
+        let content = down(own.contentRectForFrameRect(frame));
+        let in_window = view.convertRect_toView(view.bounds(), None);
         Some(frame::fit_size(
             down(screen.visibleFrame()),
             outer,
-            size(view.frame().size),
+            content,
+            down(own.convertRectToScreen(in_window)),
         ))
     })
     .flatten()

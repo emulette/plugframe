@@ -384,6 +384,8 @@ struct EditorWindow<S> {
     drawing: Drawing,
     /// A frame was asked for while one was being drawn, as for the size the frame's resize brought.
     missed: Cell<bool>,
+    /// The size that fits the screen as the last frame had it, which the timer compares as the window moves.
+    fit: Cell<Option<Vec2>>,
     /// The editor's resize limits changed since the host was last told, which the timer tells it: a frame may run while
     /// the host opens the editor, and a host that asks for the limits again at once must not find it busy.
     limits_untold: Cell<bool>,
@@ -450,6 +452,7 @@ impl<S: 'static> EditorWindow<S> {
             failure_logged: Cell::new(false),
             drawing: Drawing::default(),
             missed: Cell::new(false),
+            fit: Cell::new(None),
             limits_untold: Cell::new(false),
             _timer: timer,
             #[cfg(windows)]
@@ -559,6 +562,7 @@ impl<S: 'static> EditorWindow<S> {
             shown.extend(self.values());
         }
         let fit = view::fit_size(&self.window);
+        self.fit.set(fit);
         let learnt = if self.is_editor() {
             self.sizing.frame(in_view)
         } else {
@@ -1106,8 +1110,10 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
             let due = self.redraw_at.get().is_some_and(|at| at <= Instant::now());
             // The editor asks its `redraw_when`; a window beside it draws again when the editor drew, so that the
             // editor alone takes what the question finds.
+            // The editor's window moved, or its screen changed: the size that fits it is new, which the host does not
+            // say.
             let new = if self.is_editor() {
-                self.changed()
+                self.changed() || view::fit_size(&self.window) != self.fit.get()
             } else {
                 self.editor_drew()
             };

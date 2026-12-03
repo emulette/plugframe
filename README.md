@@ -182,7 +182,8 @@ no CLAP plugin's factory presets, having no CLAP preset discovery. A VST3
 host that does not give its state streams a state type keeps the whole state in its presets, parameters excluded from
 presets among them. An AU plugin restores a preset as it restores a project: Logic Pro tells the two apart, but REAPER
 restores a project as Logic Pro restores a preset. So an AU preset keeps the whole state too, and restores the bypass
-and the parameters excluded from presets with the rest.
+and the parameters excluded from presets with the rest. Logic Pro shows an AU editor in a window of another process,
+whose title bar and the strip below the editor `Frame::fit_size` cannot see: it counts the editor's window alone there.
 
 ## Crates
 
