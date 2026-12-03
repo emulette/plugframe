@@ -7,6 +7,7 @@
 //! `plugframe_ui::egui` is the egui the editor runs, and a new egui release that breaks its API is a new minor version of
 //! plugframe-ui.
 
+mod drawing;
 mod edges;
 mod editor;
 mod errors;

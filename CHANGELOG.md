@@ -5,6 +5,15 @@ All notable changes to plugframe are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `plugframe-ui`: an editor that asks for a size in a frame drawn for a size the host refused no longer overflows the
+  stack and crashes the host. REAPER refuses a CLAP editor's size on macOS, and the window, put back to the size it
+  had, drew the next frame within the resize the frame before had asked for, again and again. A frame is no longer
+  drawn within another: the size a frame's resize brings is drawn once that frame is done.
+
 ## [0.1.4] - 2026-12-03
 
 ### Added

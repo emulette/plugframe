@@ -26,7 +26,8 @@
 //!
 //! What the editor asks for besides drawing (a new size, a menu, something to run after the frame, a window beside it)
 //! is done once the frame is drawn, outside egui and the editor's own state: a menu or a dialog waits for the user, and
-//! the window may draw meanwhile. The windows an editor opens close with the window that opened them.
+//! the window may draw meanwhile. The windows an editor opens close with the window that opened them. No frame is drawn
+//! within another, as within the resize a frame asks for: the size that resize brings is drawn once the frame is done.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -46,6 +47,7 @@ use egui::{
 use keyboard_types::{Key, KeyState, KeyboardEvent};
 use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits, panics};
 
+use crate::drawing::Drawing;
 use crate::edges;
 use crate::errors;
 use crate::frame::{Asked, Auxiliary, Frame};
@@ -366,6 +368,10 @@ struct EditorWindow<S> {
     start: Instant,
     /// A frame failed and the log says so: the window library drops the errors, and a failure repeats every frame.
     failure_logged: Cell<bool>,
+    /// Whether a frame is being drawn now.
+    drawing: Drawing,
+    /// A frame was asked for while one was being drawn, as for the size the frame's resize brought.
+    missed: Cell<bool>,
     /// The editor's resize limits changed since the host was last told, which the timer tells it: a frame may run while
     /// the host opens the editor, and a host that asks for the limits again at once must not find it busy.
     limits_untold: Cell<bool>,
@@ -430,6 +436,8 @@ impl<S: 'static> EditorWindow<S> {
             keys: Cell::new(false),
             start: Instant::now(),
             failure_logged: Cell::new(false),
+            drawing: Drawing::default(),
+            missed: Cell::new(false),
             limits_untold: Cell::new(false),
             _timer: timer,
             #[cfg(windows)]
@@ -485,12 +493,32 @@ impl<S: 'static> EditorWindow<S> {
             .is_some_and(|changed| changed(&mut content.state))
     }
 
-    /// Lays out and draws one frame, presents it as `presenting` says, and does what it asked for.
+    /// Lays out and draws one frame, presents it as `presenting` says, and does what it asked for; within a frame being
+    /// drawn, draws none and has the window draw one once that frame is done. A frame asked for within the frame, as
+    /// for the size its resize brought, is drawn after it, presented, once: a frame that asks for a size the host
+    /// refuses, as REAPER refuses a CLAP editor's, may ask again within it, and that frame is drawn in the next pass.
     fn frame(&self, presenting: Presenting) -> Result<(), HandlerError> {
+        let Some(drawn) = self.drawing.frame(|| self.draw(presenting)) else {
+            self.missed.set(true);
+            self.window.request_redraw();
+            return Ok(());
+        };
+        self.follow(drawn?);
+        if self.missed.take()
+            && let Some(drawn) = self.drawing.frame(|| self.draw(Presenting::Always))
+        {
+            self.follow(drawn?);
+        }
+        Ok(())
+    }
+
+    /// Lays out and draws one frame, presents it as `presenting` says, and asks the window for the size and the zoom it
+    /// asked for; what else it asked for, which `follow` does, it gives. Nothing while it is not to be presented.
+    fn draw(&self, presenting: Presenting) -> Result<Option<Asked<S>>, HandlerError> {
         if presenting == Presenting::WhenSeen && !view::window_shows(&self.window) {
             // The timer draws the frame once the window shows again.
             self.redraw_at.set(Some(Instant::now()));
-            return Ok(());
+            return Ok(None);
         }
         // Once its window is on the screen, a window beside the editor goes over the window that opened it, and beside
         // it on the screen.
@@ -660,6 +688,15 @@ impl<S: 'static> EditorWindow<S> {
                 log::error!("{}: {error}", errors::EDITOR_NOT_RESIZED);
             }
         }
+        Ok(Some(asked))
+    }
+
+    /// Does what a frame drawn asked for besides its size and zoom: runs what it runs after the frame, notes new limits
+    /// for the host, and closes and opens the windows beside it.
+    fn follow(&self, asked: Option<Asked<S>>) {
+        let Some(asked) = asked else {
+            return;
+        };
         for run in asked.after {
             run(&self.window, &self.context, &self.content);
             self.window.request_redraw();
@@ -673,7 +710,6 @@ impl<S: 'static> EditorWindow<S> {
         for window in asked.windows {
             self.open_beside(window);
         }
-        Ok(())
     }
 
     /// Closes this window if it is a window beside the editor titled `title`, or else asks the open window of that title
