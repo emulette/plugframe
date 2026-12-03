@@ -17,11 +17,12 @@ use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use objc2::ffi::{
     OBJC_ASSOCIATION_ASSIGN, class_addMethod, objc_getAssociatedObject, objc_setAssociatedObject,
 };
+use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventModifierFlags, NSView, NSWindowOcclusionState,
-    NSWindowOrderingMode,
+    NSApplication, NSEvent, NSEventModifierFlags, NSScreen, NSView, NSWindow, NSWindowButton,
+    NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
@@ -124,6 +125,14 @@ fn down(rect: NSRect) -> Rect {
             -(rect.origin.y + rect.size.height) as f32,
         ),
         vec2(rect.size.width as f32, rect.size.height as f32),
+    )
+}
+
+/// `rect`, with y running down, in AppKit's screen coordinates, whose y runs up from the bottom of the first screen.
+fn up(rect: Rect) -> NSRect {
+    NSRect::new(
+        NSPoint::new(f64::from(rect.min.x), -f64::from(rect.max.y)),
+        NSSize::new(f64::from(rect.width()), f64::from(rect.height())),
     )
 }
 
@@ -292,4 +301,131 @@ extern "C-unwind" fn perform_key_equivalent(view: &NSView, _: Sel, event: &NSEve
     }
     view.keyDown(event);
     Bool::YES
+}
+
+/// Makes the window of the view of `window` a popup the view of `opener` opened, `size` logical pixels large, beside
+/// `anchor`, a rectangle in logical pixels of that view, as `placing::popup` has it, or as `placing::under_popup` has
+/// it for a popup a popup opened: a window with no title bar or buttons to see that still takes the keys, in front of the
+/// opener's window and moving with it, within the visible frame of the screen the anchor is on. Whether both are in
+/// windows on a screen.
+pub(crate) fn place_popup(
+    window: &impl HasWindowHandle,
+    opener: &impl HasWindowHandle,
+    anchor: Rect,
+    size: Vec2,
+    under_popup: bool,
+) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let Some(own) = with_view(window, |view| view.window()).flatten() else {
+        return false;
+    };
+    let Some((parent, anchor)) = with_view(opener, |view| {
+        let parent = view.window()?;
+        // The view is flipped: the rectangle's origin is its top left, as egui's.
+        let in_view = NSRect::new(
+            NSPoint::new(f64::from(anchor.min.x), f64::from(anchor.min.y)),
+            NSSize::new(f64::from(anchor.width()), f64::from(anchor.height())),
+        );
+        let in_window = view.convertRect_toView(in_view, None);
+        let on_screen = down(parent.convertRectToScreen(in_window));
+        Some((parent, on_screen))
+    })
+    .flatten() else {
+        return false;
+    };
+    let screen = NSScreen::screens(mtm)
+        .iter()
+        .find(|screen| down(screen.frame()).contains(anchor.center()))
+        .or_else(|| parent.screen());
+    let Some(screen) = screen else {
+        return false;
+    };
+    let work = down(screen.visibleFrame());
+    let placed = if under_popup {
+        placing::under_popup(work, anchor, size, placing::MARGIN)
+    } else {
+        placing::popup(work, anchor, size, placing::MARGIN)
+    };
+    make_popup(&own);
+    own.setFrame_display(up(placed), false);
+    // SAFETY: both windows are alive while their views are; AppKit releases the child as either closes.
+    unsafe { parent.addChildWindow_ordered(&own, NSWindowOrderingMode::Above) };
+    true
+}
+
+/// Turns `own`, a window baseview made with a title bar, into one whose view fills it, with no title bar or buttons to
+/// see, that cannot be dragged: a titled window still takes the keys, as one without a title bar cannot by default.
+fn make_popup(own: &NSWindow) {
+    own.setStyleMask(NSWindowStyleMask::Titled | NSWindowStyleMask::FullSizeContentView);
+    own.setTitlebarAppearsTransparent(true);
+    own.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+    for kind in [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ] {
+        if let Some(button) = own.standardWindowButton(kind) {
+            button.setHidden(true);
+        }
+    }
+    own.setMovable(false);
+}
+
+/// Where the view of `window` is on the screen: its top left corner, in logical pixels with y down; `None` while it is
+/// in no window.
+pub(crate) fn origin_on_screen(window: &impl HasWindowHandle) -> Option<Pos2> {
+    with_view(window, |view| {
+        let own = view.window()?;
+        let in_window = view.convertRect_toView(view.bounds(), None);
+        Some(down(own.convertRectToScreen(in_window)).min)
+    })
+    .flatten()
+}
+
+/// The window of the view of `window`.
+fn own_window(window: &impl HasWindowHandle) -> Option<Retained<NSWindow>> {
+    with_view(window, |view| view.window()).flatten()
+}
+
+/// Whether the key window is the window of the view of one of `windows`.
+pub(crate) fn keys_within(windows: &[impl HasWindowHandle]) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let Some(key) = NSApplication::sharedApplication(mtm).keyWindow() else {
+        return false;
+    };
+    windows
+        .iter()
+        .filter_map(own_window)
+        .any(|own| Retained::as_ptr(&own) == Retained::as_ptr(&key))
+}
+
+/// Whether a mouse button is held.
+pub(crate) fn mouse_pressed() -> bool {
+    NSEvent::pressedMouseButtons() != 0
+}
+
+/// Whether the pointer is over the window of the view of one of `windows`.
+pub(crate) fn pointer_over(windows: &[impl HasWindowHandle]) -> bool {
+    let at = NSEvent::mouseLocation();
+    let at = pos2(at.x as f32, -at.y as f32);
+    windows
+        .iter()
+        .filter_map(own_window)
+        .any(|own| down(own.frame()).contains(at))
+}
+
+/// Where the pointer is in the view of `window`, in logical pixels from its top left; `None` outside it.
+pub(crate) fn pointer_in_view(window: &impl HasWindowHandle) -> Option<Pos2> {
+    with_view(window, |view| {
+        let own = view.window()?;
+        let in_window = own.convertPointFromScreen(NSEvent::mouseLocation());
+        let point = view.convertPoint_fromView(in_window, None);
+        view.mouse_inRect(point, view.visibleRect())
+            .then(|| pos2(point.x as f32, point.y as f32))
+    })
+    .flatten()
 }

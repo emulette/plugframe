@@ -10,8 +10,8 @@ one AudioSuite plugin that both processes the clips and notes each clip's peak, 
 presets, and a panel of what the processor last saw: the sample rate, the latency, the bypass, the key, the transport,
 the musical position, the time signature, the loop and the timecode. A project keeps the editor's zoom, which it opens
 at; the editor shows the size that fits the screen and asks for no more, and whether the host last refused its size or
-the user dragged it; its About button opens a window beside the host's, and its Panel button a panel over the editor
-that takes the keys.
+the user dragged it; its About button opens a window beside the host's, its Panel button a panel over the editor that
+takes the keys, and its Menu button a menu of its own in popups outside the editor, with a submenu.
 
 ## Building
 
@@ -55,6 +55,12 @@ Every host:
   right has no room, on the screen either way), in front of it; clicking it again brings that window to the front;
   closed by its own button, or by a click in it or Esc, it opens again; hiding or closing the editor hides or closes it
   too.
+- Menu: pressing Menu opens a menu under it (over it near the screen's bottom), outside the editor and not cut to
+  it; More opens its submenu to the right, or to the left near the screen's right edge. A click on an item, or pressing
+  Menu, dragging to an item and releasing there, sets the gain or the bypass, and the editor shows the item; the menu
+  takes the keys (the log has each), and Esc, the left arrow key in the submenu, a click outside the menu (pressing
+  Menu again only closes it), switching to another window, moving the host's window or zooming close it, the host doing
+  nothing with Esc or Return. Closing the editor closes it too.
 - Resize: dragging the editor's bottom right grip, or its right or bottom edge, resizes it between its size at 100% and
   three times it, keeping its proportions, and the editor draws larger as it grows: its zoom follows its size (Logic's
   AU and Pro Tools' AAX too, which have no window edges that resize it). In a host that keeps neither the proportions

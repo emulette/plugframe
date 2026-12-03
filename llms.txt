@@ -171,6 +171,23 @@ and giving them back to the editor's window as it closes; it hides, shows and cl
 user closes it, and a window of an open title comes to the front instead. `frame.close_window(title)` closes it from
 code: in its own `update`, as an About window that closes on a click or Esc, or in the editor's.
 
+`frame.open_popup(anchor, size, update)` opens a popup outside the editor's window, so that it is not cut to the editor:
+a window with no title bar, `size` points large at the editor's zoom, laid out by `update` with the editor's state, as a
+menu drawn with egui (plugframe draws no rows and moves no selection: the update does). From the editor it opens under
+`anchor`, a rectangle in points of the frame's window (over it where the screen has no room below and more above); from
+a popup it opens that popup's child, to the right of `anchor`, its row, tops aligned (to its left where the right has no
+room). It stays on the screen the anchor is on, 4 logical pixels in from the work area's edges, and smaller than asked
+where the screen is smaller, the update scrolling what does not fit. The popups are a chain: a popup opened from the
+editor closes those open, and one opened from a popup closes that popup's child and those under it. The deepest popup
+takes every key while it is open, and gives them back to the one that opened it as it closes. They all close on Esc, on
+a click outside them (a click in the editor goes no further, so pressing the anchor again only closes them), when the
+keys go to another window than the editor's or theirs, and when the editor's window closes, moves or zooms.
+`frame.close_popups()` closes them all, as when an item is chosen; `frame.close_popup()` closes the frame's popup and
+those under it, as a child does on the left arrow key; `frame.close_child_popup()` closes the popup the frame's window
+opened and those under it, as a popup does as the pointer moves to a row with no child. While the pointer pressed in the
+editor is held, its moves and its release go to the popup under it, so that an update that opens the popup as its
+anchor is pressed lets the user drag to an item and release on it (`input.pointer.primary_released()` over a row).
+
 An app opens the same editor in a window of its own with `editor.run(Standalone::new(title))`, which runs on the main
 thread until the user closes the window; `with_min_size` and `with_resizable` set the window, and `with_parameters`
 gives the editor parameters to read and change (`Parameters::new(MyPlugin::PARAMETERS)`), their edits setting them
@@ -191,7 +208,9 @@ and `closed_windows()` (titles). Nothing it asks for is done until the test does
 `menu` asked for (`AskedMenu`), whose `items()` it reads and whose `choose(index, &mut state, &context)` runs `chosen`
 with the item at `index`, as the user's choice does; `run_after(&mut state)` runs what `after` asked to run;
 `take_windows()` gives each window `open_window` asked for (`AskedWindow`), whose `update(ui, &mut state, &mut frame)`
-draws it in a detached frame of its `size()`. The test clears the font atlas egui leaves in its output
+draws it in a detached frame of its `size()`; `take_popup()` gives the popup `open_popup` asked for (`AskedPopup`), its
+`anchor()` and `size()`, drawn the same way, and `asked_popups_closed()` which popups the frame asked to close
+(`PopupsClosed::Child`, `This` or `All`). The test clears the font atlas egui leaves in its output
 (`textures_delta`).
 
 ## Building and checking

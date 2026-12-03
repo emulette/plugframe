@@ -11,6 +11,7 @@
 mod analysis;
 mod editor;
 mod errors;
+mod popup_menu;
 mod seen;
 
 use std::sync::Arc;

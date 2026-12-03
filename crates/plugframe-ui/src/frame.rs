@@ -96,6 +96,45 @@ impl<S> AskedWindow<S> {
     }
 }
 
+/// A popup a frame asked to open with `Frame::open_popup`. The window opens it once the frame is drawn; a test takes it
+/// from a detached frame with `Frame::take_popup` and draws it with its update.
+pub struct AskedPopup<S> {
+    /// The rectangle it opens beside, in points of the frame's window.
+    pub(crate) anchor: Rect,
+    /// Its size in points.
+    pub(crate) size: Vec2,
+    pub(crate) update: Box<Update<S>>,
+}
+
+impl<S> AskedPopup<S> {
+    /// The rectangle, in points of the window the frame was in, that the popup opens beside.
+    pub fn anchor(&self) -> Rect {
+        self.anchor
+    }
+
+    /// Its size in points.
+    pub fn size(&self) -> Vec2 {
+        self.size
+    }
+
+    /// Lays the popup out with the editor's state, as the popup does each frame, in `frame`, a detached frame of the
+    /// popup's size in a test.
+    pub fn update(&mut self, ui: &mut Ui, state: &mut S, frame: &mut Frame<'_, S>) {
+        (self.update)(ui, state, frame);
+    }
+}
+
+/// Which of the open popups a frame asked to close, from the fewest to the most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PopupsClosed {
+    /// The popup the frame's window opened, and those under it: `Frame::close_child_popup`.
+    Child,
+    /// The frame's popup, and those under it: `Frame::close_popup`.
+    This,
+    /// Every popup the editor opened: `Frame::close_popups`.
+    All,
+}
+
 /// What a frame asked for once it is drawn.
 pub(crate) struct Asked<S> {
     /// The zoom to draw at from the next frame on.
@@ -108,6 +147,8 @@ pub(crate) struct Asked<S> {
     pub(crate) windows: Vec<AskedWindow<S>>,
     /// The titles of the windows to close.
     pub(crate) closing: Vec<String>,
+    pub(crate) popup: Option<AskedPopup<S>>,
+    pub(crate) popups_closed: Option<PopupsClosed>,
     /// The editor takes the keys until the next frame.
     pub(crate) keys: bool,
 }
@@ -141,6 +182,8 @@ pub struct Frame<'a, S> {
     after: Vec<After<S>>,
     windows: Vec<AskedWindow<S>>,
     closing: Vec<String>,
+    popup: Option<AskedPopup<S>>,
+    popups_closed: Option<PopupsClosed>,
     keys: bool,
 }
 
@@ -186,15 +229,17 @@ impl<'a, S: 'static> Frame<'a, S> {
             after: Vec::new(),
             windows: Vec::new(),
             closing: Vec::new(),
+            popup: None,
+            popups_closed: None,
             keys: false,
         }
     }
 
     /// A frame in no window, for an editor's tests: the editor's update runs with it in an egui context of the test's
-    /// own, and what it asked for reads back with `asked_resize`, `asked_limits`, `opened_windows` and
-    /// `closed_windows`. The editor is `size` logical pixels, at zoom 1, on no screen, as `with_zoom` and
+    /// own, and what it asked for reads back with `asked_resize`, `asked_limits`, `opened_windows`, `closed_windows`,
+    /// `take_popup` and `asked_popups_closed`. The editor is `size` logical pixels, at zoom 1, on no screen, as `with_zoom` and
     /// `with_fit_size` change; `context` is its instance's, made with `plugframe::NoHost` where the test has no host.
-    /// Nothing it asks for is done: no window opens or closes, and no menu, dialog or `after` runs. egui leaves the
+    /// Nothing it asks for is done: no window or popup opens or closes, and no menu, dialog or `after` runs. egui leaves the
     /// font atlas in the output of the test's run for a renderer, which a test without one clears (`textures_delta`).
     pub fn detached(context: &'a EditorContext, size: Vec2) -> Self {
         Self::new(context, size, None, 1.0)
@@ -381,6 +426,56 @@ impl<'a, S: 'static> Frame<'a, S> {
         self.closing.push(title.into());
     }
 
+    /// Opens a popup `size` points large beside `anchor`, a rectangle in points of this frame's window, once the frame is
+    /// drawn: a window with no frame of its own, outside the editor's, so it is not cut to the editor, that `update`
+    /// lays out with the editor's state, as a menu drawn with egui. From the editor, under the anchor, as a button's
+    /// menu, or over it where the screen has no room below and more above; from a popup, as its child, to the right of
+    /// the anchor, its row, or to its left where the screen has no room on the right. It stays on the screen the anchor
+    /// is on, smaller than asked where the screen is smaller, the update then scrolling what does not fit, and draws at
+    /// the editor's zoom.
+    ///
+    /// The popups an editor opens are a chain, each but the first opened by the one before. A popup opened from the
+    /// editor closes those open, and one opened from a popup closes that popup's child and those under it, as when the
+    /// pointer moves to another row. The deepest popup takes the keys, all of them, while it is open, and gives them back
+    /// to the one that opened it as it closes. They all close on Esc, on a click outside them, which goes no further,
+    /// when the keys go to a window neither the editor's nor theirs, and when the editor's window closes, moves or
+    /// zooms. While the pointer is pressed in the editor, its moves and its release go to the popup under it, which
+    /// chooses as it will.
+    pub fn open_popup(
+        &mut self,
+        anchor: Rect,
+        size: Vec2,
+        update: impl FnMut(&mut Ui, &mut S, &mut Frame<'_, S>) + 'static,
+    ) {
+        self.popup = Some(AskedPopup {
+            anchor,
+            size,
+            update: Box::new(update),
+        });
+    }
+
+    /// Closes every popup the editor opened once the frame is drawn, as when an item is chosen.
+    pub fn close_popups(&mut self) {
+        self.closing_popups(PopupsClosed::All);
+    }
+
+    /// Closes this frame's popup, and those under it, once the frame is drawn, as a child popup does on the left arrow
+    /// key; from the editor, every popup it opened.
+    pub fn close_popup(&mut self) {
+        self.closing_popups(PopupsClosed::This);
+    }
+
+    /// Closes the popup this frame's window opened, and those under it, once the frame is drawn, as a popup does as the
+    /// pointer moves to a row with no child; from the editor, every popup it opened.
+    pub fn close_child_popup(&mut self) {
+        self.closing_popups(PopupsClosed::Child);
+    }
+
+    /// Asks to close `closed`, or more where the frame asked for more.
+    fn closing_popups(&mut self, closed: PopupsClosed) {
+        self.popups_closed = Some(self.popups_closed.map_or(closed, |asked| asked.max(closed)));
+    }
+
     /// Opens the system's menu of `items` under `anchor`, in points, once the frame is drawn, over the host's windows,
     /// so it is not cut to the editor; once the menu closes, `chosen` gets the item chosen and the editor's state.
     pub fn menu<T: 'static>(
@@ -565,6 +660,16 @@ impl<'a, S: 'static> Frame<'a, S> {
         std::mem::take(&mut self.windows)
     }
 
+    /// The popup the frame asked `open_popup` for, the last if it asked more than once, taken from it, as a test draws it.
+    pub fn take_popup(&mut self) -> Option<AskedPopup<S>> {
+        self.popup.take()
+    }
+
+    /// The popups the frame asked to close, the most if it asked more than once.
+    pub fn asked_popups_closed(&self) -> Option<PopupsClosed> {
+        self.popups_closed
+    }
+
     /// The titles of the windows the frame asked `open_window` for, in the order it asked.
     pub fn opened_windows(&self) -> impl Iterator<Item = &str> {
         self.windows.iter().map(|window| window.title.as_str())
@@ -585,6 +690,8 @@ impl<'a, S: 'static> Frame<'a, S> {
             after: self.after,
             windows: self.windows,
             closing: self.closing,
+            popup: self.popup,
+            popups_closed: self.popups_closed,
             keys: self.keys,
         }
     }
@@ -707,6 +814,58 @@ mod tests {
             windows[0].update(ui, chosen, frame);
         });
         assert_eq!(chosen.drawn, 1);
+    }
+
+    /// A menu drawn in popups, as a test editor's update has it: a button opens it, its row opens a child, and the
+    /// child's item chosen closes them all.
+    #[derive(Default)]
+    struct Menu {
+        chosen: Option<&'static str>,
+    }
+
+    #[test]
+    fn a_test_draws_the_popups_a_frame_opens_and_reads_which_it_closes() {
+        let context = context();
+        let mut frame = Frame::detached(&context, vec2(400.0, 300.0));
+        let mut menu = Menu::default();
+        let anchor = Rect::from_min_size(pos2(10.0, 20.0), vec2(80.0, 16.0));
+        run(&mut frame, &mut menu, |_, _, frame| {
+            frame.open_popup(
+                anchor,
+                vec2(120.0, 200.0),
+                |ui, _, frame: &mut Frame<'_, Menu>| {
+                    let row = ui.label("More").rect;
+                    frame.open_popup(row, vec2(100.0, 60.0), |_, menu: &mut Menu, frame| {
+                        menu.chosen = Some("Large");
+                        frame.close_popups();
+                    });
+                    frame.close_child_popup();
+                },
+            );
+        });
+        assert_eq!(frame.asked_popups_closed(), None);
+        let mut popup = frame.take_popup().expect("the frame asked for a popup");
+        assert!(frame.take_popup().is_none());
+        assert_eq!((popup.anchor(), popup.size()), (anchor, vec2(120.0, 200.0)));
+        let mut popup_frame = Frame::detached(&context, popup.size());
+        run(&mut popup_frame, &mut menu, |ui, menu, frame| {
+            popup.update(ui, menu, frame)
+        });
+        // A frame that closes its child and opens another reads back both, the window closing first.
+        assert_eq!(popup_frame.asked_popups_closed(), Some(PopupsClosed::Child));
+        let mut child = popup_frame
+            .take_popup()
+            .expect("the popup asked for its child");
+        assert_eq!(child.size(), vec2(100.0, 60.0));
+        let mut child_frame = Frame::detached(&context, child.size());
+        run(&mut child_frame, &mut menu, |ui, menu, frame| {
+            frame.close_popup();
+            child.update(ui, menu, frame);
+            frame.close_child_popup();
+        });
+        // The most it asked to close counts.
+        assert_eq!(child_frame.asked_popups_closed(), Some(PopupsClosed::All));
+        assert_eq!(menu.chosen, Some("Large"));
     }
 
     #[test]

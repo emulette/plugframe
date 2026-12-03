@@ -20,20 +20,23 @@ use raw_window_handle::{
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, IntersectRect, MONITOR_DEFAULTTONEAREST,
-    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow,
+    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromRect, MonitorFromWindow, ScreenToClient,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, GetSystemMetricsForDpi, GetWindowDpiAwarenessContext,
     SetThreadDpiAwarenessContext,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetFocus, SetFocus, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, GA_ROOT, GWLP_HWNDPARENT, GetAncestor, GetClientRect, GetCursorPos,
-    GetForegroundWindow, GetParent, GetWindowRect, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON,
-    IsIconic, IsWindow, IsWindowVisible, IsZoomed, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON,
-    SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_RESTORE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_SETICON,
+    DestroyIcon, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GWLP_HWNDPARENT, GetAncestor, GetClientRect,
+    GetCursorPos, GetForegroundWindow, GetParent, GetWindowRect, HICON, ICON_BIG, ICON_SMALL,
+    IMAGE_ICON, IsIconic, IsWindow, IsWindowVisible, IsZoomed, LR_DEFAULTCOLOR, LoadImageW,
+    SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_RESTORE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, WM_SETICON, WS_CLIPSIBLINGS, WS_EX_TOOLWINDOW, WS_POPUP, WindowFromPoint,
 };
 use windows::core::PCWSTR;
 
@@ -276,6 +279,155 @@ pub(crate) fn place_beside(window: &impl HasWindowHandle, over: &impl HasWindowH
             }
         }
     });
+}
+
+/// `rect` as a rectangle of egui's.
+fn rect(rect: RECT) -> Rect {
+    Rect::from_min_max(
+        pos2(rect.left as f32, rect.top as f32),
+        pos2(rect.right as f32, rect.bottom as f32),
+    )
+}
+
+/// Makes the window of `window` a popup the editor's window `opener` opened, `size` logical pixels large, beside
+/// `anchor`, a rectangle in logical pixels of `opener`, as `placing::popup` has it, or as `placing::under_popup` has
+/// it for a popup a popup opened: a popup window with no frame or title bar, not on the taskbar, owned by the top-level
+/// window `opener` is in, which keeps it in front of that one, within the work area of the monitor the anchor is on.
+/// Whether both have windows.
+pub(crate) fn place_popup(
+    window: &impl HasWindowHandle,
+    opener: &impl HasWindowHandle,
+    anchor: Rect,
+    size: Vec2,
+    under_popup: bool,
+) -> bool {
+    let (Some(own), Some(opener)) = (hwnd(window), hwnd(opener)) else {
+        return false;
+    };
+    in_dpi_of(opener, || {
+        // SAFETY: both windows are alive while their handles are; the point and the monitor's information are written
+        // for the calls alone, and a top-level window's styles and owner are set by these indices.
+        unsafe {
+            let scale = GetDpiForWindow(opener) as f32 / 96.0;
+            let mut corner = POINT::default();
+            if !ClientToScreen(opener, &mut corner).as_bool() {
+                return false;
+            }
+            let anchor = Rect::from_min_size(
+                pos2(corner.x as f32, corner.y as f32) + anchor.min.to_vec2() * scale,
+                anchor.size() * scale,
+            );
+            let on_screen = RECT {
+                left: anchor.min.x as i32,
+                top: anchor.min.y as i32,
+                right: anchor.max.x as i32,
+                bottom: anchor.max.y as i32,
+            };
+            let mut monitor = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..MONITORINFO::default()
+            };
+            if !GetMonitorInfoW(
+                MonitorFromRect(&on_screen, MONITOR_DEFAULTTONEAREST),
+                &mut monitor,
+            )
+            .as_bool()
+            {
+                return false;
+            }
+            let work = rect(monitor.rcWork);
+            let placed = if under_popup {
+                placing::under_popup(work, anchor, size * scale, placing::MARGIN * scale)
+            } else {
+                placing::popup(work, anchor, size * scale, placing::MARGIN * scale)
+            };
+            SetWindowLongPtrW(own, GWL_STYLE, (WS_POPUP | WS_CLIPSIBLINGS).0 as isize);
+            SetWindowLongPtrW(own, GWL_EXSTYLE, WS_EX_TOOLWINDOW.0 as isize);
+            SetWindowLongPtrW(
+                own,
+                GWLP_HWNDPARENT,
+                GetAncestor(opener, GA_ROOT).0 as isize,
+            );
+            SetWindowPos(
+                own,
+                None,
+                placed.min.x as i32,
+                placed.min.y as i32,
+                placed.width() as i32,
+                placed.height() as i32,
+                SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .is_ok()
+        }
+    })
+}
+
+/// Where the editor's window `window` is on the screen: its top left corner, in its pixels; `None` when Windows does
+/// not say.
+pub(crate) fn origin_on_screen(window: &impl HasWindowHandle) -> Option<Pos2> {
+    let hwnd = hwnd(window)?;
+    in_dpi_of(hwnd, || {
+        let mut corner = POINT::default();
+        // SAFETY: the window is alive while its handle is; the point is written for the call alone.
+        unsafe { ClientToScreen(hwnd, &mut corner) }
+            .as_bool()
+            .then(|| pos2(corner.x as f32, corner.y as f32))
+    })
+}
+
+/// Whether the foreground window is the top-level window of one of `windows`.
+pub(crate) fn keys_within(windows: &[impl HasWindowHandle]) -> bool {
+    // SAFETY: reads the foreground window, and the top-level window of each window alive while its handle is.
+    unsafe {
+        let foreground = GetForegroundWindow();
+        windows
+            .iter()
+            .filter_map(hwnd)
+            .any(|hwnd| GetAncestor(hwnd, GA_ROOT) == foreground)
+    }
+}
+
+/// Whether a mouse button is held.
+pub(crate) fn mouse_pressed() -> bool {
+    // SAFETY: reads the buttons' state alone.
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+        .iter()
+        .any(|button| unsafe { GetAsyncKeyState(i32::from(button.0)) } < 0)
+}
+
+/// Whether the pointer is over the top-level window of one of `windows`.
+pub(crate) fn pointer_over(windows: &[impl HasWindowHandle]) -> bool {
+    let mut at = POINT::default();
+    // SAFETY: the point is written for the call alone; the windows are alive while their handles are.
+    unsafe {
+        if GetCursorPos(&mut at).is_err() {
+            return false;
+        }
+        let under = GetAncestor(WindowFromPoint(at), GA_ROOT);
+        windows
+            .iter()
+            .filter_map(hwnd)
+            .any(|hwnd| GetAncestor(hwnd, GA_ROOT) == under)
+    }
+}
+
+/// Where the pointer is in the window of `window`, in logical pixels from its top left; `None` outside it.
+pub(crate) fn pointer_in_view(window: &WindowContext) -> Option<Pos2> {
+    let hwnd = hwnd(window)?;
+    let scale = window.size().scale_factor as f32;
+    in_dpi_of(hwnd, || {
+        let (mut at, mut client) = (POINT::default(), RECT::default());
+        // SAFETY: the window is alive while its handle is; the point and the rectangle are written for the calls alone.
+        unsafe {
+            GetCursorPos(&mut at).ok()?;
+            if !ScreenToClient(hwnd, &mut at).as_bool() {
+                return None;
+            }
+            GetClientRect(hwnd, &mut client).ok()?;
+        }
+        let at = pos2(at.x as f32, at.y as f32);
+        rect(client).contains(at).then(|| at / scale)
+    })
 }
 
 /// The executable's icon an app's window shows: its icon resource 1.

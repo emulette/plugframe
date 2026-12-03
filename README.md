@@ -155,7 +155,8 @@ keeps the zoom while it lives, so each window opens as the last was left; it ope
 (`with_zoom`). It redraws when the host automates a parameter or when what it shows changed (`redraw_when`), opens the
 system's menus and dialogs, and can have the processor start over (`reset_processor`). It knows the largest size that
 fits the screen it is on (`Frame::fit_size`), and opens windows beside the host's window, as an About window
-(`Frame::open_window`), which it or they can close (`Frame::close_window`). In a host's view the keys reach the host,
+(`Frame::open_window`), which it or they can close (`Frame::close_window`), and popups outside its window that it
+draws with egui, as menus of its own and their submenus (`Frame::open_popup`). In a host's view the keys reach the host,
 except while a field is typed in or the editor takes them (`Frame::take_keys`), as for Esc to close a panel over it. Its
 update is tested without a window (`Frame::detached`, with `plugframe::NoHost`). An app opens the same editor in a
 window of its own (`EguiEditor::run`), which takes the keys and the files dropped on it; the app's menu bar, files and

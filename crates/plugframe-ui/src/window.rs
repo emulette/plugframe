@@ -1,6 +1,6 @@
 //! The editor's windows, made by baseview, in which egui lays out the plugin's editor and the system's renderer draws
-//! it: the editor in the host's view, the editor in a window of its own (an app's), and the windows the editor opens
-//! beside it. This module decides when to draw:
+//! it: the editor in the host's view, the editor in a window of its own (an app's), the windows the editor opens beside
+//! it, and the popups it opens outside it. This module decides when to draw:
 //!
 //! - when input arrives, or egui asks for another frame now (an animation);
 //! - when egui asked for another frame after a delay, or a parameter's value changed, as the host automates it, which a
@@ -24,13 +24,13 @@
 //! window of the editor's own the keys go to egui, and on macOS the app's menus take their shortcuts first, as AppKit
 //! offers them; files dragged over it reach egui as `RawInput::hovered_files` and `dropped_files`.
 //!
-//! What the editor asks for besides drawing (a new size, a menu, something to run after the frame, a window beside it)
-//! is done once the frame is drawn, outside egui and the editor's own state: a menu or a dialog waits for the user, and
+//! What the editor asks for besides drawing (a new size, a menu, something to run after the frame, a window beside it, a
+//! popup) is done once the frame is drawn, outside egui and the editor's own state: a menu or a dialog waits for the user, and
 //! the window may draw meanwhile. The windows an editor opens close with the window that opened them. No frame is drawn
 //! within another, as within the resize a frame asks for: the size that resize brings is drawn once the frame is done.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use baseview::dpi::{LogicalSize, PhysicalPosition};
@@ -44,18 +44,19 @@ use egui::{
     Context, HoveredFile, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2,
     RawInput, Rect, TouchPhase, Ui, Vec2, ViewportId, pos2, vec2,
 };
-use keyboard_types::{Key, KeyState, KeyboardEvent};
+use keyboard_types::{Key, KeyState, KeyboardEvent, NamedKey};
 use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits, panics};
 
 use crate::drawing::Drawing;
 use crate::edges;
 use crate::errors;
-use crate::frame::{After, Asked, AskedWindow, Frame};
+use crate::frame::{After, Asked, AskedPopup, AskedWindow, Frame, PopupsClosed};
 use crate::input::{self, Typed};
 use crate::platform::clipboard;
 use crate::platform::renderer::Renderer;
 use crate::platform::view;
 use crate::platform::view::ParentView;
+use crate::popups::{Drag, Group, Shown};
 use crate::resizing::{Asker, Learnt, Sizing};
 use crate::scaling::Scaling;
 
@@ -116,6 +117,22 @@ pub(crate) enum Kind<S> {
         floated: Cell<bool>,
         /// What the window that opened it knows of it.
         tracked: Rc<Tracked>,
+    },
+    /// A popup the editor opened outside it, `depth` popups under the root of its group, laid out by its own update.
+    Popup {
+        update: RefCell<Box<Update<S>>>,
+        depth: usize,
+        /// The group it is in, which the window that opened the root keeps.
+        group: Weak<Group>,
+        /// What the group knows of it.
+        shown: Rc<Shown>,
+        /// The window that opened it, and the rectangle in its view, in logical pixels, it opens beside.
+        opener: PlatformHandle,
+        anchor: Rect,
+        /// Its size in logical pixels.
+        size: Vec2,
+        /// It opened from the editor in a host's view: the host's menus come before its keys.
+        in_host: bool,
     },
 }
 
@@ -330,7 +347,7 @@ fn host_menus<S>(kind: &Kind<S>) -> bool {
     match kind {
         Kind::Hosted { .. } => true,
         Kind::Standalone => false,
-        Kind::Beside { in_host, .. } => *in_host,
+        Kind::Beside { in_host, .. } | Kind::Popup { in_host, .. } => *in_host,
     }
 }
 
@@ -361,6 +378,8 @@ struct EditorWindow<S> {
     beside: Besides,
     /// What the editor's window knows of its size between frames; a window beside it keeps its own size.
     sizing: Rc<Sizing>,
+    /// The popups this window opened, and those under them; none for a popup, whose popups are its group's.
+    popups: Option<Rc<Group>>,
     /// How many frames the editor had drawn as this window, beside it, last drew.
     followed: Cell<u64>,
     /// The parameters' normalized values the last frame showed.
@@ -419,6 +438,22 @@ impl<S: 'static> EditorWindow<S> {
             tracked.open.set(true);
             *tracked.handle.borrow_mut() = Some(window.platform_handle());
         }
+        // A popup goes where it opens, as it is, before it first shows.
+        if let Kind::Popup {
+            shown,
+            opener,
+            anchor,
+            size,
+            depth,
+            ..
+        } = &kind
+        {
+            shown.open.set(true);
+            *shown.handle.borrow_mut() = Some(window.platform_handle());
+            view::place_popup(&window, opener, *anchor, *size, *depth > 0);
+        }
+        let popups = (!matches!(kind, Kind::Popup { .. }))
+            .then(|| Rc::new(Group::new(window.platform_handle())));
         if let Some(style) = &content.borrow().style {
             style(&egui);
         }
@@ -441,6 +476,7 @@ impl<S: 'static> EditorWindow<S> {
             kind,
             beside,
             sizing,
+            popups,
             followed: Cell::new(0),
             shown: RefCell::new(Vec::new()),
             redraw_at: Cell::new(None),
@@ -469,7 +505,7 @@ impl<S: 'static> EditorWindow<S> {
     /// Whether this window is the editor itself, in the host's view or a window of its own, whose size and zoom the
     /// editor keeps.
     fn is_editor(&self) -> bool {
-        !matches!(self.kind, Kind::Beside { .. })
+        matches!(self.kind, Kind::Hosted { .. } | Kind::Standalone)
     }
 
     /// Draws a frame as `frame` does, and logs the first that fails.
@@ -590,6 +626,8 @@ impl<S: 'static> EditorWindow<S> {
             after: Vec::new(),
             windows: Vec::new(),
             closing: Vec::new(),
+            popup: None,
+            popups_closed: None,
             keys: false,
         };
         let output = {
@@ -602,7 +640,9 @@ impl<S: 'static> EditorWindow<S> {
                 self.followed.set(content.drawn);
             }
             let mut beside_update = match &self.kind {
-                Kind::Beside { update, .. } => Some(update.borrow_mut()),
+                Kind::Beside { update, .. } | Kind::Popup { update, .. } => {
+                    Some(update.borrow_mut())
+                }
                 Kind::Hosted { .. } | Kind::Standalone => None,
             };
             // Each pass starts from the limits the frame started with, as from its size and zoom: a zoom a pass asks
@@ -657,6 +697,10 @@ impl<S: 'static> EditorWindow<S> {
                 asked.after.extend(pass.after);
                 asked.windows.extend(pass.windows);
                 asked.closing.extend(pass.closing);
+                if pass.popup.is_some() {
+                    asked.popup = pass.popup;
+                }
+                asked.popups_closed = asked.popups_closed.max(pass.popups_closed);
                 asked.keys |= pass.keys;
             })
         };
@@ -710,7 +754,11 @@ impl<S: 'static> EditorWindow<S> {
             self.egui.options_mut(|options| options.zoom_factor = zoom);
             self.window.request_redraw();
         }
-        if let Some(size) = asked.resize {
+        // A popup keeps the size it opened at.
+        if let Some(size) = asked
+            .resize
+            .filter(|_| !matches!(self.kind, Kind::Popup { .. }))
+        {
             // A size the window has already brings no answer from the host.
             if self.is_editor() && (size - in_view).abs().max_elem() > 0.5 {
                 self.sizing.asking(asker, size, in_view);
@@ -755,6 +803,109 @@ impl<S: 'static> EditorWindow<S> {
         for window in asked.windows {
             self.open_beside(window);
         }
+        if let Some(closed) = asked.popups_closed {
+            self.close_popups(closed);
+        }
+        if let Some(popup) = asked.popup {
+            self.open_popup(popup);
+        }
+    }
+
+    /// The group of the popups this window opens, and how many popups under the root one it opens is.
+    fn popup_group(&self) -> Option<(Rc<Group>, usize)> {
+        match &self.kind {
+            Kind::Popup { group, depth, .. } => Some((group.upgrade()?, depth + 1)),
+            Kind::Hosted { .. } | Kind::Standalone | Kind::Beside { .. } => {
+                Some((Rc::clone(self.popups.as_ref()?), 0))
+            }
+        }
+    }
+
+    /// Closes the popups `closed` says, from this window: from one that is not a popup, every popup it opened.
+    fn close_popups(&self, closed: PopupsClosed) {
+        let Some((group, next)) = self.popup_group() else {
+            return;
+        };
+        let from = match closed {
+            PopupsClosed::All => 0,
+            PopupsClosed::This => next.saturating_sub(1),
+            PopupsClosed::Child => next,
+        };
+        group.close_from(from);
+    }
+
+    /// Opens `asked` from this window, at the editor's zoom, closing the popups this window opened before.
+    fn open_popup(&self, asked: AskedPopup<S>) {
+        let Some((group, depth)) = self.popup_group() else {
+            return;
+        };
+        group.close_from(depth);
+        let zoom = self.egui.zoom_factor();
+        let size = asked.size * zoom;
+        let settings = WindowSettings::new()
+            .with_title(errors::TITLE)
+            .with_size(logical(size))
+            .with_resizable(false);
+        let shown = Rc::new(Shown::default());
+        let kind = Kind::Popup {
+            update: RefCell::new(asked.update),
+            depth,
+            group: Rc::downgrade(&group),
+            shown: Rc::clone(&shown),
+            opener: self.window.platform_handle(),
+            anchor: Rect::from_min_size(
+                (asked.anchor.min.to_vec2() * zoom).to_pos2(),
+                asked.anchor.size() * zoom,
+            ),
+            size,
+            in_host: host_menus(&self.kind),
+        };
+        if depth == 0 {
+            group.opening_root(&self.window, zoom);
+        }
+        let opened = create(
+            settings,
+            Host::default(),
+            Rc::clone(&self.content),
+            self.context.clone(),
+            kind,
+            Besides::default(),
+            Rc::default(),
+        )
+        .and_then(|window| window.show().map(|()| window).map_err(not_opened));
+        match opened {
+            Ok(window) => group.add(depth, window, shown),
+            Err(error) => log::error!("{error}"),
+        }
+    }
+
+    /// Gives this popup the pointer pressed in the window that opened its group, if it is over it: where it moved, and
+    /// its release, which the popup's update takes as it will.
+    fn dragged_over(&self, drag: Drag) {
+        let Some(at) = view::pointer_in_view(&self.window) else {
+            if self.pointer.take().is_some() {
+                self.push(egui::Event::PointerGone);
+                self.window.request_redraw();
+            }
+            return;
+        };
+        let pos = (at.to_vec2() / self.egui.zoom_factor()).to_pos2();
+        self.pointer.set(Some(pos));
+        self.push(egui::Event::PointerMoved(pos));
+        if drag == Drag::Released {
+            self.push(egui::Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: self.modifiers.get(),
+            });
+        }
+        self.window.request_redraw();
+    }
+
+    /// The popups this window opened, if any is open.
+    fn popups_open(&self) -> Option<&Rc<Group>> {
+        self.popups.as_ref().filter(|group| group.is_open())
     }
 
     /// Closes this window if it is a window beside the editor titled `title`, or else asks the open window of that title
@@ -853,6 +1004,15 @@ impl<S: 'static> EditorWindow<S> {
             } => {
                 self.set_modifiers(&modifiers);
                 self.pointer_to(position);
+                if let Some(group) = self.popups_open()
+                    && view::mouse_pressed()
+                {
+                    group.drag(Drag::Moved);
+                }
+            }
+            // A press in a window whose popups are open closes them, and goes no further.
+            MouseEvent::ButtonPressed { .. } if self.popups_open().is_some() => {
+                self.close_popups(PopupsClosed::All);
             }
             MouseEvent::ButtonPressed { button, modifiers } => {
                 // A click in the editor that takes the keys takes the keyboard back from the host's window.
@@ -863,6 +1023,9 @@ impl<S: 'static> EditorWindow<S> {
                 self.button(button, true, &modifiers);
             }
             MouseEvent::ButtonReleased { button, modifiers } => {
+                if let Some(group) = self.popups_open() {
+                    group.drag(Drag::Released);
+                }
                 self.button(button, false, &modifiers);
             }
             MouseEvent::WheelScrolled { delta, modifiers } => {
@@ -945,6 +1108,14 @@ impl<S: 'static> EditorWindow<S> {
     /// Passes a key to egui: in the host's view only to the field being typed in, if there is one, or while the editor
     /// takes the keys, and otherwise to the host.
     fn on_key(&self, event: KeyboardEvent) -> EventStatus {
+        // Esc closes the popups, from the deepest, which has the keys.
+        if matches!(self.kind, Kind::Popup { .. })
+            && event.state == KeyState::Down
+            && event.key == Key::Named(NamedKey::Escape)
+        {
+            self.close_popups(PopupsClosed::All);
+            return EventStatus::Captured;
+        }
         if matches!(self.kind, Kind::Hosted { .. })
             && !self.keys.get()
             && !self.egui.egui_wants_keyboard_input()
@@ -1057,10 +1228,12 @@ impl<S: 'static> EditorWindow<S> {
 }
 
 impl<S> Drop for EditorWindow<S> {
-    /// A window beside the editor tells the one that opened it that it closed.
+    /// A window beside the editor, or a popup, tells the one that opened it that it closed.
     fn drop(&mut self) {
-        if let Kind::Beside { tracked, .. } = &self.kind {
-            tracked.open.set(false);
+        match &self.kind {
+            Kind::Beside { tracked, .. } => tracked.open.set(false),
+            Kind::Popup { shown, .. } => shown.open.set(false),
+            Kind::Hosted { .. } | Kind::Standalone => {}
         }
     }
 }
@@ -1137,6 +1310,18 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
             {
                 self.close_beside();
                 return;
+            }
+            if let Kind::Popup { shown, .. } = &self.kind {
+                if shown.close.get() {
+                    self.window.request_close();
+                    return;
+                }
+                if let Some(drag) = shown.drag.take() {
+                    self.dragged_over(drag);
+                }
+            }
+            if let Some(group) = &self.popups {
+                group.check(&self.window, self.egui.zoom_factor());
             }
             if !view::window_shows(&self.window) {
                 return;

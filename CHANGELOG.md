@@ -24,6 +24,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   asked for, as an `AskedMenu` whose items it reads and one of which it chooses, running `chosen`;
   `Frame::run_after` runs what it asked to run after the frame; `Frame::take_windows` gives each window it asked to
   open, as an `AskedWindow` it draws with the window's update in a detached frame of its own.
+- `plugframe-ui`: popups outside the editor's window that the editor draws with egui, as menus of its own and their
+  submenus, which a small window does not cut: `Frame::open_popup` opens one under a rectangle of the editor, or a
+  popup's child beside its row, on the screen the anchor is on, at the editor's zoom. The deepest takes the keys; they
+  close on Esc, on a click outside them, when the keys go elsewhere, and when the editor's window closes, moves or
+  zooms, or with `Frame::close_popups`, `close_popup` and `close_child_popup`. A press in the editor dragged to a popup
+  goes on in it, its release there choosing. A test takes the popup a detached frame asked for with
+  `Frame::take_popup`, and reads which it closed with `Frame::asked_popups_closed`.
 - VST3: the log has each edit of the editor's begin and end, the thread each came on, how many values it sent, and how
   many the host sent the parameter meanwhile, in process calls and through `setParamNormalized`, for finding out why a
   host in a touch or latch mode records no edits and sends the parameter back to its automation's value, as REAPER is

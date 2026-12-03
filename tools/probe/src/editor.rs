@@ -3,8 +3,9 @@
 //! each of which reaches the host as edits; the peak of the last clip analysed; and what the processor last saw of the
 //! host, drawn again only when what it shows changed. Its layout is in points, and its zoom follows its size: dragged
 //! larger, it draws larger, and its sizes are presets of the zoom, fitted to the screen. It opens at the zoom the plugin
-//! keeps, an About window beside it, and a panel over itself that takes the keys; it shows whether the host refused the
-//! size it last asked for, gave it another, or the user dragged it. While Move Gain is on, it moves the gain itself.
+//! keeps, an About window beside it, a panel over itself that takes the keys, and a menu of its own in popups outside
+//! itself; it shows whether the host refused the size it last asked for, gave it another, or the user dragged it. While
+//! Move Gain is on, it moves the gain itself.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -14,6 +15,7 @@ use plugframe_ui::egui::{self, Ui, Vec2, vec2};
 use plugframe_ui::{EguiEditor, Frame, widgets};
 
 use crate::analysis::LastPeak;
+use crate::popup_menu::{self, Menu};
 use crate::seen::Seen;
 use crate::{BYPASS, GAIN, KEY, LOOKAHEAD, MOVE_GAIN, PRESETS};
 
@@ -55,6 +57,8 @@ pub struct Shown {
     text: String,
     /// The editor's own edit of the gain is under way.
     moving: bool,
+    /// The menu in popups.
+    pub(crate) menu: Menu,
 }
 
 /// The editor, opening at the zoom `zoom` holds, showing `last_peak` and `seen`.
@@ -75,6 +79,7 @@ pub fn editor(
         keys: Vec::new(),
         text: String::new(),
         moving: false,
+        menu: Menu::default(),
     };
     plugframe_ui::editor(POINTS, shown, update)
         .with_zoom(opening)
@@ -126,7 +131,12 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
             if ui.button("Panel").clicked() {
                 shown.panel = true;
             }
+            popup_menu::button(ui, shown, frame);
         });
+        ui.label(format!(
+            "The menu's item last chosen: {}",
+            shown.menu.chosen.unwrap_or("none")
+        ));
         ui.label(match frame.fit_size() {
             Some(fit) => format!("Fits the screen up to {:.0} by {:.0}", fit.x, fit.y),
             None => "On no screen".to_owned(),

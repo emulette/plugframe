@@ -1,6 +1,9 @@
-//! Where a window the editor opens beside it goes on the screen.
+//! Where a window the editor opens beside it, and a popup it opens, go on the screen.
 
 use egui::{Pos2, Rect, Vec2, pos2};
+
+/// How far a popup stays from the edges of the screen's work area, in logical pixels.
+pub(crate) const MARGIN: f32 = 4.0;
 
 /// The top left corner of a window `size` large, beside the window `over` that opened it, both with y down and the
 /// window's frame included, within the work area `work` of the screen `over` is on: to the right of `over`, or to its
@@ -16,6 +19,44 @@ pub(crate) fn beside(work: Rect, over: Rect, size: Vec2) -> Pos2 {
     };
     let y = over.min.y.min(work.max.y - size.y);
     pos2(x.max(work.min.x), y.max(work.min.y))
+}
+
+/// Where a popup `size` large goes, under the rectangle `anchor` in the editor, both with y down, within the work area
+/// `work` of the screen the anchor is on: its top left corner at the anchor's bottom left, or its bottom left at the
+/// anchor's top left where it has no room below and more above; no larger than the work area less `margin` on each
+/// side, and moved in as far as it must to stay within that.
+pub(crate) fn popup(work: Rect, anchor: Rect, size: Vec2, margin: f32) -> Rect {
+    let room = work.shrink(margin);
+    let size = size.min(room.size());
+    let below = room.max.y - anchor.max.y;
+    let above = anchor.min.y - room.min.y;
+    let y = if size.y > below && above > below {
+        anchor.min.y - size.y
+    } else {
+        anchor.max.y
+    };
+    within(room, pos2(anchor.min.x, y), size)
+}
+
+/// Where a popup `size` large goes that a popup opens beside its row `row`, both with y down, within the work area
+/// `work` of the screen the row is on: to the right of the row, or to its left where it has no room on the right and
+/// more on the left, its top along the row's; as large, and moved in, as `popup` has it.
+pub(crate) fn under_popup(work: Rect, row: Rect, size: Vec2, margin: f32) -> Rect {
+    let room = work.shrink(margin);
+    let size = size.min(room.size());
+    let right = room.max.x - row.max.x;
+    let left = row.min.x - room.min.x;
+    let x = if size.x > right && left > right {
+        row.min.x - size.x
+    } else {
+        row.max.x
+    };
+    within(room, pos2(x, row.min.y), size)
+}
+
+/// A rectangle `size` large at `corner`, moved in as far as it must to stay within `room`, which is at least as large.
+fn within(room: Rect, corner: Pos2, size: Vec2) -> Rect {
+    Rect::from_min_size(corner.min(room.max - size).max(room.min), size)
 }
 
 #[cfg(test)]
@@ -86,6 +127,91 @@ mod tests {
         assert_eq!(
             beside(work, rect(3000.0, 100.0, 300.0, 300.0), ABOUT),
             pos2(2680.0, 100.0)
+        );
+    }
+
+    const MENU: Vec2 = vec2(200.0, 300.0);
+
+    #[test]
+    fn a_popup_opens_under_its_anchor() {
+        assert_eq!(
+            popup(WORK, rect(100.0, 200.0, 80.0, 20.0), MENU, MARGIN),
+            rect(100.0, 220.0, 200.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn a_popup_with_no_room_below_and_more_above_opens_over_its_anchor() {
+        assert_eq!(
+            popup(WORK, rect(100.0, 700.0, 80.0, 20.0), MENU, MARGIN),
+            rect(100.0, 400.0, 200.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn a_popup_with_less_room_above_stays_under_its_anchor_moved_up_onto_the_screen() {
+        assert_eq!(
+            popup(
+                WORK,
+                rect(100.0, 400.0, 80.0, 20.0),
+                vec2(200.0, 600.0),
+                MARGIN
+            ),
+            rect(100.0, 296.0, 200.0, 600.0)
+        );
+    }
+
+    #[test]
+    fn a_popup_at_the_screen_s_right_edge_moves_in_by_the_margin() {
+        assert_eq!(
+            popup(WORK, rect(1400.0, 200.0, 30.0, 20.0), MENU, MARGIN),
+            rect(1236.0, 220.0, 200.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn a_popup_larger_than_the_screen_shrinks_to_it_less_the_margins() {
+        assert_eq!(
+            popup(
+                WORK,
+                rect(100.0, 200.0, 80.0, 20.0),
+                vec2(200.0, 2000.0),
+                MARGIN
+            ),
+            rect(100.0, 29.0, 200.0, 867.0)
+        );
+    }
+
+    #[test]
+    fn a_popup_opens_on_the_screen_its_anchor_is_on() {
+        let work = rect(1440.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(
+            popup(work, rect(1500.0, 100.0, 80.0, 20.0), MENU, MARGIN),
+            rect(1500.0, 120.0, 200.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn a_popup_under_a_popup_opens_to_the_right_of_its_row() {
+        assert_eq!(
+            under_popup(WORK, rect(100.0, 260.0, 200.0, 20.0), MENU, MARGIN),
+            rect(300.0, 260.0, 200.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn a_popup_under_a_popup_with_no_room_on_the_right_opens_to_the_left() {
+        assert_eq!(
+            under_popup(WORK, rect(1100.0, 260.0, 200.0, 20.0), MENU, MARGIN),
+            rect(900.0, 260.0, 200.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn a_popup_under_a_popup_near_the_bottom_moves_up_onto_the_screen() {
+        assert_eq!(
+            under_popup(WORK, rect(100.0, 800.0, 200.0, 20.0), MENU, MARGIN),
+            rect(300.0, 596.0, 200.0, 300.0)
         );
     }
 }
