@@ -1,6 +1,6 @@
 # plugframe-clap
 
-The CLAP adapter of [plugframe](https://github.com/emulette/plugframe/blob/v0.1.3/README.md): it gives a plugframe plugin to CLAP hosts, on
+The CLAP adapter of [plugframe](https://github.com/emulette/plugframe/blob/v0.1.4/README.md): it gives a plugframe plugin to CLAP hosts, on
 [clack](https://github.com/prokopyl/clack) (MIT OR Apache-2.0).
 
 A plugin implements `plugframe::Plugin` and this crate's `ClapPlugin` (its id, description and features), and exports
@@ -21,7 +21,7 @@ presets through a preset-discovery provider and preset-load; the state, a preset
 context says; the latency, the tail, the render mode and the editor. `cargo plugframe bundle` makes the `.clap` bundle
 and `cargo plugframe validate` checks it with clap-validator.
 
-plugframe 0.1.3 builds for macOS on Apple Silicon and Windows x64 with Rust 1.99 or newer. The
-[README](https://github.com/emulette/plugframe/blob/v0.1.3/README.md) has the whole picture, and [`llms.txt`](https://github.com/emulette/plugframe/blob/v0.1.3/llms.txt) the API's contract.
+plugframe 0.1.4 builds for macOS on Apple Silicon and Windows x64 with Rust 1.99 or newer. The
+[README](https://github.com/emulette/plugframe/blob/v0.1.4/README.md) has the whole picture, and [`llms.txt`](https://github.com/emulette/plugframe/blob/v0.1.4/llms.txt) the API's contract.
 
 Licensed under either the Apache License, Version 2.0 or the MIT license, at your option.

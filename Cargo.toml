@@ -7,7 +7,7 @@ exclude = ["fuzz"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT OR Apache-2.0"
@@ -15,12 +15,12 @@ readme = "README.md"
 repository = "https://github.com/emulette/plugframe"
 
 [workspace.dependencies]
-plugframe = { path = "crates/plugframe", version = "=0.1.3" }
-plugframe-glue = { path = "crates/plugframe-glue", version = "=0.1.3" }
-plugframe-ui = { path = "crates/plugframe-ui", version = "=0.1.3" }
-plugframe-clap = { path = "crates/plugframe-clap", version = "=0.1.3" }
-plugframe-vst3 = { path = "crates/plugframe-vst3", version = "=0.1.3" }
-plugframe-test-host = { path = "tools/test-host", version = "=0.1.3" }
+plugframe = { path = "crates/plugframe", version = "=0.1.4" }
+plugframe-glue = { path = "crates/plugframe-glue", version = "=0.1.4" }
+plugframe-ui = { path = "crates/plugframe-ui", version = "=0.1.4" }
+plugframe-clap = { path = "crates/plugframe-clap", version = "=0.1.4" }
+plugframe-vst3 = { path = "crates/plugframe-vst3", version = "=0.1.4" }
+plugframe-test-host = { path = "tools/test-host", version = "=0.1.4" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
