@@ -11,7 +11,10 @@ renders and chooses presets, and quits; this reads the renders and checks:
 - presets: REAPER's preset menu lists the VST3 plugin's Quiet and Look ahead, and choosing each, a new instance's first
   choice among them, sets the parameters (REAPER has no CLAP preset discovery);
 - reopen: a project saved after choosing a preset (setting the lookahead, for CLAP) and editing the gain opens again
-  with the edit.
+  with the edit;
+- touch: playing in Touch while the open editor moves the gain itself, an edit a second, writes points to the gain's
+  envelope, as the user's drag of the knob does. The probe's log has each edit's begin and end, and for VST3 how many
+  values REAPER sent the gain back meanwhile.
 
 The configuration takes REAPER's licence and audio devices (CoreAudio's on macOS, the audioconfig section on Windows)
 from the user's REAPER folder, if there are any, so that REAPER asks nothing as it starts. The folder is kept, its path
@@ -222,6 +225,11 @@ def check_reopen(fields: list[str]) -> tuple[bool, str]:
     return ok, f"gain and lookahead {got}, edited to {REOPENED}"
 
 
+def check_touch(fields: list[str]) -> tuple[bool, str]:
+    before, after = int(fields[0]), int(fields[1])
+    return after > before, f"the gain's envelope had {before} points, and {after} after the editor's edits"
+
+
 def report(work: Path) -> bool:
     results = work / "results.txt"
     if not results.exists():
@@ -243,6 +251,8 @@ def report(work: Path) -> bool:
             presets.setdefault(fields[0], []).append(fields[1:])
         elif kind == "reopen":
             checks.append(("reopen", fields[0], *check_reopen(fields[1:])))
+        elif kind == "touch":
+            checks.append(("touch", fields[0], *check_touch(fields[1:])))
         elif kind == "error":
             checks.append(("error", fields[0], False, fields[1]))
     for format_name, chosen in presets.items():

@@ -29,10 +29,11 @@ Probe\Logs\plugframe Probe.log` on Windows.
 What the validators and plughost cannot show. Each check names what to do and what to see.
 
 On macOS and Windows, `python3 tools/probe/reaper/run.py` (`python` on Windows) makes the checks REAPER can script, in
-its VST3 and CLAP formats: the automation and the null at each lookahead from renders, REAPER's factory preset menu,
-and a project reopened after a preset and an edit. It builds the probe and runs REAPER with a configuration of its own,
-whose only plug-ins are the probe's bundles, so the REAPER you use keeps its settings; it takes REAPER's licence and
-audio devices from your REAPER folder, so that REAPER asks nothing as it starts.
+its VST3 and CLAP formats: the automation and the null at each lookahead from renders, REAPER's factory preset menu, a
+project reopened after a preset and an edit, and the editor's own edits of the gain recorded in Touch. It builds the
+probe and runs REAPER with a configuration of its own, whose only plug-ins are the probe's bundles, so the REAPER you
+use keeps its settings; it takes REAPER's licence and audio devices from your REAPER folder, so that REAPER asks nothing
+as it starts.
 
 Every host:
 
@@ -54,19 +55,25 @@ Every host:
   right has no room, on the screen either way), in front of it; clicking it again brings that window to the front;
   closed by its own button, or by a click in it or Esc, it opens again; hiding or closing the editor hides or closes it
   too.
-- Resize: dragging the editor's bottom right grip, or its right or bottom edge, resizes it between its size at the zoom
-  chosen and three times its size at 100% (Logic's AU and Pro Tools' AAX too, which have no window edges that resize
-  it). At 150% the least size is 540 by 540 from the next frame on: a drag stops there, in the editor's edges and a VST3
-  or CLAP host's window's, without snapping back.
+- Resize: dragging the editor's bottom right grip, or its right or bottom edge, resizes it between its size at 100% and
+  three times it, keeping its proportions, and the editor draws larger as it grows: its zoom follows its size (Logic's
+  AU and Pro Tools' AAX too, which have no window edges that resize it). In a host that keeps neither the proportions
+  nor the least size, as REAPER, the editor is drawn smaller, not cut.
 - Fit: on a small screen (Windows at 200%, a 1366 by 768 screen), 200% asks for no more than the panel's fit, and the
   editor stays on the screen. With the host's window moved to the screen's right half, the fit is what is left from
   its top left corner to the screen's right and bottom edges, and 200% stays on the screen.
-- Zoom: dragged larger at 100%, 150% makes that size half as large again, within its limits.
+- Sizes: 100%, 150% and 200% ask for the editor's size at 100% times that, fitted to the screen in its proportions;
+  the size chosen lights while the editor is at it.
 - Size answer: a drag of the editor's or the window's edges shows "dragged"; a size the host refuses shows "refused",
-  and the editor keeps its size.
+  and the editor keeps its size; a size the host takes but gives another for, as one that fits it to the screen, shows
+  "given another by the host".
 - Keys: with the Panel open, Esc closes it and the host does nothing with it (REAPER keeps its FX window open), and the
-  keys typed reach the panel (the log has them); with it closed, the space bar reaches the host. On Windows, after a
-  click in the host's window and one back in the panel, Esc still closes it.
+  panel shows the keys pressed and the text typed apart, which the log has too; with it closed, the space bar reaches
+  the host. On Windows, after a click in the host's window and one back in the panel, Esc still closes it.
+- Editor's edits recorded: with the track's automation in Touch or Latch, playing, turn Move Gain on with the editor
+  open; the editor moves the gain from -12 dB to 0 dB each second, and the host records it in the gain's envelope, the
+  knob not snapping back to the envelope while it moves. The log has each edit's begin and end, on which thread, and
+  for VST3 how many values the host sent the gain back meanwhile.
 
 Pro Tools (AAX, Pro Tools Developer):
 

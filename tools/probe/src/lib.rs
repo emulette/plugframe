@@ -30,7 +30,7 @@ use plugframe_vst3::Vst3Plugin;
 /// The lookahead choices, in samples.
 pub const LOOKAHEAD_SAMPLES: [u32; 3] = [0, 64, 256];
 
-const PARAMETERS: [Parameter; 3] = [
+const PARAMETERS: [Parameter; 4] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -52,6 +52,9 @@ const PARAMETERS: [Parameter; 3] = [
     .with_automation(Automation::ChangesLatency)
     .with_group("Timing"),
     Parameter::new("key", "Key", Range::Choice(&["Off", "Listen"]), 0.0).with_group("Key"),
+    Parameter::new("move_gain", "Move Gain", Range::Toggle, 0.0)
+        .with_automation(Automation::NotAutomatable)
+        .with_group("Checks"),
 ];
 /// The gain in dB.
 pub const GAIN: Param<f64> = Param::new(&PARAMETERS, 0);
@@ -60,6 +63,9 @@ pub const LOOKAHEAD: Param<usize> = Param::new(&PARAMETERS, 1);
 /// The key's choice: Off, or `KEY_LISTEN`, the key in place of the input.
 pub const KEY: Param<usize> = Param::new(&PARAMETERS, 2);
 pub const KEY_LISTEN: usize = 1;
+/// While on, the open editor moves the gain itself, an edit a second, as the user would: for a host's script to check
+/// what the host records of an editor's edits, which setting a parameter from the script does not pass through.
+pub const MOVE_GAIN: Param<bool> = Param::new(&PARAMETERS, 3);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
@@ -315,7 +321,7 @@ mod tests {
         let reopened = Probe::new();
         assert!(reopened.restore(&project, StateKind::Project).is_ok());
         let editor = reopened.editor().map(|editor| editor.size());
-        assert_eq!(editor, Some((540.0, 540.0)));
+        assert_eq!(editor, Some((540.0, 660.0)));
         // A state without a zoom, as 0.1.0 saved, opens at 100%; a zoom the probe never saves is refused.
         assert!(
             reopened
@@ -335,7 +341,7 @@ mod tests {
         );
         assert_eq!(
             earlier.editor().map(|editor| editor.size()),
-            Some((360.0, 360.0))
+            Some((360.0, 440.0))
         );
     }
 }

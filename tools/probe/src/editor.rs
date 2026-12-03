@@ -1,32 +1,40 @@
 //! The gain's editor: plugframe-ui's widgets bound to the gain (a slider), the lookahead (a button that opens the
-//! system's menu of its choices), the host's bypass (a check box) and the factory presets (a menu), each of which
-//! reaches the host as edits; the peak of the last clip analysed; and what the processor last saw of the host, drawn
-//! again only when what it shows changed. Its layout is in points, and it zooms: at 150% each point is 1.5 logical
-//! pixels, and the editor asks the host for its size times the change, fitted to the screen. It opens at the zoom the
-//! plugin keeps, an About window beside it, and a panel over itself that takes the keys; it shows whether the host
-//! refused the size it last asked for, or the user dragged it.
+//! system's menu of its choices), the key (another), the host's bypass (a check box) and the factory presets (a menu),
+//! each of which reaches the host as edits; the peak of the last clip analysed; and what the processor last saw of the
+//! host, drawn again only when what it shows changed. Its layout is in points, and its zoom follows its size: dragged
+//! larger, it draws larger, and its sizes are presets of the zoom, fitted to the screen. It opens at the zoom the plugin
+//! keeps, an About window beside it, and a panel over itself that takes the keys; it shows whether the host refused the
+//! size it last asked for, gave it another, or the user dragged it. While Move Gain is on, it moves the gain itself.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use plugframe::{ResizeLimits, Timecode, Transport};
+use plugframe::{Timecode, Transport};
 use plugframe_ui::egui::{self, Ui, Vec2, vec2};
 use plugframe_ui::{EguiEditor, Frame, widgets};
 
 use crate::analysis::LastPeak;
 use crate::seen::Seen;
-use crate::{BYPASS, GAIN, LOOKAHEAD, PRESETS};
+use crate::{BYPASS, GAIN, KEY, LOOKAHEAD, MOVE_GAIN, PRESETS};
 
-/// The editor's size in points.
-const POINTS: Vec2 = vec2(360.0, 360.0);
-/// The most the user may resize the editor to, in logical pixels: three times its size at 100%.
-const LARGEST: f64 = 1080.0;
-/// The zooms the editor offers.
+/// The editor's base size in points, its size at 100%.
+const POINTS: Vec2 = vec2(360.0, 440.0);
+/// The least and the most the user may resize the editor to, times its base size.
+const LEAST: f32 = 1.0;
+const MOST: f32 = 3.0;
+/// The sizes the editor offers, as zooms.
 const ZOOMS: [f32; 3] = [1.0, 1.5, 2.0];
 
 /// The About window's size, in logical pixels, and its title, which opens and closes it.
 const ABOUT: Vec2 = vec2(300.0, 120.0);
 const ABOUT_TITLE: &str = "About plugframe Probe";
+
+/// How long each of the editor's own edits of the gain lasts, and how often one starts, in seconds.
+const MOVE_SECONDS: f64 = 0.5;
+const MOVE_EVERY: f64 = 1.0;
+
+/// How many of the panel's last keys and its text it shows.
+const PANEL_KEYS: usize = 8;
 
 /// What the editor shows.
 pub struct Shown {
@@ -38,10 +46,15 @@ pub struct Shown {
     fitted: bool,
     /// The report as the last frame drew it.
     drawn: Vec<String>,
-    /// What the editor's size last did other than as asked: refused by the host, or dragged.
+    /// What the editor's size last did other than as asked: refused by the host, given another, or dragged.
     sizing: &'static str,
     /// The panel over the editor, which takes the keys, is open.
     panel: bool,
+    /// The keys the panel took, the last `PANEL_KEYS`, and the text typed into it.
+    keys: Vec<String>,
+    text: String,
+    /// The editor's own edit of the gain is under way.
+    moving: bool,
 }
 
 /// The editor, opening at the zoom `zoom` holds, showing `last_peak` and `seen`.
@@ -59,33 +72,42 @@ pub fn editor(
         drawn: Vec::new(),
         sizing: "nothing yet",
         panel: false,
+        keys: Vec::new(),
+        text: String::new(),
+        moving: false,
     };
     plugframe_ui::editor(POINTS, shown, update)
         .with_zoom(opening)
-        .with_resize_limits(limits(opening, None))
+        .with_scaling(LEAST, MOST)
         .redraw_when(|shown| report(shown) != shown.drawn)
 }
 
 fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     let current = ui.ctx().zoom_factor();
     shown.zoom.store(current.to_bits(), Ordering::Relaxed);
-    frame.set_resize_limits(limits(current, frame.fit_size()));
     // A size larger than the screen, as a zoom kept from a larger screen gives, is made to fit once as the editor opens.
     if !shown.fitted
         && let Some(fit) = frame.fit_size()
     {
         shown.fitted = true;
         if frame.size().x > fit.x || frame.size().y > fit.y {
-            frame.resize(frame.size().min(fit));
+            frame.scale_to(current);
         }
     }
     if frame.resize_refused() {
         shown.sizing = "refused";
         log::info!("The host refused the editor's size");
+    } else if frame.resize_adjusted() {
+        shown.sizing = "given another by the host";
+        log::info!(
+            "The host gave the editor {:?} for the size it asked",
+            frame.size()
+        );
     } else if frame.dragged() {
         shown.sizing = "dragged";
         log::info!("The editor's size was dragged to {:?}", frame.size());
     }
+    move_gain(ui, shown, frame);
     if shown.panel {
         // Esc closes the panel, not the host's window, in every host.
         frame.take_keys();
@@ -95,8 +117,8 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     }
     egui::CentralPanel::default().show(ui, |ui| {
         ui.heading("plugframe Probe");
+        sizes(ui, frame);
         ui.horizontal(|ui| {
-            zoom(ui, frame);
             widgets::presets(ui, frame, &PRESETS);
             if ui.button("About").clicked() {
                 frame.open_window(ABOUT_TITLE, ABOUT, about);
@@ -112,7 +134,9 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
         ui.label(format!("The size last: {}", shown.sizing));
         widgets::slider(ui, frame, GAIN);
         widgets::choice(ui, frame, LOOKAHEAD);
+        widgets::choice(ui, frame, KEY);
         widgets::toggle(ui, frame, BYPASS);
+        widgets::toggle(ui, frame, MOVE_GAIN);
         shown.drawn = report(shown);
         let (analysed, host) = shown.drawn.split_at(1);
         ui.label(&analysed[0]);
@@ -127,60 +151,81 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     }
 }
 
-/// The panel over the editor, which takes the keys while it is open: the keys typed show on it, and Esc or its button
-/// closes it.
+/// While Move Gain is on, the editor's own edit of the gain: from -12 dB to 0 dB over `MOVE_SECONDS`, each
+/// `MOVE_EVERY`, begun and ended as the user's drag is.
+fn move_gain(ui: &Ui, shown: &mut Shown, frame: &Frame<'_, Shown>) {
+    let context = frame.context();
+    let phase = ui.input(|input| input.time) % MOVE_EVERY;
+    let moving = context.value(MOVE_GAIN) && phase < MOVE_SECONDS;
+    if moving && !shown.moving {
+        context.begin(GAIN);
+        log::info!("The editor began moving the gain");
+    }
+    if moving {
+        context.set_value(GAIN, -12.0 + 12.0 * phase / MOVE_SECONDS);
+    } else if shown.moving {
+        context.end(GAIN);
+        log::info!("The editor ended moving the gain");
+    }
+    shown.moving = moving;
+    if context.value(MOVE_GAIN) {
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The panel over the editor, which takes the keys while it is open: the keys pressed and the text typed show on it,
+/// apart, and go to the log; Esc or its button closes it.
 fn panel(ui: &mut Ui, shown: &mut Shown) {
+    let (keys, text) = ui.input(|input| {
+        let mut keys = Vec::new();
+        let mut text = String::new();
+        for event in &input.events {
+            match event {
+                egui::Event::Key {
+                    key, pressed: true, ..
+                } => keys.push(key.name().to_owned()),
+                egui::Event::Text(typed) => text.push_str(typed),
+                _ => {}
+            }
+        }
+        (keys, text)
+    });
+    for key in &keys {
+        log::info!("The panel took the key {key}");
+    }
+    if !text.is_empty() {
+        log::info!("The panel took the text {text:?}");
+    }
+    shown.keys.extend(keys);
+    let over = shown.keys.len().saturating_sub(PANEL_KEYS);
+    shown.keys.drain(..over);
+    shown.text.push_str(&text);
+    let over = shown.text.chars().count().saturating_sub(PANEL_KEYS * 4);
+    shown.text = shown.text.chars().skip(over).collect();
     egui::Window::new("Panel")
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .show(ui.ctx(), |ui| {
             ui.label("The editor takes the keys: Esc closes this panel.");
-            let keys = ui.input(|input| {
-                input
-                    .events
-                    .iter()
-                    .filter_map(|event| match event {
-                        egui::Event::Key {
-                            key, pressed: true, ..
-                        } => Some(key.name()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-            });
-            if let Some(key) = keys.last() {
-                log::info!("The panel took the key {key}");
-            }
+            ui.label(format!("Keys: {}", shown.keys.join(" ")));
+            ui.label(format!("Text: {}", shown.text));
             if ui.button("Close").clicked() {
                 shown.panel = false;
             }
         });
 }
 
-/// How far the user may resize the editor at `zoom`, by its edges or a VST3 or CLAP host's window's: from its size at
-/// the zoom, no larger than `fit` where it is known, to three times its size at 100%, in logical pixels; the layout
-/// fills whatever size the window has.
-fn limits(zoom: f32, fit: Option<Vec2>) -> ResizeLimits {
-    let least = fit.map_or(POINTS * zoom, |fit| (POINTS * zoom).min(fit));
-    ResizeLimits {
-        min: (f64::from(least.x), f64::from(least.y)),
-        max: (LARGEST, LARGEST),
-        aspect_ratio: None,
-    }
-}
-
-/// The editor's size: a zoom chosen applies from the next frame, and the host is asked for the editor's size times the
-/// change, within the new zoom's limits.
-fn zoom(ui: &mut Ui, frame: &mut Frame<'_, Shown>) {
+/// The editor's sizes: each asks for its base size times the zoom, fitted to the screen, and the zoom follows.
+fn sizes(ui: &mut Ui, frame: &mut Frame<'_, Shown>) {
     let current = ui.ctx().zoom_factor();
     ui.horizontal(|ui| {
         ui.label("Size");
         for zoom in ZOOMS {
             let label = format!("{}%", (zoom * 100.0).round());
-            if ui.selectable_label(current == zoom, label).clicked() && current != zoom {
-                frame.set_zoom(zoom);
-                // The limits run to three times the size at 100% at every zoom, not the zoom's times the last.
-                frame.set_resize_limits(limits(zoom, frame.fit_size()));
+            let chosen = (current - zoom).abs() < 0.005;
+            if ui.selectable_label(chosen, label).clicked() {
+                frame.scale_to(zoom);
             }
         }
     });

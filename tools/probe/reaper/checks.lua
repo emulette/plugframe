@@ -1,7 +1,8 @@
 -- The probe's checks in REAPER that a script can make, run by run.py as REAPER starts. For each format it renders
 -- the gain automated in steps and the probe nulled against its input at each lookahead, chooses the factory presets
--- (VST3's: REAPER has no CLAP preset discovery), and saves and reopens a project; run.py reads the renders and
--- results.txt, a line of tab-separated fields each.
+-- (VST3's: REAPER has no CLAP preset discovery), saves and reopens a project, and plays in Touch while the open
+-- editor moves the gain itself, as the user would; run.py reads the renders and results.txt, a line of tab-separated
+-- fields each.
 -- The checks run in a coroutine that waits between steps, so that REAPER runs meanwhile: a CLAP plugin hears of a
 -- parameter the host sets only as the host processes it next.
 
@@ -26,6 +27,12 @@ local WAV_FLOAT = "ZXZhdyAAAQ=="
 
 -- How long to let REAPER run after it adds a plug-in or sets a parameter.
 local SETTLE_SECONDS = 0.5
+-- How long to play in Touch while the editor moves the gain: its edits come a second apart.
+local TOUCH_SECONDS = 4
+-- REAPER's track automation mode Touch, and TrackFX_Show's floating window shown and closed.
+local AUTOMATION_TOUCH = 2
+local SHOW_FLOATING = 3
+local CLOSE_FLOATING = 2
 
 -- Lets REAPER run for `seconds` before the checks go on.
 local function wait(seconds)
@@ -182,9 +189,33 @@ local function reopen(format)
   note("reopen", format.name, string.format("%.6f", gain), string.format("%.6f", lookahead))
 end
 
+-- The editor's own edits of the gain, recorded: in Touch, playing, the open editor moves the gain while Move Gain is
+-- on, and REAPER writes the gain's envelope as it does a knob the user drags. A script's TrackFX_SetParamNormalized
+-- does not pass through the plugin's edits, so the probe makes them. The envelope's points after it, and the gain
+-- REAPER reads at the end of the last edit, which a knob that snaps back to the envelope would not be at.
+local function touch(format)
+  clear()
+  local track = track_with(work .. "/dc.wav")
+  local fx = add_probe(track, format)
+  local gain = parameter(track, fx, "Gain")
+  local envelope = reaper.GetFXEnvelope(track, fx, gain, true)
+  local before = reaper.CountEnvelopePoints(envelope)
+  reaper.SetMediaTrackInfo_Value(track, "I_AUTOMODE", AUTOMATION_TOUCH)
+  reaper.TrackFX_Show(track, fx, SHOW_FLOATING)
+  wait(SETTLE_SECONDS)
+  reaper.OnPlayButton()
+  reaper.TrackFX_SetParamNormalized(track, fx, parameter(track, fx, "Move Gain"), 1)
+  wait(TOUCH_SECONDS)
+  reaper.TrackFX_SetParamNormalized(track, fx, parameter(track, fx, "Move Gain"), 0)
+  wait(SETTLE_SECONDS)
+  reaper.OnStopButton()
+  reaper.TrackFX_Show(track, fx, CLOSE_FLOATING)
+  note("touch", format.name, tostring(before), tostring(reaper.CountEnvelopePoints(envelope)))
+end
+
 local function all_checks()
   for _, format in ipairs(FORMATS) do
-    for _, check in ipairs({ automation, null, presets, reopen }) do
+    for _, check in ipairs({ automation, null, presets, reopen, touch }) do
       local ok, failure = pcall(check, format)
       if not ok then
         note("error", format.name, tostring(failure))
