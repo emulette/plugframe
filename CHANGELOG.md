@@ -13,7 +13,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   reads in each block as `Block::key`, in step with the block and not delayed by the latency; `None` while the host
   gives no key. VST3 gives it an auxiliary input bus, Sidechain, that the host turns on as the user picks a key; CLAP
   a second input port, Sidechain, that the host may turn off through `audio-ports-activation`; AU a second input
-  element, Sidechain; AAX Pro Tools' side-chain input, a mono key, on the track and in AudioSuite. The key is held
+  element, Sidechain; AAX Pro Tools' side-chain input, a mono key, on the track and in the processing AudioSuite
+  plugin (the analysis AudioSuite plugin takes none). The key is held
   before the outputs are written, so that a host that gives it in an output's buffer does not lose it.
   `AudioSlot::hold_key` and `Bypassable::hold_key` hold it for a wrapper's block.
 - `plugframe::testing::TestHost`, a host for a plugin's tests without a format: an instance of a given channels, role
