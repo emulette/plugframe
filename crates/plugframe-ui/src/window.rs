@@ -56,7 +56,7 @@ use crate::platform::clipboard;
 use crate::platform::renderer::Renderer;
 use crate::platform::view;
 use crate::platform::view::ParentView;
-use crate::resizing::{Asker, Sizing};
+use crate::resizing::{Asker, Learnt, Sizing};
 
 /// How often the window looks for a frame egui asked for after a delay, and for parameters the host changed.
 const CHECK: Duration = Duration::from_millis(16);
@@ -559,10 +559,10 @@ impl<S: 'static> EditorWindow<S> {
             shown.extend(self.values());
         }
         let fit = view::fit_size(&self.window);
-        let (refused, dragged) = if self.is_editor() {
+        let learnt = if self.is_editor() {
             self.sizing.frame(in_view)
         } else {
-            (false, false)
+            Learnt::default()
         };
         // Who asked for the size the frame asks the window to, if it asks.
         let mut asker = Asker::Editor;
@@ -595,8 +595,9 @@ impl<S: 'static> EditorWindow<S> {
             let limits = content.resize_limits.filter(|_| self.is_editor());
             self.egui.run_ui(input, |ui| {
                 let mut frame = Frame::new(&self.context, in_view, fit, zoom)
-                    .with_resize_refused(refused)
-                    .with_dragged(dragged);
+                    .with_resize_refused(learnt.refused)
+                    .with_dragged(learnt.dragged)
+                    .with_resize_adjusted(learnt.adjusted);
                 if let Some(limits) = limits {
                     frame = frame.with_resize_limits(limits);
                 }
@@ -697,7 +698,7 @@ impl<S: 'static> EditorWindow<S> {
             let resized = if matches!(self.kind, Kind::Hosted { .. }) {
                 self.window.resize(logical(size))
             } else {
-                view::resize_own_window(&self.window, size)
+                view::resize_own_window(&self.window, size).inspect(|()| self.sizing.accepted())
             };
             if let Err(error) = resized {
                 log::error!("{}: {error}", errors::EDITOR_NOT_RESIZED);

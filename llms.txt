@@ -131,6 +131,8 @@ edges in VST3 and CLAP hosts (AU and AAX hosts have none); the update lays out w
 had, which `frame.size()` gives in that frame on macOS and in a later one on Windows), and `frame.dragged()` that the
 size changed other than as the editor asked (the user dragged an edge, or the host gave a size of its own), each in the
 frame that follows alone: an editor that keeps the user's size with its state keeps `frame.size()` then.
+`frame.resize_adjusted()` says, with `dragged`, that the host took the size asked for but gave another while it
+answered, as a host that fits it to the screen does.
 `frame.set_resize_limits(limits)` changes them from the next frame on, for a least size that follows the view or the
 zoom; the size stays, and an editor outside them asks for one within with `frame.resize`. plugframe-ui's default feature
 `default-fonts` carries egui's fonts (about 1.4 MB); an editor that sets its own in `with_style` can turn it off.
@@ -160,7 +162,7 @@ app's menu bar takes its shortcuts with ⌘ first. Files dragged onto the window
 are the app's own.
 
 An editor's update is tested without a window: `Frame::detached(&context, size)` is a frame in none, at zoom 1 and on no
-screen unless `with_zoom`, `with_fit_size`, `with_resize_limits`, `with_resize_refused` and `with_dragged` say
+screen unless `with_zoom`, `with_fit_size`, `with_resize_limits`, `with_resize_refused`, `with_dragged` and `with_resize_adjusted` say
 otherwise, for a context made with `plugframe::NoHost` (no host: it takes no edits and refuses every resize):
 `EditorContext::new(Arc::new(Parameters::new(MyPlugin::PARAMETERS)), Rc::new(NoHost), ResetRequest::default())`. A frame
 `with_zoom` leaves the test's egui context at zoom 1: an update that reads `ctx.zoom_factor()` has the test set the same

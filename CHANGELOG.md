@@ -11,6 +11,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `OpenEditor::takes_keys` says whether the open editor takes the keys now, false by default; a `plugframe-ui` editor
   takes them while a field of it is typed in or it asks for them with `Frame::take_keys`.
+- `plugframe-ui`: `Frame::resize_adjusted` says the host took the size the editor last asked for but gave it another
+  while it answered, as a host that fits it to the screen does, which `Frame::dragged` says too;
+  `Frame::with_resize_adjusted` sets it on a detached frame.
 
 ### Fixed
 

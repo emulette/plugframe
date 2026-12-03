@@ -50,6 +50,8 @@ pub struct Frame<'a, S> {
     refused: bool,
     /// The editor's size changed since the frame before other than as the editor asked.
     dragged: bool,
+    /// That size is the host's, in place of the one the editor asked for.
+    adjusted: bool,
     /// The resize limits the editor has as the frame starts.
     limits: Option<ResizeLimits>,
     /// The zoom `set_zoom` asked for.
@@ -87,6 +89,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             zoom,
             refused: false,
             dragged: false,
+            adjusted: false,
             limits: None,
             zoom_to: None,
             resize: None,
@@ -140,6 +143,12 @@ impl<'a, S: 'static> Frame<'a, S> {
         self
     }
 
+    /// The frame, `resize_adjusted` saying `adjusted`.
+    pub fn with_resize_adjusted(mut self, adjusted: bool) -> Self {
+        self.adjusted = adjusted;
+        self
+    }
+
     /// The instance: its parameters, and the edits the host is told of.
     pub fn context(&self) -> &EditorContext {
         self.context
@@ -176,6 +185,13 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// size with its state keeps `size` then.
     pub fn dragged(&self) -> bool {
         self.dragged
+    }
+
+    /// Whether the host took the size the editor last asked for with `resize` but gave it another, as one that fits it
+    /// to the screen does: the new size came while the host answered, and `size` gives it. `dragged` says so too. In the
+    /// frame that first has the new size alone.
+    pub fn resize_adjusted(&self) -> bool {
+        self.adjusted
     }
 
     /// Asks the host to make the editor `size` logical pixels, once the frame is drawn: an editor that zooms asks for

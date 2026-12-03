@@ -1,10 +1,12 @@
-//! What an editor's window knows of its size between frames, for `Frame::resize_refused` and `Frame::dragged`.
+//! What an editor's window knows of its size between frames, for `Frame::resize_refused`, `Frame::dragged` and
+//! `Frame::resize_adjusted`.
 //!
 //! A size asked for reaches the window before the host answers: the window takes it, then baseview asks the host, and
 //! puts the window back to the size it had if the host refuses. On macOS the window is told of that size again; on
 //! Windows it is not, and a later frame finds the size it had. So a refusal is the host's answer, which the window's
 //! host callbacks note, and the way back to the size before it is no drag; a drag is any other new size than the one
-//! the editor asked for.
+//! the editor asked for. A host that takes the size may give another, as one that fits it to the screen does, while it
+//! answers: a new size other than the one asked for, before the frame after the answer, is the host's in its place.
 
 use std::cell::Cell;
 
@@ -19,13 +21,23 @@ pub(crate) enum Asker {
     Edges,
 }
 
-/// A size asked for that the host has not answered yet.
+/// A size asked for that no frame has seen the host's answer to yet.
 #[derive(Debug, Clone, Copy)]
 struct Asked {
     asker: Asker,
     size: Vec2,
     /// The size the window had as it was asked.
     before: Vec2,
+    /// The host took it.
+    taken: bool,
+}
+
+/// What a frame learns of its size: as `Frame::resize_refused`, `Frame::dragged` and `Frame::resize_adjusted` say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Learnt {
+    pub(crate) refused: bool,
+    pub(crate) dragged: bool,
+    pub(crate) adjusted: bool,
 }
 
 /// What an editor's window knows of its size between frames.
@@ -52,12 +64,18 @@ impl Sizing {
             asker,
             size,
             before,
+            taken: false,
         }));
     }
 
-    /// Notes that the host took the size asked for.
+    /// Notes that the host took the size asked for: it may have given another meanwhile, which the next frame finds.
     pub(crate) fn accepted(&self) {
-        self.asked.set(None);
+        if let Some(asked) = self.asked.get() {
+            self.asked.set(Some(Asked {
+                taken: true,
+                ..asked
+            }));
+        }
     }
 
     /// Notes that the host refused the size asked for: the window goes back to the size it had. An edge drag the host
@@ -71,28 +89,45 @@ impl Sizing {
         }
     }
 
-    /// For a frame that lays out `size` logical pixels: whether the host refused the size the editor asked for, and
-    /// whether the size changed since the frame before other than as the editor asked.
-    pub(crate) fn frame(&self, size: Vec2) -> (bool, bool) {
+    /// What a frame that lays out `size` logical pixels learns: whether the host refused the size the editor asked for,
+    /// whether the size changed since the frame before other than as the editor asked, and whether that size is the
+    /// host's in place of the one the editor asked for.
+    pub(crate) fn frame(&self, size: Vec2) -> Learnt {
         let refused = self.refused.take();
+        let unchanged = Learnt {
+            refused,
+            ..Learnt::default()
+        };
         let changed = self
             .drawn
             .replace(Some(size))
             .is_some_and(|drawn| !same(drawn, size));
         if !changed {
-            return (refused, false);
+            // An answer this frame finds the size as it was has had its size already.
+            if self.asked.get().is_some_and(|asked| asked.taken) {
+                self.asked.set(None);
+            }
+            return unchanged;
         }
         if self.reverting.take().is_some_and(|back| same(back, size)) {
-            return (refused, false);
+            return unchanged;
         }
-        match self.asked.get() {
+        let asked = self.asked.get();
+        match asked {
             // The size the editor asked for, which it keeps asking for until the host answers.
             Some(asked) if asked.asker == Asker::Editor && same(asked.size, size) => {
-                (refused, false)
+                if asked.taken {
+                    self.asked.set(None);
+                }
+                unchanged
             }
             _ => {
                 self.asked.set(None);
-                (refused, true)
+                Learnt {
+                    refused,
+                    dragged: true,
+                    adjusted: asked.is_some_and(|asked| asked.asker == Asker::Editor),
+                }
             }
         }
     }
@@ -107,9 +142,17 @@ mod tests {
     const START: Vec2 = vec2(800.0, 600.0);
     const ASKED: Vec2 = vec2(1000.0, 700.0);
 
+    fn learnt(refused: bool, dragged: bool, adjusted: bool) -> Learnt {
+        Learnt {
+            refused,
+            dragged,
+            adjusted,
+        }
+    }
+
     fn opened() -> Sizing {
         let sizing = Sizing::default();
-        assert_eq!(sizing.frame(START), (false, false));
+        assert_eq!(sizing.frame(START), learnt(false, false, false));
         sizing
     }
 
@@ -118,9 +161,9 @@ mod tests {
         // The window takes the size and draws it before the host answers.
         let sizing = opened();
         sizing.asking(Asker::Editor, ASKED, START);
-        assert_eq!(sizing.frame(ASKED), (false, false));
+        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
         sizing.accepted();
-        assert_eq!(sizing.frame(ASKED), (false, false));
+        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
     }
 
     #[test]
@@ -128,10 +171,10 @@ mod tests {
         // The window takes the size, draws it, and is put back and told so once the host refuses.
         let sizing = opened();
         sizing.asking(Asker::Editor, ASKED, START);
-        assert_eq!(sizing.frame(ASKED), (false, false));
+        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
         sizing.refused();
-        assert_eq!(sizing.frame(START), (true, false));
-        assert_eq!(sizing.frame(START), (false, false));
+        assert_eq!(sizing.frame(START), learnt(true, false, false));
+        assert_eq!(sizing.frame(START), learnt(false, false, false));
     }
 
     #[test]
@@ -139,55 +182,83 @@ mod tests {
         // The window is told of the size asked for again, and put back without being told.
         let sizing = opened();
         sizing.asking(Asker::Editor, ASKED, START);
-        assert_eq!(sizing.frame(ASKED), (false, false));
+        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
         sizing.refused();
-        assert_eq!(sizing.frame(ASKED), (true, false));
-        assert_eq!(sizing.frame(START), (false, false));
+        assert_eq!(sizing.frame(ASKED), learnt(true, false, false));
+        assert_eq!(sizing.frame(START), learnt(false, false, false));
     }
 
     #[test]
-    fn a_size_other_than_the_one_asked_for_is_dragged() {
-        // A host that took the size but gave another, or the user after the host took it.
+    fn a_size_other_than_the_one_asked_for_while_the_host_answers_is_the_host_s() {
+        // A host that gives another size before it answers, as the window is told of it within the request.
         let sizing = opened();
         sizing.asking(Asker::Editor, ASKED, START);
-        assert_eq!(sizing.frame(vec2(900.0, 650.0)), (false, true));
-        assert_eq!(sizing.frame(vec2(900.0, 650.0)), (false, false));
+        assert_eq!(sizing.frame(vec2(900.0, 650.0)), learnt(false, true, true));
+        assert_eq!(
+            sizing.frame(vec2(900.0, 650.0)),
+            learnt(false, false, false)
+        );
+    }
+
+    #[test]
+    fn a_size_the_host_gives_as_it_takes_the_one_asked_for_is_the_host_s() {
+        // The host took the size, and gave the window another within the request: the frame after sees that one.
+        let sizing = opened();
+        sizing.asking(Asker::Editor, ASKED, START);
+        sizing.accepted();
+        assert_eq!(sizing.frame(vec2(900.0, 650.0)), learnt(false, true, true));
+        // A drag after is the user's alone.
+        assert_eq!(sizing.frame(vec2(950.0, 650.0)), learnt(false, true, false));
+    }
+
+    #[test]
+    fn a_drag_after_the_host_took_the_size_is_the_user_s() {
+        let sizing = opened();
+        sizing.asking(Asker::Editor, ASKED, START);
+        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
+        sizing.accepted();
+        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
+        assert_eq!(sizing.frame(vec2(900.0, 650.0)), learnt(false, true, false));
     }
 
     #[test]
     fn a_new_size_nobody_asked_for_is_dragged() {
         // The host's window's edges, or the host's own size.
         let sizing = opened();
-        assert_eq!(sizing.frame(ASKED), (false, true));
-        assert_eq!(sizing.frame(ASKED), (false, false));
+        assert_eq!(sizing.frame(ASKED), learnt(false, true, false));
+        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
     }
 
     #[test]
     fn the_edges_the_editor_draws_drag_it() {
         let sizing = opened();
         sizing.asking(Asker::Edges, ASKED, START);
-        assert_eq!(sizing.frame(ASKED), (false, true));
+        assert_eq!(sizing.frame(ASKED), learnt(false, true, false));
         sizing.accepted();
-        assert_eq!(sizing.frame(ASKED), (false, false));
+        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
     }
 
     #[test]
     fn an_edge_drag_the_host_refuses_leaves_the_user_the_size_it_keeps() {
         let sizing = opened();
         sizing.asking(Asker::Edges, ASKED, START);
-        assert_eq!(sizing.frame(ASKED), (false, true));
+        assert_eq!(sizing.frame(ASKED), learnt(false, true, false));
         sizing.refused();
-        assert_eq!(sizing.frame(START), (false, true));
+        assert_eq!(sizing.frame(START), learnt(false, true, false));
     }
 
     #[test]
     fn a_window_of_its_own_takes_the_size_and_the_user_drags_it_later() {
-        // No host answers: the size asked for is the editor's until another comes.
+        // No host answers: the window takes the size at once.
         let sizing = opened();
         sizing.asking(Asker::Editor, ASKED, START);
-        assert_eq!(sizing.frame(ASKED), (false, false));
-        assert_eq!(sizing.frame(ASKED), (false, false));
-        assert_eq!(sizing.frame(vec2(1100.0, 700.0)), (false, true));
+        sizing.accepted();
+        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
+        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
+        assert_eq!(
+            sizing.frame(vec2(1100.0, 700.0)),
+            learnt(false, true, false)
+        );
     }
 
     #[test]
@@ -195,12 +266,12 @@ mod tests {
         // The window rounds the size to its pixels.
         let sizing = opened();
         sizing.asking(Asker::Editor, vec2(1000.4, 700.0), START);
-        assert_eq!(sizing.frame(ASKED), (false, false));
+        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
     }
 
     #[test]
     fn the_first_frame_has_no_size_before_it() {
         let sizing = Sizing::default();
-        assert_eq!(sizing.frame(ASKED), (false, false));
+        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
     }
 }
