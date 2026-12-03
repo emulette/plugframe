@@ -1,22 +1,42 @@
 //! The edges that resize the editor in a host's view: its right and bottom edges, and a grip at its bottom right corner,
 //! which the editor draws over itself when it has resize limits. AU and AAX hosts have no window edges that resize an
 //! editor, and these stand in for them; in VST3 and CLAP hosts they resize it as the window's edges do.
+//!
+//! A drag is measured on the screen where the system says where the pointer is: a host that moves the editor within
+//! its window as it resizes, as Logic Pro centres it in a window wider than it, moves it under the pointer, and the
+//! drag measured within the editor would follow the editor rather than the hand.
 
-use egui::{CursorIcon, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{CursorIcon, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use plugframe::ResizeLimits;
 
 /// How wide an edge is, in points.
 const EDGE: f32 = 4.0;
 /// How large the grip at the corner is, in points.
-const GRIP: f32 = 12.0;
+const GRIP: f32 = 16.0;
 /// How far the grip's lines stay from the editor's right and bottom, in points.
-const GRIP_INSET: f32 = 4.0;
+const GRIP_INSET: f32 = 3.0;
+/// How wide the grip's lines are, in points.
+const GRIP_LINE: f32 = 1.5;
+
+/// Where a drag started: the editor's size then, and the pointer on the screen, in logical pixels, where it is known.
+#[derive(Clone, Copy)]
+struct Start {
+    size: Vec2,
+    on_screen: Option<Pos2>,
+}
 
 /// Draws the edges over the editor that `ui` lays out, `size` logical pixels at egui's zoom `zoom`, and gives the size,
 /// in logical pixels within `limits`, that the user has dragged them to: from the size the editor had as the drag
-/// started, so that a host taking a while to resize the view loses none of it. `None` while none is dragged, or while
-/// the size stays.
-pub(crate) fn dragged(ui: &mut Ui, limits: &ResizeLimits, size: Vec2, zoom: f32) -> Option<Vec2> {
+/// started, so that a host taking a while to resize the view loses none of it, by as far as the pointer moved on the
+/// screen, where `on_screen` gives it, in logical pixels, or else within the editor. `None` while none is dragged, or
+/// while the size stays.
+pub(crate) fn dragged(
+    ui: &mut Ui,
+    limits: &ResizeLimits,
+    size: Vec2,
+    zoom: f32,
+    on_screen: Option<Pos2>,
+) -> Option<Vec2> {
     let editor = ui.max_rect();
     let id = ui.scope_id().with("plugframe.resize");
     let right = Rect::from_min_max(
@@ -43,41 +63,47 @@ pub(crate) fn dragged(ui: &mut Ui, limits: &ResizeLimits, size: Vec2, zoom: f32)
             .interact(rect, id.with(index), Sense::drag())
             .on_hover_cursor(cursor);
         if response.drag_started() {
-            ui.data_mut(|data| data.insert_temp(id, size));
+            ui.data_mut(|data| data.insert_temp(id, Start { size, on_screen }));
         }
         if response.dragged() {
             ui.ctx().set_cursor_icon(cursor);
-            let origin = ui.input(|input| input.pointer.press_origin());
-            if let (Some(origin), Some(now)) = (origin, response.interact_pointer_pos()) {
-                moved = Some((now - origin) * axes);
-            }
+            let started = ui.data(|data| data.get_temp::<Start>(id));
+            moved = match (started.and_then(|start| start.on_screen), on_screen) {
+                (Some(origin), Some(now)) => Some((now - origin) * axes),
+                _ => {
+                    let origin = ui.input(|input| input.pointer.press_origin());
+                    origin
+                        .zip(response.interact_pointer_pos())
+                        .map(|(origin, now)| (now - origin) * axes * zoom)
+                }
+            };
         }
     }
     paint_grip(ui, corner);
-    let start = ui.data(|data| data.get_temp::<Vec2>(id))?;
-    let wanted = start + moved? * zoom;
+    let start = ui.data(|data| data.get_temp::<Start>(id))?;
+    let wanted = start.size + moved?;
     let (width, height) = limits.constrain(f64::from(wanted.x), f64::from(wanted.y));
     let wanted = vec2(width as f32, height as f32);
     (wanted != size).then_some(wanted)
 }
 
-/// Two short diagonal lines in the corner, brighter while the pointer is over it, far enough inside the corner that a
-/// macOS host window's rounded corner leaves them whole.
+/// Three diagonal lines in the corner, in the text's colour and brighter while the pointer is over it, far enough
+/// inside the corner that a macOS host window's rounded corner leaves them whole.
 fn paint_grip(ui: &Ui, corner: Rect) {
     let visuals = ui.visuals();
     let colour = if ui.rect_contains_pointer(corner) {
         visuals.strong_text_color()
     } else {
-        visuals.weak_text_color()
+        visuals.text_color()
     };
     let tip = corner.right_bottom();
-    for offset in [GRIP_INSET + 2.0, GRIP_INSET + 6.0] {
+    for offset in [GRIP_INSET + 3.0, GRIP_INSET + 7.0, GRIP_INSET + 11.0] {
         ui.painter().line_segment(
             [
                 pos2(tip.x - offset, tip.y - GRIP_INSET),
                 pos2(tip.x - GRIP_INSET, tip.y - offset),
             ],
-            Stroke::new(1.0, colour),
+            Stroke::new(GRIP_LINE, colour),
         );
     }
 }
@@ -97,21 +123,32 @@ mod tests {
     /// The size each frame's events drag the edges of an editor of `size` logical pixels at `zoom` to, after two frames
     /// without events: egui takes the zoom in the first, and finds what the pointer is over from the frame before.
     fn drag(size: Vec2, zoom: f32, frames: &[Vec<Event>]) -> Vec<Option<Vec2>> {
+        let frames: Vec<_> = frames.iter().map(|events| (events.clone(), None)).collect();
+        drag_on_screen(size, zoom, &frames)
+    }
+
+    /// As `drag`, with where each frame has the pointer on the screen.
+    fn drag_on_screen(
+        size: Vec2,
+        zoom: f32,
+        frames: &[(Vec<Event>, Option<Pos2>)],
+    ) -> Vec<Option<Vec2>> {
         let context = Context::default();
         context.set_zoom_factor(zoom);
-        let none = Vec::new();
+        let none = (Vec::new(), None);
         [&none, &none]
             .into_iter()
             .chain(frames)
-            .map(|events| {
+            .map(|(events, on_screen)| {
                 let input = RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size / zoom)),
                     events: events.clone(),
                     ..RawInput::default()
                 };
                 let mut wanted = None;
-                let mut output =
-                    context.run_ui(input, |ui| wanted = dragged(ui, &LIMITS, size, zoom));
+                let mut output = context.run_ui(input, |ui| {
+                    wanted = dragged(ui, &LIMITS, size, zoom, *on_screen);
+                });
                 // No renderer takes the font atlas.
                 output.textures_delta.clear();
                 wanted
@@ -147,6 +184,37 @@ mod tests {
         assert_eq!(
             wanted[1..],
             [Some(vec2(460.0, 340.0)), Some(vec2(480.0, 350.0))]
+        );
+    }
+
+    #[test]
+    fn a_drag_on_the_screen_counts_though_the_host_moves_the_editor_under_the_pointer() {
+        // The host centres the editor in its window as it widens: the pointer stays over the same point of the editor,
+        // and moves on the screen as far as the editor's right edge does.
+        let size = vec2(400.0, 300.0);
+        let corner = pos2(398.0, 298.0);
+        let screen = pos2(900.0, 700.0);
+        let wanted = drag_on_screen(
+            size,
+            1.0,
+            &[
+                (
+                    vec![Event::PointerMoved(corner), press(corner, true)],
+                    Some(screen),
+                ),
+                (
+                    vec![Event::PointerMoved(corner + vec2(10.0, 20.0))],
+                    Some(screen + vec2(20.0, 20.0)),
+                ),
+                (
+                    vec![Event::PointerMoved(corner + vec2(10.0, 30.0))],
+                    Some(screen + vec2(40.0, 30.0)),
+                ),
+            ],
+        );
+        assert_eq!(
+            wanted[1..],
+            [Some(vec2(420.0, 320.0)), Some(vec2(440.0, 330.0))]
         );
     }
 

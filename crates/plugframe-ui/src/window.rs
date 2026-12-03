@@ -606,6 +606,7 @@ impl<S: 'static> EditorWindow<S> {
             // Each pass starts from the limits the frame started with, as from its size and zoom: a zoom a pass asks
             // for scales them once.
             let limits = content.resize_limits.filter(|_| self.is_editor());
+            let on_screen = view::pointer_on_screen(&self.window);
             self.egui.run_ui(input, |ui| {
                 let mut frame = Frame::new(&self.context, in_view, fit, zoom)
                     .with_scaling_of(scaling)
@@ -629,7 +630,7 @@ impl<S: 'static> EditorWindow<S> {
                 let by_edges = if matches!(self.kind, Kind::Hosted { .. })
                     && let Some(limits) = &content.resize_limits
                 {
-                    edges::dragged(ui, limits, in_view, zoom)
+                    edges::dragged(ui, limits, in_view, zoom, on_screen)
                 } else {
                     None
                 };

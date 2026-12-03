@@ -29,6 +29,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `plugframe-ui`: the edges and the grip an editor draws over itself measure a drag on the screen, so that a host that
+  moves the editor under the pointer as it resizes, as Logic Pro centres it in a window wider than it, no longer has
+  it twitch and follow one way alone; the grip is larger, three lines in the text's colour, where it was two faint
+  ones.
+
 - VST3: an editor that takes the keys tells the host it took a key it is sent (`onKeyDown` and `onKeyUp`), so that the
   host does not take it as its own shortcut too: REAPER took Esc, which closed a panel the editor drew over itself, to
   close its FX window as well.

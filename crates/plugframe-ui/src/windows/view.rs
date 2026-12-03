@@ -13,7 +13,7 @@ use std::ptr::NonNull;
 
 use baseview::WindowContext;
 use baseview::dpi::LogicalSize;
-use egui::{Rect, Vec2, pos2};
+use egui::{Pos2, Rect, Vec2, pos2};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
@@ -29,7 +29,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, GA_ROOT, GWLP_HWNDPARENT, GetAncestor, GetClientRect, GetParent, GetWindowRect,
+    DestroyIcon, GA_ROOT, GetCursorPos, GWLP_HWNDPARENT, GetAncestor, GetClientRect, GetParent, GetWindowRect,
     HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, IsWindowVisible, IsZoomed, LR_DEFAULTCOLOR,
     LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_RESTORE, SWP_NOACTIVATE,
     SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
@@ -162,6 +162,18 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
                 logical(view),
             ))
         }
+    })
+}
+
+/// Where the pointer is on the screen, in the logical pixels of the editor in `window`; `None` when Windows does not say.
+pub(crate) fn pointer_on_screen(window: &WindowContext) -> Option<Pos2> {
+    let hwnd = hwnd(window)?;
+    let scale = window.size().scale_factor as f32;
+    in_dpi_of(hwnd, || {
+        let mut at = POINT::default();
+        // SAFETY: the point is written for the call alone.
+        unsafe { GetCursorPos(&mut at) }.ok()?;
+        Some(pos2(at.x as f32, at.y as f32) / scale)
     })
 }
 

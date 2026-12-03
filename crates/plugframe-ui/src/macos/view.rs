@@ -72,6 +72,12 @@ pub(crate) fn event_position(window: &impl HasWindowHandle) -> Option<Pos2> {
     })
 }
 
+/// Where the pointer is on the screen, in logical pixels with y down from the top of the first screen.
+pub(crate) fn pointer_on_screen(_window: &WindowContext) -> Option<Pos2> {
+    let at = NSEvent::mouseLocation();
+    Some(pos2(at.x as f32, -at.y as f32))
+}
+
 /// Whether the mouse is outside the view of `window` with no button held. A held button keeps the pointer: a drag goes
 /// on outside the view, as when the window's edge is dragged.
 pub(crate) fn mouse_left(window: &impl HasWindowHandle) -> bool {
