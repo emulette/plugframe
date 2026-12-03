@@ -13,6 +13,7 @@ mod errors;
 mod frame;
 mod input;
 mod menu;
+mod placing;
 #[cfg(target_os = "macos")]
 #[path = "macos/mod.rs"]
 mod platform;

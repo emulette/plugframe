@@ -198,8 +198,9 @@ impl<'a, S: 'static> Frame<'a, S> {
 
     /// Opens a window of `size` logical pixels titled `title` beside the editor, once the frame is drawn, as an About
     /// window: `update` lays it out with the editor's state, as the editor's update does, whatever size the editor
-    /// has. It stays over the editor's window, and closes with the editor or when the user closes it. While a window
-    /// of the title is open, it comes to the front instead.
+    /// has. It opens to the right of the window the editor is in, or to its left where the right has no room, its top
+    /// along that window's, within the screen; it stays in front of that window, and closes with the editor or when
+    /// the user closes it. While a window of the title is open, it comes to the front instead.
     pub fn open_window(
         &mut self,
         title: impl Into<String>,

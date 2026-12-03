@@ -37,7 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-use crate::frame;
+use crate::{frame, placing};
 
 /// The host's window, as the window library takes a parent.
 pub(crate) struct ParentView(pub(crate) NonNull<c_void>);
@@ -184,6 +184,52 @@ pub(crate) fn float_over(window: &impl HasWindowHandle, over: &impl HasWindowHan
         SetWindowLongPtrW(own, GWLP_HWNDPARENT, owner.0 as isize);
     }
     true
+}
+
+/// Moves the window of `window` beside the top-level window of `over`, which opened it, within the work area of the
+/// monitor that one is on; baseview opens a window at the top left of the primary monitor.
+pub(crate) fn place_beside(window: &impl HasWindowHandle, over: &impl HasWindowHandle) {
+    let (Some(own), Some(over)) = (hwnd(window), hwnd(over)) else {
+        return;
+    };
+    let rect = |rect: RECT| {
+        Rect::from_min_max(
+            pos2(rect.left as f32, rect.top as f32),
+            pos2(rect.right as f32, rect.bottom as f32),
+        )
+    };
+    in_dpi_of(own, || {
+        // SAFETY: both windows are alive while their handles are; the rectangles and the monitor's information are
+        // written for the calls alone.
+        unsafe {
+            let root = GetAncestor(over, GA_ROOT);
+            let (mut outer, mut parent) = (RECT::default(), RECT::default());
+            let mut monitor = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..MONITORINFO::default()
+            };
+            if GetWindowRect(own, &mut outer).is_err()
+                || GetWindowRect(root, &mut parent).is_err()
+                || !GetMonitorInfoW(
+                    MonitorFromWindow(root, MONITOR_DEFAULTTONEAREST),
+                    &mut monitor,
+                )
+                .as_bool()
+            {
+                return;
+            }
+            let corner = placing::beside(rect(monitor.rcWork), rect(parent), rect(outer).size());
+            let _ = SetWindowPos(
+                own,
+                None,
+                corner.x as i32,
+                corner.y as i32,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    });
 }
 
 /// The executable's icon an app's window shows: its icon resource 1.

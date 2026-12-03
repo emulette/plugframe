@@ -25,6 +25,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `plugframe-ui`: `Frame::fit_size` runs from the window's top left corner to the work area's right and bottom edges, so
   that an editor whose window is away from the screen's top left corner no longer grows off the screen.
+- `plugframe-ui`: a window `Frame::open_window` opens goes to the right of the window the editor is in, or to its left
+  where the right has no room, within the screen, rather than in the middle of the screen (macOS) or at its top left
+  (Windows), over the editor.
 
 ## [0.1.3] - 2026-12-02
 

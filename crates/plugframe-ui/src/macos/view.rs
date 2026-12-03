@@ -23,13 +23,13 @@ use objc2_app_kit::{
     NSApplication, NSEvent, NSEventModifierFlags, NSView, NSWindowOcclusionState,
     NSWindowOrderingMode,
 };
-use objc2_foundation::{NSRect, NSSize};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
 
-use crate::frame;
+use crate::{frame, placing};
 
 /// An `NSView` of the host's or the plug-in's own, as the window library takes a parent.
 pub(crate) struct ParentView(pub(crate) NonNull<c_void>);
@@ -110,6 +110,17 @@ pub(crate) fn window_shows(window: &impl HasWindowHandle) -> bool {
     .unwrap_or(false)
 }
 
+/// `rect` in AppKit's screen coordinates, whose y runs up from the bottom of the first screen, with y running down.
+fn down(rect: NSRect) -> Rect {
+    Rect::from_min_size(
+        pos2(
+            rect.origin.x as f32,
+            -(rect.origin.y + rect.size.height) as f32,
+        ),
+        vec2(rect.size.width as f32, rect.size.height as f32),
+    )
+}
+
 /// The largest size the view of `window` can have on the screen its window is on, in logical pixels: from the window's
 /// top left corner to the right and bottom edges of the screen's visible frame, without the menu bar and the Dock, less
 /// what the window takes around the view; `None` while the view is in no window on a screen.
@@ -118,16 +129,6 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
         let own = view.window()?;
         let screen = own.screen()?;
         let size = |size: NSSize| vec2(size.width as f32, size.height as f32);
-        // AppKit's y runs up from the bottom of the first screen; the fit's runs down.
-        let down = |rect: NSRect| {
-            Rect::from_min_size(
-                pos2(
-                    rect.origin.x as f32,
-                    -(rect.origin.y + rect.size.height) as f32,
-                ),
-                size(rect.size),
-            )
-        };
         let outer = down(own.frame());
         // A window as large as the screen, or larger, takes no more around the view than the screen leaves.
         let outer = Rect::from_min_size(outer.min, outer.size().min(size(screen.frame().size)));
@@ -174,6 +175,29 @@ pub(crate) fn float_over(window: &impl HasWindowHandle, over: &impl HasWindowHan
         })
     })
     .unwrap_or(false)
+}
+
+/// Moves the window of the view of `window` beside the window of the view of `over`, which opened it, within the
+/// visible frame of the screen that one is on; baseview opens a window in the middle of the screen, over the editor.
+pub(crate) fn place_beside(window: &impl HasWindowHandle, over: &impl HasWindowHandle) {
+    let Some(own) = with_view(window, |view| view.window()).flatten() else {
+        return;
+    };
+    let Some((parent, screen)) = with_view(over, |view| {
+        let parent = view.window()?;
+        let screen = parent.screen()?;
+        Some((parent.frame(), screen.visibleFrame()))
+    })
+    .flatten() else {
+        return;
+    };
+    let frame = own.frame();
+    let size = vec2(frame.size.width as f32, frame.size.height as f32);
+    let corner = placing::beside(down(screen), down(parent), size);
+    own.setFrameOrigin(NSPoint::new(
+        f64::from(corner.x),
+        -f64::from(corner.y) - frame.size.height,
+    ));
 }
 
 /// Has the view of `window` take ⌘C, ⌘X, ⌘V and ⌘A as keys while a field of the editor is typed in. AppKit offers a key

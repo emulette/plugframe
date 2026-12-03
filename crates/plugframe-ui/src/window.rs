@@ -487,11 +487,14 @@ impl<S: 'static> EditorWindow<S> {
             self.redraw_at.set(Some(Instant::now()));
             return Ok(());
         }
-        // Once its window is on the screen, a window beside the editor goes over the window that opened it.
+        // Once its window is on the screen, a window beside the editor goes over the window that opened it, and beside
+        // it on the screen.
         if let Kind::Beside { over, floated, .. } = &self.kind
             && !floated.get()
+            && view::float_over(&self.window, over)
         {
-            floated.set(view::float_over(&self.window, over));
+            floated.set(true);
+            view::place_beside(&self.window, over);
         }
         let size = self.window.size();
         let in_view = vec2(size.logical.width as f32, size.logical.height as f32);
