@@ -7,8 +7,10 @@ plughost. In a DAW it shows what plugframe gets from the host, so a host can be 
 It is a gain with a lookahead that changes the latency, each parameter in a group of its own, factory presets, one
 AudioSuite plugin that both processes the clips and notes each clip's peak, an editor with zoom, resize limits and
 presets, and a panel of what the processor last saw: the sample rate, the latency, the bypass, the transport, the
-musical position, the time signature, the loop and the timecode. A project keeps the editor's zoom, which it opens at; the editor shows the size
-that fits the screen and asks for no more, and its About button opens a window beside it.
+musical position, the time signature, the loop and the timecode. A project keeps the editor's zoom, which it opens
+at; the editor shows the size that fits the screen and asks for no more, and whether the host last refused its size
+or the user dragged it; its About button opens a window beside the host's, and its Panel button a panel over the
+editor that takes the keys.
 
 ## Building
 
@@ -43,7 +45,8 @@ Every host:
   follow it where the host gives them.
 - Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering
   at 100% first (REAPER's VST3 and CLAP, Logic's AU, Pro Tools' AAX).
-- About: the About button opens a window over the host's window; clicking it again brings that window to the front;
+- About: the About button opens a window to the right of the host's window, its top along it (to its left where the
+  right has no room, on the screen either way), in front of it; clicking it again brings that window to the front;
   closed by its own button, or by a click in it or Esc, it opens again; hiding or closing the editor hides or closes it
   too.
 - Resize: dragging the editor's bottom right grip, or its right or bottom edge, resizes it between its size at the zoom
@@ -51,7 +54,14 @@ Every host:
   it). At 150% the least size is 540 by 540 from the next frame on: a drag stops there, in the editor's edges and a VST3
   or CLAP host's window's, without snapping back.
 - Fit: on a small screen (Windows at 200%, a 1366 by 768 screen), 200% asks for no more than the panel's fit, and the
-  editor stays on the screen.
+  editor stays on the screen. With the host's window moved to the screen's right half, the fit is what is left from
+  its top left corner to the screen's right and bottom edges, and 200% stays on the screen.
+- Zoom: dragged larger at 100%, 150% makes that size half as large again, within its limits.
+- Size answer: a drag of the editor's or the window's edges shows "dragged"; a size the host refuses shows "refused",
+  and the editor keeps its size.
+- Keys: with the Panel open, Esc closes it and the host does nothing with it (REAPER keeps its FX window open), and the
+  keys typed reach the panel (the log has them); with it closed, the space bar reaches the host. On Windows, after a
+  click in the host's window and one back in the panel, Esc still closes it.
 
 Pro Tools (AAX, Pro Tools Developer):
 

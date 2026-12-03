@@ -2,8 +2,9 @@
 //! system's menu of its choices), the host's bypass (a check box) and the factory presets (a menu), each of which
 //! reaches the host as edits; the peak of the last clip analysed; and what the processor last saw of the host, drawn
 //! again only when what it shows changed. Its layout is in points, and it zooms: at 150% each point is 1.5 logical
-//! pixels, and the editor asks the host for its points times the zoom, fitted to the screen. It opens at the zoom the
-//! plugin keeps, and an About window beside it.
+//! pixels, and the editor asks the host for its size times the change, fitted to the screen. It opens at the zoom the
+//! plugin keeps, an About window beside it, and a panel over itself that takes the keys; it shows whether the host
+//! refused the size it last asked for, or the user dragged it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -37,6 +38,10 @@ pub struct Shown {
     fitted: bool,
     /// The report as the last frame drew it.
     drawn: Vec<String>,
+    /// What the editor's size last did other than as asked: refused by the host, or dragged.
+    sizing: &'static str,
+    /// The panel over the editor, which takes the keys, is open.
+    panel: bool,
 }
 
 /// The editor, opening at the zoom `zoom` holds, showing `last_peak` and `seen`.
@@ -52,6 +57,8 @@ pub fn editor(
         zoom,
         fitted: false,
         drawn: Vec::new(),
+        sizing: "nothing yet",
+        panel: false,
     };
     plugframe_ui::editor(POINTS, shown, update)
         .with_zoom(opening)
@@ -72,6 +79,23 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
             frame.resize(frame.size().min(fit));
         }
     }
+    if frame.resize_refused() {
+        shown.sizing = "refused";
+        log::info!(
+            "The host refused the editor's size; it stays {:?}",
+            frame.size()
+        );
+    } else if frame.dragged() {
+        shown.sizing = "dragged";
+        log::info!("The editor's size was dragged to {:?}", frame.size());
+    }
+    if shown.panel {
+        // Esc closes the panel, not the host's window, in every host.
+        frame.take_keys();
+        if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+            shown.panel = false;
+        }
+    }
     egui::CentralPanel::default().show(ui, |ui| {
         ui.heading("plugframe Probe");
         ui.horizontal(|ui| {
@@ -80,11 +104,15 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
             if ui.button("About").clicked() {
                 frame.open_window(ABOUT_TITLE, ABOUT, about);
             }
+            if ui.button("Panel").clicked() {
+                shown.panel = true;
+            }
         });
         ui.label(match frame.fit_size() {
             Some(fit) => format!("Fits the screen up to {:.0} by {:.0}", fit.x, fit.y),
             None => "On no screen".to_owned(),
         });
+        ui.label(format!("The size last: {}", shown.sizing));
         widgets::slider(ui, frame, GAIN);
         widgets::choice(ui, frame, LOOKAHEAD);
         widgets::toggle(ui, frame, BYPASS);
@@ -97,6 +125,39 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
             ui.label(line);
         }
     });
+    if shown.panel {
+        panel(ui, shown);
+    }
+}
+
+/// The panel over the editor, which takes the keys while it is open: the keys typed show on it, and Esc or its button
+/// closes it.
+fn panel(ui: &mut Ui, shown: &mut Shown) {
+    egui::Window::new("Panel")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .show(ui.ctx(), |ui| {
+            ui.label("The editor takes the keys: Esc closes this panel.");
+            let keys = ui.input(|input| {
+                input
+                    .events
+                    .iter()
+                    .filter_map(|event| match event {
+                        egui::Event::Key {
+                            key, pressed: true, ..
+                        } => Some(key.name()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            });
+            if let Some(key) = keys.last() {
+                log::info!("The panel took the key {key}");
+            }
+            if ui.button("Close").clicked() {
+                shown.panel = false;
+            }
+        });
 }
 
 /// How far the user may resize the editor at `zoom`, by its edges or a VST3 or CLAP host's window's: from its size at
@@ -111,8 +172,8 @@ fn limits(zoom: f32, fit: Option<Vec2>) -> ResizeLimits {
     }
 }
 
-/// The editor's size: a zoom chosen applies from the next frame, and the host is asked for the size it makes, no
-/// larger than fits the screen.
+/// The editor's size: a zoom chosen applies from the next frame, and the host is asked for the editor's size times the
+/// change, within the new zoom's limits.
 fn zoom(ui: &mut Ui, frame: &mut Frame<'_, Shown>) {
     let current = ui.ctx().zoom_factor();
     ui.horizontal(|ui| {
@@ -120,17 +181,15 @@ fn zoom(ui: &mut Ui, frame: &mut Frame<'_, Shown>) {
         for zoom in ZOOMS {
             let label = format!("{}%", (zoom * 100.0).round());
             if ui.selectable_label(current == zoom, label).clicked() && current != zoom {
-                ui.ctx().set_zoom_factor(zoom);
-                // The host is asked for the new size within the new zoom's limits, not the last.
+                frame.set_zoom(zoom);
+                // The limits run to three times the size at 100% at every zoom, not the zoom's times the last.
                 frame.set_resize_limits(limits(zoom, frame.fit_size()));
-                let wanted = POINTS * zoom;
-                frame.resize(frame.fit_size().map_or(wanted, |fit| wanted.min(fit)));
             }
         }
     });
 }
 
-/// The About window: a window beside the editor, over the host's, which a click or Esc closes.
+/// The About window: a window beside the host's, in front of it, which a click or Esc closes.
 fn about(ui: &mut Ui, _shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     egui::CentralPanel::default().show(ui, |ui| {
         ui.heading("plugframe Probe");
