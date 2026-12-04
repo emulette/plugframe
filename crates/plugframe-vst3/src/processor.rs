@@ -141,6 +141,9 @@ fn arrangement(channels: usize) -> SpeakerArrangement {
 }
 
 impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
+    /// Takes each bus's arrangement it supports, as the VST3 interface asks of a plugin that cannot take them all: the
+    /// main buses', mono or stereo and the same in and out, and the key's, mono or stereo of its own. Only when it takes
+    /// every one is the answer `kResultTrue`; otherwise the host reads back what the buses are.
     unsafe fn setBusArrangements(
         &self,
         inputs: *mut SpeakerArrangement,
@@ -155,27 +158,20 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             }
             // SAFETY: the host passes one arrangement for each bus, checked not null above.
             let (input, output) = unsafe { (*inputs, *outputs) };
-            let Some(main) = channels(input) else {
-                return kResultFalse;
-            };
-            if output != input {
-                return kResultFalse;
+            let main = channels(input).filter(|_| output == input);
+            if let Some(main) = main {
+                self.shared.instance.set_channels(main);
             }
-            // The key's arrangement is its own, mono or stereo.
-            let key = if num_ins == 2 {
-                // SAFETY: as above, the second bus's.
-                match channels(unsafe { *inputs.add(1) }) {
-                    Some(key) => Some(key),
-                    None => return kResultFalse,
-                }
-            } else {
-                None
-            };
-            self.shared.instance.set_channels(main);
-            if let Some(key) = key {
+            // SAFETY: as above, the second bus's, the key's.
+            let key = (num_ins == 2).then(|| channels(unsafe { *inputs.add(1) }));
+            if let Some(Some(key)) = key {
                 self.key.channels.store(key, Ordering::Relaxed);
             }
-            kResultTrue
+            if main.is_some() && key != Some(None) {
+                kResultTrue
+            } else {
+                kResultFalse
+            }
         })
     }
 

@@ -13,8 +13,8 @@ use std::time::Duration;
 use plughost::{
     AudioBusConfig, AudioBusRole, AudioDirection, AudioInputRoute, AudioSource, AutomationEvent,
     BlockContext, Chain, ChainSlot, Events, FactoryPresetId, HostIdentity, Layout, ParameterChange,
-    PluginRef, PluginState, PresetDiscoveryTarget, PresetLocation, Scanner, SpawnOptions,
-    Transport,
+    PluginRef, PluginState, PresetDiscoveryTarget, PresetLocation, RoutedChainConfig, Scanner,
+    SpawnOptions, Transport,
 };
 
 pub mod errors;
@@ -156,6 +156,30 @@ fn reference(bundle: &Bundle, format: Format) -> PluginRef {
     }
 }
 
+/// A new instance of `bundle` in `format` in a chain of its own, and the chain's configuration: main buses of `main`,
+/// and its first auxiliary input turned on with `key`'s layout, fed by the chain's second input, as a host turns it on
+/// when the user picks a key.
+fn keyed(bundle: &Bundle, format: Format, main: Layout, key: Layout) -> (Chain, RoutedChainConfig) {
+    let slot = ChainSlot::new(reference(bundle, format));
+    let mut chain =
+        Chain::spawn(&helper(), &[slot], &SpawnOptions::default()).expect(errors::PLUGIN_LOADS);
+    let mut config = chain
+        .main_bus_config(SAMPLE_RATE, BLOCK, main, &[main])
+        .expect(errors::PLUGIN_LOADS);
+    let aux = chain
+        .audio_buses(0)
+        .expect(errors::PLUGIN_LOADS)
+        .into_iter()
+        .find(|bus| bus.direction == AudioDirection::Input && bus.role == AudioBusRole::Auxiliary)
+        .expect(errors::KEY_BUS);
+    config.inputs.push(key);
+    config.slots[0].inputs.push(AudioInputRoute::new(
+        AudioBusConfig::new(aux.id, key, true),
+        AudioSource::External { bus: 1 },
+    ));
+    (chain, config)
+}
+
 /// A factory preset as the plugin's format lists it to its hosts.
 pub struct FactoryPreset {
     pub name: String,
@@ -204,31 +228,37 @@ impl Plugin {
     /// A new instance of `bundle` in `format` with a key of `key`'s layout, which `play_keyed` plays into its first
     /// auxiliary input, turned on as a host turns it on when the user picks a key.
     pub fn with_key(bundle: &Bundle, format: Format, key: Layout) -> Self {
-        let slot = ChainSlot::new(reference(bundle, format));
-        let mut chain =
-            Chain::spawn(&helper(), &[slot], &SpawnOptions::default()).expect(errors::PLUGIN_LOADS);
-        let mut config = chain
-            .main_bus_config(SAMPLE_RATE, BLOCK, Layout::Stereo, &[Layout::Stereo])
-            .expect(errors::PLUGIN_LOADS);
-        let aux = chain
-            .audio_buses(0)
-            .expect(errors::PLUGIN_LOADS)
-            .into_iter()
-            .find(|bus| {
-                bus.direction == AudioDirection::Input && bus.role == AudioBusRole::Auxiliary
-            })
-            .expect(errors::KEY_BUS);
-        config.inputs.push(key);
-        config.slots[0].inputs.push(AudioInputRoute::new(
-            AudioBusConfig::new(aux.id, key, true),
-            AudioSource::External { bus: 1 },
-        ));
+        let (mut chain, config) = keyed(bundle, format, Layout::Stereo, key);
         chain.prepare_audio(&config).expect(errors::PLUGIN_LOADS);
         Self {
             chain,
             format,
             clap_bundle: path(bundle, "clap"),
         }
+    }
+
+    /// What a host that asks `bundle` in `format` for a main input and output of `main` with a key of `key`, all at
+    /// once, gets: whether the plugin took them, and then the layouts its main input and its key have.
+    pub fn asked_layouts(
+        bundle: &Bundle,
+        format: Format,
+        main: Layout,
+        key: Layout,
+    ) -> (bool, Option<Layout>, Option<Layout>) {
+        let (mut chain, config) = keyed(bundle, format, main, key);
+        let took = chain.prepare_audio(&config).is_ok();
+        let buses = chain.audio_buses(0).expect(errors::PLUGIN_LOADS);
+        let input = |role| {
+            buses
+                .iter()
+                .find(|bus| bus.direction == AudioDirection::Input && bus.role == role)
+                .and_then(|bus| bus.layout)
+        };
+        (
+            took,
+            input(AudioBusRole::Main),
+            input(AudioBusRole::Auxiliary),
+        )
     }
 
     /// The plugin's factory presets, as its format's hosts list them: a VST3 plugin's programs and an AU's presets from

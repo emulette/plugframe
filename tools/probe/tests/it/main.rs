@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use plugframe_test_host::{ALL_FORMATS, Test};
 
-const TESTS: [Test; 13] = [
+const TESTS: [Test; 14] = [
     (
         "the_gain_scales_the_audio",
         probe::the_gain_scales_the_audio,
@@ -62,6 +62,10 @@ const TESTS: [Test; 13] = [
     (
         "without_a_key_listening_is_silent",
         probe::without_a_key_listening_is_silent,
+    ),
+    (
+        "a_key_refused_with_the_main_layout_leaves_the_main_layout_as_its_format_does",
+        probe::a_key_refused_with_the_main_layout_leaves_the_main_layout_as_its_format_does,
     ),
 ];
 

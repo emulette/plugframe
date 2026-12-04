@@ -245,3 +245,21 @@ pub fn without_a_key_listening_is_silent(format: Format) {
     let output = plugin.play(&ramp());
     assert!(output.iter().all(|&sample| sample == 0.0));
 }
+
+/// A host that asks at once for mono main buses and a key in 5.1, which the probe cannot take, is refused the key.
+/// A VST3 host is not refused the main buses for it: the VST3 interface asks a plugin to take what it can of the
+/// arrangements, the main buses' first. An AU host sets each element's format of its own. A CLAP host's configuration
+/// is taken whole or not at all, and leaves the main buses as they were.
+pub fn a_key_refused_with_the_main_layout_leaves_the_main_layout_as_its_format_does(
+    format: Format,
+) {
+    let (took, main, key) =
+        Hosted::asked_layouts(&BUNDLE, format, Layout::Mono, Layout::Surround51);
+    let expected_main = match format {
+        Format::Clap => Layout::Stereo,
+        _ => Layout::Mono,
+    };
+    assert!(!took);
+    assert_eq!(main, Some(expected_main), "main");
+    assert_ne!(key, Some(Layout::Surround51), "key");
+}
