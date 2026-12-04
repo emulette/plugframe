@@ -8,20 +8,28 @@ renders and chooses presets, and quits; this reads the renders and checks:
 - automation: the gain stepping between 0 and -12 dB, over a constant input, starts each step at its frame, not at the
   start of the block it is in;
 - null: the probe at 0 dB summed with its input inverted is silent at every lookahead;
+- key: the probe listening to its key, another track sent to its pins 3 and 4, summed with that track inverted is
+  silent, and with nothing sent the probe is silent;
+- latency: the latency REAPER compensates for the probe is its lookahead in samples;
 - presets: REAPER's preset menu lists the VST3 plugin's Quiet and Look ahead, and choosing each, a new instance's first
   choice among them, sets the parameters (REAPER has no CLAP preset discovery);
 - reopen: a project saved after choosing a preset (setting the lookahead, for CLAP) and editing the gain opens again
   with the edit;
+- copy and offline: the probe copied to another track, and taken offline and back, keeps its parameters;
+- editor: two instances' editors open in floating windows each time REAPER is asked to, five times over, and one in the
+  FX chain;
 - touch: playing in Touch while the open editor moves the gain itself, an edit a second, writes points to the gain's
   envelope, as the user's drag of the knob does. The probe's log has each edit's begin and end, and for VST3 how many
   values REAPER sent the gain back meanwhile.
 
-The configuration takes REAPER's licence and audio devices (CoreAudio's on macOS, the audioconfig section on Windows)
-from the user's REAPER folder, if there are any, so that REAPER asks nothing as it starts. The folder is kept, its path
+The configuration takes REAPER's licence from the user's REAPER folder, if there is one, and opens audio devices, so
+that REAPER asks nothing as it starts and plays: on macOS CoreAudio's default input and output, which are there whatever
+the user's REAPER last opened, and on Windows the audioconfig section of the user's REAPER. The folder is kept, its path
 printed, with the renders and REAPER's projects.
 """
 
 import argparse
+import json
 import math
 import os
 import shutil
@@ -53,7 +61,7 @@ RATE = 48000
 CHANNELS = 2
 INPUT_SECONDS = 1
 DC_LEVEL = 0.25
-TIMEOUT_SECONDS = 300
+TIMEOUT_SECONDS = 600
 # How far, in frames, a gain step may start from its frame: REAPER rounds a point's time to a frame.
 STEP_SLACK = 2
 # The change in the output that marks a step's start: well above float rounding, far below a step's.
@@ -64,6 +72,10 @@ VALUE_SLACK = 1e-4
 # The probe's gain and lookahead, normalized, as each preset sets them; and the gain the reopened project was edited to.
 PRESETS = {"Quiet": (12 / 36, 0.0), "Look ahead": (24 / 36, 1.0)}
 REOPENED = (0.5, 1.0)
+# The gain and lookahead, normalized, that the copy and the probe taken offline keep.
+KEPT = (0.25, 1.0)
+# The probe's latency at each lookahead.
+LOOKAHEAD_SAMPLES = [0, 64, 256]
 
 
 def run(command: list[str], cwd: Path) -> None:
@@ -120,15 +132,26 @@ def inputs(work: Path) -> None:
     write_wav(work / "noise.wav", [sample * 0.5 for sample in noise])
 
 
-def user_devices() -> tuple[list[str], list[str]]:
-    """The user's audio devices: the lines for the configuration's REAPER section (CoreAudio's, on macOS), and the
-    sections after it (the audioconfig section, on Windows)."""
+def devices() -> tuple[list[str], list[str]]:
+    """The audio devices REAPER opens: the lines for the configuration's REAPER section (CoreAudio's default input and
+    output, on macOS), and the sections after it (the user's audioconfig section, on Windows)."""
+    if sys.platform != "win32":
+        listing = subprocess.run(
+            ["system_profiler", "-json", "SPAudioDataType"], capture_output=True, text=True, check=True
+        ).stdout
+        # A block size and a rate mark the devices chosen; without them REAPER asks for one as it starts.
+        lines = ["coreaudiobs=512", f"coreaudiosrate={RATE}"]
+        for group in json.loads(listing)["SPAudioDataType"]:
+            for device in group["_items"]:
+                if device.get("coreaudio_default_audio_input_device") == "spaudio_yes":
+                    lines.append(f"coreaudioindevnew={device['_name']}")
+                if device.get("coreaudio_default_audio_output_device") == "spaudio_yes":
+                    lines.append(f"coreaudiooutdevnew={device['_name']}")
+        return lines, []
     user_ini = USER_RESOURCES / "reaper.ini"
     if not user_ini.exists():
         return [], []
     lines = user_ini.read_text(encoding="utf-8", errors="replace").splitlines()
-    if sys.platform != "win32":
-        return [line for line in lines if line.startswith("coreaudio")], []
     section: list[str] = []
     for line in lines:
         if line.startswith("["):
@@ -155,7 +178,7 @@ def configure(work: Path) -> Path:
     licence = USER_RESOURCES / "reaper-reginfo2.ini"
     if licence.exists():
         shutil.copy(licence, work / licence.name)
-    devices, device_sections = user_devices()
+    devices_lines, device_sections = devices()
     lines = [
         "[REAPER]",
         *(f"{key}={plugins}" for key in PLUGIN_PATHS),
@@ -163,12 +186,11 @@ def configure(work: Path) -> Path:
         f"vstfullstate={VST_FULL_STATE}",
         "renderclosewhendone=4",
         "splashimage=",
-        *devices,
+        *devices_lines,
         # No update checks, which ask as REAPER starts.
+        "verchk=0",
         "[SWS]",
         "BR - StartupVersionCheck=0 0 0",
-        "[verchk]",
-        "lastt=4102444800",
         *device_sections,
     ]
     ini = work / "reaper.ini"
@@ -199,11 +221,31 @@ def check_automation(work: Path, fields: list[str]) -> tuple[bool, str]:
     return True, f"{len(frames)} steps each within {STEP_SLACK} frames of its frame"
 
 
-def check_null(work: Path, fields: list[str]) -> tuple[bool, str]:
-    wav, choice = fields
+def silent(work: Path, wav: str) -> tuple[bool, str]:
+    """Whether the render `wav` is silent, and its peak."""
     peak = max(abs(sample) for channel in read_wav(work / wav) for sample in channel)
     db = 20 * math.log10(peak) if peak > 0 else -math.inf
-    return peak <= NULL_PEAK, f"lookahead {choice}: peak {db:.1f} dBFS"
+    return peak <= NULL_PEAK, f"peak {db:.1f} dBFS"
+
+
+def check_null(work: Path, fields: list[str]) -> tuple[bool, str]:
+    wav, choice = fields
+    ok, peak = silent(work, wav)
+    return ok, f"lookahead {choice}: {peak}"
+
+
+def check_key(work: Path, fields: list[str]) -> tuple[bool, str]:
+    wav, routed = fields
+    ok, peak = silent(work, wav)
+    what = "the key routed, nulled against its track" if routed == "routed" else "no key routed"
+    return ok, f"{what}: {peak}"
+
+
+def check_latency(fields: list[str]) -> tuple[bool, str]:
+    choice, samples = int(fields[0]), fields[1]
+    expected = str(LOOKAHEAD_SAMPLES[choice])
+    detail = f"lookahead {choice}: REAPER compensates {samples or 'no'} samples, the probe's latency {expected}"
+    return samples == expected, detail
 
 
 def check_presets(rows: list[list[str]]) -> tuple[bool, str]:
@@ -219,10 +261,16 @@ def check_presets(rows: list[list[str]]) -> tuple[bool, str]:
     return True, f"listed {listed}, each setting its values"
 
 
-def check_reopen(fields: list[str]) -> tuple[bool, str]:
+def check_values(fields: list[str], expected: tuple[float, float], done: str) -> tuple[bool, str]:
     got = (float(fields[0]), float(fields[1]))
-    ok = all(abs(a - b) <= VALUE_SLACK for a, b in zip(got, REOPENED))
-    return ok, f"gain and lookahead {got}, edited to {REOPENED}"
+    ok = all(abs(a - b) <= VALUE_SLACK for a, b in zip(got, expected))
+    return ok, f"gain and lookahead {got}, {done} {expected}"
+
+
+def check_editor(fields: list[str]) -> tuple[bool, str]:
+    open_count, asked, chained = int(fields[0]), int(fields[1]), fields[2] == "true"
+    chain = "the FX chain showed it" if chained else "the FX chain did not show it"
+    return open_count == asked and chained, f"open {open_count} of the {asked} times asked; {chain}"
 
 
 def check_touch(fields: list[str]) -> tuple[bool, str]:
@@ -245,12 +293,22 @@ def report(work: Path) -> bool:
             checks.append(("automation", fields[0], *check_automation(work, fields[1:])))
         elif kind == "null":
             checks.append(("null", fields[0], *check_null(work, fields[1:])))
+        elif kind == "key":
+            checks.append(("key", fields[0], *check_key(work, fields[1:])))
+        elif kind == "latency":
+            checks.append(("latency", fields[0], *check_latency(fields[1:])))
         elif kind == "preset_count":
             presets.setdefault(fields[0], [])
         elif kind == "preset":
             presets.setdefault(fields[0], []).append(fields[1:])
         elif kind == "reopen":
-            checks.append(("reopen", fields[0], *check_reopen(fields[1:])))
+            checks.append(("reopen", fields[0], *check_values(fields[1:], REOPENED, "edited to")))
+        elif kind == "copy":
+            checks.append(("copy", fields[0], *check_values(fields[1:], KEPT, "copied from")))
+        elif kind == "offline":
+            checks.append(("offline", fields[0], *check_values(fields[1:], KEPT, "set before it went offline to")))
+        elif kind == "editor":
+            checks.append(("editor", fields[0], *check_editor(fields[1:])))
         elif kind == "touch":
             checks.append(("touch", fields[0], *check_touch(fields[1:])))
         elif kind == "error":

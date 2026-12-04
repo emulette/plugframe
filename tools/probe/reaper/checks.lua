@@ -1,8 +1,9 @@
 -- The probe's checks in REAPER that a script can make, run by run.py as REAPER starts. For each format it renders
--- the gain automated in steps and the probe nulled against its input at each lookahead, chooses the factory presets
--- (VST3's: REAPER has no CLAP preset discovery), saves and reopens a project, and plays in Touch while the open
--- editor moves the gain itself, as the user would; run.py reads the renders and results.txt, a line of tab-separated
--- fields each.
+-- the gain automated in steps, the probe nulled against its input at each lookahead and the key it listens to nulled
+-- against the key's track, reads the latency REAPER compensates at each lookahead, chooses the factory presets (VST3's:
+-- REAPER has no CLAP preset discovery), saves and reopens a project, copies the probe to another track and takes it
+-- offline and back, opens and closes editors, and plays in Touch while the open editor moves the gain itself, as the
+-- user would; run.py reads the renders and results.txt, a line of tab-separated fields each.
 -- The checks run in a coroutine that waits between steps, so that REAPER runs meanwhile: a CLAP plugin hears of a
 -- parameter the host sets only as the host processes it next.
 
@@ -29,10 +30,19 @@ local WAV_FLOAT = "ZXZhdyAAAQ=="
 local SETTLE_SECONDS = 0.5
 -- How long to play in Touch while the editor moves the gain: its edits come a second apart.
 local TOUCH_SECONDS = 4
--- REAPER's track automation mode Touch, and TrackFX_Show's floating window shown and closed.
+-- REAPER's track automation mode Touch, and TrackFX_Show's FX chain closed and shown, and floating window closed and
+-- shown.
 local AUTOMATION_TOUCH = 2
-local SHOW_FLOATING = 3
+local CLOSE_CHAIN = 0
+local SHOW_CHAIN = 1
 local CLOSE_FLOATING = 2
+local SHOW_FLOATING = 3
+-- The probe's Key parameter at Listen: the key in place of the input.
+local KEY_LISTEN = 1
+-- How many times the editors open and close.
+local EDITOR_ROUNDS = 5
+-- The values the copy and the plugin taken offline keep: a gain of -15 dB and the longest lookahead.
+local KEPT = { gain = 0.25, lookahead = 1 }
 
 -- Lets REAPER run for `seconds` before the checks go on.
 local function wait(seconds)
@@ -145,6 +155,110 @@ local function values(track, fx)
     reaper.TrackFX_GetParamNormalized(track, fx, parameter(track, fx, "Lookahead"))
 end
 
+local function note_values(kind, format, track, fx)
+  local gain, lookahead = values(track, fx)
+  note(kind, format.name, string.format("%.6f", gain), string.format("%.6f", lookahead))
+end
+
+-- The probe listening to its key: another track's noise sent to its key's pins, 3 and 4 by default, summed with that
+-- track inverted, is silent; with nothing sent, the probe's output is silent. Its main input, a constant, would show
+-- in either if the probe played it.
+local function key(format)
+  clear()
+  local track = track_with(work .. "/dc.wav")
+  reaper.SetMediaTrackInfo_Value(track, "I_NCHAN", 4)
+  local fx = add_probe(track, format)
+  reaper.TrackFX_SetParamNormalized(track, fx, parameter(track, fx, "Key"), KEY_LISTEN)
+  local keyed = track_with(work .. "/noise.wav")
+  reaper.SetMediaTrackInfo_Value(keyed, "B_MAINSEND", 0)
+  local send = reaper.CreateTrackSend(keyed, track)
+  -- Channels 3 and 4, counted from 0.
+  reaper.SetTrackSendInfo_Value(keyed, 0, send, "I_DSTCHAN", 2)
+  local inverted = track_with(work .. "/noise.wav")
+  reaper.SetMediaTrackInfo_Value(inverted, "B_PHASE", 1)
+  wait(SETTLE_SECONDS)
+  local routed = "key_" .. format.name
+  render(routed)
+  note("key", format.name, routed .. ".wav", "routed")
+  reaper.DeleteTrack(inverted)
+  reaper.RemoveTrackSend(keyed, 0, send)
+  wait(SETTLE_SECONDS)
+  local unrouted = "key_none_" .. format.name
+  render(unrouted)
+  note("key", format.name, unrouted .. ".wav", "none")
+end
+
+-- The latency REAPER compensates for the probe, as the lookahead sets it.
+local function latency(format)
+  clear()
+  local track = track_with(work .. "/dc.wav")
+  local fx = add_probe(track, format)
+  for choice = 0, 2 do
+    reaper.TrackFX_SetParamNormalized(track, fx, parameter(track, fx, "Lookahead"), choice / 2)
+    wait(SETTLE_SECONDS)
+    local _, samples = reaper.TrackFX_GetNamedConfigParm(track, fx, "pdc")
+    note("latency", format.name, tostring(choice), samples)
+  end
+end
+
+local function kept_probe(format)
+  clear()
+  local track = track_with(work .. "/dc.wav")
+  local fx = add_probe(track, format)
+  reaper.TrackFX_SetParamNormalized(track, fx, parameter(track, fx, "Gain"), KEPT.gain)
+  reaper.TrackFX_SetParamNormalized(track, fx, parameter(track, fx, "Lookahead"), KEPT.lookahead)
+  wait(SETTLE_SECONDS)
+  return track, fx
+end
+
+-- A copy of the probe on another track has its parameters, as REAPER copies its state.
+local function copy(format)
+  local track, fx = kept_probe(format)
+  reaper.InsertTrackAtIndex(reaper.CountTracks(0), false)
+  local other = reaper.GetTrack(0, reaper.CountTracks(0) - 1)
+  reaper.TrackFX_CopyToTrack(track, fx, other, 0, false)
+  wait(SETTLE_SECONDS)
+  note_values("copy", format, other, 0)
+end
+
+-- The probe taken offline, which unloads it, and back online keeps its parameters, as REAPER keeps its state.
+local function offline(format)
+  local track, fx = kept_probe(format)
+  reaper.TrackFX_SetOffline(track, fx, true)
+  wait(SETTLE_SECONDS)
+  reaper.TrackFX_SetOffline(track, fx, false)
+  wait(SETTLE_SECONDS)
+  note_values("offline", format, track, fx)
+end
+
+-- Two instances' editors opened in floating windows and closed again, then one in the FX chain: how many times
+-- REAPER found an editor open as asked, of how many, and whether the chain showed it.
+local function editor(format)
+  clear()
+  local track = track_with(work .. "/dc.wav")
+  local instances = { add_probe(track, format), add_probe(track, format) }
+  local open = 0
+  for _ = 1, EDITOR_ROUNDS do
+    for _, fx in ipairs(instances) do
+      reaper.TrackFX_Show(track, fx, SHOW_FLOATING)
+    end
+    wait(SETTLE_SECONDS)
+    for _, fx in ipairs(instances) do
+      if reaper.TrackFX_GetOpen(track, fx) then
+        open = open + 1
+      end
+      reaper.TrackFX_Show(track, fx, CLOSE_FLOATING)
+    end
+    wait(SETTLE_SECONDS)
+  end
+  reaper.TrackFX_Show(track, instances[2], SHOW_CHAIN)
+  wait(SETTLE_SECONDS)
+  local chained = reaper.TrackFX_GetChainVisible(track) == instances[2]
+  reaper.TrackFX_Show(track, instances[2], CLOSE_CHAIN)
+  wait(SETTLE_SECONDS)
+  note("editor", format.name, tostring(open), tostring(EDITOR_ROUNDS * #instances), tostring(chained))
+end
+
 -- The factory presets in REAPER's preset menu, the first chosen as a new instance's first choice.
 local function presets(format)
   if not format.presets then
@@ -185,8 +299,7 @@ local function reopen(format)
   wait(SETTLE_SECONDS)
   track = reaper.GetTrack(0, 0)
   fx = reaper.TrackFX_GetByName(track, format.fx, false)
-  local gain, lookahead = values(track, fx)
-  note("reopen", format.name, string.format("%.6f", gain), string.format("%.6f", lookahead))
+  note_values("reopen", format, track, fx)
 end
 
 -- The editor's own edits of the gain, recorded: in Touch, playing, the open editor moves the gain while Move Gain is
@@ -215,7 +328,7 @@ end
 
 local function all_checks()
   for _, format in ipairs(FORMATS) do
-    for _, check in ipairs({ automation, null, presets, reopen, touch }) do
+    for _, check in ipairs({ automation, null, key, latency, presets, reopen, copy, offline, editor, touch }) do
       local ok, failure = pcall(check, format)
       if not ok then
         note("error", format.name, tostring(failure))
@@ -237,6 +350,8 @@ local function step()
   end
   clear()
   reaper.Main_SaveProjectEx(0, work .. "/last.rpp", 0)
+  -- The project saved, open, so that REAPER quits without asking to save it.
+  reaper.Main_openProject("noprompt:" .. work .. "/last.rpp")
   note("done")
   results:close()
   -- File: Quit REAPER.

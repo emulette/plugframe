@@ -29,11 +29,14 @@ Probe\Logs\plugframe Probe.log` on Windows.
 What the validators and plughost cannot show. Each check names what to do and what to see.
 
 On macOS and Windows, `python3 tools/probe/reaper/run.py` (`python` on Windows) makes the checks REAPER can script, in
-its VST3 and CLAP formats: the automation and the null at each lookahead from renders, REAPER's factory preset menu, a
-project reopened after a preset and an edit, and the editor's own edits of the gain recorded in Touch. It builds the
-probe and runs REAPER with a configuration of its own, whose only plug-ins are the probe's bundles, so the REAPER you
-use keeps its settings; it takes REAPER's licence and audio devices from your REAPER folder, so that REAPER asks nothing
-as it starts.
+its VST3 and CLAP formats: the automation and the null at each lookahead from renders, the key the probe listens to
+nulled against its track and silence without one, the latency REAPER compensates at each lookahead, REAPER's factory
+preset menu, a project reopened after a preset and an edit, the parameters kept by a copy on another track and by the
+probe taken offline and back, two instances' editors opened and closed again and one in the FX chain, and the editor's
+own edits of the gain recorded in Touch. It builds the probe and runs REAPER with a configuration of its own, whose only
+plug-ins are the probe's bundles, so the REAPER you use keeps its settings; it takes REAPER's licence from your REAPER
+folder and opens the system's default audio devices on macOS (your REAPER's on Windows), so that REAPER asks nothing as
+it starts and plays.
 
 Every host:
 
