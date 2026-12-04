@@ -78,6 +78,8 @@ shows one idea, with a how-to beside its code:
 - [`examples/lookahead`](https://github.com/emulette/plugframe/blob/v0.1.4/examples/lookahead/README.md): a large latency that the user changes, blocks that do not follow on, a
   tail, the delayed input, a processing AudioSuite plugin.
 - [`examples/analysis`](https://github.com/emulette/plugframe/blob/v0.1.4/examples/analysis/README.md): an analysis AudioSuite plugin in Pro Tools.
+- [`examples/ducker`](https://github.com/emulette/plugframe/blob/v0.1.5/examples/ducker/README.md): a key input, another track's audio routed to the plugin, on an insert
+  and in a processing AudioSuite plugin.
 - [`examples/presets`](https://github.com/emulette/plugframe/blob/v0.1.4/examples/presets/README.md): factory presets, the user's default, the user's presets and an A/B comparison.
 - [`examples/window`](https://github.com/emulette/plugframe/blob/v0.1.4/examples/window/README.md): the plugin's editor in an app's window of its own, which lists the files dropped
   on it.

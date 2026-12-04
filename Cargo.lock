@@ -1177,6 +1177,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugframe-example-ducker"
+version = "0.1.4"
+dependencies = [
+ "plugframe",
+ "plugframe-clap",
+ "plugframe-glue",
+ "plugframe-test-host",
+ "plugframe-ui",
+ "plugframe-vst3",
+]
+
+[[package]]
 name = "plugframe-example-gain"
 version = "0.1.4"
 dependencies = [

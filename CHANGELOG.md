@@ -52,6 +52,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `EditorContext::latency` gives the latency the host was last told, the one it compensates, and
   `EditorContext::setup` what it set processing up with, for an editor that shows them; each is `None` before
   processing is set up, and for a context made with `EditorContext::new`, as a test's.
+- `examples/ducker`: a ducker keyed by another track, on an insert and as a processing AudioSuite plugin, which shows
+  in its editor whether a key comes in.
 
 ### Changed
 

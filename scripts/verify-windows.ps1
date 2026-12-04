@@ -30,6 +30,7 @@ try {
     if ($env:AAX_SDK_DIR) {
         Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-probe')
         Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-analysis')
+        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-ducker')
     } else {
         Write-Output 'AAX_SDK_DIR is unset: skipping the AAX builds'
     }
@@ -40,6 +41,7 @@ try {
         @('plugframe-example-meter', 'plugframe Meter'),
         @('plugframe-example-lookahead', 'plugframe Lookahead'),
         @('plugframe-example-analysis', 'plugframe Clips'),
+        @('plugframe-example-ducker', 'plugframe Ducker'),
         @('plugframe-example-presets', 'plugframe Presets'),
         @('plugframe-example-window', 'plugframe Window'),
         @('plugframe-template', 'My Effect')

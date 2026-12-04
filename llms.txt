@@ -14,9 +14,9 @@ targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are
 - Examples, each one idea with a how-to: [gain](examples/gain/README.md) (the first plugin),
   [meter](examples/meter/README.md) (a worker thread, redraw on data, project-only state),
   [lookahead](examples/lookahead/README.md) (latency, starts_over, tail, delayed input, processing AudioSuite),
-  [analysis](examples/analysis/README.md) (analysis AudioSuite), [presets](examples/presets/README.md) (factory,
-  default, user presets, A/B), [window](examples/window/README.md) (the editor in an app's window of its own, files
-  dropped on it)
+  [analysis](examples/analysis/README.md) (analysis AudioSuite), [ducker](examples/ducker/README.md) (a key input, on an
+  insert and in AudioSuite), [presets](examples/presets/README.md) (factory, default, user presets, A/B),
+  [window](examples/window/README.md) (the editor in an app's window of its own, files dropped on it)
 - [The probe](tools/probe/src/lib.rs): every feature in one plugin, for checking plugframe, not for learning
 - [Plugin API](crates/plugframe/src/lib.rs)
 - [Changes](CHANGELOG.md)
