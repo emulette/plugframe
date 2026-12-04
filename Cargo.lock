@@ -1063,6 +1063,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a0125f776a10d00af4152d74616409f0d4a2053a6f57fa5b7d6aa2854ac04794"
 dependencies = [
  "bitflags",
+ "block2",
  "objc2",
  "objc2-foundation",
 ]
@@ -1297,6 +1298,7 @@ name = "plugframe-ui"
 version = "0.1.4"
 dependencies = [
  "baseview",
+ "block2",
  "egui",
  "keyboard-types",
  "log",

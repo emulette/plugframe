@@ -3,9 +3,13 @@
 //! A frame drawn as the window opens, in AppKit's display pass or at a new size is presented with the Core Animation
 //! transaction it is drawn in (`presentsWithTransaction`): it shows in the first frame the host composites the view in,
 //! where a frame presented on its own would show a frame later and leave the view empty, or stretched, until then. That
-//! waits on the main thread for the GPU to schedule the frame, so every other frame is presented on its own, as are the
-//! frames while the user drags the editor's edges: in a host that composites the view in another process, as Logic Pro
-//! does, the next drawable for a frame at a new size presented with the transaction came only after a second.
+//! waits on the main thread for the GPU to schedule the frame, so every other frame is presented on its own.
+//!
+//! A frame holds its drawable from the time it is presented until the next one shows, and the layer has three. A host
+//! may show none for a while, as Pro Tools while it resizes its window, or leave the transaction a frame was presented
+//! with for several passes of the run loop, and a frame that asked for a fourth drawable waited a second for one,
+//! freezing the editor. A frame drawn while the layer has no drawable free is skipped instead, and drawn again as soon
+//! as one shows and frees one.
 //!
 //! Colours are as egui_glow draws them: textures and the drawable hold gamma-encoded sRGB, the vertex colour and the
 //! texture are multiplied in gamma space, and premultiplied alpha is blended there too, then dithered to 8 bits. The
@@ -19,8 +23,11 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use baseview::{HandlerError, WindowContext, WindowSize};
+use baseview::{HandlerError, WindowContext, WindowSize, WindowWaker};
+use block2::RcBlock;
 use egui::epaint::{ImageDelta, Primitive, Vertex};
 use egui::{Context, FullOutput, TextureFilter, TextureId, TextureOptions, TextureWrapMode};
 use objc2::rc::Retained;
@@ -202,6 +209,13 @@ pub(crate) struct Renderer {
     textures: HashMap<TextureId, Texture>,
     /// The layer's geometry as last set: its size in physical pixels and its scale.
     geometry: Option<([u32; 2], f64)>,
+    /// The frames presented and not yet shown, each holding its drawable, beside the one the screen shows. Metal counts
+    /// them down, on a thread of its own, as each shows.
+    in_flight: Arc<AtomicUsize>,
+    /// A frame was skipped since a frame last showed: the next to show has the window draw again.
+    skipped: Arc<AtomicBool>,
+    /// Asks the window for a frame from Metal's thread.
+    waker: WindowWaker,
 }
 
 impl Renderer {
@@ -224,6 +238,9 @@ impl Renderer {
             layer,
             textures: HashMap::new(),
             geometry: None,
+            in_flight: Arc::new(AtomicUsize::new(0)),
+            skipped: Arc::new(AtomicBool::new(false)),
+            waker: window.waker(),
         })
     }
 
@@ -325,6 +342,12 @@ impl Renderer {
         if physical[0] == 0 || physical[1] == 0 {
             return Ok(());
         }
+        // The frames in flight and the one shown hold every drawable: the next would wait for one.
+        let in_flight = self.in_flight.load(Ordering::Acquire);
+        if in_flight + 1 >= self.layer.maximumDrawableCount() {
+            self.skipped.store(true, Ordering::Release);
+            return Ok(());
+        }
         self.set_geometry(physical, size.scale_factor);
         self.layer.setPresentsWithTransaction(with_transaction);
         let Some(drawable) = self.layer.nextDrawable() else {
@@ -384,6 +407,20 @@ impl Renderer {
             }
         }
         encoder.endEncoding();
+        self.in_flight.fetch_add(1, Ordering::AcqRel);
+        let (in_flight, skipped, waker) = (
+            Arc::clone(&self.in_flight),
+            Arc::clone(&self.skipped),
+            self.waker.clone(),
+        );
+        let shown = RcBlock::new(move |_| {
+            in_flight.fetch_sub(1, Ordering::AcqRel);
+            if skipped.swap(false, Ordering::AcqRel) {
+                waker.request_redraw();
+            }
+        });
+        // SAFETY: Metal copies the block, which takes the drawable and returns nothing, as the handler does.
+        unsafe { drawable.addPresentedHandler(RcBlock::as_ptr(&shown)) };
         if with_transaction {
             // Committed, scheduled, then presented, as Core Animation asks.
             commands.commit();

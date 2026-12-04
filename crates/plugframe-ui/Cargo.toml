@@ -32,6 +32,7 @@ raw-window-handle = "0.6.2"
 
 # AppKit and Metal, for the editor on macOS.
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -83,6 +84,7 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
 ] }
 objc2-metal = { version = "0.3.2", default-features = false, features = [
     "std",
+    "block2",
     "MTLAllocation",
     "MTLArgument",
     "MTLBuffer",
