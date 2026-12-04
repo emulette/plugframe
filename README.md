@@ -191,7 +191,8 @@ parameters excluded from presets among them. An AU plugin restores a preset as i
 the two apart, but REAPER restores a project as Logic Pro restores a preset. So an AU preset keeps the whole state too,
 and restores the bypass and the parameters excluded from presets with the rest. Logic Pro shows an AU editor in a window
 of another process, whose title bar and the strip below the editor `Frame::fit_size` cannot see: it counts the editor's
-window alone there.
+window alone there. That window shows empty for a moment as an AU editor opens again, and as a project opens, before
+the editor draws in it, whichever AU it is.
 
 ## Crates
 
