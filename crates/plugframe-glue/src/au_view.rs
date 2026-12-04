@@ -1,7 +1,9 @@
 //! The AU editor's view, which an AU v2 host makes with the view factory class the unit names in its Cocoa UI property:
 //! the host looks the class up by name in the bundle it is told, makes a factory, and asks it for a view of the unit.
 //! The view is a container the plugin's editor opens in, as in the host's window in other formats; it sizes itself when
-//! the editor asks, and the host follows its frame. The editor closes when the host lets the view go.
+//! the editor asks, and the host follows its frame. A host that sizes the view itself, as REAPER does with its window's
+//! edges, has the editor take the size within its resize limits, which the view keeps. The editor closes when the host
+//! lets the view go.
 //!
 //! The editor's edits go to the unit as a host's would, with `AudioUnitSetParameter`, and its listeners hear of them,
 //! with the begin and end of each gesture; an edit of the host bypass sets the unit's bypass property.
@@ -24,7 +26,7 @@ use objc2::runtime::{
 use objc2::{ClassType, MainThreadMarker, msg_send, sel};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSBundle, NSPoint, NSRect, NSSize, NSString};
-use plugframe::{HostEdits, OpenEditor, Parameters, ParentWindow, panics};
+use plugframe::{HostEdits, OpenEditor, Parameters, ParentWindow, ResizeLimits, panics};
 
 use crate::abi::PfPlugin;
 use crate::errors;
@@ -165,6 +167,14 @@ fn view_class() -> &'static AnyClass {
             unsafe {
                 builder.add_method(sel!(dealloc), dealloc as unsafe extern "C-unwind" fn(_, _));
             }
+            // SAFETY: `set_frame_size` takes the receiver, the selector and the size, and calls the superclass's
+            // `setFrameSize:`.
+            unsafe {
+                builder.add_method(
+                    sel!(setFrameSize:),
+                    set_frame_size as unsafe extern "C-unwind" fn(_, _, _),
+                );
+            }
         })
     })
 }
@@ -189,10 +199,21 @@ extern "C-unwind" fn interface_version(_this: &AnyObject, _cmd: Sel) -> c_uint {
     panics::caught(0, || INTERFACE_VERSION)
 }
 
-/// The editor a view holds while open; dropping it closes the editor. The view, not the editor, follows the host's
-/// size, as the host follows the view's frame.
+/// The editor a view holds while open, and the plugin it is of; dropping it closes the editor.
 struct ViewEditor {
-    _open: Box<dyn OpenEditor>,
+    open: Box<dyn OpenEditor>,
+    /// The unit's instance, alive while the unit is, and the unit while its view is.
+    plugin: NonNull<PfPlugin>,
+}
+
+impl ViewEditor {
+    fn resize_limits(&self) -> Option<ResizeLimits> {
+        // SAFETY: the plugin is alive while the view that holds this is.
+        let plugin = unsafe { self.plugin.as_ref() };
+        plugin
+            .with_editor(|editor| editor.resize_limits())
+            .flatten()
+    }
 }
 
 /// A new view of the editor of `unit`, autoreleased; null when the unit is not a plugframe plugin, the plugin has no
@@ -238,7 +259,10 @@ extern "C-unwind" fn view_for_unit(
                 }
                 None => return ptr::null_mut(),
             };
-        let editor = Box::into_raw(Box::new(ViewEditor { _open: open }));
+        let editor = Box::into_raw(Box::new(ViewEditor {
+            open,
+            plugin: NonNull::from(plugin),
+        }));
         // SAFETY: the view is of the class with the editor's instance variable, a pointer, and nothing else holds it yet.
         unsafe { *editor_slot(&view) = editor.cast() };
         Retained::autorelease_return(view).cast()
@@ -269,6 +293,30 @@ unsafe extern "C-unwind" fn dealloc(this: *mut NSView, cmd: Sel) {
         }
         // SAFETY: the superclass's `dealloc` takes no arguments, and is called once, last.
         unsafe { MessageReceiver::send_super_message(this, NSView::class(), cmd, ()) }
+    })
+}
+
+/// Sizes the view to `size` within its editor's resize limits, and the editor to the view, as the editor asking or the
+/// host does; an editor without limits keeps its size, and the view takes `size`.
+unsafe extern "C-unwind" fn set_frame_size(this: *mut NSView, cmd: Sel, size: NSSize) {
+    panics::caught((), || {
+        // SAFETY: AppKit sends `setFrameSize:` to a whole view of the view class; the slot holds null or the box
+        // `view_for_unit` made, which only `dealloc` takes.
+        let editor = unsafe { (*editor_slot(&*this)).cast::<ViewEditor>().as_ref() };
+        let limits = editor.and_then(ViewEditor::resize_limits);
+        let size = limits.map_or(size, |limits| {
+            let (width, height) = limits.constrain(size.width, size.height);
+            NSSize::new(width, height)
+        });
+        // SAFETY: the superclass's `setFrameSize:` takes the size.
+        unsafe {
+            MessageReceiver::send_super_message::<_, ()>(this, NSView::class(), cmd, (size,))
+        };
+        if let (Some(editor), Some(_)) = (editor, limits)
+            && let Err(error) = editor.open.set_size(size.width, size.height)
+        {
+            log::error!("{error}");
+        }
     })
 }
 
