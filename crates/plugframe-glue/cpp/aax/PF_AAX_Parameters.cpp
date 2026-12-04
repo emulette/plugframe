@@ -25,9 +25,9 @@ namespace
 constexpr size_t cPF_TextBytes = 256;
 /// The most frames a block is taken to have; longer ones are processed in parts.
 constexpr uint32_t cPF_MaxFrames = 4096;
-/// The ticks Pro Tools counts a quarter note in: 960,000 for positions, 960 for the ticks it displays.
+/// The ticks Pro Tools counts a quarter note in, for positions and for the ticks within a beat alike; the 960 it
+/// displays are a thousand of them each.
 constexpr double cPF_TicksPerQuarter = 960000.0;
-constexpr double cPF_DisplayTicksPerQuarter = 960.0;
 
 /// Writes the timecode Pro Tools gives as frameRate and start, the session start in frames from 00:00:00:00, into
 /// transport; leaves it without timecode for an undeclared rate or one this does not know.
@@ -81,15 +81,15 @@ void SetMusicalTime(PfTransport& transport, const AAX_ITransport& host)
 		return;
 	transport.time_signature_numerator = static_cast<uint32_t>(numerator);
 	transport.time_signature_denominator = static_cast<uint32_t>(denominator);
-	// The bar from the bar and beat at the block's first sample: its beats are the meter's note value, its display
-	// ticks count within the beat.
+	// The bar from the bar and beat at the block's first sample: its beats are the meter's note value, its ticks count
+	// within the beat, at the tick position's resolution, not the 960 a quarter note Pro Tools displays.
 	int32_t bar = 0;
 	int32_t beat = 0;
-	int64_t displayTicks = 0;
+	int64_t beatTicks = 0;
 	if (transport.has_beats &&
-	    host.GetBarBeatPosition(&bar, &beat, &displayTicks, transport.position) == AAX_SUCCESS && beat >= 1)
+	    host.GetBarBeatPosition(&bar, &beat, &beatTicks, transport.position) == AAX_SUCCESS && beat >= 1)
 	{
-		const double intoBar = (beat - 1) * 4.0 / denominator + static_cast<double>(displayTicks) / cPF_DisplayTicksPerQuarter;
+		const double intoBar = (beat - 1) * 4.0 / denominator + static_cast<double>(beatTicks) / cPF_TicksPerQuarter;
 		transport.has_bar_start = true;
 		transport.bar_start = transport.beats - intoBar;
 	}
