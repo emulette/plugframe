@@ -193,15 +193,21 @@ pub struct Frame<'a, S> {
 /// taken as moved onto it, so that a window that fits the work area has room for at least its size; less what the
 /// window takes around the view, its frame and title bar, or a host's toolbar. The room a host leaves on both sides of
 /// an editor narrower than its window's least width, as Pro Tools does, is the editor's: the window grows no wider
-/// until the editor is as wide. None of it below 0.
-pub(crate) fn fit_size(work: Rect, outer: Rect, content: Rect, view: Rect) -> Vec2 {
+/// until the editor is as wide. None of it below 0. `None` while the view is not within the window's content yet: a
+/// host's window opens at a size of its own, smaller than the view, as REAPER's does, and only then grows around it, so
+/// what it takes around the view cannot be told.
+pub(crate) fn fit_size(work: Rect, outer: Rect, content: Rect, view: Rect) -> Option<Vec2> {
+    // Half a point for the rounding of the window's frame.
+    if !content.expand(0.5).contains_rect(view) {
+        return None;
+    }
     let corner = outer.min.min(work.max - outer.size()).max(work.min);
     let room = work.max - corner;
     let sides = (view.min.x - content.min.x)
         .min(content.max.x - view.max.x)
         .max(0.0);
     let around = (outer.size() - view.size() - vec2(2.0 * sides, 0.0)).max(Vec2::ZERO);
-    (room - around).max(Vec2::ZERO)
+    Some((room - around).max(Vec2::ZERO))
 }
 
 impl<'a, S: 'static> Frame<'a, S> {
@@ -312,7 +318,8 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// The largest size the editor can have on the screen it is on, in logical pixels: from the top left corner of the
     /// window around the editor (a host's window, or a window of the editor's own, with its title bar) to the right and
     /// bottom edges of the screen's work area, without the menu bar, the Dock or the taskbar, less what that window
-    /// takes around the editor; `None` while the window is on no screen. The room a host's window leaves on both sides of
+    /// takes around the editor; `None` while the window is on no screen, or while the host's window is not yet around
+    /// the editor, as REAPER's opens smaller than the editor and grows around it after the first frame. The room a host's window leaves on both sides of
     /// an editor narrower than its least width, as Pro Tools' does, is the editor's to grow into. A window partly off
     /// the work area counts as moved onto it, so a window on the screen has room for at least the editor's size. It is
     /// new in the frame after the window moves. A size larger than this goes
@@ -432,8 +439,8 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// lays out with the editor's state, as a menu drawn with egui. From the editor, under the anchor, as a button's
     /// menu, or over it where the screen has no room below and more above; from a popup, as its child, to the right of
     /// the anchor, its row, or to its left where the screen has no room on the right. It stays on the screen the anchor
-    /// is on, smaller than asked where the screen is smaller, the update then scrolling what does not fit, and draws at
-    /// the editor's zoom.
+    /// is on (on macOS, the screen the editor's window is on, where AppKit keeps a window's child windows), smaller than
+    /// asked where the screen is smaller, the update then scrolling what does not fit, and draws at the editor's zoom.
     ///
     /// The popups an editor opens are a chain, each but the first opened by the one before. A popup opened from the
     /// editor closes those open, and one opened from a popup closes that popup's child and those under it, as when the
@@ -1087,7 +1094,7 @@ mod tests {
 
     /// `fit_size` for a window `outer` whose content is all of it below a title bar `title` high, and a view `view`
     /// large at `at` within the content.
-    fn fit(work: Rect, outer: Rect, title: f32, at: Vec2, view: Vec2) -> Vec2 {
+    fn fit(work: Rect, outer: Rect, title: f32, at: Vec2, view: Vec2) -> Option<Vec2> {
         let content = Rect::from_min_max(outer.min + vec2(0.0, title), outer.max);
         fit_size(
             work,
@@ -1110,7 +1117,7 @@ mod tests {
                 vec2(0.0, 40.0),
                 vec2(800.0, 600.0)
             ),
-            vec2(1440.0, 807.0)
+            Some(vec2(1440.0, 807.0))
         );
         // A window without a frame around the view fits the work area.
         assert_eq!(
@@ -1121,7 +1128,7 @@ mod tests {
                 Vec2::ZERO,
                 vec2(400.0, 300.0)
             ),
-            vec2(1440.0, 875.0)
+            Some(vec2(1440.0, 875.0))
         );
         // A window larger than the work area still leaves no negative size.
         assert_eq!(
@@ -1132,7 +1139,7 @@ mod tests {
                 Vec2::ZERO,
                 vec2(100.0, 100.0)
             ),
-            vec2(0.0, 0.0)
+            Some(vec2(0.0, 0.0))
         );
     }
 
@@ -1148,7 +1155,7 @@ mod tests {
                 vec2(46.5, 72.0),
                 vec2(800.0, 600.0)
             ),
-            vec2(1340.0, 700.0)
+            Some(vec2(1340.0, 700.0))
         );
         // A list on one side of the view is the host's: the window keeps it as the editor grows.
         assert_eq!(
@@ -1159,7 +1166,34 @@ mod tests {
                 vec2(200.0, 0.0),
                 vec2(800.0, 600.0)
             ),
-            vec2(1140.0, 772.0)
+            Some(vec2(1140.0, 772.0))
+        );
+    }
+
+    #[test]
+    fn a_view_not_yet_within_its_window_has_no_fit() {
+        // REAPER's FX chain window on a 1920 by 1080 screen below a 25-point menu bar, as its first frame finds it: at
+        // a size of its own, the view 360 by 440 hanging below it; then grown around the view, an 80-point title bar
+        // and toolbar above it.
+        let work = rect(0.0, 25.0, 1920.0, 1055.0);
+        let view = rect(350.0, 344.0, 360.0, 440.0);
+        assert_eq!(
+            fit_size(
+                work,
+                rect(112.0, 264.0, 724.0, 393.0),
+                rect(112.0, 292.0, 724.0, 365.0),
+                view
+            ),
+            None
+        );
+        assert_eq!(
+            fit_size(
+                work,
+                rect(112.0, 264.0, 599.0, 521.0),
+                rect(112.0, 292.0, 599.0, 493.0),
+                view
+            ),
+            Some(vec2(1571.0, 735.0))
         );
     }
 
@@ -1175,7 +1209,7 @@ mod tests {
                 vec2(0.0, 40.0),
                 vec2(800.0, 600.0)
             ),
-            vec2(840.0, 707.0)
+            Some(vec2(840.0, 707.0))
         );
         // On a second screen to the right, the work area's own left edge counts.
         assert_eq!(
@@ -1186,7 +1220,7 @@ mod tests {
                 Vec2::ZERO,
                 vec2(400.0, 300.0)
             ),
-            vec2(960.0, 1080.0)
+            Some(vec2(960.0, 1080.0))
         );
         // A window partly off the work area's left or top edge has no more than the work area.
         assert_eq!(
@@ -1197,7 +1231,7 @@ mod tests {
                 Vec2::ZERO,
                 vec2(400.0, 300.0)
             ),
-            vec2(1440.0, 875.0)
+            Some(vec2(1440.0, 875.0))
         );
         // A window hanging off the right or bottom edge has room as if moved onto the work area: at least its size.
         assert_eq!(
@@ -1208,7 +1242,7 @@ mod tests {
                 Vec2::ZERO,
                 vec2(400.0, 300.0)
             ),
-            vec2(400.0, 300.0)
+            Some(vec2(400.0, 300.0))
         );
         // A window larger than the work area has the work area less what it takes around the view.
         assert_eq!(
@@ -1219,7 +1253,7 @@ mod tests {
                 Vec2::ZERO,
                 vec2(1600.0, 960.0)
             ),
-            vec2(1440.0, 835.0)
+            Some(vec2(1440.0, 835.0))
         );
     }
 }

@@ -21,7 +21,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventModifierFlags, NSScreen, NSView, NSWindow, NSWindowButton,
+    NSApplication, NSEvent, NSEventModifierFlags, NSView, NSWindow, NSWindowButton,
     NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
@@ -138,7 +138,8 @@ fn up(rect: Rect) -> NSRect {
 
 /// The largest size the view of `window` can have on the screen its window is on, in logical pixels: from the window's
 /// top left corner to the right and bottom edges of the screen's visible frame, without the menu bar and the Dock, less
-/// what the window takes around the view; `None` while the view is in no window on a screen.
+/// what the window takes around the view; `None` while the view is in no window on a screen, or not yet within its
+/// window's content.
 pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
     with_view(window, |view| {
         let own = view.window()?;
@@ -150,12 +151,12 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
         let outer = Rect::from_min_size(outer.min, outer.size().min(size(screen.frame().size)));
         let content = down(own.contentRectForFrameRect(frame));
         let in_window = view.convertRect_toView(view.bounds(), None);
-        Some(frame::fit_size(
+        frame::fit_size(
             down(screen.visibleFrame()),
             outer,
             content,
             down(own.convertRectToScreen(in_window)),
-        ))
+        )
     })
     .flatten()
 }
@@ -306,8 +307,8 @@ extern "C-unwind" fn perform_key_equivalent(view: &NSView, _: Sel, event: &NSEve
 /// Makes the window of the view of `window` a popup the view of `opener` opened, `size` logical pixels large, beside
 /// `anchor`, a rectangle in logical pixels of that view, as `placing::popup` has it, or as `placing::under_popup` has
 /// it for a popup a popup opened: a window with no title bar or buttons to see that still takes the keys, in front of the
-/// opener's window and moving with it, within the visible frame of the screen the anchor is on. Whether both are in
-/// windows on a screen.
+/// opener's window and moving with it, within the visible frame of the screen the opener's window is on. Whether both
+/// are in windows on a screen.
 pub(crate) fn place_popup(
     window: &impl HasWindowHandle,
     opener: &impl HasWindowHandle,
@@ -315,9 +316,6 @@ pub(crate) fn place_popup(
     size: Vec2,
     under_popup: bool,
 ) -> bool {
-    let Some(mtm) = MainThreadMarker::new() else {
-        return false;
-    };
     let Some(own) = with_view(window, |view| view.window()).flatten() else {
         return false;
     };
@@ -335,11 +333,8 @@ pub(crate) fn place_popup(
     .flatten() else {
         return false;
     };
-    let screen = NSScreen::screens(mtm)
-        .iter()
-        .find(|screen| down(screen.frame()).contains(anchor.center()))
-        .or_else(|| parent.screen());
-    let Some(screen) = screen else {
+    // Where each screen has Spaces of its own, as by default, AppKit keeps a child window on its parent's screen.
+    let Some(screen) = parent.screen() else {
         return false;
     };
     let work = down(screen.visibleFrame());

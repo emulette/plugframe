@@ -176,13 +176,14 @@ a window with no title bar, `size` points large at the editor's zoom, laid out b
 menu drawn with egui (plugframe draws no rows and moves no selection: the update does). From the editor it opens under
 `anchor`, a rectangle in points of the frame's window (over it where the screen has no room below and more above); from
 a popup it opens that popup's child, to the right of `anchor`, its row, tops aligned (to its left where the right has no
-room). It stays on the screen the anchor is on, 4 logical pixels in from the work area's edges, and smaller than asked
-where the screen is smaller, the update scrolling what does not fit. The popups are a chain: a popup opened from the
-editor closes those open, and one opened from a popup closes that popup's child and those under it. The deepest popup
-takes every key while it is open, and gives them back to the one that opened it as it closes. They all close on Esc, on
-a click outside them (a click in the editor goes no further, so pressing the anchor again only closes them), when the
-keys go to another window than the editor's or theirs, and when the editor's window closes, hides, moves or zooms. A
-window a popup opens with `open_window` is the editor's, and stays open as the popups close.
+room). It stays on the screen the anchor is on (on macOS, the screen the editor's window is on, where AppKit keeps a
+window's child windows), 4 logical pixels in from the work area's edges, and smaller than asked where the screen is
+smaller, the update scrolling what does not fit. The popups are a chain: a popup opened from the editor closes those
+open, and one opened from a popup closes that popup's child and those under it. The deepest popup takes every key while
+it is open, and gives them back to the one that opened it as it closes. They all close on Esc, on a click outside them
+(a click in the editor goes no further, so pressing the anchor again only closes them), when the keys go to another
+window than the editor's or theirs, and when the editor's window closes, hides, moves or zooms. A window a popup opens
+with `open_window` is the editor's, and stays open as the popups close.
 `frame.close_popups()` closes them all, as when an item is chosen; `frame.close_popup()` closes the frame's popup and
 those under it, as a child does on the left arrow key; `frame.close_child_popup()` closes the popup the frame's window
 opened and those under it, as a popup does as the pointer moves to a row with no child. While the pointer pressed in the

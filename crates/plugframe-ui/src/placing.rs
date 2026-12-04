@@ -22,7 +22,7 @@ pub(crate) fn beside(work: Rect, over: Rect, size: Vec2) -> Pos2 {
 }
 
 /// Where a popup `size` large goes, under the rectangle `anchor` in the editor, both with y down, within the work area
-/// `work` of the screen the anchor is on: its top left corner at the anchor's bottom left, or its bottom left at the
+/// `work` of the screen it opens on: its top left corner at the anchor's bottom left, or its bottom left at the
 /// anchor's top left where it has no room below and more above; no larger than the work area less `margin` on each
 /// side, and moved in as far as it must to stay within that.
 pub(crate) fn popup(work: Rect, anchor: Rect, size: Vec2, margin: f32) -> Rect {

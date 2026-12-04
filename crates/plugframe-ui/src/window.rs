@@ -47,7 +47,7 @@ use egui::{
 use keyboard_types::{Key, KeyState, KeyboardEvent, NamedKey};
 use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits, panics};
 
-use crate::drawing::Drawing;
+use crate::drawing::{Drawing, Pass};
 use crate::edges;
 use crate::errors;
 use crate::frame::{After, Asked, AskedPopup, AskedWindow, Frame, PopupsClosed};
@@ -402,10 +402,9 @@ struct EditorWindow<S> {
     start: Instant,
     /// A frame failed and the log says so: the window library drops the errors, and a failure repeats every frame.
     failure_logged: Cell<bool>,
-    /// Whether a frame is being drawn now.
+    /// Whether a frame is being drawn now, and whether one was asked for meanwhile, as for the size the frame's resize
+    /// brought.
     drawing: Drawing,
-    /// A frame was asked for while one was being drawn, as for the size the frame's resize brought.
-    missed: Cell<bool>,
     /// The size that fits the screen as the last frame had it, which the timer compares as the window moves.
     fit: Cell<Option<Vec2>>,
     /// The editor's resize limits changed since the host was last told, which the timer tells it: a frame may run while
@@ -492,7 +491,6 @@ impl<S: 'static> EditorWindow<S> {
             start: Instant::now(),
             failure_logged: Cell::new(false),
             drawing: Drawing::default(),
-            missed: Cell::new(false),
             fit: Cell::new(None),
             limits_untold: Cell::new(false),
             _timer: timer,
@@ -554,16 +552,17 @@ impl<S: 'static> EditorWindow<S> {
     /// for the size its resize brought, is drawn after it, presented, once: a frame that asks for a size the host
     /// refuses, as REAPER refuses a CLAP editor's, may ask again within it, and that frame is drawn in the next pass.
     fn frame(&self, presenting: Presenting) -> Result<(), HandlerError> {
-        let Some(drawn) = self.drawing.frame(|| self.draw(presenting)) else {
-            self.missed.set(true);
+        let drawn = self.drawing.frame(
+            |pass| {
+                self.draw(match pass {
+                    Pass::Asked => presenting,
+                    Pass::Missed => Presenting::Always,
+                })
+            },
+            |asked| self.follow(asked),
+        )?;
+        if !drawn {
             self.window.request_redraw();
-            return Ok(());
-        };
-        self.follow(drawn?);
-        if self.missed.take()
-            && let Some(drawn) = self.drawing.frame(|| self.draw(Presenting::Always))
-        {
-            self.follow(drawn?);
         }
         Ok(())
     }

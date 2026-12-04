@@ -106,7 +106,7 @@ pub(crate) fn set_typing(window: &impl HasWindowHandle, typing: bool) {
 /// The largest size the editor in `window` can have on the monitor its window is on, in logical pixels: from the
 /// top-level window's top left corner to the right and bottom edges of the monitor's work area, without the taskbar,
 /// less what the top-level window takes around the editor's (a host's frame and toolbar, or a window's own frame and
-/// title bar); `None` when Windows does not say.
+/// title bar); `None` when Windows does not say, or while the top-level window is not yet around the editor.
 pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
     let hwnd = hwnd(window)?;
     let scale = window.size().scale_factor as f32;
@@ -158,12 +158,12 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
             } else {
                 outer
             };
-            Some(frame::fit_size(
+            frame::fit_size(
                 logical(monitor.rcWork),
                 logical(outer),
                 logical(content),
                 logical(view),
-            ))
+            )
         }
     })
 }
