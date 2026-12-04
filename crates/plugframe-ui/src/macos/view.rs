@@ -21,7 +21,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventModifierFlags, NSView, NSWindow, NSWindowButton,
+    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow, NSWindowButton,
     NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
@@ -302,6 +302,36 @@ extern "C-unwind" fn perform_key_equivalent(view: &NSView, _: Sel, event: &NSEve
     }
     view.keyDown(event);
     Bool::YES
+}
+
+/// Passes the key event AppKit is handing out to the view that takes the keys in the window of the host's view
+/// `parent`, if that view is within `parent`, as the editor's view is while a field of it is typed in, and not `parent`
+/// itself, which would offer it to the editor again: whether it did.
+pub(crate) fn pass_key(parent: &ParentView) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let Some(event) = NSApplication::sharedApplication(mtm).currentEvent() else {
+        return false;
+    };
+    with_view(parent, |parent| {
+        let Some(responder) = parent.window().and_then(|own| own.firstResponder()) else {
+            return false;
+        };
+        let Ok(view) = responder.downcast::<NSView>() else {
+            return false;
+        };
+        if ptr::eq(&*view, parent) || !view.isDescendantOf(parent) {
+            return false;
+        }
+        match event.r#type() {
+            NSEventType::KeyDown => view.keyDown(&event),
+            NSEventType::KeyUp => view.keyUp(&event),
+            _ => return false,
+        }
+        true
+    })
+    .unwrap_or(false)
 }
 
 /// Makes the window of the view of `window` a popup the view of `opener` opened, `size` logical pixels large, beside

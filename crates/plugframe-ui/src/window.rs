@@ -54,6 +54,8 @@ use crate::frame::{After, Asked, AskedPopup, AskedWindow, Frame, PopupsClosed};
 use crate::input::{self, Typed};
 use crate::platform::clipboard;
 use crate::platform::renderer::Renderer;
+#[cfg(target_os = "macos")]
+use crate::platform::typing;
 use crate::platform::view;
 use crate::platform::view::ParentView;
 use crate::popups::{Group, Shown};
@@ -184,6 +186,8 @@ pub(crate) fn open<S: 'static>(
     window.show().map_err(not_opened)?;
     Ok(Box::new(Opened {
         window: RefCell::new(Some(window)),
+        #[cfg(target_os = "macos")]
+        parent: ParentView(parent.0),
         beside,
         keys,
     }))
@@ -246,6 +250,9 @@ pub(crate) fn failed(error: baseview::Error) -> PluginError {
 /// An open window in the host's view, closed when dropped, with the windows it opened beside it.
 struct Opened {
     window: RefCell<Option<Window>>,
+    /// The host's view the window is in.
+    #[cfg(target_os = "macos")]
+    parent: ParentView,
     beside: Besides,
     /// Whether the editor takes the keys, as its last frame said.
     keys: Rc<Cell<bool>>,
@@ -303,9 +310,13 @@ impl OpenEditor for Opened {
         Ok(())
     }
 
-    /// Whether a field of the editor is typed in, or the editor took the keys with `Frame::take_keys`, as its last frame
-    /// said.
-    fn takes_keys(&self) -> bool {
+    /// Takes the key while a field of the editor is typed in, or the editor took the keys with `Frame::take_keys`, as its
+    /// last frame said. On macOS the key's event goes to the editor's view, as AppKit would have sent it, if the view
+    /// takes the keys in its window, and the key is not taken otherwise.
+    fn take_key(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.keys.get() && view::pass_key(&self.parent);
+        #[cfg(windows)]
         self.keys.get()
     }
 }
@@ -467,8 +478,11 @@ impl<S: 'static> EditorWindow<S> {
         let icons = matches!(kind, Kind::Standalone).then(|| view::dress_app_window(&window));
         let renderer = Renderer::new(&window)?;
         #[cfg(target_os = "macos")]
-        if host_menus(&kind) {
-            view::take_edit_shortcuts(&window);
+        {
+            typing::take_text_input(&window);
+            if host_menus(&kind) {
+                view::take_edit_shortcuts(&window);
+            }
         }
         let timer = window.create_timer(CHECK)?;
         let editor_window = Self {
@@ -1176,7 +1190,14 @@ impl<S: 'static> EditorWindow<S> {
         {
             match input::typed(&modifiers) {
                 Typed::Shortcut => self.edit(text),
-                Typed::Text => self.push(egui::Event::Text(text.clone())),
+                Typed::Text => {
+                    // On macOS the text is the key's as the input source the user chose types it, not as its event has it.
+                    #[cfg(target_os = "macos")]
+                    let text = typing::typed_text(&self.window).unwrap_or_else(|| text.clone());
+                    #[cfg(windows)]
+                    let text = text.clone();
+                    self.push(egui::Event::Text(text));
+                }
                 #[cfg(target_os = "macos")]
                 Typed::Neither => {}
             }

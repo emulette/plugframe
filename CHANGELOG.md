@@ -38,8 +38,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   many the host sent the parameter meanwhile, in process calls and through `setParamNormalized`, for finding out why a
   host in a touch or latch mode records no edits and sends the parameter back to its automation's value, as REAPER is
   reported to.
-- `OpenEditor::takes_keys` says whether the open editor takes the keys now, false by default; a `plugframe-ui` editor
-  takes them while a field of it is typed in or it asks for them with `Frame::take_keys`.
+- `OpenEditor::take_key` takes the key the host is handling while the open editor takes the keys, false by default; a
+  `plugframe-ui` editor takes them while a field of it is typed in or it asks for them with `Frame::take_keys`, and on
+  macOS passes the key's event to its view.
 - `plugframe-ui`: `Frame::resize_adjusted` says the host took the size the editor last asked for but gave it another
   while it answered, as a host that fits it to the screen does, which `Frame::dragged` says too;
   `Frame::with_resize_adjusted` sets it on a detached frame.
@@ -77,7 +78,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   as the size changed; the grip is larger, three lines in the text's colour, where it was two faint ones.
 - VST3: an editor that takes the keys tells the host it took a key it is sent (`onKeyDown` and `onKeyUp`), so that the
   host does not take it as its own shortcut too: REAPER took Esc, which closed a panel the editor drew over itself, to
-  close its FX window as well.
+  close its FX window as well. On macOS the editor's view is passed the key's event: REAPER sends a key the editor took
+  no further, and a field took no letters.
+- `plugframe-ui`, macOS: a field takes the text the input source the user chose types, through the system's text input:
+  it took the characters of the key's event, those of the keyboard layout last set, Hangul jamo under ABC after
+  Korean.
 - `plugframe-ui`: an editor that asks for a size in a frame drawn for a size the host refused no longer overflows the
   stack and crashes the host. REAPER refuses a CLAP editor's size on macOS, and the window, put back to the size it
   had, drew the next frame within the resize the frame before had asked for, again and again. A frame is no longer

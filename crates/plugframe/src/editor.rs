@@ -285,9 +285,10 @@ pub trait OpenEditor {
     fn set_scale(&self, scale: f64) -> Result<(), PluginError>;
     fn show(&self) -> Result<(), PluginError>;
     fn hide(&self) -> Result<(), PluginError>;
-    /// Whether the editor takes the keys now, as while a field of it is typed in, so that a host that asks whether the
-    /// editor took a key, as a VST3 host does, keeps it from its own shortcuts. Not by default.
-    fn takes_keys(&self) -> bool {
+    /// Takes the key the host is handling, as a VST3 host offers it (`onKeyDown` and `onKeyUp`), while the editor takes
+    /// the keys, as while a field of it is typed in: whether it took it. A host sends a key the editor took no further,
+    /// to its own shortcuts or to the editor's view, so the editor handles the key itself. Not by default.
+    fn take_key(&self) -> bool {
         false
     }
 }
