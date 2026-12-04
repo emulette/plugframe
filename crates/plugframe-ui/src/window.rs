@@ -407,6 +407,9 @@ struct EditorWindow<S> {
     drawing: Drawing,
     /// The size that fits the screen as the last frame had it, which the timer compares as the window moves.
     fit: Cell<Option<Vec2>>,
+    /// The last frame asked for a size the user dragged the editor's edges to: the frames that follow, at the sizes the
+    /// drag brings, are presented on their own.
+    edge_dragged: Cell<bool>,
     /// The editor's resize limits changed since the host was last told, which the timer tells it: a frame may run while
     /// the host opens the editor, and a host that asks for the limits again at once must not find it busy.
     limits_untold: Cell<bool>,
@@ -492,6 +495,7 @@ impl<S: 'static> EditorWindow<S> {
             failure_logged: Cell::new(false),
             drawing: Drawing::default(),
             fit: Cell::new(None),
+            edge_dragged: Cell::new(false),
             limits_untold: Cell::new(false),
             _timer: timer,
             #[cfg(windows)]
@@ -673,10 +677,11 @@ impl<S: 'static> EditorWindow<S> {
                 let by_edges = if matches!(self.kind, Kind::Hosted { .. })
                     && let Some(limits) = &content.resize_limits
                 {
-                    edges::dragged(ui, limits, in_view, zoom, on_screen)
+                    edges::dragged(ui, limits, in_view, zoom, on_screen, self.fit.get())
                 } else {
                     None
                 };
+                self.edge_dragged.set(by_edges.is_some());
                 if let Some(size) = by_edges {
                     pass.resize = Some(size);
                 }
@@ -737,11 +742,14 @@ impl<S: 'static> EditorWindow<S> {
         if self.cursor.replace(cursor) != cursor {
             self.window.set_mouse_cursor(cursor)?;
         }
+        // While the user drags the editor's edges, no frame waits on the transaction: in a host that composites the
+        // view in another process, as Logic Pro does, a frame at a new size presented with it waited a second for a
+        // drawable.
         self.renderer.borrow_mut().render(
             size,
             &self.egui,
             output,
-            presenting == Presenting::Always,
+            presenting == Presenting::Always && !self.edge_dragged.get(),
         )?;
         self.redraw_at.set(None);
         match repaint {

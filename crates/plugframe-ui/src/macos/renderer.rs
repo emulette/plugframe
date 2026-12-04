@@ -2,8 +2,10 @@
 //!
 //! A frame drawn as the window opens, in AppKit's display pass or at a new size is presented with the Core Animation
 //! transaction it is drawn in (`presentsWithTransaction`): it shows in the first frame the host composites the view in,
-//! where a frame presented on its own would show a frame later and leave the view empty, or stretched, until then.
-//! That waits on the main thread for the GPU to schedule the frame, so every other frame is presented on its own.
+//! where a frame presented on its own would show a frame later and leave the view empty, or stretched, until then. That
+//! waits on the main thread for the GPU to schedule the frame, so every other frame is presented on its own, as are the
+//! frames while the user drags the editor's edges: in a host that composites the view in another process, as Logic Pro
+//! does, the next drawable for a frame at a new size presented with the transaction came only after a second.
 //!
 //! Colours are as egui_glow draws them: textures and the drawable hold gamma-encoded sRGB, the vertex colour and the
 //! texture are multiplied in gamma space, and premultiplied alpha is blended there too, then dithered to 8 bits. The

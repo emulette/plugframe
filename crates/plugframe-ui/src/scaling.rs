@@ -1,11 +1,17 @@
 //! An editor whose zoom follows its size, as `EguiEditor::with_scaling` makes it: its layout has a base size in points,
-//! and each frame zooms it by the smaller of the window's width and height over the base's, so that the layout fits
-//! the window whatever its proportions, the larger side's room left to the layout. The user resizes it within its zoom
+//! and each frame zooms it by the smaller of the window's width and height over the base's, so that the layout fits the
+//! window whatever its proportions, the larger side's room left to the layout. The zoom goes in steps of 2%, the room
+//! up to the next step left to the layout too: egui draws its text anew at each zoom, and fills its font atlas with
+//! each zoom's glyphs until it clears it, so that a zoom new in each frame of a drag has the drag stutter, and stall as
+//! the atlas clears, where a step is drawn once and drawn again from the atlas. The user resizes it within its zoom
 //! range, keeping the base's proportions; a host that keeps neither the proportions nor the least size, as REAPER does,
 //! has the editor drawn smaller, not cut.
 
 use egui::{Vec2, vec2};
 use plugframe::ResizeLimits;
+
+/// The zoom's steps in a zoom of 1: steps of 2%.
+const ZOOM_STEPS: f32 = 50.0;
 
 /// The base size an editor scales from, and the range of its zoom.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -18,11 +24,13 @@ pub(crate) struct Scaling {
 }
 
 impl Scaling {
-    /// The zoom for a window of `size` logical pixels: the smaller of its width and height over the base's; `None` for
-    /// a size of no area, which keeps the zoom it had.
+    /// The zoom for a window of `size` logical pixels: the smaller of its width and height over the base's, down to its
+    /// step, half a pixel taken as the window's rounding, so that a window of the base times a step is at that step;
+    /// `None` for a size below the first step, which keeps the zoom it had.
     pub(crate) fn zoom_for(&self, size: Vec2) -> Option<f32> {
-        let zoom = (size.x / self.base.x).min(size.y / self.base.y);
-        (zoom.is_finite() && zoom > 0.0).then_some(zoom)
+        let zoom = ((size.x + 0.5) / self.base.x).min((size.y + 0.5) / self.base.y);
+        let steps = (zoom * ZOOM_STEPS).floor();
+        (steps.is_finite() && steps >= 1.0).then_some(steps / ZOOM_STEPS)
     }
 
     /// The resize limits: the base times the least and the most zoom, in the base's proportions.
@@ -65,8 +73,20 @@ mod tests {
         // Wider than the base's proportions: the height sets the zoom, and the layout has the width over.
         assert_eq!(METER.zoom_for(vec2(1000.0, 450.0)), Some(1.5));
         // A host that keeps no least size: the editor is drawn smaller, below its least zoom.
-        assert_eq!(METER.zoom_for(vec2(100.0, 300.0)), Some(0.25));
+        assert_eq!(METER.zoom_for(vec2(120.0, 300.0)), Some(0.3));
         assert_eq!(METER.zoom_for(vec2(0.0, 300.0)), None);
+    }
+
+    #[test]
+    fn a_drag_between_two_steps_keeps_the_zoom_of_the_lower() {
+        // From 1.5 times the base, 600 by 450, to just short of 1.52 times it.
+        for width in 600..608 {
+            let size = vec2(width as f32, width as f32 * 0.75);
+            assert_eq!(METER.zoom_for(size), Some(1.5), "{size:?}");
+        }
+        assert_eq!(METER.zoom_for(vec2(608.0, 456.0)), Some(1.52));
+        // A window rounded half a pixel short of a step is at the step.
+        assert_eq!(METER.zoom_for(vec2(599.6, 449.6)), Some(1.5));
     }
 
     #[test]

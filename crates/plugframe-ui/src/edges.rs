@@ -28,7 +28,8 @@ struct Start {
 /// Draws the edges over the editor that `ui` lays out, `size` logical pixels at egui's zoom `zoom`, and gives the size,
 /// in logical pixels within `limits`, that the user has dragged them to: from the size the editor had as the drag
 /// started, so that a host taking a while to resize the view loses none of it, by as far as the pointer moved on the
-/// screen, where `on_screen` gives it, in logical pixels, or else within the editor. `None` while none is dragged, or
+/// screen, where `on_screen` gives it, in logical pixels, or else within the editor; and no larger than `fit`, the room
+/// the screen leaves the editor, where it is known, unless the drag started larger. `None` while none is dragged, or
 /// while the size stays.
 pub(crate) fn dragged(
     ui: &mut Ui,
@@ -36,6 +37,7 @@ pub(crate) fn dragged(
     size: Vec2,
     zoom: f32,
     on_screen: Option<Pos2>,
+    fit: Option<Vec2>,
 ) -> Option<Vec2> {
     let editor = ui.max_rect();
     let id = ui.scope_id().with("plugframe.resize");
@@ -84,6 +86,15 @@ pub(crate) fn dragged(
     let wanted = start.size + moved?;
     let (width, height) = limits.constrain(f64::from(wanted.x), f64::from(wanted.y));
     let wanted = vec2(width as f32, height as f32);
+    // A drag past the screen's edge would ask the host in each frame for a size it keeps off the screen, which Logic
+    // Pro stalls on: the drag stops at the screen's edge, in the limits' proportions where they have them.
+    let wanted = match fit.map(|fit| fit.max(start.size)) {
+        Some(room) if limits.aspect_ratio.is_some() => {
+            wanted * (room.x / wanted.x).min(room.y / wanted.y).min(1.0)
+        }
+        Some(room) => wanted.min(room),
+        None => wanted,
+    };
     (wanted != size).then_some(wanted)
 }
 
@@ -123,12 +134,34 @@ mod tests {
     /// The size each frame's events drag the edges of an editor of `size` logical pixels at `zoom` to, after two frames
     /// without events: egui takes the zoom in the first, and finds what the pointer is over from the frame before.
     fn drag(size: Vec2, zoom: f32, frames: &[Vec<Event>]) -> Vec<Option<Vec2>> {
+        drag_within(&LIMITS, None, size, zoom, frames)
+    }
+
+    /// As `drag`, within `limits` and the room `fit` the screen leaves.
+    fn drag_within(
+        limits: &ResizeLimits,
+        fit: Option<Vec2>,
+        size: Vec2,
+        zoom: f32,
+        frames: &[Vec<Event>],
+    ) -> Vec<Option<Vec2>> {
         let frames: Vec<_> = frames.iter().map(|events| (events.clone(), None)).collect();
-        drag_on_screen(size, zoom, &frames)
+        drag_on_screen_within(limits, fit, size, zoom, &frames)
     }
 
     /// As `drag`, with where each frame has the pointer on the screen.
     fn drag_on_screen(
+        size: Vec2,
+        zoom: f32,
+        frames: &[(Vec<Event>, Option<Pos2>)],
+    ) -> Vec<Option<Vec2>> {
+        drag_on_screen_within(&LIMITS, None, size, zoom, frames)
+    }
+
+    /// As `drag_on_screen`, within `limits` and the room `fit` the screen leaves.
+    fn drag_on_screen_within(
+        limits: &ResizeLimits,
+        fit: Option<Vec2>,
         size: Vec2,
         zoom: f32,
         frames: &[(Vec<Event>, Option<Pos2>)],
@@ -147,7 +180,7 @@ mod tests {
                 };
                 let mut wanted = None;
                 let mut output = context.run_ui(input, |ui| {
-                    wanted = dragged(ui, &LIMITS, size, zoom, *on_screen);
+                    wanted = dragged(ui, limits, size, zoom, *on_screen, fit);
                 });
                 // No renderer takes the font atlas.
                 output.textures_delta.clear();
@@ -241,5 +274,28 @@ mod tests {
             "the right edge, at the widest"
         );
         assert_eq!(wanted[3], None, "released, the edge no longer resizes");
+    }
+
+    #[test]
+    fn a_drag_past_the_screen_s_edge_stops_at_it() {
+        let size = vec2(400.0, 300.0);
+        let corner = pos2(398.0, 298.0);
+        let frames = [
+            vec![Event::PointerMoved(corner), press(corner, true)],
+            vec![Event::PointerMoved(corner + vec2(300.0, 300.0))],
+        ];
+        // Free proportions: each side stops at the room the screen leaves it.
+        let wanted = drag_within(&LIMITS, Some(vec2(800.0, 450.0)), size, 1.0, &frames);
+        assert_eq!(wanted[1], Some(vec2(700.0, 450.0)));
+        // The limits' proportions kept: both sides stop as the first reaches its edge.
+        let proportional = ResizeLimits {
+            aspect_ratio: Some((4, 3)),
+            ..LIMITS
+        };
+        let wanted = drag_within(&proportional, Some(vec2(800.0, 450.0)), size, 1.0, &frames);
+        assert_eq!(wanted[1], Some(vec2(600.0, 450.0)));
+        // A drag that started larger than the room grows no further, and is not made smaller by it either.
+        let wanted = drag_within(&LIMITS, Some(vec2(350.0, 250.0)), size, 1.0, &frames);
+        assert_eq!(wanted[1], None);
     }
 }

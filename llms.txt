@@ -132,8 +132,9 @@ whether the editor took a key (`onKeyDown`) is told it did (`OpenEditor::takes_k
 a plugin's own), so that it does not take the key as its shortcut too, as REAPER takes Esc to close its FX window.
 `editor(...).with_resize_limits(ResizeLimits { min, max, aspect_ratio })` lets the user resize it within those
 logical-pixel limits: by its right and bottom edges and a grip at its bottom right corner, which the editor draws over
-itself in a host's view in every host and which take the pointer within 4 points of those edges, and by the window's
-edges in VST3 and CLAP hosts (AU and AAX hosts have none); the update lays out whatever size `frame.size()` gives.
+itself in a host's view in every host and which take the pointer within 4 points of those edges and stop at the
+screen's edge (`frame.fit_size()`, unless the drag started past it), and by the window's edges in VST3 and CLAP hosts
+(AU and AAX hosts have none); the update lays out whatever size `frame.size()` gives.
 `frame.resize_refused()` says the host refused the size the editor last asked for (the editor goes back to the size it
 had, which `frame.size()` gives in that frame on macOS and in a later one on Windows), and `frame.dragged()` that the
 size changed other than as the editor asked (the user dragged an edge, or the host gave a size of its own), each in the
@@ -146,11 +147,12 @@ sets its own in `with_style` can turn it off. `editor(...).redraw_when(|state| .
 state shows something new, as data the processor hands over, rather than at a fixed rate.
 
 `editor(size, ...).with_scaling(least, most)` has the zoom follow the editor's size, as other resizable plugins' does:
-`size` in points is its base, each frame zooms it by the smaller of its width and height over the base's (the layout
-fills what the other side leaves over), and its resize limits run from `least` to `most` times the base in the base's
-proportions, in place of `with_resize_limits`'; a host that keeps neither (REAPER) has it drawn smaller rather than
-cut. `frame.scale_to(zoom)` asks for the base times a zoom, within the limits and shrunk to `frame.fit_size()` keeping
-the proportions, as a menu of sizes does (the zoom it has fits it to the screen); `frame.set_base_size(points)` gives an
+`size` in points is its base, each frame zooms it by the smaller of its width and height over the base's, down to a
+step of 2% (the layout fills what the other side and the step leave over; egui draws text anew at each zoom), and
+its resize limits run from `least` to `most` times the base in the base's proportions, in place of
+`with_resize_limits`'; a host that keeps neither (REAPER) has it drawn smaller rather than cut.
+`frame.scale_to(zoom)` asks for the base times a zoom, within the limits and shrunk to `frame.fit_size()` keeping the
+proportions, as a menu of sizes does (the zoom it has fits it to the screen); `frame.set_base_size(points)` gives an
 editor whose views have sizes of their own a new base as its view changes, keeping the zoom, with the range's limits
 around it; `frame.base_size()` reads it. The plugin keeps `ctx.zoom_factor()` and opens at it with `with_zoom`.
 `set_zoom` and limits of the editor's own stay for an editor that does not scale. On a detached frame,

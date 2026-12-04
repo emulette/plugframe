@@ -44,7 +44,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   while it answered, as a host that fits it to the screen does, which `Frame::dragged` says too;
   `Frame::with_resize_adjusted` sets it on a detached frame.
 - `plugframe-ui`: `EguiEditor::with_scaling(least, most)` has an editor's zoom follow its size: its size in points is
-  its base, each frame zooms it by the smaller of its width and height over the base's, and the user resizes it from
+  its base, each frame zooms it by the smaller of its width and height over the base's, in steps of 2% so that a drag
+  draws its text anew only at each step, and the user resizes it from
   `least` to `most` times the base in the base's proportions, a host that keeps neither drawing it smaller rather than
   cut. `Frame::scale_to` asks for the base times a zoom fitted to the screen, as a menu of sizes, and
   `Frame::set_base_size` gives it a new base as its view changes, keeping the zoom; `Frame::base_size`,
@@ -71,8 +72,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   editor behind it, as to a panel the editor took the keys for.
 - `plugframe-ui`: the edges and the grip an editor draws over itself measure a drag on the screen, so that a host that
   moves the editor under the pointer as it resizes, as Logic Pro centres it in a window wider than it, no longer has
-  it twitch and follow one way alone; the grip is larger, three lines in the text's colour, where it was two faint
-  ones.
+  it twitch and follow one way alone, and stop at the screen's edge (`Frame::fit_size`); on macOS the frames of the
+  drag are presented without waiting on Core Animation's transaction, which in Logic Pro froze the editor for a second
+  as the size changed; the grip is larger, three lines in the text's colour, where it was two faint ones.
 - VST3: an editor that takes the keys tells the host it took a key it is sent (`onKeyDown` and `onKeyUp`), so that the
   host does not take it as its own shortcut too: REAPER took Esc, which closed a panel the editor drew over itself, to
   close its FX window as well.
