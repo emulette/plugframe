@@ -60,7 +60,7 @@ fn root(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
                 }
             }
             ui.separator();
-            let more = ui.selectable_label(shown.menu.child, "More ▸");
+            let more = ui.selectable_label(shown.menu.child, "More ›");
             let entered = more.hovered() && !shown.menu.over_more;
             shown.menu.over_more = more.hovered();
             if entered && !shown.menu.child {
