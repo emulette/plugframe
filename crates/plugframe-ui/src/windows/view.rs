@@ -5,7 +5,7 @@
 //! baseview takes every key sent to its window and passes none on, so a host's shortcuts (the space bar) reach it only
 //! while one of its own windows has the keyboard focus. The editor's window takes the focus when a field of the editor
 //! starts being typed in, and gives it back to the host's window it is in when the typing ends, unless the user has
-//! moved it elsewhere already.
+//! moved it elsewhere already, and whenever it has it while nothing is typed in, as a host gives it as it is clicked.
 
 use std::ffi::c_void;
 use std::num::NonZeroIsize;
@@ -85,8 +85,8 @@ pub(crate) fn window_shows(window: &impl HasWindowHandle) -> bool {
     })
 }
 
-/// Gives the window of `window` the keyboard as a field of the editor starts being typed in, and gives it back to the
-/// host's window it is in as the typing ends, if it still has it.
+/// Gives the window of `window` the keyboard while a field of the editor is typed in, and the host's window it is in
+/// otherwise, if the editor's still has it.
 pub(crate) fn set_typing(window: &impl HasWindowHandle, typing: bool) {
     let Some(hwnd) = hwnd(window) else {
         return;
@@ -200,8 +200,10 @@ pub(crate) fn to_front(window: &impl HasWindowHandle) {
     }
 }
 
-/// Brings the top-level window the editor in `over` is in to the front again, if the window of `window`, which it
-/// opened, is in front now, as that one closes; a window `over` closed meanwhile is left alone.
+/// Brings the top-level window the editor in `over` is in to the front again, and gives the window of `over` the
+/// keyboard, if the window of `window`, which it opened, is in front now, as that one closes; a window `over` closed
+/// meanwhile is left alone. The host's window would give the keyboard to whatever of it had it last, which need not be
+/// the editor's; the editor's gives it on to the host's window while nothing of it takes the keys.
 pub(crate) fn give_keys_back(window: &impl HasWindowHandle, over: &impl HasWindowHandle) {
     let (Some(own), Some(over)) = (hwnd(window), hwnd(over)) else {
         return;
@@ -210,6 +212,7 @@ pub(crate) fn give_keys_back(window: &impl HasWindowHandle, over: &impl HasWindo
     unsafe {
         if GetForegroundWindow() == own && IsWindow(Some(over)).as_bool() {
             let _ = SetForegroundWindow(GetAncestor(over, GA_ROOT));
+            let _ = SetFocus(Some(over));
         }
     }
 }

@@ -70,7 +70,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `plugframe-ui`: a window `Frame::open_window` opens takes the keys as it opens or comes to the front, and gives them
   back to the editor's window as it closes, so that Esc closes the window in front: it took none, and Esc went to the
-  editor behind it, as to a panel the editor took the keys for.
+  editor behind it, as to a panel the editor took the keys for. On Windows the editor's view takes them back itself,
+  where the host's window gave them to whatever of it had them last: after a click in the host's window, Esc went to
+  REAPER, which closed its FX window, and to Pro Tools, which changed the edit tool, not to the panel.
+- `plugframe-ui`, Windows: the editor in a host's view gives the keyboard back to the host's window whenever it has it
+  while nothing of it takes the keys, so that the host's shortcuts (the space bar) reach the host after a click in the
+  editor or on an item of a popup, and after Esc closes a popup: REAPER gives a VST3 editor's view the keyboard as it
+  is clicked, and the view kept every key until a field was typed in.
 - AAX: the bar's start counts the ticks within the beat that Pro Tools gives at 960,000 a quarter note, as it does;
   they were taken at the 960 it displays, which put the position within the bar a thousand times too far.
 - `plugframe-ui`: the edges and the grip an editor draws over itself measure a drag on the screen, so that a host that

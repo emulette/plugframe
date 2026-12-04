@@ -19,7 +19,7 @@
 //! In the host's view, keys go to the host, so that its shortcuts (the space bar) reach it with the editor open, except
 //! while a field of the editor is being typed in, or the editor asks for them with `Frame::take_keys`: then they go to
 //! egui. On Windows the window takes the keyboard from the host as the typing, or the asking, starts and gives it back
-//! as it ends, and the typing ends when the host takes the keyboard back. On macOS a field takes the edit shortcuts
+//! as it ends, or as it has it without either, and the typing ends when the host takes the keyboard back. On macOS a field takes the edit shortcuts
 //! with ⌘ before the host's menus do. A field takes the edit shortcuts with ⌘ on macOS and with Ctrl on Windows. In a
 //! window of the editor's own the keys go to egui, and on macOS the app's menus take their shortcuts first, as AppKit
 //! offers them; files dragged over it reach egui as `RawInput::hovered_files` and `dropped_files`.
@@ -744,7 +744,13 @@ impl<S: 'static> EditorWindow<S> {
             matches!(self.kind, Kind::Hosted { .. }),
             self.egui.egui_wants_keyboard_input() || asked.keys,
         );
-        if self.typing.replace(typing) != typing && marks_typing {
+        let changed = self.typing.replace(typing) != typing;
+        // A host may give the view the keyboard on its own too, as REAPER gives a VST3 editor's view as it is clicked,
+        // or as the host's window comes to the front again: the view, which keeps every key it has, gives it back in each
+        // frame nothing of it takes the keys in.
+        #[cfg(windows)]
+        let changed = changed || !typing;
+        if changed && marks_typing {
             view::set_typing(&self.window, typing);
         }
         let cursor = input::mouse_cursor(output.platform_output.cursor_icon);
@@ -1331,6 +1337,11 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
             }
             Event::Window(WindowEvent::Focused) => {
                 self.input.borrow_mut().focused = true;
+                // A frame gives the keyboard back to the host's window if nothing of the editor takes the keys.
+                #[cfg(windows)]
+                if matches!(self.kind, Kind::Hosted { .. }) {
+                    self.window.request_redraw();
+                }
                 EventStatus::Captured
             }
             Event::Window(WindowEvent::Unfocused) => {
