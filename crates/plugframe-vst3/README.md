@@ -1,6 +1,6 @@
 # plugframe-vst3
 
-The VST3 adapter of [plugframe](https://github.com/emulette/plugframe/blob/v0.1.4/README.md): it gives a plugframe plugin to VST3 hosts, on the
+The VST3 adapter of [plugframe](https://github.com/emulette/plugframe/blob/v0.1.5/README.md): it gives a plugframe plugin to VST3 hosts, on the
 [`vst3`](https://crates.io/crates/vst3) bindings (MIT OR Apache-2.0), as one class that is the processor and its own
 edit controller.
 
@@ -21,7 +21,7 @@ program list; the state, a preset's or a project's as the host's stream says; th
 and the editor. `cargo plugframe bundle` makes the `.vst3` bundle and `cargo plugframe validate` checks it with
 Steinberg's validator and pluginval.
 
-plugframe 0.1.4 builds for macOS on Apple Silicon and Windows x64 with Rust 1.99 or newer. The
-[README](https://github.com/emulette/plugframe/blob/v0.1.4/README.md) has the whole picture, and [`llms.txt`](https://github.com/emulette/plugframe/blob/v0.1.4/llms.txt) the API's contract.
+plugframe 0.1.5 builds for macOS on Apple Silicon and Windows x64 with Rust 1.99 or newer. The
+[README](https://github.com/emulette/plugframe/blob/v0.1.5/README.md) has the whole picture, and [`llms.txt`](https://github.com/emulette/plugframe/blob/v0.1.5/llms.txt) the API's contract.
 
 Licensed under either the Apache License, Version 2.0 or the MIT license, at your option.
