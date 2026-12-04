@@ -182,14 +182,16 @@ Tools only once its distributor signs it with PACE.
 records from Pro Tools 2021.10 on. It says an AudioSuite clip plays, from a position that does not move: an AudioSuite
 instance's blocks neither play nor have a position, and each clip starts over as its pass does. It tells an analysis
 AudioSuite instance of its runs from Pro Tools 12.0 on, and does not overwrite the files of an AudioSuite plugin that
-reads ahead, as one with `analysis-renders` does. Logic Pro says an Audio Unit is not recording while it records, and compensates an
-AU's new latency only once playback starts again. REAPER says a CLAP plugin is not recording while it records, and lists
-no CLAP plugin's factory presets, having no CLAP preset discovery. A VST3
-host that does not give its state streams a state type keeps the whole state in its presets, parameters excluded from
-presets among them. An AU plugin restores a preset as it restores a project: Logic Pro tells the two apart, but REAPER
-restores a project as Logic Pro restores a preset. So an AU preset keeps the whole state too, and restores the bypass
-and the parameters excluded from presets with the rest. Logic Pro shows an AU editor in a window of another process,
-whose title bar and the strip below the editor `Frame::fit_size` cannot see: it counts the editor's window alone there.
+reads ahead, as one with `analysis-renders` does. Logic Pro says an Audio Unit is not recording while it records, and
+compensates an AU's new latency only once playback starts again; it gives an AU's key as many channels as its main
+input, a mono key on a mono track and a stereo one on a stereo track, whatever the track routed to it. REAPER says a
+CLAP plugin is not recording while it records, and lists no CLAP plugin's factory presets, having no CLAP preset
+discovery. A VST3 host that does not give its state streams a state type keeps the whole state in its presets,
+parameters excluded from presets among them. An AU plugin restores a preset as it restores a project: Logic Pro tells
+the two apart, but REAPER restores a project as Logic Pro restores a preset. So an AU preset keeps the whole state too,
+and restores the bypass and the parameters excluded from presets with the rest. Logic Pro shows an AU editor in a window
+of another process, whose title bar and the strip below the editor `Frame::fit_size` cannot see: it counts the editor's
+window alone there.
 
 ## Crates
 

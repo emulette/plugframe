@@ -319,10 +319,10 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// window around the editor (a host's window, or a window of the editor's own, with its title bar) to the right and
     /// bottom edges of the screen's work area, without the menu bar, the Dock or the taskbar, less what that window
     /// takes around the editor; `None` while the window is on no screen, or while the host's window is not yet around
-    /// the editor, as REAPER's opens smaller than the editor and grows around it after the first frame. The room a host's window leaves on both sides of
-    /// an editor narrower than its least width, as Pro Tools' does, is the editor's to grow into. A window partly off
-    /// the work area counts as moved onto it, so a window on the screen has room for at least the editor's size. It is
-    /// new in the frame after the window moves. A size larger than this goes
+    /// the editor, as REAPER's opens smaller than the editor and grows around it after the first frame. The room a
+    /// host's window leaves on both sides of an editor narrower than its least width, as Pro Tools' does, is the
+    /// editor's to grow into. A window partly off the work area counts as moved onto it, so a window on the screen has
+    /// room for at least the editor's size. It is new in the frame after the window moves. A size larger than this goes
     /// off the screen in some hosts and is refused by others: an editor fits the size it asks for in it, as it opens
     /// and as it zooms.
     pub fn fit_size(&self) -> Option<Vec2> {
