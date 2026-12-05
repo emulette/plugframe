@@ -5,6 +5,14 @@ All notable changes to plugframe are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `plugframe-ui`: an editor made `with_scaling` zooms in steps of 2.5% rather than 2%, so that a window asked for at
+  0.75 or 1.25 times its base, as a menu of sizes does, is drawn at that zoom, not at 0.74 or 1.24 with the layout a
+  little smaller than the window. 0.5, 1, 1.5, 2 and 3 times the base are steps too.
+
 ## [0.1.5] - 2026-12-04
 
 ### Added

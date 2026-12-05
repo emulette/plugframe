@@ -64,9 +64,9 @@ impl<S> EguiEditor<S> {
     }
 
     /// Has the editor's zoom follow its size, as other resizable plugins' do: the size it was made with, in points, is
-    /// its base, and each frame zooms it by the smaller of its width and height over the base's, down to a step of 2%,
-    /// the layout filling what the other side and the step leave over: egui draws text anew at each zoom, and a drag
-    /// through steps draws each once. The user resizes it from `least` to `most` times its base, keeping the base's
+    /// its base, and each frame zooms it by the smaller of its width and height over the base's, down to a step of
+    /// 2.5%, the layout filling what the other side and the step leave over: egui draws text anew at each zoom, and a
+    /// drag through steps draws each once. The user resizes it from `least` to `most` times its base, keeping the base's
     /// proportions: these are its resize limits, in place of `with_resize_limits`'. A host that keeps neither, as
     /// REAPER does, has it drawn smaller rather than cut. `Frame::scale_to` asks for the base times a zoom, as a menu
     /// of sizes does, and `Frame::set_base_size` gives an editor whose views have sizes of their own a new base as its
