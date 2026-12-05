@@ -70,7 +70,8 @@ Every host:
   AU and Pro Tools' AAX too, which have no window edges that resize it). REAPER's AU window's edges do not resize the
   editor either; its grip and its own edges do, and so do the Size row's 100%, 150% and 200%. REAPER's window around
   a VST3 or CLAP editor keeps neither the proportions nor the least size: widened, it leaves room beside the editor;
-  shrunk below the least size, it cuts the VST3 editor and draws the CLAP editor smaller, below its least zoom.
+  shrunk below the least size, it cuts the VST3 editor, and the CLAP editor on Windows, while on macOS it draws the CLAP
+  editor smaller, below its least zoom.
 - Fit: on a small screen (Windows at 200%, a 1366 by 768 screen), 200% asks for no more than the panel's fit, and the
   editor stays on the screen. With the host's window moved to the screen's right half, the fit is what is left from
   its top left corner to the screen's right and bottom edges, and 200% stays on the screen.

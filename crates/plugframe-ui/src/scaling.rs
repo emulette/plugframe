@@ -8,8 +8,9 @@
 //! base, are steps. The user resizes it within its zoom range, keeping the base's proportions. REAPER's window around a
 //! VST3 or CLAP editor keeps neither the proportions nor the least size: a VST3 view keeps the size
 //! `checkSizeConstraint` gives it, so that the window widened leaves room beside the editor, and shrunk below the least
-//! size cuts it; a CLAP editor has the room beside it too, and shrunk below the least size takes the size it is given,
-//! drawn smaller, below its least zoom.
+//! size cuts it; a CLAP editor has the room beside it too, and shrunk below the least size is cut on Windows, where
+//! REAPER gives it the size `adjust_size` gave, and on macOS takes the size it is given, drawn smaller, below its least
+//! zoom.
 
 use egui::{Vec2, vec2};
 use plugframe::ResizeLimits;
