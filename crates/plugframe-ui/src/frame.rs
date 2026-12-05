@@ -242,8 +242,8 @@ impl<'a, S: 'static> Frame<'a, S> {
     }
 
     /// A frame in no window, for an editor's tests: the editor's update runs with it in an egui context of the test's
-    /// own, and what it asked for reads back with `asked_resize`, `asked_limits`, `opened_windows`, `closed_windows` and
-    /// `asked_popups_closed`. The editor is `size` logical pixels, at zoom 1, on no screen, as `with_zoom` and
+    /// own, and what it asked for reads back with `asked_resize`, `asked_limits`, `asked_after`, `opened_windows`,
+    /// `closed_windows` and `asked_popups_closed`. The editor is `size` logical pixels, at zoom 1, on no screen, as `with_zoom` and
     /// `with_fit_size` change; `context` is its instance's, made with `plugframe::NoHost` where the test has no host.
     /// Nothing it asks for is done until the test does it: no window or popup opens or closes, and no menu, dialog or
     /// `after` runs, but `take_menus`, `run_after`, `take_windows` and `take_popup` give the test what it asked for. egui
@@ -651,6 +651,15 @@ impl<'a, S: 'static> Frame<'a, S> {
         menus
     }
 
+    /// How many runs the frame asked for with `after` and the test has not run with `run_after`, as a test reads that
+    /// the update asked for a dialog without showing it.
+    pub fn asked_after(&self) -> usize {
+        self.after
+            .iter()
+            .filter(|after| matches!(after, After::Run(_)))
+            .count()
+    }
+
     /// Runs what the frame asked to run with `after`, in the order it asked, as the window does once the frame is
     /// drawn, applying what each gave to `state`.
     pub fn run_after(&mut self, state: &mut S) {
@@ -790,6 +799,7 @@ mod tests {
         });
         // Nothing is done until the test does it, as the window does once the frame is drawn.
         assert!(chosen.size.is_none() && chosen.file.is_none());
+        assert_eq!(frame.asked_after(), 1);
         let mut menus = frame.take_menus();
         assert_eq!(menus.len(), 1);
         let menu = menus.remove(0);
@@ -808,10 +818,13 @@ mod tests {
         assert_eq!(labels, ["(Sizes)", "Small", "-", "Large *"]);
         menu.choose(3, &mut chosen, &context);
         assert_eq!(chosen.size, Some("large"));
+        // The menu taken, the run is still asked for.
+        assert_eq!(frame.asked_after(), 1);
         frame.run_after(&mut chosen);
         assert_eq!(chosen.file, Some("song.wav"));
         // Taken and run, they are not done again.
         assert!(frame.take_menus().is_empty());
+        assert_eq!(frame.asked_after(), 0);
         let mut windows = frame.take_windows();
         assert_eq!(windows.len(), 1);
         assert_eq!(

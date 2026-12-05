@@ -9,6 +9,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `plugframe-ui`: `Frame::asked_after` counts the runs an update asked for with `after` on a detached frame that the
+  test has not run, so that a test can see an update asked for a dialog without showing it.
 - `wrapper::Instance::take_back` takes back a saved state and says what it changed, as `wrapper::Restored`: nothing,
   for bytes plugframe did not save, or the parameters, with what the plugin's `restore` gave.
 

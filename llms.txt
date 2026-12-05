@@ -211,9 +211,10 @@ ResetRequest::default())`. A frame `with_zoom` leaves the test's egui context at
 and reads what it asked for back: `asked_resize()`, `asked_limits()`, `asked_zoom()`, `asked_keys()`, `opened_windows()`
 and `closed_windows()` (titles). Nothing it asks for is done until the test does it: `take_menus()` gives each menu
 `menu` asked for (`AskedMenu`), whose `items()` it reads and whose `choose(index, &mut state, &context)` runs `chosen`
-with the item at `index`, as the user's choice does; `run_after(&mut state)` runs what `after` asked to run;
-`take_windows()` gives each window `open_window` asked for (`AskedWindow`), whose `update(ui, &mut state, &mut frame)`
-draws it in a detached frame of its `size()`; `take_popup()` gives the popup `open_popup` asked for (`AskedPopup`), its
+with the item at `index`, as the user's choice does; `asked_after()` counts the runs `after` asked for that are not run
+yet, as a dialog the test does not show, and `run_after(&mut state)` runs them; `take_windows()` gives each window
+`open_window` asked for (`AskedWindow`), whose `update(ui, &mut state, &mut frame)` draws it in a detached frame of its
+`size()`; `take_popup()` gives the popup `open_popup` asked for (`AskedPopup`), its
 `anchor()` and `size()`, drawn the same way, and `asked_popups_closed()` which popups the frame asked to close
 (`PopupsClosed::Child`, `This` or `All`). The test clears the font atlas egui leaves in its output
 (`textures_delta`).
