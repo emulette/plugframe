@@ -257,7 +257,7 @@ impl Parameter {
     }
 
     /// `plain` as hosts show it, without the unit: the plugin's own text, or a continuous value to its decimals, a
-    /// step's number, `On` or `Off`, or the choice's label.
+    /// step's number, `On` or `Off`, or the choice's label. A value that rounds to 0 shows no sign.
     pub fn text(&self, plain: f64) -> String {
         let plain = self.plain(self.normalized(plain));
         if let Some(format) = self.format {
@@ -265,9 +265,9 @@ impl Parameter {
         }
         match self.range {
             Range::Linear { .. } | Range::Logarithmic { .. } | Range::Skewed { .. } => {
-                format!("{plain:.*}", self.decimals)
+                decimal_text(plain, self.decimals)
             }
-            Range::Steps { .. } => format!("{plain:.0}"),
+            Range::Steps { .. } => decimal_text(plain, 0),
             Range::Toggle if plain >= 0.5 => ON.to_owned(),
             Range::Toggle => OFF.to_owned(),
             Range::Choice(labels) => labels
@@ -312,6 +312,18 @@ impl Parameter {
 
     pub fn changes_latency(&self) -> bool {
         self.automation == Automation::ChangesLatency
+    }
+}
+
+/// `plain` to `decimals` decimals, a value that rounds to 0 without the minus sign Rust's formatting keeps from a value
+/// just below 0, or from -0.
+fn decimal_text(plain: f64, decimals: usize) -> String {
+    let text = format!("{plain:.decimals$}");
+    match text.strip_prefix('-') {
+        Some(unsigned) if unsigned.bytes().all(|byte| matches!(byte, b'0' | b'.')) => {
+            unsigned.to_owned()
+        }
+        _ => text,
     }
 }
 
@@ -396,6 +408,18 @@ mod tests {
         assert_eq!(GAIN.plain(GAIN.normalized(-6.0)), -6.0);
         assert_eq!(GAIN.default_normalized(), 24.0 / 36.0);
         assert_eq!(GAIN.plain(2.0), 12.0);
+    }
+
+    #[test]
+    fn a_value_that_rounds_to_0_shows_no_sign() {
+        assert_eq!(GAIN.text(-0.04), "0.0");
+        assert_eq!(GAIN.text(-0.0), "0.0");
+        assert_eq!(GAIN.text(-0.05), "-0.1");
+        assert_eq!(GAIN.text(-6.0), "-6.0");
+        assert_eq!(GAIN.with_decimals(2).text(-0.004), "0.00");
+        let pan = Parameter::new("pan", "Pan", Range::Steps { min: -50, max: 50 }, 0.0);
+        assert_eq!(pan.text(-0.0), "0");
+        assert_eq!(pan.text(-1.0), "-1");
     }
 
     #[test]
