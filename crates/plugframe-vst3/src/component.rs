@@ -464,13 +464,18 @@ mod tests {
                 kResultFalse
             );
             assert_ne!(restarts.load(Ordering::Relaxed) & kParamValuesChanged, 0);
+            // The host sending the program back as it syncs its values leaves them as the state set them.
+            assert_eq!(restored.shared.program(), Some(0));
             // Not a state plugframe saved: nothing changed, and the host is told nothing.
+            let untouched = Component::<Refusing>::new();
+            assert_eq!(untouched.setComponentHandler(handler.as_ptr()), kResultOk);
             restarts.store(0, Ordering::Relaxed);
             let other = Stream::host(None, b"not a state".to_vec());
             assert_eq!(
-                IComponentTrait::setState(&restored, other.as_ptr()),
+                IComponentTrait::setState(&untouched, other.as_ptr()),
                 kResultFalse
             );
+            assert_eq!(untouched.shared.program(), None);
         }
         assert_eq!(restarts.load(Ordering::Relaxed), 0);
         assert_eq!(restored.shared.instance.parameters.plain(0usize), 3.0);

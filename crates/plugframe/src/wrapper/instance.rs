@@ -20,6 +20,7 @@ pub type Active<P> = Bypassable<<P as Plugin>::Processor>;
 
 /// What taking back a saved state changed, as `Instance::take_back` gives it.
 #[derive(Debug)]
+#[must_use]
 pub enum Restored {
     /// Not a state plugframe saved: nothing changed.
     Nothing(PluginError),
@@ -167,7 +168,8 @@ impl<P: Plugin> Instance<P> {
         state::encode(&self.parameters, &self.plugin.save(kind), kind)
     }
 
-    /// Takes back a saved state.
+    /// Takes back a saved state; an `Err` from the plugin's `restore` leaves the parameters at the state's values, which
+    /// `take_back` tells apart.
     pub fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
         match self.take_back(bytes, kind) {
             Restored::Nothing(error) => Err(error),
