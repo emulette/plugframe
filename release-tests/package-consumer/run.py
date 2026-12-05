@@ -26,7 +26,7 @@ CRATES = ["plugframe", "plugframe-vst3", "plugframe-clap", "plugframe-glue", "pl
 MACOS = sys.platform == "darwin"
 EXE = ".exe" if os.name == "nt" else ""
 # The plughost the template's CI installs.
-PLUGHOST_VERSION = "0.2.8"
+PLUGHOST_VERSION = "0.2.9"
 
 
 def run(command: list[str], cwd: Path, env: dict[str, str] | None = None) -> None:
