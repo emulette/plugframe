@@ -1,7 +1,8 @@
 //! The state the host keeps: plugframe's, the parameters and the plugin's own. A host that says what it keeps a state
 //! for, through the state-context extension, has a preset saved as one; any other state is the project's. A state
-//! loaded asks the host to read the parameters' values again. The next activation takes the latency they give: a state
-//! loaded while the plugin is active that gives another latency asks the host to restart it.
+//! loaded asks the host to read the parameters' values again, even one whose plugin's own part was not taken back. The
+//! next activation takes the latency they give: a state loaded while the plugin is active that gives another latency
+//! asks the host to restart it.
 
 use std::io::{Read, Write};
 use std::sync::atomic::Ordering;
@@ -12,6 +13,7 @@ use clack_extensions::state_context::{PluginStateContextImpl, StateContextType};
 use clack_plugin::plugin::PluginError;
 use clack_plugin::stream::{InputStream, OutputStream};
 use plugframe::StateKind;
+use plugframe::wrapper::Restored;
 
 use crate::ClapPlugin;
 use crate::plugin::MainThread;
@@ -32,17 +34,18 @@ impl<P: ClapPlugin> MainThread<'_, P> {
     fn load_as(&self, input: &mut InputStream, kind: StateKind) -> Result<(), PluginError> {
         let mut bytes = Vec::new();
         input.read_to_end(&mut bytes)?;
-        self.shared
-            .instance
-            .restore(&bytes, kind)
-            .map_err(|error| PluginError::Error(error))?;
+        // The host reads the values the state set again, though the plugin did not take back its own part of it.
+        let plugin = match self.shared.instance.take_back(&bytes, kind) {
+            Restored::Nothing(error) => return Err(PluginError::Error(error)),
+            Restored::Parameters(plugin) => plugin,
+        };
         if let Some(params) = &self.params {
             params.rescan(&self.host, ParamRescanFlags::VALUES);
         }
         if self.shared.active.load(Ordering::Acquire) && self.shared.instance.latency_changes() {
             self.host.request_restart();
         }
-        Ok(())
+        plugin.map_err(|error| PluginError::Error(error))
     }
 }
 
@@ -71,5 +74,196 @@ impl<P: ClapPlugin> PluginStateContextImpl for MainThread<'_, P> {
         context_type: StateContextType,
     ) -> Result<(), PluginError> {
         self.load_as(input, kind(context_type))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::{CStr, c_char, c_void};
+    use std::ptr::NonNull;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU32};
+
+    use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
+    use clack_plugin::stream::{InputStream, OutputStream};
+    use clap_sys::ext::params::{CLAP_EXT_PARAMS, clap_host_params, clap_param_rescan_flags};
+    use clap_sys::host::clap_host;
+    use clap_sys::stream::{clap_istream, clap_ostream};
+    use clap_sys::version::CLAP_VERSION;
+    use plugframe::{Block, Parameter, Parameters, Plugin, Processor, Range, Setup, wrapper};
+
+    use super::*;
+    use crate::errors;
+    use crate::plugin::Shared;
+
+    /// The flags of the rescans the host was asked for.
+    static RESCANS: AtomicU32 = AtomicU32::new(0);
+
+    const GAIN: [Parameter; 1] = [Parameter::new(
+        "gain",
+        "Gain",
+        Range::Linear {
+            min: -24.0,
+            max: 12.0,
+        },
+        0.0,
+    )];
+
+    struct Passing;
+
+    impl Processor for Passing {
+        fn process(&mut self, _block: &mut Block<'_, '_>) {}
+
+        fn reset(&mut self) {}
+    }
+
+    /// A gain that takes back no state of its own.
+    struct Refusing;
+
+    impl Plugin for Refusing {
+        const NAME: &'static str = "Refusing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &GAIN;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Refusing
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, plugframe::PluginError> {
+            Ok(Passing)
+        }
+
+        fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), plugframe::PluginError> {
+            Err(errors::TEST_STATE_REFUSED.into())
+        }
+    }
+
+    impl ClapPlugin for Refusing {
+        const ID: &'static str = "dev.plugframe.test.refusing";
+        const DESCRIPTION: &'static str = "";
+        const FEATURES: &'static [&'static CStr] = &[];
+    }
+
+    unsafe extern "C" fn rescan(_host: *const clap_host, flags: clap_param_rescan_flags) {
+        RESCANS.fetch_or(flags, Ordering::Relaxed);
+    }
+
+    static HOST_PARAMS: clap_host_params = clap_host_params {
+        rescan: Some(rescan),
+        clear: None,
+        request_flush: None,
+    };
+
+    /// The host's params extension, and no other.
+    unsafe extern "C" fn extension(_host: *const clap_host, id: *const c_char) -> *const c_void {
+        // SAFETY: clack passes an extension's nul-terminated id.
+        if unsafe { CStr::from_ptr(id) } == CLAP_EXT_PARAMS {
+            std::ptr::from_ref(&HOST_PARAMS).cast()
+        } else {
+            std::ptr::null()
+        }
+    }
+
+    static HOST: clap_host = clap_host {
+        clap_version: CLAP_VERSION,
+        host_data: std::ptr::null_mut(),
+        name: c"test".as_ptr(),
+        vendor: c"plugframe".as_ptr(),
+        url: c"".as_ptr(),
+        version: c"0".as_ptr(),
+        get_extension: Some(extension),
+        request_restart: None,
+        request_process: None,
+        request_callback: None,
+    };
+
+    /// Reads from a byte slice the stream's context points to, as a host's stream does.
+    unsafe extern "C" fn read(stream: *const clap_istream, buffer: *mut c_void, size: u64) -> i64 {
+        // SAFETY: the test's stream's context is a slice of the bytes left, which it outlives.
+        let left = unsafe { &mut *(*stream).ctx.cast::<&[u8]>() };
+        let count = left.len().min(size as usize);
+        // SAFETY: the caller passes `size` writable bytes, and `count` is no more.
+        unsafe { std::ptr::copy_nonoverlapping(left.as_ptr(), buffer.cast(), count) };
+        *left = &left[count..];
+        count as i64
+    }
+
+    /// Appends to the byte vector the stream's context points to, as a host's stream does.
+    unsafe extern "C" fn write(
+        stream: *const clap_ostream,
+        buffer: *const c_void,
+        size: u64,
+    ) -> i64 {
+        // SAFETY: the test's stream's context is a vector it outlives; the caller passes `size` readable bytes.
+        let (bytes, written) = unsafe {
+            (
+                &mut *(*stream).ctx.cast::<Vec<u8>>(),
+                std::slice::from_raw_parts(buffer.cast::<u8>(), size as usize),
+            )
+        };
+        bytes.extend_from_slice(written);
+        size as i64
+    }
+
+    /// Loads `bytes` as a host loads a state into `main_thread`.
+    fn load(main_thread: &MainThread<'_, Refusing>, bytes: &[u8]) -> Result<(), PluginError> {
+        let mut left = bytes;
+        let mut stream = clap_istream {
+            ctx: std::ptr::from_mut(&mut left).cast(),
+            read: Some(read),
+        };
+        // SAFETY: the stream and its context outlive the load.
+        let input = unsafe { InputStream::from_raw_mut(&mut stream) };
+        PluginStateImpl::load(main_thread, input)
+    }
+
+    #[test]
+    fn a_state_the_plugin_refuses_fails_and_the_host_reads_the_values_it_set_again() {
+        let raw = NonNull::from(&HOST);
+        let shared = Shared {
+            instance: wrapper::Instance::<Refusing>::new(),
+            // SAFETY: the host is a static, valid for the test.
+            host: unsafe { HostSharedHandle::from_raw(raw) },
+            offline: AtomicBool::new(false),
+            active: AtomicBool::new(false),
+            key: Default::default(),
+            edits: Arc::new(crate::edits::Edits::new()),
+            has_editor: false,
+        };
+        // SAFETY: as above.
+        let host = unsafe { HostMainThreadHandle::from_raw(raw) };
+        let main_thread = MainThread {
+            shared: &shared,
+            params: host.get_extension(),
+            host,
+            latency: None,
+            gui: Default::default(),
+        };
+        shared.instance.parameters.set_plain(0usize, 3.0);
+        let mut saved = Vec::new();
+        let mut stream = clap_ostream {
+            ctx: std::ptr::from_mut(&mut saved).cast(),
+            write: Some(write),
+        };
+        // SAFETY: the stream and its context outlive the save.
+        let output = unsafe { OutputStream::from_raw_mut(&mut stream) };
+        assert!(PluginStateImpl::save(&main_thread, output).is_ok());
+        shared.instance.parameters.set_plain(0usize, 0.0);
+
+        assert!(load(&main_thread, &saved).is_err());
+        assert_eq!(shared.instance.parameters.plain(0usize), 3.0);
+        assert_eq!(
+            RESCANS.swap(0, Ordering::Relaxed),
+            ParamRescanFlags::VALUES.bits()
+        );
+        // Not a state plugframe saved: nothing changed, and the host is told nothing.
+        assert!(load(&main_thread, b"not a state").is_err());
+        assert_eq!(RESCANS.load(Ordering::Relaxed), 0);
     }
 }

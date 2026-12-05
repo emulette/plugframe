@@ -106,7 +106,7 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_7();
+void plugframe_glue_abi_8();
 
 /// format names the format in the log: "AU" or "AAX".
 PfPlugin* plugframe_new(const char* format);
@@ -186,7 +186,13 @@ int64_t plugframe_tail(const PfPlugin* plugin);
 
 PfBytes plugframe_save(const PfPlugin* plugin, bool preset);
 void plugframe_bytes_free(PfBytes bytes);
-bool plugframe_restore(const PfPlugin* plugin, const uint8_t* data, size_t len, bool preset);
+/// What plugframe_restore changed: nothing, the bytes not a state plugframe saved; the whole state; or the parameters
+/// alone, the plugin not taking back its own part. Unless nothing, the glue tells its host the parameters' values;
+/// unless all, it reports an error.
+const uint32_t PF_RESTORED_NOTHING = 0;
+const uint32_t PF_RESTORED_ALL = 1;
+const uint32_t PF_RESTORED_PARAMETERS = 2;
+uint32_t plugframe_restore(const PfPlugin* plugin, const uint8_t* data, size_t len, bool preset);
 /// Whether restoring a project's state as a preset would leave the parameters and the plugin's settings as they are, as
 /// Pro Tools' Compare asks of a .tfx preset, which holds a project's state.
 bool plugframe_matches_as_preset(const PfPlugin* plugin, const uint8_t* data, size_t len);

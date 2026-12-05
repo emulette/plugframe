@@ -7,3 +7,5 @@ pub(crate) const AU_VIEW_CLASS_REGISTERED: &str = "an AU view class that could n
 #[cfg(test)]
 pub(crate) const TEST_CONTEXT_GIVEN: &str =
     "the glue gave the plugin its context outside the editor";
+#[cfg(test)]
+pub(crate) const TEST_STATE_REFUSED: &str = "the test plugin takes back no state of its own";

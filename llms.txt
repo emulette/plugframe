@@ -43,7 +43,8 @@ targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are
   AAX, which takes 1 less the gain, from 0 for none toward 1), `SIDECHAIN` (a key input, mono or stereo, and in AAX
   mono, which the processor reads as `Block::key`, in step with the block and not delayed by the latency; `None` while
   the host gives no key). An AAX .tfx preset holds a project's state, so `restore` gets a project's bytes as a
-  `StateKind::Preset`: take from them what a preset holds. `host_context(context)` gives, on the host's main thread, the
+  `StateKind::Preset`: take from them what a preset holds. A `restore` that fails leaves the parameters at the state's
+  values, which every format tells the host, and the host is told of the failure. `host_context(context)` gives, on the host's main thread, the
   instance's `EditorContext` outside its editor (AAX only, as the instance is set up), whose edits reach the host as the
   editor's; keep it on that thread, as in a `thread_local` by instance. An analysis AudioSuite instance's run is one
   Analyze, Render or preview: `Analysis::begin_run` comes before its first pass, and `end_run` after its last, analysis

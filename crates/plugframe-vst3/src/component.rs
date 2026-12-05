@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use plugframe::panics;
-use plugframe::wrapper::{AudioSlot, Instance};
+use plugframe::wrapper::{AudioSlot, Instance, Restored};
 use plugframe::{Plugin, Preset};
 use vst3::Steinberg::Vst::RestartFlags_::{kLatencyChanged, kParamValuesChanged};
 use vst3::Steinberg::Vst::{
@@ -325,14 +325,11 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
                 return kInvalidArgument;
             };
             let bytes = stream::read_all(state);
-            if self
-                .shared
-                .instance
-                .restore(&bytes, stream::kind(state))
-                .is_err()
-            {
-                return kResultFalse;
-            }
+            // The host learns the values the state set, though the plugin did not take back its own part of it.
+            let plugin = match self.shared.instance.take_back(&bytes, stream::kind(state)) {
+                Restored::Nothing(_) => return kResultFalse,
+                Restored::Parameters(plugin) => plugin,
+            };
             self.shared.keep_program();
             let latency = if self.shared.instance.update_latency() {
                 kLatencyChanged
@@ -340,7 +337,11 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
                 0
             };
             self.shared.restart(kParamValuesChanged | latency);
-            kResultOk
+            if plugin.is_ok() {
+                kResultOk
+            } else {
+                kResultFalse
+            }
         })
     }
 
@@ -352,5 +353,126 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
             };
             stream::write_all(state, &self.shared.instance.save(stream::kind(state)))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicI32;
+
+    use plugframe::{
+        Block, Parameter, Parameters, PluginError, Processor, Range, Setup, StateKind,
+    };
+    use vst3::ComWrapper;
+    use vst3::Steinberg::Vst::{IEditControllerTrait, ParamID, ParamValue};
+    use vst3::Steinberg::int32;
+
+    use super::*;
+    use crate::stream::tests::Stream;
+
+    const GAIN: [Parameter; 1] = [Parameter::new(
+        "gain",
+        "Gain",
+        Range::Linear {
+            min: -24.0,
+            max: 12.0,
+        },
+        0.0,
+    )];
+
+    struct Passing;
+
+    impl Processor for Passing {
+        fn process(&mut self, _block: &mut Block<'_, '_>) {}
+
+        fn reset(&mut self) {}
+    }
+
+    /// A gain that takes back no state of its own.
+    struct Refusing;
+
+    impl Plugin for Refusing {
+        const NAME: &'static str = "Refusing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &GAIN;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Refusing
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+            Err(errors::TEST_STATE_REFUSED.into())
+        }
+    }
+
+    impl Vst3Plugin for Refusing {
+        const CLASS_ID: [u32; 4] = [1, 2, 3, 4];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    /// A host's component handler that keeps the flags of the restarts it is asked for.
+    struct Restarts(Arc<AtomicI32>);
+
+    impl Class for Restarts {
+        type Interfaces = (IComponentHandler,);
+    }
+
+    impl IComponentHandlerTrait for Restarts {
+        unsafe fn beginEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn performEdit(&self, _id: ParamID, _value: ParamValue) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn endEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn restartComponent(&self, flags: int32) -> tresult {
+            self.0.fetch_or(flags, Ordering::Relaxed);
+            kResultOk
+        }
+    }
+
+    #[test]
+    fn a_state_the_plugin_refuses_fails_and_the_host_learns_the_values_it_set() {
+        let saved = Component::<Refusing>::new();
+        saved.shared.instance.parameters.set_plain(0usize, 3.0);
+        let project = Stream::host(None, saved.shared.instance.save(StateKind::Project));
+        let restarts = Arc::new(AtomicI32::new(0));
+        let handler = ComWrapper::new(Restarts(Arc::clone(&restarts)))
+            .to_com_ptr::<IComponentHandler>()
+            .expect(errors::VST3_INTERFACE);
+        let restored = Component::<Refusing>::new();
+        // SAFETY: the component, the handler and the streams are alive for each call.
+        unsafe {
+            assert_eq!(restored.setComponentHandler(handler.as_ptr()), kResultOk);
+            assert_eq!(
+                IComponentTrait::setState(&restored, project.as_ptr()),
+                kResultFalse
+            );
+            assert_ne!(restarts.load(Ordering::Relaxed) & kParamValuesChanged, 0);
+            // Not a state plugframe saved: nothing changed, and the host is told nothing.
+            restarts.store(0, Ordering::Relaxed);
+            let other = Stream::host(None, b"not a state".to_vec());
+            assert_eq!(
+                IComponentTrait::setState(&restored, other.as_ptr()),
+                kResultFalse
+            );
+        }
+        assert_eq!(restarts.load(Ordering::Relaxed), 0);
+        assert_eq!(restored.shared.instance.parameters.plain(0usize), 3.0);
     }
 }

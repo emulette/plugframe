@@ -18,6 +18,16 @@ use crate::wrapper::setup::{Bus, Configured, Prepared, Processing};
 /// The processor the audio thread runs, with its host bypass.
 pub type Active<P> = Bypassable<<P as Plugin>::Processor>;
 
+/// What taking back a saved state changed, as `Instance::take_back` gives it.
+#[derive(Debug)]
+pub enum Restored {
+    /// Not a state plugframe saved: nothing changed.
+    Nothing(PluginError),
+    /// The parameters took the state's values, and the plugin's `restore` gave this: a format adapter tells the host
+    /// the new values either way, and reports an error to it.
+    Parameters(Result<(), PluginError>),
+}
+
 pub struct Instance<P: Plugin> {
     pub plugin: P,
     pub parameters: Arc<Parameters>,
@@ -159,10 +169,24 @@ impl<P: Plugin> Instance<P> {
 
     /// Takes back a saved state.
     pub fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
-        let saved = state::decode(bytes)
-            .inspect_err(|error| log::warn!("{}: {error}", errors::STATE_NOT_RESTORED))?;
+        match self.take_back(bytes, kind) {
+            Restored::Nothing(error) => Err(error),
+            Restored::Parameters(result) => result,
+        }
+    }
+
+    /// Takes back a saved state, the parameters' values first, then the plugin's own, which may fail after the
+    /// parameters took theirs.
+    pub fn take_back(&self, bytes: &[u8], kind: StateKind) -> Restored {
+        let saved = match state::decode(bytes) {
+            Ok(saved) => saved,
+            Err(error) => {
+                log::warn!("{}: {error}", errors::STATE_NOT_RESTORED);
+                return Restored::Nothing(error.into());
+            }
+        };
         state::apply(&saved, &self.parameters, kind);
-        self.plugin.restore(&saved.plugin, kind)
+        Restored::Parameters(self.plugin.restore(&saved.plugin, kind))
     }
 
     /// Sets the parameters to the factory preset at `index`; whether there is one. The format adapter tells the host
@@ -312,6 +336,54 @@ mod tests {
         }
         done.store(true, Ordering::Relaxed);
         toggling.join().expect(errors::TEST_PANICS);
+    }
+
+    /// A lookahead that takes back no state of its own.
+    struct Refusing;
+
+    impl Plugin for Refusing {
+        const NAME: &'static str = "Refusing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Refusing
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+            Err(errors::TEST_STATE_REFUSED.into())
+        }
+    }
+
+    #[test]
+    fn a_state_the_plugin_refuses_leaves_the_parameters_it_took_and_says_so() {
+        let saved = Instance::<Refusing>::new();
+        saved.parameters.set_plain(0usize, 1.0);
+        let state = saved.save(StateKind::Project);
+        let instance = Instance::<Refusing>::new();
+        assert!(matches!(
+            instance.take_back(&state, StateKind::Project),
+            Restored::Parameters(Err(_))
+        ));
+        assert_eq!(instance.parameters.plain(0usize), 1.0);
+        assert!(instance.restore(&state, StateKind::Project).is_err());
+        // Not a state plugframe saved: nothing changes.
+        let instance = Instance::<Refusing>::new();
+        assert!(matches!(
+            instance.take_back(b"not a state", StateKind::Project),
+            Restored::Nothing(_)
+        ));
+        assert_eq!(instance.parameters.plain(0usize), 0.0);
     }
 
     #[test]

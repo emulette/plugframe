@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use plugframe::wrapper::{AudioSlot, Instance, Processing};
+use plugframe::wrapper::{AudioSlot, Instance, Processing, Restored};
 use plugframe::{
     Analysis, Editor, EditorContext, HostEdits, Parameters, Plugin, Preset, ProcessMode, Role,
     StateKind, Tail, Transport,
@@ -51,8 +51,8 @@ pub trait Glued {
     fn changes_latency(&self, index: usize) -> bool;
     fn tail(&self) -> Tail;
     fn save(&self, kind: StateKind) -> Vec<u8>;
-    /// Takes back a saved state; whether it was one.
-    fn restore(&self, bytes: &[u8], kind: StateKind) -> bool;
+    /// Takes back a saved state: what it changed.
+    fn restore(&self, bytes: &[u8], kind: StateKind) -> Restored;
     /// Whether taking back a project's state as a preset would leave the instance's settings as they are.
     fn matches_as_preset(&self, bytes: &[u8]) -> bool;
     /// The plugin's factory presets.
@@ -208,8 +208,8 @@ impl<P: Plugin> Glued for Glue<P> {
         self.instance.save(kind)
     }
 
-    fn restore(&self, bytes: &[u8], kind: StateKind) -> bool {
-        self.instance.restore(bytes, kind).is_ok()
+    fn restore(&self, bytes: &[u8], kind: StateKind) -> Restored {
+        self.instance.take_back(bytes, kind)
     }
 
     fn matches_as_preset(&self, bytes: &[u8]) -> bool {

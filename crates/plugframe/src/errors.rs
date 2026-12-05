@@ -22,6 +22,8 @@ pub(crate) const PARAMETER_IDS_SHARED: &str = "two parameters, the host bypass a
 #[cfg(test)]
 pub(crate) const TEST_PANICS: &str = "the test panics";
 #[cfg(test)]
+pub(crate) const TEST_STATE_REFUSED: &str = "the test plugin takes back no state of its own";
+#[cfg(test)]
 pub(crate) const TEST_STATE_DECODES: &str = "the state just encoded decodes";
 #[cfg(test)]
 pub(crate) const TEST_LOG_OPENS: &str = "the test's log folder can be made";

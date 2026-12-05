@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::slice;
 use std::sync::atomic::AtomicU32;
 
+use plugframe::wrapper::Restored;
 use plugframe::{
     Editor, FrameRate, Role, StateKind, Tail, TimeSignature, Timecode, Transport, logging, panics,
 };
@@ -17,7 +18,7 @@ use crate::glued::{Glue, Glued};
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
 #[unsafe(no_mangle)]
-pub extern "C" fn plugframe_glue_abi_7() {}
+pub extern "C" fn plugframe_glue_abi_8() {}
 
 /// One instance, as the glue holds it, with the glue's edit callbacks for its editor.
 pub struct PfPlugin {
@@ -480,8 +481,15 @@ pub unsafe extern "C" fn plugframe_bytes_free(bytes: PfBytes) {
     });
 }
 
-/// Takes back a saved state; whether it was one. The glue tells its host the parameters' values, and the latency if
-/// `plugframe_update_latency` says it changed.
+/// What `plugframe_restore` changed: nothing, the bytes not a state plugframe saved; the whole state; or the parameters
+/// alone, the plugin not taking back its own part.
+pub const PF_RESTORED_NOTHING: u32 = 0;
+pub const PF_RESTORED_ALL: u32 = 1;
+pub const PF_RESTORED_PARAMETERS: u32 = 2;
+
+/// Takes back a saved state: what it changed, `PF_RESTORED_*`. Unless it is `PF_RESTORED_NOTHING`, the glue tells its
+/// host the parameters' values, and the latency if `plugframe_update_latency` says it changed; unless it is
+/// `PF_RESTORED_ALL`, the glue reports an error to its host.
 ///
 /// # Safety
 ///
@@ -492,15 +500,19 @@ pub unsafe extern "C" fn plugframe_restore(
     data: *const u8,
     len: usize,
     preset: bool,
-) -> bool {
-    panics::caught(false, || {
+) -> u32 {
+    panics::caught(PF_RESTORED_NOTHING, || {
         if data.is_null() {
-            return false;
+            return PF_RESTORED_NOTHING;
         }
         // SAFETY: the caller passes `len` readable bytes.
         let bytes = unsafe { slice::from_raw_parts(data, len) };
         // SAFETY: the caller passes a live instance.
-        unsafe { glued(plugin) }.restore(bytes, kind(preset))
+        match unsafe { glued(plugin) }.restore(bytes, kind(preset)) {
+            Restored::Nothing(_) => PF_RESTORED_NOTHING,
+            Restored::Parameters(Ok(())) => PF_RESTORED_ALL,
+            Restored::Parameters(Err(_)) => PF_RESTORED_PARAMETERS,
+        }
     })
 }
 
@@ -723,6 +735,67 @@ pub(crate) mod tests {
             // No key: none for the block.
             process(ptr::null(), 0);
             assert!(output.iter().all(|&sample| sample == -1.0));
+            plugframe_free(plugin);
+        }
+    }
+
+    const GAIN: [Parameter; 1] = [Parameter::new(
+        "gain",
+        "Gain",
+        plugframe::Range::Linear {
+            min: -24.0,
+            max: 12.0,
+        },
+        0.0,
+    )];
+
+    /// A gain that takes back no state of its own.
+    struct Refusing;
+
+    impl Plugin for Refusing {
+        const NAME: &'static str = "Refusing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &GAIN;
+        type Processor = Delaying;
+
+        fn new() -> Self {
+            Refusing
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Delaying, PluginError> {
+            Ok(Delaying)
+        }
+
+        fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+            Err(crate::errors::TEST_STATE_REFUSED.into())
+        }
+    }
+
+    #[test]
+    fn a_state_the_plugin_refuses_says_the_parameters_took_its_values() {
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; the state's
+        // bytes are freed after the last restore of them.
+        unsafe {
+            let plugin = new::<Refusing>(c"test".as_ptr());
+            glued(plugin).parameters().set_plain(0usize, 3.0);
+            let saved = plugframe_save(plugin, false);
+            glued(plugin).parameters().set_plain(0usize, 0.0);
+            assert_eq!(
+                plugframe_restore(plugin, saved.data, saved.len, false),
+                PF_RESTORED_PARAMETERS
+            );
+            assert_eq!(glued(plugin).parameters().plain(0usize), 3.0);
+            plugframe_bytes_free(saved);
+            let other = b"not a state";
+            assert_eq!(
+                plugframe_restore(plugin, other.as_ptr(), other.len(), false),
+                PF_RESTORED_NOTHING
+            );
             plugframe_free(plugin);
         }
     }

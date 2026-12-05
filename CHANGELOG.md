@@ -7,7 +7,22 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `wrapper::Instance::take_back` takes back a saved state and says what it changed, as `wrapper::Restored`: nothing,
+  for bytes plugframe did not save, or the parameters, with what the plugin's `restore` gave.
+
+### Changed
+
+- `plugframe-glue`: the C ABI is version 8 (`plugframe_glue_abi_8`): `plugframe_restore` returns what it changed,
+  `PF_RESTORED_NOTHING`, `PF_RESTORED_ALL` or `PF_RESTORED_PARAMETERS`.
+
 ### Fixed
+
+- A state whose plugin's own part `Plugin::restore` refuses, after the parameters took the state's values, is reported
+  to the host as before, and the host is now told the new values as well: VST3 restarts the component for them, CLAP
+  rescans the values and asks for a restart for a new latency, AU tells its listeners and AAX Pro Tools, with the
+  latency. Before, the sound followed the new values while the host and the editor did not know them.
 
 - `plugframe-ui`: an editor made `with_scaling` zooms in steps of 2.5% rather than 2%, so that a window asked for at
   0.75 or 1.25 times its base, as a menu of sizes does, is drawn at that zoom, not at 0.74 or 1.24 with the layout a

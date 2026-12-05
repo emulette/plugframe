@@ -235,7 +235,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	, mGainReductionMeter(plugframe_gain_reduction_meter())
 	, mSidechain(plugframe_sidechain())
 {
-	plugframe_glue_abi_7();
+	plugframe_glue_abi_8();
 	plugframe_set_edits(mPlugin, PfEdits{ this, &PF_AAX_Parameters::Begin, &PF_AAX_Parameters::Perform,
 	                                      &PF_AAX_Parameters::End });
 	const uint32_t count = plugframe_parameter_count(mPlugin);
@@ -528,15 +528,15 @@ AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInCh
 		return AAX_CMonolithicParameters::SetChunk(iChunkID, iChunk);
 	// Saved as a project's, it is taken as a preset's from a .tfx preset: the bypass and what presets leave out stay.
 	const bool preset = std::exchange(mPresetOpened, false);
-	const bool taken = plugframe_restore(mPlugin, reinterpret_cast<const uint8_t*>(iChunk->fData),
-	                                     static_cast<size_t>(iChunk->fSize), preset);
-	if (!taken)
+	const uint32_t restored = plugframe_restore(mPlugin, reinterpret_cast<const uint8_t*>(iChunk->fData),
+	                                            static_cast<size_t>(iChunk->fSize), preset);
+	if (restored == PF_RESTORED_NOTHING)
 		return AAX_ERROR_INCORRECT_CHUNK_SIZE;
-	// The state's values, as plugframe took them, are the host's too.
+	// The state's values, as plugframe took them, are the host's too, though the plugin did not take back its own part.
 	PushValues();
 	if (!mAnalysis && plugframe_update_latency(mPlugin))
 		RequestLatency();
-	return AAX_SUCCESS;
+	return restored == PF_RESTORED_ALL ? AAX_SUCCESS : AAX_ERROR_INCORRECT_CHUNK_SIZE;
 }
 
 AAX_Result PF_AAX_Parameters::CompareActiveChunk(const AAX_SPlugInChunk* iChunkP, AAX_CBoolean* oIsEqual) const

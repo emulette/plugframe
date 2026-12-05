@@ -123,7 +123,9 @@ plugin's preset-discovery provider; an AU's factory presets); AAX hosts do not s
 presets hold as `Settings` and gives them back as the user's edits, for presets of the user's own and an A/B
 comparison. Pro Tools keeps one state for a session and a .tfx preset: an AAX plugin restores a .tfx preset as a
 preset, leaving the bypass and the parameters excluded from presets as they are, so `Plugin::restore` gets a project's
-bytes as `StateKind::Preset` and takes from them what a preset holds. Pro Tools' Compare lights while the parameters
+bytes as `StateKind::Preset` and takes from them what a preset holds. A `Plugin::restore` that fails leaves the
+parameters at the state's values, which the host is told in every format, and the host is told of the failure. Pro
+Tools' Compare lights while the parameters
 presets hold or the plugin's settings differ from the state saved (`Plugin::state_matches`).
 
 **Processing.** A reset from the host (CLAP's, an AU's, a VST3 or CLAP host stopping processing) clears what the

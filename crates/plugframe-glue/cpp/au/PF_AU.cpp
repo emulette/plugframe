@@ -67,7 +67,7 @@ public:
 		, mPlugin(plugframe_new("AU"))
 		, mSidechain(plugframe_sidechain())
 	{
-		plugframe_glue_abi_7();
+		plugframe_glue_abi_8();
 		const UInt32 count = plugframe_parameter_count(mPlugin);
 		mIds.reserve(count);
 		for (UInt32 index = 0; index < count; index++)
@@ -408,12 +408,13 @@ public:
 			static_cast<CFDataRef>(CFDictionaryGetValue(static_cast<CFDictionaryRef>(plist), StateKey()));
 		if (!state || CFGetTypeID(state) != CFDataGetTypeID())
 			return kAudioUnitErr_InvalidPropertyValue;
-		const bool taken =
+		const uint32_t restored =
 			plugframe_restore(mPlugin, CFDataGetBytePtr(state), static_cast<size_t>(CFDataGetLength(state)), false);
-		if (!taken)
+		if (restored == PF_RESTORED_NOTHING)
 			return kAudioUnitErr_InvalidPropertyValue;
+		// The host learns the values the state set, though the plugin did not take back its own part of it.
 		TakeValues(false);
-		return noErr;
+		return restored == PF_RESTORED_ALL ? noErr : kAudioUnitErr_InvalidPropertyValue;
 	}
 
 	/// The plugin's factory presets, for the host's preset menu; none is no property.
