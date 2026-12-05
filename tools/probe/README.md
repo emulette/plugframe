@@ -54,7 +54,7 @@ Every host:
 - Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature
   follow it where the host gives them.
 - Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering
-  at 100% first (REAPER's VST3 and CLAP, Logic's AU, Pro Tools' AAX).
+  at 100% first (REAPER's VST3 and CLAP, Logic's AU; Pro Tools Developer does not save a session).
 - About: the About button opens a window to the right of the host's window, its top along it (to its left where the
   right has no room, on the screen either way), in front of it; clicking it again brings that window to the front;
   closed by its own button, or by a click in it or Esc, it opens again; hiding or closing the editor hides or closes it
@@ -94,7 +94,7 @@ Pro Tools (AAX, Pro Tools Developer):
 - Compare: change the gain after saving a setting; Compare lights, and goes dark when the gain is back.
 - Presets: at 150% and bypassed, open a .tfx preset saved at 100% and not bypassed; the gain is the preset's, the
   editor stays at 150% and bypassed, and Compare stays dark. Paste settings onto another insert and duplicate the track:
-  their editors open at the zoom copied. Save the session, open it again: the zoom and the bypass come back.
+  their editors open at the zoom copied.
 - AudioSuite: the AudioSuite menu lists one plugframe Probe, with Analyze and Render. At each lookahead, Render renders
   the same as the insert, aligned, without a gap every 1024 samples; the log names its instance's role AudioSuite and
   its processing Offline, while an insert's processing is Realtime.
