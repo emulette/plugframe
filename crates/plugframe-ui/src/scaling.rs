@@ -5,8 +5,10 @@
 //! zoom's glyphs until it clears it, so that a zoom new in each frame of a drag has the drag stutter, and stall as the
 //! atlas clears, where a step is drawn once and drawn again from the atlas. The steps are of 2.5%, so that the sizes a
 //! menu of sizes commonly offers, as half, three quarters, one and a quarter, one and a half, two and three times the
-//! base, are steps. The user resizes it within its zoom range, keeping the base's proportions; a host that keeps
-//! neither the proportions nor the least size, as REAPER does, has the editor drawn smaller, not cut.
+//! base, are steps. The user resizes it within its zoom range, keeping the base's proportions. REAPER's window keeps
+//! neither the proportions nor the least size: a VST3 view keeps the size the size check gives it, so that the window
+//! widened leaves room beside the editor, and narrowed below the least size cuts it; a CLAP editor has the room beside
+//! it too, and below the least size takes the size it is given, drawn smaller.
 
 use egui::{Vec2, vec2};
 use plugframe::ResizeLimits;
