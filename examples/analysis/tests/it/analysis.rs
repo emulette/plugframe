@@ -30,7 +30,10 @@ pub fn the_audio_passes_unchanged(format: Format) {
 
 pub fn the_editor_opens_and_closes(format: Format) {
     let mut plugin = Hosted::new(&BUNDLE, format, None);
-    plugin.chain.open_editor(0).expect(errors::EDITOR_OPENS);
+    plugin
+        .chain
+        .open_editor_without_focus(0)
+        .expect(errors::EDITOR_OPENS);
     assert!(plugin.chain.editor_open(0).expect(errors::EDITOR_OPENS));
     plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
     assert!(!plugin.chain.editor_open(0).expect(errors::EDITOR_OPENS));

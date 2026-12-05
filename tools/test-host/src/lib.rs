@@ -143,7 +143,7 @@ fn reference(bundle: &Bundle, format: Format) -> PluginRef {
                 std::thread::current().id()
             ));
             let scanned = Scanner::new(&helper(), &cache)
-                .retry(&path(bundle, "vst3"))
+                .inspect(&path(bundle, "vst3"))
                 .expect(errors::PLUGIN_LOADS);
             let _ = fs::remove_file(&cache);
             scanned
