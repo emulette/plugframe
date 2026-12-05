@@ -68,8 +68,8 @@ Every host:
 - Resize: dragging the editor's bottom right grip, or its right or bottom edge, resizes it between its size at 100% and
   three times it, keeping its proportions, and the editor draws larger as it grows: its zoom follows its size (Logic's
   AU and Pro Tools' AAX too, which have no window edges that resize it). REAPER's AU window's edges do not resize the
-  editor either; the grip and the Sizes do. In a host that keeps neither the proportions nor the least size, as
-  REAPER, the editor is drawn smaller, not cut.
+  editor either; its grip and its own edges do, and so do the Size row's 100%, 150% and 200%. In a host that keeps
+  neither the proportions nor the least size, as REAPER, the editor is drawn smaller, not cut.
 - Fit: on a small screen (Windows at 200%, a 1366 by 768 screen), 200% asks for no more than the panel's fit, and the
   editor stays on the screen. With the host's window moved to the screen's right half, the fit is what is left from
   its top left corner to the screen's right and bottom edges, and 200% stays on the screen.
