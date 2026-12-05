@@ -134,7 +134,7 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// as the editor's do (`begin`, `set_value`, `end`, or `edit`), for what sets the parameters without the editor, as
     /// an analysis that hands its results to an insert. The context is the main thread's: keep it there, as in a
     /// `thread_local`, with what knows which instance it is. AAX gives it as the instance is set up; VST3, CLAP and AU
-    /// hosts do not yet. Nothing by default.
+    /// instances get no such context. Nothing by default.
     fn host_context(&self, _context: EditorContext) {}
 
     /// Takes back what `save` gave, after plugframe restored the parameters. A preset's may come in what `save` gave for
