@@ -74,7 +74,13 @@ pub fn editor(
     plugframe_ui::editor(POINTS, shown(last_peak, seen, zoom), update)
         .with_zoom(opening)
         .with_scaling(LEAST, MOST)
-        .redraw_when(|shown| report(shown) != shown.drawn)
+        .redraw_when(changed)
+}
+
+/// Whether the editor shows something new: the report, or a zoom the plugin took back from a state while no parameter
+/// changed with it, which nothing else draws the editor for.
+fn changed(shown: &mut Shown) -> bool {
+    f32::from_bits(shown.zoom.load(Ordering::Relaxed)) != shown.kept || report(shown) != shown.drawn
 }
 
 /// What the editor shows as it opens, at the zoom `zoom` holds.
@@ -410,12 +416,15 @@ mod tests {
         let mut at_100 = frame(1.0);
         run(&mut at_100, &mut shown, 1.0);
         assert_eq!(at_100.asked_resize(), None);
-        // Settings pasted at 150% while the editor is open at 100%: it asks for its size at 150%, and the plugin keeps
-        // 150% until it is there.
+        assert!(!changed(&mut shown));
+        // Settings pasted at 150% while the editor is open at 100%, the parameters as they were: the editor draws again
+        // for it, asks for its size at 150%, and the plugin keeps 150% until it is there.
         zoom.store(1.5f32.to_bits(), Ordering::Relaxed);
+        assert!(changed(&mut shown));
         let mut pasted = frame(1.0);
         run(&mut pasted, &mut shown, 1.0);
         assert_eq!(pasted.asked_resize(), Some(POINTS * 1.5));
+        assert!(!changed(&mut shown));
         let mut waiting = frame(1.0);
         run(&mut waiting, &mut shown, 1.0);
         assert_eq!(waiting.asked_resize(), None);

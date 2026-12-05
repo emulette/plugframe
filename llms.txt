@@ -160,7 +160,8 @@ proportions, as a menu of sizes does (the zoom it has fits it to the screen); `f
 editor whose views have sizes of their own a new base as its view changes, keeping the zoom, with the range's limits
 around it; `frame.base_size()` reads it. The plugin keeps `ctx.zoom_factor()` and opens at it with `with_zoom`; a zoom
 it takes back while the editor is open, as Pro Tools' Paste Settings has it do from the editor's own window, the update
-asks for with `frame.scale_to(zoom)`.
+asks for with `frame.scale_to(zoom)`, and `redraw_when` notices it, as nothing else draws the editor for a state whose
+parameters did not change.
 `set_zoom` and limits of the editor's own stay for an editor that does not scale. On a detached frame,
 `with_scaling(base, least, most)` sets it and `asked_base_size()` reads it back.
 

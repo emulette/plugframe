@@ -33,7 +33,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   little smaller than the window. 0.5, 1, 1.5, 2 and 3 times the base are steps too.
 - `plugframe-glue`: the AU's `RestoreState` builds without a warning for comparing different enumerations' values.
 - The probe's open editor takes the zoom of a state the plugin takes back, as Pro Tools' Paste Settings has it do from
-  the editor's own window. Before, the editor stayed at its zoom and the plugin kept that zoom in place of the state's.
+  the editor's own window, also when the state's parameters are as they were. Before, the editor stayed at its zoom and
+  the plugin kept that zoom in place of the state's.
 
 ## [0.1.5] - 2026-12-04
 

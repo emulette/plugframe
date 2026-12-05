@@ -74,7 +74,8 @@ impl<S> EguiEditor<S> {
     /// gives an editor whose views have sizes of their own a new base as its view changes, keeping its zoom. The update
     /// reads the zoom with `ctx.zoom_factor()`, for the plugin to keep, and `with_zoom` opens the editor at it; a zoom
     /// the plugin takes back while the editor is open, as Pro Tools' Paste Settings has it do from the editor's own
-    /// window, the update asks for with `Frame::scale_to`. `least` and `most` are finite, above 0, and `least` is no
+    /// window, the update asks for with `Frame::scale_to`, and `redraw_when` notices it, as nothing else draws the
+    /// editor for a state whose parameters did not change. `least` and `most` are finite, above 0, and `least` is no
     /// more than `most`.
     pub fn with_scaling(self, least: f32, most: f32) -> Self {
         {
