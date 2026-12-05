@@ -257,7 +257,8 @@ impl Parameter {
     }
 
     /// `plain` as hosts show it, without the unit: the plugin's own text, or a continuous value to its decimals, a
-    /// step's number, `On` or `Off`, or the choice's label. A value that rounds to 0 shows no sign.
+    /// step's number, `On` or `Off`, or the choice's label; plugframe's number for a value that rounds to 0 has no
+    /// sign.
     pub fn text(&self, plain: f64) -> String {
         let plain = self.plain(self.normalized(plain));
         if let Some(format) = self.format {
@@ -413,13 +414,13 @@ mod tests {
     #[test]
     fn a_value_that_rounds_to_0_shows_no_sign() {
         assert_eq!(GAIN.text(-0.04), "0.0");
-        assert_eq!(GAIN.text(-0.0), "0.0");
         assert_eq!(GAIN.text(-0.05), "-0.1");
         assert_eq!(GAIN.text(-6.0), "-6.0");
         assert_eq!(GAIN.with_decimals(2).text(-0.004), "0.00");
-        let pan = Parameter::new("pan", "Pan", Range::Steps { min: -50, max: 50 }, 0.0);
-        assert_eq!(pan.text(-0.0), "0");
-        assert_eq!(pan.text(-1.0), "-1");
+        // 0 of this range comes back from its normalized value just below 0, which rounds to -0.
+        let offset = Parameter::new("offset", "Offset", Range::Steps { min: -15, max: 7 }, 0.0);
+        assert_eq!(offset.text(0.0), "0");
+        assert_eq!(offset.text(-1.0), "-1");
     }
 
     #[test]

@@ -21,8 +21,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- A continuous or stepped parameter's text shows a value that rounds to 0 as 0, as `0.0`, rather than `-0.0`, for a
-  value just below 0 or -0 in a range across 0, in the host and the editor.
+- A continuous or stepped parameter's value that rounds to 0 in a range across 0, as one just below 0, shows without a
+  minus sign (`0.0` rather than `-0.0`) in VST3, CLAP and AAX hosts and in the editor.
 - A state whose plugin's own part `Plugin::restore` refuses, after the parameters took the state's values, is reported
   to the host as before, and the host is now told the new values as well: VST3 restarts the component for them, CLAP
   asks the host to rescan the values and to restart for a new latency, AU gives the unit's parameters the values and
