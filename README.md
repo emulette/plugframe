@@ -92,8 +92,8 @@ Font Licence 1.0) unless `plugframe-ui`'s `default-fonts` feature is off; and an
 
 ## Capabilities and limits
 
-**Plugins.** An effect with one main input and output, mono or stereo, processed in place on 32-bit samples. Not
-supported: buses beyond the main pair, instruments, notes and MIDI.
+**Plugins.** An effect with one main input and output, mono or stereo, and a key input if it asks for one, processed in
+place on 32-bit samples. Not supported: other buses, instruments, notes and MIDI.
 
 **Parameters.** Each is named by a typed handle (`Param<f64>`, `Param<i32>`, `Param<bool>`, `Param<usize>`) whose type
 must fit its range: linear, logarithmic and skewed ranges, whole-number steps, toggles and choices, with units, text and
