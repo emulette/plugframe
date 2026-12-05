@@ -1,10 +1,10 @@
 //! Build audio plugins in Rust: describe the plugin and its parameters, implement its processing, and export it with
-//! the format adapters: [`plugframe-vst3`](https://docs.rs/plugframe-vst3/0.1.5) for VST3,
-//! [`plugframe-clap`](https://docs.rs/plugframe-clap/0.1.5) for CLAP, and
-//! [`plugframe-glue`](https://docs.rs/plugframe-glue/0.1.5) for Audio Unit and AAX, which `cargo plugframe` builds.
-//! [`plugframe-ui`](https://docs.rs/plugframe-ui/0.1.5) gives it an editor drawn with egui. The
-//! [README](https://github.com/emulette/plugframe/blob/v0.1.5/README.md) has the whole picture and the
-//! [template](https://github.com/emulette/plugframe/blob/v0.1.5/template/README.md) the start guide.
+//! the format adapters: [`plugframe-vst3`](https://docs.rs/plugframe-vst3/0.1.6) for VST3,
+//! [`plugframe-clap`](https://docs.rs/plugframe-clap/0.1.6) for CLAP, and
+//! [`plugframe-glue`](https://docs.rs/plugframe-glue/0.1.6) for Audio Unit and AAX, which `cargo plugframe` builds.
+//! [`plugframe-ui`](https://docs.rs/plugframe-ui/0.1.6) gives it an editor drawn with egui. The
+//! [README](https://github.com/emulette/plugframe/blob/v0.1.6/README.md) has the whole picture and the
+//! [template](https://github.com/emulette/plugframe/blob/v0.1.6/template/README.md) the start guide.
 //!
 //! plugframe adds the host bypass to every plugin: the processor keeps running, and while bypassed the output is the
 //! input delayed by the plugin's latency, crossfaded as the bypass switches. It saves the parameters in the state, with
