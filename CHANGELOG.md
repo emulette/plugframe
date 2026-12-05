@@ -5,6 +5,16 @@ All notable changes to plugframe are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `cargo plugframe validate-au` checks a copy of the AU with a manufacturer code of its own, `PfVd`, installed in
+  `~/Library/Audio/Plug-Ins/Components` as `<name> (validation).component` with a bundle identifier of its own and
+  removed afterwards, in place of a copy an earlier validation left there. auval and pluginval find an AU by its codes,
+  so it no longer stops at an AU of the plugin's name or codes installed already, as a release of it in `/Library`,
+  which had to be moved aside for every validation.
+
 ## [0.1.6] - 2026-12-05
 
 ### Added

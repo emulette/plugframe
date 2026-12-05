@@ -100,8 +100,9 @@ cargo plugframe validate-au     # macOS: auval and pluginval on the AU
 plughost check "target/bundles/My Effect.vst3"    # also .clap and, on macOS, .component
 ```
 
-The validators are built or downloaded the first time they run. `validate-au` installs the Audio Unit in your user's
-Components folder while it runs, and stops if one of its name, or another of its codes, is installed already.
+The validators are built or downloaded the first time they run. `validate-au` installs a copy of the Audio Unit in your
+user's Components folder while it runs, with a manufacturer code of its own, so that a release you installed is not
+checked in its place.
 `plughost check` loads each class of the bundle, processes at six sample rates and tests the latency, the state,
 reset, bypass and the parameters. Avid's AAX Validator and Pro Tools Developer check the AAX plugin, which none of these
 commands do.

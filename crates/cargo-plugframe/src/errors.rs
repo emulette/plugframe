@@ -41,11 +41,10 @@ pub(crate) const AU_NOT_BUILT: &str = "CMake did not build the AU";
 pub(crate) const AU_NOT_INSTALLED: &str =
     "the AU could not be installed in ~/Library/Audio/Plug-Ins/Components";
 #[cfg(target_os = "macos")]
-pub(crate) const AU_INSTALLED_ALREADY: &str = "an AU of the plugin's name is installed already, which validating would replace and then remove; move it aside first";
+pub(crate) const AU_NOT_RECODED: &str =
+    "the copy of the AU to validate could not be given the validation's codes";
 #[cfg(target_os = "macos")]
 pub(crate) const AUVAL_FAILED: &str = "the AU failed auval";
-#[cfg(target_os = "macos")]
-pub(crate) const AU_CODES_INSTALLED_ALREADY: &str = "another AU installed declares the plugin's type, subtype and manufacturer, which auval and pluginval could check in this build's place; move it aside first";
 pub(crate) const AAX_METADATA_MISSING: &str = "the package's [package.metadata.plugframe.aax] names no manufacturer, product, mono, stereo, vendor and category (and analysis, for a plugin with an analysis)";
 pub(crate) const AAX_AUDIOSUITE_HALF: &str = "give both aax.audiosuite-mono and aax.audiosuite-stereo for a processing AudioSuite plugin, or neither";
 pub(crate) const AAX_ANALYSIS_RENDERS_WITHOUT_ANALYSIS: &str = "aax.analysis-renders makes the analysis AudioSuite plugin render too: give its id in aax.analysis";
@@ -59,3 +58,5 @@ pub(crate) const AAX_NOTICE_NOT_COPIED: &str =
 pub(crate) const TEST_FOLDER_WRITTEN: &str = "the test's temporary folder can be written";
 #[cfg(test)]
 pub(crate) const TEST_CMAKE_RUNS: &str = "cmake runs";
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) const TEST_PLUTIL_RUNS: &str = "plutil runs";

@@ -2,12 +2,13 @@
 //! glue and the AudioUnitSDK it carries, into `target/bundles/<name>.component`, signed ad hoc. Arm64 only, as the
 //! other bundles are.
 //!
-//! `auval` finds an AU in the system's registry, not by path, so validating installs the bundle where the user's AUs
-//! are, in `~/Library/Audio/Plug-Ins/Components`, where the registry sees it change, and removes it once auval is done,
-//! so that hosts do not find a build left there. A bundle of the same name installed there already, as a release of the
-//! plugin is, is left alone: validating stops and says so, rather than replace it and then remove it. So does any bundle
-//! in the user's or the system's AU folder that declares the unit's codes: the registry may give auval and pluginval
-//! that one instead, which they would check in this build's place.
+//! `auval` finds an AU in the system's registry by its type, subtype and manufacturer, not by path, and pluginval looks
+//! the codes of the bundle it is given up there too. The registry gives one bundle for codes that several declare, as a
+//! release of the plugin installed in `/Library` does, so validating checks a copy of the bundle with codes of its
+//! own: `<name> (validation).component`, whose property list names the manufacturer `PfVd` and a bundle identifier of
+//! its own, signed ad hoc again. Its code is the build's. The copy is installed where the user's AUs are, in
+//! `~/Library/Audio/Plug-Ins/Components`, where the registry sees it change, in place of a copy an earlier validation
+//! left, and removed once auval and pluginval are done, so that hosts do not find it there.
 
 use std::fs;
 use std::io::Write;
@@ -15,8 +16,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::Duration;
-
-use serde_json::Value;
 
 use crate::bundle;
 use crate::cargo;
@@ -32,11 +31,15 @@ const NOT_REGISTERED: &str = "didn't find the component";
 /// How many times auval runs while the registry has not yet seen the bundle, and how long apart.
 const REGISTRY_ATTEMPTS: u32 = 10;
 const REGISTRY_WAIT: Duration = Duration::from_secs(1);
-/// The user's AU folder, under the home folder, and the system's.
+/// The user's AU folder, under the home folder.
 const USER_COMPONENTS: &str = "Library/Audio/Plug-Ins/Components";
-const SYSTEM_COMPONENTS: &str = "/Library/Audio/Plug-Ins/Components";
 /// The type of an effect unit.
 const EFFECT_TYPE: &str = "aufx";
+/// The manufacturer code of the copy validated, which no release of a plugin declares.
+const VALIDATION_MANUFACTURER: &str = "PfVd";
+/// What the copy validated adds to the bundle's name and to its bundle identifier.
+const VALIDATION_NAME: &str = " (validation)";
+const VALIDATION_ID: &str = ".validation";
 
 fn au(package: &Package) -> Result<&Au, String> {
     package
@@ -110,97 +113,81 @@ pub(crate) fn path(package: &Package) -> PathBuf {
         .join(format!("{}.component", package.bundle_name))
 }
 
-/// The codes the registry knows the unit by: its type, subtype and manufacturer.
+/// The codes the registry knows the copy validated by: its type, subtype and the validation manufacturer.
 fn codes(au: &Au) -> [&str; 3] {
-    [EFFECT_TYPE, au.subtype.as_str(), au.manufacturer.as_str()]
+    [EFFECT_TYPE, au.subtype.as_str(), VALIDATION_MANUFACTURER]
 }
 
-/// Installs the bundle in the user's AU folder, runs `auval` on it and removes it again; an error unless auval passes.
+/// Installs a copy of the bundle for validating in the user's AU folder, runs `auval` and pluginval on it and removes
+/// it again; an error unless both pass.
 pub(crate) fn validate(package: &Package) -> Result<(), String> {
-    let home = PathBuf::from(std::env::var_os("HOME").ok_or(errors::AU_NOT_INSTALLED)?);
-    let folders = [home.join(USER_COMPONENTS), PathBuf::from(SYSTEM_COMPONENTS)];
-    let others = declaring(&folders, codes(au(package)?));
-    if !others.is_empty() {
-        let others: Vec<String> = others
-            .iter()
-            .map(|other| other.display().to_string())
-            .collect();
-        return Err(format!(
-            "{} ({}): {}",
-            errors::AU_CODES_INSTALLED_ALREADY,
-            codes(au(package)?).join(" "),
-            others.join(", ")
-        ));
-    }
     let installed = install(package)?;
-    // pluginval loads the AU the registry has, which is this one while it is installed.
+    // pluginval reads the copy's codes and loads the AU the registry has of them, which is the copy.
     let result = run_auval(au(package)?).and_then(|()| pluginval::validate(package, &installed));
     let removed = fs::remove_dir_all(&installed)
         .map_err(|error| format!("{}: {error}", errors::AU_NOT_INSTALLED));
     result.and(removed)
 }
 
-/// Installs the bundle in the user's AU folder, where no bundle of its name is; where it is.
+/// Installs a copy of the bundle with the validation codes in the user's AU folder, in place of one an earlier
+/// validation left; where it is.
 fn install(package: &Package) -> Result<PathBuf, String> {
     let bundle = path(package);
     if !bundle.exists() {
         return Err(errors::BUNDLE_NOT_BUILT.to_owned());
     }
     let home = std::env::var_os("HOME").ok_or(errors::AU_NOT_INSTALLED)?;
-    let components = PathBuf::from(home).join("Library/Audio/Plug-Ins/Components");
-    let installed = components.join(format!("{}.component", package.bundle_name));
+    let components = PathBuf::from(home).join(USER_COMPONENTS);
+    let installed = components.join(format!(
+        "{}{VALIDATION_NAME}.component",
+        package.bundle_name
+    ));
     let installing = |result: std::io::Result<()>| {
         result.map_err(|error| format!("{}: {error}", errors::AU_NOT_INSTALLED))
     };
     if installed.exists() {
-        return Err(format!(
-            "{}: {}",
-            errors::AU_INSTALLED_ALREADY,
-            installed.display()
-        ));
+        installing(fs::remove_dir_all(&installed))?;
     }
     installing(fs::create_dir_all(&components))?;
     command::run(
         Command::new("ditto").arg(&bundle).arg(&installed),
         errors::AU_NOT_INSTALLED,
     )?;
+    recode(&installed, &package.bundle_id)?;
+    command::run(
+        Command::new("codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&installed),
+        errors::CODESIGN_FAILED,
+    )?;
     Ok(installed)
 }
 
-/// The bundles in `folders` whose property list declares a unit of `codes`.
-fn declaring(folders: &[PathBuf], codes: [&str; 3]) -> Vec<PathBuf> {
-    folders
-        .iter()
-        .filter_map(|folder| fs::read_dir(folder).ok())
-        .flatten()
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|bundle| declares(bundle, codes))
-        .collect()
+/// Gives the unit `bundle` declares the validation manufacturer, and the bundle the identifier `bundle_id` with the
+/// validation's suffix, so that no installed bundle declares the same.
+fn recode(bundle: &Path, bundle_id: &str) -> Result<(), String> {
+    let plist = bundle.join("Contents/Info.plist");
+    command::run(
+        Command::new("plutil")
+            .args([
+                "-replace",
+                "AudioComponents.0.manufacturer",
+                "-string",
+                VALIDATION_MANUFACTURER,
+            ])
+            .arg(&plist),
+        errors::AU_NOT_RECODED,
+    )?;
+    command::run(
+        Command::new("plutil")
+            .args(["-replace", "CFBundleIdentifier", "-string"])
+            .arg(format!("{bundle_id}{VALIDATION_ID}"))
+            .arg(&plist),
+        errors::AU_NOT_RECODED,
+    )
 }
 
-/// Whether the property list of `bundle` declares a unit of `codes`; not if it has none that `plutil` reads. Only the
-/// units are converted: `plutil` gives no JSON of a list that holds data or dates elsewhere.
-fn declares(bundle: &Path, codes: [&str; 3]) -> bool {
-    let Ok(output) = Command::new("plutil")
-        .args(["-extract", "AudioComponents", "json", "-o", "-"])
-        .arg(bundle.join("Contents/Info.plist"))
-        .output()
-    else {
-        return false;
-    };
-    let Ok(units) = serde_json::from_slice::<Value>(&output.stdout) else {
-        return false;
-    };
-    units.as_array().is_some_and(|units| {
-        units.iter().any(|unit| {
-            unit["type"] == codes[0]
-                && unit["subtype"] == codes[1]
-                && unit["manufacturer"] == codes[2]
-        })
-    })
-}
-
-/// Runs `auval` on the unit `au` names once the registry has it, and prints what it says.
+/// Runs `auval` on the copy validated once the registry has it, and prints what it says.
 fn run_auval(au: &Au) -> Result<(), String> {
     let unit = codes(au);
     // The registry takes a moment to see the bundle installed; until then auval does not find the unit.
@@ -232,56 +219,61 @@ fn run_auval(au: &Au) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const CODES: [&str; 3] = ["aufx", "Prob", "Plgf"];
-
-    /// Writes `name`.component in `folder`, whose property list declares a unit of `codes`.
-    fn component(folder: &Path, name: &str, codes: [&str; 3]) -> PathBuf {
-        let bundle = folder.join(format!("{name}.component"));
+    /// Writes a bundle in `folder` whose property list names the identifier `org.plugframe.probe` and declares a unit of
+    /// the subtype `Prob` and the manufacturer `Plgf`.
+    fn component(folder: &Path) -> PathBuf {
+        let bundle = folder.join("Probe.component");
         let contents = bundle.join("Contents");
         fs::create_dir_all(&contents).expect(errors::TEST_FOLDER_WRITTEN);
-        let [kind, subtype, manufacturer] = codes;
-        let plist = format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
+        let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleIdentifier</key>
+	<string>org.plugframe.probe</string>
 	<key>AudioComponents</key>
 	<array>
 		<dict>
 			<key>type</key>
-			<string>{kind}</string>
+			<string>aufx</string>
 			<key>subtype</key>
-			<string>{subtype}</string>
+			<string>Prob</string>
 			<key>manufacturer</key>
-			<string>{manufacturer}</string>
+			<string>Plgf</string>
 			<key>version</key>
 			<integer>256</integer>
 		</dict>
 	</array>
 </dict>
 </plist>
-"#
-        );
+"#;
         fs::write(contents.join("Info.plist"), plist).expect(errors::TEST_FOLDER_WRITTEN);
         bundle
     }
 
-    #[test]
-    fn a_bundle_declaring_the_codes_is_found_in_either_folder() {
-        let user = tempfile::tempdir().expect(errors::TEST_FOLDER_WRITTEN);
-        let system = tempfile::tempdir().expect(errors::TEST_FOLDER_WRITTEN);
-        let old = component(system.path(), "Old Probe", CODES);
-        let folders = [user.path().to_path_buf(), system.path().to_path_buf()];
-        assert_eq!(declaring(&folders, CODES), vec![old]);
+    /// The value at `key` of the property list of `bundle`.
+    fn value(bundle: &Path, key: &str) -> String {
+        let output = Command::new("plutil")
+            .args(["-extract", key, "raw", "-o", "-"])
+            .arg(bundle.join("Contents/Info.plist"))
+            .output()
+            .expect(errors::TEST_PLUTIL_RUNS);
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
     #[test]
-    fn a_bundle_of_other_codes_is_not() {
+    fn the_copy_validated_declares_the_validation_manufacturer_and_an_identifier_of_its_own() {
         let folder = tempfile::tempdir().expect(errors::TEST_FOLDER_WRITTEN);
-        component(folder.path(), "Probe", ["aufx", "Othr", "Plgf"]);
-        component(folder.path(), "Other", ["aumu", "Prob", "Plgf"]);
-        fs::create_dir_all(folder.path().join("Empty.component"))
-            .expect(errors::TEST_FOLDER_WRITTEN);
-        assert!(declaring(&[folder.path().to_path_buf()], CODES).is_empty());
+        let bundle = component(folder.path());
+        recode(&bundle, "org.plugframe.probe").expect(errors::TEST_PLUTIL_RUNS);
+        assert_eq!(
+            [
+                value(&bundle, "AudioComponents.0.type"),
+                value(&bundle, "AudioComponents.0.subtype"),
+                value(&bundle, "AudioComponents.0.manufacturer"),
+                value(&bundle, "CFBundleIdentifier"),
+            ],
+            ["aufx", "Prob", "PfVd", "org.plugframe.probe.validation"]
+        );
     }
 }
