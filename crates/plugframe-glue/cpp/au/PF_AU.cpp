@@ -414,7 +414,9 @@ public:
 			return kAudioUnitErr_InvalidPropertyValue;
 		// The host learns the values the state set, though the plugin did not take back its own part of it.
 		TakeValues(false);
-		return restored == PF_RESTORED_ALL ? noErr : kAudioUnitErr_InvalidPropertyValue;
+		if (restored != PF_RESTORED_ALL)
+			return kAudioUnitErr_InvalidPropertyValue;
+		return noErr;
 	}
 
 	/// The plugin's factory presets, for the host's preset menu; none is no property.

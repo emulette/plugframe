@@ -31,6 +31,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`: an editor made `with_scaling` zooms in steps of 2.5% rather than 2%, so that a window asked for at
   0.75 or 1.25 times its base, as a menu of sizes does, is drawn at that zoom, not at 0.74 or 1.24 with the layout a
   little smaller than the window. 0.5, 1, 1.5, 2 and 3 times the base are steps too.
+- `plugframe-glue`: the AU's `RestoreState` builds without a warning for comparing different enumerations' values.
+- The probe's open editor takes the zoom of a state the plugin takes back, as Pro Tools' Paste Settings has it do from
+  the editor's own window. Before, the editor stayed at its zoom and the plugin kept that zoom in place of the state's.
 
 ## [0.1.5] - 2026-12-04
 

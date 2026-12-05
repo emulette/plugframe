@@ -44,6 +44,9 @@ pub struct Shown {
     seen: Arc<Seen>,
     /// The zoom the plugin keeps, as the bits of an `f32`.
     zoom: Arc<AtomicU32>,
+    /// The zoom the editor was at, and the one the plugin kept, as the last frame found them.
+    zoomed: f32,
+    kept: f32,
     /// The editor has fitted its size to the screen since it was made.
     fitted: bool,
     /// The report as the last frame drew it.
@@ -68,10 +71,21 @@ pub fn editor(
     zoom: Arc<AtomicU32>,
 ) -> EguiEditor<Shown> {
     let opening = f32::from_bits(zoom.load(Ordering::Relaxed));
-    let shown = Shown {
+    plugframe_ui::editor(POINTS, shown(last_peak, seen, zoom), update)
+        .with_zoom(opening)
+        .with_scaling(LEAST, MOST)
+        .redraw_when(|shown| report(shown) != shown.drawn)
+}
+
+/// What the editor shows as it opens, at the zoom `zoom` holds.
+fn shown(last_peak: Arc<LastPeak>, seen: Arc<Seen>, zoom: Arc<AtomicU32>) -> Shown {
+    let opening = f32::from_bits(zoom.load(Ordering::Relaxed));
+    Shown {
         last_peak,
         seen,
         zoom,
+        zoomed: opening,
+        kept: opening,
         fitted: false,
         drawn: Vec::new(),
         sizing: "nothing yet",
@@ -80,16 +94,23 @@ pub fn editor(
         text: String::new(),
         moving: false,
         menu: Menu::default(),
-    };
-    plugframe_ui::editor(POINTS, shown, update)
-        .with_zoom(opening)
-        .with_scaling(LEAST, MOST)
-        .redraw_when(|shown| report(shown) != shown.drawn)
+    }
 }
 
 fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     let current = ui.ctx().zoom_factor();
-    shown.zoom.store(current.to_bits(), Ordering::Relaxed);
+    let kept = f32::from_bits(shown.zoom.load(Ordering::Relaxed));
+    if kept != shown.kept {
+        // The plugin took back a project's state while the editor is open, as Pro Tools' Paste Settings has it do from
+        // the editor's own window: the editor takes its zoom.
+        shown.kept = kept;
+        frame.scale_to(kept);
+    } else if current != shown.zoomed {
+        // The editor zoomed, as the user resized it or chose a size: the plugin keeps the zoom it is at.
+        shown.zoomed = current;
+        shown.kept = current;
+        shown.zoom.store(current.to_bits(), Ordering::Relaxed);
+    }
     // A size larger than the screen, as a zoom kept from a larger screen gives, is made to fit once as the editor opens.
     if !shown.fitted
         && let Some(fit) = frame.fit_size()
@@ -351,4 +372,58 @@ fn timecode_text(timecode: &Timecode) -> String {
     format!(
         "{speed}{drop} fps, start {hours:02}:{minutes:02}:{seconds:02}:{frame:02} ({frames} frames)"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use plugframe::{EditorContext, NoHost, Parameters, ResetRequest};
+    use plugframe_ui::egui::{Context, RawInput};
+
+    use super::*;
+
+    /// Runs the update once with `frame` at the zoom `zoom`, as the editor is drawn at it.
+    fn run(frame: &mut Frame<'_, Shown>, shown: &mut Shown, zoom: f32) {
+        let context = Context::default();
+        context.set_zoom_factor(zoom);
+        let mut output = context.run_ui(RawInput::default(), |ui| update(ui, shown, frame));
+        // No renderer takes the font atlas.
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn an_open_editor_takes_the_zoom_of_a_state_taken_back() {
+        let context = EditorContext::new(
+            Arc::new(Parameters::new(&crate::PARAMETERS)),
+            Rc::new(NoHost),
+            ResetRequest::default(),
+        );
+        let frame = |zoom: f32| {
+            Frame::detached(&context, POINTS * zoom)
+                .with_zoom(zoom)
+                .with_scaling(POINTS, LEAST, MOST)
+                .with_fit_size(vec2(1920.0, 1080.0))
+        };
+        let zoom = Arc::new(AtomicU32::new(1f32.to_bits()));
+        let mut shown = shown(Arc::default(), Arc::default(), Arc::clone(&zoom));
+        let mut at_100 = frame(1.0);
+        run(&mut at_100, &mut shown, 1.0);
+        assert_eq!(at_100.asked_resize(), None);
+        // Settings pasted at 150% while the editor is open at 100%: it asks for its size at 150%, and the plugin keeps
+        // 150% until it is there.
+        zoom.store(1.5f32.to_bits(), Ordering::Relaxed);
+        let mut pasted = frame(1.0);
+        run(&mut pasted, &mut shown, 1.0);
+        assert_eq!(pasted.asked_resize(), Some(POINTS * 1.5));
+        let mut waiting = frame(1.0);
+        run(&mut waiting, &mut shown, 1.0);
+        assert_eq!(waiting.asked_resize(), None);
+        assert_eq!(f32::from_bits(zoom.load(Ordering::Relaxed)), 1.5);
+        // Resized by the user afterwards, the editor has the plugin keep the zoom it is at.
+        let mut dragged = frame(2.0);
+        run(&mut dragged, &mut shown, 2.0);
+        assert_eq!(dragged.asked_resize(), None);
+        assert_eq!(f32::from_bits(zoom.load(Ordering::Relaxed)), 2.0);
+    }
 }

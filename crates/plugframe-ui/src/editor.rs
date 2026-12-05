@@ -72,8 +72,10 @@ impl<S> EguiEditor<S> {
     /// cuts a VST3 editor, and a CLAP editor on Windows, while on macOS it draws a CLAP editor smaller, below its least
     /// zoom. `Frame::scale_to` asks for the base times a zoom, as a menu of sizes does, and `Frame::set_base_size`
     /// gives an editor whose views have sizes of their own a new base as its view changes, keeping its zoom. The update
-    /// reads the zoom with `ctx.zoom_factor()`, for the plugin to keep, and `with_zoom` opens the editor at it. `least`
-    /// and `most` are finite, above 0, and `least` is no more than `most`.
+    /// reads the zoom with `ctx.zoom_factor()`, for the plugin to keep, and `with_zoom` opens the editor at it; a zoom
+    /// the plugin takes back while the editor is open, as Pro Tools' Paste Settings has it do from the editor's own
+    /// window, the update asks for with `Frame::scale_to`. `least` and `most` are finite, above 0, and `least` is no
+    /// more than `most`.
     pub fn with_scaling(self, least: f32, most: f32) -> Self {
         {
             let mut content = self.content.borrow_mut();
