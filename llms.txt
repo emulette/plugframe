@@ -151,8 +151,9 @@ state shows something new, as data the processor hands over, rather than at a fi
 `size` in points is its base, each frame zooms it by the smaller of its width and height over the base's, down to a
 step of 2.5% (the layout fills what the other side and the step leave over; egui draws text anew at each zoom), and
 its resize limits run from `least` to `most` times the base in the base's proportions, in place of
-`with_resize_limits`'; REAPER's window keeps neither: widened, it leaves room beside the editor, and narrowed below the
-least size, it cuts a VST3 editor, which keeps the size `checkSizeConstraint` gave, and draws a CLAP editor smaller.
+`with_resize_limits`'; REAPER's window around a VST3 or CLAP editor keeps neither: widened, it leaves room beside the
+editor, and shrunk below the least size, it cuts a VST3 editor, which keeps the size `checkSizeConstraint` gave it, and
+draws a CLAP editor smaller, below its least zoom.
 `frame.scale_to(zoom)` asks for the base times a zoom, within the limits and shrunk to `frame.fit_size()` keeping the
 proportions, as a menu of sizes does (the zoom it has fits it to the screen); `frame.set_base_size(points)` gives an
 editor whose views have sizes of their own a new base as its view changes, keeping the zoom, with the range's limits

@@ -67,11 +67,13 @@ impl<S> EguiEditor<S> {
     /// its base, and each frame zooms it by the smaller of its width and height over the base's, down to a step of
     /// 2.5%, the layout filling what the other side and the step leave over: egui draws text anew at each zoom, and a
     /// drag through steps draws each once. The user resizes it from `least` to `most` times its base, keeping the
-    /// base's proportions: these are its resize limits, in place of `with_resize_limits`'. REAPER's window keeps
-    /// neither: its VST3 editor is cut below the least size, and its CLAP editor drawn smaller. `Frame::scale_to` asks
-    /// for the base times a zoom, as a menu of sizes does, and `Frame::set_base_size` gives an editor whose views have
-    /// sizes of their own a new base as its view changes, keeping its zoom. The update reads the zoom with `ctx.zoom_factor()`, for the plugin to keep, and
-    /// `with_zoom` opens the editor at it. `least` and `most` are finite, above 0, and `least` is no more than `most`.
+    /// base's proportions: these are its resize limits, in place of `with_resize_limits`'. REAPER's window around a
+    /// VST3 or CLAP editor keeps neither: widened, it leaves room beside the editor; shrunk below the least size, it
+    /// cuts a VST3 editor and draws a CLAP editor smaller, below its least zoom. `Frame::scale_to` asks for the base
+    /// times a zoom, as a menu of sizes does, and `Frame::set_base_size` gives an editor whose views have sizes of
+    /// their own a new base as its view changes, keeping its zoom. The update reads the zoom with `ctx.zoom_factor()`,
+    /// for the plugin to keep, and `with_zoom` opens the editor at it. `least` and `most` are finite, above 0, and
+    /// `least` is no more than `most`.
     pub fn with_scaling(self, least: f32, most: f32) -> Self {
         {
             let mut content = self.content.borrow_mut();
