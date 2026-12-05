@@ -243,8 +243,9 @@ impl<'a, S: 'static> Frame<'a, S> {
 
     /// A frame in no window, for an editor's tests: the editor's update runs with it in an egui context of the test's
     /// own, and what it asked for reads back with `asked_resize`, `asked_limits`, `asked_after`, `opened_windows`,
-    /// `closed_windows` and `asked_popups_closed`. The editor is `size` logical pixels, at zoom 1, on no screen, as `with_zoom` and
-    /// `with_fit_size` change; `context` is its instance's, made with `plugframe::NoHost` where the test has no host.
+    /// `closed_windows` and `asked_popups_closed`. The editor is `size` logical pixels, at zoom 1, on no screen, as
+    /// `with_zoom` and `with_fit_size` change; `context` is its instance's, made with `plugframe::NoHost` where the test
+    /// has no host.
     /// Nothing it asks for is done until the test does it: no window or popup opens or closes, and no menu, dialog or
     /// `after` runs, but `take_menus`, `run_after`, `take_windows` and `take_popup` give the test what it asked for. egui
     /// leaves the font atlas in the output of the test's run for a renderer, which a test without one clears (`textures_delta`).
@@ -795,11 +796,12 @@ mod tests {
                 |size, chosen: &mut Chosen, _| chosen.size = Some(size),
             );
             frame.after(|_| "song.wav", |file, chosen| chosen.file = Some(file));
+            frame.after(|_| (), |(), chosen| chosen.drawn += 10);
             frame.open_window("Help", vec2(300.0, 200.0), |_, chosen, _| chosen.drawn += 1);
         });
         // Nothing is done until the test does it, as the window does once the frame is drawn.
         assert!(chosen.size.is_none() && chosen.file.is_none());
-        assert_eq!(frame.asked_after(), 1);
+        assert_eq!(frame.asked_after(), 2);
         let mut menus = frame.take_menus();
         assert_eq!(menus.len(), 1);
         let menu = menus.remove(0);
@@ -818,10 +820,10 @@ mod tests {
         assert_eq!(labels, ["(Sizes)", "Small", "-", "Large *"]);
         menu.choose(3, &mut chosen, &context);
         assert_eq!(chosen.size, Some("large"));
-        // The menu taken, the run is still asked for.
-        assert_eq!(frame.asked_after(), 1);
+        // The menu taken, the runs are still asked for.
+        assert_eq!(frame.asked_after(), 2);
         frame.run_after(&mut chosen);
-        assert_eq!(chosen.file, Some("song.wav"));
+        assert_eq!((chosen.file, chosen.drawn), (Some("song.wav"), 10));
         // Taken and run, they are not done again.
         assert!(frame.take_menus().is_empty());
         assert_eq!(frame.asked_after(), 0);
@@ -835,7 +837,7 @@ mod tests {
         run(&mut window_frame, &mut chosen, |ui, chosen, frame| {
             windows[0].update(ui, chosen, frame);
         });
-        assert_eq!(chosen.drawn, 1);
+        assert_eq!(chosen.drawn, 11);
     }
 
     /// A menu drawn in popups, as a test editor's update has it: a button opens it, its row opens a child, and the
