@@ -5,6 +5,12 @@ All notable changes to plugframe are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Windows: an input method, as Korean, composes in an editor's field: the text being composed shows in the field, its candidates by the field's cursor, and the text committed goes into it, where before the keys it takes typed nothing. Outside a field, and in a password field, the editor's window has no input method, so the keys an editor takes with `Frame::take_keys` are the keys pressed.
+
 ## [0.1.8] - 2026-12-06
 
 ### Added

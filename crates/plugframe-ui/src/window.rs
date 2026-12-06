@@ -54,7 +54,6 @@ use crate::frame::{After, Asked, AskedPopup, AskedWindow, Frame, PopupsClosed};
 use crate::input::{self, Typed};
 use crate::platform::clipboard;
 use crate::platform::renderer::Renderer;
-#[cfg(target_os = "macos")]
 use crate::platform::typing;
 use crate::platform::view;
 use crate::platform::view::ParentView;
@@ -378,8 +377,8 @@ struct EditorWindow<S> {
     shown: RefCell<Vec<f64>>,
     /// When egui asked to be drawn again, after a delay: the timer draws then.
     redraw_at: Cell<Option<Instant>>,
-    /// Input since the last frame.
-    input: RefCell<RawInput>,
+    /// Input since the last frame; on Windows the window's input method gives it its composition too.
+    input: Rc<RefCell<RawInput>>,
     /// The files dragged over the window, which each frame's input holds until the drag ends.
     hovered: RefCell<Vec<HoveredFile>>,
     /// Where the pointer is, in points; `None` outside the window.
@@ -407,6 +406,9 @@ struct EditorWindow<S> {
     /// The executable's icons an app's window shows, kept while it lives.
     #[cfg(windows)]
     _icons: Option<view::Icons>,
+    /// What the window does with its input method; none if Windows refused it one.
+    #[cfg(windows)]
+    composer: Option<Rc<typing::Composer>>,
 }
 
 impl<S: 'static> EditorWindow<S> {
@@ -455,6 +457,7 @@ impl<S: 'static> EditorWindow<S> {
         #[cfg(windows)]
         let icons = matches!(kind, Kind::Standalone).then(|| view::dress_app_window(&window));
         let renderer = Renderer::new(&window)?;
+        let input = Rc::new(RefCell::new(RawInput::default()));
         #[cfg(target_os = "macos")]
         {
             typing::take_text_input(&window);
@@ -462,6 +465,8 @@ impl<S: 'static> EditorWindow<S> {
                 view::take_edit_shortcuts(&window);
             }
         }
+        #[cfg(windows)]
+        let composer = typing::take_text_input(&window, Rc::clone(&input));
         let timer = window.create_timer(CHECK)?;
         let editor_window = Self {
             window,
@@ -476,7 +481,7 @@ impl<S: 'static> EditorWindow<S> {
             followed: Cell::new(0),
             shown: RefCell::new(Vec::new()),
             redraw_at: Cell::new(None),
-            input: RefCell::new(RawInput::default()),
+            input,
             hovered: RefCell::new(Vec::new()),
             pointer: Cell::new(None),
             modifiers: Cell::new(Modifiers::default()),
@@ -491,6 +496,8 @@ impl<S: 'static> EditorWindow<S> {
             _timer: timer,
             #[cfg(windows)]
             _icons: icons,
+            #[cfg(windows)]
+            composer,
         };
         // The view is in its window already, and shows with this frame.
         editor_window.frame(Presenting::Always)?;
@@ -733,6 +740,13 @@ impl<S: 'static> EditorWindow<S> {
         let changed = changed || !typing;
         if changed && marks_typing {
             view::set_typing(&self.window, typing);
+        }
+        #[cfg(windows)]
+        if let Some(composer) = &self.composer {
+            composer.follow(
+                output.platform_output.ime.as_ref(),
+                zoom * size.scale_factor as f32,
+            );
         }
         let cursor = input::mouse_cursor(output.platform_output.cursor_icon);
         if self.cursor.replace(cursor) != cursor {
