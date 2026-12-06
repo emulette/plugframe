@@ -69,9 +69,13 @@ pub(super) fn read_all(stream: ComRef<'_, IBStream>) -> Vec<u8> {
     }
 }
 
-/// Writes all of `bytes` at the stream's position.
+/// Writes all of `bytes` at the stream's position; `kResultFalse` for bytes a stream's write does not take, 2 GiB or
+/// more.
 pub(super) fn write_all(stream: ComRef<'_, IBStream>, bytes: &[u8]) -> tresult {
-    let length = i32::try_from(bytes.len()).expect(errors::STATE_FITS_STREAM);
+    let Ok(length) = i32::try_from(bytes.len()) else {
+        log::error!("{}", errors::STATE_TOO_LARGE);
+        return vst3::Steinberg::kResultFalse;
+    };
     let mut written = 0;
     // SAFETY: `bytes` is readable for the length passed; the host only reads from it.
     let result = unsafe {

@@ -1,7 +1,8 @@
 //! The VST3 adapter's error messages and the reasons its `expect`s give.
 
 pub(crate) const VST3_INTERFACE: &str = "the class implements the interface it is cast to";
-pub(crate) const STATE_FITS_STREAM: &str = "the saved state is smaller than 2 GiB";
+pub(crate) const STATE_TOO_LARGE: &str =
+    "the state is not saved: it is 2 GiB or more, which a VST3 stream does not take";
 pub(crate) const HANDLER_LOCK: &str =
     "no thread panicked while holding the host's component handler";
 pub(crate) const PROGRAM_ID_SHARED: &str = "a parameter's id hashes to the numeric id of the VST3 program change parameter, plugframe.program";
