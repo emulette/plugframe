@@ -58,16 +58,22 @@ impl PfPlugin {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PfEdits {
+    /// What each function is called with.
     pub context: *mut c_void,
+    /// Starts a change, as a drag does.
     pub begin: extern "C" fn(context: *mut c_void, index: u32),
+    /// Sets the parameter, between `begin` and `end`.
     pub perform: extern "C" fn(context: *mut c_void, index: u32, normalized: f64),
+    /// Ends the change `begin` started.
     pub end: extern "C" fn(context: *mut c_void, index: u32),
 }
 
 /// Bytes handed to the glue, which it gives back to `plugframe_bytes_free`.
 #[repr(C)]
 pub struct PfBytes {
+    /// The first byte.
     pub data: *mut u8,
+    /// How many bytes there are.
     pub len: usize,
 }
 
@@ -75,9 +81,13 @@ pub struct PfBytes {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PfTransport {
+    /// The host plays.
     pub playing: bool,
+    /// The host records.
     pub recording: bool,
+    /// The host is set to loop playback.
     pub looping: bool,
+    /// The host gives `position`.
     pub has_position: bool,
     /// The frames the host's timecode numbers in a second; 0 when it gives no timecode.
     pub timecode_frames: u32,
@@ -93,10 +103,13 @@ pub struct PfTransport {
     pub timecode_drop: bool,
     /// The host gives `beats`, `bar_start`, the loop's quarter notes.
     pub has_beats: bool,
+    /// The host gives `bar_start`.
     pub has_bar_start: bool,
+    /// The host gives `loop_start` and `loop_end`.
     pub has_loop_range: bool,
     /// The time signature; 0 when the host gives none.
     pub time_signature_numerator: u32,
+    /// The note value of a beat, as the 8 of 6/8; 0 when the host gives none.
     pub time_signature_denominator: u32,
     /// The musical position of the block's first frame, in quarter notes.
     pub beats: f64,
@@ -104,6 +117,7 @@ pub struct PfTransport {
     pub bar_start: f64,
     /// The loop's start and end, in quarter notes, when the host is set to loop.
     pub loop_start: f64,
+    /// The loop's end, in quarter notes, when `has_loop_range`.
     pub loop_end: f64,
 }
 

@@ -12,6 +12,7 @@ use std::time::Duration;
 use crate::errors;
 use crate::panics;
 
+/// A thread running a plugin's task off the audio thread, until the worker is dropped.
 pub struct Worker {
     stop: Arc<AtomicBool>,
     /// The thread runs its task: until stopped, or until the task panics, which ends it.

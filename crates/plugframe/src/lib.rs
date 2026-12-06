@@ -10,6 +10,8 @@
 //! input delayed by the plugin's latency, crossfaded as the bypass switches. It saves the parameters in the state, with
 //! whatever the plugin keeps beside them, and tells the host when a parameter that changes the latency changes it.
 
+#![warn(missing_docs)]
+
 mod analysis;
 pub mod audit;
 mod block;

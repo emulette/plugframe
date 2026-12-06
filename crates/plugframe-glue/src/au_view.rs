@@ -105,7 +105,9 @@ unsafe extern "C" {
 /// each owned by the caller; both null when they could not be made.
 #[repr(C)]
 pub struct PfCocoaView {
+    /// The bundle holding the view factory.
     pub bundle: *mut c_void,
+    /// The name of the view factory's class.
     pub class_name: *mut c_void,
 }
 

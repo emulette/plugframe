@@ -12,7 +12,9 @@ use super::plugin::{PfPlugin, glued};
 
 /// What `plugframe_parameter_label` writes: the parameter's name, its unit, or its id.
 pub const PF_LABEL_NAME: u32 = 0;
+/// The unit shown after the value.
 pub const PF_LABEL_UNIT: u32 = 1;
+/// The id sessions save it by.
 pub const PF_LABEL_ID: u32 = 2;
 pub const PF_LABEL_SHORT_NAME: u32 = 3;
 
@@ -23,12 +25,17 @@ pub struct PfParameterInfo {
     pub id: u32,
     /// How many steps from the least value to the most: 0 for a continuous one.
     pub steps: u32,
+    /// The least plain value.
     pub min: f64,
+    /// The most plain value.
     pub max: f64,
+    /// The plain value a new instance starts at.
     pub default_value: f64,
+    /// Hosts may automate it.
     pub automatable: bool,
     /// One of a few labelled choices, by index.
     pub choice: bool,
+    /// Off (0) or on (1).
     pub toggle: bool,
     /// Continuous, evenly in ratio from `min` to `max`, as a frequency is: a host that draws the control's taper draws it
     /// logarithmic. Every other continuous taper converts through `plugframe_parameter_to_normalized` and

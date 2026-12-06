@@ -8,12 +8,14 @@ use crate::parameter::Parameter;
 /// One of the plugin's factory presets.
 #[derive(Debug, Clone, Copy)]
 pub struct Preset {
+    /// The name hosts and the editor show.
     pub name: &'static str,
     /// Each parameter's id and plain value.
     pub values: &'static [(&'static str, f64)],
 }
 
 impl Preset {
+    /// A preset named `name` giving each parameter of `values` its plain value, by id.
     pub const fn new(name: &'static str, values: &'static [(&'static str, f64)]) -> Self {
         Self { name, values }
     }

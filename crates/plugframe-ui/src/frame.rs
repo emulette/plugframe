@@ -78,6 +78,7 @@ pub struct AskedWindow<S> {
 }
 
 impl<S> AskedWindow<S> {
+    /// Its title.
     pub fn title(&self) -> &str {
         &self.title
     }

@@ -8,15 +8,18 @@ use crate::plugin::ProcessMode;
 /// A host's frame rate for timecode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameRate {
+    /// The whole frames a second, as 30 for 29.97.
     pub frames_per_second: u32,
     /// Pulled down by 1000/1001, as 29.97 is.
     pub pulled_down: bool,
+    /// Drop-frame timecode, which skips frame numbers to keep in step with the clock.
     pub drop: bool,
 }
 
 /// The host's timecode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timecode {
+    /// The frame rate the timecode counts in.
     pub rate: FrameRate,
     /// The timecode of timeline position 0, in 1/80 frames.
     pub start: i64,
@@ -25,7 +28,9 @@ pub struct Timecode {
 /// A time signature: so many beats of a note value, as 6/8.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeSignature {
+    /// The beats in a bar, as the 6 of 6/8.
     pub numerator: u32,
+    /// The note value of a beat, as the 8 of 6/8.
     pub denominator: u32,
 }
 
@@ -33,6 +38,7 @@ pub struct TimeSignature {
 /// Musical positions are in quarter notes, as hosts count them, whatever the time signature.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Transport {
+    /// The host plays.
     pub playing: bool,
     /// The host records. Pro Tools tells an AAX plugin from version 2021.10 on; some hosts say they are not while they
     /// record: Logic Pro to an Audio Unit, REAPER to a CLAP plugin. False there.
@@ -47,6 +53,7 @@ pub struct Transport {
     pub beats: Option<f64>,
     /// Where the bar the block starts in began, in quarter notes.
     pub bar_start: Option<f64>,
+    /// The time signature at the block's first frame.
     pub time_signature: Option<TimeSignature>,
     /// The loop's start and end, in quarter notes, when the host is set to loop.
     pub loop_range: Option<(f64, f64)>,
@@ -118,6 +125,7 @@ impl<'a, 'b> Block<'a, 'b> {
         self.delayed_input.get(channel).copied().unwrap_or_default()
     }
 
+    /// The frames in the block, each channel's length.
     pub fn frames(&self) -> usize {
         self.channels.first().map_or(0, |channel| channel.len())
     }
@@ -137,10 +145,12 @@ impl<'a, 'b> Block<'a, 'b> {
         self.parameters.value(param)
     }
 
+    /// What the host's transport is doing at the block's first frame.
     pub fn transport(&self) -> &Transport {
         &self.transport
     }
 
+    /// Whether the host processes the block in real time.
     pub fn mode(&self) -> ProcessMode {
         self.mode
     }

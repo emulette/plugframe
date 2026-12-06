@@ -11,6 +11,8 @@ use crate::plugin::{ProcessMode, Processor};
 
 use crate::bypass::Bypassable;
 
+/// The processor while the host processes, with its bypass, which the audio thread runs and the main thread puts in and
+/// takes out.
 pub struct AudioSlot<T: Processor>(AtomicRefCell<Option<Bypassable<T>>>);
 
 impl<T: Processor> Default for AudioSlot<T> {

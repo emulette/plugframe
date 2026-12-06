@@ -7,15 +7,37 @@
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Range {
     /// Any value from `min` to `max`, linearly.
-    Linear { min: f64, max: f64 },
+    Linear {
+        /// The lowest value.
+        min: f64,
+        /// The highest value.
+        max: f64,
+    },
     /// Any value from `min` to `max`, both above 0, evenly in ratio: each doubling takes as much of the control, as a
     /// frequency's or a time's does.
-    Logarithmic { min: f64, max: f64 },
+    Logarithmic {
+        /// The lowest value.
+        min: f64,
+        /// The highest value.
+        max: f64,
+    },
     /// Any value from `min` to `max`, the normalized value being the linear position raised to `factor`, above 0: below
     /// 1 the low end takes more of the control, above 1 the high end does.
-    Skewed { min: f64, max: f64, factor: f64 },
+    Skewed {
+        /// The lowest value.
+        min: f64,
+        /// The highest value.
+        max: f64,
+        /// The power the linear position is raised to.
+        factor: f64,
+    },
     /// The whole numbers from `min` to `max`.
-    Steps { min: i32, max: i32 },
+    Steps {
+        /// The lowest step.
+        min: i32,
+        /// The highest step.
+        max: i32,
+    },
     /// Off (0) or on (1).
     Toggle,
     /// One of the choices, by index, shown by its label.
@@ -25,7 +47,9 @@ pub enum Range {
 /// How hosts may automate a parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Automation {
+    /// Hosts may automate the parameter.
     Automatable,
+    /// Hosts do not automate the parameter; the user and the editor still change it.
     NotAutomatable,
     /// The parameter changes the plugin's latency: hosts do not automate it, and a change of it tells the host the
     /// latency again.
@@ -44,14 +68,17 @@ pub struct Parameter {
     /// The id sessions save the parameter by, which never changes. Its hash is the parameter's numeric id in VST3 and
     /// CLAP.
     pub id: &'static str,
+    /// The name hosts show.
     pub name: &'static str,
     /// The name where hosts have little room.
     pub short_name: &'static str,
     /// The unit shown after the value, as `dB`; empty for none.
     pub unit: &'static str,
+    /// The plain values it takes.
     pub range: Range,
     /// The plain value a new instance starts at.
     pub default: f64,
+    /// How hosts may automate it.
     pub automation: Automation,
     /// How many decimals the text of a continuous value shows.
     pub decimals: usize,
@@ -112,18 +139,22 @@ impl Parameter {
         Self { group, ..self }
     }
 
+    /// Gives the parameter `short_name` where hosts have little room, in place of its name.
     pub const fn with_short_name(self, short_name: &'static str) -> Self {
         Self { short_name, ..self }
     }
 
+    /// Shows `unit` after the value, as `dB`.
     pub const fn with_unit(self, unit: &'static str) -> Self {
         Self { unit, ..self }
     }
 
+    /// Lets hosts automate the parameter as `automation` says, in place of automatable.
     pub const fn with_automation(self, automation: Automation) -> Self {
         Self { automation, ..self }
     }
 
+    /// Shows `decimals` decimals in the text of a continuous value, in place of one.
     pub const fn with_decimals(self, decimals: usize) -> Self {
         Self { decimals, ..self }
     }
@@ -307,10 +338,12 @@ impl Parameter {
         }
     }
 
+    /// Whether hosts may automate the parameter.
     pub fn automatable(&self) -> bool {
         self.automation == Automation::Automatable
     }
 
+    /// Whether a change of the parameter changes the plugin's latency.
     pub fn changes_latency(&self) -> bool {
         self.automation == Automation::ChangesLatency
     }

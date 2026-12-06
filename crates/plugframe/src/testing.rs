@@ -86,10 +86,12 @@ impl<P: Plugin> TestHost<P> {
         self
     }
 
+    /// The plugin instance.
     pub fn plugin(&self) -> &P {
         &self.instance.plugin
     }
 
+    /// The instance's parameters, as the processor and the editor read them.
     pub fn parameters(&self) -> &Arc<Parameters> {
         &self.instance.parameters
     }

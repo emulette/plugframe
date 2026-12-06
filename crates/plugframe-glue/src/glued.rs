@@ -15,6 +15,7 @@ use plugframe::{
 /// What the glue does with an instance, whatever its plugin. The glue calls it from its host's threads through a raw
 /// pointer, as the host calls the format's interfaces: the audio thread's side alone from the audio thread.
 pub trait Glued {
+    /// The instance's parameters.
     fn parameters(&self) -> &Arc<Parameters>;
     /// Sets up processing; whether the plugin can run so.
     fn prepare(&self, sample_rate: f64, channels: usize, max_frames: usize) -> bool;
@@ -25,6 +26,7 @@ pub trait Glued {
     /// Makes the processor again for the processing set up, as at a new AudioSuite pass or once the host took a new
     /// latency; whether it could.
     fn restart(&self) -> bool;
+    /// Processes offline from now, or in real time again.
     fn set_offline(&self, offline: bool);
     /// Tells the plugin what the instance is to its host; an AudioSuite one processes offline, without playback, from
     /// now.
@@ -46,8 +48,11 @@ pub trait Glued {
     fn latency(&self) -> u32;
     /// Notes the latency the parameters give now; whether it changed.
     fn update_latency(&self) -> bool;
+    /// Whether a change of the parameter at `index` changes the latency.
     fn changes_latency(&self, index: usize) -> bool;
+    /// How long the plugin goes on sounding after its input falls silent, for the processing set up.
     fn tail(&self) -> Tail;
+    /// The instance's state for `kind`.
     fn save(&self, kind: StateKind) -> Vec<u8>;
     /// Takes back a saved state: what it changed.
     fn restore(&self, bytes: &[u8], kind: StateKind) -> Restored;
@@ -57,6 +62,7 @@ pub trait Glued {
     fn presets(&self) -> &'static [Preset];
     /// Sets the parameters to the factory preset at `index`; whether there is one.
     fn apply_preset(&self, index: usize) -> bool;
+    /// The plugin's editor; `None` for a plugin without one.
     fn editor(&self) -> Option<Box<dyn Editor>>;
     /// The context the editor reads and changes the instance through, its edits reaching the host through `host`.
     fn editor_context(&self, host: Rc<dyn HostEdits>) -> EditorContext;

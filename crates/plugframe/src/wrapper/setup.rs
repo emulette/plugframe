@@ -9,21 +9,27 @@ use crate::plugin::{ProcessMode, Setup};
 /// The channels of the main input and output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bus {
+    /// 1 or 2.
     pub channels: usize,
 }
 
 /// The processing a host set up, before it starts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Processing {
+    /// The sample rate, in hertz.
     pub sample_rate: f64,
+    /// The most frames a block has.
     pub max_frames: usize,
+    /// Whether the host processes in real time.
     pub mode: ProcessMode,
 }
 
 /// The buses, and the processing once the host set it up.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Prepared {
+    /// The main buses.
     pub bus: Bus,
+    /// The processing the host set up; `None` until it does.
     pub processing: Option<Processing>,
 }
 

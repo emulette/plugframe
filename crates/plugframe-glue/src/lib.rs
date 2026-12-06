@@ -7,6 +7,8 @@
 //! `plugframe_glue::export!(MyPlugin);`. The AAX SDK is not part of this crate: an AAX build takes the path of an SDK
 //! the developer downloads from Avid.
 
+#![warn(missing_docs)]
+
 mod abi;
 #[cfg(target_os = "macos")]
 mod au_view;

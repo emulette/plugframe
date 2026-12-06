@@ -20,7 +20,9 @@ use crate::glued::Glued;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PfClipReader {
+    /// What `read` is called with.
     pub context: *mut c_void,
+    /// Writes the frames and returns how many it wrote.
     pub read: extern "C" fn(
         context: *mut c_void,
         location: i64,

@@ -5,6 +5,8 @@
 //! Export a plugin from its `cdylib` crate with `plugframe_vst3::export!(MyPlugin);`, its type implementing
 //! [`Vst3Plugin`].
 
+#![warn(missing_docs)]
+
 mod component;
 mod controller;
 mod entry;

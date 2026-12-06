@@ -5,6 +5,8 @@
 //! Export a plugin from its `cdylib` crate with `plugframe_clap::export!(MyPlugin);`, its type implementing
 //! [`ClapPlugin`].
 
+#![warn(missing_docs)]
+
 use std::ffi::CStr;
 
 mod edits;
@@ -29,6 +31,7 @@ pub use clack_plugin::plugin::features;
 pub trait ClapPlugin: plugframe::Plugin {
     /// The id sessions save the plugin by, as `com.example.gain`.
     const ID: &'static str;
+    /// A sentence on what the plugin does, which hosts show with its name.
     const DESCRIPTION: &'static str;
     /// The CLAP features beside `audio-effect`, `mono` and `stereo`, which every plugframe plugin has, as
     /// `features::DYNAMICS`.

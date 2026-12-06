@@ -17,7 +17,9 @@ use super::plugin::{PfEdits, PfPlugin};
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PfSize {
+    /// The width.
     pub width: f64,
+    /// The height.
     pub height: f64,
 }
 
@@ -26,7 +28,9 @@ pub struct PfSize {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PfResizer {
+    /// What `resize` is called with.
     pub context: *mut c_void,
+    /// Asks the host for the size; whether it took it.
     pub resize: extern "C" fn(context: *mut c_void, size: PfSize) -> bool,
 }
 

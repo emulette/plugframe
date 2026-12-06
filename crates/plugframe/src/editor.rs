@@ -113,10 +113,12 @@ impl EditorContext {
         self.parameters.info(index)
     }
 
+    /// The plain value of the parameter at `index`, an index or a `Param`.
     pub fn plain(&self, index: impl Into<usize>) -> f64 {
         self.parameters.plain(index)
     }
 
+    /// The normalized value of the parameter at `index`, an index or a `Param`.
     pub fn normalized(&self, index: impl Into<usize>) -> f64 {
         self.parameters.normalized(index)
     }
@@ -195,6 +197,7 @@ impl EditorContext {
         }
     }
 
+    /// Ends the change of the parameter at `index` that `begin` started.
     pub fn end(&self, index: impl Into<usize>) {
         self.host.end(index.into());
     }
@@ -266,7 +269,9 @@ pub trait OpenEditor {
     fn set_size(&self, width: f64, height: f64) -> Result<(), PluginError>;
     /// The host's scale changed.
     fn set_scale(&self, scale: f64) -> Result<(), PluginError>;
+    /// The host shows the view again after hiding it.
     fn show(&self) -> Result<(), PluginError>;
+    /// The host hides the view, keeping the editor open.
     fn hide(&self) -> Result<(), PluginError>;
     /// Takes the key the host is handling, as a VST3 host offers it (`onKeyDown` and `onKeyUp`), while the editor takes
     /// the keys, as while a field of it is typed in: whether it took it. A host sends a key the editor took no further,

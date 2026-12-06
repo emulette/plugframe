@@ -13,6 +13,7 @@ use crate::preset::Preset;
 /// Whether the host processes in real time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessMode {
+    /// In real time, as the host plays or records.
     Realtime,
     /// Ahead of playback, as fast as the plugin can: a host's prefetch.
     Prefetch,
@@ -35,19 +36,24 @@ pub enum Role {
 /// What the host set processing up with.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Setup {
+    /// The sample rate, in hertz.
     pub sample_rate: f64,
     /// The most frames a block has.
     pub max_frames: usize,
     /// The channels of the main input and output: 1 or 2.
     pub channels: usize,
+    /// Whether the host processes in real time.
     pub mode: ProcessMode,
 }
 
 /// How long the plugin goes on sounding after its input falls silent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tail {
+    /// It falls silent with its input.
     None,
+    /// It sounds for so many samples more.
     Samples(u32),
+    /// It may sound on for ever, as a generator or an endless reverb does.
     Infinite,
 }
 
@@ -69,7 +75,9 @@ pub type PluginError = Box<dyn Error + Send + Sync>;
 /// One value of the type is one instance. The host's threads share it: the main thread describes, saves and restores
 /// it, and makes its processor, which the audio thread runs.
 pub trait Plugin: Send + Sync + Sized + 'static {
+    /// The plugin's name, as hosts list it.
     const NAME: &'static str;
+    /// The vendor's name, as hosts list it.
     const VENDOR: &'static str;
     /// The plugin's version, as `env!("CARGO_PKG_VERSION")`.
     const VERSION: &'static str;
@@ -93,6 +101,7 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// by default.
     const SIDECHAIN: bool = false;
 
+    /// The processor the audio thread runs.
     type Processor: Processor;
 
     /// A new instance; its parameters start at their defaults, or where `initial_values` sets them.
@@ -121,6 +130,7 @@ pub trait Plugin: Send + Sync + Sized + 'static {
         0
     }
 
+    /// How long the processor made with these arguments goes on sounding after its input falls silent; none by default.
     fn tail(&self, _setup: &Setup, _parameters: &Parameters) -> Tail {
         Tail::None
     }

@@ -21,9 +21,11 @@ const VERSION: u16 = 1;
 /// A state that is not one plugframe saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateError {
+    /// Not a state plugframe saved: it does not start as one does.
     NotPlugframe,
     /// Saved by a newer plugframe, in a format version this one does not read.
     NewerVersion(u16),
+    /// Shorter than what it says it holds.
     Truncated,
     /// Not bytes `compress` made, or more than the limit once decompressed.
     NotCompressed,
@@ -49,6 +51,7 @@ impl std::error::Error for StateError {}
 pub struct Saved {
     /// Each parameter's id and plain value, as saved.
     pub values: Vec<(String, f64)>,
+    /// What the plugin kept beside its parameters, as `Plugin::save` gave it.
     pub plugin: Vec<u8>,
 }
 

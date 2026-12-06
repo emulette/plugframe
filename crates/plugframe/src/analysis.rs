@@ -14,6 +14,7 @@ pub trait Analysis {
     /// The clip's next frames, one slice per channel, all as long.
     fn add(&mut self, channels: &[&[f32]]);
 
+    /// The clip ended: every frame of it was given.
     fn end_clip(&mut self);
 
     /// The host ended the run: AAX's end of a pass group, which Pro Tools tells the analysis AudioSuite instance's data

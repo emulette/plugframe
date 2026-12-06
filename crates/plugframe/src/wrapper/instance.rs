@@ -29,8 +29,11 @@ pub enum Restored {
     Parameters(Result<(), PluginError>),
 }
 
+/// One instance of plugin `P`, as a format adapter holds it.
 pub struct Instance<P: Plugin> {
+    /// The plugin.
     pub plugin: P,
+    /// The parameters' values, which the processor and the editor share.
     pub parameters: Arc<Parameters>,
     /// The main buses' channels, what processing was set up with, once it was, and the latency the host was last told,
     /// which the editor's context reads too.
@@ -64,6 +67,7 @@ impl<P: Plugin> Instance<P> {
         }
     }
 
+    /// The buses, and the processing once the host set it up.
     pub fn prepared(&self) -> Prepared {
         self.configured.prepared()
     }

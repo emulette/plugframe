@@ -48,6 +48,7 @@ impl Smoothed {
         self.current
     }
 
+    /// The value `advance` last gave, without advancing.
     pub fn current(&self) -> f32 {
         self.current
     }
