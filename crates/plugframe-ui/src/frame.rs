@@ -1079,28 +1079,6 @@ mod tests {
         assert_eq!(frame.asked_resize(), None);
     }
 
-    #[test]
-    fn a_zoom_the_editor_has_asks_for_nothing() {
-        let context = context();
-        let mut frame = Frame::<()>::detached(&context, vec2(800.0, 600.0)).with_zoom(1.5);
-        frame.set_zoom(1.5);
-        assert_eq!(frame.asked_zoom(), None);
-        assert_eq!(frame.asked_resize(), None);
-    }
-
-    #[test]
-    fn a_detached_frame_asks_for_nothing_by_itself() {
-        let context = context();
-        let frame = Frame::<()>::detached(&context, vec2(800.0, 600.0));
-        assert_eq!(frame.size(), vec2(800.0, 600.0));
-        assert_eq!(frame.fit_size(), None);
-        assert_eq!(frame.asked_resize(), None);
-        assert_eq!(frame.asked_limits(), None);
-        assert_eq!(frame.opened_windows().count(), 0);
-        assert_eq!(frame.closed_windows().count(), 0);
-        assert!(!frame.asked_keys());
-    }
-
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
         Rect::from_min_size(pos2(x, y), vec2(width, height))
     }

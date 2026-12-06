@@ -13,7 +13,7 @@ use vst3::Steinberg::Vst::{
 };
 use vst3::Steinberg::{IBStream, IBStreamTrait, kResultOk, tresult};
 
-use super::errors;
+use super::{errors, strings};
 
 /// What the host keeps the state in `stream` for: a preset if its attributes say so, otherwise the project.
 pub(super) fn kind(stream: ComRef<'_, IBStream>) -> StateKind {
@@ -30,11 +30,7 @@ pub(super) fn kind(stream: ComRef<'_, IBStream>) -> StateKind {
     if read != kResultOk {
         return StateKind::Project;
     }
-    let length = text
-        .iter()
-        .position(|&unit| unit == 0)
-        .unwrap_or(text.len());
-    let state_type = String::from_utf16_lossy(&text[..length]);
+    let state_type = strings::read_utf16(&text);
     // SAFETY: the SDK's state types are nul-terminated constants.
     let preset_types = unsafe { [CStr::from_ptr(kDefault), CStr::from_ptr(kTrackPreset)] };
     if preset_types
@@ -309,7 +305,7 @@ pub(crate) mod tests {
         parameters.set_plain(0usize, 0.0);
         parameters.set_plain(1usize, 0.0);
         let read_from = |stream: vst3::ComPtr<IBStream>, state_type| {
-            Stream::host(state_type, stream_bytes(&stream))
+            Stream::host(state_type, read_all(stream.as_com_ref()))
         };
         restore(&read_from(preset, Some("Default")));
         assert_eq!(
@@ -321,20 +317,5 @@ pub(crate) mod tests {
             (parameters.plain(0usize), parameters.plain(1usize)),
             (1.0, 1.0)
         );
-    }
-
-    /// The bytes written to `stream`.
-    fn stream_bytes(stream: &vst3::ComPtr<IBStream>) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        loop {
-            let mut chunk = [0u8; 256];
-            let mut read = 0;
-            // SAFETY: `chunk` is writable for its length.
-            unsafe { stream.read(chunk.as_mut_ptr().cast(), chunk.len() as int32, &mut read) };
-            bytes.extend_from_slice(&chunk[..read as usize]);
-            if read == 0 {
-                return bytes;
-            }
-        }
     }
 }

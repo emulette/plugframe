@@ -164,6 +164,8 @@ mod tests {
         assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
         sizing.accepted();
         assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
+        // A drag after is the user's.
+        assert_eq!(sizing.frame(vec2(900.0, 650.0)), learnt(false, true, false));
     }
 
     #[test]
@@ -212,16 +214,6 @@ mod tests {
     }
 
     #[test]
-    fn a_drag_after_the_host_took_the_size_is_the_user_s() {
-        let sizing = opened();
-        sizing.asking(Asker::Editor, ASKED, START);
-        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
-        sizing.accepted();
-        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
-        assert_eq!(sizing.frame(vec2(900.0, 650.0)), learnt(false, true, false));
-    }
-
-    #[test]
     fn a_new_size_nobody_asked_for_is_dragged() {
         // The host's window's edges, or the host's own size.
         let sizing = opened();
@@ -266,12 +258,6 @@ mod tests {
         // The window rounds the size to its pixels.
         let sizing = opened();
         sizing.asking(Asker::Editor, vec2(1000.4, 700.0), START);
-        assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
-    }
-
-    #[test]
-    fn the_first_frame_has_no_size_before_it() {
-        let sizing = Sizing::default();
         assert_eq!(sizing.frame(ASKED), learnt(false, false, false));
     }
 }

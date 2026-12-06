@@ -143,14 +143,6 @@ mod tests {
         const SUBCATEGORIES: &'static str = "Fx";
     }
 
-    fn text(units: &String128) -> String {
-        let length = units
-            .iter()
-            .position(|&unit| unit == 0)
-            .unwrap_or(units.len());
-        String::from_utf16_lossy(&units[..length])
-    }
-
     #[test]
     fn the_program_list_names_the_presets_in_order_and_choosing_one_sets_its_values() {
         let component = Component::<Presetted>::new();
@@ -160,7 +152,7 @@ mod tests {
             let mut list: ProgramListInfo = std::mem::zeroed();
             assert_eq!(component.getProgramListInfo(0, &mut list), kResultOk);
             assert_eq!(
-                (list.id, list.programCount, text(&list.name)),
+                (list.id, list.programCount, strings::read_utf16(&list.name)),
                 (LIST_ID, 2, LIST_NAME.to_owned())
             );
             let mut name: String128 = [0; 128];
@@ -170,7 +162,7 @@ mod tests {
                         component.getProgramName(LIST_ID, index, &mut name),
                         kResultOk
                     );
-                    text(&name)
+                    strings::read_utf16(&name)
                 })
                 .collect();
             assert_eq!(names, ["Quiet", "Loud"]);

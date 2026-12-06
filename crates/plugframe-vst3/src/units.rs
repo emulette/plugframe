@@ -187,14 +187,6 @@ mod tests {
         Parameter::new("ratio", "Ratio", Range::Toggle, 0.0).with_group("Dynamics"),
     ];
 
-    fn name(units: &String128) -> String {
-        let length = units
-            .iter()
-            .position(|&unit| unit == 0)
-            .unwrap_or(units.len());
-        String::from_utf16_lossy(&units[..length])
-    }
-
     #[test]
     fn each_group_is_a_unit_below_the_root_and_its_parameters_are_in_it() {
         let parameters = Parameters::new(&GROUPED);
@@ -204,7 +196,7 @@ mod tests {
         let units: Vec<(UnitID, UnitID, String)> = (0..3)
             .map(|index| {
                 assert!(unit_info(&parameters, &[], index, &mut info));
-                (info.id, info.parentUnitId, name(&info.name))
+                (info.id, info.parentUnitId, strings::read_utf16(&info.name))
             })
             .collect();
         assert_eq!(

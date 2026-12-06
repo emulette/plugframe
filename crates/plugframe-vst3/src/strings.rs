@@ -46,6 +46,15 @@ pub(super) fn copy_utf16(text: &str, target: &mut [TChar]) {
     *last = 0;
 }
 
+/// The text in `units` up to its nul.
+pub(super) fn read_utf16(units: &[TChar]) -> String {
+    let length = units
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(units.len());
+    String::from_utf16_lossy(&units[..length])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
