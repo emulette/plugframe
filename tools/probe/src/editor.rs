@@ -5,16 +5,18 @@
 //! larger, it draws larger, and its sizes are presets of the zoom, fitted to the screen. It opens at the zoom the plugin
 //! keeps, an About window beside it, a panel over itself that takes the keys, and a menu of its own in popups outside
 //! itself; it shows whether the host refused the size it last asked for, gave it another, or the user dragged it. While
-//! Move Gain is on, it moves the gain itself.
+//! Move Gain is on, it moves the gain itself. Its first row is a Name field, typed in with the system's input methods,
+//! whose text goes to the log; the system's Hangul font shows a Korean name.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use plugframe::{Timecode, Transport};
 use plugframe_ui::egui::{self, Ui, Vec2, vec2};
 use plugframe_ui::{EguiEditor, Frame, widgets};
 
 use crate::analysis::LastPeak;
+use crate::errors;
 use crate::popup_menu::{self, Menu};
 use crate::seen::Seen;
 use crate::{BYPASS, GAIN, KEY, LOOKAHEAD, MOVE_GAIN, PRESETS};
@@ -38,6 +40,12 @@ const MOVE_EVERY: f64 = 1.0;
 /// How many of the panel's last keys and its text it shows.
 const PANEL_KEYS: usize = 8;
 
+/// The system's Hangul font, which egui's own fonts lack: in the Windows folder, and on macOS.
+#[cfg(windows)]
+const HANGUL_FONT: &str = "Fonts/malgun.ttf";
+#[cfg(target_os = "macos")]
+const HANGUL_FONT: &str = "/System/Library/Fonts/AppleSDGothicNeo.ttc";
+
 /// What the editor shows.
 pub struct Shown {
     last_peak: Arc<LastPeak>,
@@ -58,6 +66,8 @@ pub struct Shown {
     /// The keys the panel took, the last `PANEL_KEYS`, and the text typed into it.
     keys: Vec<String>,
     text: String,
+    /// The Name field's text.
+    name: String,
     /// The editor's own edit of the gain is under way.
     moving: bool,
     /// The menu in popups.
@@ -72,6 +82,7 @@ pub fn editor(
 ) -> EguiEditor<Shown> {
     let opening = f32::from_bits(zoom.load(Ordering::Relaxed));
     plugframe_ui::editor(POINTS, shown(last_peak, seen, zoom), update)
+        .with_style(add_hangul_font)
         .with_zoom(opening)
         .with_scaling(LEAST, MOST)
         .redraw_when(changed)
@@ -98,6 +109,7 @@ fn shown(last_peak: Arc<LastPeak>, seen: Arc<Seen>, zoom: Arc<AtomicU32>) -> Sho
         panel: false,
         keys: Vec::new(),
         text: String::new(),
+        name: String::new(),
         moving: false,
         menu: Menu::default(),
     }
@@ -148,6 +160,12 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
         }
     }
     egui::CentralPanel::default().show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Name");
+            if ui.text_edit_singleline(&mut shown.name).changed() {
+                log::info!("The name field holds {:?}", shown.name);
+            }
+        });
         ui.heading("plugframe Probe");
         sizes(ui, frame);
         ui.horizontal(|ui| {
@@ -251,6 +269,38 @@ fn panel(ui: &mut Ui, shown: &mut Shown) {
                 shown.panel = false;
             }
         });
+}
+
+/// Has `context` fall back to the system's Hangul font, if it has one, for a name typed in Korean.
+fn add_hangul_font(context: &egui::Context) {
+    // Every window of the editor's (its About window, its menus) has a context of its own, and the font is megabytes.
+    static HANGUL: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    let font = HANGUL.get_or_init(|| {
+        #[cfg(windows)]
+        let path = std::env::var_os("WINDIR")
+            .map(|windows| std::path::Path::new(&windows).join(HANGUL_FONT));
+        #[cfg(target_os = "macos")]
+        let path = Some(std::path::PathBuf::from(HANGUL_FONT));
+        let read = path.and_then(|path| std::fs::read(path).ok());
+        if read.is_none() {
+            log::warn!("{}", errors::NO_HANGUL_FONT);
+        }
+        read
+    });
+    let Some(data) = font else {
+        return;
+    };
+    let families = [egui::FontFamily::Proportional, egui::FontFamily::Monospace]
+        .map(|family| egui::epaint::text::InsertFontFamily {
+            family,
+            priority: egui::epaint::text::FontPriority::Lowest,
+        })
+        .to_vec();
+    context.add_font(egui::epaint::text::FontInsert::new(
+        "Hangul",
+        egui::FontData::from_static(data),
+        families,
+    ));
 }
 
 /// The editor's sizes: each asks for its base size times the zoom, fitted to the screen, and the zoom follows.

@@ -10,8 +10,9 @@ one AudioSuite plugin that both processes the clips and notes each clip's peak, 
 presets, and a panel of what the processor last saw: the sample rate, the latency, the bypass, the key, the transport,
 the musical position, the time signature, the loop and the timecode. A project keeps the editor's zoom, which it opens
 at; the editor shows the size that fits the screen and asks for no more, and whether the host last refused its size or
-the user dragged it; its About button opens a window beside the host's, its Panel button a panel over the editor that
-takes the keys, and its Menu button a menu of its own in popups outside the editor, with a submenu.
+the user dragged it; its Name field takes typing, an input method's included, and logs its text as it changes; its
+About button opens a window beside the host's, its Panel button a panel over the editor that takes the keys, and its
+Menu button a menu of its own in popups outside the editor, with a submenu.
 
 ## Building
 
@@ -29,7 +30,9 @@ Probe\Logs\plugframe Probe.log` on Windows.
 What the validators and plughost cannot show. Each check names what to do and what to see.
 
 On macOS and Windows, `python3 tools/probe/reaper/run.py` (`python` on Windows) makes the checks REAPER can script, in
-its VST3 and CLAP formats, in a REAPER configuration of its own that leaves yours as it is; `--help` lists them.
+its VST3 and CLAP formats, in a REAPER configuration of its own that leaves yours as it is; `--help` lists them. On
+Windows they include typing 한글 into the Name field with the Korean input method, skipped where Windows has none: the
+script clicks in the editor and sends it keys, so leave the mouse and the keyboard alone while it runs.
 
 Every host:
 
@@ -44,6 +47,9 @@ Every host:
   shows "Key: mono" or "Key: 2 channels"; with no key routed Listen is silent, and the panel shows "Key: none" where
   the host gives no key (VST3 hosts that turn the bus off, Pro Tools) or the key's channels where it gives silence (a
   CLAP host that keeps the port on, Logic, which keeps the Side Chain element connected).
+- Input method: in the Name field, an input method's text shows in the field as it is composed (on macOS, as it is
+  committed), its candidates under the field: on Windows, the Korean input method's 한글, Backspace in a syllable,
+  Enter or an arrow key after one, and Hanja's candidates.
 - Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature
   follow it where the host gives them.
 - Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering

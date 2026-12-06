@@ -19,7 +19,10 @@ renders and chooses presets, and quits; this reads the renders and checks:
 - editor: two instances' editors open in floating windows each time REAPER is asked to, five times over, and one in the
   FX chain;
 - touch: playing in Touch while the open editor moves the gain itself, an edit a second, writes points to the gain's
-  envelope, as the user's drag of the knob does.
+  envelope, as the user's drag of the knob does;
+- typing, on Windows with the Korean input method installed: 한글 typed with it into the Name field of the editor, open
+  in a floating window, then a space, is what the field keeps. This clicks in the editor and sends keys while REAPER
+  runs, with the input language switched to Korean and back.
 
 The configuration takes REAPER's licence from the user's REAPER folder, if there is one, and opens audio devices, so
 that REAPER asks nothing as it starts and plays: on macOS CoreAudio's default input and output, which are there whatever
@@ -36,10 +39,14 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from array import array
 from pathlib import Path
 
 import errors
+
+if sys.platform == "win32":
+    import hangul
 
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
@@ -61,6 +68,8 @@ CHANNELS = 2
 INPUT_SECONDS = 1
 DC_LEVEL = 0.25
 TIMEOUT_SECONDS = 600
+# How often to look for an editor REAPER opened to be typed in.
+POLL_SECONDS = 0.2
 # How far, in frames, a gain step may start from its frame: REAPER rounds a point's time to a frame.
 STEP_SLACK = 2
 # The change in the output that marks a step's start: well above float rounding, far below a step's.
@@ -277,14 +286,28 @@ def check_touch(fields: list[str]) -> tuple[bool, str]:
     return after > before, f"the gain's envelope had {before} points, and {after} after the editor's edits"
 
 
-def report(work: Path) -> bool:
+def type_asked(work: Path, pid: int, typed: dict[str, tuple[bool | None, str]]) -> None:
+    """Types into each editor checks.lua opened for it and noted in results.txt, once, and makes the file that tells
+    checks.lua it is done."""
+    results = work / "results.txt"
+    if not results.exists():
+        return
+    for line in results.read_text(encoding="utf-8").splitlines():
+        fields = line.split("\t")
+        if fields[0] != "typing" or len(fields) < 3 or fields[1] in typed:
+            continue
+        typed[fields[1]] = hangul.type_hangul(pid, fields[2])
+        (work / f"typed_{fields[1]}").touch()
+
+
+def report(work: Path, typed: dict[str, tuple[bool | None, str]]) -> bool:
     results = work / "results.txt"
     if not results.exists():
         sys.exit(errors.RESULTS_MISSING)
     rows = [line.split("\t") for line in results.read_text(encoding="utf-8").splitlines()]
     if ["done"] not in rows:
         sys.exit(errors.RESULTS_MISSING)
-    checks: list[tuple[str, str, bool, str]] = []
+    checks: list[tuple[str, str, bool | None, str]] = []
     presets: dict[str, list[list[str]]] = {}
     for row in rows:
         kind, fields = row[0], row[1:]
@@ -310,13 +333,16 @@ def report(work: Path) -> bool:
             checks.append(("editor", fields[0], *check_editor(fields[1:])))
         elif kind == "touch":
             checks.append(("touch", fields[0], *check_touch(fields[1:])))
+        elif kind == "typing":
+            checks.append(("typing", fields[0], *typed.get(fields[0], (False, "run.py typed nothing"))))
         elif kind == "error":
             checks.append(("error", fields[0], False, fields[1]))
     for format_name, chosen in presets.items():
         checks.append(("presets", format_name, *check_presets(chosen)))
     for name, format_name, ok, detail in checks:
-        print(f"{'pass' if ok else 'FAIL'}  {format_name:<4}  {name:<10}  {detail}")
-    return all(ok for _, _, ok, _ in checks)
+        verdict = "skip" if ok is None else "pass" if ok else "FAIL"
+        print(f"{verdict}  {format_name:<4}  {name:<10}  {detail}")
+    return all(ok is not False for _, _, ok, _ in checks)
 
 
 def main() -> None:
@@ -336,11 +362,20 @@ def main() -> None:
     inputs(work)
     ini = configure(work)
     command = [str(arguments.reaper), "-newinst", "-nosplash", "-cfgfile", str(ini), str(HERE / "checks.lua")]
-    try:
-        subprocess.run(command, env={**os.environ, "PF_WORK": str(work)}, timeout=TIMEOUT_SECONDS, check=False)
-    except subprocess.TimeoutExpired:
-        sys.exit(errors.REAPER_TIMED_OUT.format(seconds=TIMEOUT_SECONDS))
-    sys.exit(0 if report(work) else 1)
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    typed: dict[str, tuple[bool | None, str]] = {}
+    # Leaving the context, as a failure or Ctrl+C does, kills REAPER if it still runs.
+    with subprocess.Popen(command, env={**os.environ, "PF_WORK": str(work)}) as reaper:
+        try:
+            while reaper.poll() is None:
+                if time.monotonic() > deadline:
+                    sys.exit(errors.REAPER_TIMED_OUT.format(seconds=TIMEOUT_SECONDS))
+                if sys.platform == "win32":
+                    type_asked(work, reaper.pid, typed)
+                time.sleep(POLL_SECONDS)
+        finally:
+            reaper.kill()
+    sys.exit(0 if report(work, typed) else 1)
 
 
 if __name__ == "__main__":

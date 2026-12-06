@@ -37,6 +37,8 @@ local SHOW_FLOATING = 3
 local KEY_LISTEN = 1
 -- How many times the editors open and close.
 local EDITOR_ROUNDS = 5
+-- How long run.py may take to type into an editor.
+local TYPING_SECONDS = 30
 -- The values the copy and the plugin taken offline keep: a gain of -15 dB and the longest lookahead.
 local KEPT = { gain = 0.25, lookahead = 1 }
 
@@ -322,9 +324,30 @@ local function touch(format)
   note("touch", format.name, tostring(before), tostring(reaper.CountEnvelopePoints(envelope)))
 end
 
+-- On Windows, the editor open in a floating window while run.py types into its Name field with the Korean input
+-- method, until run.py makes the file that says it is done.
+local function typing(format)
+  if not reaper.GetOS():match("^Win") then
+    return
+  end
+  clear()
+  local track = track_with(work .. "/dc.wav")
+  local fx = add_probe(track, format)
+  reaper.TrackFX_Show(track, fx, SHOW_FLOATING)
+  wait(SETTLE_SECONDS)
+  note("typing", format.name, format.fx)
+  local typed = work .. "/typed_" .. format.name
+  local until_time = reaper.time_precise() + TYPING_SECONDS
+  while not reaper.file_exists(typed) and reaper.time_precise() < until_time do
+    coroutine.yield()
+  end
+  reaper.TrackFX_Show(track, fx, CLOSE_FLOATING)
+  wait(SETTLE_SECONDS)
+end
+
 local function all_checks()
   for _, format in ipairs(FORMATS) do
-    for _, check in ipairs({ automation, null, key, latency, presets, reopen, copy, offline, editor, touch }) do
+    for _, check in ipairs({ automation, null, key, latency, presets, reopen, copy, offline, editor, touch, typing }) do
       local ok, failure = pcall(check, format)
       if not ok then
         note("error", format.name, tostring(failure))
