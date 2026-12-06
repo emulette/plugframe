@@ -5,7 +5,7 @@ All notable changes to plugframe are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.8] - 2026-12-06
 
 ### Added
 
@@ -183,7 +183,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.1.7...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.1.8...HEAD
+[0.1.8]: https://github.com/emulette/plugframe/releases/tag/v0.1.8
 [0.1.7]: https://github.com/emulette/plugframe/releases/tag/v0.1.7
 [0.1.6]: https://github.com/emulette/plugframe/releases/tag/v0.1.6
 [0.1.5]: https://github.com/emulette/plugframe/releases/tag/v0.1.5

@@ -2,7 +2,7 @@
 
 > Rust framework for audio effect plugins: VST3, CLAP, Audio Unit v2 and AAX, with egui editors.
 
-This index describes plugframe 0.1.7 (Rust 1.99 or newer). The API documentation holds each item's contract; this file
+This index describes plugframe 0.1.8 (Rust 1.99 or newer). The API documentation holds each item's contract; this file
 covers what spans several items.
 
 ## Entry points
@@ -14,7 +14,7 @@ covers what spans several items.
   [analysis](examples/analysis/README.md) (analysis AudioSuite), [ducker](examples/ducker/README.md) (a key input),
   [presets](examples/presets/README.md) (factory, default and user presets, A/B), [window](examples/window/README.md)
   (the editor in an app's own window)
-- [Plugin API](https://docs.rs/plugframe/0.1.7/plugframe/), [editor API](https://docs.rs/plugframe-ui/0.1.7/plugframe_ui/)
+- [Plugin API](https://docs.rs/plugframe/0.1.8/plugframe/), [editor API](https://docs.rs/plugframe-ui/0.1.8/plugframe_ui/)
 - [`cargo plugframe` commands and manifest keys](crates/cargo-plugframe/src/main.rs)
 - [The probe](tools/probe/src/lib.rs): every feature in one plugin, for checking plugframe rather than learning it
 - [Changes](CHANGELOG.md)

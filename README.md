@@ -6,19 +6,19 @@ bundles.
 
 ## Installation
 
-plugframe 0.1.7 requires Rust 1.99 or newer. Supported platforms are macOS on Apple Silicon (`aarch64-apple-darwin`) and
+plugframe 0.1.8 requires Rust 1.99 or newer. Supported platforms are macOS on Apple Silicon (`aarch64-apple-darwin`) and
 Windows x64 (`x86_64-pc-windows-msvc`).
 
 ```toml
 [dependencies]
-plugframe = "0.1.7"
-plugframe-vst3 = "0.1.7"
-plugframe-clap = "0.1.7"
-plugframe-glue = "0.1.7"  # Audio Unit and AAX
-plugframe-ui = "0.1.7"    # an egui editor
+plugframe = "0.1.8"
+plugframe-vst3 = "0.1.8"
+plugframe-clap = "0.1.8"
+plugframe-glue = "0.1.8"  # Audio Unit and AAX
+plugframe-ui = "0.1.8"    # an egui editor
 ```
 
-Building the bundles needs `cargo plugframe` (`cargo install --locked cargo-plugframe --version 0.1.7`), and CMake for
+Building the bundles needs `cargo plugframe` (`cargo install --locked cargo-plugframe --version 0.1.8`), and CMake for
 the Audio Unit, the AAX plugin and the validators it builds; on macOS, Xcode, and on Windows, Visual Studio's C++ tools.
 An AAX plugin also takes the AAX SDK, which developers download from Avid and plugframe does not include.
 
@@ -69,19 +69,19 @@ there by its codes: `<name> (validation).component`, which declares the manufact
 plugin installed with its own codes is not the one they check. The validators are built from their sources, and
 pluginval downloaded and checked against a fixed SHA-256, the first time each is needed.
 
-[`template`](https://github.com/emulette/plugframe/blob/v0.1.7/template/README.md) is an effect to start a plugin of your own from, with the start guide in its README. Each example
+[`template`](https://github.com/emulette/plugframe/blob/v0.1.8/template/README.md) is an effect to start a plugin of your own from, with the start guide in its README. Each example
 shows one idea, with a how-to beside its code:
 
-- [`examples/gain`](https://github.com/emulette/plugframe/blob/v0.1.7/examples/gain/README.md): the first plugin to read: a parameter, a ramp, the bypass, an editor, the formats.
-- [`examples/meter`](https://github.com/emulette/plugframe/blob/v0.1.7/examples/meter/README.md): work on a worker thread, an editor that draws when its data changes, a measurement
+- [`examples/gain`](https://github.com/emulette/plugframe/blob/v0.1.8/examples/gain/README.md): the first plugin to read: a parameter, a ramp, the bypass, an editor, the formats.
+- [`examples/meter`](https://github.com/emulette/plugframe/blob/v0.1.8/examples/meter/README.md): work on a worker thread, an editor that draws when its data changes, a measurement
   kept in a project but not in a preset.
-- [`examples/lookahead`](https://github.com/emulette/plugframe/blob/v0.1.7/examples/lookahead/README.md): a large latency that the user changes, blocks that do not follow on, a
+- [`examples/lookahead`](https://github.com/emulette/plugframe/blob/v0.1.8/examples/lookahead/README.md): a large latency that the user changes, blocks that do not follow on, a
   tail, the delayed input, a processing AudioSuite plugin.
-- [`examples/analysis`](https://github.com/emulette/plugframe/blob/v0.1.7/examples/analysis/README.md): an analysis AudioSuite plugin in Pro Tools.
-- [`examples/ducker`](https://github.com/emulette/plugframe/blob/v0.1.7/examples/ducker/README.md): a key input, another track's audio routed to the plugin, on an insert
+- [`examples/analysis`](https://github.com/emulette/plugframe/blob/v0.1.8/examples/analysis/README.md): an analysis AudioSuite plugin in Pro Tools.
+- [`examples/ducker`](https://github.com/emulette/plugframe/blob/v0.1.8/examples/ducker/README.md): a key input, another track's audio routed to the plugin, on an insert
   and in a processing AudioSuite plugin.
-- [`examples/presets`](https://github.com/emulette/plugframe/blob/v0.1.7/examples/presets/README.md): factory presets, the user's default, the user's presets and an A/B comparison.
-- [`examples/window`](https://github.com/emulette/plugframe/blob/v0.1.7/examples/window/README.md): the plugin's editor in an app's window of its own, which lists the files dropped
+- [`examples/presets`](https://github.com/emulette/plugframe/blob/v0.1.8/examples/presets/README.md): factory presets, the user's default, the user's presets and an A/B comparison.
+- [`examples/window`](https://github.com/emulette/plugframe/blob/v0.1.8/examples/window/README.md): the plugin's editor in an app's window of its own, which lists the files dropped
   on it.
 
 A plugin's bundles carry its dependencies' code, whose licenses ask for their notices: generate them, for example with
@@ -121,8 +121,8 @@ Font Licence 1.0) unless `plugframe-ui`'s `default-fonts` feature is off; and an
   within limits, zoom, system menus and dialogs, windows beside the host's (`Frame::open_window`) and popups outside
   the editor (`Frame::open_popup`). An app opens the same editor in a window of its own (`EguiEditor::run`).
 
-The [API documentation](https://docs.rs/plugframe/0.1.7/plugframe/) gives the details of each, and
-[llms.txt](https://github.com/emulette/plugframe/blob/v0.1.7/llms.txt) indexes it.
+The [API documentation](https://docs.rs/plugframe/0.1.8/plugframe/) gives the details of each, and
+[llms.txt](https://github.com/emulette/plugframe/blob/v0.1.8/llms.txt) indexes it.
 
 ### Hosts
 
@@ -154,12 +154,12 @@ The [API documentation](https://docs.rs/plugframe/0.1.7/plugframe/) gives the de
 `scripts/verify-macos.sh` and `scripts/verify-windows.ps1` run every check: the format validators and
 [plughost](https://github.com/emulette/plughost)'s `plughost check` on the bundles, the bundle tests, which load them
 with plughost to test what a host sees and hears, every other test, formatting, Clippy, documentation and dependency
-checks. [`tools/probe`](https://github.com/emulette/plugframe/blob/v0.1.7/tools/probe/README.md) is a plugin with every feature, which the scripts check in every format, with the
-checks to make in a DAW. [`fuzz`](https://github.com/emulette/plugframe/blob/v0.1.7/fuzz/README.md) fuzzes the parsers of what hosts and users hand a plugin.
+checks. [`tools/probe`](https://github.com/emulette/plugframe/blob/v0.1.8/tools/probe/README.md) is a plugin with every feature, which the scripts check in every format, with the
+checks to make in a DAW. [`fuzz`](https://github.com/emulette/plugframe/blob/v0.1.8/fuzz/README.md) fuzzes the parsers of what hosts and users hand a plugin.
 
 ## License
 
-Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.1.7/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.1.7/LICENSE-MIT), at your
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.1.8/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.1.8/LICENSE-MIT), at your
 option.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this project by you, as
