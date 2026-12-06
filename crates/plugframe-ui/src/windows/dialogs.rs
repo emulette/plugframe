@@ -196,6 +196,10 @@ unsafe fn chosen_path(dialog: &IFileDialog, message: &str, prompt: &str) -> Opti
 }
 
 /// Moves the file at `path` to the Recycle Bin, from where it can be put back; the reason when it was not moved.
+///
+/// # Errors
+///
+/// The reason, with the shell's error code, when the file was not moved.
 pub fn trash(path: &Path) -> Result<(), String> {
     // The operation takes a list of paths, each ended by a nul, the list by another.
     let mut from: Vec<u16> = HSTRING::from(path.as_os_str()).to_vec();

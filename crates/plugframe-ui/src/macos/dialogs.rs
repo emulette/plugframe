@@ -78,6 +78,10 @@ pub fn reveal(path: &Path) {
 }
 
 /// Moves the file at `path` to the Trash, from where it can be put back; the reason when it was not moved.
+///
+/// # Errors
+///
+/// The system's description of why, when the file was not moved.
 pub fn trash(path: &Path) -> Result<(), String> {
     NSFileManager::defaultManager()
         .trashItemAtURL_resultingItemURL_error(&file_url(path), None)

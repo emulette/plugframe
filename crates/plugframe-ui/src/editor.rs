@@ -113,6 +113,10 @@ impl<S: 'static> EguiEditor<S> {
     /// parameters `standalone` gives, or none, its widgets' edits setting them alone, and `Frame::resize` resizes the
     /// window itself. The keys go to egui, not to another window; on macOS the app's menus take their shortcuts first. Files dragged onto the
     /// window reach egui as `RawInput::dropped_files`, and while they are dragged over it as `hovered_files`.
+    ///
+    /// # Errors
+    ///
+    /// An `Err` when the window does not open, or its event loop fails.
     pub fn run(self, standalone: Standalone) -> Result<(), PluginError> {
         standalone::run(self.content, standalone)
     }

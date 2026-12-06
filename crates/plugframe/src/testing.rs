@@ -113,6 +113,10 @@ impl<P: Plugin> TestHost<P> {
 
     /// Sets processing up at `sample_rate`, in blocks of up to `max_frames`, in `mode`, and makes the processor, as a
     /// host does as processing starts; the latency the host is told.
+    ///
+    /// # Errors
+    ///
+    /// The plugin's `Err` from `Plugin::processor`; the instance is then not active.
     pub fn activate(
         &mut self,
         sample_rate: f64,
@@ -212,6 +216,11 @@ impl<P: Plugin> TestHost<P> {
     }
 
     /// Takes back a state `save` gave.
+    ///
+    /// # Errors
+    ///
+    /// An `Err` for bytes that are not a state plugframe saved, which leaves the instance as it was, or the plugin's
+    /// `Err` from `Plugin::restore`, after the parameters took the state's values.
     pub fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
         self.instance.restore(bytes, kind)
     }

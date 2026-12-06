@@ -85,6 +85,12 @@ pub fn encode(parameters: &Parameters, plugin: &[u8], kind: StateKind) -> Vec<u8
 }
 
 /// Reads a state `encode` made.
+///
+/// # Errors
+///
+/// [`StateError::NotPlugframe`] for bytes that do not start as a state does, [`StateError::NewerVersion`] for a state
+/// in a format version newer than this plugframe reads, and [`StateError::Truncated`] for one shorter than what it says
+/// it holds.
 pub fn decode(bytes: &[u8]) -> Result<Saved, StateError> {
     let mut reader = Reader(bytes);
     if reader.take(MAGIC.len())? != MAGIC {
@@ -115,6 +121,10 @@ pub fn compress(bytes: &[u8], level: u8) -> Vec<u8> {
 }
 
 /// What `compress` made, back, if it decompresses to at most `limit` bytes.
+///
+/// # Errors
+///
+/// [`StateError::NotCompressed`] for bytes `compress` did not make, or that decompress to more than `limit` bytes.
 pub fn decompress(bytes: &[u8], limit: usize) -> Result<Vec<u8>, StateError> {
     miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(bytes, limit)
         .map_err(|_| StateError::NotCompressed)

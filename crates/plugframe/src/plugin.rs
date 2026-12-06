@@ -119,6 +119,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
 
     /// The processor for `setup`, starting from `parameters`, made on the main thread before processing starts. Its
     /// latency is the one `latency` gives for the same arguments.
+    ///
+    /// # Errors
+    ///
+    /// An `Err` when the plugin cannot process with `setup`: plugframe tells the host processing did not start.
     fn processor(
         &self,
         setup: &Setup,
@@ -151,6 +155,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// a project: Pro Tools keeps one state for its sessions and its .tfx presets, so an AAX plugin's .tfx preset comes
     /// back as `StateKind::Preset` in a project's bytes, of which the plugin takes what a preset holds. An `Err` leaves
     /// the parameters restored, which the host is told, and the host is told of the failure.
+    ///
+    /// # Errors
+    ///
+    /// An `Err` when the plugin cannot take `bytes` back, as bytes it did not save.
     fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
         Ok(())
     }

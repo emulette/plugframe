@@ -174,6 +174,11 @@ fn user_default() -> Option<Settings> {
 
 /// Keeps `settings` as the user's default, for every instance made from now on. It does file I/O: call it on the main
 /// thread, as the editor does.
+///
+/// # Errors
+///
+/// An `Err` when the environment does not name the user's application data, or the folder or the file cannot be
+/// written.
 pub fn save_default(settings: &Settings) -> io::Result<()> {
     let path = default_path()?;
     if let Some(folder) = path.parent() {

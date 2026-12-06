@@ -255,6 +255,10 @@ pub trait Editor {
 
     /// Opens the editor in `parent` at its size; `scale` is the scale the host gave, if any, as a Windows host that
     /// follows each monitor's DPI does. The editor closes when what this returns is dropped.
+    ///
+    /// # Errors
+    ///
+    /// An `Err` when the editor cannot open in `parent`: plugframe tells the host the view did not open.
     fn open(
         &mut self,
         parent: ParentWindow,
@@ -266,12 +270,28 @@ pub trait Editor {
 /// An editor open in the host's view.
 pub trait OpenEditor {
     /// The host made the view `width` by `height` logical pixels.
+    ///
+    /// # Errors
+    ///
+    /// An `Err` when the editor cannot take the size; plugframe tells the host it failed.
     fn set_size(&self, width: f64, height: f64) -> Result<(), PluginError>;
     /// The host's scale changed.
+    ///
+    /// # Errors
+    ///
+    /// An `Err` when the editor cannot take the scale; plugframe tells the host it failed.
     fn set_scale(&self, scale: f64) -> Result<(), PluginError>;
     /// The host shows the view again after hiding it.
+    ///
+    /// # Errors
+    ///
+    /// An `Err` when the editor cannot show itself; plugframe tells the host it failed.
     fn show(&self) -> Result<(), PluginError>;
     /// The host hides the view, keeping the editor open.
+    ///
+    /// # Errors
+    ///
+    /// An `Err` when the editor cannot hide itself; plugframe tells the host it failed.
     fn hide(&self) -> Result<(), PluginError>;
     /// Takes the key the host is handling, as a VST3 host offers it (`onKeyDown` and `onKeyUp`), while the editor takes
     /// the keys, as while a field of it is typed in: whether it took it. A host sends a key the editor took no further,

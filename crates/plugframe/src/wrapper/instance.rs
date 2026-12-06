@@ -127,6 +127,10 @@ impl<P: Plugin> Instance<P> {
 
     /// The processor for the processing set up, with its bypass, and the latency it has, which the host is told.
     /// Allocates; call it as processing starts.
+    ///
+    /// # Errors
+    ///
+    /// An `Err` when processing was not set up, or the plugin's `Err` from `Plugin::processor`.
     pub fn activate(&self) -> Result<(Active<P>, u32), PluginError> {
         let setup = self
             .prepared()
@@ -174,6 +178,11 @@ impl<P: Plugin> Instance<P> {
 
     /// Takes back a saved state; an `Err` from the plugin's `restore` leaves the parameters at the state's values, which
     /// `take_back` tells apart.
+    ///
+    /// # Errors
+    ///
+    /// An `Err` for bytes that are not a state plugframe saved, which leaves the instance as it was, or the plugin's
+    /// `Err` from `Plugin::restore`, after the parameters took the state's values.
     pub fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
         match self.take_back(bytes, kind) {
             Restored::Nothing(error) => Err(error),

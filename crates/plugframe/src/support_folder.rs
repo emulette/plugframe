@@ -5,6 +5,11 @@ use std::io;
 use std::path::PathBuf;
 
 /// The subfolder or file `entry` of the folder of the plugin named `name`, which may not exist yet.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::NotFound`] when the environment does not name the user's application data: `HOME` on macOS,
+/// `APPDATA` on Windows.
 pub fn path(name: &str, entry: &str) -> io::Result<PathBuf> {
     Ok(folder(name)?.join(entry))
 }
