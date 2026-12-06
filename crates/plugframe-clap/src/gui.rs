@@ -436,19 +436,15 @@ mod tests {
         const FEATURES: &'static [&'static CStr] = &[];
     }
 
-    unsafe extern "C" fn resize_hints_changed(_host: *const clap_host) {
+    extern "C" fn resize_hints_changed(_host: *const clap_host) {
         HINTS_CHANGED.fetch_add(1, Ordering::Relaxed);
     }
 
-    unsafe extern "C" fn refused(_host: *const clap_host) -> bool {
+    extern "C" fn refused(_host: *const clap_host) -> bool {
         false
     }
 
-    unsafe extern "C" fn resize_refused(
-        _host: *const clap_host,
-        _width: u32,
-        _height: u32,
-    ) -> bool {
+    extern "C" fn resize_refused(_host: *const clap_host, _width: u32, _height: u32) -> bool {
         false
     }
 
@@ -461,6 +457,10 @@ mod tests {
     };
 
     /// The host's gui extension, and no other.
+    ///
+    /// # Safety
+    ///
+    /// `id` is a nul-terminated string, as CLAP gives an extension's id.
     unsafe extern "C" fn extension(_host: *const clap_host, id: *const c_char) -> *const c_void {
         // SAFETY: clack passes an extension's nul-terminated id.
         if unsafe { CStr::from_ptr(id) } == CLAP_EXT_GUI {

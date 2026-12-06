@@ -145,7 +145,7 @@ mod tests {
         const FEATURES: &'static [&'static CStr] = &[];
     }
 
-    unsafe extern "C" fn rescan(_host: *const clap_host, flags: clap_param_rescan_flags) {
+    extern "C" fn rescan(_host: *const clap_host, flags: clap_param_rescan_flags) {
         RESCANS.fetch_or(flags, Ordering::Relaxed);
     }
 
@@ -156,6 +156,10 @@ mod tests {
     };
 
     /// The host's params extension, and no other.
+    ///
+    /// # Safety
+    ///
+    /// `id` is a nul-terminated string, as CLAP gives an extension's id.
     unsafe extern "C" fn extension(_host: *const clap_host, id: *const c_char) -> *const c_void {
         // SAFETY: clack passes an extension's nul-terminated id.
         if unsafe { CStr::from_ptr(id) } == CLAP_EXT_PARAMS {
@@ -179,6 +183,10 @@ mod tests {
     };
 
     /// Reads from a byte slice the stream's context points to, as a host's stream does.
+    ///
+    /// # Safety
+    ///
+    /// `stream`'s context points to a live `&[u8]` of the bytes left, and `buffer` to `size` writable bytes.
     unsafe extern "C" fn read(stream: *const clap_istream, buffer: *mut c_void, size: u64) -> i64 {
         // SAFETY: the test's stream's context is a slice of the bytes left, which it outlives.
         let left = unsafe { &mut *(*stream).ctx.cast::<&[u8]>() };
@@ -190,6 +198,11 @@ mod tests {
     }
 
     /// Appends to the byte vector the stream's context points to, as a host's stream does.
+    ///
+    /// # Safety
+    ///
+    /// `stream`'s context points to a live `Vec<u8>` nothing else uses during the call, and `buffer` to `size`
+    /// readable bytes.
     unsafe extern "C" fn write(
         stream: *const clap_ostream,
         buffer: *const c_void,

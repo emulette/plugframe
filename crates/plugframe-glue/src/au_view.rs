@@ -253,6 +253,10 @@ unsafe fn editor_slot(view: &NSView) -> *mut *mut c_void {
 }
 
 /// Closes the view's editor, if it opened, then lets AppKit free the view.
+///
+/// # Safety
+///
+/// `this` is a view of the view class that AppKit is freeing, and `cmd` is `dealloc`: AppKit's call to the method.
 unsafe extern "C-unwind" fn dealloc(this: *mut NSView, cmd: Sel) {
     panics::caught((), || {
         // SAFETY: AppKit sends `dealloc` to a view of the view class, still whole until the superclass's `dealloc`.
