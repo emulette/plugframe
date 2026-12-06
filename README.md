@@ -18,9 +18,9 @@ plugframe-glue = "0.1.7"  # Audio Unit and AAX
 plugframe-ui = "0.1.7"    # an egui editor
 ```
 
-Building the bundles needs `cargo plugframe` (`cargo install cargo-plugframe --version 0.1.7`), and CMake for the Audio
-Unit, the AAX plugin and the validators it builds; on macOS, Xcode, and on Windows, Visual Studio's C++ tools. An AAX
-plugin also takes the AAX SDK, which developers download from Avid and plugframe does not include.
+Building the bundles needs `cargo plugframe` (`cargo install --locked cargo-plugframe --version 0.1.7`), and CMake for
+the Audio Unit, the AAX plugin and the validators it builds; on macOS, Xcode, and on Windows, Visual Studio's C++ tools.
+An AAX plugin also takes the AAX SDK, which developers download from Avid and plugframe does not include.
 
 ## Usage
 

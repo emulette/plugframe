@@ -127,7 +127,7 @@ plugframe_glue::export!(Gain);
 
 ## 6. Build and check
 
-From the workspace root, with cargo-plugframe installed (`cargo install cargo-plugframe`):
+From the workspace root, with cargo-plugframe installed (`cargo install --locked cargo-plugframe --version 0.1.7`):
 
 ```sh
 cargo plugframe bundle -p plugframe-example-gain      # target/bundles/plugframe Gain.vst3 and .clap

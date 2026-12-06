@@ -4,7 +4,7 @@
 the format validators on them.
 
 ```sh
-cargo install cargo-plugframe --version 0.1.7
+cargo install --locked cargo-plugframe --version 0.1.7
 cargo plugframe bundle      # target/bundles/<name>.vst3 and .clap
 cargo plugframe validate    # Steinberg's VST3 validator, clap-validator and pluginval
 cargo plugframe au          # macOS: <name>.component
