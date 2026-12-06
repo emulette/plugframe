@@ -36,7 +36,7 @@ const _: () = assert!(size_of::<PfResizer>() == 16 && offset_of!(PfResizer, resi
 
 /// An open editor's window, as the glue holds it; the editor stays with the instance.
 pub struct PfEditor {
-    _open: Box<dyn OpenEditor>,
+    pub(crate) _open: Box<dyn OpenEditor>,
 }
 
 /// The size the plugin's editor opens at; zero for a plugin without one.
@@ -80,8 +80,8 @@ pub unsafe extern "C" fn plugframe_editor_open(
         // SAFETY: the caller passes a live instance.
         let plugin = unsafe { &*plugin };
         let host = Rc::new(GlueHost {
-            edits: plugin.edits.get(),
-            resizer,
+            edits: Rc::clone(&plugin.edits),
+            resizer: Some(resizer),
         });
         let context = plugin.glued().editor_context(host);
         match plugin.with_editor(|editor| editor.open(ParentWindow(parent), None, context)) {
@@ -121,70 +121,43 @@ pub unsafe extern "C" fn plugframe_host_connected(plugin: *const PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
         let plugin = unsafe { &*plugin };
-        let host = Rc::new(InstanceHost {
+        let host = Rc::new(GlueHost {
             edits: Rc::clone(&plugin.edits),
+            resizer: None,
         });
         plugin.glued().host_context(host);
     });
 }
 
-/// What the glue's host does for the instance outside its editor: its edits, while the instance lives, and no size to
-/// ask for.
-struct InstanceHost {
-    edits: Rc<Cell<Option<PfEdits>>>,
-}
-
-impl HostEdits for InstanceHost {
-    fn begin(&self, index: usize) {
-        if let Some(edits) = self.edits.get() {
-            (edits.begin)(edits.context, index as u32);
-        }
-    }
-
-    fn perform(&self, index: usize, normalized: f64) {
-        if let Some(edits) = self.edits.get() {
-            (edits.perform)(edits.context, index as u32, normalized);
-        }
-    }
-
-    fn end(&self, index: usize) {
-        if let Some(edits) = self.edits.get() {
-            (edits.end)(edits.context, index as u32);
-        }
-    }
-
-    fn resize(&self, _width: f64, _height: f64) -> bool {
-        false
-    }
-}
-
-/// What the glue's host does for the open editor.
+/// What the glue's host does for the instance: its edits, while the instance lives, and, for an open editor, its
+/// resizing.
 struct GlueHost {
-    edits: Option<PfEdits>,
-    resizer: PfResizer,
+    edits: Rc<Cell<Option<PfEdits>>>,
+    resizer: Option<PfResizer>,
 }
 
 impl HostEdits for GlueHost {
     fn begin(&self, index: usize) {
-        if let Some(edits) = self.edits {
+        if let Some(edits) = self.edits.get() {
             (edits.begin)(edits.context, index as u32);
         }
     }
 
     fn perform(&self, index: usize, normalized: f64) {
-        if let Some(edits) = self.edits {
+        if let Some(edits) = self.edits.get() {
             (edits.perform)(edits.context, index as u32, normalized);
         }
     }
 
     fn end(&self, index: usize) {
-        if let Some(edits) = self.edits {
+        if let Some(edits) = self.edits.get() {
             (edits.end)(edits.context, index as u32);
         }
     }
 
     fn resize(&self, width: f64, height: f64) -> bool {
-        (self.resizer.resize)(self.resizer.context, PfSize { width, height })
+        self.resizer
+            .is_some_and(|resizer| (resizer.resize)(resizer.context, PfSize { width, height }))
     }
 }
 

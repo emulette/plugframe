@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::slice;
 use std::sync::atomic::AtomicU32;
 
-use plugframe::wrapper::Restored;
+use plugframe::wrapper::{MAX_CHANNELS, Restored};
 use plugframe::{
     Editor, FrameRate, Role, StateKind, Tail, TimeSignature, Timecode, Transport, logging, panics,
 };
@@ -137,9 +137,6 @@ const _: () = assert!(
         && offset_of!(PfTransport, loop_start) == 64
         && offset_of!(PfTransport, loop_end) == 72
 );
-
-/// The most channels a stream has: stereo.
-const MAX_CHANNELS: usize = 2;
 
 /// A new instance of `P` for the glue, which frees it with `plugframe_free`; logging starts, as `format`.
 ///

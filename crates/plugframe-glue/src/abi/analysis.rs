@@ -5,11 +5,9 @@
 use std::slice;
 
 use plugframe::panics;
+use plugframe::wrapper::MAX_CHANNELS;
 
 use super::plugin::{PfPlugin, glued};
-
-/// The most channels a clip has: stereo.
-const MAX_CHANNELS: usize = 2;
 
 /// The host starts a run over the clips selected.
 ///

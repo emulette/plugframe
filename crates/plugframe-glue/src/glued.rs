@@ -30,13 +30,11 @@ pub trait Glued {
     /// now.
     fn set_role(&self, role: Role);
     /// Sets the parameter at `index` to `normalized` from `frame` of the next block on, as
-    /// `AudioSlot::change_at` does; at once by default.
-    fn change_at(&self, index: usize, _frame: usize, normalized: f64) {
-        self.parameters().set_normalized(index, normalized);
-    }
+    /// `AudioSlot::change_at` does.
+    fn change_at(&self, index: usize, frame: usize, normalized: f64);
     /// On the audio thread: sets the parameters as the changes held for the next block say, at once, for a call that
-    /// processes no block; nothing by default.
-    fn apply_changes(&self) {}
+    /// processes no block.
+    fn apply_changes(&self);
     /// On the audio thread, before `process`: holds the key input's channels for its block, as
     /// `AudioSlot::hold_key` does; `None` for none.
     fn hold_key(&self, key: Option<&[&[f32]]>);

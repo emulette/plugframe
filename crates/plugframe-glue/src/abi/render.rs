@@ -8,13 +8,11 @@ use std::ptr;
 use std::slice;
 use std::sync::atomic::Ordering;
 
+use plugframe::wrapper::MAX_CHANNELS;
 use plugframe::{Transport, panics};
 
 use super::plugin::{PfPlugin, glued};
 use crate::glued::Glued;
-
-/// The most channels a clip has: stereo.
-const MAX_CHANNELS: usize = 2;
 
 /// How the glue reads the clip a render processes: `read` writes up to `frames` frames from `location`, in frames from
 /// the clip's start, into each of `channels` pointers, and returns how many it wrote: fewer, or none, past the clip's

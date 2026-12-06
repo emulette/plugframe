@@ -24,9 +24,9 @@ use objc2::runtime::{
 use objc2::{ClassType, MainThreadMarker, msg_send, sel};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSBundle, NSPoint, NSRect, NSSize, NSString};
-use plugframe::{HostEdits, OpenEditor, Parameters, ParentWindow, panics};
+use plugframe::{HostEdits, Parameters, ParentWindow, panics};
 
-use crate::abi::PfPlugin;
+use crate::abi::{PfEditor, PfPlugin};
 use crate::errors;
 
 const FACTORY_PREFIX: &str = "PlugframeAUViewFactory_";
@@ -189,12 +189,6 @@ extern "C-unwind" fn interface_version(_this: &AnyObject, _cmd: Sel) -> c_uint {
     panics::caught(0, || INTERFACE_VERSION)
 }
 
-/// The editor a view holds while open; dropping it closes the editor. The view, not the editor, follows the host's
-/// size, as the host follows the view's frame.
-struct ViewEditor {
-    _open: Box<dyn OpenEditor>,
-}
-
 /// A new view of the editor of `unit`, autoreleased; null when the unit is not a plugframe plugin, the plugin has no
 /// editor, or it does not open.
 extern "C-unwind" fn view_for_unit(
@@ -220,9 +214,7 @@ extern "C-unwind" fn view_for_unit(
             let allocated: Allocated<NSView> = msg_send![class, alloc];
             msg_send![allocated, initWithFrame: frame]
         };
-        let Some(parent) = NonNull::new(Retained::as_ptr(&view).cast_mut().cast::<c_void>()) else {
-            return ptr::null_mut();
-        };
+        let parent = NonNull::from(&*view).cast::<c_void>();
         let host = Rc::new(UnitHost {
             unit,
             parameters: Arc::clone(glued.parameters()),
@@ -238,7 +230,7 @@ extern "C-unwind" fn view_for_unit(
                 }
                 None => return ptr::null_mut(),
             };
-        let editor = Box::into_raw(Box::new(ViewEditor { _open: open }));
+        let editor = Box::into_raw(Box::new(PfEditor { _open: open }));
         // SAFETY: the view is of the class with the editor's instance variable, a pointer, and nothing else holds it yet.
         unsafe { *editor_slot(&view) = editor.cast() };
         Retained::autorelease_return(view).cast()
@@ -265,7 +257,7 @@ unsafe extern "C-unwind" fn dealloc(this: *mut NSView, cmd: Sel) {
         let editor = unsafe { std::mem::replace(&mut *editor_slot(&*this), ptr::null_mut()) };
         if !editor.is_null() {
             // SAFETY: the slot held the box `view_for_unit` made, taken out of it above; dropping it closes the editor.
-            drop(unsafe { Box::from_raw(editor.cast::<ViewEditor>()) });
+            drop(unsafe { Box::from_raw(editor.cast::<PfEditor>()) });
         }
         // SAFETY: the superclass's `dealloc` takes no arguments, and is called once, last.
         unsafe { MessageReceiver::send_super_message(this, NSView::class(), cmd, ()) }
