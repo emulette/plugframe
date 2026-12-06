@@ -528,6 +528,8 @@ AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInCh
 		return AAX_CMonolithicParameters::SetChunk(iChunkID, iChunk);
 	// Saved as a project's, it is taken as a preset's from a .tfx preset: the bypass and what presets leave out stay.
 	const bool preset = std::exchange(mPresetOpened, false);
+	if (iChunk->fSize < 0)
+		return AAX_ERROR_INCORRECT_CHUNK_SIZE;
 	const uint32_t restored = plugframe_restore(mPlugin, reinterpret_cast<const uint8_t*>(iChunk->fData),
 	                                            static_cast<size_t>(iChunk->fSize), preset);
 	if (restored == PF_RESTORED_NOTHING)
@@ -546,6 +548,11 @@ AAX_Result PF_AAX_Parameters::CompareActiveChunk(const AAX_SPlugInChunk* iChunkP
 	// were, compares equal. What else its state holds (as a meter's measurements) the plugin leaves out.
 	if (iChunkP->fChunkID != cPF_StateChunkID)
 		return AAX_CMonolithicParameters::CompareActiveChunk(iChunkP, oIsEqual);
+	if (iChunkP->fSize < 0)
+	{
+		*oIsEqual = false;
+		return AAX_SUCCESS;
+	}
 	*oIsEqual = plugframe_matches_as_preset(mPlugin, reinterpret_cast<const uint8_t*>(iChunkP->fData),
 	                                        static_cast<size_t>(iChunkP->fSize));
 	return AAX_SUCCESS;
