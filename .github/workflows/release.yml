@@ -18,22 +18,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Reject refs that are not a vMAJOR.MINOR.PATCH tag
-        env:
-          RELEASE_REF: ${{ github.ref }}
-        run: |
-          case "$RELEASE_REF" in
-            refs/tags/v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) printf 'not a release tag: %s\n' "$RELEASE_REF" >&2; exit 1 ;;
-          esac
-
       - name: Check out exact release revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      # Publishing reads the version from the manifests, not from the tag, so a tag that disagrees with them would ship
-      # the wrong version under the right name; crates.io never lets a version number be reused.
+      # Publishing reads the version from the manifests, not from the tag; a ref that is not the version's tag, a
+      # branch's included, stops here.
       - name: Require the tag to match the workspace version
         env:
           RELEASE_REF: ${{ github.ref }}

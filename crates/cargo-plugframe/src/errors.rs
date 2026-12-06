@@ -18,8 +18,6 @@ pub(crate) const CODESIGN_FAILED: &str = "codesign did not sign the bundle";
 pub(crate) const BUNDLE_NOT_BUILT: &str =
     "the bundle is not built; run cargo plugframe bundle first";
 pub(crate) const COMMAND_FAILED: &str = "a command failed";
-pub(crate) const SDK_COMMIT_DIFFERS: &str =
-    "the VST3 SDK's tag no longer names the commit the validator is built from";
 pub(crate) const VST3_VALIDATOR_FAILED: &str = "the VST3 bundle failed the VST3 validator";
 pub(crate) const CLAP_VALIDATOR_FAILED: &str = "the CLAP bundle failed clap-validator";
 pub(crate) const PLUGINVAL_FAILED: &str = "the plugin failed pluginval";

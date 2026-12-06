@@ -191,12 +191,8 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
             aax,
         });
     }
-    if found.len() != 1 {
-        return Err(errors::PACKAGE_NOT_FOUND.to_owned());
-    }
-    let package = found
-        .pop()
-        .ok_or_else(|| errors::PACKAGE_NOT_FOUND.to_owned())?;
+    let [package] =
+        <[Package; 1]>::try_from(found).map_err(|_| errors::PACKAGE_NOT_FOUND.to_owned())?;
     package.check_codes()?;
     Ok(package)
 }

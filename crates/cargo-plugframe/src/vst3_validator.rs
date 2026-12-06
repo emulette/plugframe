@@ -1,5 +1,5 @@
-//! Steinberg's VST3 validator, built from the VST3 SDK (MIT) at a fixed commit, fetched by its tag, into `vst3sdk` in
-//! the target folder the first time it is needed, then run on the bundle.
+//! Steinberg's VST3 validator, built from the VST3 SDK (MIT) at a fixed commit into `vst3sdk` in the target folder the
+//! first time it is needed, then run on the bundle.
 
 use std::env::consts::EXE_SUFFIX;
 use std::path::{Path, PathBuf};
@@ -10,8 +10,7 @@ use crate::errors;
 use crate::package::Package;
 
 const SDK_REPOSITORY: &str = "https://github.com/steinbergmedia/vst3sdk.git";
-const SDK_TAG: &str = "v3.8.0_build_66";
-/// The commit `SDK_TAG` names: a tag can be moved, a commit cannot.
+/// v3.8.0_build_66.
 const SDK_COMMIT: &str = "9fad9770f2ae8542ab1a548a68c1ad1ac690abe0";
 /// The SDK's parts the validator is built from.
 const SDK_PARTS: [&str; 4] = ["base", "pluginterfaces", "public.sdk", "cmake"];
@@ -45,26 +44,19 @@ fn build(package: &Package) -> Result<PathBuf, String> {
     let source = sdk.join("src");
     if !source.exists() {
         command::run(
-            Command::new("git")
-                .args([
-                    "clone",
-                    "--quiet",
-                    "--depth",
-                    "1",
-                    "--branch",
-                    SDK_TAG,
-                    SDK_REPOSITORY,
-                ])
-                .arg(&source),
+            Command::new("git").args(["init", "--quiet"]).arg(&source),
             errors::COMMAND_FAILED,
         )?;
-        let head = Command::new("git")
-            .current_dir(&source)
-            .args(["rev-parse", "HEAD"])
-            .output()
-            .map_err(|error| format!("{}: {error}", errors::COMMAND_FAILED))?;
-        if String::from_utf8_lossy(&head.stdout).trim() != SDK_COMMIT {
-            return Err(errors::SDK_COMMIT_DIFFERS.to_owned());
+        // The SDK's submodules are named relative to its own remote, so the remote is the repository's origin.
+        for arguments in [
+            &["remote", "add", "origin", SDK_REPOSITORY][..],
+            &["fetch", "--quiet", "--depth", "1", "origin", SDK_COMMIT],
+            &["checkout", "--quiet", "FETCH_HEAD"],
+        ] {
+            command::run(
+                Command::new("git").current_dir(&source).args(arguments),
+                errors::COMMAND_FAILED,
+            )?;
         }
         command::run(
             Command::new("git")
