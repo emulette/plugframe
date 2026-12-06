@@ -12,9 +12,10 @@
 //! - `au [--release] [-p <package>]`, on macOS: the package's library as a static library, linked with plugframe-glue's
 //!   C++ into `target/bundles/<name>.component`, signed ad hoc. The AU's codes and vendor come from
 //!   `[package.metadata.plugframe.au]` (`subtype`, `manufacturer`, `vendor`).
-//! - `validate-au [-p <package>]`, on macOS: `auval` and pluginval on the AU, installed in
-//!   `~/Library/Audio/Plug-Ins/Components` while they run, where they find it; it stops if another AU of its codes is
-//!   installed there or in `/Library/Audio/Plug-Ins/Components`, which they could find instead.
+//! - `validate-au [-p <package>]`, on macOS: `auval` and pluginval on a copy of the AU, installed in
+//!   `~/Library/Audio/Plug-Ins/Components` as `<name> (validation).component` while they run, where they find it by
+//!   its codes. The copy declares the manufacturer `PfVd`, so that a release of the plugin installed with its own codes
+//!   is not the one they check.
 //!
 //! - `aax [--release] [--aax-sdk <folder>] [-p <package>]`: the package's library as a static library, linked with
 //!   plugframe-glue's C++ against the developer's AAX SDK (`--aax-sdk`, or `AAX_SDK_DIR`) into

@@ -63,11 +63,11 @@ cargo plugframe aax --aax-sdk <folder>   # <name>.aaxplugin
 ```
 
 The manifest's `formats` chooses the VST3 and CLAP bundles, `copyright` is the one the bundles show, and `resources`
-names files every bundle carries; each command passes `--features` and `--locked` to cargo. `validate-au` installs a
-copy of the AU in `~/Library/Audio/Plug-Ins/Components` while auval and pluginval run, as they find an AU there by its
-codes: `<name> (validation).component`, which declares the manufacturer `PfVd`, so that a release of the plugin
-installed with its own codes is not the one they check. The validators are built from their sources, and pluginval
-downloaded and checked against a fixed SHA-256, the first time each is needed.
+names files every bundle carries; each command passes `--features` and `--locked` to the package's build. `validate-au`
+installs a copy of the AU in `~/Library/Audio/Plug-Ins/Components` while auval and pluginval run, as they find an AU
+there by its codes: `<name> (validation).component`, which declares the manufacturer `PfVd`, so that a release of the
+plugin installed with its own codes is not the one they check. The validators are built from their sources, and
+pluginval downloaded and checked against a fixed SHA-256, the first time each is needed.
 
 [`template`](https://github.com/emulette/plugframe/blob/v0.1.7/template/README.md) is an effect to start a plugin of your own from, with the start guide in its README. Each example
 shows one idea, with a how-to beside its code:
