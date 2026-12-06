@@ -67,7 +67,9 @@ public:
 		, mPlugin(plugframe_new("AU"))
 		, mSidechain(plugframe_sidechain())
 	{
-		plugframe_glue_abi_8();
+		plugframe_glue_abi_9();
+		// The host fails to open the unit, rather than stopping, when the plugin panicked as it was made.
+		ausdk::ThrowExceptionIf(mPlugin == nullptr, kAudioUnitErr_FailedInitialization);
 		const UInt32 count = plugframe_parameter_count(mPlugin);
 		mIds.reserve(count);
 		for (UInt32 index = 0; index < count; index++)
@@ -406,17 +408,15 @@ public:
 			return result;
 		const auto* const state =
 			static_cast<CFDataRef>(CFDictionaryGetValue(static_cast<CFDictionaryRef>(plist), StateKey()));
-		if (!state || CFGetTypeID(state) != CFDataGetTypeID())
-			return kAudioUnitErr_InvalidPropertyValue;
 		const uint32_t restored =
-			plugframe_restore(mPlugin, CFDataGetBytePtr(state), static_cast<size_t>(CFDataGetLength(state)), false);
-		if (restored == PF_RESTORED_NOTHING)
-			return kAudioUnitErr_InvalidPropertyValue;
-		// The host learns the values the state set, though the plugin did not take back its own part of it.
+			state && CFGetTypeID(state) == CFDataGetTypeID()
+				? plugframe_restore(mPlugin, CFDataGetBytePtr(state), static_cast<size_t>(CFDataGetLength(state)), false)
+				: PF_RESTORED_NOTHING;
+		// The base class set the element's parameters from the class info's data. They take back the values plugframe
+		// holds: the state's, though the plugin did not take back its own part of it, or, for a state plugframe
+		// refused, those from before, which the plugin goes on processing with.
 		TakeValues(false);
-		if (restored != PF_RESTORED_ALL)
-			return kAudioUnitErr_InvalidPropertyValue;
-		return noErr;
+		return restored == PF_RESTORED_ALL ? noErr : kAudioUnitErr_InvalidPropertyValue;
 	}
 
 	/// The plugin's factory presets, for the host's preset menu; none is no property.

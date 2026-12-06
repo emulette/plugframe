@@ -135,6 +135,8 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     }
 
     /// How long the processor made with these arguments goes on sounding after its input falls silent; none by default.
+    /// Hosts ask on the audio thread too, and CLAP's after each block, to learn of a tail the parameters changed: it
+    /// neither blocks nor allocates.
     fn tail(&self, _setup: &Setup, _parameters: &Parameters) -> Tail {
         Tail::None
     }

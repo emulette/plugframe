@@ -18,7 +18,7 @@ use crate::glued::{Glue, Glued};
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
 #[unsafe(no_mangle)]
-pub extern "C" fn plugframe_glue_abi_8() {}
+pub extern "C" fn plugframe_glue_abi_9() {}
 
 /// One instance, as the glue holds it, with the glue's edit callbacks for its editor.
 pub struct PfPlugin {
@@ -152,7 +152,8 @@ const _: () = assert!(
         && offset_of!(PfTransport, loop_end) == 72
 );
 
-/// A new instance of `P` for the glue, which frees it with `plugframe_free`; logging starts, as `format`.
+/// A new instance of `P` for the glue, which frees it with `plugframe_free`; logging starts, as `format`. Null when
+/// the plugin's `new` or `initial_values` panics: the host fails to make the instance rather than stopping.
 ///
 /// # Safety
 ///
@@ -161,21 +162,26 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char) -> *mut PfPlugin 
     // SAFETY: the caller passes a nul-terminated string.
     let format = unsafe { CStr::from_ptr(format) };
     logging::init::<P>(&format.to_string_lossy());
-    Box::into_raw(Box::new(PfPlugin {
-        glued: Box::new(Glue::<P>::new()),
-        edits: Rc::default(),
-        editor: RefCell::new(None),
-        unprimed: AtomicU32::new(0),
-    }))
+    panics::caught(ptr::null_mut(), || {
+        Box::into_raw(Box::new(PfPlugin {
+            glued: Box::new(Glue::<P>::new()),
+            edits: Rc::default(),
+            editor: RefCell::new(None),
+            unprimed: AtomicU32::new(0),
+        }))
+    })
 }
 
-/// Frees an instance.
+/// Frees an instance; null, from a `plugframe_new` that failed, frees nothing.
 ///
 /// # Safety
 ///
 /// `plugin` comes from `plugframe_new`, and nothing uses it after this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn plugframe_free(plugin: *mut PfPlugin) {
+    if plugin.is_null() {
+        return;
+    }
     panics::caught((), || {
         // SAFETY: the caller hands back the box `plugframe_new` made, once.
         let plugin = unsafe { Box::from_raw(plugin) };
@@ -618,6 +624,39 @@ pub(crate) mod tests {
 
         fn latency(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
             LATENCY as u32
+        }
+    }
+
+    /// Panics as it is made.
+    struct Panicking;
+
+    impl Plugin for Panicking {
+        const NAME: &'static str = "Panicking";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        type Processor = Delaying;
+
+        fn new() -> Self {
+            panic!("{}", crate::errors::TEST_PANICKED)
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Delaying, PluginError> {
+            Ok(Delaying)
+        }
+    }
+
+    #[test]
+    fn a_plugin_that_panics_as_it_is_made_gives_no_instance() {
+        // SAFETY: the format is a nul-terminated string; freeing null frees nothing.
+        unsafe {
+            let plugin = new::<Panicking>(c"test".as_ptr());
+            assert!(plugin.is_null());
+            plugframe_free(plugin);
         }
     }
 

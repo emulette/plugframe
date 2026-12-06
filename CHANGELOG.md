@@ -15,6 +15,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - `plugframe_glue::Glued::change_at` and `apply_changes` have no default implementations.
+- `Plugin::tail` is asked on the audio thread too: CLAP asks after each block, so the tail must neither block nor allocate.
+- `plugframe-glue`: C ABI 9; `plugframe_new` returns null when the plugin panics as it is made, and `plugframe_free` takes null.
 
 ### Removed
 
@@ -31,6 +33,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3: a state of 2 GiB or more is logged and refused with `kResultFalse`, rather than failing as an internal error.
 - `cargo plugframe au` and `aax` with `--locked` find plugframe-glue with the lockfile as it is, too.
 - VST3: a process call that counts buses but gives null bus arrays is taken as one without audio.
+- AU: a state that is refused leaves the parameters' values the host reads at those the plugin goes on with, not the refused state's.
+- CLAP: the tail follows the parameters, and the host is told after a block that changes it, as VST3 and AU give it whenever asked.
+- AU and AAX: a plugin whose `new` or `initial_values` panics fails to load, rather than stopping the host.
 
 ## [0.1.7] - 2026-12-06
 

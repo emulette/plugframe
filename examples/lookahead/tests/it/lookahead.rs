@@ -3,8 +3,9 @@
 use std::f64::consts::TAU;
 
 use plugframe::Plugin;
-use plugframe_example_lookahead::{CEILING, DELTA, LOOKAHEAD, LOOKAHEAD_MS, Lookahead};
-use plugframe_test_host::{Bundle, Format, Plugin as Hosted, SAMPLE_RATE};
+use plugframe_example_lookahead::{CEILING, DELTA, LOOKAHEAD, LOOKAHEAD_MS, Lookahead, RELEASE};
+use plugframe_test_host::plughost::Tail;
+use plugframe_test_host::{BLOCK, Bundle, Format, Plugin as Hosted, SAMPLE_RATE};
 
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Lookahead",
@@ -118,4 +119,18 @@ pub fn the_delta_is_what_the_limiter_takes_away(format: Format) {
         .collect();
     assert_close(&output, &taken);
     assert!(output.iter().any(|sample| sample.abs() > 0.1));
+}
+
+pub fn a_clap_host_is_told_of_the_tail_the_release_it_automates_gives(format: Format) {
+    // A VST3 or AU host asks for the tail when it wants it; a CLAP host reads it again only when told it changed.
+    if !matches!(format, Format::Clap) {
+        return;
+    }
+    let mut plugin = limiter(format, LONGEST);
+    // The longest release, 1 s, which a CLAP host's plain value, between the least and the most, gives too. The host
+    // learns of the new tail from the block that takes the change.
+    let release = Lookahead::PARAMETERS[usize::from(RELEASE)].numeric_id();
+    plugin.play_automated(&quiet()[..BLOCK], &[(release, 0, 1.0)]);
+    let release = SAMPLE_RATE as u32;
+    assert_eq!(plugin.chain.tail(), Tail::Samples(release));
 }

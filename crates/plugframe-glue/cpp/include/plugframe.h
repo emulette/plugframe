@@ -106,10 +106,11 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_8();
+void plugframe_glue_abi_9();
 
-/// format names the format in the log: "AU" or "AAX".
+/// format names the format in the log: "AU" or "AAX". Null when the plugin panicked as it was made.
 PfPlugin* plugframe_new(const char* format);
+/// Null frees nothing.
 void plugframe_free(PfPlugin* plugin);
 /// Whether the plugin shows the host its gain reduction, without an instance: as the AAX plugin is described.
 bool plugframe_gain_reduction_meter();

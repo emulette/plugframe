@@ -235,7 +235,10 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	, mGainReductionMeter(plugframe_gain_reduction_meter())
 	, mSidechain(plugframe_sidechain())
 {
-	plugframe_glue_abi_8();
+	plugframe_glue_abi_9();
+	// A plugin that panicked as it was made fails in EffectInit, which the host stops at.
+	if (!mPlugin)
+		return;
 	plugframe_set_edits(mPlugin, PfEdits{ this, &PF_AAX_Parameters::Begin, &PF_AAX_Parameters::Perform,
 	                                      &PF_AAX_Parameters::End });
 	const uint32_t count = plugframe_parameter_count(mPlugin);
@@ -269,6 +272,8 @@ AAX_CParamID PF_AAX_Parameters::IdOf(uint32_t index) const
 
 AAX_Result PF_AAX_Parameters::EffectInit()
 {
+	if (!mPlugin)
+		return AAX_ERROR_NULL_OBJECT;
 	for (size_t index = 0; index < mIds.size(); index++)
 	{
 		mParameterManager.AddParameter(MakeParameter(mPlugin, static_cast<uint32_t>(index), mIds[index].c_str()));

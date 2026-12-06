@@ -39,7 +39,8 @@ pub fn sidechain<P: plugframe::Plugin>() -> bool {
 #[macro_export]
 macro_rules! export {
     ($plugin:ty) => {
-        /// A new instance for the C++ glue; `format` names the format in the log.
+        /// A new instance for the C++ glue; `format` names the format in the log. Null when the plugin panics as it is
+        /// made.
         ///
         /// # Safety
         ///

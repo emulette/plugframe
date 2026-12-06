@@ -35,6 +35,11 @@ int main(int argc, char** argv)
 		return 2;
 	}
 	PfPlugin* const plugin = plugframe_new("AAX page table");
+	if (!plugin)
+	{
+		std::fputs("PF_AAX_PageTable: the plugin panicked as it was made\n", stderr);
+		return 1;
+	}
 	std::ofstream out(argv[1]);
 	out << "<?xml version='1.0' encoding='US-ASCII' standalone='yes'?>\n<PageTables vers='6.4.0.89'>\n";
 	out << "\t<PageTableLayouts>\n";
