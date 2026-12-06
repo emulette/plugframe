@@ -121,9 +121,10 @@ fn codes(au: &Au) -> [&str; 3] {
 /// Installs a copy of the bundle for validating in the user's AU folder, runs `auval` and pluginval on it and removes
 /// it again; an error unless both pass.
 pub(crate) fn validate(package: &Package) -> Result<(), String> {
+    let au = au(package)?;
     let installed = install(package)?;
     // pluginval reads the copy's codes and loads the AU the registry has of them, which is the copy.
-    let result = run_auval(au(package)?).and_then(|()| pluginval::validate(package, &installed));
+    let result = run_auval(au).and_then(|()| pluginval::validate(package, &installed));
     let removed = fs::remove_dir_all(&installed)
         .map_err(|error| format!("{}: {error}", errors::AU_NOT_INSTALLED));
     result.and(removed)

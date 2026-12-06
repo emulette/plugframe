@@ -26,6 +26,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `cargo plugframe` prints an error as its message, not quoted.
 - AAX: a state chunk with a negative size is refused, and compares unequal.
 - Windows: pasting into an editor's field reads no further than the clipboard's text, which may have no ending nul.
+- `cargo plugframe validate-au` installs no copy of a package without AU metadata, rather than leaving one behind.
 
 ## [0.1.7] - 2026-12-06
 
