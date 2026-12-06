@@ -4,7 +4,9 @@ use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 
 /// The clipboard, open while this lives.
@@ -27,14 +29,18 @@ impl Drop for Open {
 /// The text on the clipboard, if it holds any.
 pub(crate) fn text() -> Option<String> {
     let _open = Open::new()?;
-    // SAFETY: the clipboard is open; the data stays the clipboard's, read while it is locked.
+    // SAFETY: the clipboard is open; the data stays the clipboard's, read while it is locked and within its size.
     unsafe {
         let data = HGLOBAL(GetClipboardData(u32::from(CF_UNICODETEXT.0)).ok()?.0);
         let units = GlobalLock(data).cast::<u16>();
         if units.is_null() {
             return None;
         }
-        let length = (0..).take_while(|&index| *units.add(index) != 0).count();
+        // Another application's text may fill its memory without a nul.
+        let capacity = GlobalSize(data) / size_of::<u16>();
+        let length = (0..capacity)
+            .take_while(|&index| *units.add(index) != 0)
+            .count();
         let text = String::from_utf16_lossy(std::slice::from_raw_parts(units, length));
         let _ = GlobalUnlock(data);
         Some(text)
