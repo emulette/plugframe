@@ -11,7 +11,6 @@ mod entry;
 mod enums;
 mod errors;
 mod factory;
-mod gestures;
 mod parameters;
 mod processor;
 mod programs;

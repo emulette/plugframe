@@ -350,7 +350,6 @@ impl<P: Vst3Plugin> ViewHost<P> {
 impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
     fn begin(&self, index: usize) {
         if let (Some(id), Some(handler)) = (self.id(index), self.shared.handler()) {
-            self.shared.gestures.begin(index, id);
             // SAFETY: the host's handler is alive while it is held, and is called on the UI thread.
             unsafe { handler.beginEdit(id) };
         }
@@ -358,7 +357,6 @@ impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
 
     fn perform(&self, index: usize, normalized: f64) {
         if let (Some(id), Some(handler)) = (self.id(index), self.shared.handler()) {
-            self.shared.gestures.performed(index);
             // SAFETY: as in `begin`.
             unsafe { handler.performEdit(id, normalized) };
         }
@@ -371,7 +369,6 @@ impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
         if let (Some(id), Some(handler)) = (self.id(index), self.shared.handler()) {
             // SAFETY: as in `begin`.
             unsafe { handler.endEdit(id) };
-            self.shared.gestures.end(index, id);
         }
     }
 

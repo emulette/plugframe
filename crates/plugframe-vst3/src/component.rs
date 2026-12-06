@@ -26,7 +26,6 @@ use vst3::{Class, ComPtr, ComRef};
 use crate::Vst3Plugin;
 use crate::enums;
 use crate::errors;
-use crate::gestures::Gestures;
 use crate::programs;
 use crate::stream;
 use crate::strings;
@@ -42,8 +41,6 @@ unsafe impl Send for Handler {}
 /// What the component and its editor's view share: the instance, and the host's handler.
 pub(crate) struct Shared<P: Vst3Plugin> {
     pub(crate) instance: Instance<P>,
-    /// The editor's edits under way, logged as the host was sent them.
-    pub(crate) gestures: Gestures,
     handler: Mutex<Option<Handler>>,
     /// The factory preset chosen last, by the host or the editor, by index; `NO_PROGRAM` before one is chosen or a
     /// state restored.
@@ -97,11 +94,9 @@ impl<P: Vst3Plugin> Class for Component<P> {
 impl<P: Vst3Plugin> Component<P> {
     pub(crate) fn new() -> Self {
         const { programs::check(P::PARAMETERS) };
-        let instance = Instance::new();
         Self {
             shared: Arc::new(Shared {
-                gestures: Gestures::new(instance.parameters.count()),
-                instance,
+                instance: Instance::new(),
                 handler: Mutex::new(None),
                 program: AtomicUsize::new(NO_PROGRAM),
             }),

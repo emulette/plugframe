@@ -19,8 +19,7 @@ renders and chooses presets, and quits; this reads the renders and checks:
 - editor: two instances' editors open in floating windows each time REAPER is asked to, five times over, and one in the
   FX chain;
 - touch: playing in Touch while the open editor moves the gain itself, an edit a second, writes points to the gain's
-  envelope, as the user's drag of the knob does. The probe's log has each edit's begin and end, and for VST3 how many
-  values REAPER sent the gain back meanwhile.
+  envelope, as the user's drag of the knob does.
 
 The configuration takes REAPER's licence from the user's REAPER folder, if there is one, and opens audio devices, so
 that REAPER asks nothing as it starts and plays: on macOS CoreAudio's default input and output, which are there whatever
