@@ -2,9 +2,17 @@
 //! Make [`CountingAllocator`] the global allocator of a test binary, so that it sees the plugin's code, which the
 //! binary links, and run the processing in [`allocator_calls`]:
 //!
-//! ```ignore
+//! ```
 //! #[global_allocator]
 //! static ALLOCATOR: plugframe::audit::CountingAllocator = plugframe::audit::CountingAllocator;
+//!
+//! # fn main() {
+//! let mut samples = vec![0.5f32; 512];
+//! let calls = plugframe::audit::allocator_calls(|| samples.iter_mut().for_each(|sample| *sample *= 0.5));
+//! assert_eq!(calls, 0);
+//! let allocation_and_free = plugframe::audit::allocator_calls(|| drop(std::hint::black_box(vec![0u8; 16])));
+//! assert_eq!(allocation_and_free, 2);
+//! # }
 //! ```
 
 use std::alloc::{GlobalAlloc, Layout, System};
