@@ -2,6 +2,7 @@
 //! first time it is needed, then run on the bundle.
 
 use std::env::consts::EXE_SUFFIX;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -42,7 +43,12 @@ fn build(package: &Package) -> Result<PathBuf, String> {
         return Ok(validator);
     }
     let source = sdk.join("src");
-    if !source.exists() {
+    if !checked_out(&source) {
+        // A checkout stopped part-way, as by a failed fetch, starts over.
+        if source.exists() {
+            fs::remove_dir_all(&source)
+                .map_err(|error| format!("{}: {error}", errors::VST3_SDK_NOT_REMOVED))?;
+        }
         command::run(
             Command::new("git").args(["init", "--quiet"]).arg(&source),
             errors::COMMAND_FAILED,
@@ -88,4 +94,12 @@ fn build(package: &Package) -> Result<PathBuf, String> {
         errors::COMMAND_FAILED,
     )?;
     Ok(validator)
+}
+
+/// Whether the SDK's checkout in `source` finished: each part the validator is built from holds its files, which
+/// only the last step, the submodules' update, puts there.
+fn checked_out(source: &Path) -> bool {
+    SDK_PARTS.iter().all(|part| {
+        fs::read_dir(source.join(part)).is_ok_and(|mut entries| entries.next().is_some())
+    })
 }

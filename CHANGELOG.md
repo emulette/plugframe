@@ -27,6 +27,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: a state chunk with a negative size is refused, and compares unequal.
 - Windows: pasting into an editor's field reads no further than the clipboard's text, which may have no ending nul.
 - `cargo plugframe validate-au` installs no copy of a package without AU metadata, rather than leaving one behind.
+- `cargo plugframe validate` starts the VST3 SDK's checkout over when an earlier one stopped part-way, as on a failed fetch.
 
 ## [0.1.7] - 2026-12-06
 
