@@ -52,16 +52,20 @@ impl<P: Plugin> Instance<P> {
     /// A new instance, stereo, its parameters where the plugin's `initial_values` sets them. A plugin two of whose parameters hosts could not tell
     /// apart does not build.
     pub fn new() -> Self {
+        let instance = Self::at_defaults();
+        instance.plugin.initial_values(&instance.parameters);
+        instance
+    }
+
+    /// A new instance as `new` makes it, its parameters at their defaults, without the plugin's `initial_values`.
+    pub(crate) fn at_defaults() -> Self {
         const {
             parameters::check(P::PARAMETERS);
             preset::check(P::PARAMETERS, P::PRESETS);
         };
-        let plugin = P::new();
-        let parameters = Parameters::new(P::PARAMETERS);
-        plugin.initial_values(&parameters);
         Self {
-            plugin,
-            parameters: Arc::new(parameters),
+            plugin: P::new(),
+            parameters: Arc::new(Parameters::new(P::PARAMETERS)),
             configured: Arc::default(),
             reset_request: ResetRequest::default(),
         }

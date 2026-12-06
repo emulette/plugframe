@@ -1,6 +1,6 @@
 //! A host for a plugin's tests, without a format: the instance as a format's adapter holds it, set up and processed
 //! block by block as a host does, its editor's context and its state, so that a plugin's tests need neither a format
-//! nor `wrapper`.
+//! nor `wrapper`; and a host that records what the instance tells it, for an editor's tests.
 //!
 //! ```
 //! # use plugframe::{Block, Parameter, Parameters, Plugin, PluginError, Processor, Setup};
@@ -30,7 +30,7 @@
 //! use plugframe::testing::TestHost;
 //! use plugframe::{ProcessMode, Transport};
 //!
-//! let mut host = TestHost::<Mute>::new();
+//! let host = TestHost::<Mute>::new();
 //! host.activate(48_000.0, 512, ProcessMode::Realtime).unwrap();
 //! let mut left = [0.5f32; 64];
 //! let mut right = [0.5f32; 64];
@@ -38,6 +38,7 @@
 //! assert!(left.iter().all(|&sample| sample == 0.0));
 //! ```
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -45,15 +46,19 @@ use crate::block::Transport;
 use crate::editor::{EditorContext, HostEdits, NoHost};
 use crate::parameters::Parameters;
 use crate::plugin::{Plugin, PluginError, ProcessMode, Role, StateKind, Tail};
+use crate::preset::Preset;
+#[doc(inline)]
+pub use crate::wrapper::Restored;
 use crate::wrapper::{Active, Instance, Processing};
 
 /// One instance of `P`, as a host holds it: stereo unless `with_channels` says otherwise, its editor's edits reaching
-/// the host `with_host` gives, or none.
+/// the host `with_host` gives, or none. It processes through a shared reference, so that a test may hold what the
+/// plugin shows, as its meters, while it processes.
 pub struct TestHost<P: Plugin> {
     instance: Instance<P>,
     host: Rc<dyn HostEdits>,
     /// The processor, from `activate` to `deactivate`, and the mode processing was set up in.
-    active: Option<(Active<P>, ProcessMode)>,
+    active: RefCell<Option<(Active<P>, ProcessMode)>>,
 }
 
 impl<P: Plugin> Default for TestHost<P> {
@@ -66,10 +71,20 @@ impl<P: Plugin> TestHost<P> {
     /// A new instance, stereo, its parameters where the plugin's `initial_values` sets them, and its edits reaching no
     /// host: they set the parameters alone.
     pub fn new() -> Self {
+        Self::holding(Instance::new())
+    }
+
+    /// A new instance as `new` makes it, its parameters at their defaults: the plugin's `initial_values` is not called,
+    /// so that a test does not depend on what it reads, as the user's default preset.
+    pub fn at_defaults() -> Self {
+        Self::holding(Instance::at_defaults())
+    }
+
+    fn holding(instance: Instance<P>) -> Self {
         Self {
-            instance: Instance::new(),
+            instance,
             host: Rc::new(NoHost),
-            active: None,
+            active: RefCell::new(None),
         }
     }
 
@@ -118,35 +133,36 @@ impl<P: Plugin> TestHost<P> {
     ///
     /// The plugin's `Err` from `Plugin::processor`; the instance is then not active.
     pub fn activate(
-        &mut self,
+        &self,
         sample_rate: f64,
         max_frames: usize,
         mode: ProcessMode,
     ) -> Result<u32, PluginError> {
-        self.active = None;
+        let mut active = self.active.borrow_mut();
+        *active = None;
         self.instance.set_up(Processing {
             sample_rate,
             max_frames,
             mode,
         });
-        let (active, latency) = self.instance.activate()?;
-        self.active = Some((active, mode));
+        let (processor, latency) = self.instance.activate()?;
+        *active = Some((processor, mode));
         Ok(latency)
     }
 
     /// Ends processing, dropping the processor, as a host does as processing stops.
-    pub fn deactivate(&mut self) {
-        self.active = None;
+    pub fn deactivate(&self) {
+        *self.active.borrow_mut() = None;
     }
 
     /// Whether the instance has a processor: `activate` made one, and `deactivate` has not dropped it.
     pub fn is_active(&self) -> bool {
-        self.active.is_some()
+        self.active.borrow().is_some()
     }
 
     /// Processes `channels` in place as one host block with `transport`, without a key; nothing while the instance is
     /// not active.
-    pub fn process(&mut self, channels: &mut [&mut [f32]], transport: Transport) {
+    pub fn process(&self, channels: &mut [&mut [f32]], transport: Transport) {
         self.process_keyed(channels, None, transport);
     }
 
@@ -154,12 +170,13 @@ impl<P: Plugin> TestHost<P> {
     /// long as the block's; `None` for no key, as a host that gives none. A plugin without a key input
     /// (`Plugin::SIDECHAIN` false) gets none, as from every host.
     pub fn process_keyed(
-        &mut self,
+        &self,
         channels: &mut [&mut [f32]],
         key: Option<&[&[f32]]>,
         transport: Transport,
     ) {
-        let Some((active, mode)) = &mut self.active else {
+        let mut active = self.active.borrow_mut();
+        let Some((active, mode)) = &mut *active else {
             return;
         };
         active.hold_key(key.filter(|_| P::SIDECHAIN));
@@ -168,9 +185,9 @@ impl<P: Plugin> TestHost<P> {
 
     /// Sets the parameter at `index`, an index or a `Param`, to `normalized` from frame `frame` of the next block on, as
     /// a host's automation within a block does; at once while the instance is not active.
-    pub fn change_at(&mut self, index: impl Into<usize>, frame: usize, normalized: f64) {
+    pub fn change_at(&self, index: impl Into<usize>, frame: usize, normalized: f64) {
         let index = index.into();
-        match &mut self.active {
+        match &mut *self.active.borrow_mut() {
             Some((active, _)) => {
                 active.change_at(&self.instance.parameters, index, frame, normalized);
             }
@@ -183,13 +200,14 @@ impl<P: Plugin> TestHost<P> {
     /// How far the processor lowered the gain over the last block, in decibels; 0 while the instance is not active.
     pub fn gain_reduction(&self) -> f32 {
         self.active
+            .borrow()
             .as_ref()
             .map_or(0.0, |(active, _)| active.gain_reduction())
     }
 
     /// Clears what the processor holds, as a host's reset does.
-    pub fn reset(&mut self) {
-        if let Some((active, _)) = &mut self.active {
+    pub fn reset(&self) {
+        if let Some((active, _)) = &mut *self.active.borrow_mut() {
             active.reset();
         }
     }
@@ -197,6 +215,13 @@ impl<P: Plugin> TestHost<P> {
     /// The latency the host was last told.
     pub fn latency(&self) -> u32 {
         self.instance.latency()
+    }
+
+    /// Notes the latency the parameters give now, at the processing `activate` set up, as the one the host is told;
+    /// whether it changed, as a format adapter checks after a parameter that changes the latency changed, and false
+    /// before `activate`. A host then activates the instance again.
+    pub fn update_latency(&self) -> bool {
+        self.instance.update_latency()
     }
 
     /// The tail at the processing `activate` set up; none before it.
@@ -223,6 +248,83 @@ impl<P: Plugin> TestHost<P> {
     /// `Err` from `Plugin::restore`, after the parameters took the state's values.
     pub fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
         self.instance.restore(bytes, kind)
+    }
+
+    /// Takes back a state `save` gave, as `restore` does; what changed: nothing, for bytes that are not a state
+    /// plugframe saved, or the parameters, with what the plugin's `restore` gave.
+    pub fn take_back(&self, bytes: &[u8], kind: StateKind) -> Restored {
+        self.instance.take_back(bytes, kind)
+    }
+
+    /// Whether taking back the state `bytes` would leave the parameters and the plugin's settings as they are; false for
+    /// bytes that are not a state plugframe saved.
+    pub fn state_matches(&self, bytes: &[u8], kind: StateKind) -> bool {
+        self.instance.state_matches(bytes, kind)
+    }
+
+    /// Sets the parameters to the plugin's factory preset at `index`, as a host's preset menu does; whether there is
+    /// one. The host `with_host` gave is told nothing, as the format's host chose the preset itself; an editor's
+    /// `EditorContext::apply_preset` tells it.
+    pub fn apply_preset(&self, index: usize) -> bool {
+        self.instance.apply_preset(index)
+    }
+}
+
+/// What an instance told its host, as a `RecordingHost` records it.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum HostEdit {
+    /// The user started changing the parameter at this index.
+    Begin(usize),
+    /// The parameter at this index is now this normalized value.
+    Perform(usize, f64),
+    /// The user stopped changing the parameter at this index.
+    End(usize),
+    /// The editor asked to be this wide and this high, in logical pixels.
+    Resize(f64, f64),
+    /// The editor set the parameters to the factory preset of this name.
+    PresetApplied(&'static str),
+}
+
+/// A host that records each edit, size request and applied preset an editor's context tells it of, in order, and
+/// refuses every resize, as `NoHost` does. A test gives it to the instance with `TestHost::with_host`, or to an
+/// editor's context made with `EditorContext::new`.
+#[derive(Debug, Default)]
+pub struct RecordingHost {
+    edits: RefCell<Vec<HostEdit>>,
+}
+
+impl RecordingHost {
+    /// What the host was told since the last `take`, in order.
+    pub fn take(&self) -> Vec<HostEdit> {
+        self.edits.take()
+    }
+
+    fn record(&self, edit: HostEdit) {
+        self.edits.borrow_mut().push(edit);
+    }
+}
+
+impl HostEdits for RecordingHost {
+    fn begin(&self, index: usize) {
+        self.record(HostEdit::Begin(index));
+    }
+
+    fn perform(&self, index: usize, normalized: f64) {
+        self.record(HostEdit::Perform(index, normalized));
+    }
+
+    fn end(&self, index: usize) {
+        self.record(HostEdit::End(index));
+    }
+
+    fn resize(&self, width: f64, height: f64) -> bool {
+        self.record(HostEdit::Resize(width, height));
+        false
+    }
+
+    fn preset_applied(&self, preset: &Preset) {
+        self.record(HostEdit::PresetApplied(preset.name));
     }
 }
 
@@ -308,7 +410,7 @@ mod tests {
 
     #[test]
     fn a_test_host_processes_blocks_with_the_key_and_reads_the_gain_reduction() {
-        let mut host = TestHost::<Tested>::new().with_channels(1);
+        let host = TestHost::<Tested>::new().with_channels(1);
         host.set_role(Role::AudioSuite);
         assert_eq!(
             host.plugin()
@@ -362,7 +464,7 @@ mod tests {
 
     #[test]
     fn a_plugin_without_a_key_input_gets_no_key() {
-        let mut host = TestHost::<Unkeyed>::new().with_channels(1);
+        let host = TestHost::<Unkeyed>::new().with_channels(1);
         assert_eq!(
             host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
             Some(0)
@@ -371,5 +473,133 @@ mod tests {
         let key = [0.25f32; 4];
         host.process_keyed(&mut [&mut samples], Some(&[&key]), Transport::default());
         assert_eq!(samples, [1.0; 4]);
+    }
+
+    const PRESETS: [Preset; 1] = [Preset::new("Half", &[("gain", 0.5), ("delay", 2.0)])];
+
+    /// `Tested`'s processor, its gain starting at a quarter as a user's default preset would set it, with a factory
+    /// preset, its latency the delay's, and no state of its own it takes back.
+    struct Started;
+
+    impl Plugin for Started {
+        const NAME: &'static str = "Started";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+        const PRESETS: &'static [Preset] = &PRESETS;
+        type Processor = Keyed;
+
+        fn new() -> Self {
+            Started
+        }
+
+        fn initial_values(&self, parameters: &Parameters) {
+            parameters.set_value(GAIN, 0.25);
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Keyed, PluginError> {
+            Ok(Keyed { reduction: 0.0 })
+        }
+
+        fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
+            parameters.value(DELAY) as u32
+        }
+
+        fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+            Err(crate::errors::TEST_STATE_REFUSED.into())
+        }
+    }
+
+    #[test]
+    fn a_test_host_at_the_defaults_skips_the_plugin_s_initial_values() {
+        assert_eq!(TestHost::<Started>::new().parameters().value(GAIN), 0.25);
+        assert_eq!(
+            TestHost::<Started>::at_defaults().parameters().value(GAIN),
+            1.0
+        );
+    }
+
+    #[test]
+    fn a_test_host_processes_while_the_test_holds_the_plugin() {
+        let host = TestHost::<Started>::at_defaults().with_channels(1);
+        // Held across the processing, as a test holds the meters a plugin shows.
+        let parameters = host.parameters();
+        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
+        host.change_at(GAIN, 2, 0.5);
+        let mut samples = [1.0f32; 4];
+        host.process(&mut [&mut samples], Transport::default());
+        assert_eq!(samples, [1.0, 1.0, 0.5, 0.5]);
+        assert_eq!(parameters.value(GAIN), 0.5);
+        host.deactivate();
+        assert!(!host.is_active());
+    }
+
+    #[test]
+    fn a_test_host_tells_what_a_state_restored_and_whether_one_matches() {
+        let host = TestHost::<Started>::at_defaults();
+        host.parameters().set_value(GAIN, 0.5);
+        let saved = host.save(StateKind::Project);
+        assert!(host.state_matches(&saved, StateKind::Project));
+        host.parameters().set_value(GAIN, 0.75);
+        assert!(!host.state_matches(&saved, StateKind::Project));
+        // The parameters take the state's values, though the plugin refuses its own part.
+        assert!(matches!(
+            host.take_back(&saved, StateKind::Project),
+            Restored::Parameters(Err(_))
+        ));
+        assert_eq!(host.parameters().value(GAIN), 0.5);
+        assert!(matches!(
+            host.take_back(b"not a state", StateKind::Project),
+            Restored::Nothing(_)
+        ));
+        assert!(!host.state_matches(b"not a state", StateKind::Project));
+    }
+
+    #[test]
+    fn a_factory_preset_sets_the_parameters_and_the_latency_is_updated() {
+        let host = TestHost::<Started>::at_defaults();
+        assert_eq!(
+            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
+            Some(0)
+        );
+        assert!(host.apply_preset(0));
+        assert!(!host.apply_preset(1));
+        assert_eq!(host.parameters().value(GAIN), 0.5);
+        assert!(host.latency_changes());
+        assert!(host.update_latency());
+        assert_eq!(host.latency(), 2);
+        assert!(!host.update_latency());
+    }
+
+    #[test]
+    fn a_recording_host_records_the_edits_size_requests_and_applied_presets() {
+        let recording = Rc::new(RecordingHost::default());
+        let host = TestHost::<Started>::at_defaults()
+            .with_host(Rc::clone(&recording) as Rc<dyn HostEdits>);
+        let context = host.editor_context();
+        context.edit(GAIN, 0.75);
+        assert!(!context.request_resize(400.0, 300.0));
+        context.apply_preset(&PRESETS[0]);
+        assert_eq!(
+            recording.take(),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.75),
+                HostEdit::End(0),
+                HostEdit::Resize(400.0, 300.0),
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.5),
+                HostEdit::End(0),
+                HostEdit::Begin(1),
+                HostEdit::Perform(1, 0.5),
+                HostEdit::End(1),
+                HostEdit::PresetApplied("Half"),
+            ]
+        );
+        assert!(recording.take().is_empty());
     }
 }

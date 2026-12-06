@@ -276,41 +276,21 @@ plugframe_glue::export!(Probe);
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
-
-    use plugframe::HostEdits;
-    use plugframe::wrapper::Instance;
+    use plugframe::testing::TestHost;
 
     use super::*;
 
-    /// A host that takes the edits and asks for no size.
-    struct Taking;
-
-    impl HostEdits for Taking {
-        fn begin(&self, _index: usize) {}
-
-        fn perform(&self, _index: usize, _normalized: f64) {}
-
-        fn end(&self, _index: usize) {}
-
-        fn resize(&self, _width: f64, _height: f64) -> bool {
-            false
-        }
-    }
-
     #[test]
     fn a_run_s_end_sets_the_gain_through_the_context_outside_the_editor() {
-        let instance = Instance::<Probe>::new();
-        instance
-            .plugin
-            .host_context(instance.editor_context(Rc::new(Taking)));
-        let mut analysis = instance.plugin.analysis().expect(errors::TEST_ANALYSIS);
+        let host = TestHost::<Probe>::new();
+        host.give_host_context();
+        let mut analysis = host.plugin().analysis().expect(errors::TEST_ANALYSIS);
         assert!(analysis.begin_clip(48_000.0, 1));
         analysis.add(&[&[0.5, -0.25]]);
         analysis.end_clip();
         analysis.end_run();
         // A peak of 0.5, -6.02 dBFS, wants 0.02 dB more to be at -6 dBFS.
-        assert!((instance.parameters.value(GAIN) - 0.0206).abs() < 0.001);
+        assert!((host.parameters().value(GAIN) - 0.0206).abs() < 0.001);
     }
 
     #[test]

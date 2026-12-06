@@ -304,6 +304,7 @@ pub trait OpenEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{HostEdit, RecordingHost};
 
     const LIMITS: ResizeLimits = ResizeLimits {
         min: (200.0, 100.0),
@@ -311,37 +312,11 @@ mod tests {
         aspect_ratio: None,
     };
 
-    /// A host that notes each edit it is told of.
-    #[derive(Default)]
-    struct Noting(std::cell::RefCell<Vec<(&'static str, usize)>>);
-
-    impl HostEdits for Noting {
-        fn begin(&self, index: usize) {
-            self.0.borrow_mut().push(("begin", index));
-        }
-
-        fn perform(&self, index: usize, _normalized: f64) {
-            self.0.borrow_mut().push(("perform", index));
-        }
-
-        fn end(&self, index: usize) {
-            self.0.borrow_mut().push(("end", index));
-        }
-
-        fn resize(&self, _width: f64, _height: f64) -> bool {
-            false
-        }
-
-        fn preset_applied(&self, _preset: &Preset) {
-            self.0.borrow_mut().push(("preset applied", 0));
-        }
-    }
-
     #[test]
     fn a_factory_preset_comes_as_edits_then_tells_the_host_it_was_applied() {
         use crate::parameter::Range;
         const LIST: [Parameter; 1] = [Parameter::new("phase", "Phase", Range::Toggle, 0.0)];
-        let host = Rc::new(Noting::default());
+        let host = Rc::new(RecordingHost::default());
         let context = EditorContext::new(
             Arc::new(Parameters::new(&LIST)),
             Rc::clone(&host) as Rc<dyn HostEdits>,
@@ -349,12 +324,12 @@ mod tests {
         );
         context.apply_preset(&Preset::new("Inverted", &[("phase", 1.0)]));
         assert_eq!(
-            *host.0.borrow(),
+            host.take(),
             [
-                ("begin", 0),
-                ("perform", 0),
-                ("end", 0),
-                ("preset applied", 0)
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 1.0),
+                HostEdit::End(0),
+                HostEdit::PresetApplied("Inverted")
             ]
         );
     }
@@ -383,7 +358,7 @@ mod tests {
             ),
             Parameter::new("view", "View", Range::Choice(&["A", "B"]), 0.0).excluded_from_presets(),
         ];
-        let host = Rc::new(Noting::default());
+        let host = Rc::new(RecordingHost::default());
         let context = EditorContext::new(
             Arc::new(Parameters::new(&LIST)),
             Rc::clone(&host) as Rc<dyn HostEdits>,
@@ -397,9 +372,16 @@ mod tests {
         );
         context.set_plain(0usize, 3.0);
         context.set_plain(2usize, 1.0);
-        host.0.borrow_mut().clear();
+        host.take();
         context.apply_settings(&a);
-        assert_eq!(*host.0.borrow(), [("begin", 0), ("perform", 0), ("end", 0)]);
+        assert_eq!(
+            host.take(),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.5),
+                HostEdit::End(0)
+            ]
+        );
         assert_eq!(context.plain(0usize), -6.0);
         assert_eq!(context.plain(2usize), 1.0, "a view setting stays");
     }

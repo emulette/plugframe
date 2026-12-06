@@ -19,13 +19,13 @@ const TOLERANCE: f32 = 1e-3;
 
 /// An active instance.
 fn running() -> Result<TestHost<Meter>, PluginError> {
-    let mut host = TestHost::<Meter>::new();
+    let host = TestHost::<Meter>::new();
     host.activate(SAMPLE_RATE, BLOCK, ProcessMode::Realtime)?;
     Ok(host)
 }
 
 /// Processes a block of both channels at `sample`, whose peak it is.
-fn play(host: &mut TestHost<Meter>, sample: f32) {
+fn play(host: &TestHost<Meter>, sample: f32) {
     let mut left = [sample; BLOCK];
     let mut right = [sample; BLOCK];
     host.process(&mut [&mut left, &mut right], Transport::default());
@@ -63,16 +63,16 @@ fn settle(condition: impl Fn() -> bool) {
 
 /// A running instance whose worker has taken a block of `sample`.
 fn measured(sample: f32) -> Result<TestHost<Meter>, PluginError> {
-    let mut host = running()?;
-    play(&mut host, sample);
+    let host = running()?;
+    play(&host, sample);
     settle(|| close(levels(&host).highest(), db(sample)));
     Ok(host)
 }
 
 #[test]
 fn the_highest_peak_is_the_loudest_block() -> Result<(), PluginError> {
-    let mut host = measured(0.5)?;
-    play(&mut host, 0.25);
+    let host = measured(0.5)?;
+    play(&host, 0.25);
     // The quieter block takes the level below the loud one's peak, once the worker has taken it.
     settle(|| levels(&host).level() < db(0.5));
     assert_close(levels(&host).highest(), db(0.5));
@@ -81,11 +81,11 @@ fn the_highest_peak_is_the_loudest_block() -> Result<(), PluginError> {
 
 #[test]
 fn the_level_falls_off_at_the_setting() -> Result<(), PluginError> {
-    let mut host = running()?;
+    let host = running()?;
     host.parameters().set_plain(FALLOFF, 40.0);
-    play(&mut host, 1.0);
+    play(&host, 1.0);
     for _ in 0..10 {
-        play(&mut host, 0.0);
+        play(&host, 0.0);
     }
     // Ten silent blocks of ten milliseconds at 40 dB a second: 4 dB below the peak at 0 dBFS.
     settle(|| close(levels(&host).level(), -4.0));
@@ -96,10 +96,10 @@ fn the_level_falls_off_at_the_setting() -> Result<(), PluginError> {
 
 #[test]
 fn clearing_the_highest_peak_starts_it_over() -> Result<(), PluginError> {
-    let mut host = measured(0.5)?;
+    let host = measured(0.5)?;
     levels(&host).clear_highest();
     assert_eq!(levels(&host).highest(), f32::NEG_INFINITY);
-    play(&mut host, 0.25);
+    play(&host, 0.25);
     settle(|| close(levels(&host).highest(), db(0.25)));
     assert_close(levels(&host).highest(), db(0.25));
     Ok(())

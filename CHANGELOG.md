@@ -11,10 +11,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `Parameters::by_id` finds a parameter and its index by numeric id.
 - `testing::TestHost::tail` gives the instance's tail.
+- `testing::TestHost::at_defaults` makes an instance without calling `Plugin::initial_values`, so that a test does not read the user's default preset.
+- `testing::TestHost::take_back`, `state_matches`, `apply_preset` and `update_latency`, and `testing::Restored`, which `take_back` gives.
+- `testing::RecordingHost` records the edits, size requests and applied presets an editor's context tells its host, as `testing::HostEdit`s.
 
 ### Changed
 
 - `plugframe_glue::Glued::change_at` and `apply_changes` have no default implementations.
+- `testing::TestHost::activate`, `deactivate`, `process`, `process_keyed`, `change_at` and `reset` take `&self`, so that a test may hold the plugin while it processes.
 - `Plugin::tail` is asked on the audio thread too: CLAP asks after each block, so the tail must neither block nor allocate.
 - `plugframe-glue`: C ABI 9; `plugframe_new` returns null when the plugin panics as it is made, and `plugframe_free` takes null.
 

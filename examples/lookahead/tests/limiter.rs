@@ -19,7 +19,7 @@ const CEILING_DB: f64 = -12.0;
 
 /// The limiter at 48 kHz with a 5 ms lookahead and the ceiling at -12 dB, active.
 fn limiter() -> Result<TestHost<Lookahead>, PluginError> {
-    let mut host = TestHost::<Lookahead>::new();
+    let host = TestHost::<Lookahead>::new();
     host.parameters().set_value(CEILING, CEILING_DB);
     host.parameters().set_value(LOOKAHEAD, FIVE_MS);
     host.activate(SAMPLE_RATE, MAX_FRAMES, ProcessMode::Realtime)?;
@@ -36,7 +36,7 @@ fn playing(position: i64) -> Transport {
 }
 
 /// Plays `input` as one block at `position` on both channels; the left channel out.
-fn play(host: &mut TestHost<Lookahead>, input: &[f32], position: i64) -> Vec<f32> {
+fn play(host: &TestHost<Lookahead>, input: &[f32], position: i64) -> Vec<f32> {
     let mut left = input.to_vec();
     let mut right = input.to_vec();
     host.process(&mut [&mut left, &mut right], playing(position));
@@ -45,11 +45,11 @@ fn play(host: &mut TestHost<Lookahead>, input: &[f32], position: i64) -> Vec<f32
 
 #[test]
 fn a_jump_of_the_transport_starts_the_limiter_over() -> Result<(), PluginError> {
-    let mut host = limiter()?;
-    play(&mut host, &[0.8; BLOCK], 0);
+    let host = limiter()?;
+    play(&host, &[0.8; BLOCK], 0);
     // Playback jumps: the delay holds the audio from before, which must not play, and the gain starts at 1.
     let quiet: Vec<f32> = (0..BLOCK).map(|frame| frame as f32 * 1e-4).collect();
-    let output = play(&mut host, &quiet, 100_000);
+    let output = play(&host, &quiet, 100_000);
     assert!(output[..LATENCY].iter().all(|&sample| sample == 0.0));
     for (frame, (sample, original)) in output[LATENCY..].iter().zip(&quiet).enumerate() {
         assert!(
@@ -63,9 +63,9 @@ fn a_jump_of_the_transport_starts_the_limiter_over() -> Result<(), PluginError> 
 
 #[test]
 fn a_block_that_follows_on_plays_the_delay_and_keeps_the_gain() -> Result<(), PluginError> {
-    let mut host = limiter()?;
-    play(&mut host, &[0.8; BLOCK], 0);
-    let output = play(&mut host, &[0.1; BLOCK], BLOCK as i64);
+    let host = limiter()?;
+    play(&host, &[0.8; BLOCK], 0);
+    let output = play(&host, &[0.1; BLOCK], BLOCK as i64);
     // The loud audio still in the delay comes out, held to the ceiling by the gain the lookahead brought down.
     let ceiling = 10f32.powf(CEILING_DB as f32 / 20.0);
     for (frame, sample) in output[..LATENCY].iter().enumerate() {
@@ -79,7 +79,7 @@ fn a_block_that_follows_on_plays_the_delay_and_keeps_the_gain() -> Result<(), Pl
 
 #[test]
 fn the_latency_and_tail_follow_the_sample_rate_and_the_parameters() -> Result<(), PluginError> {
-    let mut host = TestHost::<Lookahead>::new();
+    let host = TestHost::<Lookahead>::new();
     host.parameters().set_value(LOOKAHEAD, 3usize);
     host.parameters().set_value(RELEASE, 250.0);
     // The 85 ms lookahead and the 250 ms release, in samples.
@@ -97,7 +97,7 @@ fn the_latency_and_tail_follow_the_sample_rate_and_the_parameters() -> Result<()
 
 #[test]
 fn processing_allocates_nothing() -> Result<(), PluginError> {
-    let mut host = limiter()?;
+    let host = limiter()?;
     let mut left = vec![0.8; MAX_FRAMES * 2];
     let mut right = vec![-0.8; MAX_FRAMES * 2];
     let calls = audit::allocator_calls(|| {

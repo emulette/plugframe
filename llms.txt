@@ -53,8 +53,12 @@ covers what spans several items.
   analysis run calls `Analysis::begin_run` before its first pass and `end_run` after its last, on the main thread.
 - **Logging.** Each plugin logs to its own file (`~/Library/Logs/<NAME>`, `%LOCALAPPDATA%\<NAME>\Logs`) from `info` up,
   for its crate and the crates in `Plugin::LOG_CRATES`.
-- **Testing.** `testing::TestHost` holds an instance as a host does. An editor's update runs without a window in
-  `Frame::detached`, which records what the update asked for until the test acts on it.
+- **Testing.** `testing::TestHost` holds an instance as a host does, and processes through `&self`, so a test may hold
+  the plugin's meters meanwhile. `TestHost::at_defaults` skips `Plugin::initial_values`; `take_back` gives what a
+  state restored (`testing::Restored`), and `state_matches`, `apply_preset` and `update_latency` act as a format
+  adapter does. `testing::RecordingHost` records the edits, size requests and applied presets an editor's context
+  tells its host, as `testing::HostEdit`s. An editor's update runs without a window in `Frame::detached`,
+  which records what the update asked for until the test acts on it.
 
 ## Editors
 
