@@ -12,4 +12,4 @@ publish = false
 workspace = true
 
 [dependencies]
-plughost = "=0.2.9"
+plughost = "=0.2.10"
