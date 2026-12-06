@@ -17,7 +17,9 @@ use std::rc::{Rc, Weak};
 use std::slice;
 
 use baseview::{HandlerError, WindowContext, WindowSize};
-use egui::epaint::{ImageDelta, Primitive, Vertex};
+use egui::epaint::{ImageDelta, Vertex};
+
+use crate::meshes::gather;
 use egui::{Context, FullOutput, TextureFilter, TextureId, TextureOptions, TextureWrapMode};
 use windows::Win32::Foundation::{E_POINTER, HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
@@ -331,15 +333,6 @@ struct Texture {
     sampler: ID3D11SamplerState,
 }
 
-/// One mesh of a frame, in the frame's shared vertex and index buffers.
-struct Draw {
-    texture: TextureId,
-    scissor: RECT,
-    first_vertex: i32,
-    first_index: u32,
-    index_count: u32,
-}
-
 pub(crate) struct Renderer {
     gpu: Rc<Gpu>,
     swap_chain: IDXGISwapChain1,
@@ -557,10 +550,20 @@ impl Renderer {
                     let Some(texture) = self.textures.get(&draw.texture) else {
                         continue;
                     };
-                    context.RSSetScissorRects(Some(&[draw.scissor]));
+                    let [left, top, right, bottom] = draw.clip.map(|edge| edge as i32);
+                    context.RSSetScissorRects(Some(&[RECT {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    }]));
                     context.PSSetShaderResources(0, Some(&[Some(texture.view.clone())]));
                     context.PSSetSamplers(0, Some(&[Some(texture.sampler.clone())]));
-                    context.DrawIndexed(draw.index_count, draw.first_index, draw.first_vertex);
+                    context.DrawIndexed(
+                        draw.index_count as u32,
+                        draw.first_index as u32,
+                        draw.first_vertex as i32,
+                    );
                 }
             }
             self.swap_chain.Present(0, DXGI_PRESENT(0)).ok()?;
@@ -624,53 +627,4 @@ impl Renderer {
         }
         made(buffer)
     }
-}
-
-/// The meshes of `primitives` in one vertex and one index list, and how to draw each: its texture, its clip rectangle
-/// in pixels within `physical`, and where it is in the lists. Meshes clipped away entirely are left out.
-fn gather(
-    primitives: &[egui::ClippedPrimitive],
-    pixels_per_point: f32,
-    physical: [u32; 2],
-) -> (Vec<Vertex>, Vec<u32>, Vec<Draw>) {
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-    let mut draws = Vec::new();
-    for primitive in primitives {
-        // The editor paints no callbacks of its own.
-        let Primitive::Mesh(mesh) = &primitive.primitive else {
-            continue;
-        };
-        let clip = primitive.clip_rect;
-        let left = (clip.min.x * pixels_per_point)
-            .floor()
-            .clamp(0.0, physical[0] as f32) as i32;
-        let top = (clip.min.y * pixels_per_point)
-            .floor()
-            .clamp(0.0, physical[1] as f32) as i32;
-        let right = (clip.max.x * pixels_per_point)
-            .ceil()
-            .clamp(0.0, physical[0] as f32) as i32;
-        let bottom = (clip.max.y * pixels_per_point)
-            .ceil()
-            .clamp(0.0, physical[1] as f32) as i32;
-        if right <= left || bottom <= top || mesh.indices.is_empty() {
-            continue;
-        }
-        draws.push(Draw {
-            texture: mesh.texture_id,
-            scissor: RECT {
-                left,
-                top,
-                right,
-                bottom,
-            },
-            first_vertex: vertices.len() as i32,
-            first_index: indices.len() as u32,
-            index_count: mesh.indices.len() as u32,
-        });
-        vertices.extend_from_slice(&mesh.vertices);
-        indices.extend_from_slice(&mesh.indices);
-    }
-    (vertices, indices, draws)
 }

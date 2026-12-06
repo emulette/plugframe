@@ -82,7 +82,7 @@ pub(crate) fn pointer_on_screen(_window: &WindowContext) -> Option<Pos2> {
 /// Whether the mouse is outside the view of `window` with no button held. A held button keeps the pointer: a drag goes
 /// on outside the view, as when the window's edge is dragged.
 pub(crate) fn mouse_left(window: &impl HasWindowHandle) -> bool {
-    if NSEvent::pressedMouseButtons() != 0 {
+    if mouse_pressed() {
         return false;
     }
     with_view(window, |view| {
@@ -205,7 +205,7 @@ pub(crate) fn give_keys_back(window: &impl HasWindowHandle, over: &impl HasWindo
 /// Puts the window of the view of `window` over the window of the view of `over`, as its child, which keeps it in front
 /// and moves it with it; whether both are in windows yet.
 pub(crate) fn float_over(window: &impl HasWindowHandle, over: &impl HasWindowHandle) -> bool {
-    let Some(child) = with_view(window, |view| view.window()).flatten() else {
+    let Some(child) = own_window(window) else {
         return false;
     };
     with_view(over, |view| {
@@ -221,7 +221,7 @@ pub(crate) fn float_over(window: &impl HasWindowHandle, over: &impl HasWindowHan
 /// Moves the window of the view of `window` beside the window of the view of `over`, which opened it, within the
 /// visible frame of the screen that one is on; baseview opens a window in the middle of the screen, over the editor.
 pub(crate) fn place_beside(window: &impl HasWindowHandle, over: &impl HasWindowHandle) {
-    let Some(own) = with_view(window, |view| view.window()).flatten() else {
+    let Some(own) = own_window(window) else {
         return;
     };
     let Some((parent, screen)) = with_view(over, |view| {
@@ -346,7 +346,7 @@ pub(crate) fn place_popup(
     size: Vec2,
     under_popup: bool,
 ) -> bool {
-    let Some(own) = with_view(window, |view| view.window()).flatten() else {
+    let Some(own) = own_window(window) else {
         return false;
     };
     let Some((parent, anchor)) = with_view(opener, |view| {

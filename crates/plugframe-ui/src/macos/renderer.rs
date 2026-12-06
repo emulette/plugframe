@@ -28,7 +28,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use baseview::{HandlerError, WindowContext, WindowSize, WindowWaker};
 use block2::RcBlock;
-use egui::epaint::{ImageDelta, Primitive, Vertex};
+use egui::epaint::{ImageDelta, Vertex};
+
+use crate::meshes::gather;
 use egui::{Context, FullOutput, TextureFilter, TextureId, TextureOptions, TextureWrapMode};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -194,15 +196,6 @@ struct Texture {
     sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
 }
 
-/// One mesh of a frame, in the frame's shared vertex and index buffers.
-struct Draw {
-    texture: TextureId,
-    scissor: MTLScissorRect,
-    vertex_offset: usize,
-    index_offset: usize,
-    index_count: usize,
-}
-
 pub(crate) struct Renderer {
     gpu: Rc<Gpu>,
     layer: Retained<CAMetalLayer>,
@@ -299,8 +292,11 @@ impl Renderer {
                     .newTextureWithDescriptor(&descriptor)
                     .ok_or(NoMetal)?;
                 let sampler = self.gpu.sampler(delta.options)?;
-                self.textures.insert(id, Texture { texture, sampler });
-                let texture = self.textures.get(&id).ok_or(NoMetal)?;
+                let texture = self
+                    .textures
+                    .entry(id)
+                    .insert_entry(Texture { texture, sampler })
+                    .into_mut();
                 (0, 0, &texture.texture)
             }
         };
@@ -314,7 +310,7 @@ impl Renderer {
                 depth: 1,
             },
         };
-        let pointer = NonNull::new(bytes.as_ptr().cast_mut().cast::<c_void>()).ok_or(NoMetal)?;
+        let pointer = NonNull::from(bytes).cast::<c_void>();
         // SAFETY: `bytes` holds `width` × `height` texels of 4 bytes, rows packed, and the region lies within the
         // texture: egui sends patches within the texture it set before.
         unsafe {
@@ -380,8 +376,7 @@ impl Renderer {
                 physical[1] as f32 / pixels_per_point,
             ];
             encoder.setRenderPipelineState(&self.gpu.pipeline);
-            let screen_pointer =
-                NonNull::new(screen.as_ptr().cast_mut().cast::<c_void>()).ok_or(NoMetal)?;
+            let screen_pointer = NonNull::from(&screen).cast::<c_void>();
             // SAFETY: the buffers and bytes outlive the encoding, and the indices bound below are the ones the
             // shaders read: the vertices at 0, the screen size at 1, the texture and sampler at 0.
             unsafe {
@@ -391,8 +386,15 @@ impl Renderer {
                     let Some(texture) = self.textures.get(&draw.texture) else {
                         continue;
                     };
-                    encoder.setScissorRect(draw.scissor);
-                    encoder.setVertexBufferOffset_atIndex(draw.vertex_offset, 0);
+                    let [left, top, right, bottom] = draw.clip.map(|edge| edge as usize);
+                    encoder.setScissorRect(MTLScissorRect {
+                        x: left,
+                        y: top,
+                        width: right - left,
+                        height: bottom - top,
+                    });
+                    encoder
+                        .setVertexBufferOffset_atIndex(draw.first_vertex * size_of::<Vertex>(), 0);
                     encoder.setFragmentTexture_atIndex(Some(&texture.texture), 0);
                     encoder.setFragmentSamplerState_atIndex(Some(&texture.sampler), 0);
                     encoder
@@ -401,7 +403,7 @@ impl Renderer {
                             draw.index_count,
                             MTLIndexType::UInt32,
                             &index_buffer,
-                            draw.index_offset,
+                            draw.first_index * size_of::<u32>(),
                         );
                 }
             }
@@ -456,7 +458,7 @@ impl Renderer {
 
     /// A buffer holding a copy of `data`.
     fn buffer<T>(&self, data: &[T]) -> Result<Retained<ProtocolObject<dyn MTLBuffer>>, NoMetal> {
-        let pointer = NonNull::new(data.as_ptr().cast_mut().cast::<c_void>()).ok_or(NoMetal)?;
+        let pointer = NonNull::from(data).cast::<c_void>();
         // SAFETY: `pointer` points to `size_of_val(data)` readable bytes, copied before the call returns.
         unsafe {
             self.gpu.device.newBufferWithBytes_length_options(
@@ -473,53 +475,4 @@ impl Drop for Renderer {
     fn drop(&mut self) {
         self.layer.removeFromSuperlayer();
     }
-}
-
-/// The meshes of `primitives` in one vertex and one index list, and how to draw each: its texture, its clip rectangle
-/// in pixels within `physical`, and where it is in the lists. Meshes clipped away entirely are left out.
-fn gather(
-    primitives: &[egui::ClippedPrimitive],
-    pixels_per_point: f32,
-    physical: [u32; 2],
-) -> (Vec<Vertex>, Vec<u32>, Vec<Draw>) {
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-    let mut draws = Vec::new();
-    for primitive in primitives {
-        // The editor paints no callbacks of its own.
-        let Primitive::Mesh(mesh) = &primitive.primitive else {
-            continue;
-        };
-        let clip = primitive.clip_rect;
-        let left = (clip.min.x * pixels_per_point)
-            .floor()
-            .clamp(0.0, physical[0] as f32) as usize;
-        let top = (clip.min.y * pixels_per_point)
-            .floor()
-            .clamp(0.0, physical[1] as f32) as usize;
-        let right = (clip.max.x * pixels_per_point)
-            .ceil()
-            .clamp(0.0, physical[0] as f32) as usize;
-        let bottom = (clip.max.y * pixels_per_point)
-            .ceil()
-            .clamp(0.0, physical[1] as f32) as usize;
-        if right <= left || bottom <= top || mesh.indices.is_empty() {
-            continue;
-        }
-        draws.push(Draw {
-            texture: mesh.texture_id,
-            scissor: MTLScissorRect {
-                x: left,
-                y: top,
-                width: right - left,
-                height: bottom - top,
-            },
-            vertex_offset: vertices.len() * size_of::<Vertex>(),
-            index_offset: indices.len() * size_of::<u32>(),
-            index_count: mesh.indices.len(),
-        });
-        vertices.extend_from_slice(&mesh.vertices);
-        indices.extend_from_slice(&mesh.indices);
-    }
-    (vertices, indices, draws)
 }

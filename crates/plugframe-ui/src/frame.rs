@@ -51,9 +51,7 @@ impl<S> AskedMenu<S> {
     /// Chooses the item at `index` among `items`, as the user does: the frame's `chosen` gets its value, `state` and
     /// `context`. An index of no choice, as a note's, chooses nothing, as closing the menu does.
     pub fn choose(self, index: usize, state: &mut S, context: &EditorContext) {
-        if matches!(self.items.get(index), Some(Item::Choice { .. })) {
-            (self.chosen)(index, state, context);
-        }
+        (self.chosen)(index, state, context);
     }
 
     /// Shows the system's menu in `window`, and has `chosen` take the item the user chose, if any.

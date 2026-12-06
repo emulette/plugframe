@@ -53,7 +53,7 @@ pub(crate) struct Sizing {
 }
 
 /// Whether two sizes in logical pixels are the same to the window, which rounds them to its pixels.
-fn same(a: Vec2, b: Vec2) -> bool {
+pub(crate) fn same(a: Vec2, b: Vec2) -> bool {
     (a - b).abs().max_elem() <= 0.5
 }
 

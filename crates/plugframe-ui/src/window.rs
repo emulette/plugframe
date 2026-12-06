@@ -59,7 +59,7 @@ use crate::platform::typing;
 use crate::platform::view;
 use crate::platform::view::ParentView;
 use crate::popups::{Group, Shown};
-use crate::resizing::{Asker, Learnt, Sizing};
+use crate::resizing::{Asker, Learnt, Sizing, same};
 use crate::scaling::Scaling;
 
 /// How often the window looks for a frame egui asked for after a delay, and for parameters the host changed.
@@ -185,7 +185,7 @@ pub(crate) fn open<S: 'static>(
     )?;
     window.show().map_err(not_opened)?;
     Ok(Box::new(Opened {
-        window: RefCell::new(Some(window)),
+        window,
         #[cfg(target_os = "macos")]
         parent: ParentView(parent.0),
         beside,
@@ -247,9 +247,9 @@ pub(crate) fn failed(error: baseview::Error) -> PluginError {
     error.to_string().into()
 }
 
-/// An open window in the host's view, closed when dropped, with the windows it opened beside it.
+/// An open window in the host's view, closed when dropped, first, with the windows it opened beside it.
 struct Opened {
-    window: RefCell<Option<Window>>,
+    window: Window,
     /// The host's view the window is in.
     #[cfg(target_os = "macos")]
     parent: ParentView,
@@ -260,29 +260,21 @@ struct Opened {
 
 impl OpenEditor for Opened {
     fn set_size(&self, width: f64, height: f64) -> Result<(), PluginError> {
-        if let Some(window) = self.window.borrow().as_ref() {
-            // A size the editor asked for is already its own, and resizing to it does nothing.
-            window
-                .resize(LogicalSize::new(width, height))
-                .map_err(failed)?;
-        }
-        Ok(())
+        // A size the editor asked for is already its own, and resizing to it does nothing.
+        self.window
+            .resize(LogicalSize::new(width, height))
+            .map_err(failed)
     }
 
     fn set_scale(&self, scale: f64) -> Result<(), PluginError> {
-        if let Some(window) = self.window.borrow().as_ref() {
-            window
-                .suggest_fallback_scale_factor(scale)
-                .map_err(failed)?;
-        }
-        Ok(())
+        self.window
+            .suggest_fallback_scale_factor(scale)
+            .map_err(failed)
     }
 
     /// Shows the editor, and the windows it opened beside it.
     fn show(&self) -> Result<(), PluginError> {
-        if let Some(window) = self.window.borrow().as_ref() {
-            window.show().map_err(failed)?;
-        }
+        self.window.show().map_err(failed)?;
         for beside in self
             .beside
             .borrow()
@@ -304,10 +296,7 @@ impl OpenEditor for Opened {
         {
             beside.window.hide().map_err(failed)?;
         }
-        if let Some(window) = self.window.borrow().as_ref() {
-            window.hide().map_err(failed)?;
-        }
-        Ok(())
+        self.window.hide().map_err(failed)
     }
 
     /// Takes the key while a field of the editor is typed in, or the editor took the keys with `Frame::take_keys`, as its
@@ -318,14 +307,6 @@ impl OpenEditor for Opened {
         return self.keys.get() && view::pass_key(&self.parent);
         #[cfg(windows)]
         self.keys.get()
-    }
-}
-
-impl Drop for Opened {
-    fn drop(&mut self) {
-        if let Some(window) = self.window.borrow_mut().take() {
-            window.close();
-        }
     }
 }
 
@@ -781,7 +762,7 @@ impl<S: 'static> EditorWindow<S> {
             .filter(|_| !matches!(self.kind, Kind::Popup { .. }))
         {
             // A size the window has already brings no answer from the host.
-            if self.is_editor() && (size - in_view).abs().max_elem() > 0.5 {
+            if self.is_editor() && !same(size, in_view) {
                 self.sizing.asking(asker, size, in_view);
             }
             // In the host's view the host is asked for the new size, and the view takes it once the host agrees; a

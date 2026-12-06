@@ -15,6 +15,7 @@ mod errors;
 mod frame;
 mod input;
 mod menu;
+mod meshes;
 mod placing;
 #[cfg(target_os = "macos")]
 #[path = "macos/mod.rs"]

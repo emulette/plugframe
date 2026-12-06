@@ -19,7 +19,7 @@ use raw_window_handle::{
 };
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    ClientToScreen, GetMonitorInfoW, IntersectRect, MONITOR_DEFAULTTONEAREST,
+    ClientToScreen, GetMonitorInfoW, HMONITOR, IntersectRect, MONITOR_DEFAULTTONEAREST,
     MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromRect, MonitorFromWindow, ScreenToClient,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -136,18 +136,7 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
                 right: corner.x + content.right,
                 bottom: corner.y + content.bottom,
             };
-            let mut monitor = MONITORINFO {
-                cbSize: size_of::<MONITORINFO>() as u32,
-                ..MONITORINFO::default()
-            };
-            if !GetMonitorInfoW(
-                MonitorFromWindow(root, MONITOR_DEFAULTTONEAREST),
-                &mut monitor,
-            )
-            .as_bool()
-            {
-                return None;
-            }
+            let monitor = monitor_info(MonitorFromWindow(root, MONITOR_DEFAULTTONEAREST))?;
             // A maximised window reaches past the work area by its borders: only what is on the work area is around
             // the view.
             let mut on_work = RECT::default();
@@ -237,32 +226,20 @@ pub(crate) fn place_beside(window: &impl HasWindowHandle, over: &impl HasWindowH
     let (Some(own), Some(over)) = (hwnd(window), hwnd(over)) else {
         return;
     };
-    let rect = |rect: RECT| {
-        Rect::from_min_max(
-            pos2(rect.left as f32, rect.top as f32),
-            pos2(rect.right as f32, rect.bottom as f32),
-        )
-    };
     in_dpi_of(own, || {
         // SAFETY: both windows are alive while their handles are; the rectangles and the monitor's information are
         // written for the calls alone.
         unsafe {
             let root = GetAncestor(over, GA_ROOT);
             let (mut outer, mut parent) = (RECT::default(), RECT::default());
-            let mut monitor = MONITORINFO {
-                cbSize: size_of::<MONITORINFO>() as u32,
-                ..MONITORINFO::default()
-            };
-            if GetWindowRect(own, &mut outer).is_err()
-                || GetWindowRect(root, &mut parent).is_err()
-                || !GetMonitorInfoW(
-                    MonitorFromWindow(root, MONITOR_DEFAULTTONEAREST),
-                    &mut monitor,
-                )
-                .as_bool()
-            {
+            let monitor = monitor_info(MonitorFromWindow(root, MONITOR_DEFAULTTONEAREST));
+            let (Ok(()), Ok(()), Some(monitor)) = (
+                GetWindowRect(own, &mut outer),
+                GetWindowRect(root, &mut parent),
+                monitor,
+            ) else {
                 return;
-            }
+            };
             // A window moved onto a monitor of another DPI takes the size of that DPI as it moves: placed again at it.
             for _ in 0..2 {
                 let size = rect(outer).size();
@@ -282,6 +259,18 @@ pub(crate) fn place_beside(window: &impl HasWindowHandle, over: &impl HasWindowH
             }
         }
     });
+}
+
+/// The information of `monitor`; `None` when Windows gives none.
+fn monitor_info(monitor: HMONITOR) -> Option<MONITORINFO> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..MONITORINFO::default()
+    };
+    // SAFETY: the information is written for the call alone.
+    unsafe { GetMonitorInfoW(monitor, &mut info) }
+        .as_bool()
+        .then_some(info)
 }
 
 /// `rect` as a rectangle of egui's.
@@ -326,18 +315,10 @@ pub(crate) fn place_popup(
                 right: anchor.max.x as i32,
                 bottom: anchor.max.y as i32,
             };
-            let mut monitor = MONITORINFO {
-                cbSize: size_of::<MONITORINFO>() as u32,
-                ..MONITORINFO::default()
-            };
-            if !GetMonitorInfoW(
-                MonitorFromRect(&on_screen, MONITOR_DEFAULTTONEAREST),
-                &mut monitor,
-            )
-            .as_bool()
-            {
+            let Some(monitor) = monitor_info(MonitorFromRect(&on_screen, MONITOR_DEFAULTTONEAREST))
+            else {
                 return false;
-            }
+            };
             let work = rect(monitor.rcWork);
             let placed = if under_popup {
                 placing::under_popup(work, anchor, size * scale, placing::MARGIN * scale)
@@ -475,16 +456,9 @@ pub(crate) fn dress_app_window(window: &WindowContext) -> Icons {
         unsafe {
             let dpi = GetDpiForWindow(hwnd);
             let mut outer = RECT::default();
-            let mut monitor = MONITORINFO {
-                cbSize: size_of::<MONITORINFO>() as u32,
-                ..MONITORINFO::default()
-            };
             if GetWindowRect(hwnd, &mut outer).is_ok()
-                && GetMonitorInfoW(
-                    MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY),
-                    &mut monitor,
-                )
-                .as_bool()
+                && let Some(monitor) =
+                    monitor_info(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY))
             {
                 let width = outer.right - outer.left;
                 let height = outer.bottom - outer.top;
