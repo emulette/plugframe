@@ -124,12 +124,12 @@ bool plugframe_parameter_label(const PfPlugin* plugin, uint32_t index, uint32_t 
 uint32_t plugframe_parameter_group(const PfPlugin* plugin, uint32_t index);
 /// Writes the name of the group numbered group, nul-terminated; whether there is one and it fit.
 bool plugframe_group_name(const PfPlugin* plugin, uint32_t group, char* buffer, size_t capacity);
-/// Writes the plain value as text, without the unit, nul-terminated; whether it fit.
 /// The plugin's factory presets: how many, the name of the one at index (nul-terminated, whether it fit), and setting
 /// the parameters to it on the main thread, after which the glue gives the host the values and checks the latency.
 uint32_t plugframe_preset_count(const PfPlugin* plugin);
 bool plugframe_preset_name(const PfPlugin* plugin, uint32_t index, char* buffer, size_t capacity);
 bool plugframe_apply_preset(const PfPlugin* plugin, uint32_t index);
+/// Writes the plain value as text, without the unit, nul-terminated; whether it fit.
 bool plugframe_parameter_text(const PfPlugin* plugin, uint32_t index, double value, char* buffer, size_t capacity);
 bool plugframe_parameter_parse(const PfPlugin* plugin, uint32_t index, const char* text, double* value);
 double plugframe_parameter_value(const PfPlugin* plugin, uint32_t index);

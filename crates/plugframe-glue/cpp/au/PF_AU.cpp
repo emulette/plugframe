@@ -507,9 +507,6 @@ protected:
 	bool ShouldBypassEffect() AUSDK_RTSAFE override { return false; }
 
 private:
-	/// The parameters give a new latency. An AU host does not prepare the unit again for it, as a VST3 host does: it
-	/// reads the new latency and goes on rendering. So an initialized unit makes its processor again now, with the new
-	/// latency, before the host reads it.
 	/// Gives the element the parameters' values as plugframe holds them, after a state or a preset set them, telling the
 	/// host's listeners of each when notify, and checks the latency.
 	void TakeValues(bool notify)
@@ -528,6 +525,9 @@ private:
 			LatencyChanged();
 	}
 
+	/// The parameters give a new latency. An AU host does not prepare the unit again for it, as a VST3 host does: it
+	/// reads the new latency and goes on rendering. So an initialized unit makes its processor again now, with the new
+	/// latency, before the host reads it.
 	void LatencyChanged()
 	{
 		if (IsInitialized())

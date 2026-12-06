@@ -42,6 +42,7 @@ mod pluginval;
 mod vst3_validator;
 
 use std::env;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -55,7 +56,18 @@ struct Arguments {
     aax_sdk: Option<PathBuf>,
 }
 
-fn main() -> Result<ExitCode, String> {
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            // A failure to write the error leaves the exit code to report it.
+            let _ = writeln!(io::stderr(), "error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
     let arguments = parse(env::args().skip(1).collect())?;
     let package = package::find(arguments.package.as_deref())?;
     match arguments.command.as_str() {
@@ -85,7 +97,7 @@ fn main() -> Result<ExitCode, String> {
         }
         _ => return Err(errors::USAGE.to_owned()),
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(())
 }
 
 /// The arguments after the program's name; cargo passes `plugframe` first when run as `cargo plugframe`. Any argument

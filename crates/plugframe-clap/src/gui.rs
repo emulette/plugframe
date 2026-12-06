@@ -33,8 +33,7 @@ const API: GuiApiType<'static> = GuiApiType::COCOA;
 #[cfg(windows)]
 const API: GuiApiType<'static> = GuiApiType::WIN32;
 
-/// The editor as the main thread holds it, from the host's creating it to its destroying it.
-#[derive(Default)]
+/// The plugin's editor, made once for the instance, and the window it is open in.
 pub(crate) struct Gui {
     editor: RefCell<Option<Box<dyn Editor>>>,
     open: RefCell<Option<Box<dyn OpenEditor>>>,
@@ -76,6 +75,16 @@ fn is_embedded(configuration: &GuiConfiguration) -> bool {
     configuration.api_type == API && !configuration.is_floating
 }
 
+impl Gui {
+    pub(crate) fn new(editor: Option<Box<dyn Editor>>) -> Self {
+        Self {
+            editor: RefCell::new(editor),
+            open: RefCell::default(),
+            sizing: Rc::default(),
+        }
+    }
+}
+
 impl<P: ClapPlugin> MainThread<'_, P> {
     /// The editor's limits for the host's resizing, while the host has created it.
     fn resize_limits(&self) -> Option<ResizeLimits> {
@@ -85,11 +94,11 @@ impl<P: ClapPlugin> MainThread<'_, P> {
 
 impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
     fn is_api_supported(&self, configuration: GuiConfiguration) -> bool {
-        self.shared.has_editor && is_embedded(&configuration)
+        self.gui.editor.borrow().is_some() && is_embedded(&configuration)
     }
 
     fn get_preferred_api(&self) -> Option<GuiConfiguration<'_>> {
-        self.shared.has_editor.then_some(GuiConfiguration {
+        self.gui.editor.borrow().is_some().then_some(GuiConfiguration {
             api_type: API,
             is_floating: false,
         })
@@ -99,11 +108,10 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
         if !is_embedded(&configuration) {
             return Err(PluginError::Message(errors::GUI_API));
         }
-        let mut editor = self.gui.editor.borrow_mut();
-        if editor.is_none() {
-            *editor = self.shared.instance.plugin.editor();
-        }
-        let (width, height) = editor
+        let (width, height) = self
+            .gui
+            .editor
+            .borrow()
             .as_ref()
             .ok_or(PluginError::Message(errors::GUI_NONE))?
             .size();
@@ -510,7 +518,6 @@ mod tests {
             active: AtomicBool::new(false),
             key: Default::default(),
             edits: Arc::new(crate::edits::Edits::new()),
-            has_editor: true,
         };
         let main_thread = MainThread {
             shared: &shared,
@@ -518,7 +525,7 @@ mod tests {
             host: unsafe { HostMainThreadHandle::from_raw(raw) },
             latency: None,
             params: None,
-            gui: Gui::default(),
+            gui: Gui::new(shared.instance.plugin.editor()),
         };
         let configuration = GuiConfiguration {
             api_type: API,

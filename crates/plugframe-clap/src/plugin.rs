@@ -75,7 +75,6 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
     fn new_shared(host: HostSharedHandle<'_>) -> Result<Shared<'_, P>, PluginError> {
         logging::init::<P>("CLAP");
         let instance = Instance::<P>::new();
-        let has_editor = instance.plugin.editor().is_some();
         Ok(Shared {
             instance,
             host,
@@ -83,7 +82,6 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             active: AtomicBool::new(false),
             key: KeyPort::default(),
             edits: Arc::new(Edits::new()),
-            has_editor,
         })
     }
 
@@ -98,7 +96,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             host,
             latency,
             params,
-            gui: Gui::default(),
+            gui: Gui::new(shared.instance.plugin.editor()),
         })
     }
 }
@@ -114,8 +112,6 @@ pub struct Shared<'a, P: ClapPlugin> {
     pub(crate) key: KeyPort,
     /// The editor's edits on their way to the host.
     pub(crate) edits: Arc<Edits>,
-    /// The plugin gives an editor.
-    pub(crate) has_editor: bool,
 }
 
 impl<'a, P: ClapPlugin> PluginShared<'a> for Shared<'a, P> {}

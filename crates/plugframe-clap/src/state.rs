@@ -94,6 +94,7 @@ mod tests {
 
     use super::*;
     use crate::errors;
+    use crate::gui::Gui;
     use crate::plugin::Shared;
 
     /// The flags of the rescans the host was asked for.
@@ -234,7 +235,6 @@ mod tests {
             active: AtomicBool::new(false),
             key: Default::default(),
             edits: Arc::new(crate::edits::Edits::new()),
-            has_editor: false,
         };
         // SAFETY: as above.
         let host = unsafe { HostMainThreadHandle::from_raw(raw) };
@@ -243,7 +243,7 @@ mod tests {
             params: host.get_extension(),
             host,
             latency: None,
-            gui: Default::default(),
+            gui: Gui::new(None),
         };
         shared.instance.parameters.set_plain(0usize, 3.0);
         let mut saved = Vec::new();
