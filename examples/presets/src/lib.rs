@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use plugframe::{
     Block, Editor, Param, Parameter, Parameters, Plugin, PluginError, Preset, Processor, Range,
-    Settings, Setup, Smoothed, support_folder,
+    Settings, Setup, Smoothed, Tail, support_folder,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -111,6 +111,9 @@ pub const DEFAULT_FILE: &str = "Default.preset";
 /// How long a setting takes to move to a new value.
 pub const RAMP_SECONDS: f64 = 0.01;
 
+/// How far below full scale the low-pass's output counts as silent: 120 dB.
+const SILENT: f64 = 1e-6;
+
 /// The saturator.
 pub struct Saturator;
 
@@ -159,6 +162,13 @@ impl Plugin for Saturator {
             output: ramp(linear(parameters.value(OUTPUT))),
             low_pass: vec![0.0; setup.channels],
         })
+    }
+
+    /// The low-pass's last output dying away: it falls by a factor of e every `sample_rate / (2π · tone)` samples, and
+    /// counts as silent 120 dB down.
+    fn tail(&self, setup: &Setup, parameters: &Parameters) -> Tail {
+        let per_sample = std::f64::consts::TAU * parameters.value(TONE) / setup.sample_rate;
+        Tail::Samples((-SILENT.ln() / per_sample).ceil() as u32)
     }
 
     fn editor(&self) -> Option<Box<dyn Editor>> {

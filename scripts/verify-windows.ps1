@@ -3,7 +3,7 @@
 # helper the bundle tests load them with, builds the probe's bundles (and, given the AAX SDK, its AAX) and the
 # examples' and the template's VST3 and CLAP bundles, runs the format validators and `plughost check` on them, then
 # every test, formatting, Clippy, documentation and dependency check.
-# Stops at the first failure.
+# Stops at the first failure, and at a warning of `plughost check`.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 
@@ -20,12 +20,18 @@ try {
     $plughostVersion = '0.2.9'
     $plughost = Join-Path $root 'target/plughost/bin/plughost.exe'
     Invoke-Step 'cargo' @('install', '--locked', '--quiet', 'plughost-cli', '--version', $plughostVersion, '--root', 'target/plughost')
+    function Invoke-Check {
+        param([string[]]$Arguments)
+        Invoke-Step 'python' (@('scripts/plughost_check.py', $plughost) + $Arguments)
+    }
+    # The states the probe's 0.1.0 saved, which each format's check restores into the probe.
+    $states = 'tools/probe/tests/it/states/0.1.0'
     # The probe, which has every feature: every format and every check.
     $probe = 'plugframe Probe'
     Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', 'plugframe-probe')
     Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'validate', '--package', 'plugframe-probe')
-    Invoke-Step $plughost @('check', "target/bundles/$probe.vst3")
-    Invoke-Step $plughost @('check', "target/bundles/$probe.clap")
+    Invoke-Check @('--state', "$states/vst3.state", "target/bundles/$probe.vst3")
+    Invoke-Check @('--state', "$states/clap.state", "target/bundles/$probe.clap")
     # The AAX SDK is the developer's own download from Avid; without it the AAX builds are left out.
     if ($env:AAX_SDK_DIR) {
         Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-probe')
@@ -50,8 +56,8 @@ try {
         $package, $name = $example
         Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package)
         Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'validate', '--package', $package)
-        Invoke-Step $plughost @('check', "target/bundles/$name.vst3")
-        Invoke-Step $plughost @('check', "target/bundles/$name.clap")
+        Invoke-Check @("target/bundles/$name.vst3")
+        Invoke-Check @("target/bundles/$name.clap")
     }
     Invoke-Step 'cargo' @('test', '--workspace', '--locked')
     Invoke-Step 'cargo' @('fmt', '--all', '--', '--check')
