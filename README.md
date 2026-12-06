@@ -121,8 +121,8 @@ Font Licence 1.0) unless `plugframe-ui`'s `default-fonts` feature is off; and an
   within limits, zoom, system menus and dialogs, windows beside the host's (`Frame::open_window`) and popups outside
   the editor (`Frame::open_popup`). An app opens the same editor in a window of its own (`EguiEditor::run`).
 
-The [API documentation](https://docs.rs/plugframe/0.1.7/plugframe/) and
-[llms.txt](https://github.com/emulette/plugframe/blob/v0.1.7/llms.txt) give the details of each.
+The [API documentation](https://docs.rs/plugframe/0.1.7/plugframe/) gives the details of each, and
+[llms.txt](https://github.com/emulette/plugframe/blob/v0.1.7/llms.txt) indexes it.
 
 ### Hosts
 

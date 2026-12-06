@@ -22,6 +22,6 @@ and the editor. `cargo plugframe bundle` makes the `.vst3` bundle and `cargo plu
 Steinberg's validator and pluginval.
 
 plugframe 0.1.7 builds for macOS on Apple Silicon and Windows x64 with Rust 1.99 or newer. The
-[README](https://github.com/emulette/plugframe/blob/v0.1.7/README.md) has the whole picture, and [`llms.txt`](https://github.com/emulette/plugframe/blob/v0.1.7/llms.txt) the API's contract.
+[README](https://github.com/emulette/plugframe/blob/v0.1.7/README.md) has the whole picture, and the [API documentation](https://docs.rs/plugframe/0.1.7/plugframe/) the details.
 
 Licensed under either the Apache License, Version 2.0 or the MIT license, at your option.

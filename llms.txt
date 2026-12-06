@@ -2,239 +2,82 @@
 
 > Rust framework for audio effect plugins: VST3, CLAP, Audio Unit v2 and AAX, with egui editors.
 
-This reference describes plugframe 0.1.7 and requires Rust 1.99 or newer.
-
-Plugins are effects with one main input and output, mono or stereo, processed in place on 32-bit samples. Supported
-targets are `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are macOS's. Development uses Rust 1.99.
+This index describes plugframe 0.1.7 (Rust 1.99 or newer). The API documentation holds each item's contract; this file
+covers what spans several items.
 
 ## Entry points
 
-- [Overview, setup and what is not supported](README.md)
-- [The start guide and template](template/README.md)
-- Examples, each one idea with a how-to: [gain](examples/gain/README.md) (the first plugin),
-  [meter](examples/meter/README.md) (a worker thread, redraw on data, project-only state),
-  [lookahead](examples/lookahead/README.md) (latency, starts_over, tail, delayed input, processing AudioSuite),
-  [analysis](examples/analysis/README.md) (analysis AudioSuite), [ducker](examples/ducker/README.md) (a key input, on an
-  insert and in AudioSuite), [presets](examples/presets/README.md) (factory, default, user presets, A/B),
-  [window](examples/window/README.md) (the editor in an app's window of its own, files dropped on it)
-- [The probe](tools/probe/src/lib.rs): every feature in one plugin, for checking plugframe, not for learning
-- [Plugin API](crates/plugframe/src/lib.rs)
+- [Overview, installation, capabilities and host quirks](README.md)
+- [Start guide and template](template/README.md)
+- Examples, one idea each: [gain](examples/gain/README.md) (the first plugin), [meter](examples/meter/README.md)
+  (a worker thread, redraw on data), [lookahead](examples/lookahead/README.md) (latency, tail, delayed input),
+  [analysis](examples/analysis/README.md) (analysis AudioSuite), [ducker](examples/ducker/README.md) (a key input),
+  [presets](examples/presets/README.md) (factory, default and user presets, A/B), [window](examples/window/README.md)
+  (the editor in an app's own window)
+- [Plugin API](https://docs.rs/plugframe/0.1.7/plugframe/), [editor API](https://docs.rs/plugframe-ui/0.1.7/plugframe_ui/)
+- [`cargo plugframe` commands and manifest keys](crates/cargo-plugframe/src/main.rs)
+- [The probe](tools/probe/src/lib.rs): every feature in one plugin, for checking plugframe rather than learning it
 - [Changes](CHANGELOG.md)
 
-## Writing a plugin
+## Shape of a plugin
 
-- Implement `plugframe::Plugin`: `NAME`, `VENDOR`, `VERSION`, `PARAMETERS` (a `&'static [Parameter]`, built with
-  `Parameter::new(id, name, Range, default)` and `with_unit`, `with_short_name`, `with_automation`, `with_decimals`,
-  `with_text(format, parse)` for the plugin's own text, `with_group(name)` for the group hosts list it in (a VST3 unit,
-  a CLAP module, an AU clump; `Parameters::groups` lists them), `excluded_from_presets` for a setting presets leave as
-  it is; `Range` is `Linear`, `Logarithmic` (above 0, as a frequency), `Skewed { factor }`, `Steps`, `Toggle` or
-  `Choice`; a range that cannot map its values fails the build), `new`, and `processor`, which allocates on the main
-  thread before processing starts. Optional: `set_role` (an AAX instance's `Role`, AudioSuite or analysis, before it
-  processes or opens its editor), `initial_values` (where a new instance's parameters start, as a user's default preset;
-  hosts still reset a parameter to its declared default), `latency`, `tail`, `save` and `restore` for state beside the
-  parameters, `PRESETS` (factory presets, `Preset::new(name, &[(id, plain)])`, the rest at their defaults; an unknown id
-  or two presets of one name fail the build; VST3 hosts list them as programs, with a program change parameter after the
-  bypass that is at the preset chosen last, in the host or the editor, and, once a preset is chosen or a state restored,
-  leaves the parameters as they are when set to the one it is at; CLAP hosts through a preset-discovery provider, each
-  preset's load key its name; AU hosts as factory presets; and the editor applies one with `context.apply_preset`),
-  `state_matches` (whether restoring a saved state would leave the plugin's settings as they are, for Pro Tools'
-  Compare; by default whether `save` gives the same bytes), `editor`, `analysis`, `LOG_CRATES`, `GAIN_REDUCTION_METER`
-  (shows the host the gain the processor lowers, from `Processor::gain_reduction`: Pro Tools' gain reduction meter, for
-  AAX, which takes 1 less the gain, from 0 for none toward 1), `SIDECHAIN` (a key input, mono or stereo, and in AAX
-  mono, which the processor reads as `Block::key`, in step with the block and not delayed by the latency; `None` while
-  the host gives no key). An AAX .tfx preset holds a project's state, so `restore` gets a project's bytes as a
-  `StateKind::Preset`: take from them what a preset holds. A `restore` that fails leaves the parameters at the state's
-  values, which every format tells the host, and the host is told of the failure. `host_context(context)` gives, on the host's main thread, the
-  instance's `EditorContext` outside its editor (AAX only, as the instance is set up), whose edits reach the host as the
-  editor's; keep it on that thread, as in a `thread_local` by instance. An analysis AudioSuite instance's run is one
-  Analyze, Render or preview: `Analysis::begin_run` comes before its first pass, and `end_run` after its last, analysis
-  or render, on the host's main thread, so what `end_run` sets takes effect from the next run on. An AudioSuite
-  instance's blocks neither play nor have a position: each clip starts over from a new processor.
-- Name each parameter with a typed handle made from the list as a constant: `const GAIN: Param<f64> =
-  Param::new(&PARAMETERS, 0)`; `f64` reads a linear, logarithmic or skewed range, `i32` steps, `bool` a toggle, `usize`
-  a choice's index, and a type that does not fit the range fails the build. `Param::bypass(&PARAMETERS)` is the host
-  bypass. `value(param)` and `set_value(param, value)` read and set it as its type, on `Parameters`, `Block` and
-  `EditorContext`; a handle stands for its index wherever plugframe takes one.
-- A parameter's `id` is what sessions save; its numeric id in VST3, CLAP and AU is the id's FNV-1a hash below 2^31. Ids
-  must stay the same across versions, and two parameters may not share a numeric id, nor take the id `bypass`: such a
-  plugin does not build. `Automation::ChangesLatency` makes a parameter not automatable and tells the host the new
-  latency when it changes; the processor made next has it, at once in an AU. The processor reads parameters once a
-  block, not sample by sample. A host's change at a frame within a block (a VST3 queue's point, a CLAP event's time,
-  an AU's buffer offset or scheduled event) splits the block there, and the processor gets each part with the values
-  from its start; changes at one frame are one split, taking effect in the host's order. A block splits at most 32
-  times: the changes after the 32nd split take effect at it, earlier than asked. A change of a parameter that changes
-  the latency takes effect at once. AAX takes a change at the start of its buffer.
-- `Processor::process(&mut self, block: &mut Block)` and `Processor::reset(&mut self)`, which clears delay lines and
-  tails as a host's reset asks, and `Processor::gain_reduction(&self)` (the most the last block lowered the gain, in dB,
-  6 for 6 dB down; a block split at automation gives the most of its parts, a bypassed part none), must not allocate,
-  free, lock, block, log or do I/O. `Block` gives the channels to process in place, `value(param)`, `plain(index)` and
-  `normalized(index)` of the plugin's parameters, the `Transport` (playing, recording, looping, position, tempo, `beats`
-  in quarter notes, `bar_start`, `time_signature`, `loop_range` in quarter notes, and the timecode from VST3 and AAX
-  hosts; each `None` where the host gives none), the `ProcessMode`, `bypassed()`, `delayed_input(channel)` (the input
-  delayed by the latency, as the bypass gives it, in step with the output, for a delta or a gain match), and
-  `starts_over()`: the block does not follow on from the last (first after a reset, playback starting, a jump while
-  playing), where a processor whose sound must not depend on where playback started resets itself. Denormals are flushed
-  to zero while it runs. It is made and dropped on the main thread, never in a process call; in `ProcessMode::Offline` a
-  block may wait, as for a worker to make room in a ring. plugframe runs the processor while bypassed and replaces its
-  output with the input delayed by the latency.
-- Helpers for the processing: `Smoothed` ramps a value to each new target; `ring::ring` hands blocks of samples with the
-  plugin's own headers, and `ring::queue` records without samples, from the audio thread to a `Worker` thread without
-  allocating or blocking; `state::compress(bytes, level)` shrinks a large state of the plugin's own; `audit` counts
-  allocations on the audio thread in a test binary; `testing::TestHost::<MyPlugin>::new()` holds an instance as a host
-  does, for the plugin's tests: `with_channels`, `with_host`, `set_role`, `give_host_context`, `activate(sample_rate,
-  max_frames, mode)` (the latency told), `process` and `process_keyed` (a block with a transport, and a key),
-  `change_at`, `gain_reduction`, `latency_changes`, `editor_context`, `save` and `restore`. Each plugin logs to its own
-  file (`~/Library/Logs/<NAME>` on macOS, `%LOCALAPPDATA%\<NAME>\Logs` on Windows) from its crate's `info` up, and from
-  `info` up too for the crates it names in `Plugin::LOG_CRATES` (its screen's or measurement's, as `meter_ui`); a
-  standalone app of the plugin's logs to the same file with `logging::start(name, version, env!("CARGO_CRATE_NAME"),
-  "App")`, or `logging::start_with_crates` for an app of several crates.
-- Export with `plugframe_vst3::export!(T)` (`T: Vst3Plugin`: `CLASS_ID`, `SUBCATEGORIES`), `plugframe_clap::export!(T)`
-  (`T: ClapPlugin`: `ID`, `DESCRIPTION`, `FEATURES` from `plugframe_clap::features`) and `plugframe_glue::export!(T)`
-  for AU and AAX. The crate is a `cdylib` and a `staticlib`.
-- The manifest's `[package.metadata.plugframe]` gives `name` and `bundle-id`, and optionally `formats` (the VST3 and
-  CLAP bundles to make, `["vst3", "clap"]` by default), `copyright` (shown by the macOS bundles and AAX) and `resources`
-  (files from the package's folder every bundle carries in `Contents/Resources`, as third-party notices); `.au` gives
-  `subtype`, `manufacturer`, `vendor`; `.aax` gives `manufacturer`, `product`, `mono`, `stereo`, `vendor` and `category`
-  (`effect`, `eq`, `dynamics`, `pitch-shift`, `reverb`, `delay`, `modulation`, `harmonic`, `noise-reduction`, `dither`
-  or `sound-field`); `audiosuite-mono` and `audiosuite-stereo` for a processing AudioSuite plugin, `analysis` for a
-  plugin with an `Analysis` (an analysis AudioSuite plugin of its own, "<name> Analysis", whose Render leaves the audio
-  as it is), `analysis-renders = true` to make that analysis AudioSuite plugin the plugin's one AudioSuite plugin
-  instead, listed under its name and category, whose Analyze runs the `Analysis` and whose Render runs the processor
-  on each clip, aligned with it (it reads ahead by the latency; its instance's role is `AudioSuite`, with the
-  `host_context` and the runs; not with `audiosuite-mono` and `-stereo`), `short-names` (longest first), and
-  `effect-id` and `analysis-effect-id`, by which Pro Tools keeps the plugin's settings (the bundle id, and it with
-  `.analysis`, by default). Codes are four characters.
+- Targets: `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are macOS-only. Plugins are effects with one
+  main input and output, mono or stereo, and an optional key input (`Plugin::SIDECHAIN`), processed in place on 32-bit
+  samples.
+- A plugin crate is a `cdylib` and a `staticlib`. It implements `Plugin` and `Processor`, then `Vst3Plugin` and
+  `ClapPlugin` for its format ids, and exports itself with `plugframe_vst3::export!`, `plugframe_clap::export!` and
+  `plugframe_glue::export!` (AU and AAX). `[package.metadata.plugframe]` in its manifest names the bundles and gives
+  the AU and AAX codes.
+- Name parameters with typed handles: `const GAIN: Param<f64> = Param::new(&PARAMETERS, 0)`. A handle stands for its
+  index wherever plugframe takes one, and a type that does not fit the parameter's range fails the build.
+
+## Model
+
+- **Threads.** `Plugin::processor` and the processor's drop run on the main thread. `Processor::process`, `reset` and
+  `gain_reduction` run on the audio thread and must not allocate, free, lock, block, log or do I/O; denormals flush to
+  zero meanwhile. In `ProcessMode::Offline` a block may wait. `Smoothed`, `ring` and `Worker` cover ramps and hand-off
+  from the audio thread; `audit` counts audio-thread allocations in a test binary.
+- **Parameters.** A parameter's `id` is what sessions save; its numeric id in VST3, CLAP and AU is the id's FNV-1a hash
+  below 2^31. Ids must stay the same across versions; two parameters sharing a numeric id, or the id `bypass`, fail the
+  build. The processor reads parameters once a block.
+- **Automation.** A change at a frame within a host's block splits the block there, at most 32 times; each part starts
+  with the values at its start. AAX applies a change at the start of its buffer. A parameter with
+  `Automation::ChangesLatency` is not automatable, and the host is told the new latency when it changes.
+- **Bypass and latency.** Every plugin has a host bypass. plugframe keeps the processor running while bypassed and
+  replaces its output with the input delayed by the latency, which `Block::delayed_input` also gives the processor.
+- **State and presets.** The state is the parameters by id plus `Plugin::save`'s bytes; a restore that fails leaves the
+  parameters at the state's values and tells the host. Factory presets (`Plugin::PRESETS`) appear as VST3 programs, a
+  CLAP preset-discovery provider, AU factory presets and `EditorContext::apply_preset`. Pro Tools keeps one state for a
+  session and a .tfx preset, so `restore` gets a project's bytes as `StateKind::Preset`.
+- **AudioSuite.** An AudioSuite block neither plays nor has a position; each clip starts over from a new processor. An
+  analysis run calls `Analysis::begin_run` before its first pass and `end_run` after its last, on the main thread.
+- **Logging.** Each plugin logs to its own file (`~/Library/Logs/<NAME>`, `%LOCALAPPDATA%\<NAME>\Logs`) from `info` up,
+  for its crate and the crates in `Plugin::LOG_CRATES`.
+- **Testing.** `testing::TestHost` holds an instance as a host does. An editor's update runs without a window in
+  `Frame::detached`, which records what the update asked for until the test acts on it.
 
 ## Editors
 
-`plugframe_ui::editor(size, state, update)` makes an `EguiEditor`, which plugframe asks for once an instance and keeps
-while it lives, so that its state, size and zoom outlive a window; `update(ui, &mut state, frame)` lays out a frame with
-`plugframe_ui::egui`, which is egui itself, not a wrapper. `plugframe_ui::widgets` gives widgets bound to a parameter's
-handle, which show its name, text and unit and reach the host as edits: `slider` (along the parameter's taper, taking
-typed text), `steps`, `toggle`, `choice` (the system's menu of its labels) and `presets` (the system's menu of the
-plugin's factory presets). For a widget of its own, `frame.context()` reads parameters and edits them with `begin`,
-`set_value`, `set_plain` or `set_normalized`, and `end`, or `edit(param, value)` for a change that is one edit;
-`settings()` and `apply_settings(&settings)` take and give back the values presets hold (`Settings`, as text with
-`to_text`/`from_text`, for the user's preset files and an A/B comparison), and `reset_processor()` has the processor
-start over before its next block, as a Reset button does; `latency()` is the latency the host was last told, the one it
-compensates, and `setup()` the processing it set up (`Setup`), each `None` before processing is set up and for a context
-made with `EditorContext::new`; `frame.resize`, `frame.menu` and `frame.after` act once the frame is drawn: a menu's
-choice reaches its callback with the editor's state, and `frame.after(run, apply)` runs `run`, as
-`plugframe_ui::dialogs` waiting for the user, then `apply` with what it gave and the state. The editor zooms with
-`frame.set_zoom(zoom)`, finite and above 0, read back with `ctx.zoom_factor()`: its layout stays in points, and the
-frame asks for the size and the resize limits times the change, the least size no larger than `frame.fit_size()`; a
-`frame.resize` or `frame.set_resize_limits` in the same update is used in their place, and an editor with an aspect
-ratio fits by one factor, keeping it. The zoom stays if the host refuses the size: an editor that undoes it sets its
-zoom and limits back and asks for the size it had. In a host's view the keys go to the host, so that its shortcuts (the
-space bar) reach it with the editor open, except while a field of the editor is typed in; `frame.take_keys()`, in each
-frame the editor wants them, gives them to egui then too, as for Esc to close a panel it draws over itself (on Windows
-the editor's view takes the keyboard, and a click in it takes it back from the host). Meanwhile a VST3 host that asks
-whether the editor took a key (`onKeyDown`) is told it did (`OpenEditor::take_key`, false by default for an editor of
-a plugin's own), so that it does not take the key as its shortcut too, as REAPER takes Esc to close its FX window.
-`editor(...).with_resize_limits(ResizeLimits { min, max, aspect_ratio })` lets the user resize it within those
-logical-pixel limits: by its right and bottom edges and a grip at its bottom right corner, which the editor draws over
-itself in a host's view in every host and which take the pointer within 4 points of those edges and stop at the
-screen's edge (`frame.fit_size()`, unless the drag started past it), and by the window's edges in VST3 and CLAP hosts
-(AU and AAX hosts have none); the update lays out whatever size `frame.size()` gives.
-`frame.resize_refused()` says the host refused the size the editor last asked for (the editor goes back to the size it
-had, which `frame.size()` gives in that frame on macOS and in a later one on Windows), and `frame.dragged()` that the
-size changed other than as the editor asked (the user dragged an edge, or the host gave a size of its own), each in the
-frame that follows alone: an editor that keeps the user's size with its state keeps `frame.size()` then.
-`frame.resize_adjusted()` says, with `dragged`, that the host took the size asked for but gave another while it
-answered, as a host that fits it to the screen does. `frame.set_resize_limits(limits)` changes them from the next frame
-on, for a least size that follows the view or the zoom; the size stays, and an editor outside them asks for one within
-with `frame.resize`. plugframe-ui's default feature `default-fonts` carries egui's fonts (about 1.4 MB); an editor that
-sets its own in `with_style` can turn it off. `editor(...).redraw_when(|state| ...)` draws the editor again when its
-state shows something new, as data the processor hands over, rather than at a fixed rate.
-
-`editor(size, ...).with_scaling(least, most)` has the zoom follow the editor's size, as other resizable plugins' does:
-`size` in points is its base, each frame zooms it by the smaller of its width and height over the base's, down to a
-step of 2.5% (the layout fills what the other side and the step leave over; egui draws text anew at each zoom), and
-its resize limits run from `least` to `most` times the base in the base's proportions, in place of
-`with_resize_limits`'; REAPER's window around a VST3 or CLAP editor keeps neither: widened, it leaves room beside the
-editor, and shrunk below the least size, it cuts a VST3 editor, which keeps the size `checkSizeConstraint` gave it, and
-a CLAP editor on Windows, given the size `adjust_size` gave it, while on macOS it draws a CLAP editor smaller, below
-its least zoom.
-`frame.scale_to(zoom)` asks for the base times a zoom, within the limits and shrunk to `frame.fit_size()` keeping the
-proportions, as a menu of sizes does (the zoom it has fits it to the screen); `frame.set_base_size(points)` gives an
-editor whose views have sizes of their own a new base as its view changes, keeping the zoom, with the range's limits
-around it; `frame.base_size()` reads it. The plugin keeps `ctx.zoom_factor()` and opens at it with `with_zoom`; a zoom
-it takes back while the editor is open, as Pro Tools' Paste Settings has it do from the editor's own window, the update
-asks for with `frame.scale_to(zoom)`, and `redraw_when` notices it, as nothing else draws the editor for a state whose
-parameters did not change.
-`set_zoom` and limits of the editor's own stay for an editor that does not scale. On a detached frame,
-`with_scaling(base, least, most)` sets it and `asked_base_size()` reads it back.
-
-`editor(...).with_zoom(zoom)` opens the editor at a zoom the plugin kept in its state (read with `ctx.zoom_factor()` in
-the update), finite and above 0, which the plugin checks as it restores it: the first frame draws at it and the window
-opens at the size times the zoom. egui's own zoom keys are off: the editor zooms as it chooses, with the size it asks
-for. `frame.fit_size()` is the largest size, in logical pixels, that fits the screen the editor is on where its window
-is: from the window's top left corner to the work area's right and bottom edges (a window partly off the work area
-counting as moved onto it), less what the window around the editor takes (a host's window, or the editor's own), the
-room a host leaves on both sides of an editor narrower than its window's least width (Pro Tools) left to the editor, and
-new in the frame after the window moves; some hosts put a larger editor off the screen and others refuse it, so the
-editor fits the sizes it asks for in it. `frame.open_window(title, size, update)` opens a window beside the editor, laid
-out by `update` with the editor's state, to the right of the host's window (or to its left where the right has no room,
-within the screen) and in front of it, drawn again when the editor is, taking the keys as it opens or comes to the front
-and giving them back to the editor's window as it closes; it hides, shows and closes with the editor, or closes when the
-user closes it, and a window of an open title comes to the front instead. `frame.close_window(title)` closes it from
-code: in its own `update`, as an About window that closes on a click or Esc, or in the editor's.
-
-`frame.open_popup(anchor, size, update)` opens a popup outside the editor's window, so that it is not cut to the editor:
-a window with no title bar, `size` points large at the editor's zoom, laid out by `update` with the editor's state, as a
-menu drawn with egui (plugframe draws no rows and moves no selection: the update does). From the editor it opens under
-`anchor`, a rectangle in points of the frame's window (over it where the screen has no room below and more above); from
-a popup it opens that popup's child, to the right of `anchor`, its row, tops aligned (to its left where the right has no
-room). It stays on the screen the anchor is on (on macOS, the screen the editor's window is on, where AppKit keeps a
-window's child windows), 4 logical pixels in from the work area's edges, and smaller than asked where the screen is
-smaller, the update scrolling what does not fit. The popups are a chain: a popup opened from the editor closes those
-open, and one opened from a popup closes that popup's child and those under it. The deepest popup takes every key while
-it is open, and gives them back to the one that opened it as it closes. They all close on Esc, on a click outside them
-(a click in the editor goes no further, so pressing the anchor again only closes them), when the keys go to another
-window than the editor's or theirs, and when the editor's window closes, hides, moves or zooms. A window a popup opens
-with `open_window` is the editor's, and stays open as the popups close.
-`frame.close_popups()` closes them all, as when an item is chosen; `frame.close_popup()` closes the frame's popup and
-those under it, as a child does on the left arrow key; `frame.close_child_popup()` closes the popup the frame's window
-opened and those under it, as a popup does as the pointer moves to a row with no child. While the pointer pressed in the
-editor is held, its moves and its release go to the popup under it, so that an update that opens the popup as its
-anchor is pressed lets the user drag to an item and release on it (`input.pointer.primary_released()` over a row).
-
-An app opens the same editor in a window of its own with `editor.run(Standalone::new(title))`, which runs on the main
-thread until the user closes the window; `with_min_size` and `with_resizable` set the window, and `with_parameters`
-gives the editor parameters to read and change (`Parameters::new(MyPlugin::PARAMETERS)`), their edits setting them
-alone; without them `frame.context()` has none. `frame.resize` resizes the window itself, whether or not the user may.
-The keys go to egui, not to another window (editing, moving and paging keys, F1 to F12, characters); on macOS the
-app's menu bar takes its shortcuts with ⌘ first. Files dragged onto the window reach egui as
-`RawInput::hovered_files` and `dropped_files`. A host's view takes no files. The app's menu bar, documents and bundle
-are the app's own.
-
-An editor's update is tested without a window: `Frame::detached(&context, size)` is a frame in none, at zoom 1 and on no
-screen unless `with_zoom`, `with_fit_size`, `with_resize_limits`, `with_resize_refused`, `with_dragged` and
-`with_resize_adjusted` say otherwise, for a context made with `plugframe::NoHost` (no host: it takes no edits and
-refuses every resize): `EditorContext::new(Arc::new(Parameters::new(MyPlugin::PARAMETERS)), Rc::new(NoHost),
-ResetRequest::default())`. A frame `with_zoom` leaves the test's egui context at zoom 1: an update that reads
-`ctx.zoom_factor()` has the test set the same zoom on it. The test runs the update with it in an egui context of its own
-and reads what it asked for back: `asked_resize()`, `asked_limits()`, `asked_zoom()`, `asked_keys()`, `opened_windows()`
-and `closed_windows()` (titles). Nothing it asks for is done until the test does it: `take_menus()` gives each menu
-`menu` asked for (`AskedMenu`), whose `items()` it reads and whose `choose(index, &mut state, &context)` runs `chosen`
-with the item at `index`, as the user's choice does; `asked_after()` counts the runs `after` asked for that are not run
-yet, as a dialog the test does not show, and `run_after(&mut state)` runs them; `take_windows()` gives each window
-`open_window` asked for (`AskedWindow`), whose `update(ui, &mut state, &mut frame)` draws it in a detached frame of its
-`size()`; `take_popup()` gives the popup `open_popup` asked for (`AskedPopup`), its
-`anchor()` and `size()`, drawn the same way, and `asked_popups_closed()` which popups the frame asked to close
-(`PopupsClosed::Child`, `This` or `All`). The test clears the font atlas egui leaves in its output
-(`textures_delta`).
+- `plugframe_ui::editor(size, state, update)` makes an editor plugframe keeps for the instance's life, so its state,
+  size and zoom outlive a window. `update` lays out each frame with `plugframe_ui::egui`, egui itself.
+- Edits reach the host through `frame.context()` (`begin`, `set_value`, `end`, or `edit`) or the `widgets`, which are
+  bound to parameter handles. `frame.resize`, `menu`, `after`, `open_window` and `open_popup` take effect once the frame
+  is drawn.
+- **Keys.** In a host's view the keys go to the host, except while an editor field is typed in or in frames that call
+  `frame.take_keys()`. A VST3 host that asks whether the editor took a key is told it did.
+- **Size.** Sizes are logical pixels; the layout is in points at the editor's zoom. `with_resize_limits` lets the user
+  drag the editor's edges, `with_scaling` has the zoom follow the size, and `frame.fit_size()` is the room the screen
+  leaves. Hosts may refuse or change a size: `frame.resize_refused()`, `dragged()` and `resize_adjusted()` report it in
+  the next frame.
+- **Standalone.** `editor.run(Standalone::new(title))` opens the same editor in an app's own window, where the keys and
+  dropped files go to egui.
 
 ## Building and checking
 
-- `cargo plugframe bundle` makes `target/bundles/<name>.vst3` and `.clap`, signed ad hoc on macOS; `cargo plugframe
-  validate` runs the VST3 validator and clap-validator, built from source on first use, and pluginval 1.0.4 at
-  strictness 10 on the VST3, downloaded and checked against a fixed SHA-256 on first use.
-- `cargo plugframe au` and `validate-au` (macOS) build the AU with plugframe-glue's C++ and run `auval` and pluginval;
-  validating installs a copy, `<name> (validation).component`, in `~/Library/Audio/Plug-Ins/Components` with the
-  manufacturer `PfVd` and checks that, so that an AU installed with the plugin's own codes, as a release, is not
-  checked in its place.
-- `cargo plugframe aax --aax-sdk <folder>` builds the AAX against the developer's AAX SDK. Check it with Avid's AAX
-  Validator and Pro Tools Developer; cargo-plugframe does not run them, and plughost cannot host AAX.
+- `cargo plugframe bundle` makes the VST3 and CLAP bundles, signed ad hoc on macOS; `validate` runs Steinberg's VST3
+  validator, clap-validator and pluginval. `au` and `validate-au` (macOS) build the AU and run `auval` and pluginval on a
+  copy installed with the manufacturer `PfVd`.
+- `cargo plugframe aax --aax-sdk <folder>` builds the AAX. Avid's AAX Validator and Pro Tools Developer check it;
+  plughost cannot host AAX.
 - Distribution signing (Developer ID, Authenticode, PACE), notarization, installers and third-party notices are the
-  distributor's; plugframe signs ad hoc only.
+  distributor's.
