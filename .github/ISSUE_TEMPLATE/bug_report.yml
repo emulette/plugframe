@@ -1,0 +1,79 @@
+name: Bug report
+description: A plugin built with plugframe, or cargo plugframe, does something wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report vulnerabilities privately, as SECURITY.md describes, not here.
+  - type: input
+    id: version
+    attributes:
+      label: plugframe version
+      placeholder: "0.1.7"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - macOS on Apple Silicon
+        - Windows x64
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version
+      placeholder: "macOS 15.5, Windows 11 24H2"
+  - type: dropdown
+    id: formats
+    attributes:
+      label: Plugin formats affected
+      multiple: true
+      options:
+        - VST3
+        - CLAP
+        - Audio Unit
+        - AAX
+        - Not format specific
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host and version
+      description: The DAW or host the problem shows in, or the cargo plugframe command that fails.
+      placeholder: "REAPER 7.30, Logic Pro 11.2, cargo plugframe validate"
+  - type: input
+    id: reproduces-with
+    attributes:
+      label: Does the probe or an example show it too?
+      description: tools/probe or examples/<name>, so the problem can be reproduced without your plugin.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Include the full error, or the crash or hang you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: The plugin code or project, and what you do in the host.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Plugin log and output
+      description: The plugin's log is in ~/Library/Logs/<NAME> on macOS and %LOCALAPPDATA%\<NAME>\Logs on Windows.
+      render: text
