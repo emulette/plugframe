@@ -19,7 +19,7 @@ needs. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). C
   `rust-version`.
 - macOS on Apple Silicon: Xcode and CMake.
 - Windows x64: the MSVC Rust toolchain, Visual Studio's C++ tools, CMake and PowerShell 7.
-- `cargo-deny` 0.20.2 and Python 3.
+- `cargo-deny` 0.20.2 and Python 3.11 or later.
 - For the AAX builds, the AAX SDK from Avid, named by `AAX_SDK_DIR`. Without it the verify scripts leave the AAX builds
   out.
 

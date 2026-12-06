@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,10 +35,14 @@ def run(command: list[str], cwd: Path, env: dict[str, str] | None = None) -> Non
     subprocess.run(command, cwd=cwd, env=env, check=True)
 
 
+def workspace_package() -> dict[str, str]:
+    """The workspace manifest's `[workspace.package]`, which the crates and the template inherit."""
+    with (ROOT / "Cargo.toml").open("rb") as manifest:
+        return tomllib.load(manifest)["workspace"]["package"]
+
+
 def version() -> str:
-    manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
-    line = next(line for line in manifest.splitlines() if line.startswith("version = "))
-    return line.split('"')[1]
+    return workspace_package()["version"]
 
 
 def consumer_manifest(template: str, requirement: str, unpacked: Path | None) -> str:
@@ -47,8 +52,7 @@ def consumer_manifest(template: str, requirement: str, unpacked: Path | None) ->
     for line in template.splitlines():
         if line.startswith(("edition.workspace", "rust-version.workspace", "license.workspace")):
             key = line.split(".")[0]
-            value = {"edition": "2024", "rust-version": "1.99", "license": "MIT OR Apache-2.0"}[key]
-            lines.append(f'{key} = "{value}"')
+            lines.append(f'{key} = "{workspace_package()[key]}"')
         elif line.startswith("plugframe") and ".workspace = true" in line:
             name = line.split(".")[0]
             lines.append(f'{name} = "{requirement}"')
