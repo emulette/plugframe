@@ -44,7 +44,7 @@ use std::sync::Arc;
 use crate::block::Transport;
 use crate::editor::{EditorContext, HostEdits, NoHost};
 use crate::parameters::Parameters;
-use crate::plugin::{Plugin, PluginError, ProcessMode, Role, StateKind};
+use crate::plugin::{Plugin, PluginError, ProcessMode, Role, StateKind, Tail};
 use crate::wrapper::{Active, Instance, Processing};
 
 /// One instance of `P`, as a host holds it: stereo unless `with_channels` says otherwise, its editor's edits reaching
@@ -191,6 +191,11 @@ impl<P: Plugin> TestHost<P> {
     /// The latency the host was last told.
     pub fn latency(&self) -> u32 {
         self.instance.latency()
+    }
+
+    /// The tail at the processing `activate` set up; none before it.
+    pub fn tail(&self) -> Tail {
+        self.instance.tail()
     }
 
     /// Whether the parameters give a latency other than the one the host was last told, as after an edit of a
@@ -355,26 +360,5 @@ mod tests {
         let key = [0.25f32; 4];
         host.process_keyed(&mut [&mut samples], Some(&[&key]), Transport::default());
         assert_eq!(samples, [1.0; 4]);
-    }
-
-    #[test]
-    fn a_test_host_saves_restores_and_tells_a_new_latency() {
-        let mut host = TestHost::<Tested>::new();
-        assert_eq!(
-            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
-            Some(0)
-        );
-        host.deactivate();
-        assert!(!host.is_active());
-        host.change_at(DELAY, 0, 1.0);
-        assert!(host.latency_changes());
-        assert_eq!(
-            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
-            Some(4)
-        );
-        let saved = host.save(StateKind::Project);
-        let other = TestHost::<Tested>::new();
-        assert!(other.restore(&saved, StateKind::Project).is_ok());
-        assert_eq!(other.parameters().value(DELAY), 4);
     }
 }

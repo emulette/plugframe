@@ -4,7 +4,7 @@
 
 use std::fs;
 
-use plugframe::wrapper::Instance;
+use plugframe::testing::TestHost;
 use plugframe::{Plugin, Settings};
 use plugframe_example_presets::errors;
 use plugframe_example_presets::{CURVE, DRIVE, MIX, OUTPUT, Saturator, TONE, save_default};
@@ -25,9 +25,9 @@ fn a_new_instance_starts_from_the_users_default() {
         std::env::set_var("APPDATA", &home);
     }
 
-    let declared = Instance::<Saturator>::new();
+    let declared = TestHost::<Saturator>::new();
     for (index, parameter) in Saturator::PARAMETERS.iter().enumerate() {
-        let plain = declared.parameters.plain(index);
+        let plain = declared.parameters().plain(index);
         assert!(
             close(plain, parameter.default),
             "without a file {} starts at {plain}",
@@ -45,8 +45,8 @@ fn a_new_instance_starts_from_the_users_default() {
     };
     save_default(&saved).expect(errors::TEST_DEFAULT_SAVES);
 
-    let started = Instance::<Saturator>::new();
-    let parameters = &started.parameters;
+    let started = TestHost::<Saturator>::new();
+    let parameters = started.parameters();
     assert!(close(parameters.value(DRIVE), 20.0));
     assert!(close(parameters.value(TONE), 1_000.0));
     let mix = &Saturator::PARAMETERS[MIX.index()];

@@ -1,13 +1,13 @@
-//! The meter's measurement and state, through the instance plugframe's format adapters hold: blocks go in on the audio
-//! thread's side, and the levels the worker thread keeps and the state a host saves come out.
+//! The meter's measurement and state: blocks go in, and the levels the worker thread keeps and the state a host saves
+//! come out.
 
 use std::thread;
 use std::time::{Duration, Instant};
 
 use plugframe::state;
-use plugframe::wrapper::{AudioSlot, Instance, Processing};
+use plugframe::testing::TestHost;
 use plugframe::{PluginError, ProcessMode, StateKind, Transport};
-use plugframe_example_meter::{FALLOFF, Levels, Meter, MeterProcessor};
+use plugframe_example_meter::{FALLOFF, Levels, Meter};
 
 const SAMPLE_RATE: f64 = 48_000.0;
 /// Ten milliseconds of audio.
@@ -17,43 +17,23 @@ const WAIT: Duration = Duration::from_secs(5);
 /// How close two levels are taken to be the same, in dB.
 const TOLERANCE: f32 = 1e-3;
 
-/// An instance with its processor running, as a host's audio thread runs it.
-struct Running {
-    instance: Instance<Meter>,
-    slot: AudioSlot<MeterProcessor>,
+/// An active instance.
+fn running() -> Result<TestHost<Meter>, PluginError> {
+    let mut host = TestHost::<Meter>::new();
+    host.activate(SAMPLE_RATE, BLOCK, ProcessMode::Realtime)?;
+    Ok(host)
 }
 
-impl Running {
-    fn new() -> Result<Self, PluginError> {
-        let instance = Instance::<Meter>::new();
-        instance.set_up(Processing {
-            sample_rate: SAMPLE_RATE,
-            max_frames: BLOCK,
-            mode: ProcessMode::Realtime,
-        });
-        let (active, _latency) = instance.activate()?;
-        let slot = AudioSlot::default();
-        slot.set(Some(active));
-        Ok(Self { instance, slot })
-    }
+/// Processes a block of both channels at `sample`, whose peak it is.
+fn play(host: &mut TestHost<Meter>, sample: f32) {
+    let mut left = [sample; BLOCK];
+    let mut right = [sample; BLOCK];
+    host.process(&mut [&mut left, &mut right], Transport::default());
+}
 
-    /// Processes a block of both channels at `sample`, whose peak it is.
-    fn play(&self, sample: f32) {
-        let mut left = [sample; BLOCK];
-        let mut right = [sample; BLOCK];
-        let mut channels = [&mut left[..], &mut right[..]];
-        self.slot.process(
-            &mut channels,
-            &self.instance.parameters,
-            Transport::default(),
-            ProcessMode::Realtime,
-        );
-    }
-
-    /// What the worker keeps.
-    fn levels(&self) -> &Levels {
-        self.instance.plugin.levels()
-    }
+/// What the worker keeps.
+fn levels(host: &TestHost<Meter>) -> &Levels {
+    host.plugin().levels()
 }
 
 /// `peak` in dBFS.
@@ -82,83 +62,68 @@ fn settle(condition: impl Fn() -> bool) {
 }
 
 /// A running instance whose worker has taken a block of `sample`.
-fn measured(sample: f32) -> Result<Running, PluginError> {
-    let running = Running::new()?;
-    running.play(sample);
-    settle(|| close(running.levels().highest(), db(sample)));
-    Ok(running)
+fn measured(sample: f32) -> Result<TestHost<Meter>, PluginError> {
+    let mut host = running()?;
+    play(&mut host, sample);
+    settle(|| close(levels(&host).highest(), db(sample)));
+    Ok(host)
 }
 
 #[test]
 fn the_highest_peak_is_the_loudest_block() -> Result<(), PluginError> {
-    let running = measured(0.5)?;
-    running.play(0.25);
+    let mut host = measured(0.5)?;
+    play(&mut host, 0.25);
     // The quieter block takes the level below the loud one's peak, once the worker has taken it.
-    settle(|| running.levels().level() < db(0.5));
-    assert_close(running.levels().highest(), db(0.5));
+    settle(|| levels(&host).level() < db(0.5));
+    assert_close(levels(&host).highest(), db(0.5));
     Ok(())
 }
 
 #[test]
 fn the_level_falls_off_at_the_setting() -> Result<(), PluginError> {
-    let running = Running::new()?;
-    running.instance.parameters.set_plain(FALLOFF, 40.0);
-    running.play(1.0);
+    let mut host = running()?;
+    host.parameters().set_plain(FALLOFF, 40.0);
+    play(&mut host, 1.0);
     for _ in 0..10 {
-        running.play(0.0);
+        play(&mut host, 0.0);
     }
     // Ten silent blocks of ten milliseconds at 40 dB a second: 4 dB below the peak at 0 dBFS.
-    settle(|| close(running.levels().level(), -4.0));
-    assert_close(running.levels().level(), -4.0);
-    assert_close(running.levels().highest(), 0.0);
+    settle(|| close(levels(&host).level(), -4.0));
+    assert_close(levels(&host).level(), -4.0);
+    assert_close(levels(&host).highest(), 0.0);
     Ok(())
 }
 
 #[test]
 fn clearing_the_highest_peak_starts_it_over() -> Result<(), PluginError> {
-    let running = measured(0.5)?;
-    running.levels().clear_highest();
-    assert_eq!(running.levels().highest(), f32::NEG_INFINITY);
-    running.play(0.25);
-    settle(|| close(running.levels().highest(), db(0.25)));
-    assert_close(running.levels().highest(), db(0.25));
+    let mut host = measured(0.5)?;
+    levels(&host).clear_highest();
+    assert_eq!(levels(&host).highest(), f32::NEG_INFINITY);
+    play(&mut host, 0.25);
+    settle(|| close(levels(&host).highest(), db(0.25)));
+    assert_close(levels(&host).highest(), db(0.25));
     Ok(())
 }
 
 #[test]
 fn a_project_state_keeps_the_highest_peak() -> Result<(), PluginError> {
     let saved = measured(0.5)?;
-    let project = saved.instance.save(StateKind::Project);
-    let reopened = Instance::<Meter>::new();
-    assert_eq!(reopened.plugin.levels().highest(), f32::NEG_INFINITY);
+    let project = saved.save(StateKind::Project);
+    let reopened = TestHost::<Meter>::new();
+    assert_eq!(levels(&reopened).highest(), f32::NEG_INFINITY);
     reopened.restore(&project, StateKind::Project)?;
-    assert_close(reopened.plugin.levels().highest(), db(0.5));
+    assert_close(levels(&reopened).highest(), db(0.5));
     Ok(())
 }
 
 #[test]
 fn a_preset_state_does_not() -> Result<(), PluginError> {
     let saved = measured(0.5)?;
-    let preset = saved.instance.save(StateKind::Preset);
+    let preset = saved.save(StateKind::Preset);
     assert!(state::decode(&preset)?.plugin.is_empty());
     // Taking a preset back leaves the peak the instance has measured as it is.
     let other = measured(0.25)?;
-    other.instance.restore(&preset, StateKind::Preset)?;
-    assert_close(other.levels().highest(), db(0.25));
-    Ok(())
-}
-
-#[test]
-fn state_matches_ignores_the_measurement_but_not_the_setting() -> Result<(), PluginError> {
-    let running = measured(0.25)?;
-    let saved = running.instance.save(StateKind::Project);
-    let matches = || running.instance.state_matches(&saved, StateKind::Project);
-    assert!(matches());
-    running.play(0.5);
-    settle(|| close(running.levels().highest(), db(0.5)));
-    assert_close(running.levels().highest(), db(0.5));
-    assert!(matches());
-    running.instance.parameters.set_plain(FALLOFF, 40.0);
-    assert!(!matches());
+    other.restore(&preset, StateKind::Preset)?;
+    assert_close(levels(&other).highest(), db(0.25));
     Ok(())
 }

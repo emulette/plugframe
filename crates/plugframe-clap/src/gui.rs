@@ -98,10 +98,14 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
     }
 
     fn get_preferred_api(&self) -> Option<GuiConfiguration<'_>> {
-        self.gui.editor.borrow().is_some().then_some(GuiConfiguration {
-            api_type: API,
-            is_floating: false,
-        })
+        self.gui
+            .editor
+            .borrow()
+            .is_some()
+            .then_some(GuiConfiguration {
+                api_type: API,
+                is_floating: false,
+            })
     }
 
     fn create(&self, configuration: GuiConfiguration) -> Result<(), PluginError> {
