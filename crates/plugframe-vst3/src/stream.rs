@@ -239,7 +239,7 @@ pub(crate) mod tests {
         Parameter::new("curve", "Curve", Range::Toggle, 0.0).excluded_from_presets(),
     ];
 
-    struct Passing;
+    pub(crate) struct Passing;
 
     impl Processor for Passing {
         fn process(&mut self, _block: &mut Block<'_, '_>) {}
@@ -248,7 +248,7 @@ pub(crate) mod tests {
     }
 
     /// A drive, and a curve presets leave out.
-    struct Kinds;
+    pub(crate) struct Kinds;
 
     impl Plugin for Kinds {
         const NAME: &'static str = "Kinds";

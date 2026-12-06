@@ -253,8 +253,14 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             let frames = data.numSamples.max(0) as usize;
             // SAFETY: the host passes valid parameter changes for the call, or null.
             let changes = unsafe { ComRef::from_raw(data.inputParameterChanges) };
-            // Hosts send parameter changes in calls without audio too: those take effect at once.
-            if frames == 0 || data.numInputs < 1 || data.numOutputs < 1 {
+            // Hosts send parameter changes in calls without audio too: those take effect at once. A call that counts
+            // buses but gives no array of them has no audio either.
+            if frames == 0
+                || data.numInputs < 1
+                || data.numOutputs < 1
+                || data.inputs.is_null()
+                || data.outputs.is_null()
+            {
                 parameters::take_changes(changes, parameters, |index, _, value| {
                     parameters.set_normalized(index, value);
                 });
@@ -265,7 +271,8 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             });
             // The key, held before the outputs are written, which a host may give the key's buffers as.
             self.hold_key(data, frames);
-            // SAFETY: the host passes `numInputs` and `numOutputs` buses, at least one each as checked above.
+            // SAFETY: the host passes `numInputs` and `numOutputs` buses, at least one each, in arrays checked not null
+            // above.
             let (input, output) = unsafe { (&*data.inputs, &mut *data.outputs) };
             let channels =
                 (input.numChannels.min(output.numChannels).max(0) as usize).min(MAX_CHANNELS);
@@ -322,5 +329,35 @@ impl<P: Vst3Plugin> IProcessContextRequirementsTrait for Component<P> {
                     | kNeedCycleMusic,
             )
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vst3::Steinberg::Vst::IComponentTrait;
+
+    use super::*;
+    use crate::stream::tests::Kinds;
+
+    #[test]
+    fn a_call_that_counts_buses_but_gives_no_arrays_of_them_has_no_audio() {
+        let component = Component::<Kinds>::new();
+        let mut setup = ProcessSetup {
+            processMode: enums::as_i32(ProcessModes_::kRealtime),
+            symbolicSampleSize: enums::as_i32(SymbolicSampleSizes_::kSample32),
+            maxSamplesPerBlock: 64,
+            sampleRate: 48_000.0,
+        };
+        // SAFETY: the setup lives for the call.
+        assert_eq!(unsafe { component.setupProcessing(&mut setup) }, kResultOk);
+        // SAFETY: a plain call on a component that is set up.
+        assert_eq!(unsafe { component.setActive(1) }, kResultOk);
+        // SAFETY: ProcessData is plain C data, all of it null or zero.
+        let mut data: ProcessData = unsafe { std::mem::zeroed() };
+        data.numSamples = 64;
+        data.numInputs = 1;
+        data.numOutputs = 1;
+        // SAFETY: the data lives for the call; its bus arrays are null, which the call is to take as no audio.
+        assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
     }
 }

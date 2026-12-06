@@ -30,6 +30,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `cargo plugframe validate` starts the VST3 SDK's checkout over when an earlier one stopped part-way, as on a failed fetch.
 - VST3: a state of 2 GiB or more is logged and refused with `kResultFalse`, rather than failing as an internal error.
 - `cargo plugframe au` and `aax` with `--locked` find plugframe-glue with the lockfile as it is, too.
+- VST3: a process call that counts buses but gives null bus arrays is taken as one without audio.
 
 ## [0.1.7] - 2026-12-06
 
