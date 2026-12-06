@@ -96,7 +96,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             host,
             latency,
             params,
-            gui: Gui::new(shared.instance.plugin.editor()),
+            gui: Gui::default(),
         })
     }
 }

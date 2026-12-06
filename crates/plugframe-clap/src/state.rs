@@ -250,7 +250,7 @@ mod tests {
             params: host.get_extension(),
             host,
             latency: None,
-            gui: Gui::new(None),
+            gui: Gui::default(),
         };
         shared.instance.parameters.set_plain(0usize, 3.0);
         let mut saved = Vec::new();

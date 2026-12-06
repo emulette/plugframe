@@ -7,7 +7,7 @@
 //! Windows, where the host tells the editor its scale; the editor draws at it and gives the host its size in pixels at
 //! that scale.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -33,8 +33,10 @@ const API: GuiApiType<'static> = GuiApiType::COCOA;
 const API: GuiApiType<'static> = GuiApiType::WIN32;
 
 /// The plugin's editor, made once for the instance, and the window it is open in.
+#[derive(Default)]
 pub(crate) struct Gui {
-    editor: RefCell<Option<Box<dyn Editor>>>,
+    /// Made as the host first asks about the editor.
+    editor: OnceCell<RefCell<Option<Box<dyn Editor>>>>,
     open: RefCell<Option<Box<dyn OpenEditor>>>,
     /// The size the host has, or is asked for, and the scale it gave; shared with the editor's requests.
     sizing: Rc<Sizing>,
@@ -74,31 +76,28 @@ fn is_embedded(configuration: &GuiConfiguration) -> bool {
     configuration.api_type == API && !configuration.is_floating
 }
 
-impl Gui {
-    pub(crate) fn new(editor: Option<Box<dyn Editor>>) -> Self {
-        Self {
-            editor: RefCell::new(editor),
-            open: RefCell::default(),
-            sizing: Rc::default(),
-        }
-    }
-}
-
 impl<P: ClapPlugin> MainThread<'_, P> {
+    /// The plugin's editor, made as the host first asks about it: a state the host restores before then sets what the
+    /// editor opens at, as its zoom.
+    fn editor(&self) -> &RefCell<Option<Box<dyn Editor>>> {
+        self.gui
+            .editor
+            .get_or_init(|| RefCell::new(self.shared.instance.plugin.editor()))
+    }
+
     /// The editor's limits for the host's resizing, while the host has created it.
     fn resize_limits(&self) -> Option<ResizeLimits> {
-        self.gui.editor.borrow().as_ref()?.resize_limits()
+        self.editor().borrow().as_ref()?.resize_limits()
     }
 }
 
 impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
     fn is_api_supported(&self, configuration: GuiConfiguration) -> bool {
-        self.gui.editor.borrow().is_some() && is_embedded(&configuration)
+        self.editor().borrow().is_some() && is_embedded(&configuration)
     }
 
     fn get_preferred_api(&self) -> Option<GuiConfiguration<'_>> {
-        self.gui
-            .editor
+        self.editor()
             .borrow()
             .is_some()
             .then_some(GuiConfiguration {
@@ -112,8 +111,7 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
             return Err(PluginError::Message(errors::GUI_API));
         }
         let (width, height) = self
-            .gui
-            .editor
+            .editor()
             .borrow()
             .as_ref()
             .ok_or(PluginError::Message(errors::GUI_NONE))?
@@ -213,7 +211,7 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
         });
         let context = self.shared.instance.editor_context(host);
         let scale = self.gui.sizing.scale.get();
-        let mut editor = self.gui.editor.borrow_mut();
+        let mut editor = self.editor().borrow_mut();
         let editor = editor
             .as_mut()
             .ok_or(PluginError::Message(errors::GUI_NONE))?;
@@ -510,7 +508,7 @@ mod tests {
             host: unsafe { HostMainThreadHandle::from_raw(raw) },
             latency: None,
             params: None,
-            gui: Gui::new(shared.instance.plugin.editor()),
+            gui: Gui::default(),
         };
         let configuration = GuiConfiguration {
             api_type: API,

@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use plugframe_test_host::{ALL_FORMATS, Test};
 
-const TESTS: [Test; 14] = [
+const TESTS: [Test; 16] = [
     (
         "the_gain_scales_the_audio",
         probe::the_gain_scales_the_audio,
@@ -34,6 +34,14 @@ const TESTS: [Test; 14] = [
     (
         "the_editor_opens_closes_and_opens_again",
         probe::the_editor_opens_closes_and_opens_again,
+    ),
+    (
+        "the_editor_takes_each_size_the_host_asks_at_its_aspect_ratio",
+        probe::the_editor_takes_each_size_the_host_asks_at_its_aspect_ratio,
+    ),
+    (
+        "the_open_editor_takes_the_size_of_a_state_s_zoom",
+        probe::the_open_editor_takes_the_size_of_a_state_s_zoom,
     ),
     (
         "each_parameter_is_listed_in_its_group",

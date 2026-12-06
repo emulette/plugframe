@@ -28,7 +28,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- CLAP: `Plugin::editor` is called once an instance, not again as the host creates the editor.
+- CLAP: `Plugin::editor` is called once an instance, as the host first asks about the editor rather than as the instance is made, and not again as the host creates the editor: a state the host restores before then sets what the editor opens at, as its zoom.
 - `cargo plugframe` prints an error as its message, not quoted.
 - AAX: a state chunk with a negative size is refused, and compares unequal.
 - Windows: pasting into an editor's field reads no further than the clipboard's text, which may have no ending nul.

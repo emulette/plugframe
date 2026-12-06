@@ -1,5 +1,8 @@
 //! The probe's gain, lookahead, bypass, key, state and editor through each format.
 
+use std::thread;
+use std::time::{Duration, Instant};
+
 use plugframe::{Parameter, Plugin};
 use plugframe_probe::{GAIN, KEY, KEY_LISTEN, LOOKAHEAD, Probe, RAMP_SECONDS};
 
@@ -138,6 +141,116 @@ pub fn the_editor_opens_closes_and_opens_again(format: Format) {
         .expect(errors::EDITOR_OPENS);
     assert!(plugin.chain.editor_open(0).expect(errors::EDITOR_OPENS));
     plugin.play(&ramp());
+    plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
+}
+
+/// The size the open editor reports.
+fn editor_size(plugin: &mut Hosted) -> (u32, u32) {
+    plugin
+        .chain
+        .editor_size(0)
+        .expect(errors::EDITOR_SIZED)
+        .expect(errors::EDITOR_SIZED)
+}
+
+/// Asks the open editor for `size`; the size it took.
+fn resize_editor(plugin: &mut Hosted, (width, height): (u32, u32)) -> (u32, u32) {
+    plugin
+        .chain
+        .resize_editor(0, width, height)
+        .expect(errors::EDITOR_RESIZED)
+        .expect(errors::EDITOR_RESIZED)
+}
+
+/// `size` times `factor`.
+fn scaled((width, height): (u32, u32), factor: f64) -> (u32, u32) {
+    let scale = |side: u32| (f64::from(side) * factor).round() as u32;
+    (scale(width), scale(height))
+}
+
+/// What `poll` gives once it is `Some`, as the editor's next frames bring it, within 10 s.
+fn eventually<T>(what: &str, mut poll: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(polled) = poll() {
+            return polled;
+        }
+        assert!(Instant::now() < deadline, "{what}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Whether `size` has `base`'s aspect ratio, each side rounded to a whole pixel.
+fn keeps_the_ratio(size: (u32, u32), base: (u32, u32)) -> bool {
+    let (size, base) = (
+        (i64::from(size.0), i64::from(size.1)),
+        (i64::from(base.0), i64::from(base.1)),
+    );
+    (size.0 * base.1 - size.1 * base.0).abs() <= base.0 + base.1
+}
+
+pub fn the_editor_takes_each_size_the_host_asks_at_its_aspect_ratio(format: Format) {
+    // plughost reads no size of an AU's view.
+    #[cfg(target_os = "macos")]
+    if matches!(format, Format::Au) {
+        return;
+    }
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    plugin
+        .chain
+        .open_editor_without_focus(0)
+        .expect(errors::EDITOR_OPENS);
+    let opened = editor_size(&mut plugin);
+    // The least, which the editor's limits bring in, sizes between, and the most, which the screen brings in too: last,
+    // once the editor has drawn its first frame, which fits a size larger than the screen to it.
+    for asked in [
+        (1, 1),
+        scaled(opened, 0.75),
+        scaled(opened, 1.25),
+        scaled(opened, 1.5),
+        (8_192, 8_192),
+    ] {
+        let took = resize_editor(&mut plugin, asked);
+        assert_eq!(editor_size(&mut plugin), took, "asked {asked:?}");
+        assert!(
+            keeps_the_ratio(took, opened),
+            "asked {asked:?}, took {took:?} from {opened:?}"
+        );
+    }
+    plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
+}
+
+pub fn the_open_editor_takes_the_size_of_a_state_s_zoom(format: Format) {
+    // plughost reads no size of an AU's view.
+    #[cfg(target_os = "macos")]
+    if matches!(format, Format::Au) {
+        return;
+    }
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    plugin
+        .chain
+        .open_editor_without_focus(0)
+        .expect(errors::EDITOR_OPENS);
+    let opened = editor_size(&mut plugin);
+    let project = |plugin: &mut Hosted| {
+        plugin
+            .chain
+            .save_state(0, plughost::StatePurpose::Project)
+            .expect(errors::STATE_SAVES)
+    };
+    let before = project(&mut plugin);
+    let zoomed = resize_editor(&mut plugin, scaled(opened, 1.25));
+    // The probe keeps the zoom its editor draws at from the next frame it draws.
+    let at_zoom = eventually("the probe keeps the editor's new zoom", || {
+        Some(project(&mut plugin)).filter(|state| *state != before)
+    });
+    assert_eq!(resize_editor(&mut plugin, (1, 1)), opened);
+    // The open editor goes on in its window, opening at the state's zoom.
+    plugin
+        .chain
+        .restore_state(0, &at_zoom, plughost::StatePurpose::Project)
+        .expect(errors::STATE_RESTORES);
+    assert_eq!(editor_size(&mut plugin), zoomed);
     plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
 }
 
