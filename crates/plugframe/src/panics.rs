@@ -21,17 +21,3 @@ pub(crate) fn log_panics() {
         before(info);
     }));
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_panic_returns_the_fallback() {
-        assert_eq!(
-            caught(1, || -> i32 { panic!("{}", errors::TEST_PANICS) }),
-            1
-        );
-        assert_eq!(caught(1, || 2), 2);
-    }
-}

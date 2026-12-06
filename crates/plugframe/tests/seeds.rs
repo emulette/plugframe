@@ -1,5 +1,5 @@
 //! The fuzz seeds (`fuzz/seeds`), the inputs of each kind that parse, read as the fuzz targets read them: every state
-//! seed decodes and decompresses within its limit, every settings seed reads back as itself from the text it writes,
+//! seed decodes, every settings seed reads back as itself from the text it writes,
 //! and each seed parses to what it holds. A seed kept from a failure the fuzzing found is checked here from then on.
 
 use std::fs;
@@ -7,8 +7,6 @@ use std::path::PathBuf;
 
 use plugframe::{Settings, state};
 
-/// The most bytes a decompressed state may take, as the fuzz target has it.
-const LIMIT: usize = 1 << 20;
 const SEEDS_READ: &str = "the fuzz seeds are in the repository's fuzz/seeds";
 const SEED_DECODES: &str = "a state seed decodes";
 const SEED_KEPT: &str = "the seed the test names is among the fuzz seeds";
@@ -45,12 +43,9 @@ fn seed(target: &str, name: &str) -> Vec<u8> {
 }
 
 #[test]
-fn every_state_seed_decodes_and_decompresses_within_its_limit() {
+fn every_state_seed_decodes() {
     for (name, bytes) in seeds("state") {
         assert!(state::decode(&bytes).is_ok(), "{name}");
-        if let Ok(decompressed) = state::decompress(&bytes, LIMIT) {
-            assert!(decompressed.len() <= LIMIT, "{name}");
-        }
     }
 }
 

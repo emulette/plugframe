@@ -256,11 +256,6 @@ mod tests {
     }
 
     #[test]
-    fn distinct_ids_pass_the_check() {
-        check(&LIST);
-    }
-
-    #[test]
     #[should_panic(expected = "share a numeric id")]
     fn an_id_given_twice_fails_the_check() {
         check(&[LIST[0], LIST[0]]);

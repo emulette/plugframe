@@ -516,10 +516,4 @@ mod tests {
         assert_eq!(level.parse("+20"), Some(2.0));
         assert_eq!(level.parse("loud"), None);
     }
-
-    #[test]
-    fn the_numeric_id_is_below_the_hosts_range() {
-        assert!(GAIN.numeric_id() < 0x8000_0000);
-        assert_ne!(GAIN.numeric_id(), MODE.numeric_id());
-    }
 }

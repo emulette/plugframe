@@ -406,18 +406,27 @@ mod tests {
         play(&mut processor, &parameters, input)
     }
 
+    /// Processes `channels` as a real-time block without a transport.
+    fn process<T: Processor>(
+        processor: &mut Bypassable<T>,
+        channels: &mut [&mut [f32]],
+        parameters: &Parameters,
+    ) {
+        processor.process(
+            channels,
+            parameters,
+            Transport::default(),
+            ProcessMode::Realtime,
+        );
+    }
+
     fn play(
         processor: &mut Bypassable<Inverted>,
         parameters: &Parameters,
         input: &[f32],
     ) -> Vec<f32> {
         let mut samples = input.to_vec();
-        processor.process(
-            &mut [samples.as_mut_slice()],
-            parameters,
-            Transport::default(),
-            ProcessMode::Realtime,
-        );
+        process(processor, &mut [samples.as_mut_slice()], parameters);
         samples
     }
 
@@ -456,12 +465,7 @@ mod tests {
 
     fn play_levels(processor: &mut Bypassable<Levels>, parameters: &Parameters, frames: usize) {
         let mut samples = vec![0.0; frames];
-        processor.process(
-            &mut [samples.as_mut_slice()],
-            parameters,
-            Transport::default(),
-            ProcessMode::Realtime,
-        );
+        process(processor, &mut [samples.as_mut_slice()], parameters);
     }
 
     #[test]
@@ -551,12 +555,7 @@ mod tests {
         let mut processor = Bypassable::new(Reducing(0.0), 1, 0, 64, 48_000.0, false);
         let play = |processor: &mut Bypassable<Reducing>| {
             let mut samples = [0.0; 32];
-            processor.process(
-                &mut [samples.as_mut_slice()],
-                &parameters,
-                Transport::default(),
-                ProcessMode::Realtime,
-            );
+            process(processor, &mut [samples.as_mut_slice()], &parameters);
             processor.gain_reduction()
         };
         processor.change_at(&parameters, 0, 0, 0.25);
@@ -596,11 +595,10 @@ mod tests {
         processor.hold_key(Some(&[&shared[..]]));
         let mut other = [0.0; 16];
         processor.change_at(&parameters, 0, 10, 0.5);
-        processor.process(
+        process(
+            &mut processor,
             &mut [&mut shared[..], &mut other[..]],
             &parameters,
-            Transport::default(),
-            ProcessMode::Realtime,
         );
         assert_eq!(
             processor.processor.0,
@@ -609,12 +607,7 @@ mod tests {
         );
         // The next block has no key until one is held for it.
         let mut samples = [0.0; 8];
-        processor.process(
-            &mut [&mut samples[..]],
-            &parameters,
-            Transport::default(),
-            ProcessMode::Realtime,
-        );
+        process(&mut processor, &mut [&mut samples[..]], &parameters);
         assert_eq!(processor.processor.0[2], None);
     }
 
@@ -626,12 +619,7 @@ mod tests {
         let play = |processor: &mut Bypassable<Keyed>, key: Option<&[&[f32]]>| {
             let mut samples = [0.0; 4];
             processor.hold_key(key);
-            processor.process(
-                &mut [&mut samples[..]],
-                &parameters,
-                Transport::default(),
-                ProcessMode::Realtime,
-            );
+            process(processor, &mut [&mut samples[..]], &parameters);
         };
         play(&mut processor, Some(&[&left[..], &right[..]]));
         play(&mut processor, None);
@@ -647,12 +635,7 @@ mod tests {
         let key = [3.0; 6];
         processor.hold_key(Some(&[&key[..]]));
         let mut samples = [0.0; 6];
-        processor.process(
-            &mut [&mut samples[..]],
-            &parameters,
-            Transport::default(),
-            ProcessMode::Realtime,
-        );
+        process(&mut processor, &mut [&mut samples[..]], &parameters);
         assert_eq!(processor.processor.0, [Some(vec![3.0]), None]);
     }
 
@@ -706,12 +689,7 @@ mod tests {
         // A block longer than the processor's parts starts over in its first part only.
         processor.reset();
         let mut long = [0.0; 10];
-        processor.process(
-            &mut [&mut long],
-            &parameters,
-            Transport::default(),
-            ProcessMode::Realtime,
-        );
+        process(&mut processor, &mut [&mut long], &parameters);
         assert_eq!(processor.processor.0[9..], [true, false, false]);
     }
 
@@ -765,12 +743,7 @@ mod tests {
         let parameters = Parameters::new(&LIST);
         let mut processor = Bypassable::new(Denormal(None), 1, 0, 4, 48_000.0, false);
         let mut samples = [0.0; 4];
-        processor.process(
-            &mut [&mut samples],
-            &parameters,
-            Transport::default(),
-            ProcessMode::Realtime,
-        );
+        process(&mut processor, &mut [&mut samples], &parameters);
         assert_eq!(processor.processor.0, Some(true));
     }
 
@@ -827,12 +800,7 @@ mod tests {
         let parameters = Parameters::new(&LIST);
         let mut processor = Bypassable::new(Dry, 1, 2, 3, 48_000.0, false);
         let mut samples = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
-        processor.process(
-            &mut [samples.as_mut_slice()],
-            &parameters,
-            Transport::default(),
-            ProcessMode::Realtime,
-        );
+        process(&mut processor, &mut [samples.as_mut_slice()], &parameters);
         assert_eq!(samples, [0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
     }
 
@@ -845,12 +813,7 @@ mod tests {
                 .with_reset_request(request.clone());
         let mut samples = [0.0; 4];
         let mut play = |processor: &mut Bypassable<Starts>| {
-            processor.process(
-                &mut [&mut samples[..]],
-                &parameters,
-                Transport::default(),
-                ProcessMode::Realtime,
-            );
+            process(processor, &mut [&mut samples[..]], &parameters);
         };
         play(&mut processor);
         play(&mut processor);
