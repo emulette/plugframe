@@ -8,8 +8,6 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
-# The bundles' name and identifier, and the codes the AU registry and Pro Tools know the plugin by. Each plugin of a
-# vendor needs codes of its own; changing one drops the plugin from the sessions made before.
 [package.metadata.plugframe]
 name = "plugframe Ducker"
 bundle-id = "dev.plugframe.example.ducker"
@@ -30,7 +28,6 @@ vendor = "plugframe"
 category = "dynamics"
 
 [lib]
-# cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [lints]

@@ -26,7 +26,6 @@ vendor = "plugframe"
 category = "effect"
 
 [lib]
-# cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.
 crate-type = ["lib", "cdylib", "staticlib"]
 
 # The app: the same editor in a window of its own.
