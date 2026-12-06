@@ -120,10 +120,7 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
                 return kResultOk;
             }
             let parameters = &self.shared.instance.parameters;
-            let Some(parameter) = parameters
-                .index_of(id)
-                .and_then(|index| parameters.info(index))
-            else {
+            let Some((_, parameter)) = parameters.by_id(id) else {
                 return kInvalidArgument;
             };
             strings::copy_utf16(&parameter.text(parameter.plain(value_normalized)), string);
@@ -159,10 +156,7 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
                 };
             }
             let parameters = &self.shared.instance.parameters;
-            let Some(parameter) = parameters
-                .index_of(id)
-                .and_then(|index| parameters.info(index))
-            else {
+            let Some((_, parameter)) = parameters.by_id(id) else {
                 return kInvalidArgument;
             };
             match parameter.parse(&text) {
@@ -186,9 +180,8 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             }
             let parameters = &self.shared.instance.parameters;
             parameters
-                .index_of(id)
-                .and_then(|index| parameters.info(index))
-                .map_or(0.0, |parameter| parameter.plain(value_normalized))
+                .by_id(id)
+                .map_or(0.0, |(_, parameter)| parameter.plain(value_normalized))
         })
     }
 
@@ -204,9 +197,8 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             }
             let parameters = &self.shared.instance.parameters;
             parameters
-                .index_of(id)
-                .and_then(|index| parameters.info(index))
-                .map_or(0.0, |parameter| parameter.normalized(plain_value))
+                .by_id(id)
+                .map_or(0.0, |(_, parameter)| parameter.normalized(plain_value))
         })
     }
 

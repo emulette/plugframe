@@ -5,9 +5,7 @@
 //! asks the host to restart it.
 
 use std::io::{Read, Write};
-use std::sync::atomic::Ordering;
 
-use clack_extensions::params::ParamRescanFlags;
 use clack_extensions::state::PluginStateImpl;
 use clack_extensions::state_context::{PluginStateContextImpl, StateContextType};
 use clack_plugin::plugin::PluginError;
@@ -39,12 +37,7 @@ impl<P: ClapPlugin> MainThread<'_, P> {
             Restored::Nothing(error) => return Err(PluginError::Error(error)),
             Restored::Parameters(plugin) => plugin,
         };
-        if let Some(params) = &self.params {
-            params.rescan(&self.host, ParamRescanFlags::VALUES);
-        }
-        if self.shared.active.load(Ordering::Acquire) && self.shared.instance.latency_changes() {
-            self.host.request_restart();
-        }
+        self.values_changed();
         plugin.map_err(|error| PluginError::Error(error))
     }
 }
@@ -82,8 +75,9 @@ mod tests {
     use std::ffi::{CStr, c_char, c_void};
     use std::ptr::NonNull;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicU32};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+    use clack_extensions::params::ParamRescanFlags;
     use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
     use clack_plugin::stream::{InputStream, OutputStream};
     use clap_sys::ext::params::{CLAP_EXT_PARAMS, clap_host_params, clap_param_rescan_flags};

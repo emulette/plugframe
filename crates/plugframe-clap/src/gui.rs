@@ -19,8 +19,7 @@ use clack_extensions::gui::{
 use clack_extensions::params::HostParams;
 use clack_plugin::host::HostSharedHandle;
 use clack_plugin::plugin::PluginError;
-use plugframe::wrapper::Instance;
-use plugframe::{Editor, HostEdits, OpenEditor, Parameter, ParentWindow, ResizeLimits};
+use plugframe::{Editor, HostEdits, OpenEditor, Parameters, ParentWindow, ResizeLimits};
 
 use crate::ClapPlugin;
 use crate::edits::{Edit, Edits};
@@ -203,7 +202,8 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
         let parent =
             NonNull::new(parent.as_generic_ptr()).ok_or(PluginError::Message(errors::GUI_API))?;
         let host = Rc::new(GuiHost {
-            instance_edits: InstanceEdits::of(self),
+            parameters: Arc::clone(&self.shared.instance.parameters),
+            edits: Arc::clone(&self.shared.edits),
             gui: self.host.get_extension::<HostGui>(),
             params: self.params,
             // SAFETY: the editor and what it holds close when the host destroys the editor or, at the latest, when this
@@ -244,29 +244,10 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
     }
 }
 
-/// What the editor's edits need of the instance, outliving the borrow of the main thread's part.
-struct InstanceEdits {
-    /// Each parameter, in the order hosts list them.
-    parameters: Vec<&'static Parameter>,
-    edits: Arc<Edits>,
-}
-
-impl InstanceEdits {
-    fn of<P: ClapPlugin>(main_thread: &MainThread<'_, P>) -> Self {
-        let instance: &Instance<P> = &main_thread.shared.instance;
-        let parameters = (0..instance.parameters.count())
-            .filter_map(|index| instance.parameters.info(index))
-            .collect();
-        Self {
-            parameters,
-            edits: Arc::clone(&main_thread.shared.edits),
-        }
-    }
-}
-
 /// What the host does for the open editor.
 struct GuiHost {
-    instance_edits: InstanceEdits,
+    parameters: Arc<Parameters>,
+    edits: Arc<Edits>,
     gui: Option<HostGui>,
     params: Option<HostParams>,
     host: HostSharedHandle<'static>,
@@ -276,7 +257,7 @@ struct GuiHost {
 impl GuiHost {
     /// Queues `edit` and asks the host to take it.
     fn send(&self, edit: Edit) {
-        if !self.instance_edits.edits.push(edit) {
+        if !self.edits.push(edit) {
             log::warn!("{}", errors::EDITS_FULL);
         }
         if let Some(params) = &self.params {
@@ -287,14 +268,14 @@ impl GuiHost {
 
 impl HostEdits for GuiHost {
     fn begin(&self, index: usize) {
-        if let Some(parameter) = self.instance_edits.parameters.get(index) {
+        if let Some(parameter) = self.parameters.info(index) {
             self.send(Edit::Begin(parameter.numeric_id()));
         }
     }
 
     /// CLAP hosts take plain values.
     fn perform(&self, index: usize, normalized: f64) {
-        let Some(parameter) = self.instance_edits.parameters.get(index) else {
+        let Some(parameter) = self.parameters.info(index) else {
             return;
         };
         self.send(Edit::Value(
@@ -307,7 +288,7 @@ impl HostEdits for GuiHost {
     }
 
     fn end(&self, index: usize) {
-        if let Some(parameter) = self.instance_edits.parameters.get(index) {
+        if let Some(parameter) = self.parameters.info(index) {
             self.send(Edit::End(parameter.numeric_id()));
         }
     }

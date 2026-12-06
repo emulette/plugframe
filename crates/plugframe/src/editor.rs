@@ -163,16 +163,10 @@ impl EditorContext {
     /// Sets the plugin's parameters to `preset`'s values, each change an edit of its own, as the user's, and tells the
     /// host which factory preset it was.
     pub fn apply_preset(&self, preset: &Preset) {
-        for index in 0..self.parameters.bypass_index() {
-            if let Some(parameter) = self
-                .parameters
-                .info(index)
-                .filter(|parameter| parameter.in_presets)
-            {
-                self.begin(index);
-                self.set_plain(index, preset.value(parameter));
-                self.end(index);
-            }
+        for (index, parameter) in self.parameters.in_presets() {
+            self.begin(index);
+            self.set_plain(index, preset.value(parameter));
+            self.end(index);
         }
         self.host.preset_applied(preset);
     }
@@ -180,14 +174,10 @@ impl EditorContext {
     /// The values of the parameters presets hold, as they are now: to save as the user's preset, or to keep in an A/B
     /// slot.
     pub fn settings(&self) -> Settings {
-        let values = (0..self.parameters.bypass_index())
-            .filter_map(|index| {
-                let parameter = self
-                    .parameters
-                    .info(index)
-                    .filter(|parameter| parameter.in_presets)?;
-                Some((parameter.id.to_owned(), self.parameters.plain(index)))
-            })
+        let values = self
+            .parameters
+            .in_presets()
+            .map(|(index, parameter)| (parameter.id.to_owned(), self.parameters.plain(index)))
             .collect();
         Settings { values }
     }
@@ -195,14 +185,7 @@ impl EditorContext {
     /// Sets the parameters presets hold to `settings`, those it does not name to their defaults, each change an edit of
     /// its own, as the user's; a parameter already at its value is left alone.
     pub fn apply_settings(&self, settings: &Settings) {
-        for index in 0..self.parameters.bypass_index() {
-            let Some(parameter) = self
-                .parameters
-                .info(index)
-                .filter(|parameter| parameter.in_presets)
-            else {
-                continue;
-            };
+        for (index, parameter) in self.parameters.in_presets() {
             let value = parameter.plain(parameter.normalized(settings.value(parameter)));
             if value != self.parameters.plain(index) {
                 self.begin(index);

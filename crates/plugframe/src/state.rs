@@ -11,6 +11,7 @@
 use std::fmt;
 
 use crate::errors;
+use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 use crate::plugin::StateKind;
 
@@ -53,12 +54,13 @@ pub struct Saved {
 
 /// The indices of the parameters a state of `kind` holds: a preset's leave out the bypass and the parameters excluded
 /// from presets.
-fn kept(parameters: &Parameters, kind: StateKind) -> impl Iterator<Item = usize> {
-    (0..parameters.count()).filter(move |&index| {
-        kind == StateKind::Project
-            || parameters
-                .info(index)
-                .is_some_and(|parameter| index != parameters.bypass_index() && parameter.in_presets)
+fn kept(
+    parameters: &Parameters,
+    kind: StateKind,
+) -> impl Iterator<Item = (usize, &'static Parameter)> {
+    let bypass = parameters.bypass_index();
+    parameters.all().filter(move |&(index, parameter)| {
+        kind == StateKind::Project || (index != bypass && parameter.in_presets)
     })
 }
 
@@ -68,10 +70,7 @@ pub fn encode(parameters: &Parameters, plugin: &[u8], kind: StateKind) -> Vec<u8
     bytes.extend_from_slice(MAGIC);
     bytes.extend_from_slice(&VERSION.to_le_bytes());
     bytes.extend_from_slice(&(kept(parameters, kind).count() as u32).to_le_bytes());
-    for index in kept(parameters, kind) {
-        let Some(parameter) = parameters.info(index) else {
-            continue;
-        };
+    for (index, parameter) in kept(parameters, kind) {
         let id = parameter.id.as_bytes();
         bytes.extend_from_slice(&(id.len() as u16).to_le_bytes());
         bytes.extend_from_slice(id);
@@ -120,10 +119,7 @@ pub fn decompress(bytes: &[u8], limit: usize) -> Result<Vec<u8>, StateError> {
 
 /// Whether `apply` would leave `parameters` as they are.
 pub fn matches(saved: &Saved, parameters: &Parameters, kind: StateKind) -> bool {
-    kept(parameters, kind).all(|index| {
-        let Some(parameter) = parameters.info(index) else {
-            return true;
-        };
+    kept(parameters, kind).all(|(index, parameter)| {
         let value = saved
             .values
             .iter()
@@ -135,10 +131,7 @@ pub fn matches(saved: &Saved, parameters: &Parameters, kind: StateKind) -> bool 
 
 /// Sets `parameters` to the values in `saved`, a state of `kind`, those it does not name to their defaults.
 pub fn apply(saved: &Saved, parameters: &Parameters, kind: StateKind) {
-    for index in kept(parameters, kind) {
-        let Some(parameter) = parameters.info(index) else {
-            continue;
-        };
+    for (index, parameter) in kept(parameters, kind) {
         let value = saved
             .values
             .iter()

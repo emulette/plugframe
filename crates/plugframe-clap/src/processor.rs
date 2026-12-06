@@ -13,7 +13,7 @@ use clack_plugin::process::{
     Audio as ProcessAudio, Events, PluginAudioConfiguration, Process, ProcessStatus,
 };
 use plugframe::wrapper::{Active, MAX_CHANNELS, Processing};
-use plugframe::{ProcessMode, Tail, TimeSignature, Transport};
+use plugframe::{Tail, TimeSignature, Transport};
 
 use crate::ClapPlugin;
 use crate::errors;
@@ -37,11 +37,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         shared: &'a Shared<'a, P>,
         config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
-        let mode = if shared.offline.load(Ordering::Acquire) {
-            ProcessMode::Offline
-        } else {
-            ProcessMode::Realtime
-        };
+        let mode = shared.mode();
         let before = shared.instance.latency();
         shared.instance.set_up(Processing {
             sample_rate: config.sample_rate,
@@ -133,16 +129,11 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
             Some(time) => self.transport(time),
             None => Transport::default(),
         };
-        let mode = if self.shared.offline.load(Ordering::Acquire) {
-            ProcessMode::Offline
-        } else {
-            ProcessMode::Realtime
-        };
         self.active.process(
             &mut buffers[..taken],
             &self.shared.instance.parameters,
             transport,
-            mode,
+            self.shared.mode(),
         );
         // An infinite tail keeps sounding over silence, so the host must not stop processing it.
         Ok(match self.tail {
@@ -160,7 +151,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             .flatten()
             .and_then(|port| port.channels().ok())
             .and_then(|channels| channels.into_f32());
-        let Some(channels) = channels.filter(|channels| channels.channel_count() > 0) else {
+        let Some(channels) = channels else {
             self.active.hold_key(None);
             return;
         };

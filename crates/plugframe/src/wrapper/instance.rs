@@ -197,10 +197,8 @@ impl<P: Plugin> Instance<P> {
         let Some(preset) = P::PRESETS.get(index) else {
             return false;
         };
-        for (index, parameter) in P::PARAMETERS.iter().enumerate() {
-            if parameter.in_presets {
-                self.parameters.set_plain(index, preset.value(parameter));
-            }
+        for (index, parameter) in self.parameters.in_presets() {
+            self.parameters.set_plain(index, preset.value(parameter));
         }
         log::info!("factory preset {:?} applied", preset.name);
         true

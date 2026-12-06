@@ -6,9 +6,7 @@
 
 use std::ffi::{CStr, CString};
 use std::marker::PhantomData;
-use std::sync::atomic::Ordering;
 
-use clack_extensions::params::ParamRescanFlags;
 use clack_extensions::preset_discovery::HostPresetLoad;
 use clack_extensions::preset_discovery::PluginPresetLoadImpl;
 use clack_extensions::preset_discovery::factory::{
@@ -174,12 +172,7 @@ impl<P: ClapPlugin> PluginPresetLoadImpl for MainThread<'_, P> {
         }
         .ok_or(PluginError::Message(errors::PRESET_UNKNOWN))?;
         self.shared.instance.apply_preset(index);
-        if let Some(params) = &self.params {
-            params.rescan(&self.host, ParamRescanFlags::VALUES);
-        }
-        if self.shared.active.load(Ordering::Acquire) && self.shared.instance.latency_changes() {
-            self.host.request_restart();
-        }
+        self.values_changed();
         if let Some(preset_load) = self.host.get_extension::<HostPresetLoad>() {
             preset_load.loaded(&self.host, location, load_key);
         }

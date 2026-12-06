@@ -107,9 +107,28 @@ impl Parameters {
         }
     }
 
+    /// Every parameter with its index, the bypass last.
+    pub(crate) fn all(&self) -> impl Iterator<Item = (usize, &'static Parameter)> {
+        self.list.iter().chain([&BYPASS]).enumerate()
+    }
+
+    /// The plugin's parameters that presets hold, with their indices.
+    pub(crate) fn in_presets(&self) -> impl Iterator<Item = (usize, &'static Parameter)> {
+        self.list
+            .iter()
+            .enumerate()
+            .filter(|(_, parameter)| parameter.in_presets)
+    }
+
     /// The index of the parameter whose numeric id is `id`. Allocates nothing.
     pub fn index_of(&self, id: u32) -> Option<usize> {
         self.ids.iter().position(|&own| own == id)
+    }
+
+    /// The parameter whose numeric id is `id`, with its index. Allocates nothing.
+    pub fn by_id(&self, id: u32) -> Option<(usize, &'static Parameter)> {
+        let index = self.index_of(id)?;
+        Some((index, self.list.get(index).unwrap_or(&BYPASS)))
     }
 
     /// The index of the parameter whose id is `id`.

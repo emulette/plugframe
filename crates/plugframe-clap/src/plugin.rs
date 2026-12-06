@@ -25,8 +25,8 @@ use clack_plugin::extensions::PluginExtensions;
 use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
 use clack_plugin::plugin::features;
 use clack_plugin::plugin::{Plugin, PluginDescriptor, PluginError, PluginMainThread, PluginShared};
-use plugframe::logging;
 use plugframe::wrapper::Instance;
+use plugframe::{ProcessMode, logging};
 
 use crate::ClapPlugin;
 use crate::edits::Edits;
@@ -115,6 +115,16 @@ pub struct Shared<'a, P: ClapPlugin> {
 }
 
 impl<'a, P: ClapPlugin> PluginShared<'a> for Shared<'a, P> {}
+
+impl<P: ClapPlugin> Shared<'_, P> {
+    pub(crate) fn mode(&self) -> ProcessMode {
+        if self.offline.load(Ordering::Acquire) {
+            ProcessMode::Offline
+        } else {
+            ProcessMode::Realtime
+        }
+    }
+}
 
 /// The key's port: its channels, and whether the host has it on.
 pub(crate) struct KeyPort {

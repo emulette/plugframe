@@ -5,10 +5,11 @@
 use std::ffi::CStr;
 use std::fmt;
 use std::fmt::Write;
+use std::sync::atomic::Ordering;
 
 use clack_extensions::params::{
-    ParamDisplayWriter, ParamInfo, ParamInfoFlags, ParamInfoWriter, PluginAudioProcessorParams,
-    PluginMainThreadParams,
+    ParamDisplayWriter, ParamInfo, ParamInfoFlags, ParamInfoWriter, ParamRescanFlags,
+    PluginAudioProcessorParams, PluginMainThreadParams,
 };
 use clack_plugin::events::io::{InputEvents, OutputEvents};
 use clack_plugin::events::spaces::CoreEventSpace;
@@ -35,8 +36,7 @@ fn take_changes<P: ClapPlugin>(
         };
         let Some((index, parameter)) = value
             .param_id()
-            .and_then(|id| instance.parameters.index_of(id.get()))
-            .and_then(|index| Some((index, instance.parameters.info(index)?)))
+            .and_then(|id| instance.parameters.by_id(id.get()))
         else {
             continue;
         };
@@ -51,6 +51,19 @@ fn take_changes<P: ClapPlugin>(
         }
     }
     latency
+}
+
+impl<P: ClapPlugin> MainThread<'_, P> {
+    /// After a state or a preset set the parameters: the host reads their values again, and an active plugin whose
+    /// latency they changed asks to be restarted.
+    pub(crate) fn values_changed(&self) {
+        if let Some(params) = &self.params {
+            params.rescan(&self.host, ParamRescanFlags::VALUES);
+        }
+        if self.shared.active.load(Ordering::Acquire) && self.shared.instance.latency_changes() {
+            self.host.request_restart();
+        }
+    }
 }
 
 impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
@@ -104,10 +117,7 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
         writer: &mut ParamDisplayWriter,
     ) -> fmt::Result {
         let parameters = &self.shared.instance.parameters;
-        let parameter = parameters
-            .index_of(param_id.get())
-            .and_then(|index| parameters.info(index))
-            .ok_or(fmt::Error)?;
+        let (_, parameter) = parameters.by_id(param_id.get()).ok_or(fmt::Error)?;
         writer.write_str(&parameter.text(value))?;
         if !parameter.unit.is_empty() {
             write!(writer, " {}", parameter.unit)?;
@@ -117,9 +127,7 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
 
     fn text_to_value(&self, param_id: ClapId, text: &CStr) -> Option<f64> {
         let parameters = &self.shared.instance.parameters;
-        let parameter = parameters
-            .index_of(param_id.get())
-            .and_then(|index| parameters.info(index))?;
+        let (_, parameter) = parameters.by_id(param_id.get())?;
         parameter.parse(text.to_str().ok()?)
     }
 
