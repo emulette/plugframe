@@ -86,7 +86,7 @@ pub(crate) fn build(
         .ok()
         .filter(|sdk| sdk.join("cmake/AAX_SDKFunctions.cmake").exists())
         .ok_or_else(|| format!("{}: {}", errors::AAX_SDK_MISSING, sdk.display()))?;
-    let glue = glue::folder(package)?;
+    let glue = glue::folder(package, build)?;
     let library = cargo::build_static_library(package, build)?;
     let cmake_build = package
         .target_directory

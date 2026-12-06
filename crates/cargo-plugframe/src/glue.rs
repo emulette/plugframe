@@ -38,11 +38,17 @@ pub(crate) fn clear_stale_build(build: &Path, source: &Path) -> Result<(), Strin
         .map_err(|error| format!("{}: {error}", errors::CMAKE_BUILD_NOT_REMOVED))
 }
 
-/// The folder of the plugframe-glue the package depends on, as `cargo metadata` names it.
-pub(crate) fn folder(package: &Package) -> Result<PathBuf, String> {
-    let output = Command::new(cargo::program())
+/// The folder of the plugframe-glue the package depends on, as `cargo metadata` names it, with the lockfile as it is
+/// when `build` asks for that.
+pub(crate) fn folder(package: &Package, build: &cargo::Build) -> Result<PathBuf, String> {
+    let mut command = Command::new(cargo::program());
+    command
         .args(["metadata", "--format-version", "1"])
-        .current_dir(&package.workspace_root)
+        .current_dir(&package.workspace_root);
+    if build.locked {
+        command.arg("--locked");
+    }
+    let output = command
         .output()
         .map_err(|error| format!("{}: {error}", errors::METADATA_RUNS))?;
     if !output.status.success() {

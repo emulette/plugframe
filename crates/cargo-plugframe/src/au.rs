@@ -51,7 +51,7 @@ fn au(package: &Package) -> Result<&Au, String> {
 /// Builds the static library and the bundle, and signs it.
 pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), String> {
     let au = au(package)?;
-    let glue = glue::folder(package)?;
+    let glue = glue::folder(package, build)?;
     let library = cargo::build_static_library(package, build)?;
     let cmake_build = package
         .target_directory
