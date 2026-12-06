@@ -7,7 +7,7 @@ data changes, and a measurement that a project keeps, a preset does not, and Pro
 manifest, the parameter and the formats are as in gain's how-to.
 
 Code: [`src/lib.rs`](src/lib.rs) (plugin and processor), [`src/levels.rs`](src/levels.rs) (what the worker keeps),
-[`src/editor.rs`](src/editor.rs). Tests: [`tests/it`](tests/it) (the bundles), [`tests/meter.rs`](tests/meter.rs) (the
+[`src/editor.rs`](src/editor.rs). Tests: [`tests/meter.rs`](tests/meter.rs) (the
 measurement and the state).
 
 ## 1. A reading a block, through a queue
@@ -129,8 +129,4 @@ cargo plugframe validate -p plugframe-example-meter   # Steinberg's validator, c
 cargo test -p plugframe-example-meter --test meter    # the measurement and the state
 ```
 
-`tests/meter.rs` runs the processor as a host's audio thread does, plays blocks of known peaks and waits for the worker:
-the highest peak is the loudest block until it is cleared, the level falls at the fall-off set, a project's state keeps
-the peak and a preset's does not, and `state_matches` ignores the peak but not the fall-off. The bundle tests in
-`tests/it` load the VST3 and CLAP bundles with plughost and check that the audio comes out as it went in, with the
-editor open too. Copy a bundle into the system's plugin folder to see the meter move in a DAW.
+Copy a bundle into the system's plugin folder to see the meter move in a DAW.

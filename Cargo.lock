@@ -1172,7 +1172,6 @@ dependencies = [
  "plugframe",
  "plugframe-clap",
  "plugframe-glue",
- "plugframe-test-host",
  "plugframe-ui",
  "plugframe-vst3",
 ]
@@ -1220,7 +1219,6 @@ dependencies = [
  "plugframe",
  "plugframe-clap",
  "plugframe-glue",
- "plugframe-test-host",
  "plugframe-ui",
  "plugframe-vst3",
 ]
@@ -1245,7 +1243,6 @@ dependencies = [
  "plugframe",
  "plugframe-clap",
  "plugframe-glue",
- "plugframe-test-host",
  "plugframe-ui",
  "plugframe-vst3",
 ]

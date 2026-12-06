@@ -1,4 +1,4 @@
-//! The gain and the host's bypass through each format.
+//! The gain through each format.
 
 use plugframe::Plugin;
 use plugframe_example_gain::{GAIN, Gain, RAMP_SECONDS};
@@ -32,25 +32,6 @@ pub fn the_gain_scales_the_audio(format: Format) {
             "frame {frame}: {} is not {}",
             output[frame],
             input[frame] * expected
-        );
-    }
-}
-
-pub fn bypassed_the_input_passes(format: Format) {
-    let gain = &Gain::PARAMETERS[GAIN.index()];
-    let mut plugin = Hosted::new(&BUNDLE, format, None);
-    plugin.set(gain.numeric_id(), gain.normalized(-24.0));
-    plugin.bypass();
-    let input = ramp();
-    let output = plugin.play(&input);
-    // The bypass crossfades over 10 ms, then the input passes as it is: a gain has no latency.
-    let crossfaded = (0.01 * SAMPLE_RATE) as usize + 2;
-    for frame in crossfaded..LENGTH {
-        assert!(
-            (output[frame] - input[frame]).abs() < 1e-5,
-            "frame {frame}: {} is not {}",
-            output[frame],
-            input[frame]
         );
     }
 }

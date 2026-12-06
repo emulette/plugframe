@@ -7,8 +7,7 @@ shows only what is new: the manifest's `analysis` id, the `Analysis` trait, shar
 `set_role`.
 
 Code: [`src/lib.rs`](src/lib.rs) (the plugin), [`src/analysis.rs`](src/analysis.rs) (the analysis and its results),
-[`src/editor.rs`](src/editor.rs). Manifest: [`Cargo.toml`](Cargo.toml). Tests: [`tests/analysis.rs`](tests/analysis.rs)
-(the analysis), [`tests/it`](tests/it) (the bundles).
+[`src/editor.rs`](src/editor.rs). Manifest: [`Cargo.toml`](Cargo.toml). Tests: [`tests/analysis.rs`](tests/analysis.rs).
 
 ## 1. What an analysis AudioSuite plugin is
 
@@ -129,11 +128,7 @@ cargo test -p plugframe-example-analysis --test analysis
 ```
 
 `tests/analysis.rs` drives the `Analysis` trait as Pro Tools does, with synthetic clips of known peak, RMS level and
-length, in blocks that do not divide them, and checks each measurement, that a new run replaces the last, and
-`set_role`. The bundle tests in `tests/it` load the VST3 and CLAP bundles with plughost and check that the audio passes
-unchanged and that the editor opens.
-
-plughost cannot host AAX, so no test here runs the analysis as Pro Tools does. Check the AAX plugin with Avid's AAX
+length. plughost cannot host AAX, so no test here runs the analysis in Pro Tools. Check the AAX plugin with Avid's AAX
 Validator and in Pro Tools Developer; cargo-plugframe runs neither. Copy the `.aaxplugin` into Pro Tools' plug-ins
 folder, select clips whose level and length you know, choose the plugin in the AudioSuite menu, press Analyze, and
 compare the table with them. An AAX plugin loads only in Pro Tools Developer until its distributor signs it with PACE.

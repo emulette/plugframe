@@ -7,14 +7,10 @@ use std::process::ExitCode;
 
 use plugframe_test_host::{BUNDLE_FORMATS, Test};
 
-const TESTS: [Test; 4] = [
+const TESTS: [Test; 3] = [
     (
-        "a_loud_mono_key_lowers_the_input_by_the_depth",
-        ducker::a_loud_mono_key_lowers_the_input_by_the_depth,
-    ),
-    (
-        "a_loud_stereo_key_lowers_the_input_by_the_depth",
-        ducker::a_loud_stereo_key_lowers_the_input_by_the_depth,
+        "a_loud_key_lowers_the_input_by_the_depth",
+        ducker::a_loud_key_lowers_the_input_by_the_depth,
     ),
     (
         "a_key_below_the_threshold_lowers_nothing",

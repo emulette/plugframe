@@ -7,7 +7,7 @@ editor lists the files dropped on it. The crate, the manifest, the parameter and
 [gain](../gain/README.md)'s how-to.
 
 Code: [`src/lib.rs`](src/lib.rs) (the plugin and its editor), [`src/main.rs`](src/main.rs) (the app). Tests:
-[`tests/it`](tests/it) (the bundles), and the file names in `src/lib.rs`.
+the file names in `src/lib.rs`.
 
 ```sh
 cargo run -p plugframe-example-window --bin plugframe-window

@@ -137,6 +137,5 @@ cargo plugframe aax -p plugframe-example-gain         # with AAX_SDK_DIR: plugfr
 plughost check "target/bundles/plugframe Gain.vst3"   # what a host sees, at six sample rates
 ```
 
-The bundle tests in `tests/it` load the bundles with plughost and check the gain and the bypass in each format. Copy
-a bundle into the system's plugin folder to load it in a DAW; an AAX plugin loads only in Pro Tools Developer until its
+Copy a bundle into the system's plugin folder to load it in a DAW; an AAX plugin loads only in Pro Tools Developer until its
 distributor signs it with PACE.

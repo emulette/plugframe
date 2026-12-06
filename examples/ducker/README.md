@@ -102,8 +102,5 @@ cargo plugframe aax -p plugframe-example-ducker         # with AAX_SDK_DIR: the 
 plughost check "target/bundles/plugframe Ducker.vst3"   # what a host sees, at six sample rates
 ```
 
-The bundle tests in `tests/it` load the bundles with plughost, route a key to the key input as a host routes another
-track, and check, in each format, that a loud mono or stereo key lowers the input by the depth once the gain has ramped
-down, keeps it lowered for the hold and lets it back after; that a key below the threshold lowers nothing; and that
-without a key nothing is lowered. An AAX plugin loads only in Pro Tools Developer until its distributor signs it with
+An AAX plugin loads only in Pro Tools Developer until its distributor signs it with
 PACE.

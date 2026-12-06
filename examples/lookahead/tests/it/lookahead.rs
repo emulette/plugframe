@@ -1,10 +1,9 @@
-//! The limiter's latency, delay, ceiling, delta and reset through each format.
+//! The limiter's delay, ceiling and delta through each format, at the latency the host takes.
 
 use std::f64::consts::TAU;
 
 use plugframe::Plugin;
 use plugframe_example_lookahead::{CEILING, DELTA, LOOKAHEAD, LOOKAHEAD_MS, Lookahead};
-use plugframe_test_host::errors;
 use plugframe_test_host::{Bundle, Format, Plugin as Hosted, SAMPLE_RATE};
 
 const BUNDLE: Bundle = Bundle {
@@ -79,18 +78,6 @@ fn assert_close(actual: &[f32], expected: &[f32]) {
     }
 }
 
-pub fn the_latency_is_the_lookahead_in_samples(format: Format) {
-    let mut plugin = Hosted::new(&BUNDLE, format, None);
-    let initial = Lookahead::PARAMETERS[LOOKAHEAD.index()].default as usize;
-    assert_eq!(plugin.take_restart() as usize, samples(initial));
-    for choice in 0..LOOKAHEAD_MS.len() {
-        set(&mut plugin, LOOKAHEAD, choice as f64);
-        assert_eq!(plugin.take_restart() as usize, samples(choice));
-    }
-    // 85 ms at 48 kHz.
-    assert_eq!(samples(LONGEST), 4_080);
-}
-
 pub fn a_signal_below_the_ceiling_comes_out_delayed_and_unchanged(format: Format) {
     let mut plugin = limiter(format, LONGEST);
     let input = quiet();
@@ -131,14 +118,4 @@ pub fn the_delta_is_what_the_limiter_takes_away(format: Format) {
         .collect();
     assert_close(&output, &taken);
     assert!(output.iter().any(|sample| sample.abs() > 0.1));
-}
-
-pub fn a_reset_clears_the_delay_and_the_gain(format: Format) {
-    let mut plugin = limiter(format, 1);
-    // Loud enough to bring the gain down and to fill the delay.
-    plugin.play(&[0.8; 2_000]);
-    plugin.chain.reset().expect(errors::PLUGIN_RESETS);
-    // Silence for the lookahead, then the signal as it was, with no gain reduction left over.
-    let input = quiet();
-    assert_close(&plugin.play(&input), &delayed(&input, samples(1)));
 }

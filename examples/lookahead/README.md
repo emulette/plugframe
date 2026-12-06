@@ -127,10 +127,5 @@ cargo plugframe aax -p plugframe-example-lookahead         # with AAX_SDK_DIR: t
 plughost check "target/bundles/plugframe Lookahead.vst3"   # what a host sees, at six sample rates
 ```
 
-The bundle tests in `tests/it` load the bundles with plughost and check, in each format, that the latency the host is
-told is the lookahead in samples for each choice, that a signal below the ceiling comes out delayed by it and unchanged,
-that a peak above the ceiling comes out at the ceiling and no higher, that Delta is the limited output minus the delayed
-input, and that a reset clears the delay and the gain. `tests/limiter.rs` checks what a bundle cannot show: that a jump
-of the transport starts the limiter over and a block that follows on does not, the latency and tail at other sample
-rates, and that processing allocates nothing. An AAX plugin loads only in Pro Tools Developer until its distributor
+An AAX plugin loads only in Pro Tools Developer until its distributor
 signs it with PACE.

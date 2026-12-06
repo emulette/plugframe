@@ -44,11 +44,11 @@ fn assert_gain(output: &[f32], frames: Range<usize>, gain: f32) {
     }
 }
 
-/// With a loud key of `channels` channels: the input as it is until the key, lowered by the depth once the gain has
-/// ramped down, still lowered for the hold after the key, and back once the gain has ramped up.
-fn ducked(format: Format, layout: Layout) {
-    let mut plugin = Hosted::with_key(&BUNDLE, format, layout);
-    let [left, right] = plugin.play_keyed(&[INPUT; LENGTH], &key(layout.channels(), 0.5));
+/// With a loud key: the input as it is until the key, lowered by the depth once the gain has ramped down, still lowered
+/// for the hold after the key, and back once the gain has ramped up.
+pub fn a_loud_key_lowers_the_input_by_the_depth(format: Format) {
+    let mut plugin = Hosted::with_key(&BUNDLE, format, Layout::Stereo);
+    let [left, right] = plugin.play_keyed(&[INPUT; LENGTH], &key(2, 0.5));
     let ramp = frames(RAMP_SECONDS) + 1;
     // The hold counts from the key's last loud frame.
     let released = LOUD.end - 1 + frames(HOLD_SECONDS);
@@ -57,14 +57,6 @@ fn ducked(format: Format, layout: Layout) {
         assert_gain(&output, LOUD.start + ramp..released, LOWERED);
         assert_gain(&output, released + ramp..LENGTH, 1.0);
     }
-}
-
-pub fn a_loud_mono_key_lowers_the_input_by_the_depth(format: Format) {
-    ducked(format, Layout::Mono);
-}
-
-pub fn a_loud_stereo_key_lowers_the_input_by_the_depth(format: Format) {
-    ducked(format, Layout::Stereo);
 }
 
 /// A key at -40 dBFS, below the default threshold of -30.

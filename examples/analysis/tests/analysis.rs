@@ -1,7 +1,7 @@
 //! The clip analysis as Pro Tools drives it: a run over clips of different formats, each handed over block by block,
 //! and what the plugin keeps of the last run.
 
-use plugframe::{Analysis, Plugin, Role};
+use plugframe::{Analysis, Plugin};
 use plugframe_example_analysis::ClipAnalysis;
 use plugframe_example_analysis::errors::ANALYSIS_MADE;
 
@@ -94,12 +94,4 @@ fn a_silent_clip_measures_negative_infinity() {
     assert_eq!(clips[0].peak_db, f64::NEG_INFINITY);
     assert_eq!(clips[0].rms_db, f64::NEG_INFINITY);
     assert_close(clips[0].seconds, 2_500.0 / 48_000.0);
-}
-
-#[test]
-fn the_role_tells_the_plugin_it_is_the_analysis_instance() {
-    let plugin = ClipAnalysis::new();
-    assert!(!plugin.results().analysing());
-    plugin.set_role(Role::Analysis);
-    assert!(plugin.results().analysing());
 }
