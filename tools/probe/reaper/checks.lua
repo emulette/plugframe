@@ -1,9 +1,5 @@
--- The probe's checks in REAPER that a script can make, run by run.py as REAPER starts. For each format it renders
--- the gain automated in steps, the probe nulled against its input at each lookahead and the key it listens to nulled
--- against the key's track, reads the latency REAPER compensates at each lookahead, chooses the factory presets (VST3's:
--- REAPER has no CLAP preset discovery), saves and reopens a project, copies the probe to another track and takes it
--- offline and back, opens and closes editors, and plays in Touch while the open editor moves the gain itself, as the
--- user would; run.py reads the renders and results.txt, a line of tab-separated fields each.
+-- The probe's checks in REAPER that a script can make, run by run.py as REAPER starts, in each format. run.py reads
+-- the renders and results.txt, a line of tab-separated fields each.
 -- The checks run in a coroutine that waits between steps, so that REAPER runs meanwhile: a CLAP plugin hears of a
 -- parameter the host sets only as the host processes it next.
 
