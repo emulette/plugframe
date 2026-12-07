@@ -5,6 +5,16 @@ All notable changes to plugframe are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `Parameter::surface_steps` gives a continuous parameter at most 2,048 steps, in place of 10,000.
+
+### Fixed
+
+- AAX: a continuous parameter takes at most 2,048 steps, where before it took up to 10,000 and the AAX Validator failed its parameters test for one with more than 2,048, as a frequency from 20 Hz to 20 kHz at no decimals. Where Pro Tools steps such a parameter, as by a control surface's knob, it moves in coarser steps.
+
 ## [0.1.9] - 2026-12-07
 
 ### Fixed

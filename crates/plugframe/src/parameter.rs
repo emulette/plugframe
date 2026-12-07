@@ -92,9 +92,9 @@ pub struct Parameter {
     pub group: &'static str,
 }
 
-/// The most steps a continuous parameter's control surface knob takes, and the decimals past which more would only
-/// reach it.
-const SURFACE_STEPS: u32 = 10_000;
+/// The most steps a continuous parameter's control surface knob takes, the most the AAX Validator accepts, and the
+/// decimals past which more would only reach it.
+const SURFACE_STEPS: u32 = 2_048;
 const SURFACE_DECIMALS: usize = 4;
 /// How many units in the last place on each side `normalized` looks for the value that gives a plain value back.
 const ROUND_TRIP_STEPS: usize = 16;
@@ -193,8 +193,8 @@ impl Parameter {
     }
 
     /// How many steps a control surface's knob takes over the whole range: a stepped parameter's steps, and a
-    /// continuous one's range counted in its text's last decimal (a gain from -24 to 12 dB at one decimal takes 360),
-    /// from 1 to 10,000.
+    /// continuous one's range counted in its text's last decimal, from 1 to 2,048 (a gain from -24 to 12 dB at one
+    /// decimal takes 360).
     pub fn surface_steps(&self) -> u32 {
         match self.range {
             Range::Linear { min, max }
@@ -416,7 +416,7 @@ mod tests {
             },
             1_000.0,
         );
-        assert_eq!(frequency.surface_steps(), 10_000);
+        assert_eq!(frequency.surface_steps(), 2_048);
         assert_eq!(
             Parameter::new("mode", "Mode", Range::Choice(&["A", "B", "C"]), 0.0).surface_steps(),
             2
