@@ -1,11 +1,10 @@
 # plugframe-vst3
 
-The VST3 adapter of [plugframe](https://github.com/emulette/plugframe/blob/v0.1.9/README.md): it gives a plugframe plugin to VST3 hosts, on the
-[`vst3`](https://crates.io/crates/vst3) bindings (MIT OR Apache-2.0), as one class that is the processor and its own
-edit controller.
+Exports a [plugframe](https://github.com/emulette/plugframe/blob/v0.1.9/README.md) plugin as VST3, on the [`vst3`](https://crates.io/crates/vst3) bindings
+(MIT OR Apache-2.0).
 
 A plugin implements `plugframe::Plugin` and this crate's `Vst3Plugin` (its class id and subcategories), and exports
-itself from its `cdylib`:
+itself:
 
 ```rust
 impl plugframe_vst3::Vst3Plugin for Gain {
@@ -16,12 +15,16 @@ impl plugframe_vst3::Vst3Plugin for Gain {
 plugframe_vst3::export!(Gain);
 ```
 
-Hosts see the plugin's parameters, in a unit for each of their groups, and the host bypass; the factory presets as a
-program list; the state, a preset's or a project's as the host's stream says; the latency, the tail, the transport
-and the editor. `cargo plugframe bundle` makes the `.vst3` bundle and `cargo plugframe validate` checks it with
-Steinberg's validator and pluginval.
+Hosts get:
 
-plugframe 0.1.9 builds for macOS on Apple Silicon and Windows x64 with Rust 1.99 or newer. The
-[README](https://github.com/emulette/plugframe/blob/v0.1.9/README.md) has the whole picture, and the [API documentation](https://docs.rs/plugframe/0.1.9/plugframe/) the details.
+- one class that is both the processor and its edit controller
+- the parameters, in a unit for each group, and the host bypass
+- the factory presets as a program list
+- the state, latency, tail, transport and the editor
 
-Licensed under either the Apache License, Version 2.0 or the MIT license, at your option.
+`cargo plugframe bundle` builds the `.vst3`.
+
+[plugframe](https://github.com/emulette/plugframe/blob/v0.1.9/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.1.9/template/README.md) · [API docs](https://docs.rs/plugframe-vst3/0.1.9/plugframe_vst3/)
+
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.1.9/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.1.9/LICENSE-MIT),
+at your option.

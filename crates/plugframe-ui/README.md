@@ -1,7 +1,7 @@
 # plugframe-ui
 
-Editors for [plugframe](https://github.com/emulette/plugframe/blob/v0.1.9/README.md) plugins, drawn with [egui](https://github.com/emilk/egui) by Metal on macOS and
-Direct3D 11 on Windows, in a host's view or in a window of their own.
+[egui](https://github.com/emilk/egui) editors for [plugframe](https://github.com/emulette/plugframe/blob/v0.1.9/README.md) plugins, drawn with Metal on macOS and
+Direct3D 11 on Windows, in a host's window or in an app window of their own.
 
 A plugin returns an editor from `Plugin::editor`; its update lays out each frame with egui, which is egui itself, not a
 wrapper:
@@ -16,16 +16,16 @@ fn editor(&self) -> Option<Box<dyn Editor>> {
 }
 ```
 
-Widgets bound to a parameter reach the host as edits; the editor zooms (`Frame::set_zoom`), opens at a zoom the plugin
-kept, knows the size that fits the screen, resizes by its edges within its limits, learns whether the host refused a
-size or the user dragged it, takes the keys when it asks (`Frame::take_keys`), shows the text an input method composes
-in a field, redraws when the host automates a parameter or its data changes, opens the system's menus and
-dialogs, and opens windows beside it. Its update is tested
-without a window (`Frame::detached`). An app opens the same editor in a window of
-its own (`EguiEditor::run`), which takes the files dropped on it. The default feature `default-fonts` carries egui's
-fonts.
+- widgets bound to parameters, whose changes reach the host as edits
+- zoom, and resizing by the edges within limits
+- the system's menus and file dialogs, and windows and popups beside the editor
+- text fields that show an input method's composition, such as Korean, as it is typed
+- redraws when the host automates a parameter or the plugin's data changes
+- the same editor in an app window of its own (`EguiEditor::run`), which takes dropped files
 
-plugframe 0.1.9 builds for macOS on Apple Silicon and Windows x64 with Rust 1.99 or newer. The
-[README](https://github.com/emulette/plugframe/blob/v0.1.9/README.md) has the whole picture, and the [API documentation](https://docs.rs/plugframe-ui/0.1.9/plugframe_ui/) the details.
+The default feature `default-fonts` carries egui's fonts.
 
-Licensed under either the Apache License, Version 2.0 or the MIT license, at your option.
+[plugframe](https://github.com/emulette/plugframe/blob/v0.1.9/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.1.9/template/README.md) · [API docs](https://docs.rs/plugframe-ui/0.1.9/plugframe_ui/)
+
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.1.9/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.1.9/LICENSE-MIT),
+at your option.

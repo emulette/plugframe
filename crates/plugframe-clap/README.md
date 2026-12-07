@@ -1,10 +1,10 @@
 # plugframe-clap
 
-The CLAP adapter of [plugframe](https://github.com/emulette/plugframe/blob/v0.1.9/README.md): it gives a plugframe plugin to CLAP hosts, on
-[clack](https://github.com/prokopyl/clack) (MIT OR Apache-2.0).
+Exports a [plugframe](https://github.com/emulette/plugframe/blob/v0.1.9/README.md) plugin as CLAP, on [clack](https://github.com/prokopyl/clack)
+(MIT OR Apache-2.0).
 
 A plugin implements `plugframe::Plugin` and this crate's `ClapPlugin` (its id, description and features), and exports
-itself from its `cdylib`:
+itself:
 
 ```rust
 impl plugframe_clap::ClapPlugin for Gain {
@@ -16,12 +16,15 @@ impl plugframe_clap::ClapPlugin for Gain {
 plugframe_clap::export!(Gain);
 ```
 
-Hosts see the plugin's audio ports, its parameters, each in the module of its group, and the host bypass; the factory
-presets through a preset-discovery provider and preset-load; the state, a preset's or a project's as the host's state
-context says; the latency, the tail, the render mode and the editor. `cargo plugframe bundle` makes the `.clap` bundle
-and `cargo plugframe validate` checks it with clap-validator.
+Hosts get:
 
-plugframe 0.1.9 builds for macOS on Apple Silicon and Windows x64 with Rust 1.99 or newer. The
-[README](https://github.com/emulette/plugframe/blob/v0.1.9/README.md) has the whole picture, and the [API documentation](https://docs.rs/plugframe/0.1.9/plugframe/) the details.
+- the audio ports, the parameters in a module for each group, and the host bypass
+- the factory presets through preset discovery
+- the state, latency, tail, render mode and the editor
 
-Licensed under either the Apache License, Version 2.0 or the MIT license, at your option.
+`cargo plugframe bundle` builds the `.clap`.
+
+[plugframe](https://github.com/emulette/plugframe/blob/v0.1.9/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.1.9/template/README.md) · [API docs](https://docs.rs/plugframe-clap/0.1.9/plugframe_clap/)
+
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.1.9/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.1.9/LICENSE-MIT),
+at your option.

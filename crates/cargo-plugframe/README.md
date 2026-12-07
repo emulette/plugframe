@@ -1,24 +1,59 @@
 # cargo-plugframe
 
-`cargo plugframe` builds a [plugframe](https://github.com/emulette/plugframe/blob/v0.1.9/README.md) plugin package's bundles, signs them ad hoc on macOS, and runs
-the format validators on them.
+`cargo plugframe` builds a [plugframe](https://github.com/emulette/plugframe/blob/v0.1.9/README.md) plugin's bundles and runs the format validators on them.
 
 ```sh
 cargo install --locked cargo-plugframe --version 0.1.9
-cargo plugframe bundle      # target/bundles/<name>.vst3 and .clap
-cargo plugframe validate    # Steinberg's VST3 validator, clap-validator and pluginval
-cargo plugframe au          # macOS: <name>.component
-cargo plugframe validate-au # macOS: auval and pluginval
-cargo plugframe aax --aax-sdk <folder>   # <name>.aaxplugin
 ```
 
-The package's manifest names the bundles and gives the codes the AU registry and Pro Tools know the plugin by, in
-`[package.metadata.plugframe]`. The validators are built from their sources, and pluginval downloaded and checked
-against a fixed SHA-256, the first time each is needed. Building the Audio Unit, the AAX plugin and the validators takes
-CMake, and Xcode on macOS or Visual Studio's C++ tools on Windows; the AAX plugin takes the AAX SDK, which developers
-download from Avid. Distribution signing and notarization are the distributor's.
+```text
+cargo plugframe <bundle | validate | au | validate-au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked]
+```
 
-plugframe 0.1.9 builds for macOS on Apple Silicon and Windows x64 with Rust 1.99 or newer. The
-[README](https://github.com/emulette/plugframe/blob/v0.1.9/README.md) has the whole picture and the [template](https://github.com/emulette/plugframe/blob/v0.1.9/template/README.md) the start guide.
+| Command | Platform | Makes |
+|---|---|---|
+| `bundle` | macOS, Windows | `target/bundles/<name>.vst3` and `<name>.clap`, signed ad hoc on macOS |
+| `au` | macOS | `target/bundles/<name>.component` |
+| `aax` | macOS, Windows | `<name>.aaxplugin`; needs `--aax-sdk <folder>` or `AAX_SDK_DIR` |
+| `validate` | macOS, Windows | Runs Steinberg's VST3 validator and pluginval on the VST3, and clap-validator on the CLAP |
+| `validate-au` | macOS | Runs auval and pluginval on the AU |
 
-Licensed under either the Apache License, Version 2.0 or the MIT license, at your option.
+Flags go after the command. `-p`/`--package` names the plugin package and is needed when the workspace has more than
+one. `--release` applies to `bundle`, `au` and `aax`; `validate` and `validate-au` refuse it. `-F`/`--features`
+and `--locked` pass to the package's build.
+
+## Manifest keys
+
+In `[package.metadata.plugframe]`:
+
+| Key | |
+|---|---|
+| `name`, `bundle-id` | Required: the bundles' name and identifier |
+| `formats` | The bundles `bundle` makes; `["vst3", "clap"]` by default |
+| `copyright` | The copyright the bundles show |
+| `resources` | Files every bundle carries, such as third-party notices |
+
+In `[package.metadata.plugframe.au]`: `subtype`, `manufacturer` and `vendor`.
+
+In `[package.metadata.plugframe.aax]`:
+
+- required: `manufacturer`, `product`, `mono`, `stereo`, `vendor` and `category`, one of `effect`, `eq`,
+  `dynamics`, `pitch-shift`, `reverb`, `delay`, `modulation`, `harmonic`, `noise-reduction`, `dither` and
+  `sound-field`
+- `audiosuite-mono` and `audiosuite-stereo`, both or neither, for a processing AudioSuite plugin
+- `analysis`, required for a plugin with an analysis; `analysis-renders` makes the analysis AudioSuite plugin render
+  too, and then leaves out `audiosuite-*`
+- `short-names`, `effect-id` and `analysis-effect-id`
+
+`validate-au` installs a copy of the AU in `~/Library/Audio/Plug-Ins/Components` while it runs, named
+`<name> (validation).component` with the manufacturer `PfVd`, so that an installed release of the plugin is not
+checked in its place.
+
+`au`, `aax` and the validators need CMake and Git, plus Xcode on macOS or Visual Studio's C++ tools on Windows. The
+first `validate` fetches and builds the validators, so it needs a network connection. Signing is ad hoc only;
+Developer ID, Authenticode, PACE signing and notarization are up to you.
+
+[plugframe](https://github.com/emulette/plugframe/blob/v0.1.9/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.1.9/template/README.md)
+
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.1.9/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.1.9/LICENSE-MIT),
+at your option.

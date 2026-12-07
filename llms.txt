@@ -1,23 +1,38 @@
 # plugframe
 
-> Rust framework for audio effect plugins: VST3, CLAP, Audio Unit v2 and AAX, with egui editors.
+> Build VST3, CLAP, Audio Unit and AAX effects in Rust, with egui editors.
 
-This index describes plugframe 0.1.9 (Rust 1.99 or newer). The API documentation holds each item's contract; this file
-covers what spans several items.
+This file describes plugframe 0.1.9 (Rust 1.99 or newer). Targets: `aarch64-apple-darwin` and
+`x86_64-pc-windows-msvc`; Audio Units are macOS-only. Not supported: instruments, notes and MIDI, buses beyond the main
+input and output and the key input, Linux, Intel Macs, AU v3, 64-bit processing, and distribution signing (Developer ID,
+Authenticode, PACE, notarization). 0.1 releases change the API, so check the changelog before relying on remembered
+signatures.
 
-## Entry points
+## Start
 
-- [Overview, installation, capabilities and host quirks](README.md)
-- [Start guide and template](template/README.md)
-- Examples, one idea each: [gain](examples/gain/README.md) (the first plugin), [meter](examples/meter/README.md)
-  (a worker thread, redraw on data), [lookahead](examples/lookahead/README.md) (latency, tail, delayed input),
-  [analysis](examples/analysis/README.md) (analysis AudioSuite), [ducker](examples/ducker/README.md) (a key input),
-  [presets](examples/presets/README.md) (factory, default and user presets, A/B), [window](examples/window/README.md)
-  (the editor in an app's own window)
-- [Plugin API](https://docs.rs/plugframe/0.1.9/plugframe/), [editor API](https://docs.rs/plugframe-ui/0.1.9/plugframe_ui/)
-- [`cargo plugframe` commands and manifest keys](crates/cargo-plugframe/src/main.rs)
-- [The probe](tools/probe/src/lib.rs): every feature in one plugin, for checking plugframe rather than learning it
-- [Changes](CHANGELOG.md)
+- `cargo install --locked cargo-plugframe --version 0.1.9` installs `cargo plugframe`.
+- [Start guide](https://raw.githubusercontent.com/emulette/plugframe/v0.1.9/template/README.md): copy `template/`, make its names, ids and codes yours, then build.
+- A plugin crate has `[lib] crate-type = ["lib", "cdylib", "staticlib"]`, `[package.metadata.plugframe]` with `name`
+  and `bundle-id`, and ends with `plugframe_vst3::export!(T); plugframe_clap::export!(T); plugframe_glue::export!(T);`.
+- Build with `cargo plugframe bundle --release` (and `au`, `aax`). Inside plugframe's own repository, add
+  `-p <package>` after the command, for example `-p plugframe-example-gain`.
+
+## Reference
+
+- [README](https://raw.githubusercontent.com/emulette/plugframe/v0.1.9/README.md): overview, formats, building, AAX
+- [Plugin API](https://docs.rs/plugframe/0.1.9/plugframe/)
+- [Editor API](https://docs.rs/plugframe-ui/0.1.9/plugframe_ui/)
+- [`cargo plugframe` commands and manifest keys](https://raw.githubusercontent.com/emulette/plugframe/v0.1.9/crates/cargo-plugframe/README.md)
+
+## Examples
+
+- [gain](https://raw.githubusercontent.com/emulette/plugframe/v0.1.9/examples/gain/README.md): the first plugin: a parameter, a ramp, the bypass, an editor, every format
+- [meter](https://raw.githubusercontent.com/emulette/plugframe/v0.1.9/examples/meter/README.md): a worker thread, an editor that redraws when its data changes
+- [lookahead](https://raw.githubusercontent.com/emulette/plugframe/v0.1.9/examples/lookahead/README.md): latency the user changes, a tail, the delayed input, processing AudioSuite
+- [ducker](https://raw.githubusercontent.com/emulette/plugframe/v0.1.9/examples/ducker/README.md): a key (sidechain) input, on an insert and in AudioSuite
+- [presets](https://raw.githubusercontent.com/emulette/plugframe/v0.1.9/examples/presets/README.md): factory presets, the user's default, user presets and A/B
+- [analysis](https://raw.githubusercontent.com/emulette/plugframe/v0.1.9/examples/analysis/README.md): an analysis AudioSuite plugin
+- [window](https://raw.githubusercontent.com/emulette/plugframe/v0.1.9/examples/window/README.md): the editor in an app window of its own
 
 ## Shape of a plugin
 
@@ -36,7 +51,7 @@ covers what spans several items.
 - **Threads.** `Plugin::processor` and the processor's drop run on the main thread. `Processor::process`, `reset` and
   `gain_reduction` run on the audio thread and must not allocate, free, lock, block, log or do I/O; denormals flush to
   zero meanwhile. In `ProcessMode::Offline` a block may wait. `Smoothed`, `ring` and `Worker` cover ramps and hand-off
-  from the audio thread; `audit` counts audio-thread allocations in a test binary.
+  from the audio thread.
 - **Parameters.** A parameter's `id` is what sessions save; its numeric id in VST3, CLAP and AU is the id's FNV-1a hash
   below 2^31. Ids must stay the same across versions; two parameters sharing a numeric id, or the id `bypass`, fail the
   build. The processor reads parameters once a block.
@@ -53,12 +68,10 @@ covers what spans several items.
   analysis run calls `Analysis::begin_run` before its first pass and `end_run` after its last, on the main thread.
 - **Logging.** Each plugin logs to its own file (`~/Library/Logs/<NAME>`, `%LOCALAPPDATA%\<NAME>\Logs`) from `info` up,
   for its crate and the crates in `Plugin::LOG_CRATES`.
-- **Testing.** `testing::TestHost` holds an instance as a host does, and processes through `&self`, so a test may hold
-  the plugin's meters meanwhile. `TestHost::at_defaults` skips `Plugin::initial_values`; `take_back` gives what a
-  state restored (`testing::Restored`), and `state_matches`, `apply_preset` and `update_latency` act as a format
-  adapter does. `testing::RecordingHost` records the edits, size requests and applied presets an editor's context
-  tells its host, as `testing::HostEdit`s. An editor's update runs without a window in `Frame::detached`,
-  which records what the update asked for until the test acts on it.
+- **Testing.** [`testing::TestHost`](https://docs.rs/plugframe/0.1.9/plugframe/testing/index.html) holds an instance
+  as a host does (state round trips, presets, latency); `testing::RecordingHost` and `Frame::detached` run an
+  editor's update without a window and record what it asked the host for. `audit` counts audio-thread allocations in
+  a test binary.
 
 ## Editors
 
@@ -78,12 +91,31 @@ covers what spans several items.
 - **Standalone.** `editor.run(Standalone::new(title))` opens the same editor in an app's own window, where the keys and
   dropped files go to egui.
 
+## Hosts
+
+- Pro Tools gives sample and musical positions only during playback, and tells an AAX plugin whether it records from
+  2021.10 on.
+- Pro Tools keeps one state for a session and a .tfx preset, so `Plugin::restore` gets a .tfx preset's bytes, and a
+  project's, as `StateKind::Preset`.
+- AudioSuite blocks neither play nor have a position, and each clip starts over; analysis runs are reported from Pro
+  Tools 12.0 on. The files of an AudioSuite plugin that reads ahead, as one with `analysis-renders` does, are not
+  overwritten.
+- Logic Pro tells an Audio Unit it is not recording while it records, compensates a new AU latency only once playback
+  starts again, and gives an AU's key as many channels as its main input.
+- Logic Pro shows an AU editor in a window of another process: `Frame::fit_size` cannot see around the editor, and the
+  window shows empty for a moment as the editor opens.
+- REAPER tells a CLAP plugin it is not recording while it records, and lists no CLAP factory presets.
+- A VST3 host that gives no state type keeps the whole state in its presets, parameters excluded from presets among
+  them. AU presets keep the whole state too, as REAPER restores an AU project as Logic Pro restores a preset.
+
 ## Building and checking
 
 - `cargo plugframe bundle` makes the VST3 and CLAP bundles, signed ad hoc on macOS; `validate` runs Steinberg's VST3
-  validator, clap-validator and pluginval. `au` and `validate-au` (macOS) build the AU and run `auval` and pluginval on a
-  copy installed with the manufacturer `PfVd`.
+  validator, clap-validator and pluginval. `au` and `validate-au` (macOS) build the AU and run `auval` and pluginval.
 - `cargo plugframe aax --aax-sdk <folder>` builds the AAX. Avid's AAX Validator and Pro Tools Developer check it;
   plughost cannot host AAX.
-- Distribution signing (Developer ID, Authenticode, PACE), notarization, installers and third-party notices are the
-  distributor's.
+
+## Optional
+
+- [The probe](https://raw.githubusercontent.com/emulette/plugframe/v0.1.9/tools/probe/README.md): every feature in one plugin, for checking plugframe rather than learning it
+- [Changelog](https://raw.githubusercontent.com/emulette/plugframe/v0.1.9/CHANGELOG.md)
