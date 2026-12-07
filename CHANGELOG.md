@@ -14,6 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - AAX: a continuous parameter takes at most 2,048 steps, where before it took up to 10,000 and the AAX Validator failed its parameters test for one with more than 2,048, as a frequency from 20 Hz to 20 kHz at no decimals. Where Pro Tools steps such a parameter, as by a control surface's knob, it moves in coarser steps.
+- AU: a state whose parameter data is broken, as a count of parameters larger than the data holds, is restored from plugframe's own state, where before the plugin read past the data's end and could crash.
 
 ## [0.1.9] - 2026-12-07
 

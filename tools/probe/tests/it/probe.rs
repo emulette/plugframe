@@ -307,6 +307,29 @@ pub fn a_state_saved_by_0_1_0_brings_its_parameters_back(format: Format) {
     assert_eq!(plugin.take_restart(), 64);
 }
 
+/// The AU state saved by 0.1.0 with its class info's parameter data broken as a host may break it: the count of the
+/// parameters that follow, after the scope and the element, made far more than the data holds.
+#[cfg(target_os = "macos")]
+pub fn an_au_state_whose_parameter_data_runs_short_brings_its_parameters_back(format: Format) {
+    if !matches!(format, Format::Au) {
+        return;
+    }
+    let mut saved = include_bytes!("states/0.1.0/au.state").to_vec();
+    let count: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];
+    let at = saved
+        .windows(count.len())
+        .position(|bytes| bytes == count)
+        .expect(errors::PARAMETER_DATA_FOUND);
+    saved[at + 8..at + 12].copy_from_slice(&0x7FFF_FFFF_u32.to_be_bytes());
+    let mut plugin = Hosted::new(&BUNDLE, format, Some(state(&saved)));
+    let (gain, lookahead) = (parameter(GAIN), parameter(LOOKAHEAD));
+    assert_eq!(plugin.value(gain.numeric_id()), Some(gain.normalized(3.5)));
+    assert_eq!(
+        plugin.value(lookahead.numeric_id()),
+        Some(lookahead.normalized(1.0))
+    );
+}
+
 pub fn automation_within_a_block_takes_effect_at_its_frame(format: Format) {
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     let gain = parameter(GAIN);

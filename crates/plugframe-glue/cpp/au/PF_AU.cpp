@@ -402,8 +402,17 @@ public:
 
 	OSStatus RestoreState(CFPropertyListRef plist) override
 	{
-		// The base class checks the class info is a dictionary of this unit's.
-		const OSStatus result = AUEffectBase::RestoreState(plist);
+		if (CFGetTypeID(plist) != CFDictionaryGetTypeID())
+			return kAudioUnitErr_InvalidPropertyValue;
+		// The base class reads the parameters' values from the class info's data without checking its length, so broken
+		// data is read past its end. plugframe's state holds the values, so the base class is given the class info
+		// without the data, and checks it is this unit's.
+		const auto classInfo = ausdk::Owned<CFMutableDictionaryRef>::from_create(
+			CFDictionaryCreateMutableCopy(nullptr, 0, static_cast<CFDictionaryRef>(plist)));
+		if (!*classInfo)
+			return kAudio_MemFullError;
+		CFDictionaryRemoveValue(*classInfo, CFSTR(kAUPresetDataKey));
+		const OSStatus result = AUEffectBase::RestoreState(*classInfo);
 		if (result != noErr)
 			return result;
 		const auto* const state =
@@ -412,9 +421,8 @@ public:
 			state && CFGetTypeID(state) == CFDataGetTypeID()
 				? plugframe_restore(mPlugin, CFDataGetBytePtr(state), static_cast<size_t>(CFDataGetLength(state)), false)
 				: PF_RESTORED_NOTHING;
-		// The base class set the element's parameters from the class info's data. They take back the values plugframe
-		// holds: the state's, though the plugin did not take back its own part of it, or, for a state plugframe
-		// refused, those from before, which the plugin goes on processing with.
+		// The element's parameters take the values plugframe holds: the state's, though the plugin did not take back its
+		// own part of it, or, for a state plugframe refused, those from before, which the plugin goes on processing with.
 		TakeValues(false);
 		return restored == PF_RESTORED_ALL ? noErr : kAudioUnitErr_InvalidPropertyValue;
 	}

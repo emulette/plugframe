@@ -18,3 +18,5 @@ pub const PRESET_NAMED: &str = "each factory preset the provider lists has a nam
 pub const PRESET_CHOSEN: &str = "the factory preset is chosen";
 pub const KEY_BUS: &str = "the plugin has an auxiliary input for the key";
 pub const STATE_READ: &str = "the state file holds a state plughost saved";
+pub const PARAMETER_DATA_FOUND: &str =
+    "the AU state holds the parameter data of the global scope's first element";
