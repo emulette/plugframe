@@ -406,8 +406,7 @@ struct EditorWindow<S> {
     /// The executable's icons an app's window shows, kept while it lives.
     #[cfg(windows)]
     _icons: Option<view::Icons>,
-    /// What the window does with its input method; none if Windows refused it one.
-    #[cfg(windows)]
+    /// What the window does with its input method; none if the system refused it one.
     composer: Option<Rc<typing::Composer>>,
 }
 
@@ -458,15 +457,11 @@ impl<S: 'static> EditorWindow<S> {
         let icons = matches!(kind, Kind::Standalone).then(|| view::dress_app_window(&window));
         let renderer = Renderer::new(&window)?;
         let input = Rc::new(RefCell::new(RawInput::default()));
-        #[cfg(target_os = "macos")]
-        {
-            typing::take_text_input(&window);
-            if host_menus(&kind) {
-                view::take_edit_shortcuts(&window);
-            }
-        }
-        #[cfg(windows)]
         let composer = typing::take_text_input(&window, Rc::clone(&input));
+        #[cfg(target_os = "macos")]
+        if host_menus(&kind) {
+            view::take_edit_shortcuts(&window);
+        }
         let timer = window.create_timer(CHECK)?;
         let editor_window = Self {
             window,
@@ -496,7 +491,6 @@ impl<S: 'static> EditorWindow<S> {
             _timer: timer,
             #[cfg(windows)]
             _icons: icons,
-            #[cfg(windows)]
             composer,
         };
         // The view is in its window already, and shows with this frame.
@@ -741,8 +735,10 @@ impl<S: 'static> EditorWindow<S> {
         if changed && marks_typing {
             view::set_typing(&self.window, typing);
         }
-        #[cfg(windows)]
         if let Some(composer) = &self.composer {
+            #[cfg(target_os = "macos")]
+            composer.follow(&self.window, output.platform_output.ime.as_ref(), zoom);
+            #[cfg(windows)]
             composer.follow(
                 output.platform_output.ime.as_ref(),
                 zoom * size.scale_factor as f32,
@@ -1169,7 +1165,9 @@ impl<S: 'static> EditorWindow<S> {
         self.set_modifiers(&event.modifiers);
         let pressed = event.state == KeyState::Down;
         let modifiers = self.modifiers.get();
-        if let Some(key) = input::egui_key(&event.key) {
+        if let Some(key) = input::egui_key(&event.key)
+            && self.key_passed(&event.key, pressed)
+        {
             self.push(egui::Event::Key {
                 key,
                 physical_key: None,
@@ -1184,12 +1182,14 @@ impl<S: 'static> EditorWindow<S> {
             match input::typed(&modifiers) {
                 Typed::Shortcut => self.edit(text),
                 Typed::Text => {
-                    // On macOS the text is the key's as the input source the user chose types it, not as its event has it.
+                    // On macOS the text is the key's as the input source the user chose types or composes it, not as
+                    // its event has it.
                     #[cfg(target_os = "macos")]
-                    let text = typing::typed_text(&self.window).unwrap_or_else(|| text.clone());
+                    if typing::interpret_key(&self.window).is_none() {
+                        self.push(egui::Event::Text(text.clone()));
+                    }
                     #[cfg(windows)]
-                    let text = text.clone();
-                    self.push(egui::Event::Text(text));
+                    self.push(egui::Event::Text(text.clone()));
                 }
                 #[cfg(target_os = "macos")]
                 Typed::Neither => {}
@@ -1197,6 +1197,26 @@ impl<S: 'static> EditorWindow<S> {
         }
         self.window.request_redraw();
         EventStatus::Captured
+    }
+
+    /// Whether a key that types nothing reaches egui. On macOS an input method that composes takes a press of one first,
+    /// as Backspace taking a syllable apart, and the key acts only if the method passes it on, after the text it commits.
+    #[cfg(target_os = "macos")]
+    fn key_passed(&self, key: &Key, pressed: bool) -> bool {
+        let composing = self
+            .composer
+            .as_ref()
+            .is_some_and(|composer| composer.composing());
+        if !pressed || !composing || matches!(key, Key::Character(_)) {
+            return true;
+        }
+        typing::interpret_key(&self.window).unwrap_or(true)
+    }
+
+    /// Whether a key that types nothing reaches egui: on Windows the input method takes its keys before the window.
+    #[cfg(windows)]
+    fn key_passed(&self, _key: &Key, _pressed: bool) -> bool {
+        true
     }
 
     /// Copies, cuts or pastes for the key typed as a shortcut, as the field being typed in asks egui to.
@@ -1391,6 +1411,13 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 self.window.request_redraw();
             }
             let due = self.redraw_at.get().is_some_and(|at| at <= Instant::now());
+            // On macOS an input method gives text between keys too, as a candidate clicked.
+            #[cfg(target_os = "macos")]
+            let due = due
+                || self
+                    .composer
+                    .as_ref()
+                    .is_some_and(|composer| composer.take_given());
             // The editor asks its `redraw_when`; a window beside it draws again when the editor drew, so that the
             // editor alone takes what the question finds.
             // The editor's window moved, or its screen changed: the size that fits it is new, which the host does not

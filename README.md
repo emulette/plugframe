@@ -119,9 +119,8 @@ Font Licence 1.0) unless `plugframe-ui`'s `default-fonts` feature is off; and an
   timecode (VST3 and AAX) and the processing mode.
 - **Editor:** egui drawn by Metal on macOS and Direct3D 11 on Windows, with widgets bound to parameters, resizing
   within limits, zoom, system menus and dialogs, windows beside the host's (`Frame::open_window`) and popups outside
-  the editor (`Frame::open_popup`). An app opens the same editor in a window of its own (`EguiEditor::run`). On
-  Windows a field shows the text an input method composes as it is composed, and on macOS it takes the text as the
-  input method commits it.
+  the editor (`Frame::open_popup`). An app opens the same editor in a window of its own (`EguiEditor::run`). A
+  field shows the text an input method composes as it is composed.
 
 The [API documentation](https://docs.rs/plugframe/0.1.8/plugframe/) gives the details of each, and
 [llms.txt](https://github.com/emulette/plugframe/blob/v0.1.8/llms.txt) indexes it.

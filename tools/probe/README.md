@@ -47,9 +47,9 @@ Every host:
   shows "Key: mono" or "Key: 2 channels"; with no key routed Listen is silent, and the panel shows "Key: none" where
   the host gives no key (VST3 hosts that turn the bus off, Pro Tools) or the key's channels where it gives silence (a
   CLAP host that keeps the port on, Logic, which keeps the Side Chain element connected).
-- Input method: in the Name field, an input method's text shows in the field as it is composed (on macOS, as it is
-  committed), its candidates under the field: on Windows, the Korean input method's 한글, Backspace in a syllable,
-  Enter or an arrow key after one, and Hanja's candidates.
+- Input method: in the Name field, an input method's text shows in the field as it is composed, its candidates under
+  the field: the Korean input method's 한글, Backspace in a syllable, Enter or an arrow key after one, and Hanja's
+  candidates.
 - Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature
   follow it where the host gives them.
 - Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering
