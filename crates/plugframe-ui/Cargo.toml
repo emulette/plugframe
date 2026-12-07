@@ -24,7 +24,7 @@ default-fonts = ["egui/default_fonts"]
 
 [dependencies]
 baseview = "0.4.2"
-egui = { version = "0.37.0", default-features = false, features = ["bytemuck"] }
+egui = { version = "0.38.0", default-features = false, features = ["bytemuck"] }
 keyboard-types = { version = "0.8.3", default-features = false }
 log = "0.4.35"
 plugframe.workspace = true
