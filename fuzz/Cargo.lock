@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "atomic_refcell",
  "jiff",
