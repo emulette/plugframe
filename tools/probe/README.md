@@ -5,7 +5,8 @@ that. The verify scripts build it in every format, run every validator on it, an
 plughost. In a DAW it shows what plugframe gets from the host, so a host can be checked against it.
 
 It is a gain with a lookahead that changes the latency, a key input that its Key parameter set to Listen plays in place
-of the input (a mono key on both channels, no key as silence), each parameter in a group of its own, factory presets,
+of the input (a mono key on both channels, no key as silence), a frequency that changes nothing of the sound, on a
+logarithmic range finer than a control surface's knob steps, each parameter in a group of its own, factory presets,
 one AudioSuite plugin that both processes the clips and notes each clip's peak, an editor with zoom, resize limits and
 presets, and a panel of what the processor last saw: the sample rate, the latency, the bypass, the key, the transport,
 the musical position, the time signature, the loop and the timecode. A project keeps the editor's zoom, which it opens
@@ -103,7 +104,8 @@ Pro Tools (AAX, Pro Tools Developer):
   render.
 - Gain reduction: the gain at -6 dB shows 6 dB in the insert's and the mixer's gain reduction meter, and none while
   bypassed or at 0 dB and above.
-- A control surface, if there is one: the short names, and the gain in steps of 0.1 dB.
+- A control surface, if there is one: the short names, the gain in steps of 0.1 dB, and the frequency across its whole
+  range.
 - A size refused (Windows): with About open, choose a zoom whose size Pro Tools does not take, as 200% on a screen
   where it does not fit; the zoom chosen still takes effect, About still closes on a click, and a drag stops at the
   least size of the zoom chosen.

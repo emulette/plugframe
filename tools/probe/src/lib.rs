@@ -31,7 +31,7 @@ use plugframe_vst3::Vst3Plugin;
 /// The lookahead choices, in samples.
 pub const LOOKAHEAD_SAMPLES: [u32; 3] = [0, 64, 256];
 
-const PARAMETERS: [Parameter; 4] = [
+const PARAMETERS: [Parameter; 5] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -56,6 +56,18 @@ const PARAMETERS: [Parameter; 4] = [
     Parameter::new("move_gain", "Move Gain", Range::Toggle, 0.0)
         .with_automation(Automation::NotAutomatable)
         .with_group("Checks"),
+    Parameter::new(
+        "frequency",
+        "Frequency",
+        Range::Logarithmic {
+            min: 20.0,
+            max: 20_000.0,
+        },
+        1_000.0,
+    )
+    .with_unit("Hz")
+    .with_decimals(0)
+    .with_group("Frequency"),
 ];
 /// The gain in dB.
 pub const GAIN: Param<f64> = Param::new(&PARAMETERS, 0);
@@ -67,6 +79,9 @@ pub const KEY_LISTEN: usize = 1;
 /// While on, the open editor moves the gain itself, an edit a second, as the user would: for a host's script to check
 /// what the host records of an editor's edits, which setting a parameter from the script does not pass through.
 pub const MOVE_GAIN: Param<bool> = Param::new(&PARAMETERS, 3);
+/// A frequency in Hz that changes nothing of the sound: a logarithmic range, finer than a control surface's knob
+/// steps, for a host's handling of both.
+pub const FREQUENCY: Param<f64> = Param::new(&PARAMETERS, 4);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
