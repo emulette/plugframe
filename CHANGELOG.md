@@ -21,14 +21,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Setup::layout` replaces `Setup::channels`: a block has the layout's channels, in its order. `Setup` is `#[non_exhaustive]`.
 - `Analysis::begin_clip` takes the clip's `Layout` in place of its channel count: the first of `Plugin::LAYOUTS` with as many channels as the clip, and a clip none has as many of is not begun.
 - A key input takes mono, stereo and the plugin's `LAYOUTS`, and `Block::key` gives its channels in `Setup::key`'s layout.
-- `wrapper::MAX_CHANNELS` is 16, and `wrapper::Bus` holds the main and key layouts; `wrapper::Instance::set_layout` and `set_key` set them, and refuse one the plugin does not take (`takes_layout`, `takes_key`). `wrapper::Instance::layout_of` gives the layout of a clip of so many channels.
 - `Bypassable::new` takes the key's channels, for which it holds a block's key.
 - CLAP: a plugin lists the `mono`, `stereo` and `surround` features as its `LAYOUTS` have them, where before every plugin listed `mono` and `stereo`.
 - `plugframe_glue::Glued::layout_of` gives the layout of an analysis clip of so many channels.
 
 ### Removed
 
-- `testing::TestHost::with_channels`, `wrapper::Instance::set_channels` and `wrapper::Bus::channels`: use `with_layout`, `set_layout` and `Bus::layout`.
+- `plugframe::wrapper` is no longer part of the API: hidden from the documentation, it is the format adapters' own and changes in any release. A plugin's tests use `testing::TestHost` and `testing::RecordingHost`.
+- `testing::TestHost::with_channels`: use `with_layout`.
 
 ## [0.1.10] - 2026-12-08
 

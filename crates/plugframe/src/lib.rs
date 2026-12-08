@@ -33,6 +33,7 @@ pub mod state;
 pub mod support_folder;
 pub mod testing;
 mod worker;
+#[doc(hidden)]
 pub mod wrapper;
 
 pub use analysis::Analysis;

@@ -65,8 +65,8 @@ pub struct EditorContext {
 
 impl EditorContext {
     /// The context of an editor of `parameters`, whose processor takes `reset_request`, as a test or a window of the
-    /// editor's own makes it: it knows no processing set-up or latency. A format adapter makes an instance's with
-    /// `Instance::editor_context`, which knows them.
+    /// editor's own makes it: it knows no processing set-up or latency. An instance's, which knows them, is the one a
+    /// host gives the editor, and in a test `TestHost::editor_context`.
     pub fn new(
         parameters: Arc<Parameters>,
         host: Rc<dyn HostEdits>,

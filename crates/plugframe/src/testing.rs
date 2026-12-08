@@ -1,6 +1,6 @@
 //! A host for a plugin's tests, without a format: the instance as a format's adapter holds it, set up and processed
-//! block by block as a host does, its editor's context and its state, so that a plugin's tests need neither a format
-//! nor `wrapper`; and a host that records what the instance tells it, for an editor's tests.
+//! block by block as a host does, its editor's context and its state, so that a plugin's tests need no format; and a
+//! host that records what the instance tells it, for an editor's tests.
 //!
 //! ```
 //! # use plugframe::{Block, Parameter, Parameters, Plugin, PluginError, Processor, Setup};

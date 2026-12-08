@@ -31,14 +31,14 @@ pub trait Glued {
     /// Tells the plugin what the instance is to its host; an AudioSuite one processes offline, without playback, from
     /// now.
     fn set_role(&self, role: Role);
-    /// Sets the parameter at `index` to `normalized` from `frame` of the next block on, as
-    /// `AudioSlot::change_at` does.
+    /// Sets the parameter at `index` to `normalized` from `frame` of the next block on, as a host's automation within a
+    /// block does.
     fn change_at(&self, index: usize, frame: usize, normalized: f64);
     /// On the audio thread: sets the parameters as the changes held for the next block say, at once, for a call that
     /// processes no block.
     fn apply_changes(&self);
-    /// On the audio thread, before `process`: holds the key input's channels for its block, as
-    /// `AudioSlot::hold_key` does; `None` for none.
+    /// On the audio thread, before `process`: holds the key input's channels for its block, which the processor gets as
+    /// the block's key; `None` for none.
     fn hold_key(&self, key: Option<&[&[f32]]>);
     /// On the audio thread: processes `channels` in place.
     fn process(&self, channels: &mut [&mut [f32]], transport: Transport);

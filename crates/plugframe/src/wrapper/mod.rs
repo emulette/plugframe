@@ -1,5 +1,6 @@
-//! What the format adapters share: an instance between the host's calls and the audio thread's side of it. A plugin
-//! does not use these; its format adapters do.
+//! What plugframe's format adapters share: an instance between the host's calls and the audio thread's side of it.
+//! It is no part of plugframe's API: hidden from its documentation, it changes in any release as the adapters need,
+//! but for `Restored`, which [`testing`](crate::testing) gives as its own. A plugin's tests use `testing` instead.
 
 mod audio_slot;
 mod instance;

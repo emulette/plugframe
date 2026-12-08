@@ -45,8 +45,8 @@ impl Standalone {
         self
     }
 
-    /// Has the editor read and change `parameters`, as an instance's (`Instance::parameters`): its widgets bound to a
-    /// parameter then work as in a host, their edits setting the parameters alone.
+    /// Has the editor read and change `parameters`, as an instance's (in a test, `TestHost::parameters`): its widgets
+    /// bound to a parameter then work as in a host, their edits setting the parameters alone.
     pub fn with_parameters(mut self, parameters: Arc<Parameters>) -> Self {
         self.parameters = Some(parameters);
         self

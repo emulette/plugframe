@@ -1,0 +1,173 @@
+//! The processing plugframe runs for every format allocates nothing on the audio thread: blocks of every length up to
+//! the most, of the most channels, 9.1.6's, with a key of as many, with a parameter moving, within the block too, and
+//! the bypass switching on and off, more changes than a block splits at, and a reset after each, and the gain reduction
+//! read after each block. The plugin is a gain behind a lookahead, which allocates nothing itself, so that what is
+//! counted is plugframe's.
+
+use plugframe::wrapper::{AudioSlot, Instance, Processing};
+use plugframe::{
+    Automation, Block, Layout, Param, Parameter, Parameters, Plugin, PluginError, ProcessMode,
+    Processor, Range, Setup, Smoothed, Transport, audit,
+};
+
+#[global_allocator]
+static ALLOCATOR: audit::CountingAllocator = audit::CountingAllocator;
+
+const MAX_FRAMES: usize = 512;
+const CHANNELS: usize = Layout::Surround916.channels();
+const LOOKAHEAD_SAMPLES: u32 = 64;
+const ACTIVATES: &str = "the gain activates";
+
+const PARAMETERS: [Parameter; 2] = [
+    Parameter::new(
+        "gain",
+        "Gain",
+        Range::Linear {
+            min: -24.0,
+            max: 12.0,
+        },
+        0.0,
+    ),
+    Parameter::new("lookahead", "Lookahead", Range::Toggle, 0.0)
+        .with_automation(Automation::ChangesLatency),
+];
+const GAIN: Param<f64> = Param::new(&PARAMETERS, 0);
+const LOOKAHEAD: Param<bool> = Param::new(&PARAMETERS, 1);
+
+struct Gain;
+
+impl Plugin for Gain {
+    const NAME: &'static str = "Gain";
+    const VENDOR: &'static str = "plugframe";
+    const VERSION: &'static str = "0";
+    const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+    const SIDECHAIN: bool = true;
+    const LAYOUTS: &'static [Layout] = &[Layout::Stereo, Layout::Surround916];
+    type Processor = Delayed;
+
+    fn new() -> Self {
+        Gain
+    }
+
+    fn processor(&self, setup: &Setup, parameters: &Parameters) -> Result<Delayed, PluginError> {
+        let latency = self.latency(setup, parameters) as usize;
+        Ok(Delayed {
+            gain: Smoothed::new(1.0, 0.01, setup.sample_rate),
+            lines: vec![vec![0.0; latency + 1]; setup.layout.channels()],
+            position: 0,
+            reduction: 0.0,
+        })
+    }
+
+    fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
+        if parameters.value(LOOKAHEAD) {
+            LOOKAHEAD_SAMPLES
+        } else {
+            0
+        }
+    }
+}
+
+/// The gain, ramped, through a delay line as long as the lookahead, with the key added in.
+struct Delayed {
+    gain: Smoothed,
+    lines: Vec<Vec<f32>>,
+    position: usize,
+    reduction: f32,
+}
+
+impl Processor for Delayed {
+    fn process(&mut self, block: &mut Block<'_, '_>) {
+        self.gain
+            .set_target(10f64.powf(block.plain(GAIN) / 20.0) as f32);
+        let slots = self.lines.first().map_or(1, Vec::len);
+        let key = block.key().unwrap_or(&[]);
+        let mut lowest = 1.0f32;
+        for frame in 0..block.frames() {
+            let gain = self.gain.advance();
+            lowest = lowest.min(gain);
+            let next = (self.position + 1) % slots;
+            for (index, (line, channel)) in self
+                .lines
+                .iter_mut()
+                .zip(block.channels().iter_mut())
+                .enumerate()
+            {
+                let keyed = key.get(index).map_or(0.0, |key| key[frame]);
+                line[self.position] = channel[frame] + keyed;
+                channel[frame] = line[next] * gain;
+            }
+            self.position = next;
+        }
+        self.reduction = -20.0 * lowest.log10();
+    }
+
+    fn gain_reduction(&self) -> f32 {
+        self.reduction
+    }
+
+    fn reset(&mut self) {
+        for line in &mut self.lines {
+            line.fill(0.0);
+        }
+        self.position = 0;
+    }
+}
+
+#[test]
+fn processing_allocates_nothing() {
+    let instance = Instance::<Gain>::new();
+    instance.parameters.set_plain(LOOKAHEAD, 1.0);
+    assert!(instance.set_layout(Layout::Surround916));
+    assert!(instance.set_key(Layout::Surround916));
+    instance.set_up(Processing {
+        sample_rate: 48_000.0,
+        max_frames: MAX_FRAMES,
+        mode: ProcessMode::Realtime,
+    });
+    let (active, latency) = instance.activate().expect(ACTIVATES);
+    assert_eq!(latency, LOOKAHEAD_SAMPLES);
+    let slot = AudioSlot::default();
+    slot.set(Some(active));
+    let mut buffers = vec![vec![0.25; MAX_FRAMES * 2]; CHANNELS];
+    let key = vec![vec![-0.25; MAX_FRAMES * 2]; CHANNELS];
+    let bypass = instance.parameters.bypass_index();
+    let mut most_reduced = 0.0f32;
+    let calls = audit::allocator_calls(|| {
+        for frames in [1, 7, MAX_FRAMES, MAX_FRAMES * 2] {
+            for bypassed in [false, true, false] {
+                instance.parameters.set_plain(GAIN, frames as f64 / 100.0);
+                instance
+                    .parameters
+                    .set_plain(bypass, f64::from(u8::from(bypassed)));
+                // Within the block, past its splits, and past its end.
+                for frame in (1..frames * 2).step_by(frames.div_ceil(40).max(1)) {
+                    slot.change_at(
+                        &instance.parameters,
+                        GAIN.into(),
+                        frame,
+                        frame as f64 / (frames * 2) as f64,
+                    );
+                }
+                let held: [&[f32]; CHANNELS] =
+                    std::array::from_fn(|channel| &key[channel][..frames]);
+                slot.hold_key(Some(&held));
+                let mut audio: [&mut [f32]; CHANNELS] =
+                    std::array::from_fn(|_| <&mut [f32]>::default());
+                for (samples, buffer) in audio.iter_mut().zip(&mut buffers) {
+                    *samples = &mut buffer[..frames];
+                }
+                slot.process(
+                    &mut audio,
+                    &instance.parameters,
+                    Transport::default(),
+                    ProcessMode::Realtime,
+                );
+                most_reduced = most_reduced.max(slot.gain_reduction());
+                slot.reset();
+            }
+        }
+    });
+    assert_eq!(calls, 0);
+    assert!(most_reduced > 0.0, "the gain went below 0 dB");
+}
