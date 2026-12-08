@@ -34,8 +34,10 @@ What the validators and plughost cannot show. Each check names what to do and wh
 
 On macOS and Windows, `python3 tools/probe/reaper/run.py` (`python` on Windows) makes the checks REAPER can script, in
 its VST3 and CLAP formats, in a REAPER configuration of its own that leaves yours as it is; `--help` lists them. On
-Windows they include typing 한글 into the Name field with the Korean input method, skipped where Windows has none: the
-script clicks in the editor and sends it keys, so leave the mouse and the keyboard alone while it runs.
+Windows they include typing into the Name field: 한글 with the Korean input method, text sent as characters of their
+own, as an on-screen keyboard sends them, and a composition with the Japanese and the Chinese input methods left by a
+click outside the field, each skipped where Windows lacks its input method. The script clicks in the editor and sends
+it keys, so leave the mouse and the keyboard alone while it runs.
 
 Every host:
 
@@ -45,16 +47,19 @@ Every host:
 - Null: a copy of the track with its polarity inverted, summed with the probe's, is silent at every lookahead, and stays
   silent after the lookahead changes during playback.
 - Presets: the editor's Presets menu sets the gain or the lookahead, and the host records the change as automation.
-- Key: route a track to the probe's sidechain (REAPER: the probe's pins 3 and 4; Logic: the Side Chain menu; Pro
-  Tools: the key input, mono) and set Key to Listen: the output is that track, delayed by the lookahead, and the panel
-  shows "Key: mono" or "Key: stereo"; with no key routed Listen is silent, and the panel shows "Key: none" where the
-  host gives no key (VST3 hosts that turn the bus off, Pro Tools) or the key's layout where it gives silence (a CLAP
-  host that keeps the port on, Logic, which keeps the Side Chain element connected).
+- Key: route a track to the probe's sidechain (REAPER: the key's pins, after as many as the track has channels, 3 and 4
+  on a stereo track; Logic: the Side Chain menu; Pro Tools: the key input, mono) and set Key to Listen: the output is
+  that track, delayed by the lookahead, and the panel shows "Key: mono" or "Key: stereo"; with no key routed Listen is
+  silent, and the panel shows "Key: none" where the host gives no key (VST3 hosts that turn the bus off, Pro Tools) or
+  the key's layout where it gives silence (a CLAP host that keeps the port on, Logic, which keeps the Side Chain element
+  connected).
 - Layouts: on a track of each surround layout the host offers, the panel shows the layout and its speakers, and Solo set
   to each of them leaves only that speaker sounding, on the host's meter for it.
-- Input method: in the Name field, an input method's text shows in the field as it is composed, its candidates under
-  the field: the Korean input method's 한글, Backspace in a syllable, Enter or an arrow key after one, and Hanja's
-  candidates.
+- Input method: in the Name field, an input method's text shows in the field as it is composed, its candidates under the
+  field: the Korean input method's 한글, Backspace in a syllable, Enter or an arrow key after one, and Hanja's candidates;
+  the Japanese input method's にほん converted to 日本; Microsoft Pinyin's ceshi chosen as 测试. A click outside the field
+  while composing leaves the field holding the composition as it showed it, unconverted: the pinyin's letters as typed,
+  ce'shi. Text sent as characters of their own, as the touch keyboard's emoji and symbols, shows in the field too.
 - Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature
   follow it where the host gives them.
 - Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering

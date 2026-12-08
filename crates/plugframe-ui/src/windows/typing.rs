@@ -2,9 +2,12 @@
 //!
 //! baseview takes the keys sent to its window with a hook on the thread's messages, before the message loop translates
 //! them: an input method composes as a key is translated, and its keys, which come as `VK_PROCESSKEY`, would compose
-//! nothing. A hook of the editor's own, set after baseview's and so run before it, translates such a key sent to an
-//! editor's window. The window, subclassed, gives egui the composition as `Event::Ime`: the text being composed shows in
-//! the field, as egui draws it, rather than in the system's window, and the text committed goes into it.
+//! nothing; and a character sent as a key of its own (`VK_PACKET`), as an on-screen keyboard or a script sends it,
+//! comes only as the character message translating it makes. A hook of the editor's own, set after baseview's and so
+//! run before it, translates such a key sent to an editor's window. A character beyond UTF-16's first plane comes so in
+//! two halves, which the hook joins. The window, subclassed, gives egui the composition as `Event::Ime`: the text being
+//! composed shows in the field, as egui draws it, rather than in the system's window, and the text committed goes into
+//! it.
 //!
 //! The window has an input method only while a field of the editor is typed in, so that a key the editor takes otherwise
 //! is the key itself, and the candidates show by the field's cursor. A composition the editor's focus leaves, which egui
@@ -26,12 +29,12 @@ use windows::Win32::UI::Input::Ime::{
     ImmGetCompositionStringW, ImmGetContext, ImmNotifyIME, ImmReleaseContext,
     ImmSetCandidateWindow, ImmSetCompositionWindow, NI_COMPOSITIONSTR,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_PROCESSKEY;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_PACKET, VK_PROCESSKEY};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, HC_ACTION, HHOOK, MSG,
     PM_REMOVE, SetWindowLongPtrW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
-    WH_GETMESSAGE, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT,
-    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_NCDESTROY, WNDPROC,
+    WH_GETMESSAGE, WM_CHAR, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+    WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_NCDESTROY, WM_USER, WNDPROC,
 };
 
 use super::errors;
@@ -90,6 +93,7 @@ pub(crate) fn take_text_input(
         hwnd,
         input,
         composition: RefCell::new(Composition::default()),
+        halves: RefCell::new(Halves::default()),
         // A window has the thread's input method as it is made.
         allowed: Cell::new(true),
     });
@@ -103,18 +107,35 @@ pub(crate) fn take_text_input(
     Some(composer)
 }
 
-/// The hook: translates a key an input method takes, sent to an editor's window, as the message loop would, before
-/// baseview takes it.
+/// The hook: translates a key an input method takes, or a character sent as a key, sent to an editor's window, as the
+/// message loop would, and joins the halves of a character, before baseview takes them. baseview gives its window the
+/// keys from its own hook, not through the window's procedure; a half joined becomes a message of no window's, which
+/// baseview, and the message loop, pass over.
 unsafe extern "system" fn translate(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && wparam.0 == PM_REMOVE.0 as usize {
-        // SAFETY: with `HC_ACTION`, `lparam` points to the message being taken from the queue.
-        let message = unsafe { &*(lparam.0 as *const MSG) };
-        if message.message == WM_KEYDOWN
-            && message.wParam.0 == usize::from(VK_PROCESSKEY.0)
-            && WINDOWS.with_borrow(|windows| windows.iter().any(|ours| ours.hwnd == message.hwnd))
-        {
-            // SAFETY: the message is the one being taken, to a window of this thread.
-            let _ = unsafe { TranslateMessage(message) };
+        // SAFETY: with `HC_ACTION`, `lparam` points to the message being taken from the queue, which the hook may
+        // change.
+        let message = unsafe { &mut *(lparam.0 as *mut MSG) };
+        let composer = WINDOWS.with_borrow(|windows| {
+            windows
+                .iter()
+                .find(|ours| ours.hwnd == message.hwnd)
+                .map(|ours| Rc::clone(&ours.composer))
+        });
+        if let Some(composer) = composer {
+            if message.message == WM_KEYDOWN
+                && [VK_PROCESSKEY, VK_PACKET]
+                    .iter()
+                    .any(|key| message.wParam.0 == usize::from(key.0))
+            {
+                // SAFETY: the message is the one being taken, to a window of this thread.
+                let _ = unsafe { TranslateMessage(message) };
+            } else if message.message == WM_CHAR && composer.joined(message.wParam.0 as u16) {
+                *message = MSG {
+                    message: WM_USER,
+                    ..MSG::default()
+                };
+            }
         }
     }
     // SAFETY: the hook passes on what it was given.
@@ -197,11 +218,26 @@ pub(crate) struct Composer {
     /// The window's input, which egui takes as it draws.
     input: Rc<RefCell<RawInput>>,
     composition: RefCell<Composition>,
+    /// The first half of a character typed in a field, waiting for its second.
+    halves: RefCell<Halves>,
     /// The window has an input method.
     allowed: Cell<bool>,
 }
 
 impl Composer {
+    /// Takes a `WM_CHAR` of the UTF-16 unit `unit` that is half of a character, and gives egui the character as its
+    /// second half comes, for the field typed in, if any, to take: whether it took it. A half is no key without its
+    /// other, in a field or out of one.
+    fn joined(&self, unit: u16) -> bool {
+        let taken = self.halves.borrow_mut().take(unit);
+        if let Some(text) = &taken
+            && !text.is_empty()
+        {
+            self.give(vec![egui::Event::Text(text.clone())]);
+        }
+        taken.is_some()
+    }
+
     /// Takes the composition a `WM_IME_COMPOSITION` with `lparam` says changed.
     fn composed(&self, lparam: LPARAM) {
         let changed = lparam.0 as u32;
@@ -242,7 +278,8 @@ impl Composer {
             return;
         }
         self.input.borrow_mut().events.extend(events);
-        // SAFETY: the window is alive while its procedure runs.
+        // SAFETY: the window is alive from its procedure and from the hook, which finds it among the editor's windows
+        // until it is destroyed; a window gone only fails the call.
         let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
     }
 
@@ -383,6 +420,30 @@ impl Composition {
         self.composing = false;
         self.cancelled = true;
         true
+    }
+}
+
+/// A character beyond UTF-16's first plane, as the touch keyboard's emoji, sent as characters of their own (`VK_PACKET`)
+/// comes as two `WM_CHAR`s, one for each half, and baseview, which takes each on its own, types neither.
+#[derive(Default)]
+struct Halves {
+    first: Option<u16>,
+}
+
+impl Halves {
+    /// Takes a `WM_CHAR` of the UTF-16 unit `unit`: the text its halves make, empty while a first half waits for its
+    /// second; `None` for any other unit, which baseview types, and for a second half without its first. A first half
+    /// that another unit follows is no character, and goes.
+    fn take(&mut self, unit: u16) -> Option<String> {
+        let first = self.first.take();
+        match unit {
+            0xD800..=0xDBFF => {
+                self.first = Some(unit);
+                Some(String::new())
+            }
+            0xDC00..=0xDFFF => first.map(|first| String::from_utf16_lossy(&[first, unit])),
+            _ => None,
+        }
     }
 }
 
@@ -556,5 +617,27 @@ mod tests {
             Changed(None, Some("ㄱ")),
         ];
         assert_eq!(typed("a", &said), ["a하".to_owned(), "ㄱ".to_owned()]);
+    }
+
+    #[test]
+    fn a_character_in_two_halves_comes_whole_and_the_others_go_to_baseview() {
+        let mut halves = Halves::default();
+        let taken: Vec<_> = "a👍b"
+            .encode_utf16()
+            .map(|unit| halves.take(unit))
+            .collect();
+        assert_eq!(
+            taken,
+            [None, Some(String::new()), Some("👍".to_owned()), None]
+        );
+        let [first, second] = [0xD83D, 0xDC4D];
+        assert_eq!(halves.take(second), None, "a second half alone");
+        assert_eq!(halves.take(first), Some(String::new()));
+        assert_eq!(
+            halves.take(u16::from(b'a')),
+            None,
+            "a first half followed by another"
+        );
+        assert_eq!(halves.take(second), None, "the first half went");
     }
 }

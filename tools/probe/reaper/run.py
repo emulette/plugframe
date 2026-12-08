@@ -8,8 +8,8 @@ renders and chooses presets, and quits; this reads the renders and checks:
 - automation: the gain stepping between 0 and -12 dB, over a constant input, starts each step at its frame, not at the
   start of the block it is in;
 - null: the probe at 0 dB summed with its input inverted is silent at every lookahead;
-- key: the probe listening to its key, another track sent to its pins 3 and 4, summed with that track inverted is
-  silent, and with nothing sent the probe is silent;
+- key: the probe listening to its key, another track sent to its key's first two pins, summed with that track inverted
+  is silent, and with nothing sent the probe is silent;
 - latency: the latency REAPER compensates for the probe is its lookahead in samples;
 - presets: REAPER's preset menu lists the VST3 plugin's Quiet and Look ahead, and choosing each, a new instance's first
   choice among them, sets the parameters (REAPER has no CLAP preset discovery);
@@ -20,9 +20,10 @@ renders and chooses presets, and quits; this reads the renders and checks:
   FX chain;
 - touch: playing in Touch while the open editor moves the gain itself, an edit a second, writes points to the gain's
   envelope, as the user's drag of the knob does;
-- typing, on Windows with the Korean input method installed: 한글 typed with it into the Name field of the editor, open
-  in a floating window, then a space, is what the field keeps. This clicks in the editor and sends keys while REAPER
-  runs, with the input language switched to Korean and back.
+- typing, on Windows: what the Name field of the editor, open in a floating window, keeps of 한글 typed with the Korean
+  input method, of text sent as characters of their own, and of a composition with the Japanese and the Chinese input
+  methods left by a click outside the field. This clicks in the editor and sends keys while REAPER runs, with the
+  input language switched and back; a check whose input method Windows lacks is skipped.
 
 The configuration takes REAPER's licence from the user's REAPER folder, if there is one, and opens audio devices, so
 that REAPER asks nothing as it starts and plays: on macOS CoreAudio's default input and output, which are there whatever
@@ -46,7 +47,7 @@ from pathlib import Path
 import errors
 
 if sys.platform == "win32":
-    import hangul
+    import ime
 
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
@@ -286,7 +287,7 @@ def check_touch(fields: list[str]) -> tuple[bool, str]:
     return after > before, f"the gain's envelope had {before} points, and {after} after the editor's edits"
 
 
-def type_asked(work: Path, pid: int, typed: dict[str, tuple[bool | None, str]]) -> None:
+def type_asked(work: Path, pid: int, typed: dict[str, list[tuple[str, bool | None, str]]]) -> None:
     """Types into each editor checks.lua opened for it and noted in results.txt, once, and makes the file that tells
     checks.lua it is done."""
     results = work / "results.txt"
@@ -296,11 +297,11 @@ def type_asked(work: Path, pid: int, typed: dict[str, tuple[bool | None, str]]) 
         fields = line.split("\t")
         if fields[0] != "typing" or len(fields) < 3 or fields[1] in typed:
             continue
-        typed[fields[1]] = hangul.type_hangul(pid, fields[2])
+        typed[fields[1]] = ime.type_all(pid, fields[2])
         (work / f"typed_{fields[1]}").touch()
 
 
-def report(work: Path, typed: dict[str, tuple[bool | None, str]]) -> bool:
+def report(work: Path, typed: dict[str, list[tuple[str, bool | None, str]]]) -> bool:
     results = work / "results.txt"
     if not results.exists():
         sys.exit(errors.RESULTS_MISSING)
@@ -334,7 +335,8 @@ def report(work: Path, typed: dict[str, tuple[bool | None, str]]) -> bool:
         elif kind == "touch":
             checks.append(("touch", fields[0], *check_touch(fields[1:])))
         elif kind == "typing":
-            checks.append(("typing", fields[0], *typed.get(fields[0], (False, "run.py typed nothing"))))
+            for name, ok, detail in typed.get(fields[0], [("typing", False, "run.py typed nothing")]):
+                checks.append((name, fields[0], ok, detail))
         elif kind == "error":
             checks.append(("error", fields[0], False, fields[1]))
     for format_name, chosen in presets.items():
@@ -350,6 +352,8 @@ def main() -> None:
     parser.add_argument("--reaper", type=Path, default=REAPER, help="REAPER's executable")
     parser.add_argument("--no-build", action="store_true", help="check the bundles already in target/bundles")
     arguments = parser.parse_args()
+    # The typing checks' text, written to a console whose code page lacks some of it, as Korean Windows' cp949 lacks ü.
+    sys.stdout.reconfigure(errors="backslashreplace")
     if sys.platform not in ("darwin", "win32"):
         sys.exit(errors.UNSUPPORTED_PLATFORM)
     if not arguments.reaper.exists():
@@ -363,7 +367,7 @@ def main() -> None:
     ini = configure(work)
     command = [str(arguments.reaper), "-newinst", "-nosplash", "-cfgfile", str(ini), str(HERE / "checks.lua")]
     deadline = time.monotonic() + TIMEOUT_SECONDS
-    typed: dict[str, tuple[bool | None, str]] = {}
+    typed: dict[str, list[tuple[str, bool | None, str]]] = {}
     # Leaving the context, as a failure or Ctrl+C does, kills REAPER if it still runs.
     with subprocess.Popen(command, env={**os.environ, "PF_WORK": str(work)}) as reaper:
         try:

@@ -31,6 +31,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `plugframe-ui`: in a host's view, an editor's resize grip and its right and bottom edges are at its window's edges when what it lays out runs past them, where before they followed the layout outside the window, out of reach.
 - `plugframe-ui`: an editor whose resize limits keep proportions grows as well as shrinks by its right or bottom edge, the other side following; before, an edge could only make it smaller.
+- `plugframe-ui`: on Windows, text sent as characters of their own, as the on-screen and touch keyboards send it, emoji included, goes into an editor's field; before, it typed nothing.
 
 ### Removed
 

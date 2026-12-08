@@ -38,7 +38,7 @@ local KEY_LISTEN = 1
 -- How many times the editors open and close.
 local EDITOR_ROUNDS = 5
 -- How long run.py may take to type into an editor.
-local TYPING_SECONDS = 30
+local TYPING_SECONDS = 60
 -- The values the copy and the plugin taken offline keep: a gain of -15 dB and the longest lookahead.
 local KEPT = { gain = 0.25, lookahead = 1 }
 
@@ -158,15 +158,22 @@ local function note_values(kind, format, track, fx)
   note(kind, format.name, string.format("%.6f", gain), string.format("%.6f", lookahead))
 end
 
--- The probe listening to its key: another track's noise sent to its key's pins, 3 and 4 by default, summed with that
--- track inverted, is silent; with nothing sent, the probe's output is silent. Its main input, a constant, would show
--- in either if the probe played it.
+-- The probe listening to its key: another track's noise sent to channels 3 and 4 of the probe's track, wired to the
+-- key's first two pins, summed with that track inverted, is silent; with nothing sent, the probe's output is silent.
+-- Its main input, a constant on channels 1 and 2, would show in either if the probe played it. REAPER gives the probe
+-- the track's channels as its main input and as many pins for the key after them, so on this track of 4 the probe
+-- takes quad, its key's pins the fifth to the eighth: the wiring puts the noise there and nothing else.
 local function key(format)
   clear()
   local track = track_with(work .. "/dc.wav")
   reaper.SetMediaTrackInfo_Value(track, "I_NCHAN", 4)
   local fx = add_probe(track, format)
   reaper.TrackFX_SetParamNormalized(track, fx, parameter(track, fx, "Key"), KEY_LISTEN)
+  local _, inputs, outputs = reaper.TrackFX_GetIOSize(track, fx)
+  for pin = 0, inputs - 1 do
+    local channel = pin < 2 and pin or (pin == outputs or pin == outputs + 1) and pin - outputs + 2 or nil
+    reaper.TrackFX_SetPinMappings(track, fx, 0, pin, channel and 1 << channel or 0, 0)
+  end
   local keyed = track_with(work .. "/noise.wav")
   reaper.SetMediaTrackInfo_Value(keyed, "B_MAINSEND", 0)
   local send = reaper.CreateTrackSend(keyed, track)
@@ -324,8 +331,8 @@ local function touch(format)
   note("touch", format.name, tostring(before), tostring(reaper.CountEnvelopePoints(envelope)))
 end
 
--- On Windows, the editor open in a floating window while run.py types into its Name field with the Korean input
--- method, until run.py makes the file that says it is done.
+-- On Windows, the editor open in a floating window while run.py types into its Name field, with input methods and
+-- without, until run.py makes the file that says it is done.
 local function typing(format)
   if not reaper.GetOS():match("^Win") then
     return
