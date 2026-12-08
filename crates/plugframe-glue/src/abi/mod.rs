@@ -2,6 +2,7 @@
 //! over; the instance is an opaque pointer, made by `plugframe_new` and freed by `plugframe_free`. Nothing here knows a
 //! format SDK's types: the glue turns what its host says into the plain values these take.
 
+mod aax;
 mod analysis;
 mod editor;
 mod layout;

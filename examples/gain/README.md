@@ -34,10 +34,12 @@ vendor = "plugframe"
 [package.metadata.plugframe.aax]
 manufacturer = "Pfrm"
 product = "PfGn"
-mono = "PfG1"
-stereo = "PfG2"
 vendor = "plugframe"
 category = "effect"
+
+[package.metadata.plugframe.aax.layouts]   # an id for each of the plugin's layouts
+mono = { insert = "PfG1" }
+stereo = { insert = "PfG2" }
 ```
 
 ## 2. Parameters

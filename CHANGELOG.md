@@ -16,7 +16,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3: the main buses take each of the plugin's `LAYOUTS` (5.1.2 as `k51_2_TS`, with top side speakers; 9.1.6 as `k91_6_W`), and the key input mono, stereo or one of them.
 - CLAP: the main ports take each of the plugin's `LAYOUTS` but 9.1.6, and the key's port mono, stereo or one of them; a layout other than mono and stereo is a surround port, its channel map given through the surround extension, and a host that asks for one gives its speakers in plugframe's order. A plugin whose ports start in 9.1.6 (the first of its `LAYOUTS`, without stereo among them) has 16-channel ports of no type until the host asks for another layout.
 - AU: the effect takes each of the plugin's `LAYOUTS` in and out, starting in its default, and offers a channel layout tag for each (7.0 as `AudioUnit_7_0`, 7.1 as `MPEG_7_1_C` and `WAVE_7_1`, the Atmos layouts as Logic names them); the key input takes mono, stereo or one of them. A host that sets a tag has its channels given to the plugin in plugframe's order, as Logic's 7.x are not; one that sets none gets the first of the plugin's `LAYOUTS` with as many channels.
-- AAX: `Setup::key` is mono, as Pro Tools gives the key.
+- AAX: a version of the plugin for each of its `LAYOUTS`, insert and processing AudioSuite alike, of that layout's stem in and out (7.0 and 7.1 as `7_0_DTS` and `7_1_DTS`, whose rear surrounds are plugframe's Ls and Rs; 7.1.2's top surrounds are plugframe's top middles), its channels given to the plugin in plugframe's order; and `Setup::key` is mono, as Pro Tools gives the key. The analysis AudioSuite plugin takes clips of as many channels as the plugin's widest layout, each in the first of its `LAYOUTS` with as many channels, its channels in plugframe's order.
 
 ### Changed
 
@@ -28,7 +28,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`: egui 0.38, whose types it gives an editor; an editor that depends on egui itself moves to 0.38 too, or uses `plugframe_ui::egui`.
 - `plugframe-ui`: `Frame::open_window` takes the window's size in points, as `open_popup` does, and the window opens at the editor's zoom times it; before, it took logical pixels, so an editor zoomed away from 100% cut its window's layout short. An editor that multiplied the size by its zoom itself passes the size in points, without multiplying it. `AskedWindow::size` is in points.
 - `plugframe_glue::Glued::layout_of` gives the layout of an analysis clip of so many channels.
-- `plugframe-glue`: C ABI 10; `plugframe_prepare` and `Glued::prepare` take the main and key layouts in place of a channel count, `plugframe_layout` and `Glued::layout` give the main layout, and `plugframe_glue::export!` also exports `plugframe_layouts`, the plugin's `LAYOUTS`, through the new `plugframe_glue::layouts`.
+- `cargo plugframe aax`: `[package.metadata.plugframe.aax.layouts]` gives the ids of each of the plugin's `LAYOUTS`, and replaces the `mono`, `stereo`, `audiosuite-mono` and `audiosuite-stereo` keys, which it names as an error: move them to `mono = { insert = "<mono>", audiosuite = "<audiosuite-mono>" }` and `stereo = { insert = "<stereo>", audiosuite = "<audiosuite-stereo>" }`, keeping their ids, which sessions find the plugin by. A plugin whose `LAYOUTS` are not the table's fails to load.
+- `plugframe-glue`: C ABI 10; `plugframe_prepare` and `Glued::prepare` take the main and key layouts in place of a channel count, `plugframe_analysis_begin` and `plugframe_render_begin` take a clip's layout, which `plugframe_layout_of` gives, `plugframe_layout` and `Glued::layout` give the main layout, and `plugframe_glue::export!` also exports `plugframe_layouts`, the plugin's `LAYOUTS`, through the new `plugframe_glue::layouts`.
 
 ### Fixed
 

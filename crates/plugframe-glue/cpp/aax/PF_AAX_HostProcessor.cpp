@@ -1,5 +1,6 @@
 #include "PF_AAX_HostProcessor.h"
 
+#include <array>
 #include <cstring>
 
 #include "AAX_IController.h"
@@ -24,6 +25,14 @@ const PfPlugin* PF_AAX_HostProcessor::Plugin() const
 	return plugin;
 }
 
+uint32_t PF_AAX_HostProcessor::ClipLayout(const PfPlugin* plugin, int32_t count)
+{
+	const uint32_t layout = plugframe_layout_of(plugin, static_cast<uint32_t>(count));
+	if (layout != PF_LAYOUT_NONE)
+		plugframe_aax_layout(plugframe_aax_stem(layout), mOrder.data());
+	return layout;
+}
+
 AAX_Result PF_AAX_HostProcessor::PreAnalyze(int32_t inAudioInCount, int32_t /*iWindowSize*/)
 {
 	mAnalysing = false;
@@ -35,7 +44,7 @@ AAX_Result PF_AAX_HostProcessor::PreAnalyze(int32_t inAudioInCount, int32_t /*iW
 	if (result != AAX_SUCCESS)
 		return result;
 	// A clip the plugin does not analyse is left so rather than failed: the run goes on.
-	mAnalysing = plugframe_analysis_begin(plugin, sampleRate, static_cast<uint32_t>(inAudioInCount));
+	mAnalysing = plugframe_analysis_begin(plugin, sampleRate, ClipLayout(plugin, inAudioInCount));
 	mLeft = GetInputRange();
 	return AAX_SUCCESS;
 }
@@ -49,8 +58,13 @@ AAX_Result PF_AAX_HostProcessor::AnalyzeAudio(const float* const inAudioIns[], i
 	const int64_t frames = *ioWindowSize < mLeft ? *ioWindowSize : mLeft;
 	mLeft -= frames;
 	if (frames > 0)
-		plugframe_analysis_add(Plugin(), inAudioIns, static_cast<uint32_t>(inAudioInCount),
+	{
+		std::array<const float*, PF_MAX_CHANNELS> inputs{};
+		for (int32_t channel = 0; channel < inAudioInCount; channel++)
+			inputs[static_cast<size_t>(channel)] = inAudioIns[mOrder[static_cast<size_t>(channel)]];
+		plugframe_analysis_add(Plugin(), inputs.data(), static_cast<uint32_t>(inAudioInCount),
 		                       static_cast<uint32_t>(frames));
+	}
 	return AAX_SUCCESS;
 }
 
@@ -73,7 +87,7 @@ AAX_Result PF_AAX_HostProcessor::PreRender(int32_t inAudioInCount, int32_t /*iAu
 	if (result != AAX_SUCCESS)
 		return result;
 	// Each clip, and each loop of a preview, from a fresh processor, in blocks as long as the host's windows.
-	if (!plugframe_render_begin(plugin, sampleRate, static_cast<uint32_t>(inAudioInCount),
+	if (!plugframe_render_begin(plugin, sampleRate, ClipLayout(plugin, inAudioInCount),
 	                            static_cast<uint32_t>(iWindowSize > 0 ? iWindowSize : 1)))
 		return AAX_ERROR_INVALID_ARGUMENT;
 	return AAX_SUCCESS;
@@ -90,7 +104,8 @@ uint32_t PF_AAX_HostProcessor::Read(void* context, int64_t location, uint32_t fr
 	if (self->GetAudio(self->mInputs, self->mInputCount, location, &read) != AAX_SUCCESS || read <= 0)
 		return 0;
 	for (int32_t channel = 0; channel < self->mChannels; channel++)
-		std::memcpy(channels[channel], self->mInputs[channel], sizeof(float) * static_cast<size_t>(read));
+		std::memcpy(channels[channel], self->mInputs[self->mOrder[static_cast<size_t>(channel)]],
+		            sizeof(float) * static_cast<size_t>(read));
 	return static_cast<uint32_t>(read);
 }
 #endif
@@ -106,7 +121,10 @@ AAX_Result PF_AAX_HostProcessor::RenderAudio(const float* const inAudioIns[], in
 	mInputs = inAudioIns;
 	mInputCount = inAudioInCount;
 	mChannels = channels;
-	plugframe_render(plugin, PfClipReader{ this, &PF_AAX_HostProcessor::Read }, iAudioOuts,
+	std::array<float*, PF_MAX_CHANNELS> outputs{};
+	for (int32_t channel = 0; channel < channels; channel++)
+		outputs[static_cast<size_t>(channel)] = iAudioOuts[mOrder[static_cast<size_t>(channel)]];
+	plugframe_render(plugin, PfClipReader{ this, &PF_AAX_HostProcessor::Read }, outputs.data(),
 	                 static_cast<uint32_t>(channels), GetLocation(), static_cast<uint32_t>(*ioWindowSize));
 #else
 	// The analysis changes nothing: what is rendered is what was there.

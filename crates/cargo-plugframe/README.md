@@ -37,12 +37,15 @@ In `[package.metadata.plugframe.au]`: `subtype`, `manufacturer` and `vendor`.
 
 In `[package.metadata.plugframe.aax]`:
 
-- required: `manufacturer`, `product`, `mono`, `stereo`, `vendor` and `category`, one of `effect`, `eq`,
-  `dynamics`, `pitch-shift`, `reverb`, `delay`, `modulation`, `harmonic`, `noise-reduction`, `dither` and
-  `sound-field`
-- `audiosuite-mono` and `audiosuite-stereo`, both or neither, for a processing AudioSuite plugin
+- required: `manufacturer`, `product`, `vendor` and `category`, one of `effect`, `eq`, `dynamics`, `pitch-shift`,
+  `reverb`, `delay`, `modulation`, `harmonic`, `noise-reduction`, `dither` and `sound-field`
+- required: `layouts`, a table of the ids of each of the plugin's `LAYOUTS` (`mono`, `stereo`, `lcr`, `quad`, `"5.0"`,
+  `"5.1"`, `"7.0"`, `"7.1"`, `"5.1.2"`, `"5.1.4"`, `"7.1.2"`, `"7.1.4"`, `"9.1.6"`): its `insert` id, and its
+  `audiosuite` id, in each layout or none, for a processing AudioSuite plugin. A plugin whose layouts are not the
+  table's fails to load in Pro Tools and the AAX Validator. Sessions find an instance by its id, so a layout keeps its
+  ids from release to release
 - `analysis`, required for a plugin with an analysis; `analysis-renders` makes the analysis AudioSuite plugin render
-  too, and then leaves out `audiosuite-*`
+  too, and then the layouts have no `audiosuite` ids
 - `short-names`, `effect-id` and `analysis-effect-id`
 
 `validate-au` installs a copy of the AU in `~/Library/Audio/Plug-Ins/Components` while it runs, named

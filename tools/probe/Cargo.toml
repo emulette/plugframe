@@ -20,13 +20,26 @@ vendor = "plugframe"
 [package.metadata.plugframe.aax]
 manufacturer = "Pfrm"
 product = "PfPr"
-mono = "PfP1"
-stereo = "PfP2"
 analysis = "PfPa"
 analysis-renders = true
 vendor = "plugframe"
 category = "effect"
 short-names = ["Pf Probe", "PfPr"]
+
+[package.metadata.plugframe.aax.layouts]
+mono = { insert = "PfP1" }
+stereo = { insert = "PfP2" }
+lcr = { insert = "PfP3" }
+quad = { insert = "PfP4" }
+"5.0" = { insert = "PfP5" }
+"5.1" = { insert = "PfP6" }
+"7.0" = { insert = "PfP7" }
+"7.1" = { insert = "PfP8" }
+"5.1.2" = { insert = "PfP9" }
+"5.1.4" = { insert = "PfPB" }
+"7.1.2" = { insert = "PfPC" }
+"7.1.4" = { insert = "PfPD" }
+"9.1.6" = { insert = "PfPE" }
 
 [lib]
 # cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.

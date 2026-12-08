@@ -430,6 +430,22 @@ pub unsafe extern "C" fn plugframe_process(
     });
 }
 
+/// The number of the layout of a clip of `channels` channels, as a host that tells only how many gives it: the first of
+/// the plugin's `LAYOUTS` with as many; `PF_LAYOUT_NONE` where none has.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_layout_of(plugin: *const PfPlugin, channels: u32) -> u32 {
+    panics::caught(PF_LAYOUT_NONE, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }
+            .layout_of(channels as usize)
+            .map_or(PF_LAYOUT_NONE, layout::number)
+    })
+}
+
 /// The number of the main input's and output's layout: the plugin's default until `plugframe_prepare` sets up another.
 ///
 /// # Safety

@@ -35,11 +35,10 @@ pub(crate) struct Package {
 pub(crate) struct Aax {
     pub(crate) manufacturer: String,
     pub(crate) product: String,
-    pub(crate) mono: String,
-    pub(crate) stereo: String,
-    /// The processing AudioSuite plugin's mono and stereo ids; `None` each for a plugin without one.
-    pub(crate) audiosuite_mono: Option<String>,
-    pub(crate) audiosuite_stereo: Option<String>,
+    /// Each layout's ids, from `[package.metadata.plugframe.aax.layouts]`, in the order of their names.
+    pub(crate) layouts: Vec<AaxLayout>,
+    /// The keys `layouts` replaced that the manifest still has.
+    pub(crate) replaced: Vec<&'static str>,
     /// The analysis AudioSuite plugin's id, for a plugin with an analysis.
     pub(crate) analysis: Option<String>,
     /// The analysis AudioSuite plugin renders through the processing too: it is the plugin's one AudioSuite plugin,
@@ -56,6 +55,18 @@ pub(crate) struct Aax {
     /// Shorter names, for where the name does not fit, longest first.
     pub(crate) short_names: Vec<String>,
 }
+
+/// One layout's ids, as the manifest names the layout.
+pub(crate) struct AaxLayout {
+    pub(crate) name: String,
+    /// The insert's id; `None` where the manifest gives none.
+    pub(crate) insert: Option<String>,
+    /// The processing AudioSuite plugin's id; `None` for a plugin without one.
+    pub(crate) audiosuite: Option<String>,
+}
+
+/// The keys of `[package.metadata.plugframe.aax]` that its `layouts` table replaced.
+const AAX_REPLACED: [&str; 4] = ["mono", "stereo", "audiosuite-mono", "audiosuite-stereo"];
 
 /// What the AU registry knows a plugin by, from `[package.metadata.plugframe.au]`.
 #[cfg_attr(windows, expect(dead_code))]
@@ -139,27 +150,28 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
         let aax = match (
             field("manufacturer"),
             field("product"),
-            field("mono"),
-            field("stereo"),
             field("vendor"),
             field("category"),
         ) {
-            (
-                Some(manufacturer),
-                Some(product),
-                Some(mono),
-                Some(stereo),
-                Some(vendor),
-                Some(category),
-            ) => {
+            (Some(manufacturer), Some(product), Some(vendor), Some(category)) => {
                 let effect_id = field("effect-id").unwrap_or_else(|| bundle_id.clone());
                 Some(Aax {
                     manufacturer,
                     product,
-                    mono,
-                    stereo,
-                    audiosuite_mono: field("audiosuite-mono"),
-                    audiosuite_stereo: field("audiosuite-stereo"),
+                    layouts: aax["layouts"]
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .map(|(name, ids)| AaxLayout {
+                            name: name.clone(),
+                            insert: text(&ids["insert"]),
+                            audiosuite: text(&ids["audiosuite"]),
+                        })
+                        .collect(),
+                    replaced: AAX_REPLACED
+                        .into_iter()
+                        .filter(|key| !aax[*key].is_null())
+                        .collect(),
                     analysis: field("analysis"),
                     analysis_renders: aax["analysis-renders"].as_bool().unwrap_or_default(),
                     vendor,
@@ -203,27 +215,34 @@ impl Package {
     fn check_codes(&self) -> Result<(), String> {
         let au = self.au.iter().flat_map(|au| {
             [
-                ("au.subtype", &au.subtype),
-                ("au.manufacturer", &au.manufacturer),
+                ("au.subtype".to_owned(), &au.subtype),
+                ("au.manufacturer".to_owned(), &au.manufacturer),
             ]
         });
         let aax = self.aax.iter().flat_map(|aax| {
             [
-                ("aax.manufacturer", &aax.manufacturer),
-                ("aax.product", &aax.product),
-                ("aax.mono", &aax.mono),
-                ("aax.stereo", &aax.stereo),
+                ("aax.manufacturer".to_owned(), &aax.manufacturer),
+                ("aax.product".to_owned(), &aax.product),
             ]
             .into_iter()
             .chain(
+                aax.analysis
+                    .iter()
+                    .map(|code| ("aax.analysis".to_owned(), code)),
+            )
+            .chain(aax.layouts.iter().flat_map(|layout| {
                 [
-                    ("aax.audiosuite-mono", &aax.audiosuite_mono),
-                    ("aax.audiosuite-stereo", &aax.audiosuite_stereo),
-                    ("aax.analysis", &aax.analysis),
+                    ("insert", &layout.insert),
+                    ("audiosuite", &layout.audiosuite),
                 ]
                 .into_iter()
-                .filter_map(|(field, code)| Some((field, code.as_ref()?))),
-            )
+                .filter_map(|(kind, code)| {
+                    Some((
+                        format!("aax.layouts.\"{}\".{kind}", layout.name),
+                        code.as_ref()?,
+                    ))
+                })
+            }))
         });
         match au.chain(aax).find(|(_, code)| {
             code.len() != 4

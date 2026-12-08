@@ -20,10 +20,10 @@
 //! - `aax [--release] [--aax-sdk <folder>] [-p <package>]`: the package's library as a static library, linked with
 //!   plugframe-glue's C++ against the developer's AAX SDK (`--aax-sdk`, or `AAX_SDK_DIR`) into
 //!   `target/bundles/<name>.aaxplugin`. Its ids, vendor and category come from `[package.metadata.plugframe.aax]`, with
-//!   `audiosuite-mono` and `audiosuite-stereo` for a processing AudioSuite plugin, `analysis` for an analysis AudioSuite
-//!   plugin, `analysis-renders = true` for that plugin to render too, as the plugin's one AudioSuite plugin, and
-//!   optional `short-names`, `effect-id` and `analysis-effect-id`. Check it with
-//!   Avid's AAX Validator and Pro Tools Developer; cargo-plugframe does not run them.
+//!   each of the plugin's layouts' insert ids, and their `audiosuite` ids for a processing AudioSuite plugin, in its
+//!   `layouts` table, `analysis` for an analysis AudioSuite plugin, `analysis-renders = true` for that plugin to render
+//!   too, as the plugin's one AudioSuite plugin, and optional `short-names`, `effect-id` and `analysis-effect-id`. Check
+//!   it with Avid's AAX Validator and Pro Tools Developer; cargo-plugframe does not run them.
 //!
 //! `--features` and `--locked` reach the package's build as cargo takes them. Without `-p`, the package is the
 //! workspace's one plugin package. Signing for distribution and notarization are the

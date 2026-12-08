@@ -142,6 +142,11 @@ uint32_t plugframe_au_tags(uint32_t layout, uint32_t* tags, uint32_t capacity);
 /// each of its channels in plugframe's order, the element's channel it is, of PF_MAX_CHANNELS; PF_LAYOUT_NONE for
 /// labels no layout has.
 uint32_t plugframe_au_layout(const uint32_t* labels, uint32_t count, uint32_t* order);
+/// The AAX_EStemFormat of layout; 0 for none.
+uint32_t plugframe_aax_stem(uint32_t layout);
+/// The layout whose AAX_EStemFormat is stem, and in order, for each of its channels in plugframe's order, the stem's
+/// channel it is, of PF_MAX_CHANNELS; PF_LAYOUT_NONE for a stem of no layout.
+uint32_t plugframe_aax_layout(uint32_t stem, uint32_t* order);
 
 /// format names the format in the log: "AU" or "AAX". Null when the plugin panicked as it was made.
 PfPlugin* plugframe_new(const char* format);
@@ -193,6 +198,9 @@ void plugframe_host_connected(const PfPlugin* plugin);
 bool plugframe_prepare(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t key, uint32_t max_frames);
 /// The number of the main input's and output's layout: the plugin's default until plugframe_prepare sets up another.
 uint32_t plugframe_layout(const PfPlugin* plugin);
+/// The layout of a clip of channels channels, as a host that tells only how many gives it: the first of the plugin's
+/// with as many; PF_LAYOUT_NONE where none has.
+uint32_t plugframe_layout_of(const PfPlugin* plugin, uint32_t channels);
 /// Ends processing until it is set up again. Not called during plugframe_process.
 void plugframe_stop(const PfPlugin* plugin);
 /// Makes the processor again for the processing set up, as at a new AudioSuite pass or once the host took a new
@@ -237,11 +245,11 @@ uint32_t plugframe_restore(const PfPlugin* plugin, const uint8_t* data, size_t l
 bool plugframe_matches_as_preset(const PfPlugin* plugin, const uint8_t* data, size_t len);
 
 /// The plugin's analysis of clips, as an analysis AudioSuite plugin runs it: plugframe_analysis_run as the host starts a
-/// run over the clips selected; then for each clip plugframe_analysis_begin, which returns whether it is analysed,
-/// plugframe_analysis_add for each block of its channels, and plugframe_analysis_end, only after a begin that returned
-/// true.
+/// run over the clips selected; then for each clip plugframe_analysis_begin with its layout, which returns whether it is
+/// analysed, plugframe_analysis_add for each block of its channels in plugframe's order, and plugframe_analysis_end,
+/// only after a begin that returned true.
 void plugframe_analysis_run(const PfPlugin* plugin);
-bool plugframe_analysis_begin(const PfPlugin* plugin, double sample_rate, uint32_t channels);
+bool plugframe_analysis_begin(const PfPlugin* plugin, double sample_rate, uint32_t layout);
 void plugframe_analysis_add(const PfPlugin* plugin, const float* const* inputs, uint32_t channels, uint32_t frames);
 void plugframe_analysis_end(const PfPlugin* plugin);
 /// The host ended the run.
@@ -254,10 +262,11 @@ struct PfClipReader {
 	uint32_t (*read)(void* context, int64_t location, uint32_t frames, float* const* channels);
 };
 /// An AudioSuite render through the processing, as an analysis AudioSuite plugin that renders too runs it: before each
-/// clip, plugframe_render_begin, which sets processing up afresh as plugframe_prepare does and returns whether the
-/// plugin can run so; then plugframe_render for each window of the clip, at its location in frames from the clip's
-/// start, which writes the processor's output for it, aligned: the processor reads ahead of the window by its latency.
-bool plugframe_render_begin(const PfPlugin* plugin, double sample_rate, uint32_t channels, uint32_t max_frames);
+/// clip, plugframe_render_begin with its layout, which sets processing up afresh as plugframe_prepare does and returns
+/// whether the plugin can run so; then plugframe_render for each window of the clip, at its location in frames from the
+/// clip's start, which writes the processor's output for it, aligned: the processor reads ahead of the window by its
+/// latency. The reader and the outputs have the channels in plugframe's order.
+bool plugframe_render_begin(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t max_frames);
 void plugframe_render(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels,
                       int64_t location, uint32_t frames);
 

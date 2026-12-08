@@ -61,7 +61,7 @@ session saved with the old one cannot find the plugin or its settings. Each plug
 | --- | --- | --- |
 | `Cargo.toml` `[package.metadata.plugframe]` | `name`, `bundle-id` | The bundles' name, and a reverse domain name of yours |
 | `Cargo.toml` `.au` | `subtype`, `manufacturer`, `vendor` | Two codes of four ASCII characters, the manufacturer's with a capital (Apple reserves lowercase ones), and your name |
-| `Cargo.toml` `.aax` | `manufacturer`, `product`, `mono`, `stereo`, `vendor` | Four codes of four characters, each different from the others, and your name |
+| `Cargo.toml` `.aax`, `.aax.layouts` | `manufacturer`, `product`, `vendor`, and an `insert` id for each layout | Codes of four characters, each different from the others, and your name |
 | `src/lib.rs` | `NAME`, `VENDOR` | The same as the manifest's `name` and `vendor` |
 | `src/lib.rs` | VST3 `CLASS_ID` | Four random 32-bit numbers: a UUID without its dashes, in groups of eight hex digits |
 | `src/lib.rs` | CLAP `ID` | A reverse domain name of yours, as `bundle-id` |

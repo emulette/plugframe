@@ -11,6 +11,7 @@ use std::sync::atomic::Ordering;
 use plugframe::wrapper::MAX_CHANNELS;
 use plugframe::{Transport, panics};
 
+use super::layout;
 use super::plugin::{PfPlugin, glued};
 use crate::glued::Glued;
 
@@ -34,9 +35,9 @@ pub struct PfClipReader {
 // The C header asserts the same layout, so that a field changed on one side only stops the build.
 const _: () = assert!(size_of::<PfClipReader>() == 16 && offset_of!(PfClipReader, read) == 8);
 
-/// A render of a clip starts: processing is set up afresh, as `plugframe_prepare` sets it up, and the processor is to
-/// be given the clip's first frames, as many as its latency, before the first window; whether the plugin can run so.
-/// Not called during `plugframe_render`.
+/// A render of a clip in the layout numbered `layout` starts (`plugframe_layout_of` gives a clip's): processing is set
+/// up afresh in it, as `plugframe_prepare` sets it up, and the processor is to be given the clip's first frames, as
+/// many as its latency, before the first window; whether the plugin can run so. Not called during `plugframe_render`.
 ///
 /// # Safety
 ///
@@ -45,15 +46,13 @@ const _: () = assert!(size_of::<PfClipReader>() == 16 && offset_of!(PfClipReader
 pub unsafe extern "C" fn plugframe_render_begin(
     plugin: *const PfPlugin,
     sample_rate: f64,
-    channels: u32,
+    layout: u32,
     max_frames: u32,
 ) -> bool {
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
         let (instance, glued) = unsafe { (&*plugin, glued(plugin)) };
-        // The clip's layout is the plugin's first of as many channels.
-        let prepared = glued
-            .layout_of(channels as usize)
+        let prepared = layout::layout(layout)
             .is_some_and(|layout| glued.prepare(sample_rate, layout, None, max_frames as usize));
         instance.unprimed.store(
             if prepared { glued.latency() } else { 0 },
@@ -149,7 +148,7 @@ mod tests {
 
     use super::*;
     use crate::abi::plugin::tests::{Delayed, LATENCY};
-    use crate::abi::plugin::{new, plugframe_free};
+    use crate::abi::plugin::{new, plugframe_free, plugframe_layout_of};
 
     const CLIP: usize = 5_000;
     const WINDOW: usize = 1_024;
@@ -191,7 +190,12 @@ mod tests {
             for _ in 0..2 {
                 // Each clip from a fresh start.
                 rendered.clear();
-                assert!(plugframe_render_begin(plugin, 48_000.0, 1, WINDOW as u32));
+                assert!(plugframe_render_begin(
+                    plugin,
+                    48_000.0,
+                    plugframe_layout_of(plugin, 1),
+                    WINDOW as u32
+                ));
                 for location in (0..CLIP).step_by(WINDOW) {
                     plugframe_render(
                         plugin,

@@ -101,13 +101,15 @@ block.channels()[channel][frame] = if delta { limited - delayed } else { limited
 
 ## 6. AudioSuite
 
-The manifest gives the plugin AudioSuite ids beside its insert ones, and a category Pro Tools lists it in:
+The manifest gives each layout an AudioSuite id beside its insert one, and the plugin a category Pro Tools lists it in:
 
 ```toml
 [package.metadata.plugframe.aax]
-audiosuite-mono = "PfK1"
-audiosuite-stereo = "PfK2"
 category = "dynamics"
+
+[package.metadata.plugframe.aax.layouts]
+mono = { insert = "PfL1", audiosuite = "PfK1" }
+stereo = { insert = "PfL2", audiosuite = "PfK2" }
 ```
 
 In Pro Tools the same plugin then processes the clips selected, offline, from the AudioSuite menu. AudioSuite has no

@@ -1,10 +1,12 @@
 // Writes the plugin's control surface page table, which Pro Tools reads from the bundle: one control a page, every
 // parameter in the plugin's order, then the master bypass, for each of the plugin's ids, the analysis plugin's among them. Every parameter needs a page,
 // automatable or not. CMake runs it as it builds the bundle, linked with the plugin's Rust library, which knows the
-// parameters.
+// parameters; it fails the build when the manifest's layouts are not the plugin's, which Pro Tools would not load.
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
+#include <iterator>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -40,14 +42,31 @@ int main(int argc, char** argv)
 		std::fputs("PF_AAX_PageTable: the plugin panicked as it was made\n", stderr);
 		return 1;
 	}
+	std::vector<uint32_t> layouts(plugframe_layouts(nullptr, 0));
+	plugframe_layouts(layouts.data(), static_cast<uint32_t>(layouts.size()));
+	const bool named = std::all_of(layouts.begin(), layouts.end(), [](uint32_t layout) {
+		return std::any_of(std::begin(cPF_LayoutIDs), std::end(cPF_LayoutIDs),
+		                   [layout](const PF_AAX_LayoutIDs& ids) { return ids.layout == layout; });
+	});
+	if (!named || layouts.size() != std::size(cPF_LayoutIDs))
+	{
+		std::fputs("PF_AAX_PageTable: [package.metadata.plugframe.aax.layouts] does not name the plugin's LAYOUTS, each "
+		           "once: give the ids of each of them, and of no other layout\n",
+		           stderr);
+		plugframe_free(plugin);
+		return 1;
+	}
 	std::ofstream out(argv[1]);
 	out << "<?xml version='1.0' encoding='US-ASCII' standalone='yes'?>\n<PageTables vers='6.4.0.89'>\n";
 	out << "\t<PageTableLayouts>\n";
-	std::vector<AAX_CTypeID> ids{ cPF_PlugInID_Mono, cPF_PlugInID_Stereo };
+	std::vector<AAX_CTypeID> ids;
+	for (const PF_AAX_LayoutIDs& layout : cPF_LayoutIDs)
+	{
+		ids.push_back(layout.insert);
 #if PF_AAX_HAS_AUDIOSUITE
-	ids.push_back(cPF_PlugInID_AudioSuite_Mono);
-	ids.push_back(cPF_PlugInID_AudioSuite_Stereo);
+		ids.push_back(layout.audioSuite);
 #endif
+	}
 #if PF_AAX_HAS_ANALYSIS
 	ids.push_back(cPF_PlugInID_Analysis);
 #endif

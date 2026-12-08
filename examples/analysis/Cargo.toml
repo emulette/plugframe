@@ -20,11 +20,13 @@ vendor = "plugframe"
 [package.metadata.plugframe.aax]
 manufacturer = "Pfrm"
 product = "PfAy"
-mono = "PfY1"
-stereo = "PfY2"
 analysis = "PfYa"
 vendor = "plugframe"
 category = "effect"
+
+[package.metadata.plugframe.aax.layouts]
+mono = { insert = "PfY1" }
+stereo = { insert = "PfY2" }
 
 [lib]
 crate-type = ["lib", "cdylib", "staticlib"]

@@ -7,6 +7,7 @@ use std::slice;
 use plugframe::panics;
 use plugframe::wrapper::MAX_CHANNELS;
 
+use super::layout;
 use super::plugin::{PfPlugin, glued};
 
 /// The host starts a run over the clips selected.
@@ -24,8 +25,8 @@ pub unsafe extern "C" fn plugframe_analysis_run(plugin: *const PfPlugin) {
     });
 }
 
-/// A clip starts; whether it is analysed: not by a plugin without an analysis, nor of channels none of the plugin's
-/// layouts has as many of.
+/// A clip in the layout numbered `layout` starts (`plugframe_layout_of` gives a clip's); whether it is analysed: not by
+/// a plugin without an analysis, nor in no layout.
 ///
 /// # Safety
 ///
@@ -34,15 +35,14 @@ pub unsafe extern "C" fn plugframe_analysis_run(plugin: *const PfPlugin) {
 pub unsafe extern "C" fn plugframe_analysis_begin(
     plugin: *const PfPlugin,
     sample_rate: f64,
-    channels: u32,
+    layout: u32,
 ) -> bool {
     panics::caught(false, || {
-        // SAFETY: the caller passes a live instance.
-        let glued = unsafe { glued(plugin) };
-        let Some(layout) = glued.layout_of(channels as usize) else {
+        let Some(layout) = layout::layout(layout) else {
             return false;
         };
-        glued
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }
             .analysis()
             .as_mut()
             .is_some_and(|analysis| analysis.begin_clip(sample_rate, layout))
@@ -118,7 +118,8 @@ mod tests {
     };
 
     use super::*;
-    use crate::abi::plugin::{new, plugframe_free};
+    use crate::abi::layout::PF_LAYOUT_NONE;
+    use crate::abi::plugin::{new, plugframe_free, plugframe_layout_of};
 
     /// What the test plugin's analysis saw: each clip's layout and frames, and the runs begun and ended.
     type Seen = (Vec<(Layout, usize)>, usize, usize);
@@ -198,15 +199,28 @@ mod tests {
             let left = [0.5f32; 64];
             let inputs = [left.as_ptr(), left.as_ptr()];
             plugframe_analysis_run(plugin);
-            assert!(plugframe_analysis_begin(plugin, 48_000.0, 2));
+            assert!(plugframe_analysis_begin(
+                plugin,
+                48_000.0,
+                plugframe_layout_of(plugin, 2)
+            ));
             plugframe_analysis_add(plugin, inputs.as_ptr(), 2, 64);
             plugframe_analysis_add(plugin, inputs.as_ptr(), 2, 10);
             plugframe_analysis_end(plugin);
             // 8 channels are 7.1, listed before 5.1.2; no layout has 6 or 1.
-            assert!(plugframe_analysis_begin(plugin, 48_000.0, 8));
+            assert_eq!(
+                plugframe_layout_of(plugin, 8),
+                layout::number(Layout::Surround71)
+            );
+            assert!(plugframe_analysis_begin(
+                plugin,
+                48_000.0,
+                plugframe_layout_of(plugin, 8)
+            ));
             plugframe_analysis_end(plugin);
-            assert!(!plugframe_analysis_begin(plugin, 48_000.0, 6));
-            assert!(!plugframe_analysis_begin(plugin, 48_000.0, 1));
+            assert_eq!(plugframe_layout_of(plugin, 6), PF_LAYOUT_NONE);
+            assert_eq!(plugframe_layout_of(plugin, 1), PF_LAYOUT_NONE);
+            assert!(!plugframe_analysis_begin(plugin, 48_000.0, PF_LAYOUT_NONE));
             plugframe_analysis_end_run(plugin);
             plugframe_free(plugin);
         }

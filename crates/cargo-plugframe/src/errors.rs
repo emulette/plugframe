@@ -45,10 +45,15 @@ pub(crate) const AU_NOT_RECODED: &str =
     "the copy of the AU to validate could not be given the validation's codes";
 #[cfg(target_os = "macos")]
 pub(crate) const AUVAL_FAILED: &str = "the AU failed auval";
-pub(crate) const AAX_METADATA_MISSING: &str = "the package's [package.metadata.plugframe.aax] names no manufacturer, product, mono, stereo, vendor and category (and analysis, for a plugin with an analysis)";
-pub(crate) const AAX_AUDIOSUITE_HALF: &str = "give both aax.audiosuite-mono and aax.audiosuite-stereo for a processing AudioSuite plugin, or neither";
+pub(crate) const AAX_METADATA_MISSING: &str = "the package's [package.metadata.plugframe.aax] names no manufacturer, product, vendor and category";
+pub(crate) const AAX_KEYS_REPLACED: &str = "[package.metadata.plugframe.aax.layouts] replaced these keys of [package.metadata.plugframe.aax]: give each layout's ids there, as mono = { insert = \"<mono id>\", audiosuite = \"<audiosuite-mono id>\" }, and remove the keys";
+pub(crate) const AAX_LAYOUTS_MISSING: &str = "[package.metadata.plugframe.aax.layouts] gives no layout's ids: give the ids of each of the plugin's LAYOUTS, as stereo = { insert = \"<id>\" }";
+pub(crate) const AAX_LAYOUT_UNKNOWN: &str = "[package.metadata.plugframe.aax.layouts] names a layout other than mono, stereo, lcr, quad, \"5.0\", \"5.1\", \"7.0\", \"7.1\", \"5.1.2\", \"5.1.4\", \"7.1.2\", \"7.1.4\" and \"9.1.6\", the numbered ones quoted, as TOML reads 5.1 unquoted as a table 5 with a key 1";
+pub(crate) const AAX_INSERT_MISSING: &str =
+    "[package.metadata.plugframe.aax.layouts] gives a layout no insert id";
+pub(crate) const AAX_AUDIOSUITE_HALF: &str = "give each layout in [package.metadata.plugframe.aax.layouts] an audiosuite id for a processing AudioSuite plugin, or none";
 pub(crate) const AAX_ANALYSIS_RENDERS_WITHOUT_ANALYSIS: &str = "aax.analysis-renders makes the analysis AudioSuite plugin render too: give its id in aax.analysis";
-pub(crate) const AAX_ANALYSIS_RENDERS_WITH_AUDIOSUITE: &str = "aax.analysis-renders makes the analysis AudioSuite plugin the processing one: leave out aax.audiosuite-mono and aax.audiosuite-stereo";
+pub(crate) const AAX_ANALYSIS_RENDERS_WITH_AUDIOSUITE: &str = "aax.analysis-renders makes the analysis AudioSuite plugin the processing one: give no layout an audiosuite id";
 pub(crate) const AAX_CATEGORY_UNKNOWN: &str = "aax.category is none of effect, eq, dynamics, pitch-shift, reverb, delay, modulation, harmonic, noise-reduction, dither and sound-field";
 pub(crate) const AAX_SDK_MISSING: &str = "no AAX SDK: download it from Avid's developer site, and pass its folder with --aax-sdk or AAX_SDK_DIR";
 pub(crate) const AAX_NOT_BUILT: &str = "CMake did not build the AAX plugin";

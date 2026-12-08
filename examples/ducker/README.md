@@ -78,13 +78,12 @@ Each host routes a key its own way:
 
 ## 5. AudioSuite
 
-The manifest gives the plugin AudioSuite ids beside its insert ones:
+The manifest gives each layout an AudioSuite id beside its insert one:
 
 ```toml
-[package.metadata.plugframe.aax]
-audiosuite-mono = "PfE1"
-audiosuite-stereo = "PfE2"
-category = "dynamics"
+[package.metadata.plugframe.aax.layouts]
+mono = { insert = "PfD1", audiosuite = "PfE1" }
+stereo = { insert = "PfD2", audiosuite = "PfE2" }
 ```
 
 In Pro Tools the same plugin then processes the clips selected, offline, from the AudioSuite menu, and its AudioSuite

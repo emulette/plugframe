@@ -15,6 +15,8 @@ use crate::cargo;
 use crate::command;
 use crate::errors;
 use crate::glue;
+#[cfg(test)]
+use crate::package::AaxLayout;
 use crate::package::{Aax, Package};
 
 const SDK_VARIABLE: &str = "AAX_SDK_DIR";
@@ -51,19 +53,89 @@ fn c_strings(names: &[String]) -> String {
         .collect()
 }
 
-/// An error for AudioSuite plugins the manifest cannot have: a processing one of one width alone, or an analysis one
-/// that renders where there is none, or beside a processing one.
-fn check_audiosuite(aax: &Aax) -> Result<(), &'static str> {
-    if aax.audiosuite_mono.is_some() != aax.audiosuite_stereo.is_some() {
-        return Err(errors::AAX_AUDIOSUITE_HALF);
+/// Each layout's name in `[package.metadata.plugframe.aax.layouts]`, and its constant in the glue's C header.
+const LAYOUTS: [(&str, &str); 13] = [
+    ("mono", "PF_LAYOUT_MONO"),
+    ("stereo", "PF_LAYOUT_STEREO"),
+    ("lcr", "PF_LAYOUT_LCR"),
+    ("quad", "PF_LAYOUT_QUAD"),
+    ("5.0", "PF_LAYOUT_5_0"),
+    ("5.1", "PF_LAYOUT_5_1"),
+    ("7.0", "PF_LAYOUT_7_0"),
+    ("7.1", "PF_LAYOUT_7_1"),
+    ("5.1.2", "PF_LAYOUT_5_1_2"),
+    ("5.1.4", "PF_LAYOUT_5_1_4"),
+    ("7.1.2", "PF_LAYOUT_7_1_2"),
+    ("7.1.4", "PF_LAYOUT_7_1_4"),
+    ("9.1.6", "PF_LAYOUT_9_1_6"),
+];
+
+/// An error for layouts the manifest cannot have: none, keys the layouts replaced, a layout of no name or without an
+/// insert id, or a processing AudioSuite plugin's id for some layouts only.
+fn check_layouts(aax: &Aax) -> Result<(), String> {
+    if !aax.replaced.is_empty() {
+        return Err(format!(
+            "{}: {}",
+            errors::AAX_KEYS_REPLACED,
+            aax.replaced.join(", ")
+        ));
     }
+    if aax.layouts.is_empty() {
+        return Err(errors::AAX_LAYOUTS_MISSING.to_owned());
+    }
+    for layout in &aax.layouts {
+        if !LAYOUTS.iter().any(|(name, _)| *name == layout.name) {
+            return Err(format!("{}: {:?}", errors::AAX_LAYOUT_UNKNOWN, layout.name));
+        }
+        if layout.insert.is_none() {
+            return Err(format!("{}: {:?}", errors::AAX_INSERT_MISSING, layout.name));
+        }
+    }
+    let audiosuite = aax
+        .layouts
+        .iter()
+        .filter(|layout| layout.audiosuite.is_some())
+        .count();
+    if audiosuite != 0 && audiosuite != aax.layouts.len() {
+        return Err(errors::AAX_AUDIOSUITE_HALF.to_owned());
+    }
+    Ok(())
+}
+
+/// An error for AudioSuite plugins the manifest cannot have: an analysis one that renders where there is none, or
+/// beside a processing one.
+fn check_audiosuite(aax: &Aax) -> Result<(), &'static str> {
     if aax.analysis_renders && aax.analysis.is_none() {
         return Err(errors::AAX_ANALYSIS_RENDERS_WITHOUT_ANALYSIS);
     }
-    if aax.analysis_renders && aax.audiosuite_mono.is_some() {
+    if aax.analysis_renders && has_audiosuite(aax) {
         return Err(errors::AAX_ANALYSIS_RENDERS_WITH_AUDIOSUITE);
     }
     Ok(())
+}
+
+/// Whether the plugin has a processing AudioSuite plugin: each of its layouts has an id for one, as `check_layouts`
+/// requires of any.
+fn has_audiosuite(aax: &Aax) -> bool {
+    aax.layouts.iter().any(|layout| layout.audiosuite.is_some())
+}
+
+/// The layouts' ids as the elements of a C array of the glue's `PF_AAX_LayoutIDs`, each followed by a comma: the
+/// layout's constant, the insert's id and the processing AudioSuite plugin's, 0 for none. Ids are four-character
+/// constants.
+fn layouts_c(aax: &Aax) -> String {
+    aax.layouts
+        .iter()
+        .filter_map(|layout| {
+            let (_, constant) = LAYOUTS.iter().find(|(name, _)| *name == layout.name)?;
+            let insert = layout.insert.as_deref()?;
+            let audiosuite = layout
+                .audiosuite
+                .as_deref()
+                .map_or_else(|| "0".to_owned(), |id| format!("'{id}'"));
+            Some(format!("{{ {constant}, '{insert}', {audiosuite} }}, "))
+        })
+        .collect()
 }
 
 /// Builds the static library and the bundle, against the SDK in `sdk`, or the one `AAX_SDK_DIR` names.
@@ -75,6 +147,7 @@ pub(crate) fn build(
     let aax = package.aax.as_ref().ok_or(errors::AAX_METADATA_MISSING)?;
     let category = category(&aax.category)
         .ok_or_else(|| format!("{}: {:?}", errors::AAX_CATEGORY_UNKNOWN, aax.category))?;
+    check_layouts(aax)?;
     check_audiosuite(aax)?;
     let sdk = match sdk {
         Some(sdk) => sdk.to_path_buf(),
@@ -112,15 +185,10 @@ pub(crate) fn build(
             .arg(define("PF_VERSION", &package.version))
             .arg(define("PF_AAX_MANUFACTURER", &aax.manufacturer))
             .arg(define("PF_AAX_PRODUCT", &aax.product))
-            .arg(define("PF_AAX_MONO", &aax.mono))
-            .arg(define("PF_AAX_STEREO", &aax.stereo))
+            .arg(define("PF_AAX_LAYOUTS_C", &layouts_c(aax)))
             .arg(define(
-                "PF_AAX_AUDIOSUITE_MONO",
-                aax.audiosuite_mono.as_deref().unwrap_or_default(),
-            ))
-            .arg(define(
-                "PF_AAX_AUDIOSUITE_STEREO",
-                aax.audiosuite_stereo.as_deref().unwrap_or_default(),
+                "PF_AAX_HAS_AUDIOSUITE",
+                if has_audiosuite(aax) { "1" } else { "0" },
             ))
             .arg(define("PF_AAX_CATEGORY", category))
             .arg(define("PF_EFFECT_ID", &aax.effect_id))
@@ -174,15 +242,25 @@ pub(crate) fn build(
 mod tests {
     use super::*;
 
+    /// A layout's ids, the AudioSuite plugin's where `audiosuite` is given.
+    fn layout(name: &str, insert: &str, audiosuite: Option<&str>) -> AaxLayout {
+        AaxLayout {
+            name: name.to_owned(),
+            insert: Some(insert.to_owned()),
+            audiosuite: audiosuite.map(str::to_owned),
+        }
+    }
+
     fn aax(audiosuite: bool, analysis: bool, analysis_renders: bool) -> Aax {
         let code = |present: bool, code: &str| present.then(|| code.to_owned());
         Aax {
             manufacturer: "Pfrm".to_owned(),
             product: "PfTs".to_owned(),
-            mono: "PfT1".to_owned(),
-            stereo: "PfT2".to_owned(),
-            audiosuite_mono: code(audiosuite, "PfT3"),
-            audiosuite_stereo: code(audiosuite, "PfT4"),
+            layouts: vec![
+                layout("mono", "PfT1", audiosuite.then_some("PfT3")),
+                layout("stereo", "PfT2", audiosuite.then_some("PfT4")),
+            ],
+            replaced: Vec::new(),
             analysis: code(analysis, "PfT5"),
             analysis_renders,
             vendor: "plugframe".to_owned(),
@@ -204,6 +282,57 @@ mod tests {
         assert_eq!(
             check_audiosuite(&aax(true, true, true)),
             Err(errors::AAX_ANALYSIS_RENDERS_WITH_AUDIOSUITE)
+        );
+    }
+
+    #[test]
+    fn each_layout_needs_a_known_name_and_an_insert_and_audiosuite_ids_go_with_each_or_none() {
+        assert_eq!(check_layouts(&aax(true, false, false)), Ok(()));
+        let mut half = aax(false, false, false);
+        half.layouts.push(layout("5.1", "PfT6", Some("PfT7")));
+        assert_eq!(
+            check_layouts(&half),
+            Err(errors::AAX_AUDIOSUITE_HALF.to_owned())
+        );
+        let mut unknown = aax(false, false, false);
+        unknown.layouts.push(layout("6.1", "PfT6", None));
+        assert_eq!(
+            check_layouts(&unknown),
+            Err(format!("{}: \"6.1\"", errors::AAX_LAYOUT_UNKNOWN))
+        );
+        let mut without = aax(false, false, false);
+        without.layouts[0].insert = None;
+        assert_eq!(
+            check_layouts(&without),
+            Err(format!("{}: \"mono\"", errors::AAX_INSERT_MISSING))
+        );
+        let mut none = aax(false, false, false);
+        none.layouts.clear();
+        assert_eq!(
+            check_layouts(&none),
+            Err(errors::AAX_LAYOUTS_MISSING.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_manifest_with_the_keys_the_layouts_replaced_is_told_to_move_them() {
+        let mut old = aax(false, false, false);
+        old.replaced = vec!["mono", "stereo"];
+        assert_eq!(
+            check_layouts(&old),
+            Err(format!("{}: mono, stereo", errors::AAX_KEYS_REPLACED))
+        );
+    }
+
+    #[test]
+    fn the_layouts_are_written_as_c_with_their_ids() {
+        assert_eq!(
+            layouts_c(&aax(true, false, false)),
+            "{ PF_LAYOUT_MONO, 'PfT1', 'PfT3' }, { PF_LAYOUT_STEREO, 'PfT2', 'PfT4' }, "
+        );
+        assert_eq!(
+            layouts_c(&aax(false, false, false)),
+            "{ PF_LAYOUT_MONO, 'PfT1', 0 }, { PF_LAYOUT_STEREO, 'PfT2', 0 }, "
         );
     }
 }

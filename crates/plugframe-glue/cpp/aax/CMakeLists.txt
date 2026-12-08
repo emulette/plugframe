@@ -2,23 +2,20 @@
 # Rust static library. `cargo plugframe aax` builds it, passing the plugin's names, ids and version, the SDK folder, its
 # library, and where to put the bundle.
 cmake_minimum_required(VERSION 3.19)
-foreach(variable PF_NAME PF_VENDOR PF_BUNDLE_ID PF_VERSION PF_AAX_MANUFACTURER PF_AAX_PRODUCT PF_AAX_MONO PF_AAX_STEREO
-                 PF_AAX_CATEGORY PF_EFFECT_ID PF_ANALYSIS_EFFECT_ID PF_RUST_LIBRARY AAX_SDK_DIR)
+foreach(variable PF_NAME PF_VENDOR PF_BUNDLE_ID PF_VERSION PF_AAX_MANUFACTURER PF_AAX_PRODUCT PF_AAX_CATEGORY
+                 PF_EFFECT_ID PF_ANALYSIS_EFFECT_ID PF_RUST_LIBRARY AAX_SDK_DIR)
 	if(NOT ${variable})
 		message(FATAL_ERROR "${variable} must be set")
 	endif()
 endforeach()
+# PF_AAX_LAYOUTS_C, each layout's ids as the elements of a C array of PF_AAX_LayoutIDs, and PF_AAX_HAS_AUDIOSUITE, 1
+# when they have a processing AudioSuite plugin's.
+if("${PF_AAX_LAYOUTS_C}" STREQUAL "" OR "${PF_AAX_HAS_AUDIOSUITE}" STREQUAL "")
+	message(FATAL_ERROR "PF_AAX_LAYOUTS_C and PF_AAX_HAS_AUDIOSUITE must be set")
+endif()
 project(PlugframeAAX VERSION ${PF_VERSION} LANGUAGES C CXX)
 
 set(PF_GLUE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
-# PF_AAX_AUDIOSUITE_MONO and _STEREO, the processing AudioSuite plugin's ids, only for a plugin that has one.
-if(PF_AAX_AUDIOSUITE_MONO AND PF_AAX_AUDIOSUITE_STEREO)
-	set(PF_AAX_HAS_AUDIOSUITE 1)
-else()
-	set(PF_AAX_HAS_AUDIOSUITE 0)
-	set(PF_AAX_AUDIOSUITE_MONO "none")
-	set(PF_AAX_AUDIOSUITE_STEREO "none")
-endif()
 # PF_AAX_SHORT_NAMES_C, the shorter names as C string literals each followed by a comma, may be empty.
 # PF_AAX_ANALYSIS, the analysis AudioSuite plugin's id, only for a plugin with an analysis.
 if(PF_AAX_ANALYSIS)

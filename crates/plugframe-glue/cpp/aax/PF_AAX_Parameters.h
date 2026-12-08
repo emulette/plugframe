@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -73,6 +74,8 @@ private:
 	/// Each parameter's id, by index.
 	std::vector<std::string> mIds;
 	uint32_t mChannels;
+	/// For each channel in plugframe's order, the stem's channel it is.
+	std::array<uint32_t, PF_MAX_CHANNELS> mOrder{};
 	/// The plugin shows its gain reduction: the render context has its meter's tap.
 	bool mGainReductionMeter;
 	/// The plugin takes a key input: the render context has the side-chain field.

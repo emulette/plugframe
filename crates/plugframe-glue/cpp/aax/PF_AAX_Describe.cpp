@@ -1,13 +1,17 @@
-// The plugin as Pro Tools discovers it: a mono and a stereo version, processing in the data model (the SDK's
-// monolithic parameters) with the transport, and asked to process over silence too, where a tail or a delay still
-// sounds; for a plugin with a processing AudioSuite plugin, each version runs offline as AudioSuite too, with the same
-// processing. A plugin with an analysis has an analysis AudioSuite plugin too, an effect of its own, which hands the
-// clips selected to it through the host processor, and may render through the processing in place of the processing
-// AudioSuite plugin. Each window is the plugin's editor. A plugin that shows its gain reduction has Pro Tools' gain
+// The plugin as Pro Tools discovers it: a version for each of its layouts, of that layout's stem in and out, with the
+// ids the manifest gives the layout, processing in the data model (the SDK's monolithic parameters) with the transport,
+// and asked to process over silence too, where a tail or a delay still sounds; for a plugin with a processing
+// AudioSuite plugin, each version runs offline as AudioSuite too, with the same processing. A plugin with an analysis
+// has an analysis AudioSuite plugin too, an effect of its own, which hands the clips selected to it through the host
+// processor, and may render through the processing in place of the processing AudioSuite plugin. Each window is the
+// plugin's editor. A plugin that shows its gain reduction has Pro Tools' gain
 // reduction meter, in its mixer and inserts. A plugin with a key input has Pro Tools' side-chain input, a mono key, on
 // the track and in AudioSuite.
 
+#include <algorithm>
+#include <iterator>
 #include <string>
+#include <vector>
 
 #include "AAX_Exception.h"
 #include "AAX_ICollection.h"
@@ -22,6 +26,22 @@
 
 namespace
 {
+
+/// The plugin's layouts, by number.
+std::vector<uint32_t> Layouts()
+{
+	std::vector<uint32_t> layouts(plugframe_layouts(nullptr, 0));
+	plugframe_layouts(layouts.data(), static_cast<uint32_t>(layouts.size()));
+	return layouts;
+}
+
+/// The ids the manifest gives layout; null for a layout it gives none.
+const PF_AAX_LayoutIDs* IDsOf(uint32_t layout)
+{
+	const auto ids = std::find_if(std::begin(cPF_LayoutIDs), std::end(cPF_LayoutIDs),
+	                              [layout](const PF_AAX_LayoutIDs& each) { return each.layout == layout; });
+	return ids == std::end(cPF_LayoutIDs) ? nullptr : ids;
+}
 
 /// One component, for stemFormat in and out. It registers the render context as the SDK's monolithic parameters lay
 /// it out, with the transport node.
@@ -86,7 +106,8 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 }
 
 #if PF_AAX_HAS_ANALYSIS
-/// The analysis AudioSuite plugin: mono or stereo clips, analysed by its Analyze button (the host enables the button
+/// The analysis AudioSuite plugin: clips of as many channels as one of the plugin's layouts, analysed by its Analyze
+/// button (the host enables the button
 /// only for an optional analysis; it analyses before rendering too), without handles, so that only the clip itself is
 /// analysed; its data model and window are the plugin's. It renders through the processing too where the plugin asks,
 /// in place of the processing AudioSuite plugin; otherwise it changes nothing, and has nothing to preview.
@@ -102,8 +123,12 @@ AAX_Result DescribeAnalysis(AAX_ICollection* outCollection)
 	err = properties->AddProperty(AAX_eProperty_ManufacturerID, static_cast<int32_t>(cPF_ManufacturerID));
 	err = properties->AddProperty(AAX_eProperty_ProductID, static_cast<int32_t>(cPF_ProductID));
 	err = properties->AddProperty(AAX_eProperty_PlugInID_AudioSuite, static_cast<int32_t>(cPF_PlugInID_Analysis));
-	err = properties->AddProperty(AAX_eProperty_NumberOfInputs, 2);
-	err = properties->AddProperty(AAX_eProperty_NumberOfOutputs, 2);
+	// As many channels as the widest layout: Pro Tools gives a clip as many as it has, up to these, and no stem.
+	uint32_t channels = 0;
+	for (const uint32_t layout : Layouts())
+		channels = std::max(channels, plugframe_layout_channels(layout));
+	err = properties->AddProperty(AAX_eProperty_NumberOfInputs, static_cast<int32_t>(channels));
+	err = properties->AddProperty(AAX_eProperty_NumberOfOutputs, static_cast<int32_t>(channels));
 	err = properties->AddProperty(AAX_eProperty_OptionalAnalysis, true);
 	err = properties->AddProperty(AAX_eProperty_DisableHandles, true);
 #if PF_AAX_ANALYSIS_RENDERS
@@ -144,8 +169,19 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 		err = effect->AddName(*name);
 	err = effect->AddCategory(cPF_Category);
 	err = effect->AddResourceInfo(AAX_eResourceType_PageTable, "PF_Pages.xml");
-	err = DescribeComponent(effect, AAX_eStemFormat_Mono, cPF_PlugInID_Mono, cPF_PlugInID_AudioSuite_Mono);
-	err = DescribeComponent(effect, AAX_eStemFormat_Stereo, cPF_PlugInID_Stereo, cPF_PlugInID_AudioSuite_Stereo);
+	// The manifest names the layouts too, as the build cannot know the plugin's: a plugin whose layouts are not the
+	// manifest's is not described.
+	const std::vector<uint32_t> layouts = Layouts();
+	if (layouts.size() != std::size(cPF_LayoutIDs))
+		return AAX_ERROR_INVALID_INTERNAL_DATA;
+	for (const uint32_t layout : layouts)
+	{
+		const PF_AAX_LayoutIDs* const ids = IDsOf(layout);
+		if (!ids)
+			return AAX_ERROR_INVALID_INTERNAL_DATA;
+		err = DescribeComponent(effect, static_cast<AAX_EStemFormat>(plugframe_aax_stem(layout)), ids->insert,
+		                        ids->audioSuite);
+	}
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_Parameters::Create), kAAX_ProcPtrID_Create_EffectParameters);
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_GUI::Create), kAAX_ProcPtrID_Create_EffectGUI);
 	// The transport state notifications, which alone say whether Pro Tools records.

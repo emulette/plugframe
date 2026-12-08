@@ -4,15 +4,22 @@
 #pragma once
 
 #include "AAX.h"
+#include "plugframe.h"
 
 const AAX_CTypeID cPF_ManufacturerID = '@PF_AAX_MANUFACTURER@';
 const AAX_CTypeID cPF_ProductID = '@PF_AAX_PRODUCT@';
-const AAX_CTypeID cPF_PlugInID_Mono = '@PF_AAX_MONO@';
-const AAX_CTypeID cPF_PlugInID_Stereo = '@PF_AAX_STEREO@';
-/// The same processing offline, as AudioSuite; PF_AAX_HAS_AUDIOSUITE is 1 when the plugin has it.
+/// A layout's ids: its insert's, and its processing AudioSuite plugin's, the same processing offline; 0 for a plugin
+/// without one.
+struct PF_AAX_LayoutIDs
+{
+	uint32_t layout;
+	AAX_CTypeID insert;
+	AAX_CTypeID audioSuite;
+};
+/// The ids of each layout the manifest names, which are the plugin's LAYOUTS when it is described.
+const PF_AAX_LayoutIDs cPF_LayoutIDs[] = { @PF_AAX_LAYOUTS_C@ };
+/// PF_AAX_HAS_AUDIOSUITE is 1 when the plugin has a processing AudioSuite plugin.
 #define PF_AAX_HAS_AUDIOSUITE @PF_AAX_HAS_AUDIOSUITE@
-const AAX_CTypeID cPF_PlugInID_AudioSuite_Mono = '@PF_AAX_AUDIOSUITE_MONO@';
-const AAX_CTypeID cPF_PlugInID_AudioSuite_Stereo = '@PF_AAX_AUDIOSUITE_STEREO@';
 
 /// The analysis AudioSuite plugin, an effect of its own; PF_AAX_HAS_ANALYSIS is 1 when the plugin has one.
 #define PF_AAX_HAS_ANALYSIS @PF_AAX_HAS_ANALYSIS@

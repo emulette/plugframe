@@ -20,12 +20,12 @@ vendor = "plugframe"
 [package.metadata.plugframe.aax]
 manufacturer = "Pfrm"
 product = "PfDk"
-mono = "PfD1"
-stereo = "PfD2"
-audiosuite-mono = "PfE1"
-audiosuite-stereo = "PfE2"
 vendor = "plugframe"
 category = "dynamics"
+
+[package.metadata.plugframe.aax.layouts]
+mono = { insert = "PfD1", audiosuite = "PfE1" }
+stereo = { insert = "PfD2", audiosuite = "PfE2" }
 
 [lib]
 crate-type = ["lib", "cdylib", "staticlib"]

@@ -22,10 +22,12 @@ vendor = "Example"
 [package.metadata.plugframe.aax]
 manufacturer = "Exmp"
 product = "Myfx"
-mono = "Myf1"
-stereo = "Myf2"
 vendor = "Example"
 category = "effect"
+
+[package.metadata.plugframe.aax.layouts]
+mono = { insert = "Myf1" }
+stereo = { insert = "Myf2" }
 
 [lib]
 # cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.

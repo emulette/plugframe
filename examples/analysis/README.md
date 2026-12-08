@@ -22,15 +22,18 @@ plugin and an analysis AudioSuite plugin. Hosts of the other formats make insert
 ## 2. The manifest
 
 A plugin with an analysis gives the four characters Pro Tools knows its analysis AudioSuite plugin by, beside the ids of
-its inserts. This one has no `audiosuite-mono` and `audiosuite-stereo`, since it processes nothing offline:
+its inserts, one for each of its layouts. This one gives its layouts no `audiosuite` ids, since it processes nothing
+offline:
 
 ```toml
 [package.metadata.plugframe.aax]
 manufacturer = "Pfrm"
 product = "PfAy"
-mono = "PfY1"
-stereo = "PfY2"
 analysis = "PfYa"
+
+[package.metadata.plugframe.aax.layouts]
+mono = { insert = "PfY1" }
+stereo = { insert = "PfY2" }
 ```
 
 The AudioSuite menu lists the analysis plugin under the bundles' name with " Analysis" after it: "plugframe Clips
@@ -38,8 +41,8 @@ Analysis". Pro Tools keeps the plugin's settings by effect ids, which are the bu
 the manifest's `effect-id` and `analysis-effect-id` say otherwise.
 
 A plugin that processes too, as a leveler that measures the clips before it rides them, can make this its one AudioSuite
-plugin instead of having a processing one beside it: with `analysis-renders = true`, and no `audiosuite-mono` and
-`audiosuite-stereo`, the AudioSuite menu lists it under the plugin's own name and category, Analyze runs the analysis
+plugin instead of having a processing one beside it: with `analysis-renders = true`, and no `audiosuite` ids, the
+AudioSuite menu lists it under the plugin's own name and category, Analyze runs the analysis
 and Render runs the processor on each clip, aligned with it. Its instance's role is `Role::AudioSuite`, and it gets the
 context outside the editor, through which `end_run` may set its own parameters.
 

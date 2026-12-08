@@ -313,9 +313,9 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	result = Controller()->GetSampleRate(&sampleRate);
 	if (result != AAX_SUCCESS)
 		return result;
-	mChannels = static_cast<uint32_t>(AAX_STEM_FORMAT_CHANNEL_COUNT(stemFormat));
-	// Mono or stereo, as the plugin is described; Pro Tools gives a key in mono.
-	const uint32_t layout = mChannels == 1 ? PF_LAYOUT_MONO : PF_LAYOUT_STEREO;
+	// The stem's layout, one of the plugin's as it is described; Pro Tools gives a key in mono.
+	const uint32_t layout = plugframe_aax_layout(static_cast<uint32_t>(stemFormat), mOrder.data());
+	mChannels = plugframe_layout_channels(layout);
 	if (!plugframe_prepare(mPlugin, sampleRate, layout, mSidechain ? PF_LAYOUT_MONO : PF_LAYOUT_NONE, cPF_MaxFrames))
 		return AAX_ERROR_INVALID_ARGUMENT;
 	PushValues();
@@ -466,7 +466,15 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		if (index && *index > 0)
 			key = &ioRenderInfo->mAudioInputs[*index];
 	}
-	plugframe_process(mPlugin, ioRenderInfo->mAudioInputs, ioRenderInfo->mAudioOutputs, mChannels,
+	// The stem's channels in plugframe's order.
+	std::array<const float*, PF_MAX_CHANNELS> inputs{};
+	std::array<float*, PF_MAX_CHANNELS> outputs{};
+	for (uint32_t channel = 0; channel < mChannels; channel++)
+	{
+		inputs[channel] = ioRenderInfo->mAudioInputs[mOrder[channel]];
+		outputs[channel] = ioRenderInfo->mAudioOutputs[mOrder[channel]];
+	}
+	plugframe_process(mPlugin, inputs.data(), outputs.data(), mChannels,
 	                  static_cast<uint32_t>(*ioRenderInfo->mNumSamples), key, key ? 1 : 0, transport);
 	// The gain reduction meter takes one value a buffer, from 0 for none toward 1, as 1 less the gain.
 	if (mGainReductionMeter)
