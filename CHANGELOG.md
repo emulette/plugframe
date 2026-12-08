@@ -11,12 +11,13 @@ Upgrading from 0.1:
 
 - Move every `plugframe` crate and `cargo-plugframe` to 0.2 together: `cargo plugframe aax` builds the C++ of the `plugframe-glue` the plugin depends on, and the two pass the layouts' ids between them.
 - `setup.channels` is `setup.layout.channels()`. A plugin takes mono and stereo as before; to take surround, list its layouts in `const LAYOUTS`, and give each an AAX `insert` id (and an `audiosuite` id where the plugin has a processing AudioSuite plugin) in `[package.metadata.plugframe.aax.layouts]`.
+- In 0.1 the main and key inputs had at most two channels; with surround `LAYOUTS`, whatever holds either holds as many as the widest of them. A key input's layout is the host's choice whatever the main's is, so a stereo instance may get a 7.1.4 key; `Setup::key` gives it as the processor is made.
 - `Setup` is `#[non_exhaustive]`: a test that built one itself makes the plugin's processor through `testing::TestHost`.
 - `Analysis::begin_clip(sample_rate, channels)` takes the clip's `Layout`: `layout.channels()` gives the count.
 - `TestHost::with_channels(n)` is `with_layout(Layout::Mono)` or `with_layout(Layout::Stereo)`.
 - In the AAX manifest, move the `mono`, `stereo`, `audiosuite-mono` and `audiosuite-stereo` ids to `[package.metadata.plugframe.aax.layouts]`, as `mono = { insert = "<mono>", audiosuite = "<audiosuite-mono>" }` and `stereo = { insert = "<stereo>", audiosuite = "<audiosuite-stereo>" }`, keeping their values.
 - Tests that used `plugframe::wrapper` use `testing::TestHost` and `testing::RecordingHost`.
-- egui is 0.38: an editor that depends on egui itself moves to it, or uses `plugframe_ui::egui`. `Frame::open_window` takes points: pass the size without multiplying it by the editor's zoom.
+- egui is 0.38: an editor that depends on egui itself, or on a crate of its family as `egui_extras` and `egui_kittest`, moves them to 0.38, or uses `plugframe_ui::egui`. `Frame::open_window` takes points: pass the size without multiplying it by the editor's zoom.
 
 ### Added
 
