@@ -1,10 +1,10 @@
-//! The probe's gain, lookahead, bypass, key, state and editor through each format.
+//! The probe's gain, lookahead, bypass, key, layouts, state and editor through each format.
 
 use std::thread;
 use std::time::{Duration, Instant};
 
 use plugframe::{Parameter, Plugin};
-use plugframe_probe::{GAIN, KEY, KEY_LISTEN, LOOKAHEAD, Probe, RAMP_SECONDS};
+use plugframe_probe::{GAIN, KEY, KEY_LISTEN, LOOKAHEAD, Probe, RAMP_SECONDS, SOLO, SPEAKERS};
 
 use plugframe_test_host::errors;
 use plugframe_test_host::plughost::Layout;
@@ -20,6 +20,31 @@ const BUNDLE: Bundle = Bundle {
 const LENGTH: usize = 1_300;
 /// The crossfade the bypass switches over, with a margin.
 const CROSSFADE: usize = (SAMPLE_RATE * 0.01) as usize + 2;
+
+/// Each layout as plughost asks for it and as plugframe gives it the probe, mono and stereo first.
+const LAYOUTS: [(Layout, plugframe::Layout); 13] = [
+    (Layout::Mono, plugframe::Layout::Mono),
+    (Layout::Stereo, plugframe::Layout::Stereo),
+    (Layout::Lcr, plugframe::Layout::Lcr),
+    (Layout::Quad, plugframe::Layout::Quad),
+    (Layout::Surround50, plugframe::Layout::Surround50),
+    (Layout::Surround51, plugframe::Layout::Surround51),
+    (Layout::Surround70, plugframe::Layout::Surround70),
+    (Layout::Surround71, plugframe::Layout::Surround71),
+    (Layout::Surround512, plugframe::Layout::Surround512),
+    (Layout::Surround514, plugframe::Layout::Surround514),
+    (Layout::Surround712, plugframe::Layout::Surround712),
+    (Layout::Surround714, plugframe::Layout::Surround714),
+    (Layout::Surround916, plugframe::Layout::Surround916),
+];
+
+/// The layouts `format`'s adapter offers a host.
+fn layouts(format: Format) -> &'static [(Layout, plugframe::Layout)] {
+    match format {
+        Format::Vst3 => &LAYOUTS,
+        _ => &LAYOUTS[..2],
+    }
+}
 
 fn parameter(index: impl Into<usize>) -> &'static Parameter {
     &Probe::PARAMETERS[index.into()]
@@ -358,26 +383,103 @@ fn key(layout: Layout) -> Vec<Vec<f32>> {
         .collect()
 }
 
-/// Listening to a key of `layout`, each output channel is its key channel, a mono key on both, delayed by the
-/// lookahead.
-fn listened(format: Format, layout: Layout) {
-    let mut plugin = Hosted::with_key(&BUNDLE, format, layout);
+/// Listening to a key of `key` with main buses of `main`, each output channel is its key channel, a mono key on every
+/// one, delayed by the lookahead.
+fn listened(format: Format, main: Layout, key: Layout) {
+    let mut plugin = Hosted::with_key(&BUNDLE, format, main, key);
     let (listen, lookahead) = (parameter(KEY), parameter(LOOKAHEAD));
     plugin.set(listen.numeric_id(), listen.normalized(KEY_LISTEN as f64));
     plugin.set(lookahead.numeric_id(), lookahead.normalized(1.0));
     assert_eq!(plugin.take_restart(), 64);
-    let key = key(layout);
-    let [left, right] = plugin.play_keyed(&ramp(), &key);
-    assert_close(&left, &delayed(&key[0], 64, 1.0));
-    assert_close(&right, &delayed(&key[key.len() - 1], 64, 1.0));
+    let key = self::key(key);
+    let output = plugin.play_keyed(&ramp(), &key);
+    assert_eq!(output.len(), main.channels());
+    for (channel, output) in output.iter().enumerate() {
+        assert_close(output, &delayed(&key[channel.min(key.len() - 1)], 64, 1.0));
+    }
 }
 
 pub fn a_mono_key_listened_to_is_the_output(format: Format) {
-    listened(format, Layout::Mono);
+    listened(format, Layout::Stereo, Layout::Mono);
 }
 
 pub fn a_stereo_key_listened_to_is_the_output(format: Format) {
-    listened(format, Layout::Stereo);
+    listened(format, Layout::Stereo, Layout::Stereo);
+}
+
+pub fn a_5_1_key_listened_to_is_the_output_of_5_1(format: Format) {
+    if layouts(format)
+        .iter()
+        .any(|&(layout, _)| layout == Layout::Surround51)
+    {
+        listened(format, Layout::Surround51, Layout::Surround51);
+    }
+}
+
+/// A rising ramp on each of `layout`'s channels, each steeper than the one before, so that each channel shows as its
+/// own.
+fn channels(layout: Layout) -> Vec<Vec<f32>> {
+    (1..=layout.channels())
+        .map(|channel| {
+            ramp()
+                .iter()
+                .map(|sample| sample * channel as f32)
+                .collect()
+        })
+        .collect()
+}
+
+/// In each layout the format offers, Solo set to each of the layout's speakers leaves only the channel that feeds it,
+/// at its index in plugframe's order; a speaker the layout lacks leaves silence, and Off every channel.
+pub fn in_each_layout_solo_leaves_only_its_speaker_s_channel(format: Format) {
+    let solo = parameter(SOLO);
+    for &(layout, speakers) in layouts(format) {
+        let mut plugin = Hosted::with_layout(&BUNDLE, format, layout);
+        let input = channels(layout);
+        assert_eq!(plugin.play_channels(&input), input, "{layout:?} Off");
+        for (choice, &speaker) in SPEAKERS.iter().enumerate() {
+            plugin.set(solo.numeric_id(), solo.normalized((choice + 1) as f64));
+            let output = plugin.play_channels(&input);
+            for (channel, (output, input)) in output.iter().zip(&input).enumerate() {
+                let kept = speakers.index(speaker) == Some(channel);
+                let expected = if kept {
+                    input.clone()
+                } else {
+                    vec![0.0; LENGTH]
+                };
+                assert_eq!(
+                    *output, expected,
+                    "{layout:?} Solo {speaker:?} channel {channel}"
+                );
+            }
+        }
+    }
+}
+
+/// In each layout the format offers, the bypassed probe passes each channel on as it came, delayed by the latency.
+pub fn in_each_layout_bypassed_each_channel_passes_delayed_by_the_latency(format: Format) {
+    let (gain, lookahead) = (parameter(GAIN), parameter(LOOKAHEAD));
+    for &(layout, _) in layouts(format) {
+        let mut plugin = Hosted::with_layout(&BUNDLE, format, layout);
+        plugin.set(gain.numeric_id(), gain.normalized(-12.0));
+        plugin.set(lookahead.numeric_id(), lookahead.normalized(1.0));
+        assert_eq!(plugin.take_restart(), 64, "{layout:?}");
+        plugin.bypass();
+        let input = channels(layout);
+        let output = plugin.play_channels(&input);
+        assert_eq!(output.len(), input.len(), "{layout:?}");
+        for (output, input) in output.iter().zip(&input) {
+            assert_close(&output[CROSSFADE..], &delayed(input, 64, 1.0)[CROSSFADE..]);
+        }
+    }
+}
+
+/// A host that asks for main buses of a layout no plugin of plugframe takes, first-order ambisonics, is refused them.
+pub fn a_main_layout_the_plugin_does_not_take_is_refused(format: Format) {
+    let (took, main, _) =
+        Hosted::asked_layouts(&BUNDLE, format, Layout::Ambisonics1, Layout::Stereo);
+    assert!(!took);
+    assert_ne!(main, Some(Layout::Ambisonics1));
 }
 
 pub fn without_a_key_listening_is_silent(format: Format) {
@@ -388,7 +490,8 @@ pub fn without_a_key_listening_is_silent(format: Format) {
     assert!(output.iter().all(|&sample| sample == 0.0));
 }
 
-/// A host that asks at once for mono main buses and a key in 5.1, which the probe cannot take, is refused the key.
+/// A host that asks at once for mono main buses and a key in first-order ambisonics, which the probe cannot take, is
+/// refused the key.
 /// A VST3 host is not refused the main buses for it: the VST3 interface asks a plugin to take what it can of the
 /// arrangements, the main buses' first. An AU host sets each element's format of its own. A CLAP host's configuration
 /// is taken whole or not at all, and leaves the main buses as they were.
@@ -396,12 +499,12 @@ pub fn a_key_refused_with_the_main_layout_leaves_the_main_layout_as_its_format_d
     format: Format,
 ) {
     let (took, main, key) =
-        Hosted::asked_layouts(&BUNDLE, format, Layout::Mono, Layout::Surround51);
+        Hosted::asked_layouts(&BUNDLE, format, Layout::Mono, Layout::Ambisonics1);
     let expected_main = match format {
         Format::Clap => Layout::Stereo,
         _ => Layout::Mono,
     };
     assert!(!took);
     assert_eq!(main, Some(expected_main), "main");
-    assert_ne!(key, Some(Layout::Surround51), "key");
+    assert_ne!(key, Some(Layout::Ambisonics1), "key");
 }

@@ -121,28 +121,45 @@ impl<P: Vst3Plugin> Component<P> {
     }
 }
 
-/// The layout of `arrangement`, mono or stereo; `None` for any other.
+/// Each layout's arrangement: the arrangement whose speakers are the layout's. VST3 orders a bus's channels by speaker
+/// bit, which is plugframe's order. 5.1.2's top speakers are the top side ones (`k51_2_TS`); `k51_2`'s are top front.
+const ARRANGEMENTS: [(Layout, SpeakerArrangement); 13] = [
+    (Layout::Mono, SpeakerArr::kMono),
+    (Layout::Stereo, SpeakerArr::kStereo),
+    (Layout::Lcr, SpeakerArr::k30Cine),
+    (Layout::Quad, SpeakerArr::k40Music),
+    (Layout::Surround50, SpeakerArr::k50),
+    (Layout::Surround51, SpeakerArr::k51),
+    (Layout::Surround70, SpeakerArr::k70Music),
+    (Layout::Surround71, SpeakerArr::k71Music),
+    (Layout::Surround512, SpeakerArr::k51_2_TS),
+    (Layout::Surround514, SpeakerArr::k51_4),
+    (Layout::Surround712, SpeakerArr::k71_2),
+    (Layout::Surround714, SpeakerArr::k71_4),
+    (Layout::Surround916, SpeakerArr::k91_6_W),
+];
+
+/// The layout of `arrangement`; `None` for one that is no layout's.
 fn layout(arrangement: SpeakerArrangement) -> Option<Layout> {
-    match arrangement {
-        SpeakerArr::kMono => Some(Layout::Mono),
-        SpeakerArr::kStereo => Some(Layout::Stereo),
-        _ => None,
-    }
+    ARRANGEMENTS
+        .iter()
+        .find(|&&(_, each)| each == arrangement)
+        .map(|&(layout, _)| layout)
 }
 
-/// The arrangement of `layout`, mono or stereo.
-fn arrangement(layout: Layout) -> SpeakerArrangement {
-    if layout == Layout::Mono {
-        SpeakerArr::kMono
-    } else {
-        SpeakerArr::kStereo
-    }
+/// The arrangement of `layout`; `None` for a layout VST3 has none for.
+fn arrangement(layout: Layout) -> Option<SpeakerArrangement> {
+    ARRANGEMENTS
+        .iter()
+        .find(|&&(each, _)| each == layout)
+        .map(|&(_, arrangement)| arrangement)
 }
 
 impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
     /// Takes each bus's arrangement it supports, as the VST3 interface asks of a plugin that cannot take them all: the
-    /// main buses', mono or stereo and the same in and out, and the key's, mono or stereo of its own. Only when it takes
-    /// every one is the answer `kResultTrue`; otherwise the host reads back what the buses are.
+    /// main buses', one of the plugin's layouts and the same in and out, and the key's, mono, stereo or one of the
+    /// plugin's layouts. Only when it takes every one is the answer `kResultTrue`; otherwise the host reads back what
+    /// the buses are.
     unsafe fn setBusArrangements(
         &self,
         inputs: *mut SpeakerArrangement,
@@ -191,8 +208,11 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             } else {
                 bus.layout
             };
+            let Some(arrangement) = arrangement(layout) else {
+                return kResultFalse;
+            };
             // SAFETY: the host passes a writable arrangement, checked not null above.
-            unsafe { *arr = arrangement(layout) };
+            unsafe { *arr = arrangement };
             kResultOk
         })
     }
@@ -340,6 +360,52 @@ mod tests {
 
     use super::*;
     use crate::stream::tests::Kinds;
+
+    /// Each speaker of plugframe's layouts as a VST3 speaker bit.
+    const SPEAKER_BITS: [(vst3::Steinberg::Vst::Speaker, plugframe::Speaker); 17] = {
+        use plugframe::Speaker::*;
+        use vst3::Steinberg::Vst::*;
+        [
+            (kSpeakerM, Mono),
+            (kSpeakerL, Left),
+            (kSpeakerR, Right),
+            (kSpeakerC, Center),
+            (kSpeakerLfe, Lfe),
+            (kSpeakerLs, SurroundLeft),
+            (kSpeakerRs, SurroundRight),
+            (kSpeakerSl, SideLeft),
+            (kSpeakerSr, SideRight),
+            (kSpeakerTfl, TopFrontLeft),
+            (kSpeakerTfr, TopFrontRight),
+            (kSpeakerTsl, TopMiddleLeft),
+            (kSpeakerTsr, TopMiddleRight),
+            (kSpeakerTrl, TopRearLeft),
+            (kSpeakerTrr, TopRearRight),
+            (kSpeakerLw, WideLeft),
+            (kSpeakerRw, WideRight),
+        ]
+    };
+
+    #[test]
+    fn each_layout_s_arrangement_has_its_speakers_in_plugframe_s_order() {
+        for (layout, arrangement) in ARRANGEMENTS {
+            // A bus's channels are its arrangement's speakers, by bit from the lowest.
+            let channels: Vec<_> = (0..u64::BITS)
+                .map(|bit| 1u64 << bit)
+                .filter(|bit| arrangement & bit != 0)
+                .map(|bit| {
+                    SPEAKER_BITS
+                        .iter()
+                        .find(|&&(each, _)| each == bit)
+                        .map(|&(_, speaker)| speaker)
+                })
+                .collect();
+            let speakers: Vec<_> = layout.speakers().iter().copied().map(Some).collect();
+            assert_eq!(channels, speakers, "{layout:?}");
+            assert_eq!(super::layout(arrangement), Some(layout));
+            assert_eq!(super::arrangement(layout), Some(arrangement));
+        }
+    }
 
     #[test]
     fn a_call_that_counts_buses_but_gives_no_arrays_of_them_has_no_audio() {

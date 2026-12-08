@@ -13,6 +13,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Plugin::LAYOUTS` lists the layouts the main input and output take, the same in and out; mono and stereo by default. A host that chooses none gets stereo where the plugin takes it, or else the first. A plugin that lists none, or one twice, does not build.
 - `Setup::key` gives the layout of the key input the host chose, for a plugin with one: mono, stereo or one of `Plugin::LAYOUTS`.
 - `testing::TestHost::with_layout` and `with_key` set the main and key layouts, as a host does before processing; each panics on a layout the plugin does not take.
+- VST3: the main buses take each of the plugin's `LAYOUTS` (5.1.2 as `k51_2_TS`, with top side speakers; 9.1.6 as `k91_6_W`), and the key input mono, stereo or one of them.
 
 ### Changed
 

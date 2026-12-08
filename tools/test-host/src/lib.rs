@@ -197,10 +197,12 @@ enum Choice {
     },
 }
 
-/// The plugin in a chain of its own, processing stereo.
+/// The plugin in a chain of its own, processing its main buses' layout, stereo unless it was made with another.
 pub struct Plugin {
     pub chain: Chain,
     format: Format,
+    /// The main buses' channels.
+    channels: usize,
     /// Where its CLAP bundle is, whose preset providers list its CLAP presets.
     clap_bundle: PathBuf,
 }
@@ -208,6 +210,24 @@ pub struct Plugin {
 impl Plugin {
     /// A new instance of `bundle` in `format`, restored from `state` if given.
     pub fn new(bundle: &Bundle, format: Format, state: Option<PluginState>) -> Self {
+        Self::prepared(bundle, format, state, Layout::Stereo)
+    }
+
+    /// A new instance of `bundle` in `format` whose main buses are of `layout`.
+    ///
+    /// # Panics
+    ///
+    /// If the plugin does not take `layout`.
+    pub fn with_layout(bundle: &Bundle, format: Format, layout: Layout) -> Self {
+        Self::prepared(bundle, format, None, layout)
+    }
+
+    fn prepared(
+        bundle: &Bundle,
+        format: Format,
+        state: Option<PluginState>,
+        layout: Layout,
+    ) -> Self {
         let mut slot = ChainSlot::new(reference(bundle, format));
         if let Some(state) = state {
             slot = slot.with_state(state);
@@ -215,24 +235,30 @@ impl Plugin {
         let mut chain =
             Chain::spawn(&helper(), &[slot], &SpawnOptions::default()).expect(errors::PLUGIN_LOADS);
         let config = chain
-            .main_bus_config(SAMPLE_RATE, BLOCK, Layout::Stereo, &[Layout::Stereo])
+            .main_bus_config(SAMPLE_RATE, BLOCK, layout, &[layout])
             .expect(errors::PLUGIN_LOADS);
         chain.prepare_audio(&config).expect(errors::PLUGIN_LOADS);
         Self {
             chain,
             format,
+            channels: layout.channels(),
             clap_bundle: path(bundle, "clap"),
         }
     }
 
-    /// A new instance of `bundle` in `format` with a key of `key`'s layout, which `play_keyed` plays into its first
-    /// auxiliary input, turned on as a host turns it on when the user picks a key.
-    pub fn with_key(bundle: &Bundle, format: Format, key: Layout) -> Self {
-        let (mut chain, config) = keyed(bundle, format, Layout::Stereo, key);
+    /// A new instance of `bundle` in `format` whose main buses are of `main`, with a key of `key`'s layout, which
+    /// `play_keyed` plays into its first auxiliary input, turned on as a host turns it on when the user picks a key.
+    ///
+    /// # Panics
+    ///
+    /// If the plugin does not take `main` with `key`.
+    pub fn with_key(bundle: &Bundle, format: Format, main: Layout, key: Layout) -> Self {
+        let (mut chain, config) = keyed(bundle, format, main, key);
         chain.prepare_audio(&config).expect(errors::PLUGIN_LOADS);
         Self {
             chain,
             format,
+            channels: main.channels(),
             clap_bundle: path(bundle, "clap"),
         }
     }
@@ -364,15 +390,22 @@ impl Plugin {
         self.chain.latency()
     }
 
-    /// Plays `samples` on both channels, block by block; the left channel out.
+    /// Plays `samples` on every channel, block by block; the first channel out.
     pub fn play(&mut self, samples: &[f32]) -> Vec<f32> {
         self.play_automated(samples, &[])
     }
 
-    /// Plays `samples` as `play` does, with `key`, one channel as long for each of the key's channels; both channels
+    /// Plays `channels`, one for each of the main buses' channels and as long as each other, block by block; every
+    /// channel out.
+    pub fn play_channels(&mut self, channels: &[Vec<f32>]) -> Vec<Vec<f32>> {
+        let inputs: Vec<&[f32]> = channels.iter().map(Vec::as_slice).collect();
+        self.play_blocks(&inputs, &[], &[])
+    }
+
+    /// Plays `samples` as `play` does, with `key`, one channel as long for each of the key's channels; every channel
     /// out.
-    pub fn play_keyed(&mut self, samples: &[f32], key: &[Vec<f32>]) -> [Vec<f32>; 2] {
-        self.play_blocks(samples, key, &[])
+    pub fn play_keyed(&mut self, samples: &[f32], key: &[Vec<f32>]) -> Vec<Vec<f32>> {
+        self.play_blocks(&vec![samples; self.channels], key, &[])
     }
 
     /// Plays `samples` as `play` does, the host automating the parameters as `automation` says: each change a
@@ -383,30 +416,36 @@ impl Plugin {
         samples: &[f32],
         automation: &[(u32, usize, f64)],
     ) -> Vec<f32> {
-        let [left, _] = self.play_blocks(samples, &[], automation);
-        left
+        let mut output = self.play_blocks(&vec![samples; self.channels], &[], automation);
+        output.swap_remove(0)
     }
 
-    /// Plays `samples` block by block on both channels, with `key`'s channels on the key's; both channels out.
+    /// Plays `inputs`, one for each of the main buses' channels, block by block, with `key`'s channels on the key's;
+    /// every channel out.
     fn play_blocks(
         &mut self,
-        samples: &[f32],
+        inputs: &[&[f32]],
         key: &[Vec<f32>],
         automation: &[(u32, usize, f64)],
-    ) -> [Vec<f32>; 2] {
-        let mut output = [
-            Vec::with_capacity(samples.len()),
-            Vec::with_capacity(samples.len()),
-        ];
+    ) -> Vec<Vec<f32>> {
+        let length = inputs.first().map_or(0, |input| input.len());
+        assert!(
+            inputs.len() == self.channels && inputs.iter().all(|input| input.len() == length),
+            "{}",
+            errors::CHANNELS_PLAYED
+        );
+        let mut output = vec![Vec::with_capacity(length); self.channels];
         let mut produced = Events::for_block();
         let mut position = 0;
-        for (block, start) in samples.chunks(BLOCK).zip((0..).step_by(BLOCK)) {
-            let frames = block.len();
-            let mut input = vec![block, block];
+        for start in (0..length).step_by(BLOCK) {
+            let frames = BLOCK.min(length - start);
+            let mut input: Vec<&[f32]> = inputs
+                .iter()
+                .map(|channel| &channel[start..start + frames])
+                .collect();
             input.extend(key.iter().map(|channel| &channel[start..start + frames]));
-            let mut left = vec![0.0; frames];
-            let mut right = vec![0.0; frames];
-            let mut out = [left.as_mut_slice(), right.as_mut_slice()];
+            let mut buffers = vec![vec![0.0; frames]; self.channels];
+            let mut out: Vec<&mut [f32]> = buffers.iter_mut().map(Vec::as_mut_slice).collect();
             let changes: Vec<AutomationEvent> = automation
                 .iter()
                 .filter(|(_, frame, _)| (start..start + frames).contains(frame))
@@ -428,8 +467,9 @@ impl Plugin {
                     &mut produced,
                 )
                 .expect(errors::PLUGIN_PROCESSES);
-            output[0].extend_from_slice(&left);
-            output[1].extend_from_slice(&right);
+            for (channel, samples) in output.iter_mut().zip(&buffers) {
+                channel.extend_from_slice(samples);
+            }
             position += frames as i64;
         }
         output

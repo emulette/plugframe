@@ -4,8 +4,9 @@
 //! automatable, and changing it tells the host the new latency. Each parameter is in a group of its own. It has factory
 //! presets, one AudioSuite plugin that both processes the clips and notes the peak of each, and an editor that shows what the processor
 //! last saw of the host, to check a host against. It takes a key input: its Key parameter set to Listen, the output is
-//! the key, a mono key on both channels, in place of the input, and no key is silence. A project's state keeps the
-//! editor's zoom, which the editor opens at.
+//! the key, a mono key on every channel, in place of the input, and no key is silence. It takes every layout plugframe
+//! has, and its Solo parameter silences every channel but the one that feeds the speaker chosen. A project's state keeps
+//! the editor's zoom, which the editor opens at.
 //! An AAX instance keeps its context outside the editor on the main thread, through which its analysis, as a run of
 //! clips ends, sets the gain that would bring the last clip's peak to -6 dBFS; the log says on which threads.
 mod analysis;
@@ -21,8 +22,8 @@ use analysis::{ClipPeak, LastPeak};
 use seen::Seen;
 
 use plugframe::{
-    Analysis, Automation, Block, Editor, EditorContext, Param, Parameter, Parameters, Plugin,
-    PluginError, Preset, Processor, Range, Setup, Smoothed, StateKind,
+    Analysis, Automation, Block, Editor, EditorContext, Layout, Param, Parameter, Parameters,
+    Plugin, PluginError, Preset, Processor, Range, Setup, Smoothed, Speaker, StateKind,
 };
 use plugframe_clap::ClapPlugin;
 use plugframe_clap::features;
@@ -31,7 +32,59 @@ use plugframe_vst3::Vst3Plugin;
 /// The lookahead choices, in samples.
 pub const LOOKAHEAD_SAMPLES: [u32; 3] = [0, 64, 256];
 
-const PARAMETERS: [Parameter; 5] = [
+/// The layouts the probe takes: every one plugframe has.
+pub const LAYOUTS: [Layout; 13] = [
+    Layout::Mono,
+    Layout::Stereo,
+    Layout::Lcr,
+    Layout::Quad,
+    Layout::Surround50,
+    Layout::Surround51,
+    Layout::Surround70,
+    Layout::Surround71,
+    Layout::Surround512,
+    Layout::Surround514,
+    Layout::Surround712,
+    Layout::Surround714,
+    Layout::Surround916,
+];
+
+/// The speakers Solo keeps, in the order of its choices after Off.
+pub const SPEAKERS: [Speaker; 17] = [
+    Speaker::Mono,
+    Speaker::Left,
+    Speaker::Right,
+    Speaker::Center,
+    Speaker::Lfe,
+    Speaker::SurroundLeft,
+    Speaker::SurroundRight,
+    Speaker::SideLeft,
+    Speaker::SideRight,
+    Speaker::TopFrontLeft,
+    Speaker::TopFrontRight,
+    Speaker::TopMiddleLeft,
+    Speaker::TopMiddleRight,
+    Speaker::TopRearLeft,
+    Speaker::TopRearRight,
+    Speaker::WideLeft,
+    Speaker::WideRight,
+];
+
+/// Solo's choices: Off, then each of `SPEAKERS` by its abbreviation.
+const SOLO_CHOICES: [&str; 18] = [
+    "Off", "M", "L", "R", "C", "LFE", "Ls", "Rs", "Lss", "Rss", "Ltf", "Rtf", "Ltm", "Rtm", "Ltr",
+    "Rtr", "Lw", "Rw",
+];
+
+/// The abbreviation of `speaker`, as Solo lists it.
+pub(crate) fn abbreviation(speaker: Speaker) -> &'static str {
+    SPEAKERS
+        .iter()
+        .position(|&each| each == speaker)
+        .map_or("?", |index| SOLO_CHOICES[index + 1])
+}
+
+const PARAMETERS: [Parameter; 6] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -68,6 +121,7 @@ const PARAMETERS: [Parameter; 5] = [
     .with_unit("Hz")
     .with_decimals(0)
     .with_group("Frequency"),
+    Parameter::new("solo", "Solo", Range::Choice(&SOLO_CHOICES), 0.0).with_group("Layout"),
 ];
 /// The gain in dB.
 pub const GAIN: Param<f64> = Param::new(&PARAMETERS, 0);
@@ -82,6 +136,9 @@ pub const MOVE_GAIN: Param<bool> = Param::new(&PARAMETERS, 3);
 /// A frequency in Hz that changes nothing of the sound: a logarithmic range, finer than a control surface's knob
 /// steps, for a host's handling of both.
 pub const FREQUENCY: Param<f64> = Param::new(&PARAMETERS, 4);
+/// Solo's choice: Off, or one past the index in `SPEAKERS` of the speaker whose channel alone is not silenced. A layout
+/// without that speaker is silent.
+pub const SOLO: Param<usize> = Param::new(&PARAMETERS, 5);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
@@ -120,6 +177,7 @@ impl Plugin for Probe {
     /// The gain below 0 dB shows in Pro Tools' gain reduction meter.
     const GAIN_REDUCTION_METER: bool = true;
     const SIDECHAIN: bool = true;
+    const LAYOUTS: &'static [Layout] = &LAYOUTS;
 
     type Processor = GainProcessor;
 
@@ -138,7 +196,8 @@ impl Plugin for Probe {
         parameters: &Parameters,
     ) -> Result<GainProcessor, PluginError> {
         let latency = self.latency(setup, parameters);
-        self.seen.made(setup.sample_rate, latency);
+        self.seen
+            .made(setup.sample_rate, latency, setup.layout, setup.key);
         let latency = latency as usize;
         Ok(GainProcessor {
             gain: Smoothed::new(
@@ -147,6 +206,7 @@ impl Plugin for Probe {
                 setup.sample_rate,
             ),
             lines: vec![vec![0.0; latency + 1]; setup.layout.channels()],
+            speakers: setup.layout.speakers(),
             position: 0,
             seen: Arc::clone(&self.seen),
             reduction: 0.0,
@@ -229,10 +289,12 @@ fn linear(db: f64) -> f32 {
     10f64.powf(db / 20.0) as f32
 }
 
-/// The gain, ramped, through a delay line as long as the lookahead it was made with.
+/// The gain, ramped, through a delay line as long as the lookahead it was made with, then Solo.
 pub struct GainProcessor {
     gain: Smoothed,
     lines: Vec<Vec<f32>>,
+    /// The speaker each channel feeds.
+    speakers: &'static [Speaker],
     position: usize,
     seen: Arc<Seen>,
     /// How far below 0 dB the gain went in the last block, in decibels.
@@ -245,8 +307,13 @@ impl Processor for GainProcessor {
         self.gain.set_target(linear(block.plain(GAIN)));
         let slots = self.lines.first().map_or(1, Vec::len);
         let frames = block.frames();
-        // Listening, the key in place of the input: a mono key on every channel, and no key silence.
+        // Listening, the key in place of the input: each channel its key channel, the key's last where the key has fewer
+        // (a mono key on every channel), and no key silence.
         let listen = (block.value(KEY) == KEY_LISTEN).then(|| block.key().unwrap_or(&[]));
+        let solo = block
+            .value(SOLO)
+            .checked_sub(1)
+            .map(|choice| SPEAKERS[choice]);
         let channels = block.channels();
         let mut lowest = 1.0f32;
         for frame in 0..frames {
@@ -260,7 +327,8 @@ impl Processor for GainProcessor {
                     Some(key) => key.get(index).or(key.last()).map_or(0.0, |key| key[frame]),
                     None => channel[frame],
                 };
-                channel[frame] = line[next] * gain;
+                let soloed = solo.is_none_or(|solo| self.speakers.get(index) == Some(&solo));
+                channel[frame] = if soloed { line[next] * gain } else { 0.0 };
             }
             self.position = next;
         }
@@ -318,7 +386,7 @@ mod tests {
         let reopened = Probe::new();
         assert!(reopened.restore(&project, StateKind::Project).is_ok());
         let editor = reopened.editor().map(|editor| editor.size());
-        assert_eq!(editor, Some((540.0, 660.0)));
+        assert_eq!(editor, Some((540.0, 780.0)));
         // A state without a zoom, as 0.1.0 saved, opens at 100%; a zoom the probe never saves is refused.
         assert!(
             reopened
@@ -338,7 +406,7 @@ mod tests {
         );
         assert_eq!(
             earlier.editor().map(|editor| editor.size()),
-            Some((360.0, 440.0))
+            Some((360.0, 520.0))
         );
     }
 }

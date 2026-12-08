@@ -47,27 +47,39 @@ fn assert_gain(output: &[f32], frames: Range<usize>, gain: f32) {
 /// With a loud key: the input as it is until the key, lowered by the depth once the gain has ramped down, still lowered
 /// for the hold after the key, and back once the gain has ramped up.
 pub fn a_loud_key_lowers_the_input_by_the_depth(format: Format) {
-    let mut plugin = Hosted::with_key(&BUNDLE, format, Layout::Stereo);
-    let [left, right] = plugin.play_keyed(&[INPUT; LENGTH], &key(2, 0.5));
+    let mut plugin = Hosted::with_key(&BUNDLE, format, Layout::Stereo, Layout::Stereo);
+    let output = plugin.play_keyed(&[INPUT; LENGTH], &key(2, 0.5));
     let ramp = frames(RAMP_SECONDS) + 1;
     // The hold counts from the key's last loud frame.
     let released = LOUD.end - 1 + frames(HOLD_SECONDS);
-    for output in [left, right] {
-        assert_gain(&output, 0..LOUD.start, 1.0);
-        assert_gain(&output, LOUD.start + ramp..released, LOWERED);
-        assert_gain(&output, released + ramp..LENGTH, 1.0);
+    for channel in &output {
+        assert_gain(channel, 0..LOUD.start, 1.0);
+        assert_gain(channel, LOUD.start + ramp..released, LOWERED);
+        assert_gain(channel, released + ramp..LENGTH, 1.0);
     }
 }
 
 /// A key at -40 dBFS, below the default threshold of -30.
 pub fn a_key_below_the_threshold_lowers_nothing(format: Format) {
-    let mut plugin = Hosted::with_key(&BUNDLE, format, Layout::Stereo);
-    let [left, _] = plugin.play_keyed(&[INPUT; LENGTH], &key(2, 0.01));
-    assert_gain(&left, 0..LENGTH, 1.0);
+    let mut plugin = Hosted::with_key(&BUNDLE, format, Layout::Stereo, Layout::Stereo);
+    let output = plugin.play_keyed(&[INPUT; LENGTH], &key(2, 0.01));
+    assert_gain(&output[0], 0..LENGTH, 1.0);
 }
 
 pub fn without_a_key_nothing_is_lowered(format: Format) {
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     let output = plugin.play(&[INPUT; LENGTH]);
     assert_gain(&output, 0..LENGTH, 1.0);
+}
+
+/// A host that asks for 5.1, which the ducker does not list among its layouts, is refused it, for the main buses and
+/// for the key.
+pub fn a_layout_the_plugin_does_not_list_is_refused(format: Format) {
+    let (took, main, _) =
+        Hosted::asked_layouts(&BUNDLE, format, Layout::Surround51, Layout::Stereo);
+    assert!(!took);
+    assert_ne!(main, Some(Layout::Surround51), "main");
+    let (took, _, key) = Hosted::asked_layouts(&BUNDLE, format, Layout::Stereo, Layout::Surround51);
+    assert!(!took);
+    assert_ne!(key, Some(Layout::Surround51), "key");
 }

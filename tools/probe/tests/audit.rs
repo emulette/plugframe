@@ -1,22 +1,33 @@
-//! The processing allocates nothing on the audio thread: blocks of every length up to the most, with the gain moving,
-//! within the block too, and the bypass switching on and off, more changes than a block splits at, and a reset after
-//! each, through the processor plugframe runs for every format, and the gain reduction read after each block.
+//! The processing allocates nothing on the audio thread: blocks of every length up to the most, of the most channels,
+//! 9.1.6's, with a key of as many listened to and one speaker soloed, with the gain moving, within the block too, and
+//! the bypass switching on and off, more changes than a block splits at, and a reset after each, through the processor
+//! plugframe runs for every format, and the gain reduction read after each block.
 
 use plugframe::audit;
 use plugframe::wrapper::{AudioSlot, Instance, Processing};
-use plugframe::{ProcessMode, Transport};
-use plugframe_probe::{GAIN, LOOKAHEAD, Probe};
+use plugframe::{Layout, ProcessMode, Speaker, Transport};
+use plugframe_probe::{GAIN, KEY, KEY_LISTEN, LOOKAHEAD, Probe, SOLO, SPEAKERS};
 
 #[global_allocator]
 static ALLOCATOR: audit::CountingAllocator = audit::CountingAllocator;
 
 const MAX_FRAMES: usize = 512;
+const CHANNELS: usize = Layout::Surround916.channels();
 const ACTIVATES: &str = "the gain activates";
+const SOLO_LISTS: &str = "Solo lists Lw";
 
 #[test]
 fn processing_allocates_nothing() {
     let instance = Instance::<Probe>::new();
     instance.parameters.set_plain(LOOKAHEAD, 1.0);
+    instance.parameters.set_plain(KEY, KEY_LISTEN as f64);
+    let wide_left = SPEAKERS
+        .iter()
+        .position(|&speaker| speaker == Speaker::WideLeft)
+        .expect(SOLO_LISTS);
+    instance.parameters.set_plain(SOLO, wide_left as f64 + 1.0);
+    assert!(instance.set_layout(Layout::Surround916));
+    assert!(instance.set_key(Layout::Surround916));
     instance.set_up(Processing {
         sample_rate: 48_000.0,
         max_frames: MAX_FRAMES,
@@ -26,8 +37,8 @@ fn processing_allocates_nothing() {
     assert_eq!(latency, 64);
     let slot = AudioSlot::default();
     slot.set(Some(active));
-    let mut left = vec![0.25; MAX_FRAMES * 2];
-    let mut right = vec![-0.25; MAX_FRAMES * 2];
+    let mut buffers = vec![vec![0.25; MAX_FRAMES * 2]; CHANNELS];
+    let key = vec![vec![-0.25; MAX_FRAMES * 2]; CHANNELS];
     let bypass = instance.parameters.bypass_index();
     let mut most_reduced = 0.0f32;
     let calls = audit::allocator_calls(|| {
@@ -46,9 +57,16 @@ fn processing_allocates_nothing() {
                         frame as f64 / (frames * 2) as f64,
                     );
                 }
-                let mut channels = [&mut left[..frames], &mut right[..frames]];
+                let held: [&[f32]; CHANNELS] =
+                    std::array::from_fn(|channel| &key[channel][..frames]);
+                slot.hold_key(Some(&held));
+                let mut audio: [&mut [f32]; CHANNELS] =
+                    std::array::from_fn(|_| <&mut [f32]>::default());
+                for (samples, buffer) in audio.iter_mut().zip(&mut buffers) {
+                    *samples = &mut buffer[..frames];
+                }
                 slot.process(
-                    &mut channels,
+                    &mut audio,
                     &instance.parameters,
                     Transport::default(),
                     ProcessMode::Realtime,

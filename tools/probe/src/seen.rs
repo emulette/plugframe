@@ -1,11 +1,13 @@
 //! What the processor last saw of its host, for the editor to show beside what the host says it does: its transport,
-//! its musical time, its timecode, whether it bypasses the plugin, the key's channels, and the set-up and latency the
-//! processor was made with. The processor
+//! its musical time, its timecode, whether it bypasses the plugin, the key's channels, and the set-up, layouts and
+//! latency the processor was made with. The processor
 //! writes it each block, field by field, without allocating; the editor reads what is there.
 
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
-use plugframe::{Block, TimeSignature, Timecode, Transport};
+use plugframe::{Block, Layout, TimeSignature, Timecode, Transport};
+
+use crate::LAYOUTS;
 
 /// No position, as an `AtomicI64` holds it.
 const NO_POSITION: i64 = i64::MIN;
@@ -54,6 +56,9 @@ pub struct Seen {
     /// As bits; 0 before a processor was made.
     sample_rate: AtomicU64,
     latency: AtomicU32,
+    /// The main and the key layout, each one past its index in `LAYOUTS`; 0 for none.
+    layout: AtomicU8,
+    key: AtomicU8,
 }
 
 impl Default for Seen {
@@ -78,16 +83,20 @@ impl Default for Seen {
             key_channels: AtomicU32::new(0),
             sample_rate: AtomicU64::new(0),
             latency: AtomicU32::new(0),
+            layout: AtomicU8::new(0),
+            key: AtomicU8::new(0),
         }
     }
 }
 
 impl Seen {
-    /// Notes the sample rate and latency a processor was made with.
-    pub fn made(&self, sample_rate: f64, latency: u32) {
+    /// Notes the sample rate, latency and layouts a processor was made with.
+    pub fn made(&self, sample_rate: f64, latency: u32, layout: Layout, key: Option<Layout>) {
         self.sample_rate
             .store(sample_rate.to_bits(), Ordering::Relaxed);
         self.latency.store(latency, Ordering::Relaxed);
+        self.layout.store(stored(Some(layout)), Ordering::Relaxed);
+        self.key.store(stored(key), Ordering::Relaxed);
     }
 
     /// Notes what `block` says of the host. Allocates nothing.
@@ -172,9 +181,32 @@ impl Seen {
         Some(self.key_channels.load(Ordering::Relaxed)).filter(|channels| *channels > 0)
     }
 
+    /// The main layout the processor was made with; `None` before one was.
+    pub fn layout(&self) -> Option<Layout> {
+        loaded(&self.layout)
+    }
+
+    /// The key's layout the processor was made with; `None` for a plugin without a key, or before one was made.
+    pub fn key(&self) -> Option<Layout> {
+        loaded(&self.key)
+    }
+
     /// The sample rate and latency the processor was made with; `None` before one was.
     pub fn made_with(&self) -> Option<(f64, u32)> {
         let sample_rate = f64::from_bits(self.sample_rate.load(Ordering::Relaxed));
         (sample_rate > 0.0).then(|| (sample_rate, self.latency.load(Ordering::Relaxed)))
     }
+}
+
+/// `layout` as `Seen` holds it: one past its index in `LAYOUTS`, 0 for none.
+fn stored(layout: Option<Layout>) -> u8 {
+    layout
+        .and_then(|layout| LAYOUTS.iter().position(|&each| each == layout))
+        .map_or(0, |index| index as u8 + 1)
+}
+
+/// The layout `stored` gave `value`.
+fn loaded(value: &AtomicU8) -> Option<Layout> {
+    let value = value.load(Ordering::Relaxed);
+    (value > 0).then(|| LAYOUTS[usize::from(value) - 1])
 }

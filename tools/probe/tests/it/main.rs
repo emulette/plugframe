@@ -73,6 +73,22 @@ const TESTS: &[Test] = &[
         probe::a_stereo_key_listened_to_is_the_output,
     ),
     (
+        "a_5_1_key_listened_to_is_the_output_of_5_1",
+        probe::a_5_1_key_listened_to_is_the_output_of_5_1,
+    ),
+    (
+        "in_each_layout_solo_leaves_only_its_speaker_s_channel",
+        probe::in_each_layout_solo_leaves_only_its_speaker_s_channel,
+    ),
+    (
+        "in_each_layout_bypassed_each_channel_passes_delayed_by_the_latency",
+        probe::in_each_layout_bypassed_each_channel_passes_delayed_by_the_latency,
+    ),
+    (
+        "a_main_layout_the_plugin_does_not_take_is_refused",
+        probe::a_main_layout_the_plugin_does_not_take_is_refused,
+    ),
+    (
         "without_a_key_listening_is_silent",
         probe::without_a_key_listening_is_silent,
     ),

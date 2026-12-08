@@ -1,17 +1,18 @@
 //! The gain's editor: plugframe-ui's widgets bound to the gain (a slider), the lookahead (a button that opens the
-//! system's menu of its choices), the key (another), the host's bypass (a check box) and the factory presets (a menu),
-//! each of which reaches the host as edits; the peak of the last clip analysed; and what the processor last saw of the
-//! host, drawn again only when what it shows changed. Its layout is in points, and its zoom follows its size: dragged
-//! larger, it draws larger, and its sizes are presets of the zoom, fitted to the screen. It opens at the zoom the plugin
-//! keeps, an About window beside it, a panel over itself that takes the keys, and a menu of its own in popups outside
-//! itself; it shows whether the host refused the size it last asked for, gave it another, or the user dragged it. While
-//! Move Gain is on, it moves the gain itself. Its first row is a Name field, typed in with the system's input methods,
-//! whose text goes to the log; the system's Hangul font shows a Korean name.
+//! system's menu of its choices), the key and Solo (others), the host's bypass (a check box) and the factory presets (a
+//! menu), each of which reaches the host as edits; the peak of the last clip analysed; and what the processor last saw
+//! of the host, the layout and the speaker each channel feeds included, drawn again only when what it shows changed.
+//! Its layout is in points, and its zoom follows its size: dragged larger, it draws larger, and its sizes are presets
+//! of the zoom, fitted to the screen. It opens at the zoom the plugin keeps, an About window beside it, a panel over
+//! itself that takes the keys, and a menu of its own in popups outside itself; it shows whether the host refused the
+//! size it last asked for, gave it another, or the user dragged it. While Move Gain is on, it moves the gain itself.
+//! Its first row is a Name field, typed in with the system's input methods, whose text goes to the log; the system's
+//! Hangul font shows a Korean name.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use plugframe::{Timecode, Transport};
+use plugframe::{Layout, Timecode, Transport};
 use plugframe_ui::egui::{self, Ui, Vec2, vec2};
 use plugframe_ui::{EguiEditor, Frame, widgets};
 
@@ -19,10 +20,10 @@ use crate::analysis::LastPeak;
 use crate::errors;
 use crate::popup_menu::{self, Menu};
 use crate::seen::Seen;
-use crate::{BYPASS, GAIN, KEY, LOOKAHEAD, MOVE_GAIN, PRESETS};
+use crate::{BYPASS, GAIN, KEY, LAYOUTS, LOOKAHEAD, MOVE_GAIN, PRESETS, SOLO, abbreviation};
 
 /// The editor's base size in points, its size at 100%.
-const POINTS: Vec2 = vec2(360.0, 440.0);
+const POINTS: Vec2 = vec2(360.0, 520.0);
 /// The least and the most the user may resize the editor to, times its base size.
 const LEAST: f32 = 1.0;
 const MOST: f32 = 3.0;
@@ -45,6 +46,12 @@ const PANEL_KEYS: usize = 8;
 const HANGUL_FONT: &str = "Fonts/malgun.ttf";
 #[cfg(target_os = "macos")]
 const HANGUL_FONT: &str = "/System/Library/Fonts/AppleSDGothicNeo.ttc";
+
+/// The name of each of `LAYOUTS`.
+const LAYOUT_NAMES: [&str; 13] = [
+    "mono", "stereo", "LCR", "quad", "5.0", "5.1", "7.0", "7.1", "5.1.2", "5.1.4", "7.1.2",
+    "7.1.4", "9.1.6",
+];
 
 /// What the editor shows.
 pub struct Shown {
@@ -190,6 +197,7 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
         widgets::slider(ui, frame, GAIN);
         widgets::choice(ui, frame, LOOKAHEAD);
         widgets::choice(ui, frame, KEY);
+        widgets::choice(ui, frame, SOLO);
         widgets::toggle(ui, frame, BYPASS);
         widgets::toggle(ui, frame, MOVE_GAIN);
         shown.drawn = report(shown);
@@ -337,7 +345,7 @@ fn report(shown: &Shown) -> Vec<String> {
         None => "No clip analysed".to_owned(),
     }];
     let seen = &shown.seen;
-    let Some((sample_rate, latency)) = seen.made_with() else {
+    let (Some((sample_rate, latency)), Some(layout)) = (seen.made_with(), seen.layout()) else {
         lines.push("Not processing yet".to_owned());
         return lines;
     };
@@ -357,10 +365,10 @@ fn report(shown: &Shown) -> Vec<String> {
             "active"
         }
     ));
-    lines.push(match seen.key_channels() {
-        Some(1) => "Key: mono".to_owned(),
-        Some(channels) => format!("Key: {channels} channels"),
-        None => "Key: none".to_owned(),
+    lines.push(format!("Layout: {}", layout_text(layout)));
+    lines.push(match (seen.key_channels(), seen.key()) {
+        (Some(_), Some(key)) => format!("Key: {}", layout_name(key)),
+        _ => "Key: none".to_owned(),
     });
     lines.push(format!(
         "{}, {}, {}",
@@ -385,6 +393,25 @@ fn report(shown: &Shown) -> Vec<String> {
         None => "Timecode: none".to_owned(),
     });
     lines
+}
+
+/// `layout`'s name: "5.1".
+fn layout_name(layout: Layout) -> &'static str {
+    LAYOUTS
+        .iter()
+        .position(|&each| each == layout)
+        .map_or("?", |index| LAYOUT_NAMES[index])
+}
+
+/// `layout`'s name and the speaker each of its channels feeds, in its order: "5.1: L R C LFE Ls Rs".
+fn layout_text(layout: Layout) -> String {
+    let name = layout_name(layout);
+    let speakers: Vec<&str> = layout
+        .speakers()
+        .iter()
+        .map(|&speaker| abbreviation(speaker))
+        .collect();
+    format!("{name}: {}", speakers.join(" "))
 }
 
 /// The position in quarter notes, the bar it is in and the time signature, and the loop's range.

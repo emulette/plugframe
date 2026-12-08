@@ -4,16 +4,18 @@ The probe is a plugin with every feature plugframe has, to check plugframe, not 
 that. The verify scripts build it in every format, run every validator on it, and its bundle tests load it with
 plughost. In a DAW it shows what plugframe gets from the host, so a host can be checked against it.
 
-It is a gain with a lookahead that changes the latency, a key input that its Key parameter set to Listen plays in place
-of the input (a mono key on both channels, no key as silence), a frequency that changes nothing of the sound, on a
-logarithmic range finer than a control surface's knob steps, each parameter in a group of its own, factory presets,
-one AudioSuite plugin that both processes the clips and notes each clip's peak, an editor with zoom, resize limits and
-presets, and a panel of what the processor last saw: the sample rate, the latency, the bypass, the key, the transport,
-the musical position, the time signature, the loop and the timecode. A project keeps the editor's zoom, which it opens
-at; the editor shows the size that fits the screen and asks for no more, and whether the host last refused its size or
-the user dragged it; its Name field takes typing, an input method's included, and logs its text as it changes; its
-About button opens a window beside the host's, its Panel button a panel over the editor that takes the keys, and its
-Menu button a menu of its own in popups outside the editor, with a submenu.
+It is a gain with a lookahead that changes the latency, in every layout plugframe has, from mono to 9.1.6, with a Solo
+parameter that silences every channel but the one that feeds the speaker it names; a key input that its Key parameter
+set to Listen plays in place of the input (a mono key on every channel, no key as silence); a frequency that changes
+nothing of the sound, on a logarithmic range finer than a control surface's knob steps, each parameter in a group of its
+own, factory presets, one AudioSuite plugin that both processes the clips and notes each clip's peak, an editor with
+zoom, resize limits and presets, and a panel of what the processor last saw: the sample rate, the latency, the bypass,
+the layout and the speaker each channel feeds, the key, the transport, the musical position, the time signature, the
+loop and the timecode. A project keeps the editor's zoom, which it opens at; the editor shows the size that fits the
+screen and asks for no more, and whether the host last refused its size or the user dragged it; its Name field takes
+typing, an input method's included, and logs its text as it changes; its About button opens a window beside the host's,
+its Panel button a panel over the editor that takes the keys, and its Menu button a menu of its own in popups outside
+the editor, with a submenu.
 
 ## Building
 
@@ -45,9 +47,11 @@ Every host:
 - Presets: the editor's Presets menu sets the gain or the lookahead, and the host records the change as automation.
 - Key: route a track to the probe's sidechain (REAPER: the probe's pins 3 and 4; Logic: the Side Chain menu; Pro
   Tools: the key input, mono) and set Key to Listen: the output is that track, delayed by the lookahead, and the panel
-  shows "Key: mono" or "Key: 2 channels"; with no key routed Listen is silent, and the panel shows "Key: none" where
-  the host gives no key (VST3 hosts that turn the bus off, Pro Tools) or the key's channels where it gives silence (a
-  CLAP host that keeps the port on, Logic, which keeps the Side Chain element connected).
+  shows "Key: mono" or "Key: stereo"; with no key routed Listen is silent, and the panel shows "Key: none" where the
+  host gives no key (VST3 hosts that turn the bus off, Pro Tools) or the key's layout where it gives silence (a CLAP
+  host that keeps the port on, Logic, which keeps the Side Chain element connected).
+- Layouts: on a track of each surround layout the host offers, the panel shows the layout and its speakers, and Solo set
+  to each of them leaves only that speaker sounding, on the host's meter for it.
 - Input method: in the Name field, an input method's text shows in the field as it is composed, its candidates under
   the field: the Korean input method's 한글, Backspace in a syllable, Enter or an arrow key after one, and Hanja's
   candidates.

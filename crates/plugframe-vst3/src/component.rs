@@ -1,7 +1,7 @@
 //! The plugin class: one object that is the processor and its own edit controller, as the SDK's single component
-//! effect is, so that both read the same parameters. Its buses are one main input and output, both mono or both
-//! stereo, and for a plugin with a key input an auxiliary input bus, mono or stereo, which the host turns on as the
-//! user picks a key; its component state is plugframe's, the parameters and the plugin's own, a preset's or a
+//! effect is, so that both read the same parameters. Its buses are one main input and output, both of one of the
+//! plugin's layouts, and for a plugin with a key input an auxiliary input bus, mono, stereo or one of the plugin's
+//! layouts, which the host turns on as the user picks a key; its component state is plugframe's, the parameters and the plugin's own, a preset's or a
 //! project's as the host's stream says.
 
 use std::cell::RefCell;
