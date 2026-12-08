@@ -41,8 +41,8 @@ pub(crate) struct Aax {
     pub(crate) replaced: Vec<&'static str>,
     /// The analysis AudioSuite plugin's id, for a plugin with an analysis.
     pub(crate) analysis: Option<String>,
-    /// The analysis AudioSuite plugin renders through the processing too: it is the plugin's one AudioSuite plugin,
-    /// in place of the processing one.
+    /// Whether the manifest has the `analysis-renders` key, which is an error: an analysis AudioSuite plugin always
+    /// renders through the processing, as the plugin's one AudioSuite plugin.
     pub(crate) analysis_renders: bool,
     /// The vendor's name, shown as the manufacturer's.
     pub(crate) vendor: String,
@@ -173,7 +173,7 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
                         .filter(|key| !aax[*key].is_null())
                         .collect(),
                     analysis: field("analysis"),
-                    analysis_renders: aax["analysis-renders"].as_bool().unwrap_or_default(),
+                    analysis_renders: !aax["analysis-renders"].is_null(),
                     vendor,
                     category,
                     analysis_effect_id: field("analysis-effect-id")

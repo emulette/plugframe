@@ -288,14 +288,14 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	// The bypass reaches the processing with the audio it applies to, through RenderAudio.
 	AddSynchronizedParameter(*mParameterManager.GetParameterByID(cDefaultMasterBypassID));
 
-	// The analysis AudioSuite plugin hands the clips it analyses to the plugin, and processes those it renders where it
-	// renders through the processing, through the host processor, which sets the processing up for each clip.
+	// The analysis AudioSuite plugin hands the clips it analyses to the plugin, and processes those it renders, through
+	// the host processor, which sets the processing up for each clip.
 	// The plugin's edits outside its editor reach the parameters just added, as the editor's do; it gets their context
 	// once it knows its role.
 	AAX_CString effect;
 	if (Controller()->GetEffectID(&effect) == AAX_SUCCESS && effect == AAX_CString(cPF_AnalysisEffectID))
 	{
-		plugframe_set_role(mPlugin, PF_AAX_ANALYSIS_RENDERS ? PF_ROLE_AUDIOSUITE : PF_ROLE_ANALYSIS);
+		plugframe_set_role(mPlugin, PF_ROLE_AUDIOSUITE);
 		mAnalysis = true;
 		plugframe_host_connected(mPlugin);
 		PushValues();
@@ -349,7 +349,7 @@ AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParam
 		return result;
 	const int index = IndexOf(iParameterID);
 	// A change of the latency reaches the processing once the host has taken it. The analysis AudioSuite plugin tells
-	// the host no latency: one that renders aligns each clip by itself, at the latency it has as the clip starts.
+	// the host no latency: it aligns each clip it renders by itself, at the latency it has as the clip starts.
 	if (index >= 0 && plugframe_set_normalized(mPlugin, static_cast<uint32_t>(index), iValue, !mAnalysis))
 		RequestLatency();
 	return result;
@@ -362,8 +362,7 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	const bool passStarts = inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
 	                        inNotificationDataSize == sizeof(int32_t) &&
 	                        *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_StartPass;
-	// The analysis AudioSuite plugin's instance has no processing to start over: one that renders sets it up afresh
-	// as each clip's render starts.
+	// The analysis AudioSuite plugin's instance sets its processing up afresh as each clip's render starts.
 	if (!mAnalysis && (inNotificationType == AAX_eNotificationEvent_SignalLatencyChanged || passStarts))
 		plugframe_restart(mPlugin);
 	// A run of an analysis AudioSuite plugin is a pass group: every analysis and render pass of one Analyze, Render or

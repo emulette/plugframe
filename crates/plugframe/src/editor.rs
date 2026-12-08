@@ -10,7 +10,7 @@ use crate::bypass::ResetRequest;
 use crate::param::{Param, Value};
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
-use crate::plugin::{PluginError, Setup};
+use crate::plugin::{PluginError, Role, Setup};
 use crate::preset::{Preset, Settings};
 use crate::wrapper::Configured;
 
@@ -100,6 +100,14 @@ impl EditorContext {
     /// `None` before processing is set up, and for a context made with `new`.
     pub fn setup(&self) -> Option<Setup> {
         self.configured.as_ref()?.prepared().setup()
+    }
+
+    /// What the instance is to its host, as `Plugin::set_role` learned it, known before processing is set up:
+    /// `Role::Insert` unless Pro Tools made it as its AudioSuite plugin, and for a context made with `new`.
+    pub fn role(&self) -> Role {
+        self.configured
+            .as_ref()
+            .map_or(Role::Insert, |configured| configured.prepared().role)
     }
 
     /// Has the processor start over before its next block, clearing what it holds of the audio, as a Reset button

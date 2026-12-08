@@ -1,7 +1,6 @@
 //! The clip analysis: each clip's peak, RMS level and length, measured as the host hands the clip over block by block,
 //! and the clips of the last run, which the editor reads while the analysis writes them.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use plugframe::{Analysis, Layout};
@@ -23,26 +22,14 @@ pub struct Measurement {
 /// reads it on the host's main thread.
 #[derive(Default)]
 pub struct Results {
-    /// Whether the host made this instance as its analysis AudioSuite plugin.
-    analysing: AtomicBool,
     /// The clips of the last run, in the order the host gave them, each once it ended.
     clips: Mutex<Vec<Measurement>>,
 }
 
 impl Results {
-    /// Whether the host made this instance as its analysis AudioSuite plugin.
-    pub fn analysing(&self) -> bool {
-        self.analysing.load(Ordering::Relaxed)
-    }
-
     /// The clips of the last run, in the order the host gave them; none before a run.
     pub fn clips(&self) -> Vec<Measurement> {
         self.clips.lock().expect(errors::RESULTS_LOCK).clone()
-    }
-
-    /// Notes whether the host made this instance as its analysis AudioSuite plugin.
-    pub(crate) fn set_analysing(&self, analysing: bool) {
-        self.analysing.store(analysing, Ordering::Relaxed);
     }
 
     /// Forgets the last run's clips.

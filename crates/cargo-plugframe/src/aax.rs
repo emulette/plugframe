@@ -102,14 +102,14 @@ fn check_layouts(aax: &Aax) -> Result<(), String> {
     Ok(())
 }
 
-/// An error for AudioSuite plugins the manifest cannot have: an analysis one that renders where there is none, or
-/// beside a processing one.
+/// An error for AudioSuite plugins the manifest cannot have: an analysis one beside a processing one, which it replaces,
+/// or the `analysis-renders` key.
 fn check_audiosuite(aax: &Aax) -> Result<(), &'static str> {
-    if aax.analysis_renders && aax.analysis.is_none() {
-        return Err(errors::AAX_ANALYSIS_RENDERS_WITHOUT_ANALYSIS);
+    if aax.analysis_renders {
+        return Err(errors::AAX_ANALYSIS_RENDERS_REMOVED);
     }
-    if aax.analysis_renders && has_audiosuite(aax) {
-        return Err(errors::AAX_ANALYSIS_RENDERS_WITH_AUDIOSUITE);
+    if aax.analysis.is_some() && has_audiosuite(aax) {
+        return Err(errors::AAX_ANALYSIS_WITH_AUDIOSUITE);
     }
     Ok(())
 }
@@ -198,10 +198,6 @@ pub(crate) fn build(
                 "PF_AAX_ANALYSIS",
                 aax.analysis.as_deref().unwrap_or_default(),
             ))
-            .arg(define(
-                "PF_AAX_ANALYSIS_RENDERS",
-                if aax.analysis_renders { "1" } else { "0" },
-            ))
             .arg(define("PF_RUST_LIBRARY", &library.to_string_lossy()))
             .arg(define("AAX_SDK_DIR", &sdk.to_string_lossy()))
             .arg(define(
@@ -272,16 +268,16 @@ mod tests {
     }
 
     #[test]
-    fn an_analysis_that_renders_is_the_one_audiosuite_plugin() {
-        assert_eq!(check_audiosuite(&aax(false, true, true)), Ok(()));
-        assert_eq!(check_audiosuite(&aax(true, true, false)), Ok(()));
+    fn an_analysis_is_the_one_audiosuite_plugin() {
+        assert_eq!(check_audiosuite(&aax(false, true, false)), Ok(()));
+        assert_eq!(check_audiosuite(&aax(true, false, false)), Ok(()));
         assert_eq!(
-            check_audiosuite(&aax(false, false, true)),
-            Err(errors::AAX_ANALYSIS_RENDERS_WITHOUT_ANALYSIS)
+            check_audiosuite(&aax(true, true, false)),
+            Err(errors::AAX_ANALYSIS_WITH_AUDIOSUITE)
         );
         assert_eq!(
-            check_audiosuite(&aax(true, true, true)),
-            Err(errors::AAX_ANALYSIS_RENDERS_WITH_AUDIOSUITE)
+            check_audiosuite(&aax(false, true, true)),
+            Err(errors::AAX_ANALYSIS_RENDERS_REMOVED)
         );
     }
 

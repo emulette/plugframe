@@ -138,7 +138,7 @@ impl<P: Plugin> TestHost<P> {
 
     /// Tells the plugin what the instance is to its host, as an AAX host does before processing is set up.
     pub fn set_role(&self, role: Role) {
-        self.instance.plugin.set_role(role);
+        self.instance.set_role(role);
     }
 
     /// Gives the plugin its context outside the editor, as an AAX host does on its main thread.

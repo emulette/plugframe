@@ -22,16 +22,15 @@ pub enum ProcessMode {
     Offline,
 }
 
-/// What an instance is to its host: Pro Tools makes an AAX plugin's instances as inserts, as processing AudioSuite
-/// plugins and as analysis AudioSuite plugins; every other host makes inserts.
+/// What an instance is to its host: Pro Tools makes an AAX plugin's instances as inserts and as its AudioSuite plugin,
+/// which analyses the clips first for a plugin with an `Analysis`; every other host makes inserts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     /// Processing the track's audio as it plays.
     Insert,
-    /// Processing the clips selected, offline, each from a fresh start.
+    /// Processing the clips selected, offline, each from a fresh start; analysing them first, through the plugin's
+    /// `Analysis`, for a plugin with one.
     AudioSuite,
-    /// Analysing the clips selected through the plugin's `Analysis`, changing no audio.
-    Analysis,
 }
 
 /// What the host set processing up with.
@@ -49,6 +48,9 @@ pub struct Setup {
     pub key: Option<Layout>,
     /// Whether the host processes in real time.
     pub mode: ProcessMode,
+    /// What the instance is to its host, as `Plugin::set_role` learned it: `Role::Insert` unless Pro Tools made it as
+    /// its AudioSuite plugin.
+    pub role: Role,
 }
 
 /// How long the plugin goes on sounding after its input falls silent.
@@ -122,8 +124,8 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     fn initial_values(&self, _parameters: &Parameters) {}
 
     /// Learns what the instance is to its host, before the host sets processing up or opens the editor: an AudioSuite
-    /// instance, which processes offline (`ProcessMode::Offline` from the start), or an analysis one, which makes no
-    /// processor. Not called for an insert, which an instance is until then.
+    /// instance, which processes offline (`ProcessMode::Offline` from the start). Not called for an insert, which an
+    /// instance is until then.
     fn set_role(&self, _role: Role) {}
 
     /// The processor for `setup`, starting from `parameters`, made on the main thread before processing starts. Its

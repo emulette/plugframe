@@ -1,10 +1,10 @@
 # Measuring clips: an analysis AudioSuite plugin
 
 This example measures. In Pro Tools it is an analysis AudioSuite plugin: it reads the clips selected on the timeline,
-measures each one's peak, RMS level and length, and lists the results in its window. It changes no audio; as an insert,
-and in VST3, CLAP and AU, it passes the audio unchanged. It assumes you read [the gain's how-to](../gain/README.md), and
-shows only what is new: the manifest's `analysis` id, the `Analysis` trait, sharing what it finds with the editor, and
-`set_role`.
+measures each one's peak, RMS level and length, and lists the results in its window. Its processing passes the audio
+unchanged: as an insert, in VST3, CLAP and AU, and in the clips it renders. It assumes you read
+[the gain's how-to](../gain/README.md), and shows only what is new: the manifest's `analysis` id, the `Analysis` trait,
+sharing what it finds with the editor, and the instance's role.
 
 Code: [`src/lib.rs`](src/lib.rs) (the plugin), [`src/analysis.rs`](src/analysis.rs) (the analysis and its results),
 [`src/editor.rs`](src/editor.rs). Manifest: [`Cargo.toml`](Cargo.toml). Tests: [`tests/analysis.rs`](tests/analysis.rs).
@@ -12,18 +12,20 @@ Code: [`src/lib.rs`](src/lib.rs) (the plugin), [`src/analysis.rs`](src/analysis.
 ## 1. What an analysis AudioSuite plugin is
 
 Pro Tools runs AudioSuite plugins from its AudioSuite menu, offline, on the clips selected rather than on a track's live
-audio. A processing one renders new audio (the [lookahead example](../lookahead) is one). An analysis one renders none:
-when the user presses the window's Analyze button, Pro Tools reads each clip selected through the plugin, from its first
-sample to its last, and the plugin keeps what it measured and shows it in its window.
+audio. A processing one renders new audio through the plugin's processing (the [lookahead example](../lookahead) is
+one). An analysis one does that too, and analyses first: when the user presses the window's Analyze button, Pro Tools
+reads each clip selected through the plugin, from its first sample to its last, and the plugin keeps what it measured
+and shows it in its window. Pro Tools shows any AudioSuite plugin's Render button, so an analysis plugin renders as a
+processing one does; this one's processing leaves the clip as it is.
 
-It is all one AAX plugin, whose instances Pro Tools makes in three roles: an insert on a track, a processing AudioSuite
-plugin and an analysis AudioSuite plugin. Hosts of the other formats make inserts only.
+It is all one AAX plugin, whose instances Pro Tools makes as inserts on tracks and as its AudioSuite plugin, which is
+the analysis one for a plugin with an analysis. Hosts of the other formats make inserts only.
 
 ## 2. The manifest
 
 A plugin with an analysis gives the four characters Pro Tools knows its analysis AudioSuite plugin by, beside the ids of
-its inserts, one for each of its layouts. This one gives its layouts no `audiosuite` ids, since it processes nothing
-offline:
+its inserts, one for each of its layouts. Its layouts have no `audiosuite` ids: the analysis plugin is its AudioSuite
+plugin.
 
 ```toml
 [package.metadata.plugframe.aax]
@@ -36,15 +38,11 @@ mono = { insert = "PfY1" }
 stereo = { insert = "PfY2" }
 ```
 
-The AudioSuite menu lists the analysis plugin under the bundles' name with " Analysis" after it: "plugframe Clips
-Analysis". Pro Tools keeps the plugin's settings by effect ids, which are the bundle id, and it with `.analysis`, unless
-the manifest's `effect-id` and `analysis-effect-id` say otherwise.
-
-A plugin that processes too, as a leveler that measures the clips before it rides them, can make this its one AudioSuite
-plugin instead of having a processing one beside it: with `analysis-renders = true`, and no `audiosuite` ids, the
-AudioSuite menu lists it under the plugin's own name and category, Analyze runs the analysis
-and Render runs the processor on each clip, aligned with it. Its instance's role is `Role::AudioSuite`, and it gets the
-context outside the editor, through which `end_run` may set its own parameters.
+The AudioSuite menu lists the analysis plugin under the plugin's own name, short names and category. Analyze runs the
+analysis, and Render runs the processor on each clip, aligned with it, as a leveler that measures the clips before it
+rides them would. Pro Tools keeps the plugin's settings by effect ids, which are the bundle id, and it with `.analysis`,
+unless the manifest's `effect-id` and `analysis-effect-id` say otherwise. Its instance's role is `Role::AudioSuite`, and
+it gets the context outside the editor, through which `end_run` may set its own parameters.
 
 ## 3. The `Analysis` trait
 
@@ -106,20 +104,23 @@ plugframe_ui::editor(SIZE, shown, update)
     .redraw_when(|shown| shown.results.clips() != shown.drawn)
 ```
 
-## 5. `set_role`
+## 5. The instance's role
 
-An instance is an insert until the host says otherwise. Pro Tools tells an AAX instance made as an AudioSuite or
-analysis plugin what it is, before it processes or opens its editor; `set_role` is not called for an insert. It takes
-`&self`, so the plugin keeps the answer in an atomic, which the editor reads to say what this instance is:
+An instance is an insert until the host says otherwise. Pro Tools tells an AAX instance made as its AudioSuite plugin
+what it is before it processes or opens its editor, and plugframe keeps the answer: `Setup::role` gives it as the
+processor is made, and `EditorContext::role` to the editor, which reads it to say what this instance is:
 
 ```rust
-fn set_role(&self, role: Role) {
-    self.results.set_analysing(role == Role::Analysis);
+if frame.context().role() == Role::AudioSuite {
+    ui.label("The analysis AudioSuite plugin: it measures the clips selected.");
+} else {
+    ui.label("An insert: the audio passes unchanged.");
 }
 ```
 
-An analysis instance makes no processor: only its analysis and its editor, which is the AudioSuite window, are used. An
-insert's `PassThrough` leaves the block as it is.
+`Plugin::set_role` tells a plugin the moment the host says it, for one that acts on it then.
+
+`PassThrough` leaves the block as it is, on an insert and in a render.
 
 ## 6. Build and check
 

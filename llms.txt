@@ -105,8 +105,8 @@ signatures.
 - Pro Tools keeps one state for a session and a .tfx preset, so `Plugin::restore` gets a .tfx preset's bytes, and a
   project's, as `StateKind::Preset`.
 - AudioSuite blocks neither play nor have a position, and each clip starts over; analysis runs are reported from Pro
-  Tools 12.0 on. The files of an AudioSuite plugin that reads ahead, as one with `analysis-renders` does, are not
-  overwritten.
+  Tools 12.0 on. The files of an AudioSuite plugin that reads ahead, as an analysis AudioSuite plugin does, are
+  not overwritten.
 - Logic Pro tells an Audio Unit it is not recording while it records, compensates a new AU latency only once playback
   starts again, and gives an AU's key as many channels as its main input.
 - Logic Pro shows an AU editor in a window of another process: `Frame::fit_size` cannot see around the editor, and the

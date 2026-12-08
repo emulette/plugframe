@@ -211,7 +211,6 @@ void plugframe_reset(const PfPlugin* plugin);
 void plugframe_set_offline(const PfPlugin* plugin, bool offline);
 /// What plugframe_set_role takes.
 const uint32_t PF_ROLE_AUDIOSUITE = 1;
-const uint32_t PF_ROLE_ANALYSIS = 2;
 /// Tells the plugin what the instance is to its host, before processing is set up or the editor opens; an AudioSuite
 /// instance processes offline from then, its blocks neither playing nor at a position: each clip starts over as its pass
 /// does.
@@ -261,7 +260,7 @@ struct PfClipReader {
 	void* context;
 	uint32_t (*read)(void* context, int64_t location, uint32_t frames, float* const* channels);
 };
-/// An AudioSuite render through the processing, as an analysis AudioSuite plugin that renders too runs it: before each
+/// An AudioSuite render through the processing, as the analysis AudioSuite plugin runs it: before each
 /// clip, plugframe_render_begin with its layout, which sets processing up afresh as plugframe_prepare does and returns
 /// whether the plugin can run so; then plugframe_render for each window of the clip, at its location in frames from the
 /// clip's start, which writes the processor's output for it, aligned: the processor reads ahead of the window by its

@@ -11,7 +11,7 @@ use crate::editor::{EditorContext, HostEdits};
 use crate::errors;
 use crate::layout::{self, Layout};
 use crate::parameters::{self, Parameters};
-use crate::plugin::{Plugin, PluginError, StateKind, Tail};
+use crate::plugin::{Plugin, PluginError, Role, StateKind, Tail};
 use crate::preset;
 use crate::state;
 use crate::wrapper::setup::{Bus, Configured, Prepared, Processing};
@@ -76,9 +76,16 @@ impl<P: Plugin> Instance<P> {
         }
     }
 
-    /// The buses, and the processing once the host set it up.
+    /// The buses, the role, and the processing once the host set it up.
     pub fn prepared(&self) -> Prepared {
         self.configured.prepared()
+    }
+
+    /// Notes what the instance is to its host, which its set-up and its editor's context give from then, and tells the
+    /// plugin.
+    pub fn set_role(&self, role: Role) {
+        self.configured.change(|prepared| prepared.role = role);
+        self.plugin.set_role(role);
     }
 
     /// Whether the plugin's main input and output take `layout`: one of its `LAYOUTS`.
@@ -465,6 +472,7 @@ mod tests {
                 layout: Layout::Mono,
                 key: None,
                 mode: ProcessMode::Realtime,
+                role: Role::Insert,
             })
         );
         assert_eq!(context.latency(), Some(0));
@@ -480,6 +488,33 @@ mod tests {
             ResetRequest::default(),
         );
         assert_eq!((own.setup(), own.latency()), (None, None));
+    }
+
+    #[test]
+    fn the_role_the_host_gives_is_the_editor_s_at_once_and_the_set_up_s() {
+        let instance = Instance::<Lookahead>::new();
+        let context = instance.editor_context(Rc::new(crate::editor::NoHost));
+        assert_eq!(
+            context.role(),
+            Role::Insert,
+            "until the host says otherwise"
+        );
+        instance.set_role(Role::AudioSuite);
+        assert_eq!(
+            context.role(),
+            Role::AudioSuite,
+            "before processing is set up"
+        );
+        assert!(instance.set_layout(Layout::Mono));
+        instance.set_up(Processing {
+            sample_rate: 48_000.0,
+            max_frames: 64,
+            mode: ProcessMode::Offline,
+        });
+        assert_eq!(
+            context.setup().map(|setup| setup.role),
+            Some(Role::AudioSuite)
+        );
     }
 
     #[test]

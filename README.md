@@ -42,7 +42,8 @@ Hosts ask for surround layouts their own way:
   and the Atmos formats up to 7.1.4, and none in LCRS or 6.1.
 - Pro Tools lists the version for its track's format. A processing AudioSuite plugin processes a surround clip in its
   layout in multi-input mode; the default, mono mode, processes each channel in mono. An analysis AudioSuite plugin
-  knows only how many channels a clip has, and takes it in the first of the plugin's layouts with as many. Pro Tools
+  knows only how many channels a clip has, and takes it in the first of the plugin's layouts with as many; it skips
+  analysing a clip none has as many channels as, and fails to render it. Pro Tools
   gives the key in mono.
 
 For instruments, MIDI or Linux, look at [nice-plug](https://codeberg.org/RustAudio/nice-plug) or
@@ -154,7 +155,7 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   same plugin type.
 - **Surround.** Speaker layouts from mono to 9.1.6, each channel's speaker known, in one channel order whatever the
   format's; a plugin lists the layouts it takes. A key input takes mono, stereo or one of them.
-- **Pro Tools.** An insert, a processing AudioSuite plugin and an analysis AudioSuite plugin from one crate, with Pro
+- **Pro Tools.** An insert, and a processing AudioSuite plugin or one that analyses too, from one crate, with Pro
   Tools' gain-reduction meter, a key input and Compare.
 - **egui editors.** The editor is [egui](https://github.com/emilk/egui) itself, drawn with Metal on macOS and
   Direct3D 11 on Windows: widgets bound to parameters, resizing, zoom, system menus and file dialogs. Text fields take

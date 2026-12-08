@@ -1,7 +1,7 @@
 # plugframe-glue
 
 Builds a [plugframe](https://github.com/emulette/plugframe/blob/v0.2.0/README.md) plugin as an Audio Unit v2 on macOS and an AAX plugin on macOS and Windows: an
-insert, a processing AudioSuite plugin and, for a plugin with an `Analysis`, an analysis AudioSuite plugin.
+insert, and an AudioSuite plugin that processes, and for a plugin with an `Analysis` analyses first.
 
 A plugin's crate also builds as a `staticlib`, and exports the one function that knows its type:
 

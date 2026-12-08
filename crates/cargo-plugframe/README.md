@@ -44,8 +44,8 @@ In `[package.metadata.plugframe.aax]`:
   `audiosuite` id, in each layout or none, for a processing AudioSuite plugin. A plugin whose layouts are not the
   table's fails to load in Pro Tools and the AAX Validator. Sessions find an instance by its id, so a layout keeps its
   ids from release to release
-- `analysis`, required for a plugin with an analysis; `analysis-renders` makes the analysis AudioSuite plugin render
-  too, and then the layouts have no `audiosuite` ids
+- `analysis`, required for a plugin with an analysis: its analysis AudioSuite plugin analyses and renders through the
+  processing, as the plugin's one AudioSuite plugin, so the layouts then have no `audiosuite` ids
 - `short-names`, `effect-id` and `analysis-effect-id`
 
 `validate-au` installs a copy of the AU in `~/Library/Audio/Plug-Ins/Components` while it runs, named

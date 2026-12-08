@@ -314,10 +314,9 @@ pub unsafe extern "C" fn plugframe_set_offline(plugin: *const PfPlugin, offline:
 
 /// What `plugframe_set_role` takes.
 pub const PF_ROLE_AUDIOSUITE: u32 = 1;
-pub const PF_ROLE_ANALYSIS: u32 = 2;
 
 /// Tells the plugin what the instance is to its host, before processing is set up or the editor opens: `role` is
-/// `PF_ROLE_AUDIOSUITE` or `PF_ROLE_ANALYSIS`. An AudioSuite instance processes offline from then, its blocks neither
+/// `PF_ROLE_AUDIOSUITE`. An AudioSuite instance processes offline from then, its blocks neither
 /// playing nor at a position, whatever the transport the glue gives: each clip starts over as its pass does.
 ///
 /// # Safety
@@ -328,7 +327,6 @@ pub unsafe extern "C" fn plugframe_set_role(plugin: *const PfPlugin, role: u32) 
     panics::caught((), || {
         let role = match role {
             PF_ROLE_AUDIOSUITE => Role::AudioSuite,
-            PF_ROLE_ANALYSIS => Role::Analysis,
             _ => return,
         };
         // SAFETY: the caller passes a live instance.

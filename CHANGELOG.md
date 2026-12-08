@@ -19,6 +19,8 @@ Upgrading from 0.1:
 - `TestHost::with_channels(n)` is `with_layout(Layout::Mono)` or `with_layout(Layout::Stereo)`.
 - In the AAX manifest, move the `mono`, `stereo`, `audiosuite-mono` and `audiosuite-stereo` ids to `[package.metadata.plugframe.aax.layouts]`, as `mono = { insert = "<mono>", audiosuite = "<audiosuite-mono>" }` and `stereo = { insert = "<stereo>", audiosuite = "<audiosuite-stereo>" }`, keeping their values.
 - Tests that used `plugframe::wrapper` use `testing::TestHost` and `testing::RecordingHost`.
+- AAX: a plugin with an `analysis` id has one AudioSuite plugin, the analysis one, which renders each clip through the processor, changing it as the processor does, and is listed under the plugin's own name, short names and category, where before it was "<name> Analysis", which gave the clip back unchanged, beside any processing one. Drop `analysis-renders` from the manifest, and the `audiosuite` ids of a plugin with an analysis.
+- A plugin that kept the role from `Plugin::set_role` for its processor or editor reads it from `Setup::role` or `EditorContext::role` instead.
 - egui is 0.38: an editor that depends on egui itself, or on a crate of its family as `egui_extras` and `egui_kittest`, moves them to 0.38, or uses `plugframe_ui::egui`. `Frame::open_window` takes points: pass the size without multiplying it by the editor's zoom.
 
 ### Added
@@ -31,6 +33,7 @@ Upgrading from 0.1:
 - CLAP: the main ports take each of the plugin's `LAYOUTS` but 9.1.6, and the key's port mono, stereo or one of them; a layout other than mono and stereo is a surround port, its channel map given through the surround extension, and a host that asks for one gives its speakers in plugframe's order. A plugin whose ports start in 9.1.6 (the first of its `LAYOUTS`, without stereo among them) has 16-channel ports of no type until the host asks for another layout.
 - AU: the effect takes each of the plugin's `LAYOUTS` in and out, starting in its default, and offers a channel layout tag for each (7.0 as `AudioUnit_7_0`, 7.1 as `MPEG_7_1_C` and `WAVE_7_1`, the Atmos layouts as Logic names them); the key input takes mono, stereo or one of them. A host that sets a tag has its channels given to the plugin in plugframe's order, as Logic's 7.x are not; one that sets none gets the first of the plugin's `LAYOUTS` with as many channels.
 - AAX: a version of the plugin for each of its `LAYOUTS`, insert and processing AudioSuite alike, of that layout's stem in and out (7.0 and 7.1 as `7_0_DTS` and `7_1_DTS`, whose rear surrounds are plugframe's Ls and Rs; 7.1.2's top surrounds are plugframe's top middles), its channels given to the plugin in plugframe's order; and `Setup::key` is mono, as Pro Tools gives the key. The analysis AudioSuite plugin takes clips of as many channels as the plugin's widest layout, each in the first of its `LAYOUTS` with as many channels, its channels in plugframe's order.
+- `Setup::role` and `EditorContext::role` give the instance's `Role`, as `Plugin::set_role` learned it: `Role::Insert` unless Pro Tools made it as its AudioSuite plugin.
 - `plugframe_glue::Glued::layout_of` gives the layout of an analysis clip of so many channels.
 
 ### Changed
@@ -43,12 +46,16 @@ Upgrading from 0.1:
 - `plugframe-ui`: egui 0.38, whose types it gives an editor; an editor that depends on egui itself moves to 0.38 too, or uses `plugframe_ui::egui`.
 - `plugframe-ui`: `Frame::open_window` takes the window's size in points, as `open_popup` does, and the window opens at the editor's zoom times it; before, it took logical pixels, so an editor zoomed away from 100% cut its window's layout short. An editor that multiplied the size by its zoom itself passes the size in points, without multiplying it. `AskedWindow::size` is in points.
 - `cargo plugframe aax`: `[package.metadata.plugframe.aax.layouts]` gives the ids of each of the plugin's `LAYOUTS`, and replaces the `mono`, `stereo`, `audiosuite-mono` and `audiosuite-stereo` keys, which it names as an error: move them to `mono = { insert = "<mono>", audiosuite = "<audiosuite-mono>" }` and `stereo = { insert = "<stereo>", audiosuite = "<audiosuite-stereo>" }`, keeping their ids, which sessions find the plugin by. A plugin whose `LAYOUTS` are not the table's fails to load.
+- AAX: the analysis AudioSuite plugin always renders through the processing, with a preview, and is listed under the plugin's own name, short names and category, as the plugin's one AudioSuite plugin: Pro Tools shows any AudioSuite plugin's Render button, and an analysis plugin that did not render gave the clip back unchanged. Its effect id is unchanged.
+- `cargo plugframe aax`: a manifest with an `analysis` id and `audiosuite` ids among its layouts is an error, as is the `analysis-renders` key.
 - `plugframe-glue`: C ABI 10; `plugframe_prepare` and `Glued::prepare` take the main and key layouts in place of a channel count, `plugframe_analysis_begin` and `plugframe_render_begin` take a clip's layout, which `plugframe_layout_of` gives, `plugframe_layout` and `Glued::layout` give the main layout, and `plugframe_glue::export!` also exports `plugframe_layouts`, the plugin's `LAYOUTS`, through the new `plugframe_glue::layouts`.
 
 ### Removed
 
 - `plugframe::wrapper` is no longer part of the API: hidden from the documentation, it is the format adapters' own and changes in any release. A plugin's tests use `testing::TestHost` and `testing::RecordingHost`.
 - `testing::TestHost::with_channels`: use `with_layout`.
+- `Role::Analysis`: the analysis AudioSuite plugin's instances are `Role::AudioSuite`, as it is the plugin's one AudioSuite plugin.
+- AAX: the manifest's `analysis-renders` key, and `plugframe-glue`'s `PF_ROLE_ANALYSIS`.
 
 ### Fixed
 

@@ -2,15 +2,14 @@
 // ids the manifest gives the layout, processing in the data model (the SDK's monolithic parameters) with the transport,
 // and asked to process over silence too, where a tail or a delay still sounds; for a plugin with a processing
 // AudioSuite plugin, each version runs offline as AudioSuite too, with the same processing. A plugin with an analysis
-// has an analysis AudioSuite plugin too, an effect of its own, which hands the clips selected to it through the host
-// processor, and may render through the processing in place of the processing AudioSuite plugin. Each window is the
+// has an analysis AudioSuite plugin in its place, an effect of its own, which hands the clips selected to it through
+// the host processor and renders them through the processing. Each window is the
 // plugin's editor. A plugin that shows its gain reduction has Pro Tools' gain
 // reduction meter, in its mixer and inserts. A plugin with a key input has Pro Tools' side-chain input, a mono key, on
 // the track and in AudioSuite.
 
 #include <algorithm>
 #include <iterator>
-#include <string>
 #include <vector>
 
 #include "AAX_Exception.h"
@@ -106,11 +105,11 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 }
 
 #if PF_AAX_HAS_ANALYSIS
-/// The analysis AudioSuite plugin: clips of as many channels as one of the plugin's layouts, analysed by its Analyze
-/// button (the host enables the button
-/// only for an optional analysis; it analyses before rendering too), without handles, so that only the clip itself is
-/// analysed; its data model and window are the plugin's. It renders through the processing too where the plugin asks,
-/// in place of the processing AudioSuite plugin; otherwise it changes nothing, and has nothing to preview.
+/// The analysis AudioSuite plugin, the plugin's one AudioSuite plugin: clips of as many channels as one of the plugin's
+/// layouts, analysed by its Analyze button (the host enables the button only for an optional analysis; it analyses
+/// before rendering too), without handles, so that only the clip itself is analysed, and rendered through the
+/// processing; its data model and window are the plugin's. Pro Tools shows any AudioSuite plugin's Render button, so the
+/// analysis plugin renders as a processing one does.
 AAX_Result DescribeAnalysis(AAX_ICollection* outCollection)
 {
 	AAX_CheckedResult err;
@@ -131,20 +130,13 @@ AAX_Result DescribeAnalysis(AAX_ICollection* outCollection)
 	err = properties->AddProperty(AAX_eProperty_NumberOfOutputs, static_cast<int32_t>(channels));
 	err = properties->AddProperty(AAX_eProperty_OptionalAnalysis, true);
 	err = properties->AddProperty(AAX_eProperty_DisableHandles, true);
-#if PF_AAX_ANALYSIS_RENDERS
-	// The plugin's one AudioSuite plugin, named and listed as the plugin is, with a preview; its render reads each
-	// window's input ahead by the processing's latency.
+	// Named and listed as the plugin is, with a preview; its render reads each window's input ahead by the processing's
+	// latency.
 	err = properties->AddProperty(AAX_eProperty_UsesRandomAccess, true);
 	err = effect->AddName(cPF_Name);
 	for (const char* const* name = cPF_ShortNames; *name; name++)
 		err = effect->AddName(*name);
 	err = effect->AddCategory(cPF_Category);
-#else
-	err = properties->AddProperty(AAX_eProperty_DisablePreview, true);
-	const std::string name = std::string(cPF_Name) + " Analysis";
-	err = effect->AddName(name.c_str());
-	err = effect->AddCategory(AAX_ePlugInCategory_Effect);
-#endif
 	err = effect->AddResourceInfo(AAX_eResourceType_PageTable, "PF_Pages.xml");
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_Parameters::Create), kAAX_ProcPtrID_Create_EffectParameters);
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_HostProcessor::Create), kAAX_ProcPtrID_Create_HostProcessor);

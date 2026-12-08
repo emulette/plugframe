@@ -21,7 +21,6 @@ vendor = "plugframe"
 manufacturer = "Pfrm"
 product = "PfPr"
 analysis = "PfPa"
-analysis-renders = true
 vendor = "plugframe"
 category = "effect"
 short-names = ["Pf Probe", "PfPr"]

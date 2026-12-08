@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::errors;
 use crate::layout::{self, Layout};
-use crate::plugin::{ProcessMode, Setup};
+use crate::plugin::{ProcessMode, Role, Setup};
 
 /// The layouts of the main input and output, and of the key input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,11 +27,13 @@ pub struct Processing {
     pub mode: ProcessMode,
 }
 
-/// The buses, and the processing once the host set it up.
+/// The buses, what the instance is to its host, and the processing once the host set it up.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Prepared {
     /// The buses' layouts.
     pub bus: Bus,
+    /// What the instance is to its host: an insert until the host says otherwise.
+    pub role: Role,
     /// The processing the host set up; `None` until it does.
     pub processing: Option<Processing>,
 }
@@ -54,6 +56,7 @@ impl Configured {
         Self {
             prepared: Mutex::new(Prepared {
                 bus,
+                role: Role::Insert,
                 processing: None,
             }),
             latency: AtomicU32::new(0),
@@ -87,6 +90,7 @@ impl Prepared {
             layout: self.bus.layout,
             key: self.bus.key,
             mode: processing.mode,
+            role: self.role,
         })
     }
 }

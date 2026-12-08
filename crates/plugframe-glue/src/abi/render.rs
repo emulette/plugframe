@@ -1,5 +1,5 @@
-//! An AudioSuite render through the processing, as the AAX glue's host processor runs it for an analysis AudioSuite
-//! plugin that renders too: each clip from a fresh processor, and each window of it aligned with the clip, the
+//! An AudioSuite render through the processing, as the AAX glue's host processor runs it for the analysis AudioSuite
+//! plugin: each clip from a fresh processor, and each window of it aligned with the clip, the
 //! processor reading ahead of the window by its latency.
 
 use std::ffi::c_void;

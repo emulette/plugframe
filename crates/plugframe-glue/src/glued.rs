@@ -88,7 +88,7 @@ pub(crate) struct Glue<P: Plugin> {
     instance: Instance<P>,
     audio: AudioSlot<P::Processor>,
     offline: AtomicBool,
-    /// The instance is a processing AudioSuite plugin's, whose clips are processed without playback.
+    /// The instance is an AudioSuite plugin's, whose clips are processed without playback.
     audiosuite: AtomicBool,
     /// The analysis, once a run asked for it.
     analysis: RefCell<Option<Box<dyn Analysis>>>,
@@ -173,7 +173,7 @@ impl<P: Plugin> Glued for Glue<P> {
             self.audiosuite.store(true, Ordering::Release);
             self.set_offline(true);
         }
-        self.instance.plugin.set_role(role);
+        self.instance.set_role(role);
     }
 
     fn change_at(&self, index: usize, frame: usize, normalized: f64) {

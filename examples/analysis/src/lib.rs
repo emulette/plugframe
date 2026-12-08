@@ -1,6 +1,6 @@
 //! A clip analysis: an analysis AudioSuite plugin for Pro Tools, which measures the peak, the RMS level and the length
-//! of each clip selected and keeps the results of the last run for its editor. As an insert, and in VST3, CLAP and AU,
-//! it passes the audio unchanged.
+//! of each clip selected and keeps the results of the last run for its editor. Its processing passes the audio unchanged,
+//! on an insert, in VST3, CLAP and AU, and in the clips it renders.
 
 mod analysis;
 mod editor;
@@ -9,7 +9,7 @@ pub mod errors;
 use std::sync::Arc;
 
 use plugframe::{
-    Analysis, Block, Editor, Parameter, Parameters, Plugin, PluginError, Processor, Role, Setup,
+    Analysis, Block, Editor, Parameter, Parameters, Plugin, PluginError, Processor, Setup,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -23,7 +23,7 @@ pub struct ClipAnalysis {
 }
 
 impl ClipAnalysis {
-    /// What the analysis found, and whether this instance is the analysis AudioSuite plugin.
+    /// What the analysis found.
     pub fn results(&self) -> &Results {
         &self.results
     }
@@ -41,10 +41,6 @@ impl Plugin for ClipAnalysis {
         ClipAnalysis {
             results: Arc::default(),
         }
-    }
-
-    fn set_role(&self, role: Role) {
-        self.results.set_analysing(role == Role::Analysis);
     }
 
     fn processor(

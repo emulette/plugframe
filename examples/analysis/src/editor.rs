@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use plugframe::Role;
 use plugframe_ui::egui::{self, Ui, Vec2, vec2};
 use plugframe_ui::{EguiEditor, Frame};
 
@@ -31,11 +32,12 @@ pub fn editor(results: Arc<Results>) -> EguiEditor<Shown> {
 }
 
 /// The editor's layout, drawn each frame.
-fn update(ui: &mut Ui, shown: &mut Shown, _frame: &mut Frame<'_, Shown>) {
+fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     shown.drawn = shown.results.clips();
     egui::CentralPanel::default().show(ui, |ui| {
         ui.heading("plugframe Clips");
-        if shown.results.analysing() {
+        // The instance's role, which the host gave before the editor opened.
+        if frame.context().role() == Role::AudioSuite {
             ui.label("The analysis AudioSuite plugin: it measures the clips selected.");
         } else {
             ui.label("An insert: the audio passes unchanged.");

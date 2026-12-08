@@ -52,8 +52,8 @@ pub(crate) const AAX_LAYOUT_UNKNOWN: &str = "[package.metadata.plugframe.aax.lay
 pub(crate) const AAX_INSERT_MISSING: &str =
     "[package.metadata.plugframe.aax.layouts] gives a layout no insert id";
 pub(crate) const AAX_AUDIOSUITE_HALF: &str = "give each layout in [package.metadata.plugframe.aax.layouts] an audiosuite id for a processing AudioSuite plugin, or none";
-pub(crate) const AAX_ANALYSIS_RENDERS_WITHOUT_ANALYSIS: &str = "aax.analysis-renders makes the analysis AudioSuite plugin render too: give its id in aax.analysis";
-pub(crate) const AAX_ANALYSIS_RENDERS_WITH_AUDIOSUITE: &str = "aax.analysis-renders makes the analysis AudioSuite plugin the processing one: give no layout an audiosuite id";
+pub(crate) const AAX_ANALYSIS_RENDERS_REMOVED: &str = "aax.analysis-renders is gone: an analysis AudioSuite plugin always renders through the processing, as the plugin's one AudioSuite plugin; remove the key";
+pub(crate) const AAX_ANALYSIS_WITH_AUDIOSUITE: &str = "the analysis AudioSuite plugin (aax.analysis) is the plugin's one AudioSuite plugin, which renders through the processing too: give no layout an audiosuite id";
 pub(crate) const AAX_CATEGORY_UNKNOWN: &str = "aax.category is none of effect, eq, dynamics, pitch-shift, reverb, delay, modulation, harmonic, noise-reduction, dither and sound-field";
 pub(crate) const AAX_SDK_MISSING: &str = "no AAX SDK: download it from Avid's developer site, and pass its folder with --aax-sdk or AAX_SDK_DIR";
 pub(crate) const AAX_NOT_BUILT: &str = "CMake did not build the AAX plugin";
