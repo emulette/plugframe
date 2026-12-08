@@ -70,12 +70,13 @@ Every host:
   Menu again only closes it), switching to another window, moving the host's window or zooming close it, the host doing
   nothing with Esc or Return. Closing the editor closes it too.
 - Resize: dragging the editor's bottom right grip, or its right or bottom edge, resizes it between its size at 100% and
-  three times it, keeping its proportions, and the editor draws larger as it grows: its zoom follows its size (Logic's
-  AU and Pro Tools' AAX too, which have no window edges that resize it). REAPER's AU window's edges do not resize the
-  editor either; its grip and its own edges do, and so do the Size row's 100%, 150% and 200%. REAPER's window around
-  a VST3 or CLAP editor keeps neither the proportions nor the least size: widened, it leaves room beside the editor;
-  shrunk below the least size, it cuts the VST3 editor, and the CLAP editor on Windows, while on macOS it draws the CLAP
-  editor smaller, below its least zoom.
+  three times it, keeping its proportions, and the editor draws larger as it grows; at every zoom the grip is in the
+  window's corner and the edges are the window's, and a drag of the right edge alone or the bottom edge alone grows the
+  editor: its zoom follows its size (Logic's AU and Pro Tools' AAX too, which have no window edges that resize it).
+  REAPER's AU window's edges do not resize the editor either; its grip and its own edges do, and so do the Size row's
+  100%, 150% and 200%. REAPER's window around a VST3 or CLAP editor keeps neither the proportions nor the least size:
+  widened, it leaves room beside the editor; shrunk below the least size, it cuts the VST3 editor, and the CLAP editor
+  on Windows, while on macOS it draws the CLAP editor smaller, below its least zoom.
 - Fit: on a small screen (Windows at 200%, a 1366 by 768 screen), 200% asks for no more than the panel's fit, and the
   editor stays on the screen. With the host's window moved to the screen's right half, the fit is what is left from
   its top left corner to the screen's right and bottom edges, and 200% stays on the screen.
