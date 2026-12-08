@@ -17,7 +17,7 @@ function Invoke-Step {
 Push-Location $root
 try {
     # The plughost the bundle tests use; its helpers must be of the same version.
-    $plughostVersion = '0.2.12'
+    $plughostVersion = '0.3.0'
     $plughost = Join-Path $root 'target/plughost/bin/plughost.exe'
     Invoke-Step 'cargo' @('install', '--locked', '--quiet', 'plughost-cli', '--version', $plughostVersion, '--root', 'target/plughost')
     function Invoke-Check {
