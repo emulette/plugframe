@@ -976,8 +976,8 @@ impl<S: 'static> EditorWindow<S> {
         self.window.request_close();
     }
 
-    /// Opens `asked` beside this window, over it, or brings the window of its title to the front; from a popup, beside
-    /// the window that opened its group.
+    /// Opens `asked` beside this window, over it, at the editor's zoom, or brings the window of its title to the front;
+    /// from a popup, beside the window that opened its group.
     fn open_beside(&self, asked: AskedWindow<S>) {
         let Some((beside, over)) = self.beside_of() else {
             return;
@@ -990,9 +990,11 @@ impl<S: 'static> EditorWindow<S> {
             }
             return;
         }
+        // The zoom the new window lays out at: the editor's, which a window beside it does not follow.
+        let size = asked.size * self.content.borrow().zoom;
         let settings = WindowSettings::new()
             .with_title(asked.title.as_str())
-            .with_size(logical(asked.size))
+            .with_size(logical(size))
             .with_resizable(false);
         let tracked = Rc::new(Tracked::default());
         let kind = Kind::Beside {

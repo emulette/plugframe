@@ -412,7 +412,7 @@ impl Renderer {
     }
 
     fn set_texture(&mut self, id: TextureId, delta: &ImageDelta) -> Result<(), NoDirect3D> {
-        let [width, height] = delta.image.size();
+        let [width, height] = delta.image.resolution();
         let egui::ImageData::Color(image) = &delta.image;
         let pixels = image.as_raw();
         let (width, height) = (width as u32, height as u32);

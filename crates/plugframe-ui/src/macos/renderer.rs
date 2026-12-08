@@ -269,7 +269,7 @@ impl Renderer {
     }
 
     fn set_texture(&mut self, id: TextureId, delta: &ImageDelta) -> Result<(), NoMetal> {
-        let [width, height] = delta.image.size();
+        let [width, height] = delta.image.resolution();
         let egui::ImageData::Color(image) = &delta.image;
         let origin = match delta.pos {
             Some([x, y]) => {

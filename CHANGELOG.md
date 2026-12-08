@@ -23,6 +23,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - A key input takes mono, stereo and the plugin's `LAYOUTS`, and `Block::key` gives its channels in `Setup::key`'s layout.
 - `Bypassable::new` takes the key's channels, for which it holds a block's key.
 - CLAP: a plugin lists the `mono`, `stereo` and `surround` features as its `LAYOUTS` have them, where before every plugin listed `mono` and `stereo`.
+- `plugframe-ui`: egui 0.38, whose types it gives an editor; an editor that depends on egui itself moves to 0.38 too, or uses `plugframe_ui::egui`.
+- `plugframe-ui`: `Frame::open_window` takes the window's size in points, as `open_popup` does, and the window opens at the editor's zoom times it; before, it took logical pixels, so an editor zoomed away from 100% cut its window's layout short. An editor that multiplied the size by its zoom itself passes the size in points, without multiplying it. `AskedWindow::size` is in points.
 - `plugframe_glue::Glued::layout_of` gives the layout of an analysis clip of so many channels.
 
 ### Removed

@@ -72,7 +72,7 @@ impl<S> AskedMenu<S> {
 /// drawn; a test takes it from a detached frame with `Frame::take_windows` and draws it with its update.
 pub struct AskedWindow<S> {
     pub(crate) title: String,
-    /// Its size in logical pixels.
+    /// Its size in points.
     pub(crate) size: Vec2,
     pub(crate) update: Box<Update<S>>,
 }
@@ -83,7 +83,7 @@ impl<S> AskedWindow<S> {
         &self.title
     }
 
-    /// Its size in logical pixels.
+    /// Its size in points.
     pub fn size(&self) -> Vec2 {
         self.size
     }
@@ -408,12 +408,13 @@ impl<'a, S: 'static> Frame<'a, S> {
         self.resize_limits = Some(limits);
     }
 
-    /// Opens a window of `size` logical pixels titled `title` beside the editor, once the frame is drawn, as an About
-    /// window: `update` lays it out with the editor's state, as the editor's update does, whatever size the editor
-    /// has. It opens to the right of the window the editor is in, or to its left where the right has no room, its top
-    /// along that window's, within the screen; it stays in front of that window, and closes with the editor or when
-    /// the user closes it. It takes the keys as it opens, and gives them back to the editor's window as it closes, if it
-    /// still has them. While a window of the title is open, it comes to the front instead, taking the keys.
+    /// Opens a window `size` points large titled `title` beside the editor, once the frame is drawn, as an About
+    /// window: `update` lays it out with the editor's state, as the editor's update does, and it draws at the editor's
+    /// zoom as it opens. It opens to the right of the window the editor is in, or to its left where the right has no
+    /// room, its top along that window's, within the screen; it stays in front of that window, and closes with the
+    /// editor or when the user closes it. It takes the keys as it opens, and gives them back to the editor's window as
+    /// it closes, if it still has them. While a window of the title is open, it comes to the front instead, taking the
+    /// keys.
     pub fn open_window(
         &mut self,
         title: impl Into<String>,

@@ -59,10 +59,10 @@ Every host:
   follow it where the host gives them.
 - Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering
   at 100% first (REAPER's VST3 and CLAP, Logic's AU; Pro Tools Developer does not save a session).
-- About: the About button opens a window to the right of the host's window, its top along it (to its left where the
-  right has no room, on the screen either way), in front of it; clicking it again brings that window to the front;
-  closed by its own button, or by a click in it or Esc, it opens again; hiding or closing the editor hides or closes it
-  too.
+- About: the About button opens a window to the right of the host's window, as large as the editor's zoom makes it (at
+  150%, half again its size at 100%), its top along it (to its left where the right has no room, on the screen either
+  way), in front of it; clicking it again brings that window to the front; closed by its own button, or by a click in it
+  or Esc, it opens again; hiding or closing the editor hides or closes it too.
 - Menu: pressing Menu opens a menu under it (over it near the screen's bottom), outside the editor and not cut to
   it; More opens its submenu to the right, or to the left near the screen's right edge. A click on an item, or pressing
   Menu, dragging to an item and releasing there, sets the gain or the bypass, and the editor shows the item; the menu

@@ -84,10 +84,10 @@ signatures.
   `frame.take_keys()`. A VST3 host that asks whether the editor took a key is told it did. A field gets an input method's
   composition as `egui::Event::Ime`, and text typed without one as `egui::Event::Text`; on Windows the window has no
   input method while no field is typed in, and on macOS the text an input method marks outside a field is not shown.
-- **Size.** Sizes are logical pixels; the layout is in points at the editor's zoom. `with_resize_limits` lets the user
-  drag the editor's edges, `with_scaling` has the zoom follow the size, and `frame.fit_size()` is the room the screen
-  leaves. Hosts may refuse or change a size: `frame.resize_refused()`, `dragged()` and `resize_adjusted()` report it in
-  the next frame.
+- **Size.** The editor's sizes are logical pixels; the layout is in points at the editor's zoom, and so are the sizes of
+  the windows and popups `open_window` and `open_popup` open. `with_resize_limits` lets the user drag the editor's
+  edges, `with_scaling` has the zoom follow the size, and `frame.fit_size()` is the room the screen leaves. Hosts may
+  refuse or change a size: `frame.resize_refused()`, `dragged()` and `resize_adjusted()` report it in the next frame.
 - **Standalone.** `editor.run(Standalone::new(title))` opens the same editor in an app's own window, where the keys and
   dropped files go to egui.
 

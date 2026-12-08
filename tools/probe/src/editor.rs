@@ -30,7 +30,7 @@ const MOST: f32 = 3.0;
 /// The sizes the editor offers, as zooms.
 const ZOOMS: [f32; 3] = [1.0, 1.5, 2.0];
 
-/// The About window's size, in logical pixels, and its title, which opens and closes it.
+/// The About window's size, in points, and its title, which opens and closes it.
 const ABOUT: Vec2 = vec2(300.0, 120.0);
 const ABOUT_TITLE: &str = "About plugframe Probe";
 
