@@ -54,7 +54,9 @@ Every host:
   the key's layout where it gives silence (a CLAP host that keeps the port on, Logic, which keeps the Side Chain element
   connected).
 - Layouts: on a track of each surround layout the host offers, the panel shows the layout and its speakers, and Solo set
-  to each of them leaves only that speaker sounding, on the host's meter for it.
+  to each of them leaves only that speaker sounding, on the host's meter for it: REAPER's VST3 on 6-, 8- and
+  12-channel tracks (5.1, 7.1 and 7.1.4; its CLAP stays stereo); Logic's AU in quad, 5.1, 7.1 and the Atmos formats up
+  to 7.1.4, its 7.x sides and rears in place; Pro Tools' multichannel insert on 5.1, 7.1, 5.1.2, 7.1.4 and 9.1.6 tracks.
 - Input method: in the Name field, an input method's text shows in the field as it is composed, its candidates under the
   field: the Korean input method's 한글, Backspace in a syllable, Enter or an arrow key after one, and Hanja's candidates;
   the Japanese input method's にほん converted to 日本; Microsoft Pinyin's ceshi chosen as 测试. A click outside the field
@@ -112,6 +114,9 @@ Pro Tools (AAX, Pro Tools Developer):
   "context outside the editor given on thread" does, the main thread, or the analysis may not set parameters there. A
   Render's "analysis run ended" comes after its clips' "processing set up", so the gain it sets does not change that
   render.
+- Surround AudioSuite: in multi-input mode, Render on a 5.1 clip renders it as the 5.1 insert does, each channel in
+  place, Solo included; Analyze on a 5.1 clip logs "analysis clip begun in Surround51". A surround insert's key is
+  mono, and Listen plays it on every channel.
 - Gain reduction: the gain at -6 dB shows 6 dB in the insert's and the mixer's gain reduction meter, and none while
   bypassed or at 0 dB and above.
 - A control surface, if there is one: the short names, the gain in steps of 0.1 dB, and the frequency across its whole

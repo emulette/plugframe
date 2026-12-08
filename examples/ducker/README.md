@@ -17,8 +17,8 @@ const SIDECHAIN: bool = true;
 ```
 
 Each format then has an input more: VST3 an auxiliary input bus, CLAP a second input port, AU a second input element,
-each named Sidechain, and AAX Pro Tools' key input. Its channels are the host's choice, mono or stereo, whatever the main
-input's; Pro Tools gives a mono key alone.
+each named Sidechain, and AAX Pro Tools' key input. Its layout is the host's choice, mono, stereo or one of the plugin's
+`LAYOUTS`, whatever the main input's, and `setup.key` gives it; Pro Tools gives a mono key alone.
 
 ## 2. Reading the key
 

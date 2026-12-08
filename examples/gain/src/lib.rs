@@ -1,10 +1,10 @@
 //! A gain: the output is the input times the gain, ramped over 10 ms as the gain changes, so that a change does not
-//! click. Its editor has a slider for the gain and a check box for the host's bypass, which plugframe adds to every
-//! plugin.
+//! click. It scales every channel alike, so it takes every speaker layout, from mono to 9.1.6. Its editor has a slider
+//! for the gain and a check box for the host's bypass, which plugframe adds to every plugin.
 
 use plugframe::{
-    Block, Editor, Param, Parameter, Parameters, Plugin, PluginError, Processor, Range, Setup,
-    Smoothed,
+    Block, Editor, Layout, Param, Parameter, Parameters, Plugin, PluginError, Processor, Range,
+    Setup, Smoothed,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_ui::egui::{self, Ui, vec2};
@@ -38,6 +38,22 @@ impl Plugin for Gain {
     const VENDOR: &'static str = "plugframe";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
     const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+    // Every layout: the host picks the track's. Without this, a plugin takes mono and stereo.
+    const LAYOUTS: &'static [Layout] = &[
+        Layout::Mono,
+        Layout::Stereo,
+        Layout::Lcr,
+        Layout::Quad,
+        Layout::Surround50,
+        Layout::Surround51,
+        Layout::Surround70,
+        Layout::Surround71,
+        Layout::Surround512,
+        Layout::Surround514,
+        Layout::Surround712,
+        Layout::Surround714,
+        Layout::Surround916,
+    ];
 
     type Processor = GainProcessor;
 

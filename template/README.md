@@ -67,6 +67,9 @@ session saved with the old one cannot find the plugin or its settings. Each plug
 | `src/lib.rs` | CLAP `ID` | A reverse domain name of yours, as `bundle-id` |
 | `src/lib.rs` | each parameter's id | The text sessions save the parameter by |
 
+The plugin takes mono and stereo. To take surround too, list its layouts in `Plugin::LAYOUTS`, and give each an AAX
+`insert` id in `.aax.layouts`; a layout keeps its id from release to release, as the others do.
+
 A UUID for `CLASS_ID` comes from `uuidgen` on macOS or `[guid]::NewGuid().ToString('N')` in PowerShell:
 `3F2504E04F8911D39A0C0305E82C3301` is `[0x3F2504E0, 0x4F8911D3, 0x9A0C0305, 0xE82C3301]`. Rename `MyEffect` and
 `MyEffectProcessor` too if you like; no host sees them.

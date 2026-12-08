@@ -7,6 +7,17 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Upgrading from 0.1:
+
+- Move every `plugframe` crate and `cargo-plugframe` to 0.2 together: `cargo plugframe aax` builds the C++ of the `plugframe-glue` the plugin depends on, and the two pass the layouts' ids between them.
+- `setup.channels` is `setup.layout.channels()`. A plugin takes mono and stereo as before; to take surround, list its layouts in `const LAYOUTS`, and give each an AAX `insert` id (and an `audiosuite` id where the plugin has a processing AudioSuite plugin) in `[package.metadata.plugframe.aax.layouts]`.
+- `Setup` is `#[non_exhaustive]`: a test that built one itself makes the plugin's processor through `testing::TestHost`.
+- `Analysis::begin_clip(sample_rate, channels)` takes the clip's `Layout`: `layout.channels()` gives the count.
+- `TestHost::with_channels(n)` is `with_layout(Layout::Mono)` or `with_layout(Layout::Stereo)`.
+- In the AAX manifest, move the `mono`, `stereo`, `audiosuite-mono` and `audiosuite-stereo` ids to `[package.metadata.plugframe.aax.layouts]`, as `mono = { insert = "<mono>", audiosuite = "<audiosuite-mono>" }` and `stereo = { insert = "<stereo>", audiosuite = "<audiosuite-stereo>" }`, keeping their values.
+- Tests that used `plugframe::wrapper` use `testing::TestHost` and `testing::RecordingHost`.
+- egui is 0.38: an editor that depends on egui itself moves to it, or uses `plugframe_ui::egui`. `Frame::open_window` takes points: pass the size without multiplying it by the editor's zoom.
+
 ### Added
 
 - `Layout` and `Speaker`: the speaker layouts from mono to 9.1.6, each with its channels in plugframe's one order, and the speaker each channel feeds (`Layout::speakers`, `Layout::index`).

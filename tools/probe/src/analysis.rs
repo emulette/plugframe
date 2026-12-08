@@ -69,7 +69,8 @@ impl ClipPeak {
 }
 
 impl Analysis for ClipPeak {
-    fn begin_clip(&mut self, _sample_rate: f64, _layout: Layout) -> bool {
+    fn begin_clip(&mut self, _sample_rate: f64, layout: Layout) -> bool {
+        log::info!("analysis clip begun in {layout:?}");
         self.peak = 0.0;
         true
     }

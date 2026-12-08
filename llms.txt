@@ -37,8 +37,9 @@ signatures.
 ## Shape of a plugin
 
 - Targets: `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are macOS-only. Plugins are effects with one
-  main input and output, mono or stereo, and an optional key input (`Plugin::SIDECHAIN`), processed in place on 32-bit
-  samples.
+  main input and output in the same layout, one of `Plugin::LAYOUTS` (mono to 9.1.6; mono and stereo by default; CLAP
+  all but 9.1.6), and an optional key input (`Plugin::SIDECHAIN`) in mono, stereo or one of them, processed in place on
+  32-bit samples.
 - A plugin crate is a `cdylib` and a `staticlib`. It implements `Plugin` and `Processor`, then `Vst3Plugin` and
   `ClapPlugin` for its format ids, and exports itself with `plugframe_vst3::export!`, `plugframe_clap::export!` and
   `plugframe_glue::export!` (AU and AAX). `[package.metadata.plugframe]` in its manifest names the bundles and gives
@@ -64,6 +65,12 @@ signatures.
   parameters at the state's values and tells the host. Factory presets (`Plugin::PRESETS`) appear as VST3 programs, a
   CLAP preset-discovery provider, AU factory presets and `EditorContext::apply_preset`. Pro Tools keeps one state for a
   session and a .tfx preset, so `restore` gets a project's bytes as `StateKind::Preset`.
+- **Layouts.** `Setup::layout` is the host's choice of `Plugin::LAYOUTS`, and a block's channels are its channels in
+  plugframe's order (L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm Lw Rw, those the layout has), whatever the
+  format's; `Layout::speakers` and `Layout::index` name them. A host that asks for none gets stereo where `LAYOUTS` has
+  it, or else the first of them. `Setup::key` is the key's layout; Pro Tools gives a mono key. An analysis clip is in the first
+  of `LAYOUTS` with as many channels. The AAX manifest gives each layout's ids in
+  `[package.metadata.plugframe.aax.layouts]`.
 - **AudioSuite.** An AudioSuite block neither plays nor has a position; each clip starts over from a new processor. An
   analysis run calls `Analysis::begin_run` before its first pass and `end_run` after its last, on the main thread.
 - **Logging.** Each plugin logs to its own file (`~/Library/Logs/<NAME>`, `%LOCALAPPDATA%\<NAME>\Logs`) from `info` up,
@@ -105,6 +112,10 @@ signatures.
 - Logic Pro shows an AU editor in a window of another process: `Frame::fit_size` cannot see around the editor, and the
   window shows empty for a moment as the editor opens.
 - REAPER tells a CLAP plugin it is not recording while it records, and lists no CLAP factory presets.
+- Surround: REAPER asks a VST3 plugin for layouts up to its track's channels, keeping the last it takes, and keeps a
+  CLAP plugin in the layout it starts in (stereo where the plugin takes it), so surround in REAPER is the VST3's.
+  Logic offers surround versions on surround tracks only, up to 7.1.4. A Pro Tools processing AudioSuite plugin takes
+  a surround clip in its layout only in multi-input mode; its default, mono mode, takes each channel in mono.
 - A VST3 host that gives no state type keeps the whole state in its presets, parameters excluded from presets among
   them. AU presets keep the whole state too, as REAPER restores an AU project as Logic Pro restores a preset.
 

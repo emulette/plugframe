@@ -40,6 +40,8 @@ category = "effect"
 [package.metadata.plugframe.aax.layouts]   # an id for each of the plugin's layouts
 mono = { insert = "PfG1" }
 stereo = { insert = "PfG2" }
+lcr = { insert = "PfG3" }
+# ... and quad, "5.0", "5.1", "7.0", "7.1", "5.1.2", "5.1.4", "7.1.2", "7.1.4" and "9.1.6"
 ```
 
 ## 2. Parameters
@@ -87,6 +89,16 @@ fn process(&mut self, block: &mut Block<'_, '_>) {
     // ... each frame: let gain = self.gain.advance(); channel[frame] *= gain;
 }
 ```
+
+A plugin takes mono and stereo unless it lists the speaker layouts it takes. A gain scales every channel alike, so it
+lists them all, and the host picks the track's; `setup.layout` is the one it picked, and a block has its channels, in
+plugframe's order whatever the format's, `Layout::speakers` naming the speaker each feeds:
+
+```rust
+const LAYOUTS: &'static [Layout] = &[Layout::Mono, Layout::Stereo, Layout::Lcr, /* ... */ Layout::Surround916];
+```
+
+Pro Tools knows each layout's version by an id of its own, which the manifest gives in its `aax.layouts` table.
 
 `reset` clears what the processor holds of the audio when the host asks; a gain holds nothing. The bypass needs no code:
 plugframe keeps the processor running and, while bypassed, outputs the input, crossfading as it switches.

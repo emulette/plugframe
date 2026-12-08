@@ -28,6 +28,17 @@ category = "effect"
 [package.metadata.plugframe.aax.layouts]
 mono = { insert = "PfG1" }
 stereo = { insert = "PfG2" }
+lcr = { insert = "PfG3" }
+quad = { insert = "PfG4" }
+"5.0" = { insert = "PfG5" }
+"5.1" = { insert = "PfG6" }
+"7.0" = { insert = "PfG7" }
+"7.1" = { insert = "PfG8" }
+"5.1.2" = { insert = "PfG9" }
+"5.1.4" = { insert = "PfGB" }
+"7.1.2" = { insert = "PfGC" }
+"7.1.4" = { insert = "PfGD" }
+"9.1.6" = { insert = "PfGE" }
 
 [lib]
 # cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.

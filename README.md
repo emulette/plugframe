@@ -27,9 +27,23 @@ bundles.
 | Audio Unit v2 | yes | no |
 | AAX: insert, AudioSuite, analysis AudioSuite | yes | yes |
 
-plugframe makes effects: one main input and output, mono or stereo, and an optional key (sidechain) input. Instruments,
-MIDI, Linux, Intel Macs and AU v3 are not supported. plugframe is young, and its API still changes between 0.1 releases;
-the [changelog](https://github.com/emulette/plugframe/blob/v0.1.10/CHANGELOG.md) lists every change.
+plugframe makes effects: one main input and output in the same speaker layout, from mono to 9.1.6 (mono and stereo
+unless the plugin lists others), and an optional key (sidechain) input. CLAP takes every layout but 9.1.6. Instruments,
+MIDI, Linux, Intel Macs, AU v3, ambisonics and an output of another layout than the input are not supported. plugframe
+is young, and its API still changes between releases; the
+[changelog](https://github.com/emulette/plugframe/blob/v0.1.10/CHANGELOG.md) lists every change.
+
+Hosts ask for surround layouts their own way:
+
+- REAPER asks a VST3 plugin for one layout after another up to its track's channels, and keeps the last it takes; it
+  keeps a CLAP plugin in the layout it starts in, stereo where the plugin takes it: in REAPER, use the VST3 for
+  surround. Its VST3 asks for 7.1 on 8 channels and 7.1.2 on 10, never for LCR, 5.1.2, 5.1.4 or 9.1.6.
+- Logic offers a plugin's surround versions on a surround track only, in its project's surround format: quad, 5.1, 7.1
+  and the Atmos formats up to 7.1.4, and none in LCRS or 6.1.
+- Pro Tools lists the version for its track's format. A processing AudioSuite plugin processes a surround clip in its
+  layout in multi-input mode; the default, mono mode, processes each channel in mono. An analysis AudioSuite plugin
+  knows only how many channels a clip has, and takes it in the first of the plugin's layouts with as many. Pro Tools
+  gives the key in mono.
 
 For instruments, MIDI or Linux, look at [nice-plug](https://codeberg.org/RustAudio/nice-plug) or
 [truce](https://github.com/truce-audio/truce).
@@ -138,6 +152,8 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
 
 - **One crate, four formats.** VST3 and CLAP on macOS and Windows, Audio Unit v2 on macOS, and AAX on both, from the
   same plugin type.
+- **Surround.** Speaker layouts from mono to 9.1.6, each channel's speaker known, in one channel order whatever the
+  format's; a plugin lists the layouts it takes. A key input takes mono, stereo or one of them.
 - **Pro Tools.** An insert, a processing AudioSuite plugin and an analysis AudioSuite plugin from one crate, with Pro
   Tools' gain-reduction meter, a key input and Compare.
 - **egui editors.** The editor is [egui](https://github.com/emilk/egui) itself, drawn with Metal on macOS and
