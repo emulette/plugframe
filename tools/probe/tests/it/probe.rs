@@ -229,7 +229,8 @@ pub fn the_editor_takes_each_size_the_host_asks_at_its_aspect_ratio(format: Form
         .expect(errors::EDITOR_OPENS);
     let opened = editor_size(&mut plugin);
     // The least, which the editor's limits bring in, sizes between, and the most, which the screen brings in too: last,
-    // once the editor has drawn its first frame, which fits a size larger than the screen to it.
+    // once the editor has drawn its first frame, which fits a size larger than the screen to it. On macOS plughost
+    // offers no more than the screen shows, so there the editor's own fitting is not what brings it in.
     for asked in [
         (1, 1),
         scaled(opened, 0.75),

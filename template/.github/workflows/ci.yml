@@ -34,7 +34,7 @@ jobs:
       - name: Install cargo-plugframe and plughost
         run: |
           cargo install cargo-plugframe --version 0.1.10 --locked
-          cargo install plughost-cli --version 0.2.10 --locked
+          cargo install plughost-cli --version 0.2.12 --locked
       - name: Build the VST3 and CLAP bundles
         run: cargo plugframe bundle --release
       - name: Validate the bundles
