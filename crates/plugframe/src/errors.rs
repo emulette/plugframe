@@ -19,6 +19,11 @@ pub(crate) const PRESET_ID_UNKNOWN: &str = "a factory preset names no parameter 
 pub(crate) const PRESET_NAME_SHARED: &str =
     "two factory presets share a name, which hosts know a preset by: give one another name";
 pub(crate) const PARAMETER_IDS_SHARED: &str = "two parameters, the host bypass among them, share a numeric id: their ids are the same, or hash the same; give one another id";
+pub(crate) const LAYOUTS_NONE: &str = "a plugin takes no layout: its LAYOUTS lists at least one";
+pub(crate) const LAYOUTS_REPEATED: &str = "a plugin's LAYOUTS lists a layout twice: list each once";
+pub(crate) const LAYOUT_REFUSED: &str =
+    "the plugin does not take the layout, not one of its LAYOUTS";
+pub(crate) const KEY_LAYOUT_REFUSED: &str = "the plugin does not take the key layout: it has no key input, or the layout is neither mono, stereo nor one of its LAYOUTS";
 #[cfg(test)]
 pub(crate) const TEST_PANICS: &str = "the test panics";
 #[cfg(test)]
@@ -29,5 +34,7 @@ pub(crate) const TEST_STATE_DECODES: &str = "the state just encoded decodes";
 pub(crate) const TEST_LOG_OPENS: &str = "the test's log folder can be made";
 #[cfg(test)]
 pub(crate) const TEST_LOG_READS: &str = "the test's log was written";
+#[cfg(test)]
+pub(crate) const TEST_LAYOUT_REFUSED: &str = "the test plugin has no processor for the layout";
 #[cfg(test)]
 pub(crate) const TEST_LOCK: &str = "no test thread panicked while holding the lock";

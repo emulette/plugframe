@@ -15,7 +15,7 @@ use clack_extensions::configurable_audio_ports::{
     AudioPortRequest, PluginConfigurableAudioPortsImpl,
 };
 use clack_plugin::utils::ClapId;
-use plugframe::wrapper::MAX_CHANNELS;
+use plugframe::Layout;
 
 use crate::ClapPlugin;
 use crate::plugin::{MainThread, Shared};
@@ -33,7 +33,8 @@ impl<P: ClapPlugin> PluginAudioPortsImpl for MainThread<'_, P> {
 
     fn get(&self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
         if P::SIDECHAIN && is_input && index == KEY_PORT {
-            let channels = self.shared.key.channels.load(Ordering::Relaxed) as u32;
+            let key = self.shared.instance.prepared().bus.key;
+            let channels = key.map_or(0, Layout::channels) as u32;
             writer.set(&AudioPortInfo {
                 id: KEY_ID,
                 name: b"Sidechain",
@@ -47,7 +48,7 @@ impl<P: ClapPlugin> PluginAudioPortsImpl for MainThread<'_, P> {
         if index != 0 {
             return;
         }
-        let channels = self.shared.instance.prepared().bus.channels as u32;
+        let channels = self.shared.instance.prepared().bus.layout.channels() as u32;
         writer.set(&AudioPortInfo {
             id: PORT_ID,
             name: if is_input { b"Input" } else { b"Output" },
@@ -61,20 +62,16 @@ impl<P: ClapPlugin> PluginAudioPortsImpl for MainThread<'_, P> {
 
 impl<P: ClapPlugin> PluginConfigurableAudioPortsImpl for MainThread<'_, P> {
     fn can_apply_configuration(&self, list: &[AudioPortRequest<'_>]) -> bool {
-        requested(list, P::SIDECHAIN).is_some()
+        self.taken(list).is_some()
     }
 
     fn apply_configuration(&self, list: &[AudioPortRequest<'_>]) -> bool {
-        let Some(requested) = requested(list, P::SIDECHAIN) else {
+        let Some(requested) = self.taken(list) else {
             return false;
         };
-        if let Some(channels) = requested.main {
-            self.shared.instance.set_channels(channels);
-        }
-        if let Some(channels) = requested.key {
-            self.shared.key.channels.store(channels, Ordering::Relaxed);
-        }
-        true
+        let instance = &self.shared.instance;
+        requested.main.is_none_or(|main| instance.set_layout(main))
+            && requested.key.is_none_or(|key| instance.set_key(key))
     }
 }
 
@@ -111,17 +108,39 @@ fn set_active<P: ClapPlugin>(
     index == 0 && active
 }
 
-/// The channels a configuration asks for: the main ports', the same for both, and the key's.
-#[cfg_attr(test, derive(Debug, PartialEq))]
-struct Requested {
-    main: Option<usize>,
-    key: Option<usize>,
+impl<P: ClapPlugin> MainThread<'_, P> {
+    /// The layouts `list` asks for, where the plugin takes them all.
+    fn taken(&self, list: &[AudioPortRequest<'_>]) -> Option<Requested> {
+        let instance = &self.shared.instance;
+        requested(list, P::SIDECHAIN).filter(|requested| {
+            requested
+                .main
+                .is_none_or(|main| instance.takes_layout(main))
+                && requested.key.is_none_or(|key| instance.takes_key(key))
+        })
+    }
 }
 
-/// The channels the requests ask for, mono or stereo: the same for every request for a main port, and the key's
-/// port's own where the plugin has one, `sidechain`; `None` for anything else, or no request.
+/// The layouts a configuration asks for: the main ports', the same for both, and the key's.
+#[cfg_attr(test, derive(Debug, PartialEq))]
+struct Requested {
+    main: Option<Layout>,
+    key: Option<Layout>,
+}
+
+/// The layout of a port of `count` channels, mono or stereo.
+fn layout(count: u32) -> Option<Layout> {
+    match count {
+        1 => Some(Layout::Mono),
+        2 => Some(Layout::Stereo),
+        _ => None,
+    }
+}
+
+/// The layouts the requests ask for, mono or stereo: the same for every request for a main port, and the key's port's
+/// own where the plugin has one, `sidechain`; `None` for anything else, or no request.
 fn requested(list: &[AudioPortRequest<'_>], sidechain: bool) -> Option<Requested> {
-    let mut asked = Requested {
+    let mut requested = Requested {
         main: None,
         key: None,
     };
@@ -131,21 +150,18 @@ fn requested(list: &[AudioPortRequest<'_>], sidechain: bool) -> Option<Requested
         let typed_as_count = details
             .port_type()
             .is_none_or(|kind| Some(kind) == AudioPortType::from_channel_count(count));
-        if !(1..=MAX_CHANNELS as u32).contains(&count) || !typed_as_count {
-            return None;
-        }
-        let count = count as usize;
-        let channels = match request.port_index() {
-            0 => &mut asked.main,
-            KEY_PORT if sidechain && request.is_input() => &mut asked.key,
+        let layout = layout(count).filter(|_| typed_as_count)?;
+        let asked = match request.port_index() {
+            0 => &mut requested.main,
+            KEY_PORT if sidechain && request.is_input() => &mut requested.key,
             _ => return None,
         };
-        if channels.is_some_and(|channels| channels != count) {
+        if asked.is_some_and(|asked| asked != layout) {
             return None;
         }
-        *channels = Some(count);
+        *asked = Some(layout);
     }
-    (asked.main.is_some() || asked.key.is_some()).then_some(asked)
+    (requested.main.is_some() || requested.key.is_some()).then_some(requested)
 }
 
 #[cfg(test)]
@@ -170,8 +186,8 @@ mod tests {
         assert_eq!(
             requested(&both, true),
             Some(Requested {
-                main: Some(2),
-                key: Some(1),
+                main: Some(Layout::Stereo),
+                key: Some(Layout::Mono),
             })
         );
         // A plugin without a key input has no second port.

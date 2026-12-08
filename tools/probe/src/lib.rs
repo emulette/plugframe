@@ -146,7 +146,7 @@ impl Plugin for Probe {
                 RAMP_SECONDS,
                 setup.sample_rate,
             ),
-            lines: vec![vec![0.0; latency + 1]; setup.channels],
+            lines: vec![vec![0.0; latency + 1]; setup.layout.channels()],
             position: 0,
             seen: Arc::clone(&self.seen),
             reduction: 0.0,
@@ -291,6 +291,7 @@ plugframe_glue::export!(Probe);
 
 #[cfg(test)]
 mod tests {
+    use plugframe::Layout;
     use plugframe::testing::TestHost;
 
     use super::*;
@@ -300,7 +301,7 @@ mod tests {
         let host = TestHost::<Probe>::new();
         host.give_host_context();
         let mut analysis = host.plugin().analysis().expect(errors::TEST_ANALYSIS);
-        assert!(analysis.begin_clip(48_000.0, 1));
+        assert!(analysis.begin_clip(48_000.0, Layout::Mono));
         analysis.add(&[&[0.5, -0.25]]);
         analysis.end_clip();
         analysis.end_run();

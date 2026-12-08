@@ -134,7 +134,8 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             self.active.apply_changes(parameters);
             return Err(PluginError::Message(errors::SAMPLES_NOT_F32));
         };
-        let mut buffers: [&mut [f32]; MAX_CHANNELS] = [&mut [], &mut []];
+        let mut buffers: [&mut [f32]; MAX_CHANNELS] =
+            std::array::from_fn(|_| <&mut [f32]>::default());
         let mut taken = 0;
         for pair in channels {
             let output: &mut [f32] = match pair {
@@ -197,7 +198,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             self.active.hold_key(None);
             return;
         };
-        let mut key: [&[f32]; 2] = [&[], &[]];
+        let mut key: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
         let mut taken = 0;
         for (slot, samples) in key.iter_mut().zip(channels.iter()) {
             *slot = samples;

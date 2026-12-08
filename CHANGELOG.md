@@ -5,6 +5,28 @@ All notable changes to plugframe are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `Layout` and `Speaker`: the speaker layouts from mono to 9.1.6, each with its channels in plugframe's one order, and the speaker each channel feeds (`Layout::speakers`, `Layout::index`).
+- `Plugin::LAYOUTS` lists the layouts the main input and output take, the same in and out; mono and stereo by default. A host that chooses none gets stereo where the plugin takes it, or else the first. A plugin that lists none, or one twice, does not build.
+- `Setup::key` gives the layout of the key input the host chose, for a plugin with one: mono, stereo or one of `Plugin::LAYOUTS`.
+- `testing::TestHost::with_layout` and `with_key` set the main and key layouts, as a host does before processing; each panics on a layout the plugin does not take.
+
+### Changed
+
+- `Setup::layout` replaces `Setup::channels`: a block has the layout's channels, in its order. `Setup` is `#[non_exhaustive]`.
+- `Analysis::begin_clip` takes the clip's `Layout` in place of its channel count: the first of `Plugin::LAYOUTS` with as many channels as the clip, and a clip none has as many of is not begun.
+- A key input takes mono, stereo and the plugin's `LAYOUTS`, and `Block::key` gives its channels in `Setup::key`'s layout.
+- `wrapper::MAX_CHANNELS` is 16, and `wrapper::Bus` holds the main and key layouts; `wrapper::Instance::set_layout` and `set_key` set them, and refuse one the plugin does not take (`takes_layout`, `takes_key`). `wrapper::Instance::layout_of` gives the layout of a clip of so many channels.
+- `Bypassable::new` takes the key's channels, for which it holds a block's key.
+- `plugframe_glue::Glued::layout_of` gives the layout of an analysis clip of so many channels.
+
+### Removed
+
+- `testing::TestHost::with_channels`, `wrapper::Instance::set_channels` and `wrapper::Bus::channels`: use `with_layout`, `set_layout` and `Bus::layout`.
+
 ## [0.1.10] - 2026-12-08
 
 ### Changed

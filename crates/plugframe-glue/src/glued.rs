@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use plugframe::wrapper::{AudioSlot, Instance, Processing, Restored};
 use plugframe::{
-    Analysis, Editor, EditorContext, HostEdits, Parameters, Plugin, Preset, ProcessMode, Role,
-    StateKind, Tail, Transport,
+    Analysis, Editor, EditorContext, HostEdits, Layout, Parameters, Plugin, Preset, ProcessMode,
+    Role, StateKind, Tail, Transport,
 };
 
 /// What the glue does with an instance, whatever its plugin. The glue calls it from its host's threads through a raw
@@ -70,6 +70,8 @@ pub trait Glued {
     fn host_context(&self, host: Rc<dyn HostEdits>);
     /// The instance's analysis, made the first time; `None` for a plugin without one.
     fn analysis(&self) -> RefMut<'_, Option<Box<dyn Analysis>>>;
+    /// The layout of a clip of `channels` channels: the first of the plugin's with as many; `None` where none has.
+    fn layout_of(&self, channels: usize) -> Option<Layout>;
 }
 
 /// An instance of `P` and its audio thread's side.
@@ -110,10 +112,14 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn prepare(&self, sample_rate: f64, channels: usize, max_frames: usize) -> bool {
         self.audio.set(None);
-        if !(sample_rate >= 1.0 && sample_rate.is_finite()) || !(1..=2).contains(&channels) {
+        let layout = match channels {
+            1 => Layout::Mono,
+            2 => Layout::Stereo,
+            _ => return false,
+        };
+        if !(sample_rate >= 1.0 && sample_rate.is_finite()) || !self.instance.set_layout(layout) {
             return false;
         }
-        self.instance.set_channels(channels);
         self.instance.set_up(Processing {
             sample_rate,
             max_frames: max_frames.max(1),
@@ -248,5 +254,9 @@ impl<P: Plugin> Glued for Glue<P> {
             *analysis = self.instance.plugin.analysis();
         }
         analysis
+    }
+
+    fn layout_of(&self, channels: usize) -> Option<Layout> {
+        self.instance.layout_of(channels)
     }
 }

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use plugframe::{Analysis, EditorContext};
+use plugframe::{Analysis, EditorContext, Layout};
 
 use crate::GAIN;
 
@@ -69,7 +69,7 @@ impl ClipPeak {
 }
 
 impl Analysis for ClipPeak {
-    fn begin_clip(&mut self, _sample_rate: f64, _channels: usize) -> bool {
+    fn begin_clip(&mut self, _sample_rate: f64, _layout: Layout) -> bool {
         self.peak = 0.0;
         true
     }

@@ -4,13 +4,16 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::errors;
+use crate::layout::{self, Layout};
 use crate::plugin::{ProcessMode, Setup};
 
-/// The channels of the main input and output.
+/// The layouts of the main input and output, and of the key input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bus {
-    /// 1 or 2.
-    pub channels: usize,
+    /// The main input's and output's, one of the plugin's `LAYOUTS`.
+    pub layout: Layout,
+    /// The key input's, for a plugin with one: mono, stereo or one of its `LAYOUTS`.
+    pub key: Option<Layout>,
 }
 
 /// The processing a host set up, before it starts.
@@ -27,30 +30,18 @@ pub struct Processing {
 /// The buses, and the processing once the host set it up.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Prepared {
-    /// The main buses.
+    /// The buses' layouts.
     pub bus: Bus,
     /// The processing the host set up; `None` until it does.
     pub processing: Option<Processing>,
 }
 
-impl Default for Prepared {
-    /// Stereo, processing not set up.
-    fn default() -> Self {
-        Self {
-            bus: Bus {
-                channels: MAX_CHANNELS,
-            },
-            processing: None,
-        }
-    }
-}
-
-/// The most channels a bus has: stereo.
-pub const MAX_CHANNELS: usize = 2;
+/// The most channels a bus has: 9.1.6's.
+pub const MAX_CHANNELS: usize = layout::MAX_CHANNELS;
 
 /// What the host set an instance's processing up with, and the latency it was last told: the instance's, which its
 /// editor's context reads.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Configured {
     prepared: Mutex<Prepared>,
     /// The latency the host was last told, in samples.
@@ -58,6 +49,17 @@ pub(crate) struct Configured {
 }
 
 impl Configured {
+    /// The buses `bus`, processing not set up.
+    pub(crate) fn new(bus: Bus) -> Self {
+        Self {
+            prepared: Mutex::new(Prepared {
+                bus,
+                processing: None,
+            }),
+            latency: AtomicU32::new(0),
+        }
+    }
+
     pub(crate) fn prepared(&self) -> Prepared {
         *self.prepared.lock().expect(errors::PREPARED_LOCK)
     }
@@ -82,7 +84,8 @@ impl Prepared {
         self.processing.map(|processing| Setup {
             sample_rate: processing.sample_rate,
             max_frames: processing.max_frames,
-            channels: self.bus.channels,
+            layout: self.bus.layout,
+            key: self.bus.key,
             mode: processing.mode,
         })
     }

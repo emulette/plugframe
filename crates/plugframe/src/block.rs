@@ -104,7 +104,7 @@ impl<'a, 'b> Block<'a, 'b> {
         self
     }
 
-    /// The key input's channels, one or two, as the host chose, read-only and in step with the block, not delayed by
+    /// The key input's channels, in the layout `Setup::key` gives, read-only and in step with the block, not delayed by
     /// the latency: a processor that looks ahead delays the key as it delays the main input. `None` for a plugin
     /// without a key input (`Plugin::SIDECHAIN`), and while the host gives no key: the user picked none, or the host
     /// turned it off. A key that is there may be silent, which is the processor's to see; one that is not is for the

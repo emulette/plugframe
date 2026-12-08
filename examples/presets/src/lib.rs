@@ -160,7 +160,7 @@ impl Plugin for Saturator {
             )),
             mix: ramp((parameters.value(MIX) / 100.0) as f32),
             output: ramp(linear(parameters.value(OUTPUT))),
-            low_pass: vec![0.0; setup.channels],
+            low_pass: vec![0.0; setup.layout.channels()],
         })
     }
 

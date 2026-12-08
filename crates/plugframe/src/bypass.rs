@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::block::{Block, Transport};
 use crate::denormals::Flushed;
+use crate::layout::MAX_CHANNELS;
 use crate::parameters::Parameters;
 use crate::plugin::{ProcessMode, Processor};
 
@@ -28,8 +29,6 @@ const CHANGES: usize = 1024;
 /// How far a block's position may be from where the last one ended and still follow on: hosts that give the position in
 /// seconds round it to a sample.
 const POSITION_SLACK: i64 = 1;
-/// The most channels a key input has: stereo.
-const MAX_KEY_CHANNELS: usize = 2;
 
 /// Where the last block left the transport.
 #[derive(Clone, Copy)]
@@ -95,11 +94,13 @@ pub struct Bypassable<T: Processor> {
 }
 
 impl<T: Processor> Bypassable<T> {
-    /// `processor` for `channels` channels lagging `latency` samples, at `sample_rate`, bypassed from the start if
-    /// `bypassed`. Allocates; make it before processing starts.
+    /// `processor` for `channels` channels and a key of `key_channels`, none for a plugin without a key input, lagging
+    /// `latency` samples, at `sample_rate`, bypassed from the start if `bypassed`. Allocates; make it before processing
+    /// starts.
     pub fn new(
         processor: T,
         channels: usize,
+        key_channels: usize,
         latency: u32,
         max_frames: usize,
         sample_rate: f64,
@@ -118,18 +119,18 @@ impl<T: Processor> Bypassable<T> {
             changes: Vec::with_capacity(CHANGES),
             given: 0,
             reduction: 0.0,
-            key: vec![vec![0.0; max_frames.max(1)]; MAX_KEY_CHANNELS],
+            key: vec![vec![0.0; max_frames.max(1)]; key_channels.min(MAX_CHANNELS)],
             held: None,
         }
     }
 
     /// Holds `key`, the key input's channels, for the next block, copied out of the host's buffers, which it may give
     /// for the output too: call it before writing the output. `None`, or no channels, for a block without a key. The
-    /// key's frames past the most a block has here are none of it, as are its channels past the second. Allocates
-    /// nothing.
+    /// key's frames past the most a block has here are none of it, as are its channels past those it was made for.
+    /// Allocates nothing.
     pub fn hold_key(&mut self, key: Option<&[&[f32]]>) {
         self.held = key.filter(|key| !key.is_empty()).map(|key| {
-            let channels = key.len().min(MAX_KEY_CHANNELS);
+            let channels = key.len().min(self.key.len());
             let capacity = self.key.first().map_or(0, Vec::len);
             let frames = key[..channels]
                 .iter()
@@ -197,7 +198,8 @@ impl<T: Processor> Bypassable<T> {
     }
 
     /// Processes `channels` in place, in parts no longer than the blocks it was made for and split at the host's
-    /// parameter changes (`change_at`), with denormals flushed to zero. Allocates nothing.
+    /// parameter changes (`change_at`), with denormals flushed to zero; channels past those it was made for, or past a
+    /// layout's most, are left as they are. Allocates nothing.
     pub fn process(
         &mut self,
         channels: &mut [&mut [f32]],
@@ -209,7 +211,7 @@ impl<T: Processor> Bypassable<T> {
         if self.reset_request.as_ref().is_some_and(ResetRequest::take) {
             self.reset();
         }
-        let count = channels.len().min(self.lines.len());
+        let count = channels.len().min(self.lines.len()).min(MAX_CHANNELS);
         let frames = channels.first().map_or(0, |channel| channel.len());
         let part = self.delayed.first().map_or(1, Vec::len);
         let mut starts_over = self.starts_over(&transport);
@@ -249,17 +251,18 @@ impl<T: Processor> Bypassable<T> {
             }
             let bypassed = parameters.bypassed();
             self.delay(&channels[..count], start, end);
-            let mut slices: [&mut [f32]; 2] = [&mut [], &mut []];
+            let mut slices: [&mut [f32]; MAX_CHANNELS] =
+                std::array::from_fn(|_| <&mut [f32]>::default());
             for (slot, channel) in slices.iter_mut().zip(channels.iter_mut()) {
                 *slot = &mut channel[start..end];
             }
             let transport = self.advanced(transport, start);
-            let mut delayed: [&[f32]; 2] = [&[], &[]];
+            let mut delayed: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
             for (slot, line) in delayed.iter_mut().zip(&self.delayed) {
                 *slot = &line[..end - start];
             }
             // The key's frames of the part, where the key held reaches them.
-            let mut key: [&[f32]; MAX_KEY_CHANNELS] = [&[], &[]];
+            let mut key: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
             let held = self.held.filter(|&(_, frames)| end <= frames);
             if let Some((channels, _)) = held {
                 for (slot, line) in key.iter_mut().zip(&self.key).take(channels) {
@@ -402,7 +405,7 @@ mod tests {
         let parameters = Parameters::new(&LIST);
         parameters.set_normalized(parameters.bypass_index(), f64::from(u8::from(bypassed)));
         let mut processor =
-            Bypassable::new(Inverted { line: [0.0; 2] }, 1, 2, 3, 48_000.0, bypassed);
+            Bypassable::new(Inverted { line: [0.0; 2] }, 1, 0, 2, 3, 48_000.0, bypassed);
         play(&mut processor, &parameters, input)
     }
 
@@ -455,6 +458,7 @@ mod tests {
         let processor = Bypassable::new(
             Levels(Vec::with_capacity(64)),
             1,
+            0,
             0,
             max_frames,
             48_000.0,
@@ -526,7 +530,7 @@ mod tests {
         let parameters = Parameters::new(&LIST);
         let bypass = parameters.bypass_index();
         // A step short of instant: the crossfade takes one sample at a rate of 100 Hz.
-        let mut processor = Bypassable::new(Inverted { line: [0.0; 2] }, 1, 0, 8, 100.0, false);
+        let mut processor = Bypassable::new(Inverted { line: [0.0; 2] }, 1, 0, 0, 8, 100.0, false);
         processor.change_at(&parameters, bypass, 2, 1.0);
         assert_eq!(
             play(&mut processor, &parameters, &[1.0, 2.0, 3.0, 4.0]),
@@ -552,7 +556,7 @@ mod tests {
     #[test]
     fn a_block_s_gain_reduction_is_the_most_of_its_parts_heard() {
         let parameters = Parameters::new(&LEVEL);
-        let mut processor = Bypassable::new(Reducing(0.0), 1, 0, 64, 48_000.0, false);
+        let mut processor = Bypassable::new(Reducing(0.0), 1, 0, 0, 64, 48_000.0, false);
         let play = |processor: &mut Bypassable<Reducing>| {
             let mut samples = [0.0; 32];
             process(processor, &mut [samples.as_mut_slice()], &parameters);
@@ -589,7 +593,7 @@ mod tests {
     fn the_key_is_held_from_before_the_output_is_written_and_split_with_the_block() {
         let parameters = Parameters::new(&LEVEL);
         let mut processor =
-            Bypassable::new(Keyed(Vec::with_capacity(8)), 2, 0, 64, 48_000.0, false);
+            Bypassable::new(Keyed(Vec::with_capacity(8)), 2, 2, 0, 64, 48_000.0, false);
         // A mono key, beside a stereo main input, in a buffer the host gives for the output too.
         let mut shared: Vec<f32> = (0..16).map(|frame| frame as f32).collect();
         processor.hold_key(Some(&[&shared[..]]));
@@ -614,7 +618,8 @@ mod tests {
     #[test]
     fn a_stereo_key_reaches_a_mono_processor_and_no_key_is_none() {
         let parameters = Parameters::new(&LIST);
-        let mut processor = Bypassable::new(Keyed(Vec::with_capacity(4)), 1, 0, 8, 48_000.0, false);
+        let mut processor =
+            Bypassable::new(Keyed(Vec::with_capacity(4)), 1, 2, 0, 8, 48_000.0, false);
         let (left, right) = ([1.0; 4], [2.0; 4]);
         let play = |processor: &mut Bypassable<Keyed>, key: Option<&[&[f32]]>| {
             let mut samples = [0.0; 4];
@@ -631,7 +636,8 @@ mod tests {
     fn a_block_longer_than_the_key_held_has_no_key_past_it() {
         // A host block longer than the most it set up for: the key's frames past that are none of it.
         let parameters = Parameters::new(&LIST);
-        let mut processor = Bypassable::new(Keyed(Vec::with_capacity(4)), 1, 0, 4, 48_000.0, false);
+        let mut processor =
+            Bypassable::new(Keyed(Vec::with_capacity(4)), 1, 2, 0, 4, 48_000.0, false);
         let key = [3.0; 6];
         processor.hold_key(Some(&[&key[..]]));
         let mut samples = [0.0; 6];
@@ -654,7 +660,7 @@ mod tests {
     fn a_block_starts_over_after_a_reset_a_start_or_a_jump_and_otherwise_follows_on() {
         let parameters = Parameters::new(&LIST);
         let mut processor =
-            Bypassable::new(Starts(Vec::with_capacity(16)), 1, 0, 4, 48_000.0, false);
+            Bypassable::new(Starts(Vec::with_capacity(16)), 1, 0, 0, 4, 48_000.0, false);
         let mut samples = [0.0; 4];
         let mut play = |processor: &mut Bypassable<Starts>,
                         playing: bool,
@@ -709,7 +715,7 @@ mod tests {
         let parameters = Parameters::new(&LIST);
         // Parts of 24 frames at 48 kHz and 120 BPM: a quarter note is 24,000 frames, so each part is 1/1000 of one.
         let mut processor =
-            Bypassable::new(Beats(Vec::with_capacity(4)), 1, 0, 24, 48_000.0, false);
+            Bypassable::new(Beats(Vec::with_capacity(4)), 1, 0, 0, 24, 48_000.0, false);
         let mut samples = [0.0; 48];
         let transport = Transport {
             playing: true,
@@ -741,7 +747,7 @@ mod tests {
     #[test]
     fn the_processor_runs_with_denormals_flushed() {
         let parameters = Parameters::new(&LIST);
-        let mut processor = Bypassable::new(Denormal(None), 1, 0, 4, 48_000.0, false);
+        let mut processor = Bypassable::new(Denormal(None), 1, 0, 0, 4, 48_000.0, false);
         let mut samples = [0.0; 4];
         process(&mut processor, &mut [&mut samples], &parameters);
         assert_eq!(processor.processor.0, Some(true));
@@ -754,7 +760,7 @@ mod tests {
             let parameters = Parameters::new(&LIST);
             parameters.set_normalized(parameters.bypass_index(), f64::from(u8::from(bypassed)));
             let mut processor =
-                Bypassable::new(Inverted { line: [0.0; 2] }, 1, 2, 3, 48_000.0, bypassed);
+                Bypassable::new(Inverted { line: [0.0; 2] }, 1, 0, 2, 3, 48_000.0, bypassed);
             play(&mut processor, &parameters, &input);
             processor.reset();
             assert_eq!(
@@ -798,7 +804,7 @@ mod tests {
     #[test]
     fn the_delayed_input_is_in_step_with_the_latency_across_split_parts() {
         let parameters = Parameters::new(&LIST);
-        let mut processor = Bypassable::new(Dry, 1, 2, 3, 48_000.0, false);
+        let mut processor = Bypassable::new(Dry, 1, 0, 2, 3, 48_000.0, false);
         let mut samples = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
         process(&mut processor, &mut [samples.as_mut_slice()], &parameters);
         assert_eq!(samples, [0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
@@ -809,7 +815,7 @@ mod tests {
         let parameters = Parameters::new(&LIST);
         let request = ResetRequest::default();
         let mut processor =
-            Bypassable::new(Starts(Vec::with_capacity(8)), 1, 0, 4, 48_000.0, false)
+            Bypassable::new(Starts(Vec::with_capacity(8)), 1, 0, 0, 4, 48_000.0, false)
                 .with_reset_request(request.clone());
         let mut samples = [0.0; 4];
         let mut play = |processor: &mut Bypassable<Starts>| {
@@ -827,7 +833,8 @@ mod tests {
     fn after_a_jump_the_bypass_s_delayed_input_starts_from_silence() {
         let parameters = Parameters::new(&LIST);
         parameters.set_normalized(parameters.bypass_index(), 1.0);
-        let mut processor = Bypassable::new(Inverted { line: [0.0; 2] }, 1, 2, 3, 48_000.0, true);
+        let mut processor =
+            Bypassable::new(Inverted { line: [0.0; 2] }, 1, 0, 2, 3, 48_000.0, true);
         let play = |processor: &mut Bypassable<Inverted>, position: i64| {
             let mut samples = [1.0, 2.0, 3.0];
             let transport = Transport {

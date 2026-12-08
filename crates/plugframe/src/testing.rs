@@ -44,6 +44,8 @@ use std::sync::Arc;
 
 use crate::block::Transport;
 use crate::editor::{EditorContext, HostEdits, NoHost};
+use crate::errors;
+use crate::layout::Layout;
 use crate::parameters::Parameters;
 use crate::plugin::{Plugin, PluginError, ProcessMode, Role, StateKind, Tail};
 use crate::preset::Preset;
@@ -51,9 +53,9 @@ use crate::preset::Preset;
 pub use crate::wrapper::Restored;
 use crate::wrapper::{Active, Instance, Processing};
 
-/// One instance of `P`, as a host holds it: stereo unless `with_channels` says otherwise, its editor's edits reaching
-/// the host `with_host` gives, or none. It processes through a shared reference, so that a test may hold what the
-/// plugin shows, as its meters, while it processes.
+/// One instance of `P`, as a host holds it: in the layout a host that chooses none gets unless `with_layout` says
+/// otherwise, its editor's edits reaching the host `with_host` gives, or none. It processes through a shared reference,
+/// so that a test may hold what the plugin shows, as its meters, while it processes.
 pub struct TestHost<P: Plugin> {
     instance: Instance<P>,
     host: Rc<dyn HostEdits>,
@@ -68,7 +70,7 @@ impl<P: Plugin> Default for TestHost<P> {
 }
 
 impl<P: Plugin> TestHost<P> {
-    /// A new instance, stereo, its parameters where the plugin's `initial_values` sets them, and its edits reaching no
+    /// A new instance, in the layout a host that chooses none gets, its parameters where the plugin's `initial_values` sets them, and its edits reaching no
     /// host: they set the parameters alone.
     pub fn new() -> Self {
         Self::holding(Instance::new())
@@ -88,9 +90,32 @@ impl<P: Plugin> TestHost<P> {
         }
     }
 
-    /// The instance with `channels` main channels, mono or stereo, as a host sets its buses before processing.
-    pub fn with_channels(self, channels: usize) -> Self {
-        self.instance.set_channels(channels);
+    /// The instance with its main input and output in `layout`, as a host sets its buses before processing.
+    ///
+    /// # Panics
+    ///
+    /// If the plugin does not take `layout`, not one of its `LAYOUTS`, as a host's would be refused.
+    pub fn with_layout(self, layout: Layout) -> Self {
+        assert!(
+            self.instance.set_layout(layout),
+            "{}: {layout:?}",
+            errors::LAYOUT_REFUSED
+        );
+        self
+    }
+
+    /// The instance with its key input in `key`, as a host sets its buses before processing; stereo until then.
+    ///
+    /// # Panics
+    ///
+    /// If the plugin does not take `key`: it has no key input (`Plugin::SIDECHAIN`), or `key` is neither mono, stereo
+    /// nor one of its `LAYOUTS`, as a host's would be refused.
+    pub fn with_key(self, key: Layout) -> Self {
+        assert!(
+            self.instance.set_key(key),
+            "{}: {key:?}",
+            errors::KEY_LAYOUT_REFUSED
+        );
         self
     }
 
@@ -410,7 +435,7 @@ mod tests {
 
     #[test]
     fn a_test_host_processes_blocks_with_the_key_and_reads_the_gain_reduction() {
-        let host = TestHost::<Tested>::new().with_channels(1);
+        let host = TestHost::<Tested>::new().with_layout(Layout::Mono);
         host.set_role(Role::AudioSuite);
         assert_eq!(
             host.plugin()
@@ -436,7 +461,10 @@ mod tests {
         // The editor's context reads the set-up and the latency.
         let context = host.editor_context();
         assert_eq!(context.latency(), Some(0));
-        assert_eq!(context.setup().map(|setup| setup.channels), Some(1));
+        assert_eq!(
+            context.setup().map(|setup| setup.layout),
+            Some(Layout::Mono)
+        );
     }
 
     /// `Tested`'s processor, without a key input.
@@ -464,7 +492,7 @@ mod tests {
 
     #[test]
     fn a_plugin_without_a_key_input_gets_no_key() {
-        let host = TestHost::<Unkeyed>::new().with_channels(1);
+        let host = TestHost::<Unkeyed>::new().with_layout(Layout::Mono);
         assert_eq!(
             host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
             Some(0)
@@ -525,7 +553,7 @@ mod tests {
 
     #[test]
     fn a_test_host_processes_while_the_test_holds_the_plugin() {
-        let host = TestHost::<Started>::at_defaults().with_channels(1);
+        let host = TestHost::<Started>::at_defaults().with_layout(Layout::Mono);
         // Held across the processing, as a test holds the meters a plugin shows.
         let parameters = host.parameters();
         assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
@@ -601,5 +629,182 @@ mod tests {
             ]
         );
         assert!(recording.take().is_empty());
+    }
+
+    /// Adds each channel's index to it, and the key's channel of the same index, where the key has one.
+    struct Marked;
+
+    impl Processor for Marked {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let key = block.key();
+            for (index, channel) in block.channels().iter_mut().enumerate() {
+                let keyed = key.and_then(|key| key.get(index));
+                for (frame, sample) in channel.iter_mut().enumerate() {
+                    *sample += index as f32 + keyed.map_or(0.0, |keyed| keyed[frame]);
+                }
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// Takes 5.1, 7.1.4 and 9.1.6 and a key, lags by the delay, and has no processor for 9.1.6 with a 5.1 key.
+    struct Surround;
+
+    impl Plugin for Surround {
+        const NAME: &'static str = "Surround";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+        const LAYOUTS: &'static [Layout] =
+            &[Layout::Surround51, Layout::Surround714, Layout::Surround916];
+        const SIDECHAIN: bool = true;
+        type Processor = Marked;
+
+        fn new() -> Self {
+            Surround
+        }
+
+        fn processor(
+            &self,
+            setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Marked, PluginError> {
+            if (setup.layout, setup.key) == (Layout::Surround916, Some(Layout::Surround51)) {
+                return Err(errors::TEST_LAYOUT_REFUSED.into());
+            }
+            Ok(Marked)
+        }
+
+        fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
+            parameters.value(DELAY) as u32
+        }
+    }
+
+    #[test]
+    fn a_test_host_processes_each_channel_of_a_surround_layout() {
+        // Without stereo among its layouts, a host that chooses none gets the first.
+        let host = TestHost::<Surround>::new();
+        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
+        let setup = host.editor_context().setup();
+        assert_eq!(
+            setup.map(|setup| (setup.layout, setup.key)),
+            Some((Layout::Surround51, Some(Layout::Stereo)))
+        );
+        for layout in [Layout::Surround51, Layout::Surround714, Layout::Surround916] {
+            let host = TestHost::<Surround>::new().with_layout(layout);
+            assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
+            let mut samples = vec![[1.0f32; 4]; layout.channels()];
+            let mut channels: Vec<&mut [f32]> =
+                samples.iter_mut().map(|channel| &mut channel[..]).collect();
+            host.process(&mut channels, Transport::default());
+            for (index, channel) in samples.iter().enumerate() {
+                assert_eq!(
+                    *channel,
+                    [1.0 + index as f32; 4],
+                    "{layout:?}, channel {index}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_surround_key_reaches_the_processor_in_its_layout() {
+        let host = TestHost::<Surround>::new()
+            .with_layout(Layout::Surround51)
+            .with_key(Layout::Surround51);
+        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
+        assert_eq!(
+            host.editor_context().setup().and_then(|setup| setup.key),
+            Some(Layout::Surround51)
+        );
+        let key: Vec<[f32; 4]> = (0..6).map(|index| [10.0 * index as f32; 4]).collect();
+        let key: Vec<&[f32]> = key.iter().map(|channel| &channel[..]).collect();
+        let mut samples = [[1.0f32; 4]; 6];
+        let mut channels: Vec<&mut [f32]> =
+            samples.iter_mut().map(|channel| &mut channel[..]).collect();
+        host.process_keyed(&mut channels, Some(&key), Transport::default());
+        for (index, channel) in samples.iter().enumerate() {
+            assert_eq!(*channel, [1.0 + 11.0 * index as f32; 4], "channel {index}");
+        }
+    }
+
+    #[test]
+    fn a_mono_key_reaches_a_surround_processor() {
+        // Pro Tools' key: mono, whatever the main layout.
+        let host = TestHost::<Surround>::new()
+            .with_layout(Layout::Surround714)
+            .with_key(Layout::Mono);
+        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
+        assert_eq!(
+            host.editor_context().setup().and_then(|setup| setup.key),
+            Some(Layout::Mono)
+        );
+        let key = [10.0f32; 4];
+        let mut samples = [[1.0f32; 4]; 12];
+        let mut channels: Vec<&mut [f32]> =
+            samples.iter_mut().map(|channel| &mut channel[..]).collect();
+        host.process_keyed(&mut channels, Some(&[&key]), Transport::default());
+        assert_eq!(samples[0], [11.0; 4], "the key's one channel on the first");
+        for (index, channel) in samples.iter().enumerate().skip(1) {
+            assert_eq!(*channel, [1.0 + index as f32; 4], "channel {index}");
+        }
+    }
+
+    #[test]
+    fn the_bypass_passes_each_channel_of_9_1_6_on_delayed_by_the_latency() {
+        let host = TestHost::<Surround>::new().with_layout(Layout::Surround916);
+        host.parameters().set_plain(DELAY, 2.0);
+        let bypass = host.parameters().bypass_index();
+        host.parameters().set_normalized(bypass, 1.0);
+        assert_eq!(
+            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
+            Some(2)
+        );
+        let input = |index: usize, frame: usize| (100 * index + frame + 1) as f32;
+        let mut samples: Vec<Vec<f32>> = (0..16)
+            .map(|index| (0..6).map(|frame| input(index, frame)).collect())
+            .collect();
+        let mut channels: Vec<&mut [f32]> = samples.iter_mut().map(Vec::as_mut_slice).collect();
+        host.process(&mut channels, Transport::default());
+        for (index, channel) in samples.iter().enumerate() {
+            let delayed: Vec<f32> = (0..6)
+                .map(|frame| {
+                    if frame < 2 {
+                        0.0
+                    } else {
+                        input(index, frame - 2)
+                    }
+                })
+                .collect();
+            assert_eq!(*channel, delayed, "channel {index}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "does not take the layout")]
+    fn a_layout_the_plugin_does_not_take_is_refused() {
+        let _host = TestHost::<Surround>::new().with_layout(Layout::Stereo);
+    }
+
+    #[test]
+    #[should_panic(expected = "does not take the key layout")]
+    fn a_key_layout_the_plugin_does_not_take_is_refused() {
+        let _host = TestHost::<Surround>::new().with_key(Layout::Lcr);
+    }
+
+    #[test]
+    #[should_panic(expected = "does not take the key layout")]
+    fn a_plugin_without_a_key_input_takes_no_key_layout() {
+        let _host = TestHost::<Unkeyed>::new().with_key(Layout::Mono);
+    }
+
+    #[test]
+    fn a_layout_the_processor_refuses_does_not_start_processing() {
+        let host = TestHost::<Surround>::new()
+            .with_layout(Layout::Surround916)
+            .with_key(Layout::Surround51);
+        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_err());
+        assert!(!host.is_active());
     }
 }

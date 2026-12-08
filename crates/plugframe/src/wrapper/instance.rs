@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use crate::bypass::{Bypassable, ResetRequest};
 use crate::editor::{EditorContext, HostEdits};
 use crate::errors;
+use crate::layout::{self, Layout};
 use crate::parameters::{self, Parameters};
 use crate::plugin::{Plugin, PluginError, StateKind, Tail};
 use crate::preset;
@@ -35,7 +36,7 @@ pub struct Instance<P: Plugin> {
     pub plugin: P,
     /// The parameters' values, which the processor and the editor share.
     pub parameters: Arc<Parameters>,
-    /// The main buses' channels, what processing was set up with, once it was, and the latency the host was last told,
+    /// The buses' layouts, what processing was set up with, once it was, and the latency the host was last told,
     /// which the editor's context reads too.
     configured: Arc<Configured>,
     /// The editor's requests that the processor start over.
@@ -49,7 +50,7 @@ impl<P: Plugin> Default for Instance<P> {
 }
 
 impl<P: Plugin> Instance<P> {
-    /// A new instance, stereo, its parameters where the plugin's `initial_values` sets them. A plugin two of whose parameters hosts could not tell
+    /// A new instance, in the layout a host that chooses none gets, its parameters where the plugin's `initial_values` sets them. A plugin two of whose parameters hosts could not tell
     /// apart does not build.
     pub fn new() -> Self {
         let instance = Self::at_defaults();
@@ -61,12 +62,16 @@ impl<P: Plugin> Instance<P> {
     pub(crate) fn at_defaults() -> Self {
         const {
             parameters::check(P::PARAMETERS);
+            layout::check(P::LAYOUTS);
             preset::check(P::PARAMETERS, P::PRESETS);
         };
         Self {
             plugin: P::new(),
             parameters: Arc::new(Parameters::new(P::PARAMETERS)),
-            configured: Arc::default(),
+            configured: Arc::new(Configured::new(Bus {
+                layout: layout::default_of(P::LAYOUTS),
+                key: P::SIDECHAIN.then_some(Layout::Stereo),
+            })),
             reset_request: ResetRequest::default(),
         }
     }
@@ -76,10 +81,46 @@ impl<P: Plugin> Instance<P> {
         self.configured.prepared()
     }
 
-    /// Sets the main buses' channels, which the host may change only while processing is not active.
-    pub fn set_channels(&self, channels: usize) {
-        self.configured
-            .change(|prepared| prepared.bus = Bus { channels });
+    /// Whether the plugin's main input and output take `layout`: one of its `LAYOUTS`.
+    pub fn takes_layout(&self, layout: Layout) -> bool {
+        P::LAYOUTS.contains(&layout)
+    }
+
+    /// Whether the plugin's key input takes `key`: a plugin with one (`Plugin::SIDECHAIN`) takes mono, stereo and its
+    /// `LAYOUTS`.
+    pub fn takes_key(&self, key: Layout) -> bool {
+        P::SIDECHAIN && layout::takes_key(P::LAYOUTS, key)
+    }
+
+    /// Sets the main input's and output's layout, which the host may change only while processing is not active;
+    /// whether the plugin takes it (`takes_layout`). A layout it does not take leaves the one it had.
+    pub fn set_layout(&self, layout: Layout) -> bool {
+        let takes = self.takes_layout(layout);
+        if takes {
+            self.configured
+                .change(|prepared| prepared.bus.layout = layout);
+        }
+        takes
+    }
+
+    /// Sets the key input's layout, which the host may change only while processing is not active; whether the
+    /// plugin takes it (`takes_key`). A layout it does not take leaves the one it had.
+    pub fn set_key(&self, key: Layout) -> bool {
+        let takes = self.takes_key(key);
+        if takes {
+            self.configured
+                .change(|prepared| prepared.bus.key = Some(key));
+        }
+        takes
+    }
+
+    /// The layout of a clip of `channels` channels, as a host that tells only how many gives it: the first of the
+    /// plugin's `LAYOUTS` with as many; `None` where none has.
+    pub fn layout_of(&self, channels: usize) -> Option<Layout> {
+        P::LAYOUTS
+            .iter()
+            .copied()
+            .find(|layout| layout.channels() == channels)
     }
 
     /// Notes what the host set processing up with, and the latency it gives, which hosts ask for before activating.
@@ -147,7 +188,8 @@ impl<P: Plugin> Instance<P> {
         let processor = self.plugin.processor(&setup, &parameters)?;
         let active = Bypassable::new(
             processor,
-            setup.channels,
+            setup.layout.channels(),
+            setup.key.map_or(0, Layout::channels),
             latency,
             setup.max_frames,
             setup.sample_rate,
@@ -155,9 +197,9 @@ impl<P: Plugin> Instance<P> {
         )
         .with_reset_request(self.reset_request.clone());
         log::info!(
-            "processing set up: {} Hz, {} channels, blocks of up to {} frames, {:?}, latency {latency}",
+            "processing set up: {} Hz, {:?}, blocks of up to {} frames, {:?}, latency {latency}",
             setup.sample_rate,
-            setup.channels,
+            setup.layout,
             setup.max_frames,
             setup.mode
         );
@@ -409,7 +451,7 @@ mod tests {
         let context = instance.editor_context(Rc::new(crate::editor::NoHost));
         assert_eq!(context.setup(), None);
         assert_eq!(context.latency(), None, "before processing is set up");
-        instance.set_channels(1);
+        assert!(instance.set_layout(Layout::Mono));
         instance.set_up(Processing {
             sample_rate: 48_000.0,
             max_frames: 64,
@@ -420,7 +462,8 @@ mod tests {
             Some(Setup {
                 sample_rate: 48_000.0,
                 max_frames: 64,
-                channels: 1,
+                layout: Layout::Mono,
+                key: None,
                 mode: ProcessMode::Realtime,
             })
         );

@@ -19,6 +19,7 @@ mod bypass;
 mod denormals;
 mod editor;
 mod errors;
+mod layout;
 pub mod logging;
 pub mod panics;
 mod param;
@@ -40,6 +41,7 @@ pub use bypass::{Bypassable, ResetRequest};
 pub use editor::{
     Editor, EditorContext, HostEdits, NoHost, OpenEditor, ParentWindow, ResizeLimits,
 };
+pub use layout::{Layout, Speaker};
 pub use param::{Param, Value};
 pub use parameter::{Automation, Parameter, Range};
 pub use parameters::{BYPASS, Parameters};

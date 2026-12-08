@@ -7,7 +7,7 @@
 
 use std::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use clack_extensions::audio_ports::PluginAudioPorts;
 use clack_extensions::audio_ports_activation::PluginAudioPortsActivation;
@@ -126,17 +126,15 @@ impl<P: ClapPlugin> Shared<'_, P> {
     }
 }
 
-/// The key's port: its channels, and whether the host has it on.
+/// The key's port: whether the host has it on. Its layout is the instance's.
 pub(crate) struct KeyPort {
-    pub(crate) channels: AtomicUsize,
     pub(crate) active: AtomicBool,
 }
 
 impl Default for KeyPort {
-    /// Stereo, and on, as every port is until the host turns it off.
+    /// On, as every port is until the host turns it off.
     fn default() -> Self {
         Self {
-            channels: AtomicUsize::new(2),
             active: AtomicBool::new(true),
         }
     }

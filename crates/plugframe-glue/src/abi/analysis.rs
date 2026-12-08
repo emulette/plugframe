@@ -24,7 +24,8 @@ pub unsafe extern "C" fn plugframe_analysis_run(plugin: *const PfPlugin) {
     });
 }
 
-/// A clip starts; whether it is analysed: not by a plugin without an analysis, nor of more than two channels.
+/// A clip starts; whether it is analysed: not by a plugin without an analysis, nor of channels none of the plugin's
+/// layouts has as many of.
 ///
 /// # Safety
 ///
@@ -36,15 +37,15 @@ pub unsafe extern "C" fn plugframe_analysis_begin(
     channels: u32,
 ) -> bool {
     panics::caught(false, || {
-        let channels = channels as usize;
-        if !(1..=MAX_CHANNELS).contains(&channels) {
-            return false;
-        }
         // SAFETY: the caller passes a live instance.
-        unsafe { glued(plugin) }
+        let glued = unsafe { glued(plugin) };
+        let Some(layout) = glued.layout_of(channels as usize) else {
+            return false;
+        };
+        glued
             .analysis()
             .as_mut()
-            .is_some_and(|analysis| analysis.begin_clip(sample_rate, channels))
+            .is_some_and(|analysis| analysis.begin_clip(sample_rate, layout))
     })
 }
 
@@ -65,7 +66,7 @@ pub unsafe extern "C" fn plugframe_analysis_add(
         if inputs.is_null() || frames == 0 {
             return;
         }
-        let mut slices: [&[f32]; MAX_CHANNELS] = [&[], &[]];
+        let mut slices: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
         for (channel, samples) in slices.iter_mut().enumerate().take(channels) {
             // SAFETY: the caller passes `channels` pointers, each to `frames` readable samples.
             *samples = unsafe { slice::from_raw_parts(*inputs.add(channel), frames as usize) };
@@ -113,15 +114,17 @@ mod tests {
     use std::rc::Rc;
 
     use plugframe::{
-        Analysis, Block, Parameter, Parameters, Plugin, PluginError, Processor, Setup,
+        Analysis, Block, Layout, Parameter, Parameters, Plugin, PluginError, Processor, Setup,
     };
 
     use super::*;
     use crate::abi::plugin::{new, plugframe_free};
 
+    /// What the test plugin's analysis saw: each clip's layout and frames, and the runs begun and ended.
+    type Seen = (Vec<(Layout, usize)>, usize, usize);
+
     thread_local! {
-        /// What the test plugin's analysis saw: each clip's frames, and the runs begun and ended.
-        static SEEN: Rc<RefCell<(Vec<usize>, usize, usize)>> = Rc::default();
+        static SEEN: Rc<RefCell<Seen>> = Rc::default();
     }
 
     struct Counting;
@@ -131,14 +134,14 @@ mod tests {
             SEEN.with(|seen| seen.borrow_mut().1 += 1);
         }
 
-        fn begin_clip(&mut self, _sample_rate: f64, _channels: usize) -> bool {
-            SEEN.with(|seen| seen.borrow_mut().0.push(0));
+        fn begin_clip(&mut self, _sample_rate: f64, layout: Layout) -> bool {
+            SEEN.with(|seen| seen.borrow_mut().0.push((layout, 0)));
             true
         }
 
         fn add(&mut self, channels: &[&[f32]]) {
             SEEN.with(|seen| {
-                if let Some(frames) = seen.borrow_mut().0.last_mut() {
+                if let Some((_, frames)) = seen.borrow_mut().0.last_mut() {
                     *frames += channels[0].len();
                 }
             });
@@ -166,6 +169,8 @@ mod tests {
         const VENDOR: &'static str = "plugframe";
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &[];
+        const LAYOUTS: &'static [Layout] =
+            &[Layout::Stereo, Layout::Surround71, Layout::Surround512];
         type Processor = Passing;
 
         fn new() -> Self {
@@ -186,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn each_clip_reaches_the_analysis_and_more_than_stereo_does_not() {
+    fn each_clip_reaches_the_analysis_in_the_first_layout_with_its_channels() {
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
         unsafe {
             let plugin = new::<Analysed>(c"test".as_ptr());
@@ -197,10 +202,19 @@ mod tests {
             plugframe_analysis_add(plugin, inputs.as_ptr(), 2, 64);
             plugframe_analysis_add(plugin, inputs.as_ptr(), 2, 10);
             plugframe_analysis_end(plugin);
+            // 8 channels are 7.1, listed before 5.1.2; no layout has 6 or 1.
+            assert!(plugframe_analysis_begin(plugin, 48_000.0, 8));
+            plugframe_analysis_end(plugin);
             assert!(!plugframe_analysis_begin(plugin, 48_000.0, 6));
+            assert!(!plugframe_analysis_begin(plugin, 48_000.0, 1));
             plugframe_analysis_end_run(plugin);
             plugframe_free(plugin);
         }
-        SEEN.with(|seen| assert_eq!(*seen.borrow(), (vec![74], 1, 1)));
+        SEEN.with(|seen| {
+            assert_eq!(
+                *seen.borrow(),
+                (vec![(Layout::Stereo, 74), (Layout::Surround71, 0)], 1, 1)
+            );
+        });
     }
 }

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use plugframe::panics;
 use plugframe::wrapper::{AudioSlot, Instance, Restored};
-use plugframe::{Plugin, Preset};
+use plugframe::{Layout, Plugin, Preset};
 use vst3::Steinberg::Vst::RestartFlags_::{kLatencyChanged, kParamValuesChanged};
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
@@ -51,20 +51,11 @@ pub(crate) struct Shared<P: Vst3Plugin> {
 /// at the first preset, and choosing that one applies it.
 const NO_PROGRAM: usize = usize::MAX;
 
-/// The key input's bus, for a plugin with one: its channels, and whether the host turned it on.
+/// The key input's bus, for a plugin with one: whether the host turned it on. Its layout is the instance's.
+#[derive(Default)]
 pub(crate) struct KeyBus {
-    pub(crate) channels: AtomicUsize,
+    /// Off until the host turns it on.
     pub(crate) active: AtomicBool,
-}
-
-impl Default for KeyBus {
-    /// Stereo, off until the host turns it on.
-    fn default() -> Self {
-        Self {
-            channels: AtomicUsize::new(2),
-            active: AtomicBool::new(false),
-        }
-    }
 }
 
 /// The index of the key input's bus among the input buses.
@@ -238,6 +229,7 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
     ) -> tresult {
         panics::caught(kInternalError, || {
             let key = self.is_key_bus(media_type, dir, index);
+            let layouts = self.shared.instance.prepared().bus;
             if media_type != MediaTypes_::kAudio as MediaType
                 || !(index == 0 || key)
                 || bus.is_null()
@@ -250,13 +242,13 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
             bus.direction = dir;
             if key {
                 // Off until the user picks a key.
-                bus.channelCount = self.key.channels.load(Ordering::Relaxed) as i32;
+                bus.channelCount = layouts.key.map_or(0, Layout::channels) as i32;
                 strings::copy_utf16("Sidechain", &mut bus.name);
                 bus.busType = enums::as_i32(BusTypes_::kAux);
                 bus.flags = 0;
                 return kResultOk;
             }
-            bus.channelCount = self.shared.instance.prepared().bus.channels as i32;
+            bus.channelCount = layouts.layout.channels() as i32;
             let name = if dir == BusDirections_::kInput as BusDirection {
                 "Input"
             } else {

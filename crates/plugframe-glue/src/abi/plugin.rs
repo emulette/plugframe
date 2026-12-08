@@ -334,7 +334,7 @@ unsafe fn hold_key(glued: &dyn Glued, key: *const *const f32, channels: u32, fra
         glued.hold_key(None);
         return;
     }
-    let mut channels_key: [&[f32]; MAX_CHANNELS] = [&[], &[]];
+    let mut channels_key: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
     let count = (channels as usize).min(MAX_CHANNELS);
     for (channel, samples) in channels_key.iter_mut().enumerate().take(count) {
         // SAFETY: the caller passes `channels` pointers, each to `frames` samples, which nothing writes while the
@@ -373,7 +373,8 @@ pub unsafe extern "C" fn plugframe_process(
         }
         // SAFETY: the caller passes a live instance, and `key_channels` pointers to `frames` samples or a null `key`.
         unsafe { hold_key(glued(plugin), key, key_channels, frames) };
-        let mut buffers: [&mut [f32]; MAX_CHANNELS] = [&mut [], &mut []];
+        let mut buffers: [&mut [f32]; MAX_CHANNELS] =
+            std::array::from_fn(|_| <&mut [f32]>::default());
         for (channel, samples) in buffers.iter_mut().enumerate().take(channels) {
             // SAFETY: the caller passes `channels` pointers each.
             let (from, to) = unsafe { (*inputs.add(channel), *outputs.add(channel)) };

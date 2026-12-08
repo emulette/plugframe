@@ -50,15 +50,16 @@ context outside the editor, through which `end_run` may set its own parameters.
 ```rust
 pub trait Analysis {
     fn begin_run(&mut self) {}
-    fn begin_clip(&mut self, sample_rate: f64, channels: usize) -> bool;
+    fn begin_clip(&mut self, sample_rate: f64, layout: Layout) -> bool;
     fn add(&mut self, channels: &[&[f32]]);
     fn end_clip(&mut self);
 }
 ```
 
 - `begin_run` starts a run: this is where the last run's results go.
-- `begin_clip` starts a clip of one or two channels. Return `true` to analyse it, or `false` to skip it, which gives it
-  no frames. The clip's sums start over here.
+- `begin_clip` starts a clip in one of the plugin's layouts, mono or stereo here: Pro Tools tells only how many
+  channels the clip has, and its layout is the first of `Plugin::LAYOUTS` with as many. Return `true` to analyse it, or
+  `false` to skip it, which gives it no frames. The clip's sums start over here.
 - `add` gives the clip's next frames, one slice per channel, all as long, until the clip is whole.
 - `end_clip` ends the clip: its measurement is complete.
 

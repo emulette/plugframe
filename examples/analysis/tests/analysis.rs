@@ -1,16 +1,16 @@
 //! The clip analysis as Pro Tools drives it: a run over clips of different formats, each handed over block by block,
 //! and what the plugin keeps of the last run.
 
-use plugframe::{Analysis, Plugin};
+use plugframe::{Analysis, Layout, Plugin};
 use plugframe_example_analysis::ClipAnalysis;
 use plugframe_example_analysis::errors::ANALYSIS_MADE;
 
 /// The frames in a block the host hands over. No clip's length is a multiple of it, so each clip's last block is short.
 const BLOCK: usize = 1_000;
 
-/// Runs one clip, one vector of samples a channel, through `analysis`.
-fn clip(analysis: &mut dyn Analysis, sample_rate: f64, channels: &[Vec<f32>]) {
-    assert!(analysis.begin_clip(sample_rate, channels.len()));
+/// Runs one clip of `layout`, one vector of samples a channel, through `analysis`.
+fn clip(analysis: &mut dyn Analysis, sample_rate: f64, layout: Layout, channels: &[Vec<f32>]) {
+    assert!(analysis.begin_clip(sample_rate, layout));
     let frames = channels[0].len();
     for start in (0..frames).step_by(BLOCK) {
         let end = (start + BLOCK).min(frames);
@@ -51,8 +51,8 @@ fn a_run_measures_each_clip() {
     let mut analysis = plugin.analysis().expect(ANALYSIS_MADE);
     assert!(plugin.results().clips().is_empty());
     analysis.begin_run();
-    clip(analysis.as_mut(), 48_000.0, &square_wave());
-    clip(analysis.as_mut(), 44_100.0, &click());
+    clip(analysis.as_mut(), 48_000.0, Layout::Stereo, &square_wave());
+    clip(analysis.as_mut(), 44_100.0, Layout::Mono, &click());
     let clips = plugin.results().clips();
     assert_eq!(clips.len(), 2);
     // Every sample of the square wave has the same magnitude, so its peak and RMS level agree.
@@ -70,11 +70,11 @@ fn a_new_run_replaces_the_clips_of_the_last() {
     let plugin = ClipAnalysis::new();
     let mut analysis = plugin.analysis().expect(ANALYSIS_MADE);
     analysis.begin_run();
-    clip(analysis.as_mut(), 48_000.0, &square_wave());
-    clip(analysis.as_mut(), 44_100.0, &click());
+    clip(analysis.as_mut(), 48_000.0, Layout::Stereo, &square_wave());
+    clip(analysis.as_mut(), 44_100.0, Layout::Mono, &click());
     analysis.begin_run();
     assert!(plugin.results().clips().is_empty());
-    clip(analysis.as_mut(), 44_100.0, &click());
+    clip(analysis.as_mut(), 44_100.0, Layout::Mono, &click());
     let clips = plugin.results().clips();
     assert_eq!(clips.len(), 1);
     assert_close(clips[0].seconds, 0.5);
@@ -88,6 +88,7 @@ fn a_silent_clip_measures_negative_infinity() {
     clip(
         analysis.as_mut(),
         48_000.0,
+        Layout::Stereo,
         &[vec![0.0; 2_500], vec![0.0; 2_500]],
     );
     let clips = plugin.results().clips();

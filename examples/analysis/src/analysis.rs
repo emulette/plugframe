@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use plugframe::Analysis;
+use plugframe::{Analysis, Layout};
 
 use crate::errors;
 
@@ -118,10 +118,10 @@ impl Analysis for ClipMeasure {
         self.results.start_run();
     }
 
-    fn begin_clip(&mut self, sample_rate: f64, channels: usize) -> bool {
+    fn begin_clip(&mut self, sample_rate: f64, layout: Layout) -> bool {
         self.tally = Tally {
             sample_rate,
-            channels,
+            channels: layout.channels(),
             ..Tally::default()
         };
         true

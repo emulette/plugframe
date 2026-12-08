@@ -7,7 +7,7 @@ use std::slice;
 use std::sync::atomic::Ordering;
 
 use plugframe::wrapper::{MAX_CHANNELS, Processing};
-use plugframe::{FrameRate, ProcessMode, Tail, TimeSignature, Timecode, Transport, panics};
+use plugframe::{FrameRate, Layout, ProcessMode, Tail, TimeSignature, Timecode, Transport, panics};
 use vst3::ComRef;
 use vst3::Steinberg::Vst::FrameRate_::FrameRateFlags_::{kDropRate, kPullDownRate};
 use vst3::Steinberg::Vst::IProcessContextRequirements_::Flags_::{
@@ -110,7 +110,7 @@ impl<P: Vst3Plugin> Component<P> {
             self.audio.hold_key(None);
             return;
         }
-        let mut key: [&[f32]; 2] = [&[], &[]];
+        let mut key: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
         let channels = (bus.numChannels as usize).min(key.len());
         for (channel, samples) in key.iter_mut().enumerate().take(channels) {
             // SAFETY: a 32-bit bus holds `numChannels` channel pointers, each to `numSamples` samples, which nothing
@@ -121,18 +121,18 @@ impl<P: Vst3Plugin> Component<P> {
     }
 }
 
-/// The channels of `arrangement`, mono or stereo; `None` for any other.
-fn channels(arrangement: SpeakerArrangement) -> Option<usize> {
+/// The layout of `arrangement`, mono or stereo; `None` for any other.
+fn layout(arrangement: SpeakerArrangement) -> Option<Layout> {
     match arrangement {
-        SpeakerArr::kMono => Some(1),
-        SpeakerArr::kStereo => Some(2),
+        SpeakerArr::kMono => Some(Layout::Mono),
+        SpeakerArr::kStereo => Some(Layout::Stereo),
         _ => None,
     }
 }
 
-/// The arrangement of `channels` channels, mono or stereo.
-fn arrangement(channels: usize) -> SpeakerArrangement {
-    if channels == 1 {
+/// The arrangement of `layout`, mono or stereo.
+fn arrangement(layout: Layout) -> SpeakerArrangement {
+    if layout == Layout::Mono {
         SpeakerArr::kMono
     } else {
         SpeakerArr::kStereo
@@ -157,16 +157,16 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             }
             // SAFETY: the host passes one arrangement for each bus, checked not null above.
             let (input, output) = unsafe { (*inputs, *outputs) };
-            let main = channels(input).filter(|_| output == input);
-            if let Some(main) = main {
-                self.shared.instance.set_channels(main);
-            }
-            // SAFETY: as above, the second bus's, the key's.
-            let key = (num_ins == 2).then(|| channels(unsafe { *inputs.add(1) }));
-            if let Some(Some(key)) = key {
-                self.key.channels.store(key, Ordering::Relaxed);
-            }
-            if main.is_some() && key != Some(None) {
+            let instance = &self.shared.instance;
+            let main = layout(input)
+                .filter(|&main| output == input && instance.set_layout(main))
+                .is_some();
+            let key = (num_ins == 2).then(|| {
+                // SAFETY: as above, the second bus's, the key's.
+                let key = unsafe { *inputs.add(1) };
+                layout(key).is_some_and(|key| instance.set_key(key))
+            });
+            if main && key != Some(false) {
                 kResultTrue
             } else {
                 kResultFalse
@@ -185,13 +185,14 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             if !(index == 0 || key) || arr.is_null() {
                 return kInvalidArgument;
             }
-            let channels = if key {
-                self.key.channels.load(Ordering::Relaxed)
+            let bus = self.shared.instance.prepared().bus;
+            let layout = if key {
+                bus.key.unwrap_or(Layout::Stereo)
             } else {
-                self.shared.instance.prepared().bus.channels
+                bus.layout
             };
             // SAFETY: the host passes a writable arrangement, checked not null above.
-            unsafe { *arr = arrangement(channels) };
+            unsafe { *arr = arrangement(layout) };
             kResultOk
         })
     }
@@ -276,7 +277,8 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             let (input, output) = unsafe { (&*data.inputs, &mut *data.outputs) };
             let channels =
                 (input.numChannels.min(output.numChannels).max(0) as usize).min(MAX_CHANNELS);
-            let mut buffers: [&mut [f32]; MAX_CHANNELS] = [&mut [], &mut []];
+            let mut buffers: [&mut [f32]; MAX_CHANNELS] =
+                std::array::from_fn(|_| <&mut [f32]>::default());
             for (channel, samples) in buffers.iter_mut().enumerate().take(channels) {
                 // SAFETY: a 32-bit bus holds `numChannels` channel pointers, each to `numSamples` samples.
                 let (from, to) = unsafe {

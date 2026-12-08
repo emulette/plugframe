@@ -6,6 +6,7 @@ use std::error::Error;
 use crate::analysis::Analysis;
 use crate::block::Block;
 use crate::editor::{Editor, EditorContext};
+use crate::layout::Layout;
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 use crate::preset::Preset;
@@ -35,13 +36,17 @@ pub enum Role {
 
 /// What the host set processing up with.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Setup {
     /// The sample rate, in hertz.
     pub sample_rate: f64,
     /// The most frames a block has.
     pub max_frames: usize,
-    /// The channels of the main input and output: 1 or 2.
-    pub channels: usize,
+    /// The layout of the main input and output, one of `Plugin::LAYOUTS`: a block has its channels, in its order.
+    pub layout: Layout,
+    /// The layout of the key input the host chose, for a plugin with one (`Plugin::SIDECHAIN`): mono, stereo or one
+    /// of `Plugin::LAYOUTS`. `None` for a plugin without a key input.
+    pub key: Option<Layout>,
     /// Whether the host processes in real time.
     pub mode: ProcessMode,
 }
@@ -69,8 +74,8 @@ pub enum StateKind {
 /// An error a plugin gives when it cannot do what the host asks.
 pub type PluginError = Box<dyn Error + Send + Sync>;
 
-/// An audio effect with a main input and output of the same channels, mono or stereo, and a key input if it asks for
-/// one (`SIDECHAIN`).
+/// An audio effect with a main input and output of the same layout, one of those it takes (`LAYOUTS`), and a key input
+/// if it asks for one (`SIDECHAIN`).
 ///
 /// One value of the type is one instance. The host's threads share it: the main thread describes, saves and restores
 /// it, and makes its processor, which the audio thread runs.
@@ -83,6 +88,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     const VERSION: &'static str;
     /// The parameters, in the order hosts list them. plugframe adds the host bypass after them.
     const PARAMETERS: &'static [Parameter];
+    /// The layouts the main input and output take, the same in and out: mono and stereo by default. A host that does
+    /// not choose one gets stereo where they have it, or else the first. A plugin that lists none, or one twice, does
+    /// not build.
+    const LAYOUTS: &'static [Layout] = &[Layout::Mono, Layout::Stereo];
     /// The factory presets, which the editor can apply and VST3, CLAP and AU hosts list; none by default. A preset naming an id
     /// none of the parameters has does not build.
     const PRESETS: &'static [Preset] = &[];
@@ -94,11 +103,11 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// reduction meter: Pro Tools' in its mixer and inserts, for AAX. Not by default.
     const GAIN_REDUCTION_METER: bool = false;
     /// Whether the plugin takes a key input, a sidechain: another track's audio, which `Block::key` gives the processor
-    /// beside the main input, as a ducker's or a keyed gate's. Its channels are the host's choice, mono or stereo,
-    /// whatever the main input's: Pro Tools gives a mono key alone. Whether a key that is not routed reaches the
-    /// processor as none or as silence is the host's: a VST3 host turns the bus off and Pro Tools gives none, while a
-    /// CLAP host that does not turn the port off, and an AU host that keeps the element connected, give silence. Not
-    /// by default.
+    /// beside the main input, as a ducker's or a keyed gate's. Its layout is the host's choice, mono, stereo or one of
+    /// `LAYOUTS`, whatever the main input's, and `Setup::key` gives it: Pro Tools gives a mono key alone. Whether a key
+    /// that is not routed reaches the processor as none or as silence is the host's: a VST3 host turns the bus off and
+    /// Pro Tools gives none, while a CLAP host that does not turn the port off, and an AU host that keeps the element
+    /// connected, give silence. Not by default.
     const SIDECHAIN: bool = false;
 
     /// The processor the audio thread runs.

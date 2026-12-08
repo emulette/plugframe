@@ -130,7 +130,7 @@ unsafe fn window(
 ) {
     let read = ((reader.read)(reader.context, location, frames as u32, outputs.as_ptr()) as usize)
         .min(frames);
-    let mut buffers: [&mut [f32]; MAX_CHANNELS] = [&mut [], &mut []];
+    let mut buffers: [&mut [f32]; MAX_CHANNELS] = std::array::from_fn(|_| <&mut [f32]>::default());
     for (buffer, &output) in buffers.iter_mut().zip(outputs) {
         // SAFETY: the caller passes `frames` writable samples, which nothing else refers to while the slice lives.
         *buffer = unsafe { slice::from_raw_parts_mut(output, frames) };
