@@ -235,7 +235,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	, mGainReductionMeter(plugframe_gain_reduction_meter())
 	, mSidechain(plugframe_sidechain())
 {
-	plugframe_glue_abi_9();
+	plugframe_glue_abi_10();
 	// A plugin that panicked as it was made fails in EffectInit, which the host stops at.
 	if (!mPlugin)
 		return;
@@ -314,7 +314,9 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	if (result != AAX_SUCCESS)
 		return result;
 	mChannels = static_cast<uint32_t>(AAX_STEM_FORMAT_CHANNEL_COUNT(stemFormat));
-	if (!plugframe_prepare(mPlugin, sampleRate, mChannels, cPF_MaxFrames))
+	// Mono or stereo, as the plugin is described; Pro Tools gives a key in mono.
+	const uint32_t layout = mChannels == 1 ? PF_LAYOUT_MONO : PF_LAYOUT_STEREO;
+	if (!plugframe_prepare(mPlugin, sampleRate, layout, mSidechain ? PF_LAYOUT_MONO : PF_LAYOUT_NONE, cPF_MaxFrames))
 		return AAX_ERROR_INVALID_ARGUMENT;
 	PushValues();
 	RequestLatency();

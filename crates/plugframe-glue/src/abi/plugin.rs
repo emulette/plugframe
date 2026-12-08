@@ -13,12 +13,13 @@ use plugframe::{
     Editor, FrameRate, Role, StateKind, Tail, TimeSignature, Timecode, Transport, logging, panics,
 };
 
+use super::layout::{self, PF_LAYOUT_NONE};
 use crate::glued::{Glue, Glued};
 
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
 #[unsafe(no_mangle)]
-pub extern "C" fn plugframe_glue_abi_9() {}
+pub extern "C" fn plugframe_glue_abi_10() {}
 
 /// One instance, as the glue holds it, with the glue's edit callbacks for its editor.
 pub struct PfPlugin {
@@ -242,8 +243,9 @@ pub unsafe extern "C" fn plugframe_set_bypass(plugin: *const PfPlugin, bypassed:
     });
 }
 
-/// Sets up processing for `channels` channels, mono or stereo, in blocks of up to `max_frames`; whether the plugin can
-/// run so. Not called during `plugframe_process`.
+/// Sets up processing for the main input and output in the layout numbered `layout`, and the key in the one numbered
+/// `key`, `PF_LAYOUT_NONE` keeping the key's layout, in blocks of up to `max_frames`; whether the plugin takes the
+/// layouts and can run so. Not called during `plugframe_process`.
 ///
 /// # Safety
 ///
@@ -252,12 +254,23 @@ pub unsafe extern "C" fn plugframe_set_bypass(plugin: *const PfPlugin, bypassed:
 pub unsafe extern "C" fn plugframe_prepare(
     plugin: *const PfPlugin,
     sample_rate: f64,
-    channels: u32,
+    layout: u32,
+    key: u32,
     max_frames: u32,
 ) -> bool {
     panics::caught(false, || {
+        let Some(layout) = layout::layout(layout) else {
+            return false;
+        };
+        let key = match key {
+            PF_LAYOUT_NONE => None,
+            key => match layout::layout(key) {
+                Some(key) => Some(key),
+                None => return false,
+            },
+        };
         // SAFETY: the caller passes a live instance.
-        unsafe { glued(plugin) }.prepare(sample_rate, channels as usize, max_frames as usize)
+        unsafe { glued(plugin) }.prepare(sample_rate, layout, key, max_frames as usize)
     })
 }
 
@@ -415,6 +428,19 @@ pub unsafe extern "C" fn plugframe_process(
         // SAFETY: the caller passes a live instance.
         unsafe { glued(plugin) }.process(&mut buffers[..channels], transport);
     });
+}
+
+/// The number of the main input's and output's layout: the plugin's default until `plugframe_prepare` sets up another.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_layout(plugin: *const PfPlugin) -> u32 {
+    panics::caught(PF_LAYOUT_NONE, || {
+        // SAFETY: the caller passes a live instance.
+        layout::number(unsafe { glued(plugin) }.layout())
+    })
 }
 
 /// On the audio thread, after `plugframe_process`: how far the processor lowered the gain over the block, at most, in
@@ -588,6 +614,11 @@ pub(crate) mod tests {
     pub(crate) const LATENCY: usize = 2_048;
     const BLOCK: usize = 1_024;
 
+    /// Mono's number across the C ABI.
+    fn mono() -> u32 {
+        layout::number(plugframe::Layout::Mono)
+    }
+
     /// Delays its input by the latency, starting over from silence where a block does not follow on.
     pub(crate) struct Delaying;
 
@@ -697,7 +728,13 @@ pub(crate) mod tests {
         unsafe {
             let plugin = new::<Delayed>(c"test".as_ptr());
             plugframe_set_role(plugin, PF_ROLE_AUDIOSUITE);
-            assert!(plugframe_prepare(plugin, 48_000.0, 1, 4_096));
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                mono(),
+                PF_LAYOUT_NONE,
+                4_096
+            ));
             for _ in 0..4 {
                 plugframe_process(
                     plugin,
@@ -766,7 +803,13 @@ pub(crate) mod tests {
         // buffer holds a block.
         unsafe {
             let plugin = new::<Keyed>(c"test".as_ptr());
-            assert!(plugframe_prepare(plugin, 48_000.0, 1, BLOCK as u32));
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                mono(),
+                mono(),
+                BLOCK as u32
+            ));
             // The host gives the key in the output's buffer, which the input is copied to first.
             let out = output.as_mut_ptr();
             let process = |key: *const *const f32, key_channels: u32| {
@@ -847,6 +890,87 @@ pub(crate) mod tests {
                 plugframe_restore(plugin, other.as_ptr(), other.len(), false),
                 PF_RESTORED_NOTHING
             );
+            plugframe_free(plugin);
+        }
+    }
+
+    /// Takes stereo and 5.1, with a key.
+    struct Surround;
+
+    impl Plugin for Surround {
+        const NAME: &'static str = "Surround";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const SIDECHAIN: bool = true;
+        const LAYOUTS: &'static [plugframe::Layout] =
+            &[plugframe::Layout::Stereo, plugframe::Layout::Surround51];
+        type Processor = Listening;
+
+        fn new() -> Self {
+            Surround
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Listening, PluginError> {
+            Ok(Listening)
+        }
+    }
+
+    #[test]
+    fn processing_is_set_up_in_the_plugin_s_layouts_and_a_key_in_one_or_mono_or_stereo() {
+        use plugframe::Layout::{Mono, Stereo, Surround51, Surround71};
+        let number = layout::number;
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
+        unsafe {
+            let plugin = new::<Surround>(c"test".as_ptr());
+            assert_eq!(plugframe_layout(plugin), number(Stereo));
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                number(Surround51),
+                number(Surround51),
+                512
+            ));
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                number(Stereo),
+                number(Mono),
+                512
+            ));
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                number(Surround51),
+                PF_LAYOUT_NONE,
+                512
+            ));
+            assert_eq!(plugframe_layout(plugin), number(Surround51));
+            assert!(!plugframe_prepare(
+                plugin,
+                48_000.0,
+                number(Surround71),
+                PF_LAYOUT_NONE,
+                512
+            ));
+            assert!(!plugframe_prepare(
+                plugin,
+                48_000.0,
+                number(Stereo),
+                number(Surround71),
+                512
+            ));
+            assert!(!plugframe_prepare(
+                plugin,
+                48_000.0,
+                PF_LAYOUT_NONE,
+                PF_LAYOUT_NONE,
+                512
+            ));
             plugframe_free(plugin);
         }
     }

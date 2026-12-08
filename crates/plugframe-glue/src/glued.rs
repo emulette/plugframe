@@ -17,8 +17,17 @@ use plugframe::{
 pub trait Glued {
     /// The instance's parameters.
     fn parameters(&self) -> &Arc<Parameters>;
-    /// Sets up processing; whether the plugin can run so.
-    fn prepare(&self, sample_rate: f64, channels: usize, max_frames: usize) -> bool;
+    /// Sets up processing for the main input and output in `layout`, and the key in `key`, `None` keeping the key's;
+    /// whether the plugin takes the layouts and can run so.
+    fn prepare(
+        &self,
+        sample_rate: f64,
+        layout: Layout,
+        key: Option<Layout>,
+        max_frames: usize,
+    ) -> bool;
+    /// The main input's and output's layout: the plugin's default until processing is set up in another.
+    fn layout(&self) -> Layout;
     /// Ends processing until it is set up again.
     fn stop(&self);
     /// Clears what the processor holds of the audio, keeping its set-up; on any thread.
@@ -110,14 +119,18 @@ impl<P: Plugin> Glued for Glue<P> {
         &self.instance.parameters
     }
 
-    fn prepare(&self, sample_rate: f64, channels: usize, max_frames: usize) -> bool {
+    fn prepare(
+        &self,
+        sample_rate: f64,
+        layout: Layout,
+        key: Option<Layout>,
+        max_frames: usize,
+    ) -> bool {
         self.audio.set(None);
-        let layout = match channels {
-            1 => Layout::Mono,
-            2 => Layout::Stereo,
-            _ => return false,
-        };
-        if !(sample_rate >= 1.0 && sample_rate.is_finite()) || !self.instance.set_layout(layout) {
+        if !(sample_rate >= 1.0 && sample_rate.is_finite())
+            || !self.instance.set_layout(layout)
+            || key.is_some_and(|key| !self.instance.set_key(key))
+        {
             return false;
         }
         self.instance.set_up(Processing {
@@ -258,5 +271,9 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn layout_of(&self, channels: usize) -> Option<Layout> {
         self.instance.layout_of(channels)
+    }
+
+    fn layout(&self) -> Layout {
+        self.instance.prepared().bus.layout
     }
 }

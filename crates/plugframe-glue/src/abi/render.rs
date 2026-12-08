@@ -51,7 +51,10 @@ pub unsafe extern "C" fn plugframe_render_begin(
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
         let (instance, glued) = unsafe { (&*plugin, glued(plugin)) };
-        let prepared = glued.prepare(sample_rate, channels as usize, max_frames as usize);
+        // The clip's layout is the plugin's first of as many channels.
+        let prepared = glued
+            .layout_of(channels as usize)
+            .is_some_and(|layout| glued.prepare(sample_rate, layout, None, max_frames as usize));
         instance.unprimed.store(
             if prepared { glued.latency() } else { 0 },
             Ordering::Relaxed,

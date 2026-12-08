@@ -1,8 +1,14 @@
-// A plugframe plugin as an AU v2 effect: one input, one output, mono or stereo. The SDK's effect base pulls the input
-// and handles the stream formats and the class info; this hands each host call on to the Rust instance, which it holds.
+// A plugframe plugin as an AU v2 effect: one input, one output, in one of the plugin's layouts. The SDK's effect base
+// pulls the input and handles the stream formats and the class info; this hands each host call on to the Rust
+// instance, which it holds.
 //
-// - A plugin with a key input has a second input element, Sidechain, mono or stereo, which each render pulls before
-//   the main input and hands the plugin as the key; an element the host feeds nothing gives no key.
+// - The main elements start in the plugin's default layout's channels. Each element offers the channel layout tags of
+//   the layouts it takes, and processing is set up in the layout the host set: the one its tag's channel labels are,
+//   or, where the host set none, the plugin's first of as many channels. The channels come to the plugin in
+//   plugframe's order, which a tag's need not be in.
+// - A plugin with a key input has a second input element, Sidechain, mono, stereo or one of the plugin's layouts,
+//   which each render pulls before the main input and hands the plugin as the key; an element the host feeds nothing
+//   gives no key.
 // - The parameters are the plugin's, each group of them a clump, without plugframe's host bypass: AU has its own, the bypass property, which the
 //   render passes on, so that the plugin keeps its latency while bypassed. Hosts set and schedule them through the SDK's
 //   global element, which passes each value on to plugframe at the frame of the next render it names. A parameter that
@@ -16,12 +22,14 @@
 // - The editor's view comes from a view factory class the Rust side registers; a private property gives the view the
 //   unit's instance.
 
+#include <AudioToolbox/AudioFormat.h>
 #include <AudioToolbox/AudioUnitUtilities.h>
 #include <AudioUnitSDK/AUEffectBase.h>
 #include <CoreFoundation/CoreFoundation.h>
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstring>
 #include <vector>
 
@@ -31,8 +39,7 @@
 namespace
 {
 
-constexpr std::array<AUChannelInfo, 2> cPF_Channels{ { { 1, 1 }, { 2, 2 } } };
-constexpr UInt32 cPF_MaxChannels = 2;
+constexpr UInt32 cPF_MaxChannels = PF_MAX_CHANNELS;
 /// The longest name of a factory preset, in UTF-8 bytes with its nul.
 constexpr size_t cPF_PresetNameBytes = 256;
 /// An infinite tail, as AU has none: an hour.
@@ -47,6 +54,61 @@ CFStringRef StateKey()
 {
 	return CFSTR("PlugframeState");
 }
+
+/// The layouts, by number: the plugin's, without an instance.
+std::vector<uint32_t> Layouts()
+{
+	std::vector<uint32_t> layouts(plugframe_layouts(nullptr, 0));
+	plugframe_layouts(layouts.data(), static_cast<uint32_t>(layouts.size()));
+	return layouts;
+}
+
+/// The channel layout tags an AU offers for layouts.
+std::vector<AudioChannelLayoutTag> Tags(const std::vector<uint32_t>& layouts)
+{
+	std::vector<AudioChannelLayoutTag> tags;
+	for (const uint32_t layout : layouts)
+	{
+		std::vector<uint32_t> each(plugframe_au_tags(layout, nullptr, 0));
+		plugframe_au_tags(layout, each.data(), static_cast<uint32_t>(each.size()));
+		tags.insert(tags.end(), each.begin(), each.end());
+	}
+	return tags;
+}
+
+/// The labels of the channels of the layout tag names, in its order, as the system gives them; none where it gives
+/// none. An element's layout always has a tag: the SDK sets only the tags the element offers.
+std::vector<uint32_t> Labels(AudioChannelLayoutTag tag)
+{
+	UInt32 size = 0;
+	if (AudioFormatGetPropertyInfo(kAudioFormatProperty_ChannelLayoutForTag, sizeof(tag), &tag, &size) != noErr ||
+	    size < offsetof(AudioChannelLayout, mChannelDescriptions))
+		return {};
+	// Whole layouts, as the SDK holds a variable-length one, for its alignment.
+	std::vector<AudioChannelLayout> expanded((size + sizeof(AudioChannelLayout) - 1) / sizeof(AudioChannelLayout));
+	if (AudioFormatGetProperty(kAudioFormatProperty_ChannelLayoutForTag, sizeof(tag), &tag, &size, expanded.data()) !=
+	    noErr)
+		return {};
+	const AudioChannelLayout& described = expanded.front();
+	std::vector<uint32_t> labels;
+	for (UInt32 channel = 0; channel < described.mNumberChannelDescriptions; channel++)
+		labels.push_back(described.mChannelDescriptions[channel].mChannelLabel);
+	return labels;
+}
+
+/// An element's layout, and for each of its channels in plugframe's order, the element's channel it is.
+struct PF_ElementLayout
+{
+	uint32_t layout{ PF_LAYOUT_NONE };
+	std::array<uint32_t, PF_MAX_CHANNELS> order{};
+
+	/// Whether other has the same layout, its channels in the same order.
+	[[nodiscard]] bool Same(const PF_ElementLayout& other) const
+	{
+		const uint32_t channels = plugframe_layout_channels(layout);
+		return layout == other.layout && std::equal(order.begin(), order.begin() + channels, other.order.begin());
+	}
+};
 
 /// text as a CFString the caller owns; an empty one when it is not UTF-8.
 CFStringRef String(const char* text)
@@ -66,10 +128,24 @@ public:
 		: AUEffectBase(unit, true)
 		, mPlugin(plugframe_new("AU"))
 		, mSidechain(plugframe_sidechain())
+		, mLayouts(Layouts())
 	{
-		plugframe_glue_abi_9();
+		plugframe_glue_abi_10();
 		// The host fails to open the unit, rather than stopping, when the plugin panicked as it was made.
 		ausdk::ThrowExceptionIf(mPlugin == nullptr, kAudioUnitErr_FailedInitialization);
+		for (const uint32_t layout : mLayouts)
+		{
+			const auto channels = static_cast<SInt16>(plugframe_layout_channels(layout));
+			if (std::none_of(mChannelInfo.begin(), mChannelInfo.end(),
+			                 [channels](const AUChannelInfo& info) { return info.inChannels == channels; }))
+				mChannelInfo.push_back(AUChannelInfo{ channels, channels });
+		}
+		mTags = Tags(mLayouts);
+		mKeyLayouts = { PF_LAYOUT_MONO, PF_LAYOUT_STEREO };
+		for (const uint32_t layout : mLayouts)
+			if (std::find(mKeyLayouts.begin(), mKeyLayouts.end(), layout) == mKeyLayouts.end())
+				mKeyLayouts.push_back(layout);
+		mKeyTags = Tags(mKeyLayouts);
 		const UInt32 count = plugframe_parameter_count(mPlugin);
 		mIds.reserve(count);
 		for (UInt32 index = 0; index < count; index++)
@@ -101,9 +177,18 @@ public:
 	PF_AU& operator=(const PF_AU&) = delete;
 	PF_AU& operator=(PF_AU&&) = delete;
 
-	/// The key's element, named for the host, once the base made the main ones.
+	/// The main elements in the plugin's default layout's channels, which the base makes stereo, and the key's element,
+	/// named for the host, once the base made the main ones.
 	void CreateExtendedElements() override
 	{
+		const auto channels = static_cast<UInt32>(plugframe_layout_channels(plugframe_layout(mPlugin)));
+		for (ausdk::AUIOElement* const element : { static_cast<ausdk::AUIOElement*>(&Input(0)),
+		                                           static_cast<ausdk::AUIOElement*>(&Output(0)) })
+		{
+			AudioStreamBasicDescription format = element->GetStreamFormat();
+			format.mChannelsPerFrame = channels;
+			element->SetStreamFormat(format);
+		}
 		if (!mSidechain)
 			return;
 		SetNumberOfElements(kAudioUnitScope_Input, cPF_KeyElement + 1);
@@ -115,10 +200,22 @@ public:
 		const OSStatus result = AUEffectBase::Initialize();
 		if (result != noErr)
 			return result;
-		if (!plugframe_prepare(mPlugin, GetSampleRate(), GetNumberOfChannels(), GetMaxFramesPerSlice()))
+		// The input and the output have one layout, their channels in one order: a buffer processed in place is the same
+		// channel on both sides.
+		mLayout = LayoutOf(kAudioUnitScope_Input, 0, mLayouts);
+		mKeyLayout = mSidechain ? LayoutOf(kAudioUnitScope_Input, cPF_KeyElement, mKeyLayouts) : PF_ElementLayout{};
+		if (mLayout.layout == PF_LAYOUT_NONE || !mLayout.Same(LayoutOf(kAudioUnitScope_Output, 0, mLayouts)) ||
+		    (mSidechain && mKeyLayout.layout == PF_LAYOUT_NONE) ||
+		    !plugframe_prepare(mPlugin, GetSampleRate(), mLayout.layout, mKeyLayout.layout, GetMaxFramesPerSlice()))
 			return kAudioUnitErr_FormatNotSupported;
-		for (std::vector<float>& channel : mKeyCopy)
-			channel.assign(GetMaxFramesPerSlice(), 0.0F);
+		mChannels = plugframe_layout_channels(mLayout.layout);
+		const UInt32 keyChannels = plugframe_layout_channels(mKeyLayout.layout);
+		mKeyLayoutChannels = keyChannels;
+		for (UInt32 channel = 0; channel < keyChannels; channel++)
+			mKeyCopy[channel].assign(GetMaxFramesPerSlice(), 0.0F);
+		// The key's copies in plugframe's order.
+		for (UInt32 channel = 0; channel < keyChannels; channel++)
+			mKey[channel] = mKeyCopy[mKeyLayout.order[channel]].data();
 		PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
 		return noErr;
 	}
@@ -137,11 +234,22 @@ public:
 		return result;
 	}
 
+	/// The channels of each of the plugin's layouts, as many in as out.
 	UInt32 SupportedNumChannels(const AUChannelInfo** outInfo) override
 	{
 		if (outInfo)
-			*outInfo = cPF_Channels.data();
-		return static_cast<UInt32>(cPF_Channels.size());
+			*outInfo = mChannelInfo.data();
+		return static_cast<UInt32>(mChannelInfo.size());
+	}
+
+	/// The tags of the layouts each element takes: the main ones the plugin's, the key's mono, stereo and the plugin's.
+	std::vector<AudioChannelLayoutTag> GetChannelLayoutTags(AudioUnitScope inScope, AudioUnitElement inElement) override
+	{
+		if (mSidechain && inScope == kAudioUnitScope_Input && inElement == cPF_KeyElement)
+			return mKeyTags;
+		if ((inScope == kAudioUnitScope_Input || inScope == kAudioUnitScope_Output) && inElement == 0)
+			return mTags;
+		return AUEffectBase::GetChannelLayoutTags(inScope, inElement);
 	}
 
 	Float64 GetLatency() AUSDK_RTSAFE override
@@ -456,12 +564,14 @@ public:
 		return noErr;
 	}
 
-	/// The key's element, mono or stereo, as the main ones are.
+	/// The key's element, in as many channels as one of its layouts.
 	bool ValidFormat(AudioUnitScope inScope, AudioUnitElement inElement,
 	                 const AudioStreamBasicDescription& inNewFormat) override
 	{
 		if (inScope == kAudioUnitScope_Input && inElement == cPF_KeyElement &&
-		    inNewFormat.mChannelsPerFrame > cPF_MaxChannels)
+		    std::none_of(mKeyLayouts.begin(), mKeyLayouts.end(), [&inNewFormat](uint32_t layout) {
+			    return plugframe_layout_channels(layout) == inNewFormat.mChannelsPerFrame;
+		    }))
 			return false;
 		return AUEffectBase::ValidFormat(inScope, inElement, inNewFormat);
 	}
@@ -480,11 +590,13 @@ public:
 			if (key.IsActive() && key.PullInput(flags, inTimeStamp, cPF_KeyElement, nFrames) == noErr)
 			{
 				const AudioBufferList& buffers = key.GetBufferList();
-				mKeyChannels = std::min(buffers.mNumberBuffers, cPF_MaxChannels);
-				for (UInt32 channel = 0; channel < mKeyChannels; channel++)
+				const UInt32 channels = mKeyLayoutChannels;
+				if (buffers.mNumberBuffers == channels)
 				{
-					std::memcpy(mKeyCopy[channel].data(), buffers.mBuffers[channel].mData, nFrames * sizeof(float));
-					mKey[channel] = mKeyCopy[channel].data();
+					// Copied in the element's order; mKey has them in plugframe's.
+					for (UInt32 channel = 0; channel < channels; channel++)
+						std::memcpy(mKeyCopy[channel].data(), buffers.mBuffers[channel].mData, nFrames * sizeof(float));
+					mKeyChannels = channels;
 				}
 			}
 		}
@@ -494,16 +606,18 @@ public:
 	OSStatus ProcessBufferLists(AudioUnitRenderActionFlags& /*ioActionFlags*/, const AudioBufferList& inBuffer,
 	                            AudioBufferList& outBuffer, UInt32 inFramesToProcess) AUSDK_RTSAFE override
 	{
-		const UInt32 channels = inBuffer.mNumberBuffers;
-		if (channels > cPF_MaxChannels || outBuffer.mNumberBuffers != channels)
+		const UInt32 channels = mChannels;
+		if (inBuffer.mNumberBuffers != channels || outBuffer.mNumberBuffers != channels)
 			return kAudioUnitErr_FormatNotSupported;
 		plugframe_set_bypass(mPlugin, IsBypassEffect());
+		// In plugframe's order: the element's channel each of the layout's is.
 		std::array<const float*, cPF_MaxChannels> inputs{};
 		std::array<float*, cPF_MaxChannels> outputs{};
 		for (UInt32 channel = 0; channel < channels; channel++)
 		{
-			inputs[channel] = static_cast<const float*>(inBuffer.mBuffers[channel].mData);
-			outputs[channel] = static_cast<float*>(outBuffer.mBuffers[channel].mData);
+			const uint32_t theirs = mLayout.order[channel];
+			inputs[channel] = static_cast<const float*>(inBuffer.mBuffers[theirs].mData);
+			outputs[channel] = static_cast<float*>(outBuffer.mBuffers[theirs].mData);
 		}
 		plugframe_process(mPlugin, inputs.data(), outputs.data(), channels, inFramesToProcess,
 		                  mKeyChannels > 0 ? mKey.data() : nullptr, mKeyChannels, Transport());
@@ -515,6 +629,31 @@ protected:
 	bool ShouldBypassEffect() AUSDK_RTSAFE override { return false; }
 
 private:
+	/// The layout the host gave the element of scope, and its channels' order: the one its channel layout tag's labels are,
+	/// or, where the host set none, the first of layouts with as many channels, in plugframe's order.
+	PF_ElementLayout LayoutOf(AudioUnitScope scope, AudioUnitElement element, const std::vector<uint32_t>& layouts)
+	{
+		PF_ElementLayout found;
+		ausdk::AUIOElement& io = IOElement(scope, element);
+		if (io.ChannelLayout().IsValid())
+		{
+			const std::vector<uint32_t> labels = Labels(io.ChannelLayout().Tag());
+			found.layout =
+				plugframe_au_layout(labels.data(), static_cast<uint32_t>(labels.size()), found.order.data());
+			return found;
+		}
+		const UInt32 channels = io.GetStreamFormat().mChannelsPerFrame;
+		for (const uint32_t layout : layouts)
+			if (plugframe_layout_channels(layout) == channels)
+			{
+				found.layout = layout;
+				break;
+			}
+		for (UInt32 channel = 0; channel < PF_MAX_CHANNELS; channel++)
+			found.order[channel] = channel;
+		return found;
+	}
+
 	/// Gives the element the parameters' values as plugframe holds them, after a state or a preset set them, telling the
 	/// host's listeners of each when notify, and checks the latency.
 	void TakeValues(bool notify)
@@ -623,9 +762,22 @@ private:
 	PfPlugin* const mPlugin;
 	/// The plugin takes a key input, on the key's element.
 	const bool mSidechain;
-	/// The key as the host gave it in this render, held in buffers of the slice's most frames.
+	/// The layouts the main elements take, the plugin's, and the key's: mono, stereo and the plugin's.
+	const std::vector<uint32_t> mLayouts;
+	std::vector<uint32_t> mKeyLayouts;
+	/// The channels of each of the plugin's layouts, as many in as out, and the tags of the layouts each element takes.
+	std::vector<AUChannelInfo> mChannelInfo;
+	std::vector<AudioChannelLayoutTag> mTags;
+	std::vector<AudioChannelLayoutTag> mKeyTags;
+	/// The layout processing is set up in, of the input and the output, and its channels; the key's layout.
+	PF_ElementLayout mLayout;
+	UInt32 mChannels{ 0 };
+	PF_ElementLayout mKeyLayout;
+	UInt32 mKeyLayoutChannels{ 0 };
+	/// The key as the host gave it in this render, in its element's order, held in buffers of the slice's most frames.
 	std::array<std::vector<float>, cPF_MaxChannels> mKeyCopy;
-	/// The key the render pulled, for the block it processes: its channels, none where the host feeds no key.
+	/// The key the render pulled, for the block it processes: its channels in plugframe's order, none where the host
+	/// feeds no key.
 	std::array<const float*, cPF_MaxChannels> mKey{};
 	UInt32 mKeyChannels{ 0 };
 	/// Each parameter's id, by index.

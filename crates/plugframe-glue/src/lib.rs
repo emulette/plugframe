@@ -33,9 +33,20 @@ pub fn sidechain<P: plugframe::Plugin>() -> bool {
     P::SIDECHAIN
 }
 
+/// Writes the numbers of the layouts `P`'s main input and output take (`Plugin::LAYOUTS`), in its order, up to
+/// `capacity`, to `layouts`, and gives how many there are, for `export!`.
+///
+/// # Safety
+///
+/// `layouts` is null or holds `capacity` writable numbers.
+pub unsafe fn layouts<P: plugframe::Plugin>(layouts: *mut u32, capacity: u32) -> u32 {
+    // SAFETY: the caller passes `capacity` numbers or null.
+    unsafe { abi::write_numbers(P::LAYOUTS, layouts, capacity) }
+}
+
 /// Exports `$plugin` from the crate's static library for the C++ glue: `plugframe_new`, which makes an instance, and
-/// `plugframe_gain_reduction_meter` and `plugframe_sidechain`, which say what the plugin shows the host and takes
-/// before there is one.
+/// `plugframe_gain_reduction_meter`, `plugframe_sidechain` and `plugframe_layouts`, which say what the plugin shows the
+/// host and takes before there is one.
 #[macro_export]
 macro_rules! export {
     ($plugin:ty) => {
@@ -63,6 +74,18 @@ macro_rules! export {
         #[unsafe(no_mangle)]
         pub extern "C" fn plugframe_sidechain() -> bool {
             $crate::sidechain::<$plugin>()
+        }
+
+        /// Writes the numbers of the layouts the plugin's main input and output take, up to `capacity`, to
+        /// `layouts`, and gives how many there are, as the AU's channels are described.
+        ///
+        /// # Safety
+        ///
+        /// `layouts` is null or holds `capacity` writable numbers.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn plugframe_layouts(layouts: *mut u32, capacity: u32) -> u32 {
+            // SAFETY: the caller passes `capacity` numbers or null.
+            unsafe { $crate::layouts::<$plugin>(layouts, capacity) }
         }
     };
 }

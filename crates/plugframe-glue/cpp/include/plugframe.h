@@ -106,7 +106,42 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_9();
+void plugframe_glue_abi_10();
+
+/// Each speaker layout, by its number, its channels in plugframe's order: mono (M), stereo (L R), LCR (L R C), quad (L R
+/// Ls Rs), 5.0 (L R C Ls Rs), 5.1 (L R C LFE Ls Rs), 7.0 (L R C Ls Rs Lss Rss), 7.1 (L R C LFE Ls Rs Lss Rss), 5.1.2 (L
+/// R C LFE Ls Rs Ltm Rtm), 5.1.4 (L R C LFE Ls Rs Ltf Rtf Ltr Rtr), 7.1.2 (L R C LFE Ls Rs Lss Rss Ltm Rtm), 7.1.4 (L R
+/// C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr) and 9.1.6 (L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm Lw Rw). A layout
+/// with sides (Lss Rss) has its Ls Rs at the rear.
+const uint32_t PF_LAYOUT_MONO = 0;
+const uint32_t PF_LAYOUT_STEREO = 1;
+const uint32_t PF_LAYOUT_LCR = 2;
+const uint32_t PF_LAYOUT_QUAD = 3;
+const uint32_t PF_LAYOUT_5_0 = 4;
+const uint32_t PF_LAYOUT_5_1 = 5;
+const uint32_t PF_LAYOUT_7_0 = 6;
+const uint32_t PF_LAYOUT_7_1 = 7;
+const uint32_t PF_LAYOUT_5_1_2 = 8;
+const uint32_t PF_LAYOUT_5_1_4 = 9;
+const uint32_t PF_LAYOUT_7_1_2 = 10;
+const uint32_t PF_LAYOUT_7_1_4 = 11;
+const uint32_t PF_LAYOUT_9_1_6 = 12;
+/// No layout.
+const uint32_t PF_LAYOUT_NONE = UINT32_MAX;
+/// The most channels a layout has.
+const uint32_t PF_MAX_CHANNELS = 16;
+
+/// Writes the layouts the plugin's main input and output take, without an instance, in its order, up to capacity, and
+/// returns how many there are. A key takes mono, stereo and these.
+uint32_t plugframe_layouts(uint32_t* layouts, uint32_t capacity);
+/// The channels of layout; 0 for none.
+uint32_t plugframe_layout_channels(uint32_t layout);
+/// Writes the AudioChannelLayoutTags an AU offers for layout, up to capacity, and returns how many there are.
+uint32_t plugframe_au_tags(uint32_t layout, uint32_t* tags, uint32_t capacity);
+/// The layout whose channels have the AudioChannelLabels labels, count of them in an element's order, and in order, for
+/// each of its channels in plugframe's order, the element's channel it is, of PF_MAX_CHANNELS; PF_LAYOUT_NONE for
+/// labels no layout has.
+uint32_t plugframe_au_layout(const uint32_t* labels, uint32_t count, uint32_t* order);
 
 /// format names the format in the log: "AU" or "AAX". Null when the plugin panicked as it was made.
 PfPlugin* plugframe_new(const char* format);
@@ -153,9 +188,11 @@ void plugframe_set_edits(const PfPlugin* plugin, PfEdits edits);
 /// gave; on the host's main thread, once the host's parameters are there to take them.
 void plugframe_host_connected(const PfPlugin* plugin);
 
-/// Sets up processing for channels channels, mono or stereo; whether the plugin can run so. Not called during
-/// plugframe_process.
-bool plugframe_prepare(const PfPlugin* plugin, double sample_rate, uint32_t channels, uint32_t max_frames);
+/// Sets up processing for the main input and output in layout, and the key in key, PF_LAYOUT_NONE keeping the key's;
+/// whether the plugin takes the layouts and can run so. Not called during plugframe_process.
+bool plugframe_prepare(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t key, uint32_t max_frames);
+/// The number of the main input's and output's layout: the plugin's default until plugframe_prepare sets up another.
+uint32_t plugframe_layout(const PfPlugin* plugin);
 /// Ends processing until it is set up again. Not called during plugframe_process.
 void plugframe_stop(const PfPlugin* plugin);
 /// Makes the processor again for the processing set up, as at a new AudioSuite pass or once the host took a new
@@ -172,7 +209,8 @@ const uint32_t PF_ROLE_ANALYSIS = 2;
 /// does.
 void plugframe_set_role(const PfPlugin* plugin, uint32_t role);
 /// Holds the key's key_channels channels, each of frames samples, for the block: null for none. Then copies each input
-/// channel to its output, unless they are the same, and processes the outputs in place. The key may be in an output's
+/// channel to its output, unless they are the same, and processes the outputs in place. The channels are in
+/// plugframe's order of the layouts set up. The key may be in an output's
 /// buffer: it is held before the outputs are written.
 void plugframe_process(const PfPlugin* plugin, const float* const* inputs, float* const* outputs, uint32_t channels,
                        uint32_t frames, const float* const* key, uint32_t key_channels, PfTransport transport);

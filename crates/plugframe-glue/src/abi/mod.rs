@@ -4,12 +4,14 @@
 
 mod analysis;
 mod editor;
+mod layout;
 mod parameters;
 mod plugin;
 mod render;
 
 // The C functions are exported by their names; only the types are Rust's to name.
 pub use editor::{PfEditor, PfResizer, PfSize};
+pub(crate) use layout::write_numbers;
 pub use parameters::{PF_LABEL_ID, PF_LABEL_NAME, PF_LABEL_UNIT, PfParameterInfo};
 pub use plugin::{PfBytes, PfEdits, PfPlugin, PfTransport, new};
 pub use render::PfClipReader;

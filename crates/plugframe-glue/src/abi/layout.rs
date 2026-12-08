@@ -1,0 +1,473 @@
+//! Speaker layouts across the C ABI: each as a number, and as an AU names it, by the channel layout tags an AU offers
+//! for it and the labels of its channels. An AU element's channels come in the order its layout's tag gives them, which for
+//! most tags of 7.0 and wider layouts is not plugframe's: the glue reorders them as the tag's labels say.
+
+use std::slice;
+
+use plugframe::wrapper::MAX_CHANNELS;
+use plugframe::{Layout, panics};
+
+/// Each layout, by its number across the C ABI.
+const LAYOUTS: [Layout; 13] = [
+    Layout::Mono,
+    Layout::Stereo,
+    Layout::Lcr,
+    Layout::Quad,
+    Layout::Surround50,
+    Layout::Surround51,
+    Layout::Surround70,
+    Layout::Surround71,
+    Layout::Surround512,
+    Layout::Surround514,
+    Layout::Surround712,
+    Layout::Surround714,
+    Layout::Surround916,
+];
+
+/// No layout, where the C ABI takes or gives a layout's number.
+pub const PF_LAYOUT_NONE: u32 = u32::MAX;
+
+/// The number of `layout` across the C ABI; `PF_LAYOUT_NONE` for one it has none for.
+pub(crate) fn number(layout: Layout) -> u32 {
+    LAYOUTS
+        .iter()
+        .position(|&each| each == layout)
+        .map_or(PF_LAYOUT_NONE, |index| index as u32)
+}
+
+/// The layout numbered `number` across the C ABI; `None` for `PF_LAYOUT_NONE` or a number of none.
+pub(crate) fn layout(number: u32) -> Option<Layout> {
+    LAYOUTS.get(number as usize).copied()
+}
+
+/// Writes the numbers of `layouts`, up to `capacity`, to `numbers`, and gives how many there are.
+///
+/// # Safety
+///
+/// `numbers` is null or holds `capacity` writable numbers.
+pub(crate) unsafe fn write_numbers(layouts: &[Layout], numbers: *mut u32, capacity: u32) -> u32 {
+    if !numbers.is_null() {
+        for (index, &layout) in layouts.iter().take(capacity as usize).enumerate() {
+            // SAFETY: the caller passes `capacity` numbers, and `index` is below it.
+            unsafe { *numbers.add(index) = number(layout) };
+        }
+    }
+    layouts.len() as u32
+}
+
+/// The channels of the layout numbered `layout`; 0 for none.
+#[unsafe(no_mangle)]
+pub extern "C" fn plugframe_layout_channels(layout: u32) -> u32 {
+    self::layout(layout).map_or(0, |layout| layout.channels() as u32)
+}
+
+// AU's channel labels for plugframe's speakers.
+const MONO: u32 = 42;
+const LEFT: u32 = 1;
+const RIGHT: u32 = 2;
+const CENTER: u32 = 3;
+const LFE: u32 = 4;
+const LEFT_SURROUND: u32 = 5;
+const RIGHT_SURROUND: u32 = 6;
+const REAR_LEFT: u32 = 33;
+const REAR_RIGHT: u32 = 34;
+const VERTICAL_HEIGHT_LEFT: u32 = 13;
+const VERTICAL_HEIGHT_RIGHT: u32 = 15;
+const LEFT_TOP_MIDDLE: u32 = 49;
+const RIGHT_TOP_MIDDLE: u32 = 51;
+const LEFT_TOP_REAR: u32 = 52;
+const RIGHT_TOP_REAR: u32 = 54;
+const LEFT_WIDE: u32 = 35;
+const RIGHT_WIDE: u32 = 36;
+
+/// AU's channel layout tag numbered `number`, of `channels` channels.
+const fn tag(number: u32, channels: u32) -> u32 {
+    (number << 16) | channels
+}
+
+/// A layout as an AU names it.
+struct Au {
+    layout: Layout,
+    /// The label of each of its channels, in plugframe's order. A layout with side surrounds has plugframe's Ls Rs, the
+    /// rears, as AU's rear surrounds, and its Lss Rss, the sides, as AU's left and right surrounds.
+    labels: &'static [u32],
+    /// The tags an AU offers for it: those Logic and plughost set.
+    tags: &'static [u32],
+}
+
+const AU: [Au; 13] = [
+    Au {
+        layout: Layout::Mono,
+        labels: &[MONO],
+        tags: &[tag(100, 1)],
+    },
+    Au {
+        layout: Layout::Stereo,
+        labels: &[LEFT, RIGHT],
+        tags: &[tag(101, 2)],
+    },
+    Au {
+        layout: Layout::Lcr,
+        labels: &[LEFT, RIGHT, CENTER],
+        // MPEG_3_0_A
+        tags: &[tag(113, 3)],
+    },
+    Au {
+        layout: Layout::Quad,
+        labels: &[LEFT, RIGHT, LEFT_SURROUND, RIGHT_SURROUND],
+        // Quadraphonic
+        tags: &[tag(108, 4)],
+    },
+    Au {
+        layout: Layout::Surround50,
+        labels: &[LEFT, RIGHT, CENTER, LEFT_SURROUND, RIGHT_SURROUND],
+        // MPEG_5_0_A
+        tags: &[tag(117, 5)],
+    },
+    Au {
+        layout: Layout::Surround51,
+        labels: &[LEFT, RIGHT, CENTER, LFE, LEFT_SURROUND, RIGHT_SURROUND],
+        // MPEG_5_1_A, which is WAVE_5_1_A too
+        tags: &[tag(121, 6)],
+    },
+    Au {
+        layout: Layout::Surround70,
+        labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            REAR_LEFT,
+            REAR_RIGHT,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+        ],
+        // AudioUnit_7_0
+        tags: &[tag(140, 7)],
+    },
+    Au {
+        layout: Layout::Surround71,
+        labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            LFE,
+            REAR_LEFT,
+            REAR_RIGHT,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+        ],
+        // MPEG_7_1_C, as Logic sets it, and WAVE_7_1, as plughost does
+        tags: &[tag(128, 8), tag(189, 8)],
+    },
+    Au {
+        layout: Layout::Surround512,
+        labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            LFE,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            LEFT_TOP_MIDDLE,
+            RIGHT_TOP_MIDDLE,
+        ],
+        // Atmos_5_1_2
+        tags: &[tag(194, 8)],
+    },
+    Au {
+        layout: Layout::Surround514,
+        labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            LFE,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            VERTICAL_HEIGHT_LEFT,
+            VERTICAL_HEIGHT_RIGHT,
+            LEFT_TOP_REAR,
+            RIGHT_TOP_REAR,
+        ],
+        // Atmos_5_1_4
+        tags: &[tag(195, 10)],
+    },
+    Au {
+        layout: Layout::Surround712,
+        labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            LFE,
+            REAR_LEFT,
+            REAR_RIGHT,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            LEFT_TOP_MIDDLE,
+            RIGHT_TOP_MIDDLE,
+        ],
+        // Atmos_7_1_2
+        tags: &[tag(196, 10)],
+    },
+    Au {
+        layout: Layout::Surround714,
+        labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            LFE,
+            REAR_LEFT,
+            REAR_RIGHT,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            VERTICAL_HEIGHT_LEFT,
+            VERTICAL_HEIGHT_RIGHT,
+            LEFT_TOP_REAR,
+            RIGHT_TOP_REAR,
+        ],
+        // Atmos_7_1_4
+        tags: &[tag(192, 12)],
+    },
+    Au {
+        layout: Layout::Surround916,
+        labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            LFE,
+            REAR_LEFT,
+            REAR_RIGHT,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            VERTICAL_HEIGHT_LEFT,
+            VERTICAL_HEIGHT_RIGHT,
+            LEFT_TOP_REAR,
+            RIGHT_TOP_REAR,
+            LEFT_TOP_MIDDLE,
+            RIGHT_TOP_MIDDLE,
+            LEFT_WIDE,
+            RIGHT_WIDE,
+        ],
+        // Atmos_9_1_6
+        tags: &[tag(193, 16)],
+    },
+];
+
+/// The layout whose channels have `labels`, in any order, and for each of its channels in plugframe's order, the index
+/// of its label in `labels`; `None` for labels no layout has.
+fn au_layout(labels: &[u32]) -> Option<(Layout, [usize; MAX_CHANNELS])> {
+    let au = AU.iter().find(|au| {
+        au.labels.len() == labels.len() && au.labels.iter().all(|label| labels.contains(label))
+    })?;
+    let mut order = [0; MAX_CHANNELS];
+    for (channel, label) in au.labels.iter().enumerate() {
+        order[channel] = labels.iter().position(|each| each == label)?;
+    }
+    Some((au.layout, order))
+}
+
+/// Writes the channel layout tags an AU offers for the layout numbered `layout`, up to `capacity`, to `tags`, and gives
+/// how many there are: none for no layout.
+///
+/// # Safety
+///
+/// `tags` is null or holds `capacity` writable tags.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_au_tags(layout: u32, tags: *mut u32, capacity: u32) -> u32 {
+    panics::caught(0, || {
+        let Some(au) =
+            self::layout(layout).and_then(|layout| AU.iter().find(|au| au.layout == layout))
+        else {
+            return 0;
+        };
+        if !tags.is_null() {
+            for (index, &tag) in au.tags.iter().take(capacity as usize).enumerate() {
+                // SAFETY: the caller passes `capacity` tags, and `index` is below it.
+                unsafe { *tags.add(index) = tag };
+            }
+        }
+        au.tags.len() as u32
+    })
+}
+
+/// The number of the layout whose channels have the AU channel labels `labels`, `count` of them, in an element's order,
+/// and in `order`, for each of the layout's channels in plugframe's order, the element's channel it is;
+/// `PF_LAYOUT_NONE` for labels no layout has, `order` left as it is.
+///
+/// # Safety
+///
+/// `labels` holds `count` labels; `order` holds `PF_MAX_CHANNELS` writable indices.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_au_layout(
+    labels: *const u32,
+    count: u32,
+    order: *mut u32,
+) -> u32 {
+    panics::caught(PF_LAYOUT_NONE, || {
+        if labels.is_null() || order.is_null() || count as usize > MAX_CHANNELS {
+            return PF_LAYOUT_NONE;
+        }
+        // SAFETY: the caller passes `count` labels.
+        let labels = unsafe { slice::from_raw_parts(labels, count as usize) };
+        let Some((layout, channels)) = au_layout(labels) else {
+            return PF_LAYOUT_NONE;
+        };
+        for (index, &channel) in channels.iter().take(layout.channels()).enumerate() {
+            // SAFETY: the caller passes `PF_MAX_CHANNELS` indices, and a layout has no more channels.
+            unsafe { *order.add(index) = channel as u32 };
+        }
+        number(layout)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use plugframe::Speaker;
+
+    use super::*;
+
+    #[test]
+    fn each_layout_has_a_number_and_an_au_naming_of_its_channels() {
+        for (index, layout) in LAYOUTS.into_iter().enumerate() {
+            assert_eq!(number(layout), index as u32);
+            assert_eq!(self::layout(index as u32), Some(layout));
+            let au = &AU[index];
+            assert_eq!(au.layout, layout);
+            assert_eq!(au.labels.len(), layout.channels(), "{layout:?}");
+            assert!(
+                au.tags
+                    .iter()
+                    .all(|tag| tag & 0xFFFF == layout.channels() as u32),
+                "{layout:?}"
+            );
+        }
+        assert_eq!(self::layout(PF_LAYOUT_NONE), None);
+        assert_eq!(plugframe_layout_channels(PF_LAYOUT_NONE), 0);
+    }
+
+    /// AU's label for `speaker` in a layout with sides or without: the sides are AU's left and right surrounds, and
+    /// plugframe's surrounds AU's rear surrounds where there are sides.
+    fn label(speaker: Speaker, sides: bool) -> u32 {
+        match speaker {
+            Speaker::Mono => MONO,
+            Speaker::Left => LEFT,
+            Speaker::Right => RIGHT,
+            Speaker::Center => CENTER,
+            Speaker::Lfe => LFE,
+            Speaker::SurroundLeft if sides => REAR_LEFT,
+            Speaker::SurroundRight if sides => REAR_RIGHT,
+            Speaker::SurroundLeft | Speaker::SideLeft => LEFT_SURROUND,
+            Speaker::SurroundRight | Speaker::SideRight => RIGHT_SURROUND,
+            Speaker::TopFrontLeft => VERTICAL_HEIGHT_LEFT,
+            Speaker::TopFrontRight => VERTICAL_HEIGHT_RIGHT,
+            Speaker::TopMiddleLeft => LEFT_TOP_MIDDLE,
+            Speaker::TopMiddleRight => RIGHT_TOP_MIDDLE,
+            Speaker::TopRearLeft => LEFT_TOP_REAR,
+            Speaker::TopRearRight => RIGHT_TOP_REAR,
+            Speaker::WideLeft => LEFT_WIDE,
+            Speaker::WideRight => RIGHT_WIDE,
+            _ => unreachable!("{speaker:?} is in no layout"),
+        }
+    }
+
+    #[test]
+    fn each_layout_s_labels_are_its_speakers() {
+        for au in &AU {
+            let sides = au.layout.speakers().contains(&Speaker::SideLeft);
+            let labels: Vec<_> = au
+                .layout
+                .speakers()
+                .iter()
+                .map(|&speaker| label(speaker, sides))
+                .collect();
+            assert_eq!(au.labels, labels, "{:?}", au.layout);
+        }
+    }
+
+    #[test]
+    fn the_tags_whose_order_is_not_plugframe_s_are_taken_in_it() {
+        // For each channel of the tag, in its order, the channel of plugframe's it is, as plughost has it for the tags
+        // it sets, which it checks against the system's channels for each tag.
+        let tags: [(Layout, &[usize]); 4] = [
+            // L R Ls Rs C Rls Rrs
+            (Layout::Surround70, &[0, 1, 5, 6, 2, 3, 4]),
+            // L R C LFE Ls Rs Rls Rrs Ltm Rtm
+            (Layout::Surround712, &[0, 1, 2, 3, 6, 7, 4, 5, 8, 9]),
+            // L R C LFE Ls Rs Rls Rrs Vhl Vhr Ltr Rtr
+            (Layout::Surround714, &[0, 1, 2, 3, 6, 7, 4, 5, 8, 9, 10, 11]),
+            // L R C LFE Ls Rs Rls Rrs Lw Rw Vhl Vhr Ltm Rtm Ltr Rtr
+            (
+                Layout::Surround916,
+                &[0, 1, 2, 3, 6, 7, 4, 5, 14, 15, 8, 9, 12, 13, 10, 11],
+            ),
+        ];
+        for (layout, native) in tags {
+            let ours = &AU[number(layout) as usize].labels;
+            let labels: Vec<_> = native.iter().map(|&channel| ours[channel]).collect();
+            let (found, order) = au_layout(&labels).expect("the labels name a layout");
+            assert_eq!(found, layout);
+            for (channel, &theirs) in native.iter().enumerate() {
+                assert_eq!(order[theirs], channel, "{layout:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn logic_s_7_1_has_its_sides_before_its_rears_and_takes_them_in_plugframe_s_order() {
+        // MPEG_7_1_C, as Logic sets it: L R C LFE Ls Rs Rls Rrs, its Ls Rs the sides.
+        let labels = [
+            LEFT,
+            RIGHT,
+            CENTER,
+            LFE,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            REAR_LEFT,
+            REAR_RIGHT,
+        ];
+        let mut order = [u32::MAX; MAX_CHANNELS];
+        // SAFETY: the labels are 8, and the order holds `MAX_CHANNELS`.
+        let layout = unsafe { plugframe_au_layout(labels.as_ptr(), 8, order.as_mut_ptr()) };
+        assert_eq!(layout, number(Layout::Surround71));
+        // plugframe's L R C LFE Ls Rs (the rears) Lss Rss (the sides).
+        assert_eq!(order[..8], [0, 1, 2, 3, 6, 7, 4, 5]);
+    }
+
+    #[test]
+    fn labels_in_plugframe_s_order_keep_it_and_others_name_no_layout() {
+        let mut order = [u32::MAX; MAX_CHANNELS];
+        let fifth = [LEFT, RIGHT, CENTER, LFE, LEFT_SURROUND, RIGHT_SURROUND];
+        // SAFETY: each array holds as many labels as given, and the order `MAX_CHANNELS`.
+        unsafe {
+            assert_eq!(
+                plugframe_au_layout(fifth.as_ptr(), 6, order.as_mut_ptr()),
+                number(Layout::Surround51)
+            );
+            assert_eq!(order[..6], [0, 1, 2, 3, 4, 5]);
+            // A label twice, and labels of a layout that is not plugframe's (L R C Cs, Logic's LCRS).
+            let twice = [LEFT, LEFT];
+            let lcrs = [LEFT, RIGHT, CENTER, 9];
+            assert_eq!(
+                plugframe_au_layout(twice.as_ptr(), 2, order.as_mut_ptr()),
+                PF_LAYOUT_NONE
+            );
+            assert_eq!(
+                plugframe_au_layout(lcrs.as_ptr(), 4, order.as_mut_ptr()),
+                PF_LAYOUT_NONE
+            );
+        }
+    }
+
+    #[test]
+    fn each_layout_offers_its_tags() {
+        let mut tags = [0; 4];
+        // SAFETY: the tags hold 4.
+        unsafe {
+            assert_eq!(
+                plugframe_au_tags(number(Layout::Surround71), tags.as_mut_ptr(), 4),
+                2
+            );
+            assert_eq!(tags[..2], [tag(128, 8), tag(189, 8)]);
+            assert_eq!(plugframe_au_tags(PF_LAYOUT_NONE, tags.as_mut_ptr(), 4), 0);
+        }
+    }
+}

@@ -44,7 +44,7 @@ fn layouts(format: Format) -> &'static [(Layout, plugframe::Layout)] {
         Format::Vst3 => &LAYOUTS,
         Format::Clap => &LAYOUTS[..12],
         #[cfg(target_os = "macos")]
-        Format::Au => &LAYOUTS[..2],
+        Format::Au => &LAYOUTS,
     }
 }
 
