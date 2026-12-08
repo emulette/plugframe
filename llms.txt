@@ -2,16 +2,16 @@
 
 > Build VST3, CLAP, Audio Unit and AAX effects in Rust, with egui editors.
 
-This file describes plugframe 0.1.10 (Rust 1.99 or newer). Targets: `aarch64-apple-darwin` and
+This file describes plugframe 0.2.0 (Rust 1.99 or newer). Targets: `aarch64-apple-darwin` and
 `x86_64-pc-windows-msvc`; Audio Units are macOS-only. Not supported: instruments, notes and MIDI, buses beyond the main
 input and output and the key input, Linux, Intel Macs, AU v3, 64-bit processing, and distribution signing (Developer ID,
-Authenticode, PACE, notarization). 0.1 releases change the API, so check the changelog before relying on remembered
+Authenticode, PACE, notarization). Releases before 1.0 change the API, so check the changelog before relying on remembered
 signatures.
 
 ## Start
 
-- `cargo install --locked cargo-plugframe --version 0.1.10` installs `cargo plugframe`.
-- [Start guide](https://raw.githubusercontent.com/emulette/plugframe/v0.1.10/template/README.md): copy `template/`, make its names, ids and codes yours, then build.
+- `cargo install --locked cargo-plugframe --version 0.2.0` installs `cargo plugframe`.
+- [Start guide](https://raw.githubusercontent.com/emulette/plugframe/v0.2.0/template/README.md): copy `template/`, make its names, ids and codes yours, then build.
 - A plugin crate has `[lib] crate-type = ["lib", "cdylib", "staticlib"]`, `[package.metadata.plugframe]` with `name`
   and `bundle-id`, and ends with `plugframe_vst3::export!(T); plugframe_clap::export!(T); plugframe_glue::export!(T);`.
 - Build with `cargo plugframe bundle --release` (and `au`, `aax`). Inside plugframe's own repository, add
@@ -19,20 +19,20 @@ signatures.
 
 ## Reference
 
-- [README](https://raw.githubusercontent.com/emulette/plugframe/v0.1.10/README.md): overview, formats, building, AAX
-- [Plugin API](https://docs.rs/plugframe/0.1.10/plugframe/)
-- [Editor API](https://docs.rs/plugframe-ui/0.1.10/plugframe_ui/)
-- [`cargo plugframe` commands and manifest keys](https://raw.githubusercontent.com/emulette/plugframe/v0.1.10/crates/cargo-plugframe/README.md)
+- [README](https://raw.githubusercontent.com/emulette/plugframe/v0.2.0/README.md): overview, formats, building, AAX
+- [Plugin API](https://docs.rs/plugframe/0.2.0/plugframe/)
+- [Editor API](https://docs.rs/plugframe-ui/0.2.0/plugframe_ui/)
+- [`cargo plugframe` commands and manifest keys](https://raw.githubusercontent.com/emulette/plugframe/v0.2.0/crates/cargo-plugframe/README.md)
 
 ## Examples
 
-- [gain](https://raw.githubusercontent.com/emulette/plugframe/v0.1.10/examples/gain/README.md): the first plugin: a parameter, a ramp, the bypass, an editor, every format
-- [meter](https://raw.githubusercontent.com/emulette/plugframe/v0.1.10/examples/meter/README.md): a worker thread, an editor that redraws when its data changes
-- [lookahead](https://raw.githubusercontent.com/emulette/plugframe/v0.1.10/examples/lookahead/README.md): latency the user changes, a tail, the delayed input, processing AudioSuite
-- [ducker](https://raw.githubusercontent.com/emulette/plugframe/v0.1.10/examples/ducker/README.md): a key (sidechain) input, on an insert and in AudioSuite
-- [presets](https://raw.githubusercontent.com/emulette/plugframe/v0.1.10/examples/presets/README.md): factory presets, the user's default, user presets and A/B
-- [analysis](https://raw.githubusercontent.com/emulette/plugframe/v0.1.10/examples/analysis/README.md): an analysis AudioSuite plugin
-- [window](https://raw.githubusercontent.com/emulette/plugframe/v0.1.10/examples/window/README.md): the editor in an app window of its own
+- [gain](https://raw.githubusercontent.com/emulette/plugframe/v0.2.0/examples/gain/README.md): the first plugin: a parameter, a ramp, the bypass, an editor, every format
+- [meter](https://raw.githubusercontent.com/emulette/plugframe/v0.2.0/examples/meter/README.md): a worker thread, an editor that redraws when its data changes
+- [lookahead](https://raw.githubusercontent.com/emulette/plugframe/v0.2.0/examples/lookahead/README.md): latency the user changes, a tail, the delayed input, processing AudioSuite
+- [ducker](https://raw.githubusercontent.com/emulette/plugframe/v0.2.0/examples/ducker/README.md): a key (sidechain) input, on an insert and in AudioSuite
+- [presets](https://raw.githubusercontent.com/emulette/plugframe/v0.2.0/examples/presets/README.md): factory presets, the user's default, user presets and A/B
+- [analysis](https://raw.githubusercontent.com/emulette/plugframe/v0.2.0/examples/analysis/README.md): an analysis AudioSuite plugin
+- [window](https://raw.githubusercontent.com/emulette/plugframe/v0.2.0/examples/window/README.md): the editor in an app window of its own
 
 ## Shape of a plugin
 
@@ -75,7 +75,7 @@ signatures.
   analysis run calls `Analysis::begin_run` before its first pass and `end_run` after its last, on the main thread.
 - **Logging.** Each plugin logs to its own file (`~/Library/Logs/<NAME>`, `%LOCALAPPDATA%\<NAME>\Logs`) from `info` up,
   for its crate and the crates in `Plugin::LOG_CRATES`.
-- **Testing.** [`testing::TestHost`](https://docs.rs/plugframe/0.1.10/plugframe/testing/index.html) holds an instance
+- **Testing.** [`testing::TestHost`](https://docs.rs/plugframe/0.2.0/plugframe/testing/index.html) holds an instance
   as a host does (state round trips, presets, latency); `testing::RecordingHost` and `Frame::detached` run an
   editor's update without a window and record what it asked the host for. `audit` counts audio-thread allocations in
   a test binary.
@@ -128,5 +128,5 @@ signatures.
 
 ## Optional
 
-- [The probe](https://raw.githubusercontent.com/emulette/plugframe/v0.1.10/tools/probe/README.md): every feature in one plugin, for checking plugframe rather than learning it
-- [Changelog](https://raw.githubusercontent.com/emulette/plugframe/v0.1.10/CHANGELOG.md)
+- [The probe](https://raw.githubusercontent.com/emulette/plugframe/v0.2.0/tools/probe/README.md): every feature in one plugin, for checking plugframe rather than learning it
+- [Changelog](https://raw.githubusercontent.com/emulette/plugframe/v0.2.0/CHANGELOG.md)

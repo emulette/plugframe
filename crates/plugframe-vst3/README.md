@@ -1,6 +1,6 @@
 # plugframe-vst3
 
-Exports a [plugframe](https://github.com/emulette/plugframe/blob/v0.1.10/README.md) plugin as VST3, on the [`vst3`](https://crates.io/crates/vst3) bindings
+Exports a [plugframe](https://github.com/emulette/plugframe/blob/v0.2.0/README.md) plugin as VST3, on the [`vst3`](https://crates.io/crates/vst3) bindings
 (MIT OR Apache-2.0).
 
 A plugin implements `plugframe::Plugin` and this crate's `Vst3Plugin` (its class id and subcategories), and exports
@@ -24,7 +24,7 @@ Hosts get:
 
 `cargo plugframe bundle` builds the `.vst3`.
 
-[plugframe](https://github.com/emulette/plugframe/blob/v0.1.10/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.1.10/template/README.md) · [API docs](https://docs.rs/plugframe-vst3/0.1.10/plugframe_vst3/)
+[plugframe](https://github.com/emulette/plugframe/blob/v0.2.0/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.2.0/template/README.md) · [API docs](https://docs.rs/plugframe-vst3/0.2.0/plugframe_vst3/)
 
-Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.1.10/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.1.10/LICENSE-MIT),
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.2.0/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.2.0/LICENSE-MIT),
 at your option.
