@@ -30,6 +30,7 @@ clack-extensions = { version = "0.2.0", features = [
     "render",
     "state",
     "state-context",
+    "surround",
     "tail",
 ] }
 clack-plugin = "0.2.0"

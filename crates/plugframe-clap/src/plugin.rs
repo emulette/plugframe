@@ -19,6 +19,7 @@ use clack_extensions::preset_discovery::PluginPresetLoad;
 use clack_extensions::render::{PluginRender, PluginRenderImpl, RenderMode};
 use clack_extensions::state::PluginState;
 use clack_extensions::state_context::PluginStateContext;
+use clack_extensions::surround::PluginSurround;
 use clack_extensions::tail::PluginTail;
 use clack_plugin::entry::DefaultPluginFactory;
 use clack_plugin::extensions::PluginExtensions;
@@ -26,11 +27,12 @@ use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
 use clack_plugin::plugin::features;
 use clack_plugin::plugin::{Plugin, PluginDescriptor, PluginError, PluginMainThread, PluginShared};
 use plugframe::wrapper::Instance;
-use plugframe::{ProcessMode, logging};
+use plugframe::{Layout, ProcessMode, logging};
 
 use crate::ClapPlugin;
 use crate::edits::Edits;
 use crate::gui::Gui;
+use crate::ports;
 use crate::processor::AudioProcessor;
 
 /// A plugframe plugin as a CLAP plugin.
@@ -52,7 +54,8 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
             .register::<PluginLatency>()
             .register::<PluginTail>()
             .register::<PluginGui>()
-            .register::<PluginPresetLoad>();
+            .register::<PluginPresetLoad>()
+            .register::<PluginSurround>();
         if P::SIDECHAIN {
             builder.register::<PluginAudioPortsActivation>();
         }
@@ -66,9 +69,20 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             .with_version(P::VERSION)
             .with_description(P::DESCRIPTION)
             .with_features(
-                [features::AUDIO_EFFECT, features::MONO, features::STEREO]
-                    .into_iter()
-                    .chain(P::FEATURES.iter().copied()),
+                [
+                    Some(features::AUDIO_EFFECT),
+                    P::LAYOUTS.contains(&Layout::Mono).then_some(features::MONO),
+                    P::LAYOUTS
+                        .contains(&Layout::Stereo)
+                        .then_some(features::STEREO),
+                    P::LAYOUTS
+                        .iter()
+                        .any(|&layout| ports::is_surround(layout))
+                        .then_some(features::SURROUND),
+                ]
+                .into_iter()
+                .flatten()
+                .chain(P::FEATURES.iter().copied()),
             )
     }
 

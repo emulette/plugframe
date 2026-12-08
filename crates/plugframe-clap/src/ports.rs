@@ -1,7 +1,10 @@
-//! The audio ports: one main input and one main output, processed in place if the host likes, both mono or both
-//! stereo, and for a plugin with a key input a second input, Sidechain, mono or stereo. Stereo unless the host
-//! configures them otherwise, which it may only while the plugin is inactive. The host may turn the key's port off
-//! while the plugin is inactive, as it does when no key is routed: the processor then gets none.
+//! The audio ports: one main input and one main output, processed in place if the host likes, both of one of the
+//! plugin's layouts, and for a plugin with a key input a second input, Sidechain, mono, stereo or one of the plugin's
+//! layouts. Each layout but mono and stereo is a surround port, whose channel map, given through the surround extension,
+//! is the layout's speakers in plugframe's order; 9.1.6, whose wide speakers CLAP lacks, is none. The host configures
+//! the ports while the plugin is inactive; until it does, they are of the layout plugframe gives a host that chooses
+//! none. The host may turn the key's port off while the plugin is inactive, as it does when no key is routed: the
+//! processor then gets none.
 
 use std::sync::atomic::Ordering;
 
@@ -14,8 +17,11 @@ use clack_extensions::audio_ports_activation::{
 use clack_extensions::configurable_audio_ports::{
     AudioPortRequest, PluginConfigurableAudioPortsImpl,
 };
+use clack_extensions::surround::{
+    PluginSurroundImpl, SurroundChannel, SurroundChannels, SurroundConfig, SurroundMapWriter,
+};
 use clack_plugin::utils::ClapId;
-use plugframe::Layout;
+use plugframe::{Layout, Speaker};
 
 use crate::ClapPlugin;
 use crate::plugin::{MainThread, Shared};
@@ -34,13 +40,12 @@ impl<P: ClapPlugin> PluginAudioPortsImpl for MainThread<'_, P> {
     fn get(&self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
         if P::SIDECHAIN && is_input && index == KEY_PORT {
             let key = self.shared.instance.prepared().bus.key;
-            let channels = key.map_or(0, Layout::channels) as u32;
             writer.set(&AudioPortInfo {
                 id: KEY_ID,
                 name: b"Sidechain",
-                channel_count: channels,
+                channel_count: key.map_or(0, Layout::channels) as u32,
                 flags: AudioPortFlags::empty(),
-                port_type: AudioPortType::from_channel_count(channels),
+                port_type: key.and_then(port_type),
                 in_place_pair: None,
             });
             return;
@@ -48,13 +53,13 @@ impl<P: ClapPlugin> PluginAudioPortsImpl for MainThread<'_, P> {
         if index != 0 {
             return;
         }
-        let channels = self.shared.instance.prepared().bus.layout.channels() as u32;
+        let layout = self.shared.instance.prepared().bus.layout;
         writer.set(&AudioPortInfo {
             id: PORT_ID,
             name: if is_input { b"Input" } else { b"Output" },
-            channel_count: channels,
+            channel_count: layout.channels() as u32,
             flags: AudioPortFlags::IS_MAIN,
-            port_type: AudioPortType::from_channel_count(channels),
+            port_type: port_type(layout),
             in_place_pair: Some(PORT_ID),
         });
     }
@@ -94,6 +99,30 @@ impl<P: ClapPlugin> PluginAudioPortsActivationSetImpl for AudioProcessor<'_, P> 
     }
 }
 
+impl<P: ClapPlugin> PluginSurroundImpl for MainThread<'_, P> {
+    /// Whether one of the plugin's layouts is a surround port of the speakers in `mask`.
+    fn is_channel_mask_supported(&self, mask: SurroundChannels) -> bool {
+        P::LAYOUTS.iter().any(|&layout| {
+            surround(layout).is_some_and(|channels| {
+                channels.iter().copied().collect::<SurroundChannels>() == mask
+            })
+        })
+    }
+
+    /// The channel map of a surround port: its layout's speakers, in plugframe's order.
+    fn get_channel_map(&self, is_input: bool, port_index: u32, writer: &mut SurroundMapWriter) {
+        let bus = self.shared.instance.prepared().bus;
+        let layout = match port_index {
+            0 => Some(bus.layout),
+            KEY_PORT if P::SIDECHAIN && is_input => bus.key,
+            _ => None,
+        };
+        if let Some(channels) = layout.and_then(surround) {
+            writer.set(channels.iter().copied());
+        }
+    }
+}
+
 /// Turns the key's port on or off; the main ports are always on.
 fn set_active<P: ClapPlugin>(
     shared: &Shared<'_, P>,
@@ -128,29 +157,102 @@ struct Requested {
     key: Option<Layout>,
 }
 
-/// The layout of a port of `count` channels, mono or stereo.
-fn layout(count: u32) -> Option<Layout> {
+/// Every layout plugframe has, which a port request may name.
+const LAYOUTS: [Layout; 13] = [
+    Layout::Mono,
+    Layout::Stereo,
+    Layout::Lcr,
+    Layout::Quad,
+    Layout::Surround50,
+    Layout::Surround51,
+    Layout::Surround70,
+    Layout::Surround71,
+    Layout::Surround512,
+    Layout::Surround514,
+    Layout::Surround712,
+    Layout::Surround714,
+    Layout::Surround916,
+];
+
+/// The CLAP surround channel of `speaker`; `None` for mono's and the wides, which a surround port lacks. CLAP's back
+/// speakers are plugframe's surrounds, and its top side speakers the top middle ones.
+fn channel(speaker: Speaker) -> Option<SurroundChannel> {
+    Some(match speaker {
+        Speaker::Left => SurroundChannel::FrontLeft,
+        Speaker::Right => SurroundChannel::FrontRight,
+        Speaker::Center => SurroundChannel::FrontCenter,
+        Speaker::Lfe => SurroundChannel::LowFrequency,
+        Speaker::SurroundLeft => SurroundChannel::BackLeft,
+        Speaker::SurroundRight => SurroundChannel::BackRight,
+        Speaker::SideLeft => SurroundChannel::SideLeft,
+        Speaker::SideRight => SurroundChannel::SideRight,
+        Speaker::TopFrontLeft => SurroundChannel::TopFrontLeft,
+        Speaker::TopFrontRight => SurroundChannel::TopFrontRight,
+        Speaker::TopMiddleLeft => SurroundChannel::TopSideLeft,
+        Speaker::TopMiddleRight => SurroundChannel::TopSideRight,
+        Speaker::TopRearLeft => SurroundChannel::TopBackLeft,
+        Speaker::TopRearRight => SurroundChannel::TopBackRight,
+        _ => return None,
+    })
+}
+
+/// The channel map of `layout` as a surround port; `None` for mono and stereo, which have port types of their own, and
+/// for a layout with a speaker a surround port lacks.
+fn surround(layout: Layout) -> Option<Vec<SurroundChannel>> {
+    if matches!(layout, Layout::Mono | Layout::Stereo) {
+        return None;
+    }
+    layout
+        .speakers()
+        .iter()
+        .map(|&speaker| channel(speaker))
+        .collect()
+}
+
+/// Whether a port of `layout` is a surround port.
+pub(crate) fn is_surround(layout: Layout) -> bool {
+    surround(layout).is_some()
+}
+
+/// The port type of a port of `layout`: mono, stereo or surround; `None` for a layout CLAP has no type for.
+fn port_type(layout: Layout) -> Option<AudioPortType<'static>> {
+    match layout {
+        Layout::Mono => Some(AudioPortType::MONO),
+        Layout::Stereo => Some(AudioPortType::STEREO),
+        layout => surround(layout).map(|_| AudioPortType::SURROUND),
+    }
+}
+
+/// The layout a port request asks for: mono or stereo, typed so or untyped, or a surround port whose channel map is a
+/// layout's speakers in plugframe's order.
+fn layout(request: &AudioPortRequest<'_>) -> Option<Layout> {
+    let details = request.details();
+    let count = details.channel_count();
+    if let Some(config) = details.downcast::<SurroundConfig>() {
+        let channels: Option<Vec<_>> = config.into_iter().collect();
+        return LAYOUTS
+            .into_iter()
+            .find(|&layout| channels.is_some() && surround(layout) == channels);
+    }
+    let typed_as_count = details
+        .port_type()
+        .is_none_or(|kind| Some(kind) == AudioPortType::from_channel_count(count));
     match count {
-        1 => Some(Layout::Mono),
-        2 => Some(Layout::Stereo),
+        1 if typed_as_count => Some(Layout::Mono),
+        2 if typed_as_count => Some(Layout::Stereo),
         _ => None,
     }
 }
 
-/// The layouts the requests ask for, mono or stereo: the same for every request for a main port, and the key's port's
-/// own where the plugin has one, `sidechain`; `None` for anything else, or no request.
+/// The layouts the requests ask for: the same for every request for a main port, and the key's port's own where the
+/// plugin has one, `sidechain`; `None` for anything else, or no request.
 fn requested(list: &[AudioPortRequest<'_>], sidechain: bool) -> Option<Requested> {
     let mut requested = Requested {
         main: None,
         key: None,
     };
     for request in list {
-        let details = request.details();
-        let count = details.channel_count();
-        let typed_as_count = details
-            .port_type()
-            .is_none_or(|kind| Some(kind) == AudioPortType::from_channel_count(count));
-        let layout = layout(count).filter(|_| typed_as_count)?;
+        let layout = layout(request)?;
         let asked = match request.port_index() {
             0 => &mut requested.main,
             KEY_PORT if sidechain && request.is_input() => &mut requested.key,
@@ -170,7 +272,7 @@ mod tests {
 
     use super::*;
 
-    fn input(index: u32, details: AudioPortRequestDetails<'static>) -> AudioPortRequest<'static> {
+    fn input(index: u32, details: AudioPortRequestDetails<'_>) -> AudioPortRequest<'_> {
         AudioPortRequest::new(true, index, details)
     }
 
@@ -213,5 +315,72 @@ mod tests {
             None
         );
         assert_eq!(requested(&[], true), None);
+    }
+
+    #[test]
+    fn a_surround_port_is_a_layout_s_speakers_in_plugframe_s_order() {
+        use SurroundChannel::{
+            BackLeft, BackRight, FrontCenter, FrontLeft, FrontRight, LowFrequency, SideLeft,
+            SideRight,
+        };
+        let request =
+            |channels: &'static [SurroundChannel]| [input(0, SurroundConfig::new(channels).into())];
+        let five_one: &[SurroundChannel] = &[
+            FrontLeft,
+            FrontRight,
+            FrontCenter,
+            LowFrequency,
+            BackLeft,
+            BackRight,
+        ];
+        assert_eq!(
+            requested(&request(five_one), false),
+            Some(Requested {
+                main: Some(Layout::Surround51),
+                key: None,
+            })
+        );
+        // The same speakers in another order, the surrounds before the centre, are no layout: the host would give them
+        // in that order.
+        let reordered: &[SurroundChannel] = &[
+            FrontLeft,
+            FrontRight,
+            BackLeft,
+            BackRight,
+            FrontCenter,
+            LowFrequency,
+        ];
+        assert_eq!(requested(&request(reordered), false), None);
+        // Nor are other speakers: 6.0's sides in place of 5.1's surrounds.
+        let sides: &[SurroundChannel] = &[
+            FrontLeft,
+            FrontRight,
+            FrontCenter,
+            LowFrequency,
+            SideLeft,
+            SideRight,
+        ];
+        assert_eq!(requested(&request(sides), false), None);
+        assert_eq!(
+            requested(&request(&[FrontLeft, FrontRight, BackLeft]), false),
+            None
+        );
+        // Nor 16 channels untyped, as 9.1.6 would be: no request names 9.1.6.
+        assert_eq!(
+            requested(&[input(0, AudioPortRequestDetails::untyped(16))], false),
+            None
+        );
+        // Every layout but mono, stereo and 9.1.6 is a surround port whose map names it again.
+        for layout in LAYOUTS {
+            let expected = !matches!(layout, Layout::Mono | Layout::Stereo | Layout::Surround916);
+            assert_eq!(is_surround(layout), expected, "{layout:?}");
+            if let Some(channels) = surround(layout) {
+                let asked = [input(0, SurroundConfig::new(&channels).into())];
+                assert_eq!(
+                    requested(&asked, false).and_then(|requested| requested.main),
+                    Some(layout)
+                );
+            }
+        }
     }
 }

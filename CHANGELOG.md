@@ -14,6 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Setup::key` gives the layout of the key input the host chose, for a plugin with one: mono, stereo or one of `Plugin::LAYOUTS`.
 - `testing::TestHost::with_layout` and `with_key` set the main and key layouts, as a host does before processing; each panics on a layout the plugin does not take.
 - VST3: the main buses take each of the plugin's `LAYOUTS` (5.1.2 as `k51_2_TS`, with top side speakers; 9.1.6 as `k91_6_W`), and the key input mono, stereo or one of them.
+- CLAP: the main ports take each of the plugin's `LAYOUTS` but 9.1.6, and the key's port mono, stereo or one of them; a layout other than mono and stereo is a surround port, its channel map given through the surround extension, and a host that asks for one gives its speakers in plugframe's order. A plugin whose ports start in 9.1.6 (the first of its `LAYOUTS`, without stereo among them) has 16-channel ports of no type until the host asks for another layout.
 
 ### Changed
 
@@ -22,6 +23,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - A key input takes mono, stereo and the plugin's `LAYOUTS`, and `Block::key` gives its channels in `Setup::key`'s layout.
 - `wrapper::MAX_CHANNELS` is 16, and `wrapper::Bus` holds the main and key layouts; `wrapper::Instance::set_layout` and `set_key` set them, and refuse one the plugin does not take (`takes_layout`, `takes_key`). `wrapper::Instance::layout_of` gives the layout of a clip of so many channels.
 - `Bypassable::new` takes the key's channels, for which it holds a block's key.
+- CLAP: a plugin lists the `mono`, `stereo` and `surround` features as its `LAYOUTS` have them, where before every plugin listed `mono` and `stereo`.
 - `plugframe_glue::Glued::layout_of` gives the layout of an analysis clip of so many channels.
 
 ### Removed

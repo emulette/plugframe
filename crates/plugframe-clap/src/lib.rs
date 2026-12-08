@@ -33,8 +33,8 @@ pub trait ClapPlugin: plugframe::Plugin {
     const ID: &'static str;
     /// A sentence on what the plugin does, which hosts show with its name.
     const DESCRIPTION: &'static str;
-    /// The CLAP features beside `audio-effect`, `mono` and `stereo`, which every plugframe plugin has, as
-    /// `features::DYNAMICS`.
+    /// The CLAP features the plugin lists, as `features::DYNAMICS`. plugframe lists `audio-effect` beside them, and
+    /// `mono`, `stereo` and `surround` as the plugin's `LAYOUTS` have them.
     const FEATURES: &'static [&'static CStr];
 }
 

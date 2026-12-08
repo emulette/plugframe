@@ -38,11 +38,13 @@ const LAYOUTS: [(Layout, plugframe::Layout); 13] = [
     (Layout::Surround916, plugframe::Layout::Surround916),
 ];
 
-/// The layouts `format`'s adapter offers a host.
+/// The layouts `format`'s adapter offers a host: CLAP's all but 9.1.6, whose wide speakers a CLAP surround port lacks.
 fn layouts(format: Format) -> &'static [(Layout, plugframe::Layout)] {
     match format {
         Format::Vst3 => &LAYOUTS,
-        _ => &LAYOUTS[..2],
+        Format::Clap => &LAYOUTS[..12],
+        #[cfg(target_os = "macos")]
+        Format::Au => &LAYOUTS[..2],
     }
 }
 
