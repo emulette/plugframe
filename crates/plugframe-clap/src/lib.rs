@@ -1,6 +1,7 @@
-//! Exposes a plugframe plugin as a CLAP plugin, on clack: its audio ports, the plugin's parameters and the host bypass,
-//! its state, latency, tail, render mode, editor and factory presets. clack catches a panic in any of these at the
-//! host's call and returns the call's failure.
+//! Exposes a plugframe plugin as a CLAP plugin, on clack: its audio ports, its note ports, the plugin's parameters and
+//! the host bypass, its state, latency, tail, render mode, editor, factory presets and, for an instrument that tells
+//! them, its voices. An effect, an instrument, a MIDI effect and an effect that takes notes are each listed as their
+//! kind. clack catches a panic in any of these at the host's call and returns the call's failure.
 //!
 //! Export a plugin from its `cdylib` crate with `plugframe_clap::export!(MyPlugin);`, its type implementing
 //! [`ClapPlugin`].
@@ -12,6 +13,7 @@ use std::ffi::CStr;
 mod edits;
 mod errors;
 mod gui;
+mod notes;
 mod notices;
 mod params;
 mod plugin;
@@ -19,6 +21,8 @@ mod ports;
 mod presets;
 mod processor;
 mod state;
+#[cfg(test)]
+mod testing;
 
 pub use plugin::Clap;
 pub use presets::Entry;
@@ -34,8 +38,10 @@ pub trait ClapPlugin: plugframe::Plugin {
     const ID: &'static str;
     /// A sentence on what the plugin does, which hosts show with its name.
     const DESCRIPTION: &'static str;
-    /// The CLAP features the plugin lists, as `features::DYNAMICS`. plugframe lists `audio-effect` beside them, and
-    /// `mono`, `stereo` and `surround` as the plugin's `LAYOUTS` have them.
+    /// The CLAP features the plugin lists, as `features::DYNAMICS`. plugframe lists the plugin's kind beside them,
+    /// `instrument` for a plugin without a main input, `note-effect` for one without audio and `audio-effect` for the
+    /// rest, and `mono`, `stereo` and `surround` as the layouts of the plugin's pairs (`plugframe::Plugin::BUSES`, or
+    /// else its `LAYOUTS`) have them.
     const FEATURES: &'static [&'static CStr];
 }
 

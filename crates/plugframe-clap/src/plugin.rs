@@ -5,6 +5,7 @@
 //! The render mode arrives from the host on the main thread, before activation or while active; processing set up
 //! offline renders offline, and from then on each block is taken as offline or not as the mode is when it arrives.
 
+use std::ffi::CStr;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +15,7 @@ use clack_extensions::audio_ports_activation::PluginAudioPortsActivation;
 use clack_extensions::configurable_audio_ports::PluginConfigurableAudioPorts;
 use clack_extensions::gui::PluginGui;
 use clack_extensions::latency::{HostLatency, PluginLatency, PluginLatencyImpl};
+use clack_extensions::note_ports::PluginNotePorts;
 use clack_extensions::params::{HostParams, PluginParams};
 use clack_extensions::preset_discovery::PluginPresetLoad;
 use clack_extensions::render::{PluginRender, PluginRenderImpl, RenderMode};
@@ -21,12 +23,13 @@ use clack_extensions::state::{HostState, PluginState};
 use clack_extensions::state_context::PluginStateContext;
 use clack_extensions::surround::PluginSurround;
 use clack_extensions::tail::PluginTail;
+use clack_extensions::voice_info::PluginVoiceInfo;
 use clack_plugin::entry::DefaultPluginFactory;
 use clack_plugin::extensions::PluginExtensions;
 use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
 use clack_plugin::plugin::features;
 use clack_plugin::plugin::{Plugin, PluginDescriptor, PluginError, PluginMainThread, PluginShared};
-use plugframe::wrapper::Instance;
+use plugframe::wrapper::{Instance, Kind, Shape};
 use plugframe::{Layout, Notice, ProcessMode, logging};
 
 use crate::ClapPlugin;
@@ -60,7 +63,39 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
         if P::SIDECHAIN {
             builder.register::<PluginAudioPortsActivation>();
         }
+        if P::MIDI_INPUT || P::MIDI_OUTPUT {
+            builder.register::<PluginNotePorts>();
+        }
+        if P::VOICES > 0 {
+            builder.register::<PluginVoiceInfo>();
+        }
     }
+}
+
+/// The CLAP features `P` lists: its kind's, as its buses and its notes make it, `mono`, `stereo` and `surround` as the
+/// layouts of its pairs have them, and the plugin's own.
+pub(crate) fn feature_list<P: ClapPlugin>() -> Vec<&'static CStr> {
+    let layouts: Vec<Layout> = ports::layouts::<P>().collect();
+    let kind = match Shape::of::<P>().kind() {
+        Kind::Effect | Kind::MidiControlledEffect => features::AUDIO_EFFECT,
+        Kind::Instrument => features::INSTRUMENT,
+        Kind::MidiEffect => features::NOTE_EFFECT,
+    };
+    [
+        Some(kind),
+        layouts.contains(&Layout::Mono).then_some(features::MONO),
+        layouts
+            .contains(&Layout::Stereo)
+            .then_some(features::STEREO),
+        layouts
+            .iter()
+            .any(|&layout| ports::is_surround(layout))
+            .then_some(features::SURROUND),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(P::FEATURES.iter().copied())
+    .collect()
 }
 
 impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
@@ -69,22 +104,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             .with_vendor(P::VENDOR)
             .with_version(P::VERSION)
             .with_description(P::DESCRIPTION)
-            .with_features(
-                [
-                    Some(features::AUDIO_EFFECT),
-                    P::LAYOUTS.contains(&Layout::Mono).then_some(features::MONO),
-                    P::LAYOUTS
-                        .contains(&Layout::Stereo)
-                        .then_some(features::STEREO),
-                    P::LAYOUTS
-                        .iter()
-                        .any(|&layout| ports::is_surround(layout))
-                        .then_some(features::SURROUND),
-                ]
-                .into_iter()
-                .flatten()
-                .chain(P::FEATURES.iter().copied()),
-            )
+            .with_features(feature_list::<P>())
     }
 
     fn new_shared(host: HostSharedHandle<'_>) -> Result<Shared<'_, P>, PluginError> {
@@ -435,5 +455,17 @@ mod tests {
         main_thread.on_main_thread();
         assert_eq!(RESTARTS.load(Ordering::Relaxed), 2);
         processor.deactivate(&main_thread);
+    }
+
+    #[test]
+    fn each_kind_lists_its_feature_and_its_layouts() {
+        use crate::testing::{Arpeggiator, Effect, Synth, Vocoder, Widening};
+        use features::{AUDIO_EFFECT, INSTRUMENT, MONO, NOTE_EFFECT, STEREO, SURROUND};
+        assert_eq!(feature_list::<Effect>(), [AUDIO_EFFECT, MONO, STEREO]);
+        assert_eq!(feature_list::<Lookahead>(), [AUDIO_EFFECT, MONO, STEREO]);
+        assert_eq!(feature_list::<Vocoder>(), [AUDIO_EFFECT, MONO, STEREO]);
+        assert_eq!(feature_list::<Widening>(), [AUDIO_EFFECT, MONO, STEREO]);
+        assert_eq!(feature_list::<Synth>(), [INSTRUMENT, STEREO, SURROUND]);
+        assert_eq!(feature_list::<Arpeggiator>(), [NOTE_EFFECT]);
     }
 }

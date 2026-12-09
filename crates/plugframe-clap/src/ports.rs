@@ -1,10 +1,11 @@
-//! The audio ports: one main input and one main output, processed in place if the host likes, both of one of the
-//! plugin's layouts, and for a plugin with a key input a second input, Sidechain, mono, stereo or one of the plugin's
-//! layouts. Each layout but mono and stereo is a surround port, whose channel map, given through the surround extension,
-//! is the layout's speakers in plugframe's order; 9.1.6, whose wide speakers CLAP lacks, is none. The host configures
-//! the ports while the plugin is inactive; until it does, they are of the layout plugframe gives a host that chooses
-//! none. The host may turn the key's port off while the plugin is inactive, as it does when no key is routed: the
-//! processor then gets none.
+//! The audio ports: a main input and a main output, of one of the plugin's pairs of layouts, processed in place if the
+//! host likes where the pair's input is its output, and for a plugin with a key input another input, Sidechain, mono,
+//! stereo or one of the layouts of the plugin's pairs. An instrument has no main input, its key's port coming first,
+//! and a MIDI effect no audio port at all. Each layout but mono and stereo is a surround port, whose channel map, given
+//! through the surround extension, is the layout's speakers in plugframe's order; 9.1.6, whose wide speakers CLAP
+//! lacks, is none. The host configures the ports while the plugin is inactive; until it does, they are of the pair
+//! plugframe gives a host that chooses none. The host may turn the key's port off while the plugin is inactive, as it
+//! does when no key is routed: the processor then gets none.
 
 use std::sync::atomic::Ordering;
 
@@ -21,7 +22,8 @@ use clack_extensions::surround::{
     PluginSurroundImpl, SurroundChannel, SurroundChannels, SurroundConfig, SurroundMapWriter,
 };
 use clack_plugin::utils::ClapId;
-use plugframe::{Layout, Speaker};
+use plugframe::wrapper::{self, Bus, Shape};
+use plugframe::{Buses, Layout, Speaker};
 
 use crate::ClapPlugin;
 use crate::plugin::{MainThread, Shared};
@@ -29,39 +31,109 @@ use crate::processor::AudioProcessor;
 
 const PORT_ID: ClapId = ClapId::new(0);
 const KEY_ID: ClapId = ClapId::new(1);
-/// The index of the key's port among the inputs.
+/// The index of the key's port among the inputs, after the main input.
 pub(crate) const KEY_PORT: u32 = 1;
+
+/// The audio ports a plugin has, as its pairs of layouts and its key input make them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ports {
+    /// A main input.
+    pub(crate) input: bool,
+    /// A main output.
+    pub(crate) output: bool,
+    /// The index of the key's port among the inputs, for a plugin with a key input: after the main input, or first
+    /// where there is none.
+    pub(crate) key: Option<u32>,
+}
+
+/// One of the ports a plugin has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Port {
+    /// The main input or output.
+    Main,
+    /// The key's input.
+    Key,
+}
+
+impl Ports {
+    /// `P`'s ports.
+    pub(crate) fn of<P: ClapPlugin>() -> Self {
+        let shape = Shape::of::<P>();
+        Self {
+            input: shape.input,
+            output: shape.output,
+            key: P::SIDECHAIN.then_some(if shape.input { KEY_PORT } else { 0 }),
+        }
+    }
+
+    /// How many inputs, or outputs, there are.
+    fn count(self, is_input: bool) -> u32 {
+        if is_input {
+            u32::from(self.input) + u32::from(self.key.is_some())
+        } else {
+            u32::from(self.output)
+        }
+    }
+
+    /// The port that is the input, or the output, at `index`; `None` where there is none.
+    fn at(self, is_input: bool, index: u32) -> Option<Port> {
+        if is_input && self.key == Some(index) {
+            Some(Port::Key)
+        } else if index == 0 && (if is_input { self.input } else { self.output }) {
+            Some(Port::Main)
+        } else {
+            None
+        }
+    }
+
+    /// The layout of the input, or the output, at `index`, as `bus` has the ports; `None` where there is no port, or
+    /// the key has none.
+    fn layout(self, bus: Bus, is_input: bool, index: u32) -> Option<Layout> {
+        match self.at(is_input, index)? {
+            Port::Key => bus.key,
+            Port::Main if is_input => bus.buses.input(),
+            Port::Main => bus.buses.output(),
+        }
+    }
+
+    /// What the host is told of the input, or the output, at `index`, as `bus` has the ports; `None` where there is no
+    /// port.
+    fn info(self, bus: Bus, is_input: bool, index: u32) -> Option<AudioPortInfo<'static>> {
+        Some(match self.at(is_input, index)? {
+            Port::Key => AudioPortInfo {
+                id: KEY_ID,
+                name: b"Sidechain",
+                channel_count: bus.key.map_or(0, Layout::channels) as u32,
+                flags: AudioPortFlags::empty(),
+                port_type: bus.key.and_then(port_type),
+                in_place_pair: None,
+            },
+            Port::Main => {
+                let layout = self.layout(bus, is_input, index)?;
+                AudioPortInfo {
+                    id: PORT_ID,
+                    name: if is_input { b"Input" } else { b"Output" },
+                    channel_count: layout.channels() as u32,
+                    flags: AudioPortFlags::IS_MAIN,
+                    port_type: port_type(layout),
+                    // In place only where the input is as the output is: the host gives one buffer for both.
+                    in_place_pair: (bus.buses.input() == bus.buses.output()).then_some(PORT_ID),
+                }
+            }
+        })
+    }
+}
 
 impl<P: ClapPlugin> PluginAudioPortsImpl for MainThread<'_, P> {
     fn count(&self, is_input: bool) -> u32 {
-        if P::SIDECHAIN && is_input { 2 } else { 1 }
+        Ports::of::<P>().count(is_input)
     }
 
     fn get(&self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
-        if P::SIDECHAIN && is_input && index == KEY_PORT {
-            let key = self.shared.instance.prepared().bus.key;
-            writer.set(&AudioPortInfo {
-                id: KEY_ID,
-                name: b"Sidechain",
-                channel_count: key.map_or(0, Layout::channels) as u32,
-                flags: AudioPortFlags::empty(),
-                port_type: key.and_then(port_type),
-                in_place_pair: None,
-            });
-            return;
+        let bus = self.shared.instance.prepared().bus;
+        if let Some(info) = Ports::of::<P>().info(bus, is_input, index) {
+            writer.set(&info);
         }
-        if index != 0 {
-            return;
-        }
-        let layout = self.shared.instance.prepared().bus.layout;
-        writer.set(&AudioPortInfo {
-            id: PORT_ID,
-            name: if is_input { b"Input" } else { b"Output" },
-            channel_count: layout.channels() as u32,
-            flags: AudioPortFlags::IS_MAIN,
-            port_type: port_type(layout),
-            in_place_pair: Some(PORT_ID),
-        });
     }
 }
 
@@ -71,12 +143,14 @@ impl<P: ClapPlugin> PluginConfigurableAudioPortsImpl for MainThread<'_, P> {
     }
 
     fn apply_configuration(&self, list: &[AudioPortRequest<'_>]) -> bool {
-        let Some(requested) = self.taken(list) else {
+        let Some(configuration) = self.taken(list) else {
             return false;
         };
         let instance = &self.shared.instance;
-        requested.main.is_none_or(|main| instance.set_layout(main))
-            && requested.key.is_none_or(|key| instance.set_key(key))
+        configuration
+            .buses
+            .is_none_or(|buses| instance.set_buses(buses))
+            && configuration.key.is_none_or(|key| instance.set_key(key))
     }
 }
 
@@ -100,9 +174,9 @@ impl<P: ClapPlugin> PluginAudioPortsActivationSetImpl for AudioProcessor<'_, P> 
 }
 
 impl<P: ClapPlugin> PluginSurroundImpl for MainThread<'_, P> {
-    /// Whether one of the plugin's layouts is a surround port of the speakers in `mask`.
+    /// Whether a layout of one of the plugin's pairs is a surround port of the speakers in `mask`.
     fn is_channel_mask_supported(&self, mask: SurroundChannels) -> bool {
-        P::LAYOUTS.iter().any(|&layout| {
+        layouts::<P>().any(|layout| {
             surround(layout).is_some_and(|channels| {
                 channels.iter().copied().collect::<SurroundChannels>() == mask
             })
@@ -112,15 +186,19 @@ impl<P: ClapPlugin> PluginSurroundImpl for MainThread<'_, P> {
     /// The channel map of a surround port: its layout's speakers, in plugframe's order.
     fn get_channel_map(&self, is_input: bool, port_index: u32, writer: &mut SurroundMapWriter) {
         let bus = self.shared.instance.prepared().bus;
-        let layout = match port_index {
-            0 => Some(bus.layout),
-            KEY_PORT if P::SIDECHAIN && is_input => bus.key,
-            _ => None,
-        };
+        let layout = Ports::of::<P>().layout(bus, is_input, port_index);
         if let Some(channels) = layout.and_then(surround) {
             writer.set(channels.iter().copied());
         }
     }
+}
+
+/// The layouts of `P`'s pairs, inputs and outputs: its `LAYOUTS` for a plugin that lists no pairs.
+pub(crate) fn layouts<P: ClapPlugin>() -> impl Iterator<Item = Layout> {
+    wrapper::buses::<P>()
+        .into_iter()
+        .flat_map(|buses| [buses.input(), buses.output()])
+        .flatten()
 }
 
 /// Turns the key's port on or off; the main ports are always on.
@@ -130,23 +208,51 @@ fn set_active<P: ClapPlugin>(
     index: u32,
     active: bool,
 ) -> bool {
-    if P::SIDECHAIN && is_input && index == KEY_PORT {
-        shared.key.active.store(active, Ordering::Relaxed);
-        return true;
+    match Ports::of::<P>().at(is_input, index) {
+        Some(Port::Key) => {
+            shared.key.active.store(active, Ordering::Relaxed);
+            true
+        }
+        Some(Port::Main) => active,
+        None => false,
     }
-    index == 0 && active
+}
+
+/// The main buses and the key a configuration asks for, each where it asks for it.
+struct Configuration {
+    buses: Option<Buses>,
+    key: Option<Layout>,
 }
 
 impl<P: ClapPlugin> MainThread<'_, P> {
-    /// The layouts `list` asks for, where the plugin takes them all.
-    fn taken(&self, list: &[AudioPortRequest<'_>]) -> Option<Requested> {
+    /// What `list` asks for, where the plugin takes it all. Of a plugin that lists pairs, a request for one main port
+    /// alone takes the first pair of that layout there.
+    fn taken(&self, list: &[AudioPortRequest<'_>]) -> Option<Configuration> {
         let instance = &self.shared.instance;
-        requested(list, P::SIDECHAIN).filter(|requested| {
-            requested
-                .main
-                .is_none_or(|main| instance.takes_layout(main))
-                && requested.key.is_none_or(|key| instance.takes_key(key))
-        })
+        let configuration = if P::BUSES.is_empty() {
+            let requested = requested(list, P::SIDECHAIN)?;
+            Configuration {
+                buses: requested.main.map(Buses::effect),
+                key: requested.key,
+            }
+        } else {
+            let sides = sides(list, Ports::of::<P>())?;
+            let buses = match (sides.input, sides.output) {
+                (None, None) => None,
+                (Some(input), Some(output)) => Some(Buses::new(input, output)),
+                (Some(input), None) => Some(instance.buses_with_input(Some(input))?),
+                (None, Some(output)) => Some(instance.buses_with_output(Some(output))?),
+            };
+            Configuration {
+                buses,
+                key: sides.key,
+            }
+        };
+        (configuration
+            .buses
+            .is_none_or(|buses| instance.takes_buses(buses))
+            && configuration.key.is_none_or(|key| instance.takes_key(key)))
+        .then_some(configuration)
     }
 }
 
@@ -154,6 +260,14 @@ impl<P: ClapPlugin> MainThread<'_, P> {
 #[cfg_attr(test, derive(Debug, PartialEq))]
 struct Requested {
     main: Option<Layout>,
+    key: Option<Layout>,
+}
+
+/// The layouts a configuration asks for, port by port: the main input's, the main output's and the key's.
+#[cfg_attr(test, derive(Debug, PartialEq))]
+struct Sides {
+    input: Option<Layout>,
+    output: Option<Layout>,
     key: Option<Layout>,
 }
 
@@ -244,26 +358,47 @@ fn layout(request: &AudioPortRequest<'_>) -> Option<Layout> {
     }
 }
 
-/// The layouts the requests ask for: the same for every request for a main port, and the key's port's own where the
-/// plugin has one, `sidechain`; `None` for anything else, or no request.
-fn requested(list: &[AudioPortRequest<'_>], sidechain: bool) -> Option<Requested> {
-    let mut requested = Requested {
-        main: None,
+/// The layouts the requests ask for of the ports `ports`, each port's the same in every request for it; `None` for a
+/// port there is not, a layout there is not, or no request.
+fn sides(list: &[AudioPortRequest<'_>], ports: Ports) -> Option<Sides> {
+    let mut sides = Sides {
+        input: None,
+        output: None,
         key: None,
     };
     for request in list {
         let layout = layout(request)?;
-        let asked = match request.port_index() {
-            0 => &mut requested.main,
-            KEY_PORT if sidechain && request.is_input() => &mut requested.key,
-            _ => return None,
+        let is_input = request.is_input();
+        let asked = match ports.at(is_input, request.port_index())? {
+            Port::Key => &mut sides.key,
+            Port::Main if is_input => &mut sides.input,
+            Port::Main => &mut sides.output,
         };
         if asked.is_some_and(|asked| asked != layout) {
             return None;
         }
         *asked = Some(layout);
     }
-    (requested.main.is_some() || requested.key.is_some()).then_some(requested)
+    (sides.input.is_some() || sides.output.is_some() || sides.key.is_some()).then_some(sides)
+}
+
+/// The layouts the requests ask for: the same for every request for a main port, and the key's port's own where the
+/// plugin has one, `sidechain`; `None` for anything else, or no request.
+fn requested(list: &[AudioPortRequest<'_>], sidechain: bool) -> Option<Requested> {
+    let ports = Ports {
+        input: true,
+        output: true,
+        key: sidechain.then_some(KEY_PORT),
+    };
+    let sides = sides(list, ports)?;
+    let main = match (sides.input, sides.output) {
+        (Some(input), Some(output)) if input != output => return None,
+        (input, output) => input.or(output),
+    };
+    Some(Requested {
+        main,
+        key: sides.key,
+    })
 }
 
 #[cfg(test)]
@@ -382,5 +517,118 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// What the host is told of each input, or output, `P` has, as its instance has the ports now.
+    fn infos<P: ClapPlugin>(is_input: bool) -> Vec<AudioPortInfo<'static>> {
+        crate::testing::with_main_thread::<P, _>(|main_thread| {
+            let ports = Ports::of::<P>();
+            let bus = main_thread.shared.instance.prepared().bus;
+            (0..ports.count(is_input))
+                .map(|index| {
+                    ports
+                        .info(bus, is_input, index)
+                        .expect(crate::errors::TEST_PANICS)
+                })
+                .collect()
+        })
+    }
+
+    fn main(name: &'static [u8], layout: Layout, in_place: bool) -> AudioPortInfo<'static> {
+        AudioPortInfo {
+            id: PORT_ID,
+            name,
+            channel_count: layout.channels() as u32,
+            flags: AudioPortFlags::IS_MAIN,
+            port_type: port_type(layout),
+            in_place_pair: in_place.then_some(PORT_ID),
+        }
+    }
+
+    fn key(layout: Layout) -> AudioPortInfo<'static> {
+        AudioPortInfo {
+            id: KEY_ID,
+            name: b"Sidechain",
+            channel_count: layout.channels() as u32,
+            flags: AudioPortFlags::empty(),
+            port_type: port_type(layout),
+            in_place_pair: None,
+        }
+    }
+
+    #[test]
+    fn each_kind_has_the_audio_ports_of_its_pair() {
+        use crate::testing::{Arpeggiator, Effect, Synth, Vocoder, Widening};
+        // An effect that declares nothing new keeps its ports: stereo, in place.
+        assert!(infos::<Effect>(true) == [main(b"Input", Layout::Stereo, true)]);
+        assert!(infos::<Effect>(false) == [main(b"Output", Layout::Stereo, true)]);
+        assert!(infos::<Vocoder>(true) == [main(b"Input", Layout::Stereo, true)]);
+        // Mono in, stereo out, the first pair with a stereo output: not in place, the key after the input.
+        assert!(
+            infos::<Widening>(true) == [main(b"Input", Layout::Mono, false), key(Layout::Stereo)]
+        );
+        assert!(infos::<Widening>(false) == [main(b"Output", Layout::Stereo, false)]);
+        // An instrument has no main input: its key's port is the first input.
+        assert_eq!(
+            Ports::of::<Synth>(),
+            Ports {
+                input: false,
+                output: true,
+                key: Some(0),
+            }
+        );
+        assert!(infos::<Synth>(true) == [key(Layout::Stereo)]);
+        assert!(infos::<Synth>(false) == [main(b"Output", Layout::Stereo, false)]);
+        // A MIDI effect has no audio port.
+        assert!(infos::<Arpeggiator>(true).is_empty());
+        assert!(infos::<Arpeggiator>(false).is_empty());
+        assert_eq!(Ports::of::<Arpeggiator>().at(false, 0), None);
+    }
+
+    #[test]
+    fn a_host_configures_a_pair_whole_or_by_one_side() {
+        use crate::testing::{Arpeggiator, Synth, Widening, with_main_thread};
+        let mono = AudioPortRequestDetails::mono;
+        let stereo = AudioPortRequestDetails::stereo;
+        let output = |index, details| AudioPortRequest::new(false, index, details);
+        with_main_thread::<Widening, _>(|main_thread| {
+            let bus = || main_thread.shared.instance.prepared().bus;
+            assert!(main_thread.apply_configuration(&[input(0, stereo()), output(0, stereo())]));
+            assert_eq!(bus().buses, Buses::effect(Layout::Stereo));
+            assert!(main_thread.apply_configuration(&[input(0, mono()), output(0, stereo())]));
+            assert_eq!(bus().buses, Buses::new(Layout::Mono, Layout::Stereo));
+            // Stereo in and mono out is no pair of the plugin's.
+            assert!(!main_thread.can_apply_configuration(&[input(0, stereo()), output(0, mono())]));
+            // One side alone takes the first pair of that layout there.
+            assert!(main_thread.apply_configuration(&[input(0, mono())]));
+            assert_eq!(bus().buses, Buses::effect(Layout::Mono));
+            assert!(
+                main_thread.apply_configuration(&[output(0, stereo()), input(KEY_PORT, mono())])
+            );
+            assert_eq!(bus().buses, Buses::new(Layout::Mono, Layout::Stereo));
+            assert_eq!(bus().key, Some(Layout::Mono));
+        });
+        with_main_thread::<Synth, _>(|main_thread| {
+            let bus = || main_thread.shared.instance.prepared().bus;
+            let five_one: &[SurroundChannel] = &[
+                SurroundChannel::FrontLeft,
+                SurroundChannel::FrontRight,
+                SurroundChannel::FrontCenter,
+                SurroundChannel::LowFrequency,
+                SurroundChannel::BackLeft,
+                SurroundChannel::BackRight,
+            ];
+            assert!(
+                main_thread.apply_configuration(&[output(0, SurroundConfig::new(five_one).into())])
+            );
+            assert_eq!(bus().buses, Buses::instrument(Layout::Surround51));
+            // The first input is the key's.
+            assert!(main_thread.apply_configuration(&[input(0, mono())]));
+            assert_eq!(bus().key, Some(Layout::Mono));
+            assert!(!main_thread.can_apply_configuration(&[input(KEY_PORT, mono())]));
+        });
+        with_main_thread::<Arpeggiator, _>(|main_thread| {
+            assert!(!main_thread.can_apply_configuration(&[output(0, stereo())]));
+        });
     }
 }

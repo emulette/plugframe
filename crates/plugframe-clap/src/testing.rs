@@ -1,0 +1,300 @@
+//! What the adapter's tests share: plugins of each kind, whose processor notes what each block holds and sends the
+//! host's events back, a host that offers nothing, and the plugin's parts and process calls as such a host makes them.
+
+use std::ptr::NonNull;
+use std::sync::{Arc, Mutex};
+
+use clack_plugin::entry::DefaultPluginFactory as _;
+use clack_plugin::events::io::EventBuffer;
+use clack_plugin::host::{HostAudioProcessorHandle, HostMainThreadHandle, HostSharedHandle};
+use clack_plugin::plugin::{PluginAudioProcessor, PluginError as ClapError};
+use clack_plugin::process::{
+    Audio, Events as ClapEvents, PluginAudioConfiguration, Process, ProcessStatus,
+};
+use clap_sys::audio_buffer::clap_audio_buffer;
+use clap_sys::host::clap_host;
+use clap_sys::version::CLAP_VERSION;
+use plugframe::{
+    Block, Buses, Layout, Message, Parameter, Parameters, PluginError, Processor, Range, Setup,
+};
+
+use crate::ClapPlugin;
+use crate::errors::TEST_PANICS;
+use crate::plugin::{Clap, MainThread};
+use crate::processor::AudioProcessor;
+
+/// The parameter every test plugin has.
+pub(crate) const GAIN: [Parameter; 1] = [Parameter::new(
+    "gain",
+    "Gain",
+    Range::Linear { min: 0.0, max: 1.0 },
+    0.0,
+)];
+
+/// What one block, or part of one, held.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Part {
+    pub(crate) frames: usize,
+    pub(crate) channels: usize,
+    /// The main input apart from the channels.
+    pub(crate) input: Vec<Vec<f32>>,
+    /// The gain as the part read it.
+    pub(crate) gain: f64,
+    pub(crate) events: Vec<Heard>,
+}
+
+/// An event a part held, its system exclusive data copied.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Heard {
+    Message(usize, Message<'static>),
+    SysEx(usize, Vec<u8>),
+}
+
+/// Notes each part it processes, fills its channels with 0.5 and sends each of the host's events back, the last first.
+pub(crate) struct Recording(Arc<Mutex<Vec<Part>>>);
+
+impl Processor for Recording {
+    fn process(&mut self, block: &mut Block<'_, '_>) {
+        let events = block.events();
+        let heard = events
+            .iter()
+            .filter_map(|event| {
+                Some(match event.message {
+                    Message::SysEx(bytes) => Heard::SysEx(event.offset, bytes.to_vec()),
+                    message => Heard::Message(event.offset, owned(message)?),
+                })
+            })
+            .collect();
+        for channel in block.channels().iter_mut() {
+            channel.fill(0.5);
+        }
+        for event in events.iter().rev() {
+            block.send(event);
+        }
+        let part = Part {
+            frames: block.frames(),
+            channels: block.channels().len(),
+            input: block
+                .input()
+                .iter()
+                .map(|channel| channel.to_vec())
+                .collect(),
+            gain: block.plain(0usize),
+            events: heard,
+        };
+        self.0.lock().expect(TEST_PANICS).push(part);
+    }
+
+    fn reset(&mut self) {}
+}
+
+/// `message`, which holds no system exclusive data, as one that lasts.
+fn owned(message: Message<'_>) -> Option<Message<'static>> {
+    Some(match message {
+        Message::NoteOn(note) => Message::NoteOn(note),
+        Message::NoteOff(note) => Message::NoteOff(note),
+        Message::Expression(expression) => Message::Expression(expression),
+        Message::ControlChange {
+            channel,
+            controller,
+            value,
+        } => Message::ControlChange {
+            channel,
+            controller,
+            value,
+        },
+        Message::ChannelPressure { channel, pressure } => {
+            Message::ChannelPressure { channel, pressure }
+        }
+        Message::PitchBend { channel, value } => Message::PitchBend { channel, value },
+        Message::ProgramChange { channel, program } => Message::ProgramChange { channel, program },
+        _ => return None,
+    })
+}
+
+/// The parts the plugin's processors processed.
+pub(crate) trait Recorded {
+    fn parts(&self) -> Vec<Part>;
+}
+
+/// Declares a plugin `$name` of `Recording`, with the items `$items`.
+macro_rules! shaped {
+    ($name:ident, $($items:item)*) => {
+        pub(crate) struct $name(Arc<Mutex<Vec<Part>>>);
+
+        impl plugframe::Plugin for $name {
+            const NAME: &'static str = stringify!($name);
+            const VENDOR: &'static str = "plugframe";
+            const VERSION: &'static str = "0";
+            const PARAMETERS: &'static [Parameter] = &GAIN;
+            $($items)*
+            type Processor = Recording;
+
+            fn new() -> Self {
+                $name(Arc::default())
+            }
+
+            fn processor(
+                &self,
+                _setup: &Setup,
+                _parameters: &Parameters,
+            ) -> Result<Recording, PluginError> {
+                Ok(Recording(Arc::clone(&self.0)))
+            }
+        }
+
+        impl ClapPlugin for $name {
+            const ID: &'static str = concat!("dev.plugframe.test.", stringify!($name));
+            const DESCRIPTION: &'static str = "";
+            const FEATURES: &'static [&'static std::ffi::CStr] = &[];
+        }
+
+        impl Recorded for $name {
+            fn parts(&self) -> Vec<Part> {
+                self.0.lock().expect(TEST_PANICS).clone()
+            }
+        }
+    };
+}
+
+shaped! {
+    Effect,
+}
+shaped! {
+    Widening,
+    const BUSES: &'static [Buses] = &[
+        Buses::effect(Layout::Mono),
+        Buses::new(Layout::Mono, Layout::Stereo),
+        Buses::effect(Layout::Stereo),
+    ];
+    const SIDECHAIN: bool = true;
+}
+shaped! {
+    Vocoder,
+    const MIDI_INPUT: bool = true;
+}
+shaped! {
+    Synth,
+    const BUSES: &'static [Buses] = &[
+        Buses::instrument(Layout::Surround51),
+        Buses::instrument(Layout::Stereo),
+    ];
+    const MIDI_INPUT: bool = true;
+    const SIDECHAIN: bool = true;
+    const VOICES: u32 = 16;
+}
+shaped! {
+    Arpeggiator,
+    const BUSES: &'static [Buses] = &[Buses::NONE];
+    const MIDI_INPUT: bool = true;
+    const MIDI_OUTPUT: bool = true;
+}
+
+extern "C" fn request(_host: *const clap_host) {}
+
+/// A host that offers no extension.
+static HOST: clap_host = clap_host {
+    clap_version: CLAP_VERSION,
+    host_data: std::ptr::null_mut(),
+    name: c"test".as_ptr(),
+    vendor: c"plugframe".as_ptr(),
+    url: c"".as_ptr(),
+    version: c"0".as_ptr(),
+    get_extension: None,
+    request_restart: Some(request),
+    request_process: Some(request),
+    request_callback: Some(request),
+};
+
+/// Runs `test` with the main thread's part of a new `P` of the host that offers nothing.
+pub(crate) fn with_main_thread<P: ClapPlugin, R>(test: impl FnOnce(&MainThread<'_, P>) -> R) -> R {
+    let raw = NonNull::from(&HOST);
+    // SAFETY: the host is a static, valid for the test.
+    let shared =
+        Clap::<P>::new_shared(unsafe { HostSharedHandle::from_raw(raw) }).expect(TEST_PANICS);
+    // SAFETY: as above.
+    let main_thread =
+        Clap::<P>::new_main_thread(unsafe { HostMainThreadHandle::from_raw(raw) }, &shared)
+            .expect(TEST_PANICS);
+    test(&main_thread)
+}
+
+/// Runs `test` with a new `P` activated by the host that offers nothing, in blocks of up to 64 frames.
+pub(crate) fn with_processor<P: ClapPlugin, R>(
+    test: impl FnOnce(&mut AudioProcessor<'_, P>, &MainThread<'_, P>) -> R,
+) -> R {
+    with_main_thread::<P, R>(|main_thread| {
+        let raw = NonNull::from(&HOST);
+        // SAFETY: the host is a static, valid for the test.
+        let mut processor = AudioProcessor::activate(
+            unsafe { HostAudioProcessorHandle::from_raw(raw) },
+            main_thread,
+            main_thread.shared,
+            PluginAudioConfiguration {
+                sample_rate: 48_000.0,
+                min_frames_count: 1,
+                max_frames_count: 64,
+            },
+        )
+        .expect(TEST_PANICS);
+        let result = test(&mut processor, main_thread);
+        processor.deactivate(main_thread);
+        result
+    })
+}
+
+/// A process call of `frames` frames with the audio ports `inputs` and `outputs`, each its channels, and the host's
+/// events `input`: what it gave, and the events the plugin sent.
+pub(crate) fn process<P: ClapPlugin>(
+    processor: &mut AudioProcessor<'_, P>,
+    frames: u32,
+    inputs: &mut [Vec<Vec<f32>>],
+    outputs: &mut [Vec<Vec<f32>>],
+    input: &EventBuffer,
+) -> (Result<ProcessStatus, ClapError>, EventBuffer) {
+    let pointers = |ports: &mut [Vec<Vec<f32>>]| -> Vec<Vec<*mut f32>> {
+        ports
+            .iter_mut()
+            .map(|port| {
+                port.iter_mut()
+                    .map(|channel| channel.as_mut_ptr())
+                    .collect()
+            })
+            .collect()
+    };
+    let mut input_pointers = pointers(inputs);
+    let mut output_pointers = pointers(outputs);
+    let buffers = |pointers: &mut Vec<Vec<*mut f32>>| -> Vec<clap_audio_buffer> {
+        pointers
+            .iter_mut()
+            .map(|channels| clap_audio_buffer {
+                data32: channels.as_mut_ptr(),
+                data64: std::ptr::null_mut(),
+                channel_count: channels.len() as u32,
+                latency: 0,
+                constant_mask: 0,
+            })
+            .collect()
+    };
+    let input_buffers = buffers(&mut input_pointers);
+    let mut output_buffers = buffers(&mut output_pointers);
+    let mut sent = EventBuffer::new();
+    let status = {
+        // SAFETY: the buffers point at channels of `frames` samples or more, which outlast the call.
+        let audio = unsafe { Audio::from_raw_buffers(&input_buffers, &mut output_buffers, frames) };
+        let input = input.as_input();
+        let mut output = sent.as_output();
+        processor.process(
+            Process {
+                transport: None,
+                steady_time: None,
+            },
+            audio,
+            ClapEvents {
+                input: &input,
+                output: &mut output,
+            },
+        )
+    };
+    (status, sent)
+}

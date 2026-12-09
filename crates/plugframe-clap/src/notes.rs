@@ -1,0 +1,440 @@
+//! Notes and MIDI: the note ports, the host's events as the processor takes them, the processor's as the host takes
+//! them, and the voices an instrument tells the host of.
+//!
+//! A plugin that takes notes has a note input, which takes CLAP's note events, its preferred dialect, and MIDI's; one
+//! that sends them has a note output, which gives notes and their expressions as CLAP's note events, and what only MIDI
+//! says, a controller, a channel's pressure, a pitch bend, a program change and system exclusive data, as MIDI events.
+//! Neither takes MIDI 2, nor MIDI's system messages beside system exclusive data, which the transport stands for.
+
+use clack_extensions::note_ports::{
+    NoteDialect, NoteDialects, NotePortInfo, NotePortInfoWriter, PluginNotePortsImpl,
+};
+use clack_extensions::voice_info::{PluginVoiceInfoImpl, VoiceInfo, VoiceInfoFlags};
+use clack_plugin::events::event_types::{
+    MidiEvent, MidiSysExEvent, NoteExpressionEvent, NoteExpressionType, NoteOffEvent, NoteOnEvent,
+};
+use clack_plugin::events::io::{InputEvents, OutputEvents};
+use clack_plugin::events::spaces::CoreEventSpace;
+use clack_plugin::events::{Match, Pckn, UnknownEvent};
+use clack_plugin::utils::ClapId;
+use plugframe::wrapper::{from_midi, to_midi};
+use plugframe::{Event, Events, Expression, Message, Note, NoteExpression};
+
+use crate::ClapPlugin;
+use crate::plugin::MainThread;
+
+/// The index of the note input and of the note output, each the only one of its direction.
+const NOTE_PORT: u16 = 0;
+const NOTE_PORT_ID: ClapId = ClapId::new(0);
+
+/// The note input, or output, at `index`, for a plugin that takes notes, `input`, and that sends them, `output`; `None`
+/// where there is none.
+fn note_port(
+    input: bool,
+    output: bool,
+    is_input: bool,
+    index: u32,
+) -> Option<NotePortInfo<'static>> {
+    let has = if is_input { input } else { output };
+    (has && index == u32::from(NOTE_PORT)).then_some(NotePortInfo {
+        id: NOTE_PORT_ID,
+        name: if is_input { b"MIDI In" } else { b"MIDI Out" },
+        supported_dialects: NoteDialects::CLAP | NoteDialects::MIDI,
+        preferred_dialect: Some(NoteDialect::Clap),
+    })
+}
+
+impl<P: ClapPlugin> PluginNotePortsImpl for MainThread<'_, P> {
+    fn count(&self, is_input: bool) -> u32 {
+        u32::from(if is_input {
+            P::MIDI_INPUT
+        } else {
+            P::MIDI_OUTPUT
+        })
+    }
+
+    fn get(&self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
+        if let Some(info) = note_port(P::MIDI_INPUT, P::MIDI_OUTPUT, is_input, index) {
+            writer.set(&info);
+        }
+    }
+}
+
+impl<P: ClapPlugin> PluginVoiceInfoImpl for MainThread<'_, P> {
+    /// The plugin's voices, as many as it plays at most, each note its own: a host may play a key twice at once.
+    fn get(&self) -> Option<VoiceInfo> {
+        (P::VOICES > 0).then_some(VoiceInfo {
+            voice_count: P::VOICES,
+            voice_capacity: P::VOICES,
+            flags: VoiceInfoFlags::SUPPORTS_OVERLAPPING_NOTES,
+        })
+    }
+}
+
+/// The expression CLAP's `kind` is; `None` for one plugframe has not.
+fn expression(kind: NoteExpressionType) -> Option<Expression> {
+    Some(match kind {
+        NoteExpressionType::Volume => Expression::Volume,
+        NoteExpressionType::Pan => Expression::Pan,
+        NoteExpressionType::Tuning => Expression::Tuning,
+        NoteExpressionType::Vibrato => Expression::Vibrato,
+        NoteExpressionType::Expression => Expression::Expression,
+        NoteExpressionType::Brightness => Expression::Brightness,
+        NoteExpressionType::Pressure => Expression::Pressure,
+        _ => return None,
+    })
+}
+
+/// CLAP's expression `kind` is; `None` for one CLAP has not.
+fn expression_type(kind: Expression) -> Option<NoteExpressionType> {
+    Some(match kind {
+        Expression::Volume => NoteExpressionType::Volume,
+        Expression::Pan => NoteExpressionType::Pan,
+        Expression::Tuning => NoteExpressionType::Tuning,
+        Expression::Vibrato => NoteExpressionType::Vibrato,
+        Expression::Expression => NoteExpressionType::Expression,
+        Expression::Brightness => NoteExpressionType::Brightness,
+        Expression::Pressure => NoteExpressionType::Pressure,
+        _ => return None,
+    })
+}
+
+/// The note id, channel and key `pckn` names on the note input; `None` where it names another port, or names no key or
+/// no channel, as a choke of every note does, which a plugframe note has.
+fn addressed(pckn: Pckn) -> Option<(Option<u32>, u8, u8)> {
+    if !pckn.port_index.matches(NOTE_PORT) {
+        return None;
+    }
+    let channel = pckn
+        .channel
+        .into_specific()
+        .filter(|&channel| channel < 16)?;
+    let key = pckn.key.into_specific().filter(|&key| key < 128)?;
+    Some((pckn.note_id.into_specific(), channel as u8, key as u8))
+}
+
+/// The note `pckn` names at `velocity`.
+fn note(pckn: Pckn, velocity: f64) -> Option<Note> {
+    let (id, channel, key) = addressed(pckn)?;
+    let note = Note::new(channel, key, velocity as f32);
+    Some(match id {
+        Some(id) => note.with_id(id),
+        None => note,
+    })
+}
+
+/// The event the host's `event` is to the processor, at its frame of the block; `None` for one that is none: a
+/// parameter's, the transport, MIDI 2, a system message, and a note or an expression of another port, or naming no key
+/// or channel. A choke is a note off of velocity 0. System exclusive data borrows the host's bytes, which last the call.
+pub(crate) fn received(event: &UnknownEvent) -> Option<Event<'_>> {
+    let message = match event.as_core_event()? {
+        CoreEventSpace::NoteOn(on) => Message::NoteOn(note(on.pckn(), on.velocity())?),
+        CoreEventSpace::NoteOff(off) => Message::NoteOff(note(off.pckn(), off.velocity())?),
+        CoreEventSpace::NoteChoke(choke) => Message::NoteOff(note(choke.pckn(), 0.0)?),
+        CoreEventSpace::NoteExpression(change) => {
+            let (id, channel, key) = addressed(change.pckn())?;
+            let kind = expression(change.expression_type()?)?;
+            let expression = NoteExpression::new(channel, key, kind, change.value() as f32);
+            Message::Expression(match id {
+                Some(id) => expression.with_id(id),
+                None => expression,
+            })
+        }
+        CoreEventSpace::Midi(midi) if midi.port_index() == NOTE_PORT => from_midi(&midi.data())?,
+        CoreEventSpace::MidiSysEx(sysex) if sysex.port_index() == NOTE_PORT => {
+            // SAFETY: the host's bytes last as long as the call that gives them, which `event` is borrowed for.
+            let bytes = unsafe { sysex.data() };
+            if bytes.is_empty() {
+                return None;
+            }
+            Message::SysEx(bytes)
+        }
+        _ => return None,
+    };
+    Some(Event::new(event.header().time() as usize, message))
+}
+
+/// Gives `push` each of the host's events in `input` that is one to the processor (`received`), in the host's order.
+/// Allocates nothing.
+pub(crate) fn receive(input: &InputEvents, mut push: impl FnMut(Event<'_>)) {
+    for event in input {
+        if let Some(event) = received(event) {
+            push(event);
+        }
+    }
+}
+
+/// The note port's target of a note of `id` (`None` for none), `channel` and `key`.
+fn target(id: Option<u32>, channel: u8, key: u8) -> Pckn {
+    // CLAP's ids are below 2^31; a larger one names no note of the host's.
+    let id = id.filter(|&id| i32::try_from(id).is_ok());
+    Pckn::new(
+        NOTE_PORT,
+        u16::from(channel),
+        u16::from(key),
+        id.map_or(Match::All, Match::Specific),
+    )
+}
+
+/// Sends the processor's `events` to the host in `output`, after what is already there, in their order: notes and
+/// expressions as CLAP's note events, the rest as MIDI's. An event the host has no room for, or that neither says, is
+/// lost. System exclusive data points into `events`' bytes, which last until the processor's next block. Allocates
+/// nothing.
+pub(crate) fn send(events: Events<'_>, output: &mut OutputEvents) {
+    for event in events {
+        let time = u32::try_from(event.offset).unwrap_or(u32::MAX);
+        // An event the host has no room for is lost, as the host's own would be.
+        let _ = match event.message {
+            Message::NoteOn(note) => output.try_push(NoteOnEvent::new(
+                time,
+                target(note.id, note.channel, note.key),
+                f64::from(note.velocity),
+            )),
+            Message::NoteOff(note) => output.try_push(NoteOffEvent::new(
+                time,
+                target(note.id, note.channel, note.key),
+                f64::from(note.velocity),
+            )),
+            Message::Expression(change) => {
+                let Some(kind) = expression_type(change.kind) else {
+                    continue;
+                };
+                output.try_push(NoteExpressionEvent::new(
+                    time,
+                    target(change.id, change.channel, change.key),
+                    kind,
+                    f64::from(change.value),
+                ))
+            }
+            Message::SysEx(bytes) => {
+                // SAFETY: the bytes outlast the push, past which the host does not read them.
+                output.try_push(unsafe { MidiSysExEvent::new(time, NOTE_PORT, bytes) })
+            }
+            message => {
+                let Some(bytes) = to_midi(&message) else {
+                    continue;
+                };
+                output.try_push(MidiEvent::new(time, NOTE_PORT, bytes))
+            }
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clack_plugin::events::event_types::{NoteChokeEvent, ParamValueEvent};
+    use clack_plugin::events::io::EventBuffer;
+    use plugframe::EventBuffer as Room;
+
+    use super::*;
+    use crate::errors::TEST_PANICS;
+    use crate::testing::{Arpeggiator, Effect, Synth, Vocoder, with_main_thread};
+
+    fn pckn(channel: i16, key: i16, id: i32) -> Pckn {
+        Pckn::from_raw(0, channel, key, id)
+    }
+
+    #[test]
+    fn the_host_s_notes_and_midi_reach_the_processor_at_their_frames() {
+        let sysex = [0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7];
+        let mut input = EventBuffer::new();
+        input.push(&NoteOnEvent::new(3, pckn(1, 60, 7), 0.5));
+        input.push(&NoteOffEvent::new(4, pckn(1, 60, -1), 0.25));
+        input.push(&NoteChokeEvent::new(5, pckn(2, 61, 8)));
+        input.push(&NoteExpressionEvent::new(
+            6,
+            pckn(1, 60, 7),
+            NoteExpressionType::Tuning,
+            -12.0,
+        ));
+        input.push(&MidiEvent::new(7, NOTE_PORT, [0x93, 64, 127]));
+        input.push(&MidiEvent::new(7, NOTE_PORT, [0x83, 64, 0]));
+        input.push(&MidiEvent::new(8, NOTE_PORT, [0xB2, 74, 127]));
+        input.push(&MidiEvent::new(8, NOTE_PORT, [0xE0, 0, 0x40]));
+        // SAFETY: the bytes outlast the buffer's reads.
+        input.push(&unsafe { MidiSysExEvent::new(9, NOTE_PORT, &sysex) });
+        // None of the processor's: a system message, another port's MIDI and note, a choke of every key, a parameter's
+        // change.
+        input.push(&MidiEvent::new(10, NOTE_PORT, [0xF8, 0, 0]));
+        input.push(&MidiEvent::new(10, 1, [0x90, 64, 127]));
+        input.push(&NoteOnEvent::new(10, Pckn::from_raw(1, 0, 60, -1), 1.0));
+        input.push(&NoteChokeEvent::new(10, pckn(-1, -1, -1)));
+        input.push(&ParamValueEvent::new(
+            10,
+            ClapId::new(0),
+            Pckn::match_all(),
+            1.0,
+        ));
+        let mut received = Room::new();
+        receive(&input.as_input(), |event| {
+            assert!(received.push(event));
+        });
+        let events: Vec<_> = received.events().iter().collect();
+        assert_eq!(
+            events,
+            [
+                Event::new(3, Message::NoteOn(Note::new(1, 60, 0.5).with_id(7))),
+                Event::new(4, Message::NoteOff(Note::new(1, 60, 0.25))),
+                Event::new(5, Message::NoteOff(Note::new(2, 61, 0.0).with_id(8))),
+                Event::new(
+                    6,
+                    Message::Expression(
+                        NoteExpression::new(1, 60, Expression::Tuning, -12.0).with_id(7)
+                    )
+                ),
+                Event::new(7, Message::NoteOn(Note::new(3, 64, 1.0))),
+                Event::new(7, Message::NoteOff(Note::new(3, 64, 0.0))),
+                Event::new(
+                    8,
+                    Message::ControlChange {
+                        channel: 2,
+                        controller: 74,
+                        value: 1.0,
+                    }
+                ),
+                Event::new(
+                    8,
+                    Message::PitchBend {
+                        channel: 0,
+                        value: 0.0,
+                    }
+                ),
+                Event::new(9, Message::SysEx(&sysex)),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_processor_s_events_follow_what_the_call_sent_in_their_order() {
+        let sysex = [0xF0, 0x43, 0x10, 0xF7];
+        let mut room = Room::new();
+        for event in [
+            Event::new(9, Message::SysEx(&sysex)),
+            Event::new(
+                5,
+                Message::Expression(NoteExpression::new(0, 60, Expression::Pressure, 0.5)),
+            ),
+            Event::new(2, Message::NoteOn(Note::new(0, 60, 1.0).with_id(3))),
+            Event::new(
+                5,
+                Message::ControlChange {
+                    channel: 1,
+                    controller: 7,
+                    value: 1.0,
+                },
+            ),
+            Event::new(
+                6,
+                Message::ProgramChange {
+                    channel: 1,
+                    program: 5,
+                },
+            ),
+            Event::new(
+                6,
+                Message::ChannelPressure {
+                    channel: 1,
+                    pressure: 1.0,
+                },
+            ),
+            Event::new(8, Message::NoteOff(Note::new(0, 60, 0.0))),
+        ] {
+            assert!(room.push(event));
+        }
+        let mut sent = EventBuffer::new();
+        let mut output = sent.as_output();
+        // As the editor's edits go first, at the block's start.
+        let _ = output.try_push(ParamValueEvent::new(
+            0,
+            ClapId::new(0),
+            Pckn::match_all(),
+            1.0,
+        ));
+        send(room.events(), &mut output);
+        let times: Vec<u32> = sent.iter().map(|event| event.header().time()).collect();
+        assert_eq!(times, [0, 2, 5, 5, 6, 6, 8, 9]);
+        let mut events = sent.iter().map(UnknownEvent::as_core_event);
+        assert!(matches!(
+            events.next(),
+            Some(Some(CoreEventSpace::ParamValue(_)))
+        ));
+        let Some(Some(CoreEventSpace::NoteOn(on))) = events.next() else {
+            panic!("{TEST_PANICS}");
+        };
+        assert_eq!(
+            (on.pckn(), on.velocity()),
+            (Pckn::new(0u16, 0u16, 60u16, 3u32), 1.0)
+        );
+        let Some(Some(CoreEventSpace::NoteExpression(change))) = events.next() else {
+            panic!("{TEST_PANICS}");
+        };
+        assert_eq!(
+            (change.pckn(), change.expression_type(), change.value()),
+            (
+                Pckn::new(0u16, 0u16, 60u16, Match::All),
+                Some(NoteExpressionType::Pressure),
+                0.5
+            )
+        );
+        for expected in [[0xB1, 7, 127], [0xC1, 5, 0], [0xD1, 127, 0]] {
+            let Some(Some(CoreEventSpace::Midi(midi))) = events.next() else {
+                panic!("{TEST_PANICS}");
+            };
+            assert_eq!((midi.port_index(), midi.data()), (NOTE_PORT, expected));
+        }
+        let Some(Some(CoreEventSpace::NoteOff(off))) = events.next() else {
+            panic!("{TEST_PANICS}");
+        };
+        assert_eq!(off.pckn(), Pckn::new(0u16, 0u16, 60u16, Match::All));
+        let Some(Some(CoreEventSpace::MidiSysEx(bytes))) = events.next() else {
+            panic!("{TEST_PANICS}");
+        };
+        // SAFETY: the bytes are `room`'s, which outlasts the read.
+        assert_eq!(unsafe { bytes.data() }, sysex);
+    }
+
+    /// The names of `P`'s note ports, inputs and outputs.
+    fn note_ports<P: ClapPlugin>() -> (Vec<&'static [u8]>, Vec<&'static [u8]>) {
+        with_main_thread::<P, _>(|main_thread| {
+            let ports = |is_input| -> Vec<&'static [u8]> {
+                (0..PluginNotePortsImpl::count(main_thread, is_input))
+                    .map(|index| {
+                        let port = note_port(P::MIDI_INPUT, P::MIDI_OUTPUT, is_input, index)
+                            .expect(TEST_PANICS);
+                        assert_eq!(
+                            port.supported_dialects,
+                            NoteDialects::CLAP | NoteDialects::MIDI
+                        );
+                        assert_eq!(port.preferred_dialect, Some(NoteDialect::Clap));
+                        port.name
+                    })
+                    .collect()
+            };
+            (ports(true), ports(false))
+        })
+    }
+
+    #[test]
+    fn a_plugin_has_the_note_ports_and_the_voices_it_declares() {
+        let none: Vec<&[u8]> = Vec::new();
+        let midi_in: Vec<&[u8]> = vec![b"MIDI In"];
+        assert_eq!(note_ports::<Effect>(), (none.clone(), none.clone()));
+        assert_eq!(note_ports::<Vocoder>(), (midi_in.clone(), none.clone()));
+        assert_eq!(note_ports::<Synth>(), (midi_in.clone(), none));
+        assert_eq!(
+            note_ports::<Arpeggiator>(),
+            (midi_in, vec![&b"MIDI Out"[..]])
+        );
+        assert!(note_port(true, false, true, 1).is_none());
+        with_main_thread::<Synth, _>(|main_thread| {
+            let voices = PluginVoiceInfoImpl::get(main_thread).expect(TEST_PANICS);
+            assert_eq!(
+                (voices.voice_count, voices.voice_capacity, voices.flags),
+                (16, 16, VoiceInfoFlags::SUPPORTS_OVERLAPPING_NOTES)
+            );
+        });
+        with_main_thread::<Effect, _>(|main_thread| {
+            assert!(PluginVoiceInfoImpl::get(main_thread).is_none());
+        });
+    }
+}
