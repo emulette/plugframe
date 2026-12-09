@@ -352,6 +352,8 @@ public:
 			const std::lock_guard<std::recursive_mutex> work(mNotices->work);
 			plugframe_stop(mPlugin);
 			mPrepared = false;
+			// No pair is set up until the next initialization, so the host may ask for in-place processing again.
+			mApart = false;
 		}
 		Base::Cleanup();
 	}
