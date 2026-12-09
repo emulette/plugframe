@@ -1189,6 +1189,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugframe-example-chords"
+version = "0.2.1"
+dependencies = [
+ "plugframe",
+ "plugframe-clap",
+ "plugframe-glue",
+ "plugframe-test-host",
+ "plugframe-ui",
+ "plugframe-vst3",
+]
+
+[[package]]
 name = "plugframe-example-ducker"
 version = "0.2.1"
 dependencies = [

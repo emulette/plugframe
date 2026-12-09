@@ -1,0 +1,53 @@
+[package]
+name = "plugframe-example-chords"
+description = "A plugframe example: chords, a MIDI effect that plays a chord for each note it is given"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# The bundles' name and identifier, and the codes the AU registry and Pro Tools know the plugin by. `kind` builds the AU
+# as a MIDI processor and the AAX plugin as a MIDI effect.
+[package.metadata.plugframe]
+name = "plugframe Chords"
+bundle-id = "dev.plugframe.example.chords"
+kind = "midi-effect"
+
+[package.metadata.plugframe.au]
+subtype = "PfCh"
+manufacturer = "Pfrm"
+vendor = "plugframe"
+
+[package.metadata.plugframe.aax]
+manufacturer = "Pfrm"
+product = "PfCh"
+vendor = "plugframe"
+category = "midi-effect"
+
+# A MIDI effect has no audio of its own: Pro Tools passes the track's audio through it in each of these layouts.
+[package.metadata.plugframe.aax.layouts]
+mono = { insert = "PfH1" }
+stereo = { insert = "PfH2" }
+
+[lib]
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+plugframe.workspace = true
+plugframe-clap.workspace = true
+plugframe-glue.workspace = true
+plugframe-ui.workspace = true
+plugframe-vst3.workspace = true
+
+[dev-dependencies]
+plugframe-test-host.workspace = true
+
+# Its own runner, which gives the tests a home folder of their own before any starts a thread or a helper.
+[[test]]
+name = "it"
+harness = false
