@@ -7,6 +7,7 @@ use crate::analysis::Analysis;
 use crate::block::Block;
 use crate::editor::{Editor, EditorContext};
 use crate::layout::Layout;
+use crate::notifier::HostNotifier;
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 use crate::preset::Preset;
@@ -53,7 +54,9 @@ pub struct Setup {
     pub role: Role,
 }
 
-/// How long the plugin goes on sounding after its input falls silent.
+/// How long the plugin goes on sounding after its input falls silent: on the output's timeline, how long the output
+/// goes on after the input's end, its latency not counted. A lookahead limiter whose output ends as its input, delayed by
+/// its latency, has none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tail {
     /// It falls silent with its input.
@@ -118,6 +121,11 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// A new instance; its parameters start at their defaults, or where `initial_values` sets them.
     fn new() -> Self;
 
+    /// Gives the instance what tells its host that its latency, its tail or its state changed outside its parameters
+    /// (`HostNotifier`), which the plugin keeps to call when they do, from any thread. plugframe calls it once, after
+    /// `new` and before `initial_values` and the first `processor`. Nothing by default.
+    fn set_host_notifier(&self, _notifier: HostNotifier) {}
+
     /// Sets where a new instance's `parameters` start, as the user's default preset gives them; by default they stay at
     /// their defaults. plugframe calls it once, after `new`. A host's reset of a parameter still goes to its default,
     /// and a state the host restores replaces these values.
@@ -129,7 +137,8 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     fn set_role(&self, _role: Role) {}
 
     /// The processor for `setup`, starting from `parameters`, made on the main thread before processing starts. Its
-    /// latency is the one `latency` gives for the same arguments.
+    /// latency is the one `latency` gives as it is made, for the same arguments, and it keeps that latency while it
+    /// lives: a latency the plugin's own state changes later is the next processor's.
     ///
     /// # Errors
     ///
@@ -140,19 +149,29 @@ pub trait Plugin: Send + Sync + Sized + 'static {
         parameters: &Parameters,
     ) -> Result<Self::Processor, PluginError>;
 
-    /// How many samples the processor made with these arguments lags its input.
+    /// How many samples the processor made with these arguments lags its input. It may depend on the plugin's own state
+    /// beside `parameters`, as a setting `save` keeps or a delay a network measured: a plugin that changes that state so
+    /// that the latency changes tells the host after (`Notice::Latency` through its `HostNotifier`). A VST3 or CLAP host
+    /// processes with the new latency once it sets processing up again, which it does as it is told; for AU, plugframe
+    /// makes the next processor as the host is told. Until then the processor keeps the latency it was made with. A parameter that changes the latency (`Automation::ChangesLatency`) needs no notice.
     fn latency(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
         0
     }
 
-    /// How long the processor made with these arguments goes on sounding after its input falls silent; none by default.
-    /// Hosts ask on the audio thread too, and CLAP's after each block, to learn of a tail the parameters changed: it
-    /// neither blocks nor allocates.
+    /// How long the processor made with these arguments goes on sounding after its input falls silent, its latency not
+    /// counted (`Tail`); none by default. Hosts ask on the audio thread too, and CLAP's after each block, to learn of a
+    /// tail the parameters changed: it neither blocks nor allocates. A tail the plugin's own state changes is told the
+    /// host with `Notice::Tail`.
     fn tail(&self, _setup: &Setup, _parameters: &Parameters) -> Tail {
         Tail::None
     }
 
     /// The state the instance keeps beside its parameters, for `kind`; plugframe saves the parameters itself.
+    ///
+    /// When a setting it holds changes, the plugin tells the host (`Notice::State` through its `HostNotifier`), so that
+    /// the host sees the session or the preset as changed and not saved; it does not for what changes alone beside the
+    /// settings, as measurements or how the editor was left, nor within `restore`. The settings are those
+    /// `state_matches` compares.
     fn save(&self, _kind: StateKind) -> Vec<u8> {
         Vec::new()
     }

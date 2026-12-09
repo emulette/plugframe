@@ -91,6 +91,9 @@ pub struct Bypassable<T: Processor> {
     key: Vec<Vec<f32>>,
     /// How many of `key`'s channels, and of their frames, the next block has; none while it has no key.
     held: Option<(usize, usize)>,
+    /// The parameters' values as each part starts, which its block gives, so that they hold for all its frames while a
+    /// host or the editor changes the parameters; none for a processor whose blocks read the parameters themselves.
+    values: Option<Parameters>,
 }
 
 impl<T: Processor> Bypassable<T> {
@@ -121,7 +124,15 @@ impl<T: Processor> Bypassable<T> {
             reduction: 0.0,
             key: vec![vec![0.0; max_frames.max(1)]; key_channels.min(MAX_CHANNELS)],
             held: None,
+            values: None,
         }
+    }
+
+    /// Gives each part's block the values the parameters `process` is given have as the part starts, held apart in
+    /// `values`, a snapshot of them.
+    pub(crate) fn holding_values(mut self, values: Parameters) -> Self {
+        self.values = Some(values);
+        self
     }
 
     /// Holds `key`, the key input's channels, for the next block, copied out of the host's buffers, which it may give
@@ -249,7 +260,10 @@ impl<T: Processor> Bypassable<T> {
                 end = change.frame;
                 splits += 1;
             }
-            let bypassed = parameters.bypassed();
+            if let Some(values) = &self.values {
+                values.copy_from(parameters);
+            }
+            let bypassed = self.values.as_ref().unwrap_or(parameters).bypassed();
             self.delay(&channels[..count], start, end);
             let mut slices: [&mut [f32]; MAX_CHANNELS] =
                 std::array::from_fn(|_| <&mut [f32]>::default());
@@ -272,7 +286,7 @@ impl<T: Processor> Bypassable<T> {
             let mut block = Block::new(
                 &mut slices[..count],
                 &delayed[..count],
-                parameters,
+                self.values.as_ref().unwrap_or(parameters),
                 transport,
                 mode,
                 bypassed,
@@ -853,5 +867,46 @@ mod tests {
         assert_eq!(play(&mut processor, 0), [0.0, 0.0, 1.0]);
         assert_eq!(play(&mut processor, 3), [2.0, 3.0, 1.0], "follows on");
         assert_eq!(play(&mut processor, 100), [0.0, 0.0, 1.0], "a locate");
+    }
+
+    /// Reads the level twice a part, changing it between the reads as another thread could.
+    struct Rereading {
+        parameters: Arc<Parameters>,
+        reads: Vec<(f64, f64)>,
+    }
+
+    impl Processor for Rereading {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let first = block.plain(0usize);
+            self.parameters.set_plain(0usize, first + 10.0);
+            self.reads.push((first, block.plain(0usize)));
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn a_block_s_values_hold_while_another_thread_changes_the_parameters() {
+        let parameters = Arc::new(Parameters::new(&LEVEL));
+        let mut processor = Bypassable::new(
+            Rereading {
+                parameters: Arc::clone(&parameters),
+                reads: Vec::new(),
+            },
+            1,
+            0,
+            0,
+            4,
+            48_000.0,
+            false,
+        )
+        .holding_values(parameters.snapshot());
+        let mut samples = [0.0f32; 8];
+        process(&mut processor, &mut [&mut samples], &parameters);
+        assert_eq!(
+            processor.processor.reads,
+            [(0.0, 0.0), (10.0, 10.0)],
+            "each part reads its values as it starts"
+        );
     }
 }

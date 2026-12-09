@@ -7,6 +7,20 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Plugin::set_host_notifier` gives the instance a `HostNotifier`, which tells the host, from any thread and without blocking or allocating, that the latency (`Notice::Latency`), the tail (`Notice::Tail`) or the state beside the parameters (`Notice::State`) changed outside the parameters. `testing::TestHost::take_notices` gives the notices a plugin gave, for its tests.
+
+### Changed
+
+- The docs of `Plugin::latency`, `Plugin::processor`, `Plugin::tail`, `Tail` and `Plugin::save` say how a latency the plugin's own state changes reaches the host, that a tail does not count the latency, and when to tell the host the state changed.
+
+### Fixed
+
+- A block's parameter values hold for all its frames, as `Block` says, while the host or the editor changes a parameter on another thread: each block reads them as it starts.
+- `Parameter::surface_steps` is at most 2,048 for a stepped parameter too, as it says; the parameter keeps its whole values.
+- Asking an instance for its tail on the audio thread, as AU and VST3 hosts do, no longer waits while the main thread changes the processing set-up: it gives the tail last found.
+
 ## [0.2.0] - 2026-12-08
 
 Upgrading from 0.1:

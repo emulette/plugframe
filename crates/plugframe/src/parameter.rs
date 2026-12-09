@@ -192,9 +192,9 @@ impl Parameter {
         }
     }
 
-    /// How many steps a control surface's knob takes over the whole range: a stepped parameter's steps, and a
-    /// continuous one's range counted in its text's last decimal, from 1 to 2,048 (a gain from -24 to 12 dB at one
-    /// decimal takes 360).
+    /// How many steps a control surface's knob takes over the whole range, at most 2,048: a stepped parameter's steps,
+    /// and a continuous one's range counted in its text's last decimal, from 1 (a gain from -24 to 12 dB at one decimal
+    /// takes 360). A stepped parameter of more steps keeps its whole values; the knob moves over more than one a step.
     pub fn surface_steps(&self) -> u32 {
         match self.range {
             Range::Linear { min, max }
@@ -203,7 +203,7 @@ impl Parameter {
                 let steps = (max - min) * 10f64.powi(self.decimals.min(SURFACE_DECIMALS) as i32);
                 steps.round().clamp(1.0, f64::from(SURFACE_STEPS)) as u32
             }
-            _ => self.step_count(),
+            _ => self.step_count().min(SURFACE_STEPS),
         }
     }
 
@@ -421,6 +421,9 @@ mod tests {
             Parameter::new("mode", "Mode", Range::Choice(&["A", "B", "C"]), 0.0).surface_steps(),
             2
         );
+        let wide = |min, max| Parameter::new("offset", "Offset", Range::Steps { min, max }, 0.0);
+        assert_eq!(wide(0, 4_096).surface_steps(), 2_048);
+        assert_eq!(wide(i32::MIN, i32::MAX).surface_steps(), 2_048);
     }
 
     use super::*;

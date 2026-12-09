@@ -46,6 +46,7 @@ use crate::block::Transport;
 use crate::editor::{EditorContext, HostEdits, NoHost};
 use crate::errors;
 use crate::layout::Layout;
+use crate::notifier::Notice;
 use crate::parameters::Parameters;
 use crate::plugin::{Plugin, PluginError, ProcessMode, Role, StateKind, Tail};
 use crate::preset::Preset;
@@ -260,6 +261,12 @@ impl<P: Plugin> TestHost<P> {
         self.instance.latency_changes()
     }
 
+    /// The notices the plugin gave through its `HostNotifier` since the last call, from any thread, each once however
+    /// many times it gave it, as a host is told them: in the order of `Notice`'s variants.
+    pub fn take_notices(&self) -> Vec<Notice> {
+        self.instance.take_notices().iter().collect()
+    }
+
     /// The state a host saves for `kind`.
     pub fn save(&self, kind: StateKind) -> Vec<u8> {
         self.instance.save(kind)
@@ -355,10 +362,12 @@ impl HostEdits for RecordingHost {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::{Mutex, OnceLock};
 
     use super::*;
     use crate::block::Block;
+    use crate::notifier::HostNotifier;
     use crate::param::Param;
     use crate::parameter::{Automation, Parameter, Range};
     use crate::plugin::{Processor, Setup};
@@ -806,5 +815,94 @@ mod tests {
             .with_key(Layout::Surround51);
         assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_err());
         assert!(!host.is_active());
+    }
+
+    /// A delay the user sets beside its parameters, and a command, a parameter, that the audio thread takes to set it.
+    struct Commanded {
+        notifier: OnceLock<HostNotifier>,
+        delay: Arc<AtomicU32>,
+        notified_before_initial_values: AtomicBool,
+    }
+
+    const COMMAND: [Parameter; 1] = [Parameter::new("command", "Command", Range::Toggle, 0.0)];
+
+    struct Commanding {
+        notifier: HostNotifier,
+        delay: Arc<AtomicU32>,
+    }
+
+    impl Processor for Commanding {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            if block.plain(0usize) >= 0.5 {
+                self.delay.store(64, Ordering::Relaxed);
+                self.notifier.notify(Notice::Latency);
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    impl Plugin for Commanded {
+        const NAME: &'static str = "Commanded";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &COMMAND;
+        type Processor = Commanding;
+
+        fn new() -> Self {
+            Commanded {
+                notifier: OnceLock::new(),
+                delay: Arc::default(),
+                notified_before_initial_values: AtomicBool::new(false),
+            }
+        }
+
+        fn set_host_notifier(&self, notifier: HostNotifier) {
+            let _ = self.notifier.set(notifier);
+        }
+
+        fn initial_values(&self, _parameters: &Parameters) {
+            self.notified_before_initial_values
+                .store(self.notifier.get().is_some(), Ordering::Relaxed);
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Commanding, PluginError> {
+            Ok(Commanding {
+                notifier: self.notifier.get().cloned().unwrap_or_default(),
+                delay: Arc::clone(&self.delay),
+            })
+        }
+
+        fn latency(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
+            self.delay.load(Ordering::Relaxed)
+        }
+    }
+
+    #[test]
+    fn a_latency_the_audio_thread_changes_is_told_through_the_notifier() {
+        let host = TestHost::<Commanded>::new();
+        assert!(
+            host.plugin()
+                .notified_before_initial_values
+                .load(Ordering::Relaxed)
+        );
+        assert_eq!(
+            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
+            Some(0)
+        );
+        let mut samples = [0.0f32; 64];
+        host.process(&mut [&mut samples], Transport::default());
+        assert!(host.take_notices().is_empty());
+        host.parameters().set_plain(0usize, 1.0);
+        host.process(&mut [&mut samples], Transport::default());
+        host.process(&mut [&mut samples], Transport::default());
+        assert_eq!(host.take_notices(), [Notice::Latency], "told once");
+        assert!(host.take_notices().is_empty());
+        assert!(host.update_latency());
+        assert_eq!(host.latency(), 64);
     }
 }

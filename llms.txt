@@ -55,12 +55,20 @@ signatures.
   from the audio thread.
 - **Parameters.** A parameter's `id` is what sessions save; its numeric id in VST3, CLAP and AU is the id's FNV-1a hash
   below 2^31. Ids must stay the same across versions; two parameters sharing a numeric id, or the id `bypass`, fail the
-  build. The processor reads parameters once a block.
+  build. A block gives the values as it starts, held apart: a change on another thread is the next block's.
+  `Parameter::surface_steps` is at most 2,048, a stepped parameter of more steps keeping its whole values.
 - **Automation.** A change at a frame within a host's block splits the block there, at most 32 times; each part starts
   with the values at its start. AAX applies a change at the start of its buffer. A parameter with
   `Automation::ChangesLatency` is not automatable, and the host is told the new latency when it changes.
 - **Bypass and latency.** Every plugin has a host bypass. plugframe keeps the processor running while bypassed and
   replaces its output with the input delayed by the latency, which `Block::delayed_input` also gives the processor.
+  A processor keeps the latency `Plugin::latency` gave as it was made; `Tail` is the output's length past the input's
+  end, the latency not counted.
+- **Host notices.** `Plugin::set_host_notifier` gives a `HostNotifier`, called from any thread without blocking or
+  allocating, for what changes outside the parameters: `Notice::Latency` (the host sets processing up again with the
+  new latency), `Notice::Tail` and `Notice::State` (the session shows unsaved changes; not for measurements or the
+  editor's layout, nor within `restore`). Each adapter tells its host on the main thread; notices given again before
+  then are told once.
 - **State and presets.** The state is the parameters by id plus `Plugin::save`'s bytes; a restore that fails leaves the
   parameters at the state's values and tells the host. Factory presets (`Plugin::PRESETS`) appear as VST3 programs, a
   CLAP preset-discovery provider, AU factory presets and `EditorContext::apply_preset`. Pro Tools keeps one state for a
@@ -76,7 +84,7 @@ signatures.
 - **Logging.** Each plugin logs to its own file (`~/Library/Logs/<NAME>`, `%LOCALAPPDATA%\<NAME>\Logs`) from `info` up,
   for its crate and the crates in `Plugin::LOG_CRATES`.
 - **Testing.** [`testing::TestHost`](https://docs.rs/plugframe/0.2.0/plugframe/testing/index.html) holds an instance
-  as a host does (state round trips, presets, latency); `testing::RecordingHost` and `Frame::detached` run an
+  as a host does (state round trips, presets, latency, the notices it was given); `testing::RecordingHost` and `Frame::detached` run an
   editor's update without a window and record what it asked the host for. `audit` counts audio-thread allocations in
   a test binary.
 

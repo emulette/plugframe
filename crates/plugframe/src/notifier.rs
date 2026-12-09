@@ -1,0 +1,187 @@
+//! What a plugin tells its host outside its parameters: that its latency or its tail changed, or the state it keeps
+//! beside its parameters.
+
+use std::fmt;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, OnceLock};
+
+/// What a plugin tells its host through its `HostNotifier`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Notice {
+    /// The latency `Plugin::latency` gives changed with the plugin's own state, not a parameter's: the host reads it
+    /// again, and processes with it once it sets processing up again.
+    Latency,
+    /// The tail `Plugin::tail` gives changed with the plugin's own state, not a parameter's: the host reads it again.
+    Tail,
+    /// The settings the plugin keeps beside its parameters (`Plugin::save`) changed: the host marks the session or the
+    /// preset as changed and not saved.
+    State,
+}
+
+impl Notice {
+    /// Every notice, in the order a host is told them.
+    pub(crate) const ALL: [Notice; 3] = [Notice::Latency, Notice::Tail, Notice::State];
+
+    fn bit(self) -> u8 {
+        match self {
+            Notice::Latency => 1,
+            Notice::Tail => 2,
+            Notice::State => 4,
+        }
+    }
+}
+
+/// What tells the host of an instance that its latency, its tail or its state changed, outside its parameters, which
+/// plugframe tells the host of itself. `Plugin::set_host_notifier` gives it.
+///
+/// It is cheap to clone, and any thread may hold it and call it, the audio thread too: a call neither blocks nor
+/// allocates, as it notes the notice, which the format's adapter tells the host on the host's main thread soon after;
+/// for CLAP it asks the host for that call (`request_callback`, which CLAP lets any thread make), once a notice not
+/// already pending is given. Notices given again before then reach the host once. A notice given before the host can be
+/// told, as before a VST3 host connects, is told once it can be; one given after the instance is gone does nothing. A
+/// notifier made with `default` reaches no host, for tests.
+#[derive(Clone, Default)]
+pub struct HostNotifier {
+    shared: Arc<Shared>,
+}
+
+/// What every clone of a `HostNotifier` shares.
+#[derive(Default)]
+struct Shared {
+    /// The notices given and not yet taken, as `Notice::bit`s.
+    pending: AtomicU8,
+    /// What has the format's adapter take the notices on the host's main thread, for a format whose host gives a way to
+    /// ask for a call there: called as a notice not already pending is given.
+    wake: OnceLock<Wake>,
+}
+
+/// What the format's adapter wakes up to, from any thread, to take the notices on the host's main thread.
+pub(crate) type Wake = Box<dyn Fn() + Send + Sync>;
+
+impl fmt::Debug for HostNotifier {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HostNotifier")
+            .field(
+                "pending",
+                &Notices(self.shared.pending.load(Ordering::Relaxed)),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+impl HostNotifier {
+    /// Tells the host of the instance `notice`.
+    pub fn notify(&self, notice: Notice) {
+        let before = self.shared.pending.fetch_or(notice.bit(), Ordering::AcqRel);
+        if before & notice.bit() == 0
+            && let Some(wake) = self.shared.wake.get()
+        {
+            wake();
+        }
+    }
+
+    /// The notices given since the last time, each once, in the order of `Notice::ALL`; none are left.
+    pub(crate) fn take(&self) -> Notices {
+        Notices(self.shared.pending.swap(0, Ordering::AcqRel))
+    }
+
+    /// Calls `wake` as a notice not already pending is given, and now if one is; once for the notifier's life, later
+    /// calls doing nothing.
+    pub(crate) fn wake_with(&self, wake: Wake) {
+        if self.shared.wake.set(wake).is_ok()
+            && self.shared.pending.load(Ordering::Acquire) != 0
+            && let Some(wake) = self.shared.wake.get()
+        {
+            wake();
+        }
+    }
+}
+
+/// The notices given to a `HostNotifier` and not yet told to the host, each once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Notices(u8);
+
+impl Notices {
+    /// Whether `notice` is among them.
+    pub fn contains(self, notice: Notice) -> bool {
+        self.0 & notice.bit() != 0
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Them, in the order of `Notice::ALL`.
+    pub fn iter(self) -> impl Iterator<Item = Notice> {
+        Notice::ALL
+            .into_iter()
+            .filter(move |&notice| self.contains(notice))
+    }
+
+    /// Them, as a C ABI's bits: 1 for the latency, 2 for the tail, 4 for the state.
+    pub fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// Them with `other`'s.
+    #[must_use]
+    pub fn with(self, other: Notices) -> Notices {
+        Notices(self.0 | other.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notices_given_again_are_taken_once_and_then_none_are_left() {
+        let notifier = HostNotifier::default();
+        let held = notifier.clone();
+        assert!(notifier.take().is_empty());
+        held.notify(Notice::State);
+        held.notify(Notice::Latency);
+        held.notify(Notice::State);
+        let taken = notifier.take();
+        assert_eq!(
+            taken.iter().collect::<Vec<_>>(),
+            [Notice::Latency, Notice::State]
+        );
+        assert_eq!(taken.bits(), 5);
+        assert!(notifier.take().is_empty());
+    }
+
+    #[test]
+    fn a_new_notice_wakes_the_adapter_and_one_pending_does_not() {
+        use std::sync::atomic::AtomicUsize;
+
+        let notifier = HostNotifier::default();
+        notifier.notify(Notice::State);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&wakes);
+        notifier.wake_with(Box::new(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        }));
+        assert_eq!(wakes.load(Ordering::Relaxed), 1, "a notice was pending");
+        notifier.notify(Notice::State);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        notifier.notify(Notice::Latency);
+        assert_eq!(wakes.load(Ordering::Relaxed), 2);
+        let _ = notifier.take();
+        notifier.notify(Notice::State);
+        assert_eq!(wakes.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn a_notice_from_another_thread_is_taken() {
+        let notifier = HostNotifier::default();
+        let held = notifier.clone();
+        std::thread::spawn(move || held.notify(Notice::Tail))
+            .join()
+            .expect(crate::errors::TEST_PANICS);
+        assert!(notifier.take().contains(Notice::Tail));
+    }
+}

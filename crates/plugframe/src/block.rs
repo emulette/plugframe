@@ -62,7 +62,9 @@ pub struct Transport {
 }
 
 /// One block of audio: the host's, or a part of it, split where the block is longer than the processor was set up for
-/// or where the host changes a parameter within it, so that the values the block gives hold for all its frames.
+/// or where the host changes a parameter within it, so that the values the block gives hold for all its frames. For a
+/// processor the format adapters run, they are the values as the block starts, held apart: a host or the editor
+/// changing a parameter meanwhile changes the next block's.
 pub struct Block<'a, 'b> {
     channels: &'a mut [&'b mut [f32]],
     delayed_input: &'a [&'a [f32]],

@@ -10,6 +10,7 @@ use crate::bypass::{Bypassable, ResetRequest};
 use crate::editor::{EditorContext, HostEdits};
 use crate::errors;
 use crate::layout::{self, Layout};
+use crate::notifier::{HostNotifier, Notices};
 use crate::parameters::{self, Parameters};
 use crate::plugin::{Plugin, PluginError, Role, StateKind, Tail};
 use crate::preset;
@@ -41,6 +42,8 @@ pub struct Instance<P: Plugin> {
     configured: Arc<Configured>,
     /// The editor's requests that the processor start over.
     reset_request: ResetRequest,
+    /// What the plugin tells the host through, outside its parameters.
+    notifier: HostNotifier,
 }
 
 impl<P: Plugin> Default for Instance<P> {
@@ -50,7 +53,7 @@ impl<P: Plugin> Default for Instance<P> {
 }
 
 impl<P: Plugin> Instance<P> {
-    /// A new instance, in the layout a host that chooses none gets, its parameters where the plugin's `initial_values` sets them. A plugin two of whose parameters hosts could not tell
+    /// A new instance, in the layout a host that chooses none gets, its parameters where the plugin's `initial_values` sets them, the plugin given its `HostNotifier` before. A plugin two of whose parameters hosts could not tell
     /// apart does not build.
     pub fn new() -> Self {
         let instance = Self::at_defaults();
@@ -65,7 +68,7 @@ impl<P: Plugin> Instance<P> {
             layout::check(P::LAYOUTS);
             preset::check(P::PARAMETERS, P::PRESETS);
         };
-        Self {
+        let instance = Self {
             plugin: P::new(),
             parameters: Arc::new(Parameters::new(P::PARAMETERS)),
             configured: Arc::new(Configured::new(Bus {
@@ -73,7 +76,24 @@ impl<P: Plugin> Instance<P> {
                 key: P::SIDECHAIN.then_some(Layout::Stereo),
             })),
             reset_request: ResetRequest::default(),
-        }
+            notifier: HostNotifier::default(),
+        };
+        instance.plugin.set_host_notifier(instance.notifier.clone());
+        instance
+    }
+
+    /// Has `wake` called, from any thread, as the plugin gives a notice not already pending, and now if one is: for a
+    /// format whose host gives a way to ask for a call on its main thread, which then takes the notices. Once an
+    /// instance; later calls do nothing. The adapter keeps `wake` from reaching the host once the instance is gone.
+    pub fn wake_on_notice(&self, wake: Box<dyn Fn() + Send + Sync>) {
+        self.notifier.wake_with(wake);
+    }
+
+    /// The notices the plugin gave through its `HostNotifier` since the last time, each once; none are left. On the
+    /// host's main thread, the format adapter tells the host of them, the latency through `update_latency` or
+    /// `latency_changes`. A format that cannot tell the host yet leaves them be.
+    pub fn take_notices(&self) -> Notices {
+        self.notifier.take()
     }
 
     /// The buses, the role, and the processing once the host set it up.
@@ -169,12 +189,30 @@ impl<P: Plugin> Instance<P> {
             .is_some_and(|parameter| parameter.changes_latency())
     }
 
-    /// The tail at the processing set up; none before it is.
+    /// The tail at the processing set up; none before it is. It never waits, for an audio thread asks too: while
+    /// another thread changes the set-up, the tail last found.
     pub fn tail(&self) -> Tail {
-        match self.prepared().setup() {
+        match self.configured.try_prepared() {
+            Some(prepared) => self.tail_at(prepared),
+            None => self.configured.last_tail(),
+        }
+    }
+
+    /// The tail at `prepared`'s processing, noted as the one last found.
+    fn tail_at(&self, prepared: Prepared) -> Tail {
+        let tail = match prepared.setup() {
             Some(setup) => self.plugin.tail(&setup, &self.parameters),
             None => Tail::None,
-        }
+        };
+        self.configured.found_tail(tail);
+        tail
+    }
+
+    /// Notes the tail now as the one the host is told of; whether it is another than the host was last told of. Call it
+    /// on the main thread, for a format that tells the host the tail changed.
+    pub fn update_tail(&self) -> bool {
+        let tail = self.tail_at(self.prepared());
+        self.configured.tell_tail(tail) != tail
     }
 
     /// The processor for the processing set up, with its bypass, and the latency it has, which the host is told.
@@ -202,7 +240,8 @@ impl<P: Plugin> Instance<P> {
             setup.sample_rate,
             parameters.bypassed(),
         )
-        .with_reset_request(self.reset_request.clone());
+        .with_reset_request(self.reset_request.clone())
+        .holding_values(parameters);
         log::info!(
             "processing set up: {} Hz, {:?}, blocks of up to {} frames, {:?}, latency {latency}",
             setup.sample_rate,
@@ -710,5 +749,143 @@ mod tests {
         );
         instance.parameters.set_plain(0usize, 1.0);
         assert!(!instance.state_matches(&preset, StateKind::Preset));
+    }
+
+    /// A tail as long as the lookahead's setting.
+    struct Ringing;
+
+    impl Plugin for Ringing {
+        const NAME: &'static str = "Ringing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Ringing
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn tail(&self, _setup: &Setup, parameters: &Parameters) -> Tail {
+            Tail::Samples(100 + parameters.plain(0usize) as u32)
+        }
+    }
+
+    #[test]
+    fn the_tail_never_waits_for_a_thread_that_changes_the_set_up() {
+        let instance = Arc::new(Instance::<Ringing>::new());
+        instance.set_up(Processing {
+            sample_rate: 48_000.0,
+            max_frames: 64,
+            mode: ProcessMode::Realtime,
+        });
+        assert_eq!(instance.tail(), Tail::Samples(100));
+        let (told, heard) = std::sync::mpsc::channel();
+        instance.configured.change(|_| {
+            let instance = Arc::clone(&instance);
+            std::thread::spawn(move || told.send(instance.tail()));
+            assert_eq!(
+                heard.recv_timeout(std::time::Duration::from_secs(10)).ok(),
+                Some(Tail::Samples(100)),
+                "the tail last found, at once"
+            );
+        });
+        instance.parameters.set_plain(0usize, 1.0);
+        assert_eq!(instance.tail(), Tail::Samples(101));
+    }
+
+    #[test]
+    fn a_tail_is_told_the_host_once_it_changes() {
+        let instance = Instance::<Ringing>::new();
+        assert!(!instance.update_tail(), "none before processing is set up");
+        instance.set_up(Processing {
+            sample_rate: 48_000.0,
+            max_frames: 64,
+            mode: ProcessMode::Realtime,
+        });
+        assert!(instance.update_tail());
+        assert!(!instance.update_tail());
+        instance.parameters.set_plain(0usize, 1.0);
+        assert!(instance.update_tail());
+    }
+
+    /// Reads the lookahead twice a block, a host's thread changing it between the reads.
+    struct Rereading {
+        parameters: Arc<Parameters>,
+        reads: Arc<std::sync::Mutex<Vec<(f64, f64)>>>,
+    }
+
+    impl Processor for Rereading {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let first = block.plain(0usize);
+            self.parameters.set_plain(0usize, 1.0 - first);
+            if let Ok(mut reads) = self.reads.lock() {
+                reads.push((first, block.plain(0usize)));
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// Its processor changes the shared parameters it is given as it reads them.
+    struct Changing {
+        shared: std::sync::OnceLock<Arc<Parameters>>,
+        reads: Arc<std::sync::Mutex<Vec<(f64, f64)>>>,
+    }
+
+    impl Plugin for Changing {
+        const NAME: &'static str = "Changing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
+        type Processor = Rereading;
+
+        fn new() -> Self {
+            Changing {
+                shared: std::sync::OnceLock::new(),
+                reads: Arc::default(),
+            }
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Rereading, PluginError> {
+            Ok(Rereading {
+                parameters: Arc::clone(self.shared.get().ok_or(errors::TEST_PANICS)?),
+                reads: Arc::clone(&self.reads),
+            })
+        }
+    }
+
+    #[test]
+    fn an_activated_processor_s_blocks_hold_their_values() {
+        let instance = Instance::<Changing>::new();
+        let _ = instance.plugin.shared.set(Arc::clone(&instance.parameters));
+        instance.set_up(Processing {
+            sample_rate: 48_000.0,
+            max_frames: 64,
+            mode: ProcessMode::Realtime,
+        });
+        let (mut active, _) = instance.activate().expect(errors::TEST_PANICS);
+        let mut samples = [0.0f32; 64];
+        active.process(
+            &mut [&mut samples],
+            &instance.parameters,
+            crate::block::Transport::default(),
+            ProcessMode::Realtime,
+        );
+        assert_eq!(
+            *instance.plugin.reads.lock().expect(errors::TEST_LOCK),
+            [(0.0, 0.0)]
+        );
     }
 }

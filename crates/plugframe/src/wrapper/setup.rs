@@ -1,11 +1,11 @@
 //! What the host told an instance about processing, between its calls.
 
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, TryLockError};
 
 use crate::errors;
 use crate::layout::{self, Layout};
-use crate::plugin::{ProcessMode, Role, Setup};
+use crate::plugin::{ProcessMode, Role, Setup, Tail};
 
 /// The layouts of the main input and output, and of the key input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,13 +41,17 @@ pub struct Prepared {
 /// The most channels a bus has: 9.1.6's.
 pub const MAX_CHANNELS: usize = layout::MAX_CHANNELS;
 
-/// What the host set an instance's processing up with, and the latency it was last told: the instance's, which its
-/// editor's context reads.
+/// What the host set an instance's processing up with, the latency it was last told, the instance's, which its
+/// editor's context reads, and the tails last found.
 #[derive(Debug)]
 pub(crate) struct Configured {
     prepared: Mutex<Prepared>,
     /// The latency the host was last told, in samples.
     latency: AtomicU32,
+    /// The tail last found, as `encode_tail` gives it, for a thread that must not wait for `prepared`.
+    tail: AtomicU64,
+    /// The tail the host was last told of, as `encode_tail` gives it.
+    told_tail: AtomicU64,
 }
 
 impl Configured {
@@ -60,11 +64,37 @@ impl Configured {
                 processing: None,
             }),
             latency: AtomicU32::new(0),
+            tail: AtomicU64::new(encode_tail(Tail::None)),
+            told_tail: AtomicU64::new(encode_tail(Tail::None)),
         }
     }
 
     pub(crate) fn prepared(&self) -> Prepared {
         *self.prepared.lock().expect(errors::PREPARED_LOCK)
+    }
+
+    /// What `prepared` gives, without waiting: `None` while another thread changes it, and once a thread panicked
+    /// changing it, as on an audio thread, which must not panic.
+    pub(crate) fn try_prepared(&self) -> Option<Prepared> {
+        match self.prepared.try_lock() {
+            Ok(prepared) => Some(*prepared),
+            Err(TryLockError::Poisoned(_) | TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// The tail last found.
+    pub(crate) fn last_tail(&self) -> Tail {
+        decode_tail(self.tail.load(Ordering::Relaxed))
+    }
+
+    /// Notes `tail` as the one last found.
+    pub(crate) fn found_tail(&self, tail: Tail) {
+        self.tail.store(encode_tail(tail), Ordering::Relaxed);
+    }
+
+    /// Notes `tail` as the one the host is told of; the one it was told of before.
+    pub(crate) fn tell_tail(&self, tail: Tail) -> Tail {
+        decode_tail(self.told_tail.swap(encode_tail(tail), Ordering::Relaxed))
     }
 
     pub(crate) fn change(&self, change: impl FnOnce(&mut Prepared)) {
@@ -78,6 +108,24 @@ impl Configured {
     /// Notes `latency` as the one the host is told; the one it was told before.
     pub(crate) fn tell_latency(&self, latency: u32) -> u32 {
         self.latency.swap(latency, Ordering::Relaxed)
+    }
+}
+
+/// `tail` as one number: 0 for none, a count of samples one more than it, and `u64::MAX` for an infinite one.
+fn encode_tail(tail: Tail) -> u64 {
+    match tail {
+        Tail::None => 0,
+        Tail::Samples(samples) => u64::from(samples) + 1,
+        Tail::Infinite => u64::MAX,
+    }
+}
+
+/// The tail `encode_tail` gave `encoded` for.
+fn decode_tail(encoded: u64) -> Tail {
+    match encoded {
+        0 => Tail::None,
+        u64::MAX => Tail::Infinite,
+        samples => Tail::Samples(u32::try_from(samples - 1).unwrap_or(u32::MAX)),
     }
 }
 

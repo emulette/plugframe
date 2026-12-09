@@ -21,6 +21,7 @@ mod editor;
 mod errors;
 mod layout;
 pub mod logging;
+mod notifier;
 pub mod panics;
 mod param;
 mod parameter;
@@ -43,6 +44,7 @@ pub use editor::{
     Editor, EditorContext, HostEdits, NoHost, OpenEditor, ParentWindow, ResizeLimits,
 };
 pub use layout::{Layout, Speaker};
+pub use notifier::{HostNotifier, Notice};
 pub use param::{Param, Value};
 pub use parameter::{Automation, Parameter, Range};
 pub use parameters::{BYPASS, Parameters};

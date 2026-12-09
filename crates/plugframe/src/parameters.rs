@@ -92,6 +92,14 @@ impl Parameters {
         }
     }
 
+    /// Sets every value to `other`'s, a snapshot of the same parameters taking the values now. Allocates nothing.
+    pub(crate) fn copy_from(&self, other: &Parameters) {
+        debug_assert!(std::ptr::eq(self.list, other.list));
+        for (value, other) in self.values.iter().zip(&other.values) {
+            value.store(other.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
+    }
+
     /// How many parameters hosts see: the plugin's and the bypass.
     pub fn count(&self) -> usize {
         self.values.len()

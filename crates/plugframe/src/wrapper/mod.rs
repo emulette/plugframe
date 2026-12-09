@@ -6,6 +6,7 @@ mod audio_slot;
 mod instance;
 mod setup;
 
+pub use crate::notifier::Notices;
 pub use audio_slot::AudioSlot;
 pub use instance::{Active, Instance, Restored};
 pub(crate) use setup::Configured;
