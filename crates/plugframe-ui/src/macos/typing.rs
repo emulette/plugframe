@@ -404,9 +404,8 @@ extern "C-unwind" fn substring(_: &NSView, _: Sel, _: NSRange, _: *mut NSRange) 
 
 /// The view's `validAttributesForMarkedText`: none.
 extern "C-unwind" fn marked_text_attributes(_: &NSView, _: Sel) -> *mut NSArray {
-    panics::caught(std::ptr::null_mut(), || {
-        Retained::autorelease_return(NSArray::new())
-    })
+    // Nothing here panics: an allocation that fails aborts.
+    Retained::autorelease_return(NSArray::new())
 }
 
 /// The view's `firstRectForCharacterRange:actualRange:`: the field's cursor on the screen, which the input method shows

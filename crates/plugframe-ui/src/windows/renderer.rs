@@ -396,9 +396,10 @@ fn element(semantic: PCSTR, format: DXGI_FORMAT, offset: u32) -> D3D11_INPUT_ELE
 }
 
 /// Whether Direct3D's refusal of a texture is for good, as of a size or a description the device does not take, which
-/// asking again cannot change; not one for now, as for memory short.
-fn lasting(refused: &Error) -> bool {
-    refused.code() == E_INVALIDARG
+/// asking again cannot change; not one for now, as for memory short, nor any by a device `removed`, which refuses
+/// everything, and whose textures are made again on the next.
+fn lasting(refused: &Error, removed: bool) -> bool {
+    !removed && refused.code() == E_INVALIDARG
 }
 
 fn filter(minification: TextureFilter, magnification: TextureFilter) -> D3D11_FILTER {
@@ -567,7 +568,7 @@ impl Renderer {
         self.kept.restore(
             &mut self.textures,
             |kept| gpu.texture(kept.width, kept.height, &kept.texels, kept.options),
-            |refused| !gpu.removed() && lasting(&refused.0),
+            |refused| lasting(&refused.0, gpu.removed()),
             true,
         )
     }
@@ -792,8 +793,14 @@ mod tests {
 
     #[test]
     fn a_texture_refused_for_memory_is_made_again_and_one_refused_its_description_is_not() {
-        assert!(!lasting(&Error::from(E_OUTOFMEMORY)));
-        assert!(!lasting(&Error::from(DXGI_ERROR_DEVICE_REMOVED)));
-        assert!(lasting(&Error::from(E_INVALIDARG)));
+        assert!(!lasting(&Error::from(E_OUTOFMEMORY), false));
+        assert!(!lasting(&Error::from(DXGI_ERROR_DEVICE_REMOVED), false));
+        assert!(lasting(&Error::from(E_INVALIDARG), false));
+    }
+
+    #[test]
+    fn a_texture_a_removed_device_refused_is_made_again_on_the_next() {
+        assert!(!lasting(&Error::from(E_INVALIDARG), true));
+        assert!(!lasting(&Error::from(DXGI_ERROR_DEVICE_REMOVED), true));
     }
 }

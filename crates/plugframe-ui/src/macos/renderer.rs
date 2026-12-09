@@ -34,6 +34,7 @@ use baseview::{HandlerError, WindowContext, WindowSize, WindowWaker};
 use block2::RcBlock;
 use egui::epaint::{ImageDelta, Vertex};
 
+use crate::errors;
 use crate::meshes::gather;
 use crate::textures::{BYTES_PER_TEXEL, Copies};
 use egui::{Context, FullOutput, TextureFilter, TextureId, TextureOptions, TextureWrapMode};
@@ -52,7 +53,7 @@ use objc2_metal::{
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
 
-use super::errors::NoMetal;
+use super::errors::{NoMetal, Unmade};
 use super::view;
 
 const SHADERS: &str = r"
@@ -191,13 +192,21 @@ impl Gpu {
     }
 
     /// A texture of `width` × `height` texels `texels`, 4 bytes each, rows packed, sampled as `options` say.
+    ///
+    /// # Errors
+    ///
+    /// `Unmade::Size` for an image of no texels, or wider or taller than the device takes, which Metal is not asked
+    /// for; `Unmade::NoMetal` if Metal did not make the texture or its sampler.
     fn texture(
         &self,
         width: usize,
         height: usize,
         texels: &[u8],
         options: TextureOptions,
-    ) -> Result<Texture, NoMetal> {
+    ) -> Result<Texture, Unmade> {
+        if width == 0 || height == 0 || width.max(height) > MAX_TEXTURE_SIDE {
+            return Err(Unmade::Size);
+        }
         // SAFETY: a 2D texture descriptor of a format and size the device takes.
         let descriptor = unsafe {
             MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
@@ -210,26 +219,9 @@ impl Gpu {
         let texture = self
             .device
             .newTextureWithDescriptor(&descriptor)
-            .ok_or(NoMetal)?;
-        let region = MTLRegion {
-            origin: MTLOrigin { x: 0, y: 0, z: 0 },
-            size: MTLSize {
-                width,
-                height,
-                depth: 1,
-            },
-        };
-        let pointer = NonNull::from(texels).cast::<c_void>();
-        // SAFETY: `texels` holds `width` × `height` texels of 4 bytes, rows packed, the whole texture; no command
-        // buffer has the new texture yet, so the CPU writes it at once.
-        unsafe {
-            texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                region,
-                0,
-                pointer,
-                width * BYTES_PER_TEXEL,
-            );
-        }
+            .ok_or(Unmade::NoMetal)?;
+        // No command buffer has the new texture yet, so the CPU writes it at once.
+        write(&texture, [0, 0], width, height, texels);
         Ok(Texture {
             texture,
             sampler: self.sampler(options)?,
@@ -251,14 +243,55 @@ impl Gpu {
     }
 }
 
-/// The changes a frame copies into textures the GPU may still be reading, in a command buffer of their own.
+/// Writes the `width` × `height` texels `texels`, 4 bytes each, rows packed, into `texture` at `at`, which the caller
+/// has checked they lie within, from the CPU at once, under any frame the GPU is drawing with it.
+fn write(
+    texture: &ProtocolObject<dyn MTLTexture>,
+    at: [usize; 2],
+    width: usize,
+    height: usize,
+    texels: &[u8],
+) {
+    let [x, y] = at;
+    let region = MTLRegion {
+        origin: MTLOrigin { x, y, z: 0 },
+        size: MTLSize {
+            width,
+            height,
+            depth: 1,
+        },
+    };
+    let pointer = NonNull::from(texels).cast::<c_void>();
+    // SAFETY: `texels` holds `width` × `height` texels of 4 bytes, rows packed, and the region lies within the texture.
+    unsafe {
+        texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+            region,
+            0,
+            pointer,
+            width * BYTES_PER_TEXEL,
+        );
+    }
+}
+
+/// The changes a frame copies into textures the GPU may still be reading, in a command buffer of their own, which is
+/// committed as they are dropped: at the end of the frame's texture changes, or as the renderer goes after a panic
+/// left them, as Metal takes no command buffer let go with its encoder still open.
 struct Uploads {
     commands: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
     blit: Retained<ProtocolObject<dyn MTLBlitCommandEncoder>>,
 }
 
+impl Drop for Uploads {
+    fn drop(&mut self) {
+        self.blit.endEncoding();
+        self.commands.commit();
+    }
+}
+
 /// Copies the `width` × `height` texels `texels`, 4 bytes each, rows packed, into `texture` at `at`, which the caller
-/// has checked they lie within, among the frame's `uploads`, begun here if they are not yet.
+/// has checked they lie within, among the frame's `uploads`, begun here if they are not yet. Where Metal gives no
+/// command buffer or buffer to copy with, the CPU writes the change at once, once the copies before it are done, so
+/// that none lands over it: the frames in flight may draw part of it, rather than the texture lacking it for good.
 fn upload(
     uploads: &mut Option<Uploads>,
     gpu: &Gpu,
@@ -267,29 +300,40 @@ fn upload(
     width: usize,
     height: usize,
     texels: &[u8],
-) -> Result<(), NoMetal> {
+) {
     if width == 0 || height == 0 {
-        return Ok(());
+        return;
     }
-    let uploads = match uploads {
-        Some(uploads) => uploads,
-        None => {
-            let commands = gpu.queue.commandBuffer().ok_or(NoMetal)?;
-            let blit = commands.blitCommandEncoder().ok_or(NoMetal)?;
-            uploads.insert(Uploads { commands, blit })
-        }
+    let begun = match uploads {
+        Some(begun) => Some(begun),
+        None => gpu
+            .queue
+            .commandBuffer()
+            .and_then(|commands| {
+                let blit = commands.blitCommandEncoder()?;
+                Some(Uploads { commands, blit })
+            })
+            .map(|begun| uploads.insert(begun)),
     };
-    let source = gpu.buffer(texels)?;
+    let (Some(begun), Ok(source)) = (begun, gpu.buffer(texels)) else {
+        if let Some(before) = uploads.take() {
+            let commands = before.commands.clone();
+            drop(before);
+            commands.waitUntilCompleted();
+        }
+        write(texture, at, width, height, texels);
+        return;
+    };
     let row_bytes = width * BYTES_PER_TEXEL;
     let [x, y] = at;
     // SAFETY: `source` holds `width` × `height` texels of 4 bytes, rows packed, and the region lies within the texture;
-    // the command buffer keeps both alive until it is done with them.
+    // the command buffer keeps both alive until it is done with them. A 2D texture takes no bytes per image.
     unsafe {
-        uploads.blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+        begun.blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
             &source,
             0,
             row_bytes,
-            row_bytes * height,
+            0,
             MTLSize {
                 width,
                 height,
@@ -301,7 +345,6 @@ fn upload(
             MTLOrigin { x, y, z: 0 },
         );
     }
-    Ok(())
 }
 
 fn filter(filter: TextureFilter) -> MTLSamplerMinMagFilter {
@@ -380,7 +423,13 @@ impl Renderer {
     ) -> Result<(), HandlerError> {
         // The textures delta must be emptied as it is applied, a frame that fails included: egui checks that none is
         // left when it drops, and the textures it frees go. The textures whose setting failed are made first, so that
-        // this frame's patches reach them.
+        // this frame's patches reach them; but not those the frame sets whole again, which their old copy would not
+        // reach.
+        for (id, deltas) in &output.textures_delta.set {
+            if deltas.iter().any(|delta| delta.pos.is_none()) {
+                self.failed.remove(*id);
+            }
+        }
         let mut set = self.make_failed();
         for (id, deltas) in output.textures_delta.set.drain() {
             for delta in deltas {
@@ -389,10 +438,8 @@ impl Renderer {
                 }
             }
         }
-        if let Some(uploads) = self.uploads.take() {
-            uploads.blit.endEncoding();
-            uploads.commands.commit();
-        }
+        // The copies are committed before the frame that draws with them.
+        drop(self.uploads.take());
         let pixels_per_point = egui.pixels_per_point();
         let primitives = egui.tessellate(output.shapes, pixels_per_point);
         let background = egui.global_style().visuals.panel_fill;
@@ -414,15 +461,18 @@ impl Renderer {
 
     /// Makes each texture whose setting failed from its copy, which has the patches since. Metal gives no reason for a
     /// texture it does not make, and one within the device's limits it rarely refuses: each is tried again in each frame
-    /// until it is made, the frames failing meanwhile.
+    /// until it is made, the frames failing meanwhile. One of a size no texture has is let go, and the editor draws
+    /// without it.
     fn make_failed(&mut self) -> Result<(), NoMetal> {
         let gpu = &self.gpu;
-        self.failed.restore(
-            &mut self.textures,
-            |kept| gpu.texture(kept.width, kept.height, &kept.texels, kept.options),
-            |_| false,
-            false,
-        )
+        self.failed
+            .restore(
+                &mut self.textures,
+                |kept| gpu.texture(kept.width, kept.height, &kept.texels, kept.options),
+                |unmade| matches!(unmade, Unmade::Size),
+                false,
+            )
+            .map_err(NoMetal::from)
     }
 
     fn set_texture(&mut self, id: TextureId, delta: &ImageDelta) -> Result<(), NoMetal> {
@@ -446,7 +496,8 @@ impl Renderer {
                     width,
                     height,
                     image.as_raw(),
-                )
+                );
+                Ok(())
             }
             None => {
                 let set = match self.textures.get_mut(&id) {
@@ -455,18 +506,21 @@ impl Renderer {
                         if texture.texture.width() == width
                             && texture.texture.height() == height =>
                     {
-                        self.gpu.sampler(delta.options).and_then(|sampler| {
-                            texture.sampler = sampler;
-                            upload(
-                                &mut self.uploads,
-                                &self.gpu,
-                                &texture.texture,
-                                [0, 0],
-                                width,
-                                height,
-                                image.as_raw(),
-                            )
-                        })
+                        self.gpu
+                            .sampler(delta.options)
+                            .map(|sampler| {
+                                texture.sampler = sampler;
+                                upload(
+                                    &mut self.uploads,
+                                    &self.gpu,
+                                    &texture.texture,
+                                    [0, 0],
+                                    width,
+                                    height,
+                                    image.as_raw(),
+                                );
+                            })
+                            .map_err(Unmade::from)
                     }
                     _ => self
                         .gpu
@@ -475,17 +529,26 @@ impl Renderer {
                             self.textures.insert(id, texture);
                         }),
                 };
-                // A texture set again that cannot be set goes, so that no patch of its new image reaches the old one;
-                // its copy takes them, and it is made from that in the next frames.
+                // A texture set again that cannot be set goes, so that no patch of its new image reaches the old one.
+                // One no texture can be made of is let go, and the editor draws without it; any other's copy takes the
+                // patches, and it is made from that in the next frames.
                 match set {
-                    Ok(()) => self.failed.remove(id),
-                    Err(failed) => {
+                    Ok(()) => {
+                        self.failed.remove(id);
+                        Ok(())
+                    }
+                    Err(Unmade::Size) => {
+                        log::warn!("{} ({id:?}): {}", errors::TEXTURE_REFUSED, Unmade::Size);
+                        self.textures.remove(&id);
+                        self.failed.remove(id);
+                        Ok(())
+                    }
+                    Err(Unmade::NoMetal) => {
                         self.textures.remove(&id);
                         self.failed.note(id, delta);
-                        return Err(failed);
+                        Err(NoMetal)
                     }
                 }
-                Ok(())
             }
         }
     }

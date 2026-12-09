@@ -21,3 +21,35 @@ impl fmt::Display for NoMetal {
 }
 
 impl std::error::Error for NoMetal {}
+
+const TEXTURE_SIZE: &str = "the image is of no size, or larger than any texture of the GPU";
+
+/// Why Metal has no texture for an image egui set.
+#[derive(Debug)]
+pub(crate) enum Unmade {
+    /// The image has no texels, or is wider or taller than the device takes: no texture can ever be made of it.
+    Size,
+    /// Metal did not make the texture or its sampler, which it may yet.
+    NoMetal,
+}
+
+impl fmt::Display for Unmade {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Size => f.write_str(TEXTURE_SIZE),
+            Self::NoMetal => NoMetal.fmt(f),
+        }
+    }
+}
+
+impl From<NoMetal> for Unmade {
+    fn from(_: NoMetal) -> Self {
+        Self::NoMetal
+    }
+}
+
+impl From<Unmade> for NoMetal {
+    fn from(_: Unmade) -> Self {
+        Self
+    }
+}
