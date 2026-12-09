@@ -155,17 +155,6 @@ impl<P: Plugin> Instance<P> {
         shape::listed::<P>().any(|each| each == buses)
     }
 
-    /// The first of the plugin's pairs whose input is `input`, `None` for none: for a host that sets the input alone.
-    pub fn buses_with_input(&self, input: Option<Layout>) -> Option<Buses> {
-        shape::listed::<P>().find(|buses| buses.input() == input)
-    }
-
-    /// The first of the plugin's pairs whose output is `output`, `None` for none: for a host that sets the output
-    /// alone.
-    pub fn buses_with_output(&self, output: Option<Layout>) -> Option<Buses> {
-        shape::listed::<P>().find(|buses| buses.output() == output)
-    }
-
     /// Whether the plugin's key input takes `key`: a plugin with one (`Plugin::SIDECHAIN`) takes mono, stereo and the
     /// layouts of its pairs' inputs and outputs (`wrapper::buses`), its `LAYOUTS` where it lists no `BUSES`.
     pub fn takes_key(&self, key: Layout) -> bool {
@@ -1234,7 +1223,7 @@ mod tests {
     }
 
     #[test]
-    fn a_host_chooses_among_the_pairs_whole_or_by_one_side() {
+    fn a_host_chooses_among_the_pairs() {
         let instance = Instance::<Widening>::new();
         let bus = instance.prepared().bus;
         assert_eq!(
@@ -1242,15 +1231,6 @@ mod tests {
             (Buses::new(Layout::Mono, Layout::Stereo), Layout::Stereo),
             "the first pair with a stereo output"
         );
-        assert_eq!(
-            instance.buses_with_input(Some(Layout::Mono)),
-            Some(Buses::effect(Layout::Mono))
-        );
-        assert_eq!(
-            instance.buses_with_output(Some(Layout::Stereo)),
-            Some(Buses::new(Layout::Mono, Layout::Stereo))
-        );
-        assert_eq!(instance.buses_with_input(None), None);
         assert!(!instance.set_buses(Buses::new(Layout::Stereo, Layout::Mono)));
         assert!(instance.set_layout(Layout::Stereo));
         assert_eq!(instance.prepared().bus.buses, Buses::effect(Layout::Stereo));
