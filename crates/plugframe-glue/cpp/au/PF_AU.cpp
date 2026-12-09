@@ -9,16 +9,20 @@
 //   of the layouts its side of the plugin's pairs takes, and processing is set up in the first pair the elements match:
 //   an element matches the layout its tag's channel labels are, or, where the host set no tag, each layout of as many
 //   channels. The channels come to the plugin in plugframe's order, which a tag's need not be in. A pair of one layout
-//   in and out is processed in place, its elements' channels in one order; a pair of two, or an instrument's, has the
-//   plugin read the input apart from the output.
+//   in and out is processed in place, its elements' channels in one order, unless the host sets the unit not to; a
+//   pair of two, or an instrument's, has the plugin read the input apart from the output, and the unit refuses to
+//   process in place.
 // - A plugin with a key input has another input element, Sidechain, mono, stereo or one of the layouts of the plugin's
 //   pairs: an effect's second, an instrument's only. Each render pulls it before the main input and hands the plugin
-//   the key; an element the host feeds nothing gives no key.
+//   the key; an element the host feeds nothing gives no key. An instrument's channel configurations say no input, as
+//   it has no main one, while its input element is the key's, mono or stereo by default; how auval and hosts take an
+//   instrument's key element is unchecked.
 // - A plugin that takes notes and MIDI gets the host's MIDI events, each at its offset in the next render, and its
-//   system exclusive messages at the next render's start; an instrument also gets the notes the host starts and stops
-//   through the music device calls, a note's key its pitch rounded. A plugin that sends notes and MIDI has one MIDI
-//   output, "MIDI Out", and gives the host the events each render sent through the callback the host set, each packet
-//   at its offset in the render.
+//   system exclusive messages at the next render's start; an event a host sends from another thread while a render is
+//   under way is dropped, and those a render that processes no block was given reach the plugin at its start, in a
+//   block of no frames; an instrument also gets the notes the host starts and stops through the music device calls, a
+//   note's key its pitch rounded. A plugin that sends notes and MIDI has one MIDI output, "MIDI Out", and gives the
+//   host the events each render sent through the callback the host set, each packet at its offset in the render.
 // - The parameters are the plugin's, each group of them a clump, without plugframe's host bypass: AU has its own, the
 //   bypass property, which the render passes on, so that the plugin keeps its latency while bypassed. Hosts set and
 //   schedule them through the SDK's global element, which passes each value on to plugframe at the frame of the next
@@ -59,6 +63,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <condition_variable>
 #include <cstring>
 #include <memory>
@@ -108,6 +113,13 @@ struct PF_Pair
 {
 	uint32_t input{ PF_LAYOUT_NONE };
 	uint32_t output{ PF_LAYOUT_NONE };
+};
+
+/// A MIDI output callback the host set, with what it is called with.
+struct PF_MIDIOutput
+{
+	AUMIDIOutputCallback callback{ nullptr };
+	void* userData{ nullptr };
 };
 
 /// The plugin's pairs, without an instance, in its order.
@@ -715,15 +727,31 @@ public:
 			this->PropertyChanged(kAudioUnitProperty_BypassEffect, kAudioUnitScope_Global, 0);
 			return noErr;
 		}
+		// A pair of two layouts has buffers of its own for each side: processing it in place would fail every render.
+		// The host's choice holds for the pairs of one layout processing is set up in afterwards.
+		if constexpr (cPF_Effect)
+			if (inScope == kAudioUnitScope_Global && inID == kAudioUnitProperty_InPlaceProcessing)
+			{
+				if (inDataSize != sizeof(UInt32))
+					return kAudioUnitErr_InvalidPropertyValue;
+				UInt32 inPlace = 0;
+				std::memcpy(&inPlace, inData, sizeof(inPlace));
+				if (inPlace != 0 && mApart)
+					return kAudioUnitErr_InvalidPropertyValue;
+				mInPlaceAsked = inPlace != 0;
+			}
 		if (inScope == kAudioUnitScope_Global && inID == kAudioUnitProperty_MIDIOutputCallback && mSendsMIDI)
 		{
 			if (inDataSize < sizeof(AUMIDIOutputCallbackStruct))
 				return kAudioUnitErr_InvalidPropertyValue;
 			AUMIDIOutputCallbackStruct callback{};
 			std::memcpy(&callback, inData, sizeof(callback));
-			// The render reads the callback after its user data.
-			mMIDIOutputUserData.store(callback.userData, std::memory_order_relaxed);
-			mMIDIOutput.store(callback.midiOutputCallback, std::memory_order_release);
+			// The render takes the callback and its user data together, as one pair the host set; the pairs set before
+			// stay until the unit ends, as a render may still be calling one.
+			auto output = std::make_unique<const PF_MIDIOutput>(PF_MIDIOutput{ callback.midiOutputCallback,
+			                                                                  callback.userData });
+			mMIDIOutput.store(output.get(), std::memory_order_release);
+			mMIDIOutputs.push_back(std::move(output));
 			return noErr;
 		}
 		return Base::SetProperty(inID, inScope, inElement, inData, inDataSize);
@@ -824,6 +852,7 @@ protected:
 	void BeginRender(const AudioTimeStamp& inTimeStamp, UInt32 nFrames) AUSDK_RTSAFE
 	{
 		mTimeStamp = inTimeStamp;
+		mProcessed = false;
 		mKeyChannels = 0;
 		if (!mSidechain)
 			return;
@@ -849,6 +878,7 @@ protected:
 	void Process(const float* const* inputs, UInt32 inputChannels, float* const* outputs, UInt32 outputChannels,
 	             UInt32 frames) AUSDK_RTSAFE
 	{
+		mProcessed = true;
 		plugframe_set_bypass(mPlugin, mBypassed.load(std::memory_order_relaxed));
 		plugframe_process(mPlugin, inputs, inputChannels, outputs, outputChannels, frames,
 		                  mKeyChannels > 0 ? mKey.data() : nullptr, mKeyChannels, Transport());
@@ -856,10 +886,22 @@ protected:
 			SendMIDI();
 	}
 
+	/// Ends a render: one that failed before processing its block, as one whose input the host does not connect, hands
+	/// the plugin the events held for it in a block of no frames, rather than leave them for the next render, at this
+	/// one's offsets.
+	void EndRender() AUSDK_RTSAFE
+	{
+		if (!mProcessed)
+			Process(nullptr, 0, nullptr, 0, 0);
+	}
+
 	/// Puts a MIDI event a block sent at the end of a list, the list given to the host first when it is full; on the
 	/// render thread.
 	static void SendEvent(void* context, uint32_t offset, const uint8_t* data, size_t len) noexcept
 	{
+		// A packet's length is 16-bit: a longer message is left out.
+		if (len > UINT16_MAX)
+			return;
 		auto& unit = *static_cast<PF_Unit*>(context);
 		auto* const list = reinterpret_cast<MIDIPacketList*>(unit.mPackets.data());
 		const ByteCount size = unit.mPackets.size() * sizeof(UInt32);
@@ -870,7 +912,7 @@ protected:
 			unit.mPacket = MIDIPacketListInit(list);
 			packet = MIDIPacketListAdd(list, size, unit.mPacket, offset, len, data);
 		}
-		// An event larger than a packet takes is left out.
+		// An event larger than the list takes is left out.
 		if (packet)
 			unit.mPacket = packet;
 	}
@@ -878,7 +920,8 @@ protected:
 	/// Gives the host the MIDI events the block sent, through the callback it set, if any; on the render thread.
 	void SendMIDI() AUSDK_RTSAFE
 	{
-		if (!mMIDIOutput.load(std::memory_order_acquire))
+		const PF_MIDIOutput* const output = mMIDIOutput.load(std::memory_order_acquire);
+		if (!output || !output->callback)
 			return;
 		auto* const list = reinterpret_cast<MIDIPacketList*>(mPackets.data());
 		mPacket = MIDIPacketListInit(list);
@@ -890,9 +933,9 @@ protected:
 	/// Calls the host's MIDI output callback with list, the time stamp the render's, each packet's the frame it comes at.
 	void GiveMIDI(const MIDIPacketList& list) AUSDK_RTSAFE
 	{
-		const AUMIDIOutputCallback callback = mMIDIOutput.load(std::memory_order_acquire);
-		if (callback)
-			callback(mMIDIOutputUserData.load(std::memory_order_relaxed), &mTimeStamp, 0, &list);
+		const PF_MIDIOutput* const output = mMIDIOutput.load(std::memory_order_acquire);
+		if (output && output->callback)
+			output->callback(output->userData, &mTimeStamp, 0, &list);
 	}
 
 	PfPlugin* const mPlugin;
@@ -954,9 +997,9 @@ private:
 		mInputChannels = plugframe_layout_channels(chosen->input);
 		mOutputChannels = plugframe_layout_channels(chosen->output);
 		// An input of another layout than the output's is read apart from it, and has buffers of its own.
+		mApart = chosen->input != chosen->output;
 		if constexpr (cPF_Effect)
-			if (chosen->input != chosen->output)
-				this->SetProcessesInPlace(false);
+			this->SetProcessesInPlace(mInPlaceAsked && !mApart);
 		const UInt32 keyChannels = plugframe_layout_channels(mKeyLayout.layout);
 		mKeyLayoutChannels = keyChannels;
 		for (UInt32 channel = 0; channel < keyChannels; channel++)
@@ -1263,9 +1306,15 @@ private:
 	std::atomic<bool> mBypassed{ false };
 	/// The plugin sends notes and MIDI: the unit has a MIDI output.
 	bool mSendsMIDI{ false };
-	/// The callback the host takes the MIDI output by, and what it is called with; none until the host sets one.
-	std::atomic<AUMIDIOutputCallback> mMIDIOutput{ nullptr };
-	std::atomic<void*> mMIDIOutputUserData{ nullptr };
+	/// The callback the host takes the MIDI output by, with what it is called with, the last the host set; none until it
+	/// sets one. Each it set stays until the unit ends.
+	std::atomic<const PF_MIDIOutput*> mMIDIOutput{ nullptr };
+	std::vector<std::unique_ptr<const PF_MIDIOutput>> mMIDIOutputs;
+	/// Processing is set up in a pair of two layouts, and whether the host lets a pair of one be processed in place.
+	bool mApart{ false };
+	bool mInPlaceAsked{ true };
+	/// The render under way processed its block.
+	bool mProcessed{ false };
 	/// The packets the render sends the host, made before rendering, and the last packet in them.
 	std::vector<UInt32> mPackets;
 	MIDIPacket* mPacket{ nullptr };
@@ -1293,7 +1342,9 @@ public:
 	                UInt32 nFrames) AUSDK_RTSAFE override
 	{
 		this->BeginRender(inTimeStamp, nFrames);
-		return Base::Render(ioActionFlags, inTimeStamp, nFrames);
+		const OSStatus result = Base::Render(ioActionFlags, inTimeStamp, nFrames);
+		this->EndRender();
+		return result;
 	}
 
 	OSStatus ProcessBufferLists(AudioUnitRenderActionFlags& /*ioActionFlags*/, const AudioBufferList& inBuffer,
@@ -1334,6 +1385,14 @@ public:
 	                UInt32 nFrames) AUSDK_RTSAFE override
 	{
 		this->BeginRender(inTimeStamp, nFrames);
+		const OSStatus result = RenderOutput(ioActionFlags, nFrames);
+		this->EndRender();
+		return result;
+	}
+
+private:
+	OSStatus RenderOutput(AudioUnitRenderActionFlags& ioActionFlags, UInt32 nFrames) AUSDK_RTSAFE
+	{
 		AudioBufferList& buffers = AUSDK_UnwrapOrReturnError(this->Output(0).GetBufferListOrError());
 		if constexpr (!cPF_Audio)
 		{
