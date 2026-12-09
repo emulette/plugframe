@@ -52,8 +52,9 @@ notes at its own frame, with a note on for each key of the chord:
 for event in block.events() {
     match event.message {
         Message::NoteOn(note) => {
-            // ... keep the chord this key started
-            for key in keys(chosen, note.key) {
+            let chord = intervals(chosen);
+            // ... keep the intervals this key started
+            for key in keys(chord, note.key) {
                 block.send(Event::new(event.offset, Message::NoteOn(at(note, key))));
             }
         }
@@ -73,26 +74,26 @@ adds have none, and are named by their keys, as MIDI names notes. A key past MID
 ## 3. Ending what was started
 
 The user may choose another chord while a note is held, so a note off cannot end the chord the parameter names now.
-The processor keeps the chord each key of each channel started, a table made with it, and ends that chord:
+The processor keeps what each key of each channel started, in a table made with it: the intervals of its chords, a bit
+each, and how many of its note ons have not ended. A key may be played again before it ends, as two notes of the same
+key on the same channel, after the chord changed; it then holds the notes of both chords. Each note off ends the root,
+by its id where the host gave one, and the key's last note off ends every note its chords added:
 
 ```rust
 Message::NoteOff(note) => {
-    let chord = self.chord_of(note.channel, note.key).and_then(Option::take);
-    match chord {
-        Some(chord) => {
-            for key in keys(chord, note.key) {
-                block.send(Event::new(offset, Message::NoteOff(at(note, key))));
-            }
-        }
-        None => {
-            block.send(event);
-        }
+    block.send(event);
+    let ended = self.held(note.channel, note.key).and_then(|held| {
+        held.notes = held.notes.checked_sub(1)?;
+        (held.notes == 0).then(|| std::mem::take(held).intervals)
+    });
+    for key in keys(ended.unwrap_or(0) & !1, note.key) {
+        block.send(Event::new(offset, Message::NoteOff(at(note, key))));
     }
 }
 ```
 
 A note off of a note the processor did not see start passes on alone. An expression of every note of a key, as MIDI's
-poly pressure, reaches each note of its chord; one of a note's id reaches the root alone.
+poly pressure, reaches each note its chords started; one of a note's id reaches the root alone.
 
 ## 4. The bypass and a reset
 

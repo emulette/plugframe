@@ -1,6 +1,7 @@
 //! Chords: a MIDI effect, with no audio, that plays a chord for each note the host plays, the note its root, and passes
-//! every other event on as it came. A chord ends as its root does, whatever chord the user chose meanwhile. Its editor
-//! has a menu of the chords and a check box for the host's bypass, which passes the host's notes on alone.
+//! every other event on as it came. A chord ends as its root does, whatever chord the user chose meanwhile, and a key
+//! played again while it sounds ends every note its chords started with its last note off. Its editor has a menu of the
+//! chords and a check box for the host's bypass, which passes the host's notes on alone.
 
 use plugframe::{
     Block, Buses, Editor, Event, Message, Note, Param, Parameter, Parameters, Plugin, PluginError,
@@ -11,7 +12,7 @@ use plugframe_ui::egui::{self, Ui, vec2};
 use plugframe_ui::{Frame, widgets};
 use plugframe_vst3::Vst3Plugin;
 
-/// The chords, as the semitones each note is above the root, in the order the chord parameter lists them.
+/// The chords, as the semitones each note is above the root, at most 15, in the order the chord parameter lists them.
 pub const CHORDS: [&[u8]; 5] = [
     &[0, 4, 7],
     &[0, 3, 7],
@@ -62,7 +63,7 @@ impl Plugin for Chords {
         _parameters: &Parameters,
     ) -> Result<ChordsProcessor, PluginError> {
         Ok(ChordsProcessor {
-            playing: [[None; KEYS]; CHANNELS],
+            playing: [[Held::default(); KEYS]; CHANNELS],
         })
     }
 
@@ -84,26 +85,41 @@ fn update(ui: &mut Ui, _state: &mut (), frame: &mut Frame<'_, ()>) {
     });
 }
 
+/// What a key of a channel started: every interval of the chords its note ons played, a bit each, and how many of its
+/// note ons have not ended. A key played again before it ends, the chord changed meanwhile, holds the notes of both
+/// chords, which its last note off ends.
+#[derive(Debug, Clone, Copy, Default)]
+struct Held {
+    intervals: u16,
+    notes: u32,
+}
+
 /// The chord each held note plays. It allocates nothing as it processes.
 pub struct ChordsProcessor {
-    /// The chord each key of each channel started, an index of `CHORDS`; `None` for a key that plays none.
-    playing: [[Option<usize>; KEYS]; CHANNELS],
+    playing: [[Held; KEYS]; CHANNELS],
 }
 
 impl ChordsProcessor {
-    /// Where the chord of `key` on `channel` is kept; `None` out of MIDI's range.
-    fn chord_of(&mut self, channel: u8, key: u8) -> Option<&mut Option<usize>> {
+    /// What `key` on `channel` holds; `None` out of MIDI's range.
+    fn held(&mut self, channel: u8, key: u8) -> Option<&mut Held> {
         self.playing
             .get_mut(usize::from(channel))?
             .get_mut(usize::from(key))
     }
 }
 
-/// The keys of `chord` on `root`, those MIDI has.
-fn keys(chord: usize, root: u8) -> impl Iterator<Item = u8> {
+/// The intervals of `chord`, a bit each.
+fn intervals(chord: usize) -> u16 {
     CHORDS[chord]
         .iter()
-        .filter_map(move |interval| root.checked_add(*interval).filter(|key| *key < KEYS as u8))
+        .fold(0, |intervals, interval| intervals | 1 << interval)
+}
+
+/// The keys `intervals` above `root`, those MIDI has, the lowest first.
+fn keys(intervals: u16, root: u8) -> impl Iterator<Item = u8> {
+    (0..u16::BITS as u8)
+        .filter(move |interval| intervals & 1 << interval != 0)
+        .filter_map(move |interval| root.checked_add(interval).filter(|key| *key < KEYS as u8))
 }
 
 /// `note` at `key`: the root keeps the host's id, which names it alone; the notes the chord adds have none.
@@ -123,43 +139,39 @@ impl Processor for ChordsProcessor {
             let offset = event.offset;
             match event.message {
                 Message::NoteOn(note) => {
-                    if let Some(chord) = self.chord_of(note.channel, note.key) {
-                        *chord = Some(chosen);
+                    let chord = intervals(chosen);
+                    if let Some(held) = self.held(note.channel, note.key) {
+                        held.intervals |= chord;
+                        held.notes = held.notes.saturating_add(1);
                     }
-                    for key in keys(chosen, note.key) {
+                    for key in keys(chord, note.key) {
                         block.send(Event::new(offset, Message::NoteOn(at(note, key))));
                     }
                 }
                 Message::NoteOff(note) => {
-                    // The chord its note on started, or the root alone for a note on the processor did not see.
-                    let chord = self.chord_of(note.channel, note.key).and_then(Option::take);
-                    match chord {
-                        Some(chord) => {
-                            for key in keys(chord, note.key) {
-                                block.send(Event::new(offset, Message::NoteOff(at(note, key))));
-                            }
-                        }
-                        None => {
-                            block.send(event);
-                        }
+                    // The root ends with each of its note offs, by its id where it has one; the notes the chords added,
+                    // which have none, with the key's last, or never for a note on the processor did not see.
+                    block.send(event);
+                    let ended = self.held(note.channel, note.key).and_then(|held| {
+                        held.notes = held.notes.checked_sub(1)?;
+                        (held.notes == 0).then(|| std::mem::take(held).intervals)
+                    });
+                    for key in keys(ended.unwrap_or(0) & !1, note.key) {
+                        block.send(Event::new(offset, Message::NoteOff(at(note, key))));
                     }
                 }
-                // An expression of every note of a key changes each of its chord's.
+                // An expression of every note of a key changes each of the notes its chords started.
                 Message::Expression(change) if change.id.is_none() => {
-                    let chord = self
-                        .chord_of(change.channel, change.key)
-                        .and_then(|chord| *chord);
-                    match chord {
-                        Some(chord) => {
-                            for key in keys(chord, change.key) {
-                                let mut changed = change;
-                                changed.key = key;
-                                block.send(Event::new(offset, Message::Expression(changed)));
-                            }
-                        }
-                        None => {
-                            block.send(event);
-                        }
+                    let held = self
+                        .held(change.channel, change.key)
+                        .map_or(0, |held| held.intervals);
+                    if held == 0 {
+                        block.send(event);
+                    }
+                    for key in keys(held, change.key) {
+                        let mut changed = change;
+                        changed.key = key;
+                        block.send(Event::new(offset, Message::Expression(changed)));
                     }
                 }
                 _ => {
@@ -171,7 +183,7 @@ impl Processor for ChordsProcessor {
 
     /// Forgets the chords held: after a reset, plugframe ends the notes the processor left playing.
     fn reset(&mut self) {
-        self.playing = [[None; KEYS]; CHANNELS];
+        self.playing = [[Held::default(); KEYS]; CHANNELS];
     }
 }
 

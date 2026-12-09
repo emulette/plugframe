@@ -52,6 +52,31 @@ fn a_chord_plays_the_keys_midi_has_alone() -> Result<(), PluginError> {
 }
 
 #[test]
+fn a_key_played_again_ends_the_notes_of_both_chords_with_its_last_note_off()
+-> Result<(), PluginError> {
+    let host = chords()?;
+    process(&host, &[Event::new(0, on(60))]);
+    // Minor, the second chord, adds 63 beside the major's 64 and 67.
+    host.parameters().set_value(CHORD, 1);
+    process(&host, &[Event::new(0, on(60))]);
+    let sent = process(&host, &[Event::new(0, off(60))]);
+    assert_eq!(
+        sent,
+        [(0, off(60))],
+        "the first note off ends the root alone"
+    );
+    let sent = process(&host, &[Event::new(0, off(60))]);
+    assert_eq!(
+        sent,
+        [60, 63, 64, 67].map(|key| (0, off(key))),
+        "the last ends every note the key started"
+    );
+    let sent = process(&host, &[Event::new(0, off(60))]);
+    assert_eq!(sent, [(0, off(60))], "and then the key holds nothing");
+    Ok(())
+}
+
+#[test]
 fn the_root_keeps_the_host_s_id_and_the_added_notes_have_none() -> Result<(), PluginError> {
     let host = chords()?;
     let root = Note::new(0, 60, 1.0).with_id(9);
