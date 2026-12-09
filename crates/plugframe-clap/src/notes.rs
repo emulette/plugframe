@@ -11,9 +11,9 @@
 //! event names. A choke that names no key and no note id, as a host's panic or stop does, then reaches it as MIDI's All
 //! Sound Off (controller 120 at 0) on each channel it names, all 16 where it names none, which silences notes already
 //! released. plugframe has no message that silences a single key: a choke of a key or of a note id is its note off
-//! alone. An expression that names a note by its id but no key or no channel reaches it as one for each note it holds
-//! that the event names; one that names no key or no channel and no note id does not reach it. The processor's notes
-//! end with their note offs: no NOTE_END goes out.
+//! alone. An expression that names no key or no channel, as one of every note of a channel, or of a note by its id
+//! alone, reaches it as one for each note it holds that the event names, with that note's key, channel and id, and so
+//! reaches no note already released. The processor's notes end with their note offs: no NOTE_END goes out.
 
 use clack_extensions::note_ports::{
     NoteDialect, NoteDialects, NotePortInfo, NotePortInfoWriter, PluginNotePortsImpl,
@@ -154,7 +154,8 @@ pub(crate) enum Received<'a> {
     /// velocity 0 of every note held that `pckn` names, then All Sound Off on each channel it names.
     Silence { offset: usize, pckn: Pckn },
     /// The change at frame `offset` of the expression `kind` to `value` of every note held that `pckn` names: an
-    /// expression of the note input that names a note by its id, but no key or no channel.
+    /// expression of the note input that names no key or no channel, as one of a channel's notes or of a note by its id
+    /// alone.
     Express {
         offset: usize,
         pckn: Pckn,
@@ -193,9 +194,8 @@ fn release(offset: usize, pckn: Pckn, velocity: f64) -> Option<Received<'static>
 }
 
 /// What the host's `event` is to the processor, at its frame of the block; `None` for one that is nothing to it: a
-/// parameter's, the transport, MIDI 2, a system message, a note or an expression of another port, and an expression
-/// naming no key or channel and no note id. A choke is a note off of velocity 0, and one naming no key and no note id
-/// silences the channels it names as well. System exclusive data borrows the host's bytes, which last the call.
+/// parameter's, the transport, MIDI 2, a system message, and a note or an expression of another port. A choke is a note
+/// off of velocity 0, and one naming no key and no note id silences the channels it names as well. System exclusive data borrows the host's bytes, which last the call.
 pub(crate) fn received(event: &UnknownEvent) -> Option<Received<'_>> {
     let offset = event.header().time() as usize;
     let message = match event.as_core_event()? {
@@ -207,13 +207,15 @@ pub(crate) fn received(event: &UnknownEvent) -> Option<Received<'_>> {
             let kind = expression(change.expression_type()?)?;
             let value = change.value() as f32;
             let Some((id, channel, key)) = addressed(pckn) else {
-                let by_id = pckn.port_index.matches(NOTE_PORT) && !pckn.note_id.is_all();
-                return by_id.then_some(Received::Express {
-                    offset,
-                    pckn,
-                    kind,
-                    value,
-                });
+                return pckn
+                    .port_index
+                    .matches(NOTE_PORT)
+                    .then_some(Received::Express {
+                        offset,
+                        pckn,
+                        kind,
+                        value,
+                    });
             };
             let expression = NoteExpression::new(channel, key, kind, value);
             Message::Expression(match id {
@@ -351,9 +353,9 @@ impl Held {
 }
 
 /// Gives `push` each of the host's events in `input` that is one to the processor (`received`), in the host's order,
-/// a note off of no key or no channel, and an expression of a note id and no key or no channel, as one for each note
-/// held that it names, and a choke of no key and no note id as those note offs followed by All Sound Off on each channel
-/// it names; `held` follows the notes `push` takes. Allocates nothing.
+/// a note off and an expression of no key or no channel as one for each note held that it names, and a choke of no key
+/// and no note id as those note offs followed by All Sound Off on each channel it names; `held` follows the notes `push`
+/// takes. Allocates nothing.
 pub(crate) fn receive(
     input: &InputEvents,
     held: &mut Held,
@@ -492,8 +494,8 @@ mod tests {
         input.push(&MidiEvent::new(8, NOTE_PORT, [0xE0, 0, 0x40]));
         // SAFETY: the bytes outlast the buffer's reads.
         input.push(&unsafe { MidiSysExEvent::new(9, NOTE_PORT, &sysex) });
-        // None of the processor's: a system message, another port's MIDI and note, an expression of every key, a
-        // parameter's change, and a choke of every key of another port.
+        // None of the processor's: a system message, another port's MIDI and note, an expression of every key while
+        // none is held, a parameter's change, and a choke of every key of another port.
         input.push(&MidiEvent::new(10, NOTE_PORT, [0xF8, 0, 0]));
         input.push(&MidiEvent::new(10, 1, [0x90, 64, 127]));
         input.push(&NoteOnEvent::new(10, Pckn::from_raw(1, 0, 60, -1), 1.0));
@@ -634,21 +636,26 @@ mod tests {
     }
 
     #[test]
-    fn an_expression_of_a_note_id_alone_reaches_the_note_held_of_that_id() {
+    fn an_expression_of_no_key_or_no_channel_reaches_each_note_held_that_it_names() {
         let tuning =
             |offset, pckn| NoteExpressionEvent::new(offset, pckn, NoteExpressionType::Tuning, 2.0);
         let mut input = EventBuffer::new();
         input.push(&NoteOnEvent::new(0, pckn(2, 60, 11), 1.0));
         input.push(&NoteOnEvent::new(0, pckn(2, 61, 12), 1.0));
+        input.push(&MidiEvent::new(0, NOTE_PORT, [0x95, 64, 127]));
+        // A note by its id alone, and by its id on its channel.
         input.push(&tuning(1, pckn(-1, -1, 11)));
         input.push(&tuning(2, pckn(2, -1, 12)));
-        // A note of no id held, of a channel it does not hold, and of every note: none reached.
+        // An id no note held has, and an id on a channel its note is not of: none reached.
         input.push(&tuning(3, pckn(-1, -1, 13)));
         input.push(&tuning(3, pckn(3, -1, 12)));
-        input.push(&tuning(3, pckn(-1, -1, -1)));
+        // Every note of a channel, every note, and a key on every channel.
+        input.push(&tuning(4, pckn(2, -1, -1)));
+        input.push(&tuning(5, pckn(-1, -1, -1)));
+        input.push(&tuning(6, pckn(-1, 64, -1)));
         // A note no longer held.
-        input.push(&NoteOffEvent::new(4, pckn(2, 60, 11), 0.0));
-        input.push(&tuning(5, pckn(-1, -1, 11)));
+        input.push(&NoteOffEvent::new(7, pckn(2, 60, 11), 0.0));
+        input.push(&tuning(8, pckn(-1, -1, 11)));
         let mut received = Room::new();
         let mut held = Held::new();
         receive(&input.as_input(), &mut held, |event| received.push(event));
@@ -657,15 +664,24 @@ mod tests {
             .iter()
             .filter(|event| matches!(event.message, Message::Expression(_)))
             .collect();
-        let change = |offset, key, id| {
-            Event::new(
-                offset,
-                Message::Expression(
-                    NoteExpression::new(2, key, Expression::Tuning, 2.0).with_id(id),
-                ),
-            )
+        let change = |offset, channel, key, id: Option<u32>| {
+            let change = NoteExpression::new(channel, key, Expression::Tuning, 2.0);
+            let change = id.map_or(change, |id| change.with_id(id));
+            Event::new(offset, Message::Expression(change))
         };
-        assert_eq!(changes, [change(1, 60, 11), change(2, 61, 12)]);
+        assert_eq!(
+            changes,
+            [
+                change(1, 2, 60, Some(11)),
+                change(2, 2, 61, Some(12)),
+                change(4, 2, 60, Some(11)),
+                change(4, 2, 61, Some(12)),
+                change(5, 2, 60, Some(11)),
+                change(5, 2, 61, Some(12)),
+                change(5, 5, 64, None),
+                change(6, 5, 64, None),
+            ]
+        );
     }
 
     #[test]
