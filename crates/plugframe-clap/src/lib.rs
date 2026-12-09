@@ -3,6 +3,12 @@
 //! them, its voices. An effect, an instrument, a MIDI effect and an effect that takes notes are each listed as their
 //! kind. clack catches a panic in any of these at the host's call and returns the call's failure.
 //!
+//! A plugin that takes notes gets CLAP's note events and MIDI's as plugframe's messages. A choke ends each note it
+//! names with a note off of velocity 0. One that names no key and no note id, as a host's panic or stop does, is then
+//! MIDI's All Sound Off (controller 120 at 0) on each channel it names, all 16 where it names none, which silences notes
+//! already released as well. A choke of a single key or note id is its note off alone, as plugframe has no message that
+//! silences one key.
+//!
 //! Export a plugin from its `cdylib` crate with `plugframe_clap::export!(MyPlugin);`, its type implementing
 //! [`ClapPlugin`].
 

@@ -8,8 +8,11 @@
 //!
 //! A choke reaches the processor as a note off of velocity 0. A note off or a choke that names no key or no channel,
 //! as a host's "all notes off" does, or a note by its id alone, reaches it as a note off for each note it holds that the
-//! event names. An expression that names no key or no channel does not reach it. The processor's notes end with their
-//! note offs: no NOTE_END goes out.
+//! event names. A choke that names no key and no note id, as a host's panic or stop does, then reaches it as MIDI's All
+//! Sound Off (controller 120 at 0) on each channel it names, all 16 where it names none, which silences notes already
+//! released. plugframe has no message that silences a single key: a choke of a key or of a note id is its note off
+//! alone. An expression that names no key or no channel does not reach it. The processor's notes end with their note
+//! offs: no NOTE_END goes out.
 
 use clack_extensions::note_ports::{
     NoteDialect, NoteDialects, NotePortInfo, NotePortInfoWriter, PluginNotePortsImpl,
@@ -146,6 +149,21 @@ pub(crate) enum Received<'a> {
         pckn: Pckn,
         velocity: f32,
     },
+    /// A choke of the note input that names no key and no note id, as a host's panic is, at frame `offset`: the end at
+    /// velocity 0 of every note held that `pckn` names, then All Sound Off on each channel it names.
+    Silence { offset: usize, pckn: Pckn },
+}
+
+/// MIDI's All Sound Off, the controller that silences a channel's notes, those released too.
+const ALL_SOUND_OFF: u8 = 120;
+
+/// The choke `pckn` names at frame `offset`: the notes it names, and the sound of each channel where it names no key and
+/// no note id; `None` for a note of another port, or of no key or channel there is.
+fn choke(offset: usize, pckn: Pckn) -> Option<Received<'static>> {
+    if pckn.port_index.matches(NOTE_PORT) && pckn.key.is_all() && pckn.note_id.is_all() {
+        return Some(Received::Silence { offset, pckn });
+    }
+    release(offset, pckn, 0.0)
 }
 
 /// The end of the notes `pckn` names at frame `offset` and `velocity`: one note where it names a key and a channel, or
@@ -167,14 +185,14 @@ fn release(offset: usize, pckn: Pckn, velocity: f64) -> Option<Received<'static>
 
 /// What the host's `event` is to the processor, at its frame of the block; `None` for one that is nothing to it: a
 /// parameter's, the transport, MIDI 2, a system message, a note or an expression of another port, and an expression
-/// naming no key or channel. A choke is a note off of velocity 0. System exclusive data borrows the host's bytes, which
-/// last the call.
+/// naming no key or channel. A choke is a note off of velocity 0, and one naming no key and no note id silences the
+/// channels it names as well. System exclusive data borrows the host's bytes, which last the call.
 pub(crate) fn received(event: &UnknownEvent) -> Option<Received<'_>> {
     let offset = event.header().time() as usize;
     let message = match event.as_core_event()? {
         CoreEventSpace::NoteOn(on) => Message::NoteOn(note(on.pckn(), on.velocity())?),
         CoreEventSpace::NoteOff(off) => return release(offset, off.pckn(), off.velocity()),
-        CoreEventSpace::NoteChoke(choke) => return release(offset, choke.pckn(), 0.0),
+        CoreEventSpace::NoteChoke(event) => return choke(offset, event.pckn()),
         CoreEventSpace::NoteExpression(change) => {
             let (id, channel, key) = addressed(change.pckn())?;
             let kind = expression(change.expression_type()?)?;
@@ -284,8 +302,9 @@ impl Held {
 }
 
 /// Gives `push` each of the host's events in `input` that is one to the processor (`received`), in the host's order,
-/// a note off of no key or no channel as one for each note held that it names; `held` follows the notes `push` takes.
-/// Allocates nothing.
+/// a note off of no key or no channel as one for each note held that it names, and a choke of no key and no note id as
+/// those note offs followed by All Sound Off on each channel it names; `held` follows the notes `push` takes. Allocates
+/// nothing.
 pub(crate) fn receive(
     input: &InputEvents,
     held: &mut Held,
@@ -303,6 +322,18 @@ pub(crate) fn receive(
                 pckn,
                 velocity,
             }) => held.release(offset, pckn, velocity, &mut push),
+            Some(Received::Silence { offset, pckn }) => {
+                held.release(offset, pckn, 0.0, &mut push);
+                for channel in (0..16u8).filter(|&channel| pckn.channel.matches(u16::from(channel)))
+                {
+                    let off = Message::ControlChange {
+                        channel,
+                        controller: ALL_SOUND_OFF,
+                        value: 0.0,
+                    };
+                    push(Event::new(offset, off));
+                }
+            }
             None => {}
         }
     }
@@ -407,7 +438,7 @@ mod tests {
         // SAFETY: the bytes outlast the buffer's reads.
         input.push(&unsafe { MidiSysExEvent::new(9, NOTE_PORT, &sysex) });
         // None of the processor's: a system message, another port's MIDI and note, an expression of every key, a
-        // parameter's change, and a choke of every key while none is held.
+        // parameter's change, and a choke of every key of another port.
         input.push(&MidiEvent::new(10, NOTE_PORT, [0xF8, 0, 0]));
         input.push(&MidiEvent::new(10, 1, [0x90, 64, 127]));
         input.push(&NoteOnEvent::new(10, Pckn::from_raw(1, 0, 60, -1), 1.0));
@@ -423,7 +454,7 @@ mod tests {
             Pckn::match_all(),
             1.0,
         ));
-        input.push(&NoteChokeEvent::new(10, pckn(-1, -1, -1)));
+        input.push(&NoteChokeEvent::new(10, Pckn::from_raw(1, -1, -1, -1)));
         let mut received = Room::new();
         let mut held = Held::new();
         receive(&input.as_input(), &mut held, |event| received.push(event));
@@ -505,6 +536,46 @@ mod tests {
         assert!(held.any());
         held.clear();
         assert!(!held.any());
+    }
+
+    /// All Sound Off on `channel` at frame `offset`.
+    fn sound_off(offset: usize, channel: u8) -> Event<'static> {
+        Event::new(
+            offset,
+            Message::ControlChange {
+                channel,
+                controller: 120,
+                value: 0.0,
+            },
+        )
+    }
+
+    #[test]
+    fn a_choke_of_no_key_silences_each_channel_it_names_after_its_notes_end() {
+        let mut input = EventBuffer::new();
+        input.push(&NoteOnEvent::new(0, pckn(3, 60, 4), 1.0));
+        input.push(&NoteOnEvent::new(0, pckn(3, 62, -1), 1.0));
+        input.push(&NoteOnEvent::new(0, pckn(5, 64, 6), 1.0));
+        // A key, and a note by its id alone: their note offs, no more.
+        input.push(&NoteChokeEvent::new(1, pckn(-1, 62, -1)));
+        input.push(&NoteChokeEvent::new(2, pckn(-1, -1, 6)));
+        // Every key of a channel.
+        input.push(&NoteChokeEvent::new(3, pckn(3, -1, -1)));
+        // Every note, as a host's panic chokes them, none held now: the notes released may still sound.
+        input.push(&NoteChokeEvent::new(4, pckn(-1, -1, -1)));
+        let mut received = Room::new();
+        let mut held = Held::new();
+        receive(&input.as_input(), &mut held, |event| received.push(event));
+        assert!(!held.any());
+        let events: Vec<_> = received.events().iter().skip(3).collect();
+        let mut expected = vec![
+            Event::new(1, Message::NoteOff(Note::new(3, 62, 0.0))),
+            Event::new(2, Message::NoteOff(Note::new(5, 64, 0.0).with_id(6))),
+            Event::new(3, Message::NoteOff(Note::new(3, 60, 0.0).with_id(4))),
+            sound_off(3, 3),
+        ];
+        expected.extend((0..16).map(|channel| sound_off(4, channel)));
+        assert_eq!(events, expected);
     }
 
     #[test]

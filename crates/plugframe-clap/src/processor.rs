@@ -394,6 +394,18 @@ mod tests {
         Heard::Message(offset, Message::NoteOn(Note::new(0, key, 1.0)))
     }
 
+    /// All Sound Off on `channel`, as a choke of no key gives it.
+    fn sound_off(offset: usize, channel: u8) -> Heard {
+        Heard::Message(
+            offset,
+            Message::ControlChange {
+                channel,
+                controller: 120,
+                value: 0.0,
+            },
+        )
+    }
+
     #[test]
     fn an_instrument_takes_the_host_s_events_in_the_parts_its_automation_splits() {
         let sysex = [0xF0, 0x01, 0xF7];
@@ -417,7 +429,8 @@ mod tests {
             let mut outputs = [vec![Vec::new(); 2]];
             let (status, _) = process(processor, 0, &mut [], &mut outputs, &input);
             assert_eq!(status.ok(), Some(ProcessStatus::Continue));
-            // The host stops every note: each held ends, and the host may let the plugin sleep.
+            // The host stops every note: each held ends, each channel is silenced, and the host may let the plugin
+            // sleep.
             let mut input = EventBuffer::new();
             input.push(&NoteChokeEvent::new(2, Pckn::from_raw(-1, -1, -1, -1)));
             let mut outputs = [vec![vec![0.0; 16]; 2]];
@@ -433,6 +446,11 @@ mod tests {
                 events,
             };
             let keyed = || vec![vec![0.125; 32], vec![0.25; 32]];
+            let mut stopped = vec![
+                Heard::Message(2, Message::NoteOff(Note::new(0, 60, 0.0))),
+                Heard::Message(2, Message::NoteOff(Note::new(0, 61, 0.0))),
+            ];
+            stopped.extend((0..16).map(|channel| sound_off(2, channel)));
             assert_eq!(
                 main_thread.shared.instance.plugin.parts(),
                 [
@@ -455,15 +473,7 @@ mod tests {
                         ]
                     ),
                     part(0, Vec::new(), 1.0, vec![note_on(0, 61)]),
-                    part(
-                        16,
-                        Vec::new(),
-                        1.0,
-                        vec![
-                            Heard::Message(2, Message::NoteOff(Note::new(0, 60, 0.0))),
-                            Heard::Message(2, Message::NoteOff(Note::new(0, 61, 0.0))),
-                        ]
-                    ),
+                    part(16, Vec::new(), 1.0, stopped),
                 ]
             );
         });
@@ -621,7 +631,10 @@ mod tests {
                     (
                         64,
                         0,
-                        vec![Heard::Message(5, Message::NoteOff(Note::new(0, 60, 0.0)))]
+                        vec![
+                            Heard::Message(5, Message::NoteOff(Note::new(0, 60, 0.0))),
+                            sound_off(5, 0),
+                        ]
                     ),
                     (64, 2, Vec::new()),
                 ]
