@@ -104,9 +104,10 @@ presets the same way, without a declaration.
 
 ## 5. Build and check
 
-From the workspace root, with cargo-plugframe installed (`cargo install --locked cargo-plugframe --version 0.2.1`):
+From the workspace root, with this repository's cargo-plugframe, the one its glue is made for:
 
 ```sh
+cargo install --locked --path crates/cargo-plugframe     # installs it
 cargo plugframe bundle -p plugframe-example-presets      # target/bundles/plugframe Presets.vst3 and .clap
 cargo plugframe validate -p plugframe-example-presets    # Steinberg's validator, clap-validator, pluginval
 cargo test -p plugframe-example-presets                  # the tests, once the bundles are built

@@ -141,9 +141,10 @@ plugframe_glue::export!(Gain);
 
 ## 6. Build and check
 
-From the workspace root, with cargo-plugframe installed (`cargo install --locked cargo-plugframe --version 0.2.1`):
+From the workspace root, with this repository's cargo-plugframe, the one its glue is made for:
 
 ```sh
+cargo install --locked --path crates/cargo-plugframe  # installs it
 cargo plugframe bundle -p plugframe-example-gain      # target/bundles/plugframe Gain.vst3 and .clap
 cargo plugframe validate -p plugframe-example-gain    # Steinberg's validator, clap-validator, pluginval
 cargo plugframe au -p plugframe-example-gain          # macOS: plugframe Gain.component
