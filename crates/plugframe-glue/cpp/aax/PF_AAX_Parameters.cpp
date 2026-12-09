@@ -525,17 +525,16 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		}
 		SetTimecode(transport, frameRate, start);
 	}
-	// The key, a mono channel among the inputs, where the user routes one.
+	// The key, a mono channel among the inputs, where the user routes one. An effect's main input comes first, so the
+	// key's index is past it, and 0 while none is routed; an instrument has no main input, so its key is the first.
 	const float* const* key = nullptr;
 	if (mSidechain)
 	{
 		const int32_t* const index = reinterpret_cast<PF_SRenderInfo*>(ioRenderInfo)->mSideChainP;
-		if (index && *index > 0)
+		if (index && (cPF_Effect ? *index > 0 : *index >= 0))
 			key = &ioRenderInfo->mAudioInputs[*index];
 	}
 	const auto frames = static_cast<uint32_t>(*ioRenderInfo->mNumSamples);
-	if (mTakesMIDI && ioRenderInfo->mInputNode)
-		ReceiveMIDI(*ioRenderInfo->mInputNode);
 	// The host processor renders the clips, the processing its own: what reaches the algorithm too passes as it is. A
 	// MIDI effect's audio passes as it is too.
 	const bool renders = mRendersClips.load(std::memory_order_acquire);
@@ -551,6 +550,10 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 	}
 	if (renders)
 		return;
+	// The MIDI reaches the plugin only for a buffer it processes: left for a later one, it would come at this one's
+	// offsets there.
+	if (mTakesMIDI && ioRenderInfo->mInputNode)
+		ReceiveMIDI(*ioRenderInfo->mInputNode);
 	// The stem's channels in plugframe's order: an instrument has no input stem, and a MIDI effect's audio is not the
 	// plugin's.
 	const uint32_t inputChannels = cPF_Effect ? mChannels : 0;
