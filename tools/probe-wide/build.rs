@@ -4,6 +4,9 @@
 //! the measurements compare it with. An environment variable rather than a feature, so that a build of every feature
 //! still builds the probe its bundle tests expect.
 
+#[path = "build/errors.rs"]
+mod errors;
+
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
@@ -134,9 +137,8 @@ const BAND: [(&str, &str, &str, &str, &str); 20] = [
 
 fn main() {
     println!("cargo::rerun-if-env-changed=PROBE_WIDE_BANDS");
-    let bands = env::var("PROBE_WIDE_BANDS").map_or(BANDS, |bands| {
-        bands.parse().expect("PROBE_WIDE_BANDS is a count of bands")
-    });
+    let bands = env::var("PROBE_WIDE_BANDS")
+        .map_or(BANDS, |bands| bands.parse().expect(errors::BANDS_COUNTED));
     let mut code = String::new();
     let count = bands * BAND.len();
     writeln!(
