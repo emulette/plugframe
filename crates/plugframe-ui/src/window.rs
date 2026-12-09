@@ -60,7 +60,7 @@ use crate::platform::view::ParentView;
 use crate::popups::{Group, Shown};
 use crate::resizing::{Asker, Learnt, Sizing, same};
 use crate::scaling::Scaling;
-use crate::waker::Waker;
+use crate::waker::{Connection, Waker};
 
 /// How often the window looks for a frame egui asked for after a delay, and for parameters the host changed.
 const CHECK: Duration = Duration::from_millis(16);
@@ -443,7 +443,7 @@ struct EditorWindow<S> {
     /// What the window does with its input method; none if the system refused it one.
     composer: Option<Rc<typing::Composer>>,
     /// The editor's waker, which wakes this window while it is open; none for a window beside the editor or a popup.
-    waker: Option<Waker>,
+    waker: Option<(Waker, Connection)>,
 }
 
 impl<S: 'static> EditorWindow<S> {
@@ -502,8 +502,8 @@ impl<S: 'static> EditorWindow<S> {
         let waker = matches!(kind, Kind::Hosted { .. } | Kind::Standalone).then(|| {
             let waker = content.borrow().waker.clone();
             let window_waker = window.waker();
-            waker.connect(move || window_waker.request_redraw());
-            waker
+            let connection = waker.connect(move || window_waker.request_redraw());
+            (waker, connection)
         });
         let editor_window = Self {
             window,
@@ -1396,8 +1396,8 @@ impl<S> Drop for EditorWindow<S> {
     /// The editor's window wakes no more; a window beside the editor, or a popup, tells the one that opened it that it
     /// closed.
     fn drop(&mut self) {
-        if let Some(waker) = &self.waker {
-            waker.disconnect();
+        if let Some((waker, connection)) = &self.waker {
+            waker.disconnect(*connection);
         }
         match &self.kind {
             Kind::Beside { tracked, .. } => tracked.open.set(false),

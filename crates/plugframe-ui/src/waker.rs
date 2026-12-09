@@ -6,6 +6,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// What asks the open window for a frame.
 type Wake = Box<dyn Fn() + Send + Sync>;
 
+/// The window a waker wakes, if one is open, and how many windows it was connected to before.
+struct Slot {
+    wake: Option<Wake>,
+    connections: u64,
+}
+
+/// A window's connection to the waker, which only it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Connection(u64);
+
 /// Asks the editor's window for its next frame, from any thread. A thread that has something new for the editor to
 /// show, as a decoder's or a network's, has it drawn as soon as the window's thread is free, rather than when the window
 /// next looks for work, up to 16 ms later. `Frame::waker` gives it; a clone wakes the same editor.
@@ -16,35 +26,48 @@ type Wake = Box<dyn Fn() + Send + Sync>;
 /// and on macOS allocates, which the audio thread does not do: there `EguiEditor::redraw_when` notices what the
 /// processor handed over.
 #[derive(Clone)]
-pub struct Waker(Arc<Mutex<Option<Wake>>>);
+pub struct Waker(Arc<Mutex<Slot>>);
 
 impl Waker {
     /// A waker of no window yet.
     pub(crate) fn new() -> Self {
-        Self(Arc::new(Mutex::new(None)))
+        Self(Arc::new(Mutex::new(Slot {
+            wake: None,
+            connections: 0,
+        })))
     }
 
     /// Asks the editor's open window for its next frame; nothing while none is open.
+    ///
+    /// Each call posts the window a message, as the system's own input does: a thread calls it once for each new thing
+    /// to show, as each picture a decoder has, not in a loop.
     pub fn wake(&self) {
         // The lock is held while the window is asked, so that a window closing waits for it to be done.
-        if let Some(wake) = self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-        {
+        if let Some(wake) = &self.slot().wake {
             wake();
         }
     }
 
-    /// Has `wake` ask the window that opened for frames from now on.
-    pub(crate) fn connect(&self, wake: impl Fn() + Send + Sync + 'static) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(wake));
+    /// Has `wake` ask the window that opened for frames from now on, in place of any window before.
+    pub(crate) fn connect(&self, wake: impl Fn() + Send + Sync + 'static) -> Connection {
+        let mut slot = self.slot();
+        slot.connections += 1;
+        slot.wake = Some(Box::new(wake));
+        Connection(slot.connections)
     }
 
-    /// Wakes nothing from now on, as the window closes: once this returns, no thread asks it for a frame.
-    pub(crate) fn disconnect(&self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    /// Wakes nothing from now on, as the window of `connection` closes, unless a window opened since: once this
+    /// returns, no thread asks the closed window for a frame. A host may open the editor's next window before it closes
+    /// the last, which this leaves woken.
+    pub(crate) fn disconnect(&self, connection: Connection) {
+        let mut slot = self.slot();
+        if slot.connections == connection.0 {
+            slot.wake = None;
+        }
+    }
+
+    fn slot(&self) -> std::sync::MutexGuard<'_, Slot> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -73,7 +96,7 @@ mod tests {
         waker.wake();
         let woken = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&woken);
-        waker.connect(move || {
+        let connection = waker.connect(move || {
             counted.fetch_add(1, Ordering::Relaxed);
         });
         let clone = waker.clone();
@@ -82,7 +105,7 @@ mod tests {
             scope.spawn(|| clone.clone().wake());
         });
         assert_eq!(woken.load(Ordering::Relaxed), 2);
-        waker.disconnect();
+        waker.disconnect(connection);
         thread::scope(|scope| {
             scope.spawn(|| clone.wake());
         });
@@ -94,13 +117,30 @@ mod tests {
         let waker = Waker::new();
         let given = waker.clone();
         let woken = Arc::new(AtomicUsize::new(0));
-        waker.connect(|| {});
-        waker.disconnect();
+        let closed = waker.connect(|| {});
+        waker.disconnect(closed);
         let counted = Arc::clone(&woken);
         waker.connect(move || {
             counted.fetch_add(1, Ordering::Relaxed);
         });
         given.wake();
+        assert_eq!(woken.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_window_closing_after_the_next_opened_leaves_the_next_woken() {
+        let waker = Waker::new();
+        let woken = Arc::new(AtomicUsize::new(0));
+        let first = waker.connect(|| {});
+        let counted = Arc::clone(&woken);
+        let next = waker.connect(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        });
+        waker.disconnect(first);
+        waker.wake();
+        assert_eq!(woken.load(Ordering::Relaxed), 1);
+        waker.disconnect(next);
+        waker.wake();
         assert_eq!(woken.load(Ordering::Relaxed), 1);
     }
 }
