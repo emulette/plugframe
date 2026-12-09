@@ -17,7 +17,7 @@ use crate::errors;
 use crate::glue;
 #[cfg(test)]
 use crate::package::AaxLayout;
-use crate::package::{Aax, Package};
+use crate::package::{Aax, Kind, Package};
 
 const SDK_VARIABLE: &str = "AAX_SDK_DIR";
 const NOTICE: &str = "AAX_SDK_NOTICE.txt";
@@ -26,7 +26,8 @@ const ARCHITECTURE: [&str; 1] = ["-DCMAKE_OSX_ARCHITECTURES=arm64"];
 #[cfg(windows)]
 const ARCHITECTURE: [&str; 2] = ["-A", "x64"];
 
-/// The SDK's name for the category the manifest names.
+/// The SDK's name for the category the manifest names: an instrument's are the generators', and a MIDI effect's the
+/// MIDI effects', which its glue adds to any.
 fn category(name: &str) -> Option<&'static str> {
     Some(match name {
         "effect" => "Effect",
@@ -40,6 +41,9 @@ fn category(name: &str) -> Option<&'static str> {
         "noise-reduction" => "NoiseReduction",
         "dither" => "Dither",
         "sound-field" => "SoundField",
+        "sw-generators" => "SWGenerators",
+        "hw-generators" => "HWGenerators",
+        "midi-effect" => "MIDIEffect",
         _ => return None,
     })
 }
@@ -114,6 +118,16 @@ fn check_audiosuite(aax: &Aax) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// An error for AudioSuite plugins a plugin of `kind` cannot have: an instrument and a MIDI effect have no audio in, so
+/// no processing or analysis AudioSuite plugin. Their layouts name the layouts of their audio out, or for a MIDI
+/// effect the layouts its audio passes through in.
+fn check_kind(aax: &Aax, kind: Kind) -> Result<(), &'static str> {
+    if !kind.is_effect() && (has_audiosuite(aax) || aax.analysis.is_some()) {
+        return Err(errors::AAX_AUDIOSUITE_NOT_EFFECT);
+    }
+    Ok(())
+}
+
 /// Whether the plugin has a processing AudioSuite plugin: each of its layouts has an id for one, as `check_layouts`
 /// requires of any.
 fn has_audiosuite(aax: &Aax) -> bool {
@@ -149,6 +163,7 @@ pub(crate) fn build(
         .ok_or_else(|| format!("{}: {:?}", errors::AAX_CATEGORY_UNKNOWN, aax.category))?;
     check_layouts(aax)?;
     check_audiosuite(aax)?;
+    check_kind(aax, package.kind)?;
     let sdk = match sdk {
         Some(sdk) => sdk.to_path_buf(),
         None => PathBuf::from(env::var_os(SDK_VARIABLE).ok_or(errors::AAX_SDK_MISSING)?),
@@ -187,6 +202,7 @@ pub(crate) fn build(
             .arg(define("PF_VENDOR", &aax.vendor))
             .arg(define("PF_BUNDLE_ID", &package.bundle_id))
             .arg(define("PF_VERSION", &package.version))
+            .arg(define("PF_KIND", package.kind.name()))
             .arg(define("PF_AAX_MANUFACTURER", &aax.manufacturer))
             .arg(define("PF_AAX_PRODUCT", &aax.product))
             .arg(define("PF_AAX_LAYOUTS_C", &layouts_c(aax)))
@@ -322,6 +338,36 @@ mod tests {
             check_layouts(&old),
             Err(format!("{}: mono, stereo", errors::AAX_KEYS_REPLACED))
         );
+    }
+
+    #[test]
+    fn only_an_effect_has_audiosuite_plugins() {
+        for kind in [Kind::Effect, Kind::MidiControlledEffect] {
+            assert_eq!(check_kind(&aax(true, false, false), kind), Ok(()));
+            assert_eq!(check_kind(&aax(false, true, false), kind), Ok(()));
+        }
+        for kind in [Kind::Instrument, Kind::MidiEffect] {
+            // Layouts with an insert id each, which name an instrument's outputs, are its whole manifest.
+            let insert_only = aax(false, false, false);
+            assert_eq!(check_layouts(&insert_only), Ok(()));
+            assert_eq!(check_kind(&insert_only, kind), Ok(()));
+            assert_eq!(
+                check_kind(&aax(true, false, false), kind),
+                Err(errors::AAX_AUDIOSUITE_NOT_EFFECT)
+            );
+            assert_eq!(
+                check_kind(&aax(false, true, false), kind),
+                Err(errors::AAX_AUDIOSUITE_NOT_EFFECT)
+            );
+        }
+    }
+
+    #[test]
+    fn the_generators_and_midi_effects_are_categories() {
+        assert_eq!(category("sw-generators"), Some("SWGenerators"));
+        assert_eq!(category("hw-generators"), Some("HWGenerators"));
+        assert_eq!(category("midi-effect"), Some("MIDIEffect"));
+        assert_eq!(category("instrument"), None);
     }
 
     #[test]

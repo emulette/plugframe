@@ -17,6 +17,8 @@ pub(crate) struct Package {
     pub(crate) bundle_name: String,
     pub(crate) bundle_id: String,
     pub(crate) version: String,
+    /// The kind of plugin the bundles are built as.
+    pub(crate) kind: Kind,
     pub(crate) workspace_root: PathBuf,
     pub(crate) target_directory: PathBuf,
     /// The VST3 and CLAP formats `bundle` and `validate` make, by name; `None` for both.
@@ -29,6 +31,55 @@ pub(crate) struct Package {
     pub(crate) au: Option<Au>,
     /// Pro Tools' ids and names, when the manifest gives them.
     pub(crate) aax: Option<Aax>,
+}
+
+/// The kind of plugin, from `[package.metadata.plugframe] kind`, which the plugin's buses and MIDI make it: the AU and
+/// AAX glue are built for it, and refuse a plugin of another kind as it loads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// Audio in and out; the kind of a manifest that names none.
+    Effect,
+    /// Audio in and out, with notes and MIDI in.
+    MidiControlledEffect,
+    /// Audio out only.
+    Instrument,
+    /// Notes and MIDI only.
+    MidiEffect,
+}
+
+impl Kind {
+    const ALL: [Kind; 4] = [
+        Kind::Effect,
+        Kind::MidiControlledEffect,
+        Kind::Instrument,
+        Kind::MidiEffect,
+    ];
+
+    /// The kind's name in the manifest, which the glue's CMake builds take as `PF_KIND`.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Kind::Effect => "effect",
+            Kind::MidiControlledEffect => "midi-controlled-effect",
+            Kind::Instrument => "instrument",
+            Kind::MidiEffect => "midi-effect",
+        }
+    }
+
+    /// The kind the manifest's `kind` names, an effect where it has none; an error for a value that names no kind.
+    fn from_manifest(value: &Value) -> Result<Kind, String> {
+        if value.is_null() {
+            return Ok(Kind::Effect);
+        }
+        Kind::ALL
+            .into_iter()
+            .find(|kind| value.as_str() == Some(kind.name()))
+            .ok_or_else(|| format!("{}: {value}", errors::KIND_UNKNOWN))
+    }
+
+    /// Whether the plugin has an audio input: an effect, with MIDI or without.
+    pub(crate) fn is_effect(self) -> bool {
+        matches!(self, Kind::Effect | Kind::MidiControlledEffect)
+    }
 }
 
 /// What Pro Tools knows a plugin by, from `[package.metadata.plugframe.aax]`: its ids four characters each.
@@ -122,6 +173,7 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
         ) else {
             continue;
         };
+        let kind = Kind::from_manifest(&plugframe["kind"])?;
         let directory = text(&package["manifest_path"])
             .map(PathBuf::from)
             .and_then(|manifest| manifest.parent().map(PathBuf::from))
@@ -190,6 +242,7 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
             bundle_name,
             bundle_id,
             version,
+            kind,
             workspace_root: PathBuf::from(&workspace_root),
             target_directory: PathBuf::from(&target_directory),
             formats: names(&plugframe["formats"]),
@@ -296,6 +349,7 @@ pub(crate) mod tests {
             bundle_name: "Plugin".to_owned(),
             bundle_id: "com.example.plugin".to_owned(),
             version: "0.1.0".to_owned(),
+            kind: Kind::Effect,
             workspace_root: PathBuf::new(),
             target_directory: PathBuf::new(),
             formats: None,
@@ -338,6 +392,27 @@ pub(crate) mod tests {
             analysis_effect_id: "com.example.plugin.analysis".to_owned(),
             short_names: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_kind_is_an_effect_unless_the_manifest_names_another() {
+        assert_eq!(Kind::from_manifest(&Value::Null), Ok(Kind::Effect));
+        for kind in Kind::ALL {
+            assert_eq!(
+                Kind::from_manifest(&Value::from(kind.name())),
+                Ok(kind),
+                "{}",
+                kind.name()
+            );
+        }
+        assert_eq!(
+            Kind::from_manifest(&Value::from("synth")),
+            Err(format!("{}: \"synth\"", errors::KIND_UNKNOWN))
+        );
+        assert_eq!(
+            Kind::from_manifest(&Value::from(2)),
+            Err(format!("{}: 2", errors::KIND_UNKNOWN))
+        );
     }
 
     fn refused(package: &Package) -> String {

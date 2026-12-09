@@ -22,7 +22,7 @@ use crate::cargo;
 use crate::command;
 use crate::errors;
 use crate::glue;
-use crate::package::{Au, Package};
+use crate::package::{Au, Kind, Package};
 use crate::pluginval;
 
 const ARCHITECTURES: &str = "arm64";
@@ -33,8 +33,6 @@ const REGISTRY_ATTEMPTS: u32 = 10;
 const REGISTRY_WAIT: Duration = Duration::from_secs(1);
 /// The user's AU folder, under the home folder.
 const USER_COMPONENTS: &str = "Library/Audio/Plug-Ins/Components";
-/// The type of an effect unit.
-const EFFECT_TYPE: &str = "aufx";
 /// The manufacturer code of the copy validated, which no release of a plugin declares.
 const VALIDATION_MANUFACTURER: &str = "PfVd";
 /// What the copy validated adds to the bundle's name and to its bundle identifier.
@@ -85,6 +83,7 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Strin
             ))
             .arg(define("PF_BUNDLE_ID", &package.bundle_id))
             .arg(define("PF_VERSION", &package.version))
+            .arg(define("PF_KIND", package.kind.name()))
             .arg(define("PF_SUBTYPE", &au.subtype))
             .arg(define("PF_MANUFACTURER", &au.manufacturer))
             .arg(define("PF_RUST_LIBRARY", &library.to_string_lossy()))
@@ -117,9 +116,23 @@ pub(crate) fn path(package: &Package) -> PathBuf {
         .join(format!("{}.component", package.bundle_name))
 }
 
+/// The type of the unit the glue builds for a plugin of `kind`, as its property list declares it.
+fn unit_type(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Effect => "aufx",
+        Kind::MidiControlledEffect => "aumf",
+        Kind::Instrument => "aumu",
+        Kind::MidiEffect => "aumi",
+    }
+}
+
 /// The codes the registry knows the copy validated by: its type, subtype and the validation manufacturer.
-fn codes(au: &Au) -> [&str; 3] {
-    [EFFECT_TYPE, au.subtype.as_str(), VALIDATION_MANUFACTURER]
+fn codes(au: &Au, kind: Kind) -> [&str; 3] {
+    [
+        unit_type(kind),
+        au.subtype.as_str(),
+        VALIDATION_MANUFACTURER,
+    ]
 }
 
 /// Installs a copy of the bundle for validating in the user's AU folder, runs `auval` and pluginval on it and removes
@@ -128,7 +141,8 @@ pub(crate) fn validate(package: &Package) -> Result<(), String> {
     let au = au(package)?;
     let installed = install(package)?;
     // pluginval reads the copy's codes and loads the AU the registry has of them, which is the copy.
-    let result = run_auval(au).and_then(|()| pluginval::validate(package, &installed));
+    let result =
+        run_auval(au, package.kind).and_then(|()| pluginval::validate(package, &installed));
     let removed = fs::remove_dir_all(&installed)
         .map_err(|error| format!("{}: {error}", errors::AU_NOT_INSTALLED));
     result.and(removed)
@@ -193,8 +207,8 @@ fn recode(bundle: &Path, bundle_id: &str) -> Result<(), String> {
 }
 
 /// Runs `auval` on the copy validated once the registry has it, and prints what it says.
-fn run_auval(au: &Au) -> Result<(), String> {
-    let unit = codes(au);
+fn run_auval(au: &Au, kind: Kind) -> Result<(), String> {
+    let unit = codes(au, kind);
     // The registry takes a moment to see the bundle installed; until then auval does not find the unit.
     for _ in 1..REGISTRY_ATTEMPTS {
         let output = Command::new("auval")

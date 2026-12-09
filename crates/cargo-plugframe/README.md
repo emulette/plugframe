@@ -29,6 +29,7 @@ In `[package.metadata.plugframe]`:
 | Key | |
 |---|---|
 | `name`, `bundle-id` | Required: the bundles' name and identifier |
+| `kind` | The kind of plugin the AU and AAX are built as, which must be the kind its buses and MIDI make it: `effect` (by default), `midi-controlled-effect`, `instrument` or `midi-effect`. The AU is an `aufx`, `aumf`, `aumu` or `aumi` unit |
 | `formats` | The bundles `bundle` makes; `["vst3", "clap"]` by default |
 | `copyright` | The copyright the bundles show |
 | `resources` | Files every bundle carries, such as third-party notices |
@@ -38,11 +39,13 @@ In `[package.metadata.plugframe.au]`: `subtype`, `manufacturer` and `vendor`.
 In `[package.metadata.plugframe.aax]`:
 
 - required: `manufacturer`, `product`, `vendor` and `category`, one of `effect`, `eq`, `dynamics`, `pitch-shift`,
-  `reverb`, `delay`, `modulation`, `harmonic`, `noise-reduction`, `dither` and `sound-field`
+  `reverb`, `delay`, `modulation`, `harmonic`, `noise-reduction`, `dither`, `sound-field`, and for an instrument or a
+  MIDI effect `sw-generators`, `hw-generators` and `midi-effect`; a MIDI effect is listed among the MIDI effects too
 - required: `layouts`, a table of the ids of each of the plugin's `LAYOUTS` (`mono`, `stereo`, `lcr`, `quad`, `"5.0"`,
   `"5.1"`, `"7.0"`, `"7.1"`, `"5.1.2"`, `"5.1.4"`, `"7.1.2"`, `"7.1.4"`, `"9.1.6"`): its `insert` id, and its
-  `audiosuite` id, in each layout or none, for a processing AudioSuite plugin. A plugin whose layouts are not the
-  table's fails to load in Pro Tools and the AAX Validator. Sessions find an instance by its id, so a layout keeps its
+  `audiosuite` id, in each layout or none, for a processing AudioSuite plugin. An instrument's layouts are those of
+  its outputs, and a MIDI effect's, which has none, those its audio passes through in; neither has an AudioSuite
+  plugin. A plugin whose layouts are not the table's fails to load in Pro Tools and the AAX Validator. Sessions find an instance by its id, so a layout keeps its
   ids from release to release
 - `analysis`, required for a plugin with an analysis: its analysis AudioSuite plugin analyses and renders through the
   processing, as the plugin's one AudioSuite plugin, so the layouts then have no `audiosuite` ids
