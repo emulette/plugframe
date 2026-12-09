@@ -1,0 +1,323 @@
+//! plugframe's instrument probe: notes in, audio out, to check plugframe's instruments in hosts and in its bundle tests,
+//! not to learn from. It plays up to `VOICES` notes at once, a new note past them taking the place of the oldest. Its
+//! Shape plays each note as a sine at the note's pitch, or as a level that tells a test which notes play: the note's
+//! velocity times its pitch's fraction `(key + tuning + 1) / 128`. Each note's volume and tuning expressions shape it,
+//! and its Gain all of it, from the frame a change comes at. It takes a key, which its Key set to Listen adds to the
+//! output, a mono key to every channel. Its state holds a level, which multiplies the output, 1 in the states it saves.
+//! A state saved while Mark is on is marked: the plugin refuses to take it back.
+
+mod errors;
+
+use std::f64::consts::TAU;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use plugframe::{
+    Automation, Block, Buses, Expression, Layout, Message, Note, Param, Parameter, Parameters,
+    Plugin, PluginError, Preset, Processor, Range, Setup, StateKind,
+};
+use plugframe_clap::{ClapPlugin, features};
+use plugframe_vst3::Vst3Plugin;
+
+const PARAMETERS: [Parameter; 4] = [
+    Parameter::new("shape", "Shape", Range::Choice(&["Sine", "Level"]), 0.0),
+    Parameter::new(
+        "gain",
+        "Gain",
+        Range::Linear {
+            min: -24.0,
+            max: 0.0,
+        },
+        -12.0,
+    )
+    .with_unit("dB"),
+    Parameter::new("key", "Key", Range::Choice(&["Off", "Listen"]), 0.0),
+    Parameter::new("mark", "Mark", Range::Toggle, 0.0)
+        .with_automation(Automation::NotAutomatable)
+        .excluded_from_presets(),
+];
+/// Shape's choice: `SHAPE_SINE`, or `SHAPE_LEVEL`, a level that tells which notes play.
+pub const SHAPE: Param<usize> = Param::new(&PARAMETERS, 0);
+pub const SHAPE_SINE: usize = 0;
+pub const SHAPE_LEVEL: usize = 1;
+/// The gain in dB, applied from the frame it changes at.
+pub const GAIN: Param<f64> = Param::new(&PARAMETERS, 1);
+/// The key's choice: Off, or `KEY_LISTEN`, the key added to the output.
+pub const KEY: Param<usize> = Param::new(&PARAMETERS, 2);
+pub const KEY_LISTEN: usize = 1;
+/// While on, a project's state is saved marked, and the plugin refuses to take it back.
+pub const MARK: Param<bool> = Param::new(&PARAMETERS, 3);
+/// The host's bypass, which plugframe adds after the plugin's parameters.
+pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
+
+/// The factory presets: Soft and Refused, of the gain.
+pub const PRESETS: [Preset; 2] = [
+    Preset::new("Soft", &[("gain", -18.0)]),
+    Preset::new("Refused", &[("gain", -6.0)]),
+];
+
+/// How many notes play at once.
+pub const VOICES: usize = 8;
+
+/// What a state starts with; then the level, an `f32`'s bytes in little-endian order, then 1 for a marked state or 0.
+pub const STATE_MARK: &[u8; 4] = b"PfIn";
+
+/// A state of `level`, marked or not.
+fn state_bytes(level: f32, marked: bool) -> Vec<u8> {
+    let mut bytes = STATE_MARK.to_vec();
+    bytes.extend_from_slice(&level.to_le_bytes());
+    bytes.push(u8::from(marked));
+    bytes
+}
+
+/// The level and the mark a state's `bytes` hold.
+fn read_state(bytes: &[u8]) -> Result<(f32, bool), PluginError> {
+    let rest = bytes
+        .strip_prefix(&STATE_MARK[..])
+        .filter(|rest| rest.len() == 5)
+        .ok_or(errors::STATE_UNREAD)?;
+    let level = f32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]);
+    if !level.is_finite() || rest[4] > 1 {
+        return Err(errors::STATE_UNREAD.into());
+    }
+    Ok((level, rest[4] == 1))
+}
+
+pub struct ProbeInstrument {
+    /// The level the state holds, as the bits of an `f32`.
+    level: Arc<AtomicU32>,
+    /// Whether the state is saved marked: Mark's value as the last processor saw it.
+    marked: Arc<AtomicU32>,
+}
+
+impl ProbeInstrument {
+    /// Takes back a state's `bytes`, refusing one that is marked.
+    fn take(&self, bytes: &[u8]) -> Result<(), PluginError> {
+        let (level, marked) = read_state(bytes)?;
+        if marked {
+            return Err(errors::STATE_MARKED.into());
+        }
+        self.level.store(level.to_bits(), Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+impl Plugin for ProbeInstrument {
+    const NAME: &'static str = "plugframe Probe Instrument";
+    const VENDOR: &'static str = "plugframe";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+    const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+    const PRESETS: &'static [Preset] = &PRESETS;
+    const BUSES: &'static [Buses] = &[
+        Buses::instrument(Layout::Stereo),
+        Buses::instrument(Layout::Mono),
+    ];
+    const SIDECHAIN: bool = true;
+    const MIDI_INPUT: bool = true;
+    const VOICES: u32 = VOICES as u32;
+
+    type Processor = InstrumentProcessor;
+
+    fn new() -> Self {
+        ProbeInstrument {
+            level: Arc::new(AtomicU32::new(1f32.to_bits())),
+            marked: Arc::default(),
+        }
+    }
+
+    fn processor(
+        &self,
+        setup: &Setup,
+        _parameters: &Parameters,
+    ) -> Result<InstrumentProcessor, PluginError> {
+        Ok(InstrumentProcessor {
+            sample_rate: setup.sample_rate,
+            voices: [None; VOICES],
+            started: 0,
+            level: Arc::clone(&self.level),
+            marked: Arc::clone(&self.marked),
+        })
+    }
+
+    fn save(&self, _kind: StateKind) -> Vec<u8> {
+        state_bytes(
+            f32::from_bits(self.level.load(Ordering::Relaxed)),
+            self.marked.load(Ordering::Relaxed) != 0,
+        )
+    }
+
+    fn restore(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+        self.take(bytes)
+    }
+}
+
+impl Vst3Plugin for ProbeInstrument {
+    const CLASS_ID: [u32; 4] = [0x5046_5052, 0x4F42_0003, 0x2B7E_91C4, 0xD05A_6F13];
+    const SUBCATEGORIES: &'static str = "Instrument|Synth";
+}
+
+impl ClapPlugin for ProbeInstrument {
+    const ID: &'static str = "dev.plugframe.probe.instrument";
+    const DESCRIPTION: &'static str =
+        "Plays notes as sines, or as levels that tell which notes play";
+    const FEATURES: &'static [&'static std::ffi::CStr] = &[features::SYNTHESIZER];
+}
+
+/// A note playing.
+#[derive(Clone, Copy)]
+struct Voice {
+    channel: u8,
+    key: u8,
+    id: Option<u32>,
+    velocity: f32,
+    /// Its volume expression, a linear gain.
+    volume: f32,
+    /// Its tuning expression, in semitones.
+    tuning: f32,
+    /// Where its sine is, in turns.
+    phase: f64,
+    /// When it started, among the notes the processor started: the oldest gives its place to a new note.
+    started: u64,
+}
+
+impl Voice {
+    /// Whether `note`, a note off, ends this voice: the note of its id, or of its key on its channel.
+    fn ended_by(&self, note: &Note) -> bool {
+        match note.id {
+            Some(id) if self.id.is_some() => self.id == Some(id),
+            _ => self.channel == note.channel && self.key == note.key,
+        }
+    }
+
+    /// The pitch it plays, in MIDI's keys.
+    fn pitch(&self) -> f64 {
+        f64::from(self.key) + f64::from(self.tuning)
+    }
+}
+
+/// The voices, sounding from the frame of each event. It allocates nothing as it processes.
+pub struct InstrumentProcessor {
+    sample_rate: f64,
+    voices: [Option<Voice>; VOICES],
+    /// How many notes it started.
+    started: u64,
+    level: Arc<AtomicU32>,
+    marked: Arc<AtomicU32>,
+}
+
+impl InstrumentProcessor {
+    fn start(&mut self, note: Note) {
+        let place = self
+            .voices
+            .iter()
+            .position(Option::is_none)
+            .or_else(|| {
+                (0..VOICES).min_by_key(|&index| self.voices[index].map_or(0, |voice| voice.started))
+            })
+            .unwrap_or(0);
+        self.voices[place] = Some(Voice {
+            channel: note.channel,
+            key: note.key,
+            id: note.id,
+            velocity: note.velocity,
+            volume: 1.0,
+            tuning: 0.0,
+            phase: 0.0,
+            started: self.started,
+        });
+        self.started += 1;
+    }
+
+    fn end(&mut self, note: &Note) {
+        for voice in &mut self.voices {
+            if voice.is_some_and(|voice| voice.ended_by(note)) {
+                *voice = None;
+            }
+        }
+    }
+
+    fn take(&mut self, message: Message<'_>) {
+        match message {
+            Message::NoteOn(note) => self.start(note),
+            Message::NoteOff(note) => self.end(&note),
+            Message::Expression(expression) => {
+                for voice in self.voices.iter_mut().flatten() {
+                    let addressed = match expression.id {
+                        Some(id) if voice.id.is_some() => voice.id == Some(id),
+                        _ => voice.channel == expression.channel && voice.key == expression.key,
+                    };
+                    if !addressed {
+                        continue;
+                    }
+                    match expression.kind {
+                        Expression::Volume => voice.volume = expression.value,
+                        Expression::Tuning => voice.tuning = expression.value,
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The voices' sum at the next frame, each advanced by it.
+    fn next(&mut self, level: bool) -> f32 {
+        let sample_rate = self.sample_rate;
+        self.voices
+            .iter_mut()
+            .flatten()
+            .map(|voice| {
+                let amplitude = voice.velocity * voice.volume;
+                if level {
+                    return amplitude * (voice.pitch() as f32 + 1.0) / 128.0;
+                }
+                let frequency = 440.0 * 2f64.powf((voice.pitch() - 69.0) / 12.0);
+                let sample = (voice.phase * TAU).sin() as f32;
+                voice.phase = (voice.phase + frequency / sample_rate).fract();
+                amplitude * sample
+            })
+            .sum()
+    }
+}
+
+impl Processor for InstrumentProcessor {
+    fn process(&mut self, block: &mut Block<'_, '_>) {
+        self.marked
+            .store(u32::from(block.value(MARK)), Ordering::Relaxed);
+        let gain = 10f32.powf(block.value(GAIN) as f32 / 20.0)
+            * f32::from_bits(self.level.load(Ordering::Relaxed));
+        let level = block.value(SHAPE) == SHAPE_LEVEL;
+        let key = block
+            .key()
+            .filter(|_| block.value(KEY) == KEY_LISTEN)
+            .unwrap_or_default();
+        let events = block.events();
+        let mut events = events.iter().peekable();
+        let frames = block.frames();
+        let channels = block.channels();
+        for frame in 0..frames {
+            while let Some(event) = events.next_if(|event| event.offset <= frame) {
+                self.take(event.message);
+            }
+            let sample = gain * self.next(level);
+            for (index, channel) in channels.iter_mut().enumerate() {
+                let keyed = key
+                    .get(index.min(key.len().saturating_sub(1)))
+                    .map_or(0.0, |key| key[frame]);
+                channel[frame] = sample + keyed;
+            }
+        }
+        for event in events {
+            self.take(event.message);
+        }
+    }
+
+    /// Ends every note.
+    fn reset(&mut self) {
+        self.voices = [None; VOICES];
+    }
+}
+
+plugframe_vst3::export!(ProbeInstrument);
+plugframe_clap::export!(ProbeInstrument);
+plugframe_glue::export!(ProbeInstrument);

@@ -1,0 +1,53 @@
+[package]
+name = "plugframe-probe-instrument"
+description = "plugframe's instrument probe: notes in, audio out, with a key, voices, note expressions and factory presets' state, to check plugframe's instruments in hosts and in its bundle tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[package.metadata.plugframe]
+name = "plugframe Probe Instrument"
+bundle-id = "dev.plugframe.probe.instrument"
+kind = "instrument"
+
+[package.metadata.plugframe.au]
+subtype = "PfIn"
+manufacturer = "Pfrm"
+vendor = "plugframe"
+
+[package.metadata.plugframe.aax]
+manufacturer = "Pfrm"
+product = "PfIn"
+vendor = "plugframe"
+category = "sw-generators"
+short-names = ["Pf Instrument", "PfIn"]
+
+# The layouts of the output.
+[package.metadata.plugframe.aax.layouts]
+mono = { insert = "PfI1" }
+stereo = { insert = "PfI2" }
+
+[lib]
+# cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+plugframe.workspace = true
+plugframe-clap.workspace = true
+plugframe-glue.workspace = true
+plugframe-vst3.workspace = true
+
+[dev-dependencies]
+plugframe-probe-midi = { path = "../probe-midi" }
+plugframe-test-host.workspace = true
+
+# Its own runner, which gives the tests a home folder of their own before any starts a thread or a helper.
+[[test]]
+name = "it"
+harness = false
