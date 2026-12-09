@@ -1,6 +1,7 @@
 //! The parameters as CLAP hosts see them: plain values, from each parameter's least to its most, each in the module of
-//! its group, and the changes hosts send as events, each at its frame. A change to a parameter that changes the latency while the plugin is active asks the host to
-//! restart it, which activates it again with the new latency.
+//! its group, and the changes hosts send as events, each at its frame. After a change to a parameter that changes the
+//! latency, the main thread asks the host once to restart an active plugin whose latency changed, which activates it
+//! again with the new latency.
 
 use std::ffi::CStr;
 use std::fmt;
@@ -64,9 +65,12 @@ impl<P: ClapPlugin> MainThread<'_, P> {
     }
 
     /// Asks the host to restart the plugin if it is active and the latency changed, as a CLAP host takes a new latency
-    /// only as it activates the plugin.
+    /// only as it activates the plugin; once, until the host activates it again.
     pub(crate) fn restart_if_latency_changed(&self) {
-        if self.shared.active.load(Ordering::Acquire) && self.shared.instance.latency_changes() {
+        if self.shared.active.load(Ordering::Acquire)
+            && self.shared.instance.latency_changes()
+            && !self.shared.restart_asked.swap(true, Ordering::AcqRel)
+        {
             self.host.request_restart();
         }
     }

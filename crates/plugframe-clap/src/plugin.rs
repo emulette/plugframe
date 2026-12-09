@@ -100,6 +100,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             waking,
             offline: AtomicBool::new(false),
             active: AtomicBool::new(false),
+            restart_asked: AtomicBool::new(false),
             key: KeyPort::default(),
             edits: Arc::new(Edits::new()),
         })
@@ -132,6 +133,8 @@ pub struct Shared<'a, P: ClapPlugin> {
     pub(crate) offline: AtomicBool,
     /// The host has the plugin active, from its activation to its deactivation.
     pub(crate) active: AtomicBool,
+    /// The host was asked to restart the plugin since it last activated it; it is asked once until it does.
+    pub(crate) restart_asked: AtomicBool,
     /// The key's port, for a plugin with a key input.
     pub(crate) key: KeyPort,
     /// The editor's edits on their way to the host.
@@ -223,6 +226,13 @@ mod tests {
     use std::ptr::NonNull;
     use std::sync::atomic::AtomicUsize;
 
+    use clack_plugin::events::Pckn;
+    use clack_plugin::events::event_types::ParamValueEvent;
+    use clack_plugin::events::io::EventBuffer;
+    use clack_plugin::host::HostAudioProcessorHandle;
+    use clack_plugin::plugin::PluginAudioProcessor;
+    use clack_plugin::prelude::ClapId;
+    use clack_plugin::process::PluginAudioConfiguration;
     use clap_sys::ext::state::{CLAP_EXT_STATE, clap_host_state};
     use clap_sys::host::clap_host;
     use clap_sys::version::CLAP_VERSION;
@@ -231,6 +241,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::processor::AudioProcessor;
 
     const LOOKAHEAD: [Parameter; 1] = [Parameter::new(
         "lookahead",
@@ -366,6 +377,12 @@ mod tests {
         lookahead(0.0);
         main_thread.on_main_thread();
         assert_eq!(RESTARTS.load(Ordering::Relaxed), 1);
+        main_thread.on_main_thread();
+        assert_eq!(
+            RESTARTS.load(Ordering::Relaxed),
+            1,
+            "asked once until the host restarts"
+        );
 
         assert_eq!(DIRTIES.load(Ordering::Relaxed), 0);
         let notifier = shared
@@ -385,5 +402,36 @@ mod tests {
         assert_eq!(DIRTIES.load(Ordering::Relaxed), 1);
         main_thread.on_main_thread();
         assert_eq!(DIRTIES.load(Ordering::Relaxed), 1, "told once");
+
+        // SAFETY: as above.
+        let mut processor = AudioProcessor::activate(
+            unsafe { HostAudioProcessorHandle::from_raw(raw) },
+            &main_thread,
+            &shared,
+            PluginAudioConfiguration {
+                sample_rate: 48_000.0,
+                min_frames_count: 1,
+                max_frames_count: 64,
+            },
+        )
+        .expect(crate::errors::TEST_PANICS);
+        let id = ClapId::new(LOOKAHEAD[0].numeric_id());
+        let mut events = EventBuffer::new();
+        events.push(&ParamValueEvent::new(0, id, Pckn::match_all(), 1.0));
+        let callbacks = CALLBACKS.load(Ordering::Relaxed);
+        processor.take_changes(&events.as_input());
+        assert_eq!(
+            CALLBACKS.load(Ordering::Relaxed),
+            callbacks + 1,
+            "the audio thread asks for the main thread"
+        );
+        assert_eq!(
+            RESTARTS.load(Ordering::Relaxed),
+            1,
+            "not from the audio thread"
+        );
+        main_thread.on_main_thread();
+        assert_eq!(RESTARTS.load(Ordering::Relaxed), 2);
+        processor.deactivate(&main_thread);
     }
 }

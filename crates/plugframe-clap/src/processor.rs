@@ -62,6 +62,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         {
             host_latency.changed(&main_thread.host);
         }
+        shared.restart_asked.store(false, Ordering::Release);
         shared.active.store(true, Ordering::Release);
         Ok(Self {
             shared,

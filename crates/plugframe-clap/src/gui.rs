@@ -531,6 +531,7 @@ mod tests {
             host: unsafe { HostSharedHandle::from_raw(raw) },
             offline: AtomicBool::new(false),
             active: AtomicBool::new(false),
+            restart_asked: AtomicBool::new(false),
             // SAFETY: as above.
             waking: crate::notices::Waking::new(unsafe { HostSharedHandle::from_raw(raw) }),
             key: Default::default(),
