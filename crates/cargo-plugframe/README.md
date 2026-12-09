@@ -39,14 +39,14 @@ In `[package.metadata.plugframe.au]`: `subtype`, `manufacturer` and `vendor`.
 In `[package.metadata.plugframe.aax]`:
 
 - required: `manufacturer`, `product`, `vendor` and `category`, one of `effect`, `eq`, `dynamics`, `pitch-shift`,
-  `reverb`, `delay`, `modulation`, `harmonic`, `noise-reduction`, `dither`, `sound-field`, and for an instrument or a
-  MIDI effect `sw-generators`, `hw-generators` and `midi-effect`; a MIDI effect is listed among the MIDI effects too
+  `reverb`, `delay`, `modulation`, `harmonic`, `noise-reduction`, `dither`, `sound-field`, `sw-generators`,
+  `hw-generators` and `midi-effect`, whatever the plugin's kind; a MIDI effect is listed among the MIDI effects too
 - required: `layouts`, a table of the ids of each of the plugin's `LAYOUTS` (`mono`, `stereo`, `lcr`, `quad`, `"5.0"`,
   `"5.1"`, `"7.0"`, `"7.1"`, `"5.1.2"`, `"5.1.4"`, `"7.1.2"`, `"7.1.4"`, `"9.1.6"`): its `insert` id, and its
   `audiosuite` id, in each layout or none, for a processing AudioSuite plugin. An instrument's layouts are those of
   its outputs, and a MIDI effect's, which has none, those its audio passes through in; neither has an AudioSuite
-  plugin. A plugin whose layouts are not the table's fails to load in Pro Tools and the AAX Validator. Sessions find an instance by its id, so a layout keeps its
-  ids from release to release
+  plugin. A plugin whose layouts are not the table's fails to load in Pro Tools and the AAX Validator. Sessions find
+  an instance by its id, so a layout keeps its ids from release to release
 - `analysis`, required for a plugin with an analysis: its analysis AudioSuite plugin analyses and renders through the
   processing, as the plugin's one AudioSuite plugin, so the layouts then have no `audiosuite` ids
 - `multi-mono = false`, for a plugin Pro Tools is not to offer in multi-mono, an instance a channel of a track of more

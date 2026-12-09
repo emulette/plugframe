@@ -5,8 +5,8 @@
 This file describes plugframe 0.2.1 (Rust 1.99 or newer). Targets: `aarch64-apple-darwin` and
 `x86_64-pc-windows-msvc`; Audio Units are macOS-only. Not supported: buses beyond the main input and output and the key
 input, MIDI 2.0, MIDI's system messages but system exclusive data, CLAP's note end and polyphonic modulation, Linux,
-Intel Macs, AU v3, 64-bit processing, and distribution signing (Developer ID, Authenticode, PACE, notarization). Releases before 1.0 change the API, so check the changelog before relying on remembered
-signatures.
+Intel Macs, AU v3, 64-bit processing, and distribution signing (Developer ID, Authenticode, PACE, notarization).
+Releases before 1.0 change the API, so check the changelog before relying on remembered signatures.
 
 ## Start
 
