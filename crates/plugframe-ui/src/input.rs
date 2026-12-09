@@ -6,7 +6,53 @@ use std::sync::Arc;
 
 use baseview::{DropData, MouseCursor};
 use egui::{DroppedFile, DroppedFileHandle, HoveredFile, Modifiers};
-use keyboard_types::{Key, NamedKey};
+use keyboard_types::{Code, Key, KeyState, KeyboardEvent, NamedKey};
+
+/// A key pressed or released, as the system gave it to the editor's window, before egui reads it: a frame gives the
+/// editor the keys its window took since the frame before (`Frame::raw_keys`). Every key the window takes comes so,
+/// those egui has no key for or takes as text, and those an input method takes as it composes, included: in a host's
+/// view, the keys a frame takes with `Frame::take_keys`, or while a field is typed in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RawKey {
+    /// The key's place on the keyboard, whatever its layout, as the W3C UI Events `code` names it: `"KeyA"` for the key
+    /// where A is on a US keyboard, `"ShiftLeft"`, `"Numpad1"`; `"Unidentified"` for a key the system did not place.
+    pub code: String,
+    /// What the key is under the keyboard's layout and the modifiers held, as the W3C UI Events `key` gives it: the
+    /// text it types, as `"a"`, `"A"` or `"ф"`, or its name, as `"Enter"`, `"Shift"` or `"F13"`.
+    pub key: String,
+    /// Whether it was pressed, rather than released.
+    pub pressed: bool,
+    /// Whether it is a press the system repeats as the key is held.
+    pub repeat: bool,
+    /// The modifiers held with it, as egui has them: `command` is ⌘ on macOS and Ctrl on Windows.
+    pub modifiers: Modifiers,
+}
+
+impl RawKey {
+    /// The key at `code` that is `key`, as `RawKey::code` and `RawKey::key` name them, pressed if `pressed`, not
+    /// repeated, with no modifiers held; an editor's test gives it to a detached frame with `Frame::with_raw_keys`.
+    pub fn new(code: impl Into<String>, key: impl Into<String>, pressed: bool) -> Self {
+        Self {
+            code: code.into(),
+            key: key.into(),
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+}
+
+/// `event`, with `modifiers` held as egui has them, as the editor gets it.
+pub(crate) fn raw_key(event: &KeyboardEvent, modifiers: Modifiers) -> RawKey {
+    RawKey {
+        code: event.code.to_string(),
+        key: event.key.to_string(),
+        pressed: event.state == KeyState::Down,
+        repeat: event.repeat,
+        modifiers,
+    }
+}
 
 /// What a character key typed into a field is, by the modifiers held.
 pub(crate) enum Typed {
@@ -42,40 +88,23 @@ pub(crate) fn typed(modifiers: &Modifiers) -> Typed {
     }
 }
 
-/// The egui key for a key: editing, moving and paging keys, the function keys up to F12, and characters, as in
-/// Command-A.
-pub(crate) fn egui_key(key: &Key) -> Option<egui::Key> {
-    match key {
-        Key::Named(NamedKey::Enter) => Some(egui::Key::Enter),
-        Key::Named(NamedKey::Tab) => Some(egui::Key::Tab),
-        Key::Named(NamedKey::Escape) => Some(egui::Key::Escape),
-        Key::Named(NamedKey::Backspace) => Some(egui::Key::Backspace),
-        Key::Named(NamedKey::Delete) => Some(egui::Key::Delete),
-        Key::Named(NamedKey::ArrowLeft) => Some(egui::Key::ArrowLeft),
-        Key::Named(NamedKey::ArrowRight) => Some(egui::Key::ArrowRight),
-        Key::Named(NamedKey::ArrowUp) => Some(egui::Key::ArrowUp),
-        Key::Named(NamedKey::ArrowDown) => Some(egui::Key::ArrowDown),
-        Key::Named(NamedKey::Home) => Some(egui::Key::Home),
-        Key::Named(NamedKey::End) => Some(egui::Key::End),
-        Key::Named(NamedKey::PageUp) => Some(egui::Key::PageUp),
-        Key::Named(NamedKey::PageDown) => Some(egui::Key::PageDown),
-        Key::Named(NamedKey::Insert) => Some(egui::Key::Insert),
-        Key::Named(NamedKey::F1) => Some(egui::Key::F1),
-        Key::Named(NamedKey::F2) => Some(egui::Key::F2),
-        Key::Named(NamedKey::F3) => Some(egui::Key::F3),
-        Key::Named(NamedKey::F4) => Some(egui::Key::F4),
-        Key::Named(NamedKey::F5) => Some(egui::Key::F5),
-        Key::Named(NamedKey::F6) => Some(egui::Key::F6),
-        Key::Named(NamedKey::F7) => Some(egui::Key::F7),
-        Key::Named(NamedKey::F8) => Some(egui::Key::F8),
-        Key::Named(NamedKey::F9) => Some(egui::Key::F9),
-        Key::Named(NamedKey::F10) => Some(egui::Key::F10),
-        Key::Named(NamedKey::F11) => Some(egui::Key::F11),
-        Key::Named(NamedKey::F12) => Some(egui::Key::F12),
-        Key::Character(text) if text == " " => Some(egui::Key::Space),
-        Key::Character(text) => egui::Key::from_name(&text.to_uppercase()),
-        Key::Named(_) => None,
-    }
+/// The egui key for `key` at `code`: the key it types or names, as egui reads a key's text and W3C name, or else the
+/// key at its place on a US keyboard, as for a modifier, which egui knows only by its place, and for a letter of a
+/// keyboard of no Latin letters, so that a shortcut, as Ctrl-C, works from the key where C is, as egui-winit has it.
+/// None for a key an input method takes, nor for a dead key, which composes the next: the key at its place, as
+/// Backspace taking a syllable apart, is not what it does.
+pub(crate) fn egui_key(key: &Key, code: Code) -> Option<egui::Key> {
+    let named = match key {
+        Key::Character(text) => egui::Key::from_name(text),
+        Key::Named(NamedKey::Process | NamedKey::Dead) => return None,
+        Key::Named(named) => egui::Key::from_name(&named.to_string()),
+    };
+    named.or_else(|| physical_key(code))
+}
+
+/// The egui key at `code`'s place on the keyboard, the key there on a US keyboard, whatever the layout.
+pub(crate) fn physical_key(code: Code) -> Option<egui::Key> {
+    egui::Key::from_name(&code.to_string())
 }
 
 /// The cursor for what egui asks.
@@ -138,6 +167,89 @@ pub(crate) fn dropped_files(data: &DropData) -> Vec<DroppedFileHandle> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The egui key for the key that types `text` at `code`.
+    fn typing(text: &str, code: Code) -> Option<egui::Key> {
+        egui_key(&Key::Character(text.to_owned()), code)
+    }
+
+    /// The egui key for the key named `named` at `code`.
+    fn named(named: NamedKey, code: Code) -> Option<egui::Key> {
+        egui_key(&Key::Named(named), code)
+    }
+
+    #[test]
+    fn a_key_is_the_egui_key_it_types_or_names_whatever_its_place() {
+        assert_eq!(typing("a", Code::KeyA), Some(egui::Key::A));
+        assert_eq!(typing("A", Code::KeyA), Some(egui::Key::A));
+        // French AZERTY types A where a US keyboard has Q.
+        assert_eq!(typing("a", Code::KeyQ), Some(egui::Key::A));
+        assert_eq!(typing(" ", Code::Space), Some(egui::Key::Space));
+        assert_eq!(typing("!", Code::Digit1), Some(egui::Key::Exclamationmark));
+        assert_eq!(
+            named(NamedKey::Enter, Code::NumpadEnter),
+            Some(egui::Key::Enter)
+        );
+        assert_eq!(named(NamedKey::F13, Code::F13), Some(egui::Key::F13));
+        assert_eq!(
+            named(NamedKey::MediaPlayPause, Code::MediaPlayPause),
+            Some(egui::Key::MediaPlayPause)
+        );
+        assert_eq!(
+            named(NamedKey::CapsLock, Code::CapsLock),
+            Some(egui::Key::CapsLock)
+        );
+        assert_eq!(physical_key(Code::KeyQ), Some(egui::Key::Q));
+    }
+
+    #[test]
+    fn a_key_egui_has_no_name_for_is_the_egui_key_at_its_place() {
+        // Cyrillic and Korean letters, on the key where C is.
+        assert_eq!(typing("с", Code::KeyC), Some(egui::Key::C));
+        assert_eq!(typing("ㅊ", Code::KeyC), Some(egui::Key::C));
+        // A modifier alone, which egui knows by its side.
+        assert_eq!(
+            named(NamedKey::Shift, Code::ShiftLeft),
+            Some(egui::Key::ShiftLeft)
+        );
+        assert_eq!(
+            named(NamedKey::Control, Code::ControlRight),
+            Some(egui::Key::ControlRight)
+        );
+        assert_eq!(
+            named(NamedKey::Meta, Code::MetaLeft),
+            Some(egui::Key::SuperLeft)
+        );
+        assert_eq!(
+            named(NamedKey::AltGraph, Code::AltRight),
+            Some(egui::Key::AltRight)
+        );
+        assert_eq!(named(NamedKey::Unidentified, Code::Unidentified), None);
+    }
+
+    #[test]
+    fn a_key_an_input_method_takes_or_a_dead_key_is_no_egui_key() {
+        assert_eq!(named(NamedKey::Process, Code::Backspace), None);
+        assert_eq!(named(NamedKey::Dead, Code::Equal), None);
+    }
+
+    #[test]
+    fn a_raw_key_names_its_place_and_what_it_is_as_the_w3c_does() {
+        let event = KeyboardEvent {
+            repeat: true,
+            ..KeyboardEvent::key_down(Key::Character("ф".to_owned()), Code::KeyA)
+        };
+        let raw = raw_key(&event, Modifiers::SHIFT);
+        let mut expected = RawKey::new("KeyA", "ф", true);
+        expected.repeat = true;
+        expected.modifiers = Modifiers::SHIFT;
+        assert_eq!(raw, expected);
+        let released = raw_key(
+            &KeyboardEvent::key_up(NamedKey::Shift, Code::ShiftRight),
+            Modifiers::NONE,
+        );
+        assert_eq!(released, RawKey::new("ShiftRight", "Shift", false));
+    }
 
     #[test]
     fn a_drag_of_files_gives_egui_their_paths_and_one_of_anything_else_none() {

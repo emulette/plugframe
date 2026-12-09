@@ -99,6 +99,9 @@ signatures.
   `frame.take_keys()`. A VST3 host that asks whether the editor took a key is told it did. A field gets an input method's
   composition as `egui::Event::Ime`, and text typed without one as `egui::Event::Text`; on Windows the window has no
   input method while no field is typed in, and on macOS the text an input method marks outside a field is not shown.
+  egui's key events carry `physical_key`, include modifier, function and media keys, and on a keyboard of no Latin
+  letters name a letter by its place, so shortcuts as Ctrl-C work. `frame.raw_keys()` gives every key the window took
+  since the frame before as a `RawKey`: its W3C `code` (place) and `key` (what it is under the layout).
 - **Size.** The editor's sizes are logical pixels; the layout is in points at the editor's zoom, and so are the sizes of
   the windows and popups `open_window` and `open_popup` open. `with_resize_limits` lets the user drag the editor's
   edges, `with_scaling` has the zoom follow the size, and `frame.fit_size()` is the room the screen leaves. Hosts may

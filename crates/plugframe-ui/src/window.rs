@@ -51,7 +51,7 @@ use crate::drawing::{Drawing, Drawn, Framed, Pass};
 use crate::edges;
 use crate::errors;
 use crate::frame::{After, Asked, AskedPopup, AskedWindow, Frame, PopupsClosed};
-use crate::input::{self, Typed};
+use crate::input::{self, RawKey, Typed};
 use crate::platform::clipboard;
 use crate::platform::renderer::Renderer;
 use crate::platform::typing;
@@ -408,6 +408,8 @@ struct EditorWindow<S> {
     redraw_at: Cell<Option<Instant>>,
     /// Before when no frame is drawn, after frames that failed: other requests to draw wait for it too.
     retry_at: Cell<Option<Instant>>,
+    /// The keys the window took since the last frame, as the system gave them, which the editor's next frame gets.
+    raw_keys: RefCell<Vec<RawKey>>,
     /// Input since the last frame; on Windows the window's input method gives it its composition too.
     input: Rc<RefCell<RawInput>>,
     /// The files dragged over the window, which each frame's input holds until the drag ends.
@@ -516,6 +518,7 @@ impl<S: 'static> EditorWindow<S> {
             shown: RefCell::new(Vec::new()),
             redraw_at: Cell::new(None),
             retry_at: Cell::new(None),
+            raw_keys: RefCell::new(Vec::new()),
             input,
             hovered: RefCell::new(Vec::new()),
             pointer: Cell::new(None),
@@ -656,6 +659,9 @@ impl<S: 'static> EditorWindow<S> {
         let size = self.window.size();
         let in_view = vec2(size.logical.width as f32, size.logical.height as f32);
         let mut input = self.input.take();
+        let raw_keys = self.raw_keys.take();
+        // egui gives its input to the first pass of a frame alone, and so does the frame its keys.
+        let first_pass = Cell::new(true);
         input.time = Some(self.start.elapsed().as_secs_f64());
         // egui grows its font atlas, and checks the images an editor loads, up to the side the GPU takes rather than its
         // default of 2048 texels.
@@ -723,6 +729,11 @@ impl<S: 'static> EditorWindow<S> {
             self.egui.run_ui(input, |ui| {
                 let mut frame = Frame::new(&self.context, in_view, fit, zoom)
                     .with_waker(content.waker.clone())
+                    .with_raw_keys(if first_pass.replace(false) {
+                        &raw_keys
+                    } else {
+                        &[]
+                    })
                     .with_scaling_of(scaling)
                     .with_resize_refused(learnt.refused)
                     .with_dragged(learnt.dragged)
@@ -1244,12 +1255,16 @@ impl<S: 'static> EditorWindow<S> {
         self.set_modifiers(&event.modifiers);
         let pressed = event.state == KeyState::Down;
         let modifiers = self.modifiers.get();
-        if let Some(key) = input::egui_key(&event.key)
+        self.raw_keys
+            .borrow_mut()
+            .push(input::raw_key(&event, modifiers));
+        let key = input::egui_key(&event.key, event.code);
+        if let Some(key) = key
             && self.key_passed(&event.key, pressed)
         {
             self.push(egui::Event::Key {
                 key,
-                physical_key: None,
+                physical_key: input::physical_key(event.code),
                 pressed,
                 repeat: event.repeat,
                 modifiers,
@@ -1259,7 +1274,7 @@ impl<S: 'static> EditorWindow<S> {
             && pressed
         {
             match input::typed(&modifiers) {
-                Typed::Shortcut => self.edit(text),
+                Typed::Shortcut => self.edit(key),
                 Typed::Text => {
                     // On macOS the text is the key's as the input source the user chose types or composes it, not as
                     // its event has it.
@@ -1298,12 +1313,13 @@ impl<S: 'static> EditorWindow<S> {
         true
     }
 
-    /// Copies, cuts or pastes for the key typed as a shortcut, as the field being typed in asks egui to.
-    fn edit(&self, key: &str) {
+    /// Copies, cuts or pastes for the key typed as a shortcut, as the field being typed in asks egui to: by the egui key
+    /// it is, which on a keyboard of no Latin letters is the key at its place.
+    fn edit(&self, key: Option<egui::Key>) {
         match key {
-            "c" => self.push(egui::Event::Copy),
-            "x" => self.push(egui::Event::Cut),
-            "v" => {
+            Some(egui::Key::C) => self.push(egui::Event::Copy),
+            Some(egui::Key::X) => self.push(egui::Event::Cut),
+            Some(egui::Key::V) => {
                 if let Some(text) = clipboard::text() {
                     self.push(egui::Event::Paste(text));
                 }

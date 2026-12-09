@@ -37,6 +37,7 @@ mod window;
 pub use editor::{EguiEditor, editor};
 pub use egui;
 pub use frame::{AskedMenu, AskedPopup, AskedWindow, Frame, PopupsClosed};
+pub use input::RawKey;
 pub use menu::Item;
 pub use standalone::Standalone;
 pub use waker::Waker;

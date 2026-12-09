@@ -8,6 +8,7 @@ use baseview::WindowContext;
 use egui::{Rect, Ui, Vec2, vec2};
 use plugframe::{EditorContext, ResizeLimits};
 
+use crate::input::RawKey;
 use crate::menu::Item;
 use crate::platform::menu;
 use crate::scaling::{self, Scaling};
@@ -187,6 +188,7 @@ pub struct Frame<'a, S> {
     popups_closed: Option<PopupsClosed>,
     keys: bool,
     waker: Waker,
+    raw_keys: &'a [RawKey],
 }
 
 /// The largest size an editor in the view `view` can have within a screen's work area `work`, its window being `outer`
@@ -241,6 +243,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             popups_closed: None,
             keys: false,
             waker: Waker::new(),
+            raw_keys: &[],
         }
     }
 
@@ -296,6 +299,12 @@ impl<'a, S: 'static> Frame<'a, S> {
         self
     }
 
+    /// The frame, its window having taken `keys` since the frame before, as `raw_keys` gives them.
+    pub fn with_raw_keys(mut self, keys: &'a [RawKey]) -> Self {
+        self.raw_keys = keys;
+        self
+    }
+
     /// The frame, `resize_refused` saying `refused`.
     pub fn with_resize_refused(mut self, refused: bool) -> Self {
         self.refused = refused;
@@ -324,6 +333,15 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// the same window, the one opened after the host closed one included. A detached frame's wakes nothing.
     pub fn waker(&self) -> &Waker {
         &self.waker
+    }
+
+    /// The keys the window took since the frame before, in order, as the system gave them: each press, repeat and
+    /// release, with its place on the keyboard and what it is under the layout, the keys egui reads too. An editor reads
+    /// them for what egui's own events leave out, as a key's place whatever the layout, for a keyboard played as a piano,
+    /// or a key egui has no name for. A frame egui draws in two passes gives them to the first; a detached frame has none
+    /// but those `with_raw_keys` gives.
+    pub fn raw_keys(&self) -> &[RawKey] {
+        self.raw_keys
     }
 
     /// The editor's size, in logical pixels: its size in points times the zoom.
