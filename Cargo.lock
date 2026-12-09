@@ -1248,6 +1248,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugframe-example-synth"
+version = "0.2.1"
+dependencies = [
+ "plugframe",
+ "plugframe-clap",
+ "plugframe-glue",
+ "plugframe-test-host",
+ "plugframe-ui",
+ "plugframe-vst3",
+]
+
+[[package]]
 name = "plugframe-example-window"
 version = "0.2.1"
 dependencies = [
