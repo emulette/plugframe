@@ -1,6 +1,7 @@
 //! The host plugframe's examples and probe test their bundles in: the plugin loaded by plughost in a helper process,
 //! from the bundles `cargo plugframe bundle` and `au` built, and played block by block. A test binary of its own
-//! (`harness = false`) runs its tests with `run`, which first gives the process a home folder of its own.
+//! (`harness = false`) runs its tests with `run`, which first gives the process a home folder of its own. A test that
+//! cannot judge what it checks in a format ends with `skip`, and is reported skipped rather than passed.
 
 use std::env::consts::EXE_SUFFIX;
 use std::fs;
@@ -75,23 +76,49 @@ fn path(bundle: &Bundle, extension: &str) -> PathBuf {
     target().join(format!("bundles/{}.{extension}", bundle.name))
 }
 
+/// Why a test ended through `skip`.
+struct Skipped(&'static str);
+
+/// Ends the test under way, which cannot judge what it checks in this format, for `reason`: the runner reports it
+/// skipped, neither passed nor failed.
+pub fn skip(reason: &'static str) -> ! {
+    // Not a panic: the panic hook says nothing of it.
+    panic::resume_unwind(Box::new(Skipped(reason)))
+}
+
 /// Runs each of `tests` for each of `formats`, after giving the process a home folder of its own; the exit code says
-/// whether every one passed.
+/// whether every one passed or was skipped.
 pub fn run(tests: &[Test], formats: &[Format]) -> ExitCode {
     isolate_home();
     let mut stdout = std::io::stdout();
-    let mut failed = 0;
+    let (mut passed, mut failed, mut skipped) = (0, 0, 0);
     for (name, test) in tests {
         for &format in formats {
-            let passed = panic::catch_unwind(|| test(format)).is_ok();
-            let verdict = if passed { "ok" } else { "FAILED" };
+            let verdict = match panic::catch_unwind(|| test(format)) {
+                Ok(()) => {
+                    passed += 1;
+                    "ok".to_owned()
+                }
+                Err(payload) => match payload.downcast::<Skipped>() {
+                    Ok(reason) => {
+                        skipped += 1;
+                        format!("skipped: {}", reason.0)
+                    }
+                    Err(_) => {
+                        failed += 1;
+                        "FAILED".to_owned()
+                    }
+                },
+            };
             writeln!(stdout, "test {name} ({format:?}) ... {verdict}")
                 .expect(errors::OUTPUT_WRITES);
-            failed += usize::from(!passed);
         }
     }
-    let total = tests.len() * formats.len();
-    writeln!(stdout, "{} passed, {failed} failed", total - failed).expect(errors::OUTPUT_WRITES);
+    writeln!(
+        stdout,
+        "{passed} passed, {failed} failed, {skipped} skipped"
+    )
+    .expect(errors::OUTPUT_WRITES);
     if failed == 0 {
         ExitCode::SUCCESS
     } else {

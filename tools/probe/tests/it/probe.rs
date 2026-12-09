@@ -11,7 +11,9 @@ use plugframe_probe::{
 
 use plugframe_test_host::errors;
 use plugframe_test_host::plughost::Layout;
-use plugframe_test_host::{Bundle, Format, Plugin as Hosted, SAMPLE_RATE, state};
+use plugframe_test_host::{Bundle, Format, Plugin as Hosted, SAMPLE_RATE, skip, state};
+
+use crate::skipped;
 
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Probe",
@@ -220,10 +222,9 @@ fn keeps_the_ratio(size: (u32, u32), base: (u32, u32)) -> bool {
 }
 
 pub fn the_editor_takes_each_size_the_host_asks_at_its_aspect_ratio(format: Format) {
-    // plughost gives an AU's view no size it asks for: the view takes the size of the window plughost opens it in.
     #[cfg(target_os = "macos")]
     if matches!(format, Format::Au) {
-        return;
+        skip(skipped::AU_VIEW_SIZE);
     }
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     plugin
@@ -386,7 +387,7 @@ pub fn a_state_saved_by_0_1_0_brings_its_parameters_back(format: Format) {
 #[cfg(target_os = "macos")]
 pub fn an_au_state_whose_parameter_data_runs_short_brings_its_parameters_back(format: Format) {
     if !matches!(format, Format::Au) {
-        return;
+        skip(skipped::AU_STATE);
     }
     let mut saved = include_bytes!("states/0.1.0/au.state").to_vec();
     let count: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];
@@ -457,12 +458,13 @@ pub fn a_stereo_key_listened_to_is_the_output(format: Format) {
 }
 
 pub fn a_5_1_key_listened_to_is_the_output_of_5_1(format: Format) {
-    if layouts(format)
+    if !layouts(format)
         .iter()
         .any(|&(layout, _)| layout == Layout::Surround51)
     {
-        listened(format, Layout::Surround51, Layout::Surround51);
+        skip(skipped::NO_5_1);
     }
+    listened(format, Layout::Surround51, Layout::Surround51);
 }
 
 /// A rising ramp on each of `layout`'s channels, each steeper than the one before, so that each channel shows as its
