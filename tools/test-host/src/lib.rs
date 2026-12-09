@@ -74,8 +74,9 @@ fn target() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target")
 }
 
-/// The `plughost` command, which is its own helper, as the verify scripts install it.
-fn helper() -> PathBuf {
+/// The `plughost` command, which is its own helper, as the verify scripts install it: what `Chain::spawn` and a
+/// `Scanner` take, for a test that sets up its own chain.
+pub fn helper() -> PathBuf {
     target().join(format!("plughost/bin/plughost{EXE_SUFFIX}"))
 }
 
@@ -311,8 +312,9 @@ impl<'a> Play<'a> {
         }
     }
 
-    /// The host's notes and MIDI, on the chain's event input, in the order of their offsets from the first frame
-    /// played, each before `frames`. Each block takes those of its frames: a block of no frames takes none.
+    /// The host's notes and MIDI, on the chain's event input, at their offsets from the first frame played, each before
+    /// `frames`. Each block takes those of its frames, in the order of their offsets, those at one offset in the order
+    /// given.
     pub fn events(self, events: &'a Events) -> Self {
         Self {
             events: Some(events),
@@ -321,12 +323,15 @@ impl<'a> Play<'a> {
     }
 
     /// The host's automation of the first slot's parameters: each change a parameter's numeric id, the frame it takes
-    /// effect at, and its normalized value, in the order of their frames.
+    /// effect at, before `frames`, and its normalized value. Each block takes those of its frames, in the order of their
+    /// frames, those at one frame in the order given.
     pub fn automation(self, automation: &'a [(u32, usize, f64)]) -> Self {
         Self { automation, ..self }
     }
 
-    /// The blocks' lengths, adding up to `frames`, any of them 0 and none over `BLOCK`, in place of blocks of `BLOCK`.
+    /// The blocks' lengths, adding up to `frames`, none over `BLOCK`, in place of blocks of `BLOCK`. A length may be 0,
+    /// but plughost never calls the plugin for a block of no frames: such a block processes nothing and takes no
+    /// events, and the plugin sees the blocks around it as one after the other.
     pub fn blocks(self, lengths: &'a [usize]) -> Self {
         Self {
             blocks: Some(lengths),
@@ -343,6 +348,11 @@ impl<'a> Play<'a> {
                     self.frames,
                     "{}",
                     errors::BLOCKS_PLAYED
+                );
+                assert!(
+                    lengths.iter().all(|&length| length <= BLOCK),
+                    "{}",
+                    errors::BLOCK_LENGTH
                 );
                 lengths.to_vec()
             }
@@ -632,31 +642,41 @@ impl Plugin {
     /// Plays `channels`, one for each of the main buses' channels and as long as each other, block by block; every
     /// channel out.
     pub fn play_channels(&mut self, channels: &[Vec<f32>]) -> Vec<Vec<f32>> {
+        assert_eq!(channels.len(), self.inputs, "{}", errors::CHANNELS_PLAYED);
         let frames = channels.first().map_or(0, Vec::len);
         self.play_with(Play::new(frames).input(channels)).channels
     }
 
-    /// Plays `samples` as `play` does, with `key`, one channel as long for each of the key's channels; every channel
-    /// out.
+    /// Plays `samples` as `play` does, with `key`, one channel at least as long for each of the key's channels, of
+    /// which it plays as many frames as `samples` has; every channel out.
     pub fn play_keyed(&mut self, samples: &[f32], key: &[Vec<f32>]) -> Vec<Vec<f32>> {
         let input = vec![samples.to_vec(); self.inputs];
-        self.play_with(Play::new(samples.len()).input(&input).key(key))
+        let key: Vec<Vec<f32>> = key
+            .iter()
+            .map(|channel| channel[..samples.len()].to_vec())
+            .collect();
+        self.play_with(Play::new(samples.len()).input(&input).key(&key))
             .channels
     }
 
     /// Plays `samples` as `play` does, the host automating the parameters as `automation` says: each change a
     /// parameter's numeric id, the frame of `samples` it takes effect at, and its normalized value, in the order of
-    /// their frames.
+    /// their frames. A change at a frame past `samples` is not played.
     pub fn play_automated(
         &mut self,
         samples: &[f32],
         automation: &[(u32, usize, f64)],
     ) -> Vec<f32> {
         let input = vec![samples.to_vec(); self.inputs];
+        let automation: Vec<(u32, usize, f64)> = automation
+            .iter()
+            .copied()
+            .filter(|&(_, frame, _)| frame < samples.len())
+            .collect();
         let mut played = self.play_with(
             Play::new(samples.len())
                 .input(&input)
-                .automation(automation),
+                .automation(&automation),
         );
         played.channels.swap_remove(0)
     }
@@ -670,9 +690,9 @@ impl Plugin {
         self.try_play_with(play).expect(errors::PLUGIN_PROCESSES)
     }
 
-    /// Plays `play` block by block; what the chain gave back, or the error of the first block that failed. A block
-    /// that fails leaves the chain refusing the next until it is reset, as plughost does when the events a slot takes
-    /// outgrow a block's.
+    /// Plays `play` block by block; what the chain gave back, or the error of the first block that failed, after which
+    /// it plays no more. What a failed block leaves of the chain is plughost's: a block whose events outgrow those a
+    /// later slot takes leaves the chain refusing the blocks after it until it is reset (`Chain::reset`).
     ///
     /// # Errors
     ///
@@ -680,8 +700,9 @@ impl Plugin {
     ///
     /// # Panics
     ///
-    /// If `play`'s input or key is not a channel as long as the play for each of the buses', or its blocks do not
-    /// add up to it.
+    /// If `play`'s input or key is not a channel as long as the play for each of the buses', an event or a change of
+    /// its automation is at or past its frames, or the blocks it names do not add up to its frames or one is longer
+    /// than `BLOCK`.
     pub fn try_play_with(&mut self, play: Play<'_>) -> Result<Played, plughost::Error> {
         let frames = play.frames;
         let silence;
@@ -700,12 +721,19 @@ impl Plugin {
             "{}",
             errors::CHANNELS_PLAYED
         );
-        let none = Events::new();
-        let events = play.events.unwrap_or(&none);
+        let mut events = play.events.cloned().unwrap_or_default();
+        events.sort_by_offset();
         assert!(
             events.iter().all(|event| event.offset < frames),
             "{}",
             errors::EVENTS_PLAYED
+        );
+        let mut automation = play.automation.to_vec();
+        automation.sort_by_key(|&(_, frame, _)| frame);
+        assert!(
+            automation.iter().all(|&(_, frame, _)| frame < frames),
+            "{}",
+            errors::AUTOMATION_PLAYED
         );
         let mut played = Played {
             channels: vec![Vec::with_capacity(frames); self.outputs],
@@ -713,6 +741,7 @@ impl Plugin {
             slot_events: Vec::new(),
         };
         let mut produced = Events::for_block();
+        let (mut next_event, mut next_change) = (0, 0);
         let mut start = 0;
         for length in play.lengths() {
             let end = start + length;
@@ -723,10 +752,11 @@ impl Plugin {
                 .collect();
             let mut buffers = vec![vec![0.0; length]; self.outputs];
             let mut out: Vec<&mut [f32]> = buffers.iter_mut().map(Vec::as_mut_slice).collect();
-            let changes: Vec<AutomationEvent> = play
-                .automation
+            let taken_changes =
+                automation[next_change..].partition_point(|&(_, frame, _)| frame < end);
+            let changes: Vec<AutomationEvent> = automation
+                [next_change..next_change + taken_changes]
                 .iter()
-                .filter(|(_, frame, _)| (start..end).contains(frame))
                 .map(|&(id, frame, value)| {
                     AutomationEvent::new(
                         0,
@@ -734,14 +764,13 @@ impl Plugin {
                     )
                 })
                 .collect();
+            next_change += taken_changes;
             let mut taken = Events::new();
-            for event in events
-                .iter()
-                .filter(|event| (start..end).contains(&event.offset))
-            {
+            while let Some(event) = events.get(next_event).filter(|event| event.offset < end) {
                 taken
                     .push(event.at(event.offset - start))
                     .expect(errors::EVENTS_PLAYED);
+                next_event += 1;
             }
             let context =
                 BlockContext::new(length).with_transport(Transport::new(start as i64, true));

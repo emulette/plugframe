@@ -6,10 +6,9 @@ use plugframe_example_chords::{CHORD, Chords};
 use plugframe_test_host::plughost::{
     BlockContext, Event, EventData, Events, Layout, Note, Transport,
 };
-use plugframe_test_host::{BLOCK, Bundle, Format, Plugin as Hosted, errors};
-use plugframe_vst3::Vst3Plugin;
+use plugframe_test_host::{BLOCK, Bundle, Format, Plugin as Hosted, errors, reference};
 
-use crate::bundles::{instrument_chain, reference};
+use crate::bundles::instrument_chain;
 
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Chords",
@@ -23,8 +22,6 @@ const SYNTH: Bundle = Bundle {
     clap_id: "dev.plugframe.example.synth",
     au_unit: "aumu:PfSy:Pfrm",
 };
-/// The synth's `Vst3Plugin::CLASS_ID`: one test binary cannot link both plugins, whose exports have the same names.
-const SYNTH_CLASS_ID: [u32; 4] = [0x5046_5359, 0x4E54_0001, 0x5E0A_C2D7, 0x41B9_8F63];
 
 /// The middle C.
 const C4: u8 = 60;
@@ -150,10 +147,7 @@ pub fn other_events_pass_on_as_they_came(format: Format) {
 /// instrument: the synth plays the chord, and plughost reads what the chords sent it.
 pub fn the_chords_play_the_synth(format: Format) {
     let (mut chain, config) = instrument_chain(
-        &[
-            reference(&BUNDLE, format, Chords::CLASS_ID),
-            reference(&SYNTH, format, SYNTH_CLASS_ID),
-        ],
+        &[reference(&BUNDLE, format), reference(&SYNTH, format)],
         &[Layout::None, Layout::Stereo],
     );
     chain

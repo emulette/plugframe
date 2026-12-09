@@ -6,10 +6,9 @@ use plugframe_test_host::plughost::{
     BlockContext, Chain, Event, EventData, Events, ExpressionKind, Layout, Note, NoteExpression,
     Transport,
 };
-use plugframe_test_host::{BLOCK, Bundle, Format, SAMPLE_RATE, errors};
-use plugframe_vst3::Vst3Plugin;
+use plugframe_test_host::{BLOCK, Bundle, Format, SAMPLE_RATE, errors, reference};
 
-use crate::bundles::{instrument_chain, reference};
+use crate::bundles::instrument_chain;
 
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Synth",
@@ -27,10 +26,7 @@ const A4: u8 = 69;
 /// The synth in a chain of its own, its output stereo and without an input, as an instrument track has it, playing a
 /// sine that rises in 1 ms.
 fn synth(format: Format) -> Chain {
-    let (mut chain, config) = instrument_chain(
-        &[reference(&BUNDLE, format, Synth::CLASS_ID)],
-        &[Layout::Stereo],
-    );
+    let (mut chain, config) = instrument_chain(&[reference(&BUNDLE, format)], &[Layout::Stereo]);
     chain.prepare_audio(&config).expect(errors::PLUGIN_LOADS);
     set(&mut chain, format, WAVEFORM.index(), 0.0);
     set(&mut chain, format, ATTACK.index(), 1.0);
