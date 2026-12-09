@@ -9,59 +9,109 @@ use clack_plugin::host::HostSharedHandle;
 
 use crate::errors;
 
-/// How long the instance, as it goes, waits for a call asking the host to finish. A host's `request_callback` returns
-/// without waiting for its main thread, as CLAP's thread-safe calls do; one that waits for a lock its main thread holds
-/// as it destroys the instance would never let the wait end.
+/// How long the instance, as it goes, waits for a call within the host's `request_callback` to return. A host's
+/// `request_callback` returns without waiting for its main thread, as CLAP's thread-safe calls do; one that waits for a
+/// lock its main thread holds as it destroys the instance would never let the wait end.
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
 
 /// What asks the host for a call on its main thread, from any thread, while the instance lives: once the instance goes,
-/// a call asks nothing, and the instance waits, for at most `CLOSE_WAIT`, for a call that is asking to finish before
-/// the host it names is released. A call still under way after that is within the host's own `request_callback`:
-/// clack reads the host's function and calls it, and touches no host memory once the call starts. The call is made on
-/// a `Waking` that the notifier's wake, which holds an `Arc` of it, keeps alive.
+/// a call asks nothing. A call that sees the instance live reads the host's `request_callback` while it counts as
+/// asking, and counts as entered before it stops. The instance, as it goes, waits without limit for no call to be
+/// asking, which lasts a few instructions and takes no lock, then for at most `CLOSE_WAIT` for no call to be entered,
+/// before the host it names is released. A call still entered after that has read all it reads of the host's memory
+/// and runs only the host's own `request_callback`. The call is made on a `Waking` that the notifier's wake, which
+/// holds an `Arc` of it, keeps alive.
 pub(crate) struct Waking {
     host: HostSharedHandle<'static>,
     /// The instance lives.
     live: AtomicBool,
-    /// The calls asking now.
+    /// The calls that may see the instance live and read the host's `request_callback`.
     asking: AtomicUsize,
+    /// The calls that read the host's `request_callback` and call it.
+    entered: AtomicUsize,
+}
+
+/// A call counted as asking, from before it sees whether the instance lives until it has read the host's
+/// `request_callback`.
+struct Asking<'a>(&'a Waking);
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.0.asking.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A call counted as entered, from before it stops counting as asking until the host's `request_callback` returns.
+struct Entered<'a>(&'a Waking);
+
+impl Drop for Entered<'_> {
+    fn drop(&mut self) {
+        self.0.entered.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Waking {
-    /// Asks `host`, which must stay valid until `close` returns, as far as this reads it: a call `close` stops waiting
-    /// for is within the host's own `request_callback`, which clack reads `host` no more for.
+    /// Asks `host`, which must stay valid until `close` returns: no call reads it after that.
     pub(crate) fn new(host: HostSharedHandle<'static>) -> Arc<Self> {
         Arc::new(Self {
             host,
             live: AtomicBool::new(true),
             asking: AtomicUsize::new(0),
+            entered: AtomicUsize::new(0),
         })
     }
 
     /// Asks the host for a call on its main thread, while the instance lives.
     pub(crate) fn wake(&self) {
+        let Some(asking) = self.ask() else {
+            return;
+        };
+        let host = self.host.as_raw();
+        let Some(request_callback) = host.request_callback else {
+            return;
+        };
+        let host = std::ptr::from_ref(host);
+        let _entered = self.enter(asking);
+        // SAFETY: the host gives `request_callback` for its `clap_host`, `host`, and CLAP lets any thread call it. Both
+        // were read while the call counted as asking, which `close` waits for before the host is released; the call
+        // reads neither.
+        unsafe { request_callback(host) }
+    }
+
+    /// The call, counted as asking, if the instance lives.
+    fn ask(&self) -> Option<Asking<'_>> {
         // Counted before the instance is seen to live, so that `close`, which marks it gone before it waits for the
         // count to fall, either waits for this call or is seen by it.
         self.asking.fetch_add(1, Ordering::SeqCst);
-        if self.live.load(Ordering::SeqCst) {
-            self.host.request_callback();
-        }
-        self.asking.fetch_sub(1, Ordering::SeqCst);
+        let asking = Asking(self);
+        self.live.load(Ordering::SeqCst).then_some(asking)
     }
 
-    /// Marks the instance gone, and waits for a call asking now to finish, for at most `CLOSE_WAIT`: after it, no call
-    /// reaches the host but one the host kept waiting, which is logged.
+    /// The call `asking`, counted as entered before it stops counting as asking, so that `close`, which waits for no
+    /// call to be asking before it waits for none to be entered, sees it as one or the other.
+    fn enter(&self, asking: Asking<'_>) -> Entered<'_> {
+        self.entered.fetch_add(1, Ordering::SeqCst);
+        drop(asking);
+        Entered(self)
+    }
+
+    /// Marks the instance gone, waits for no call to be asking, and for a call within the host's `request_callback` to
+    /// return, for at most `CLOSE_WAIT`: after it, no call reads the host, and one the host keeps is logged.
     pub(crate) fn close(&self) {
         if !self.close_within(CLOSE_WAIT) {
             log::warn!("{}", errors::WAKING_UNFINISHED);
         }
     }
 
-    /// Marks the instance gone, and waits for a call asking now to finish, for at most `wait`; whether none is left.
+    /// Marks the instance gone, waits for no call to be asking, and for no call to be entered, for at most `wait`;
+    /// whether none is.
     fn close_within(&self, wait: Duration) -> bool {
         self.live.store(false, Ordering::SeqCst);
-        let deadline = Instant::now() + wait;
         while self.asking.load(Ordering::SeqCst) != 0 {
+            std::thread::yield_now();
+        }
+        let deadline = Instant::now() + wait;
+        while self.entered.load(Ordering::SeqCst) != 0 {
             if Instant::now() >= deadline {
                 return false;
             }
@@ -148,5 +198,26 @@ mod tests {
         RELEASED.store(true, Ordering::SeqCst);
         asking.join().expect(crate::errors::TEST_PANICS);
         assert!(waking.close_within(Duration::ZERO), "the call ended");
+    }
+
+    #[test]
+    fn closing_waits_without_limit_for_a_call_that_has_not_read_the_host() {
+        // SAFETY: the host is a static, valid for the test.
+        let waking = Waking::new(unsafe { HostSharedHandle::from_raw(NonNull::from(&HOST)) });
+        // A call that saw the instance live, and has yet to read the host's `request_callback`.
+        let asking = waking.ask().expect(crate::errors::TEST_PANICS);
+        let other = Arc::clone(&waking);
+        let closing = std::thread::spawn(move || other.close_within(Duration::ZERO));
+        while waking.live.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        assert!(
+            !closing.is_finished(),
+            "the host is not released while a call may read it"
+        );
+        let entered = waking.enter(asking);
+        drop(entered);
+        assert!(closing.join().expect(crate::errors::TEST_PANICS));
+        assert!(waking.ask().is_none(), "the instance is gone");
     }
 }
