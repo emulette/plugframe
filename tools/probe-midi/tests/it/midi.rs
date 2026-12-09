@@ -7,9 +7,7 @@ use plugframe::{Param, Parameter, Plugin};
 use plugframe_probe_midi::{DELAY, ECHO, ProbeMidi, TRANSPOSE};
 
 use plugframe_test_host::plughost::{Event, EventData, Events, Layout};
-use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, errors, skip};
-
-use crate::skipped;
+use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, errors};
 
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Probe MIDI",
@@ -278,11 +276,11 @@ pub fn bypassed_the_events_pass_on_delayed_and_the_notes_left_playing_end(format
     );
 }
 
-pub fn a_block_of_no_frames_carries_its_events(format: Format) {
-    // A block of no frames between two keeps what the plugin is to send later.
+pub fn a_block_of_no_frames_keeps_what_the_plugin_sends_later(format: Format) {
+    // plughost never calls the plugin for a block of no frames: between two, it keeps what the plugin is to send
+    // later.
     let mut plugin = delayed(format);
     let played = events(&[Event::note_on(500, 0, 60, 100)]);
     let output = plugin.play_with(Play::new(LENGTH).events(&played).blocks(&[BLOCK, 0, BLOCK]));
     assert_eq!(heard(&output.events), [note_on(564, 60, 100)]);
-    skip(skipped::NO_EVENTS_IN_NO_FRAMES);
 }

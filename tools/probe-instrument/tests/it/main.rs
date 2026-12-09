@@ -7,6 +7,7 @@
 
 mod chain;
 mod instrument;
+#[cfg(target_os = "macos")]
 mod skipped;
 
 use std::process::ExitCode;
@@ -19,8 +20,8 @@ const TESTS: &[Test] = &[
         instrument::notes_play_from_their_frames_around_an_automation_split,
     ),
     (
-        "a_block_of_no_frames_carries_its_events",
-        instrument::a_block_of_no_frames_carries_its_events,
+        "a_block_of_no_frames_leaves_the_notes_held_playing",
+        instrument::a_block_of_no_frames_leaves_the_notes_held_playing,
     ),
     (
         "a_mono_key_reaches_the_plugin",
@@ -57,18 +58,6 @@ const TESTS: &[Test] = &[
     (
         "a_setting_changed_outside_the_editor_marks_the_state_changed",
         instrument::a_setting_changed_outside_the_editor_marks_the_state_changed,
-    ),
-    (
-        "all_notes_off_and_a_choke_end_the_notes_held",
-        instrument::all_notes_off_and_a_choke_end_the_notes_held,
-    ),
-    (
-        "a_note_off_of_an_id_alone_ends_that_note",
-        instrument::a_note_off_of_an_id_alone_ends_that_note,
-    ),
-    (
-        "a_note_held_keeps_the_plugin_awake",
-        instrument::a_note_held_keeps_the_plugin_awake,
     ),
     (
         "a_midi_effect_s_notes_play_the_instrument_after_it",

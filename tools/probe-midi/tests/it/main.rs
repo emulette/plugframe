@@ -5,7 +5,6 @@
 //! every test in turn, each for every format.
 
 mod midi;
-mod skipped;
 
 use std::process::ExitCode;
 
@@ -41,8 +40,8 @@ const TESTS: &[Test] = &[
         midi::bypassed_the_events_pass_on_delayed_and_the_notes_left_playing_end,
     ),
     (
-        "a_block_of_no_frames_carries_its_events",
-        midi::a_block_of_no_frames_carries_its_events,
+        "a_block_of_no_frames_keeps_what_the_plugin_sends_later",
+        midi::a_block_of_no_frames_keeps_what_the_plugin_sends_later,
     ),
 ];
 

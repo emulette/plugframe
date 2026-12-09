@@ -14,9 +14,7 @@ use plugframe_test_host::plughost::{
     Event, EventData, Events, ExpressionKind, Layout, Note, NoteExpression, ParameterEvent,
     StatePurpose,
 };
-use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, skip};
-
-use crate::skipped;
+use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE};
 
 pub const BUNDLE: Bundle = Bundle {
     name: "plugframe Probe Instrument",
@@ -104,8 +102,9 @@ pub fn notes_play_from_their_frames_around_an_automation_split(format: Format) {
     });
 }
 
-pub fn a_block_of_no_frames_carries_its_events(format: Format) {
-    // A block of no frames between two leaves the notes held playing.
+pub fn a_block_of_no_frames_leaves_the_notes_held_playing(format: Format) {
+    // plughost never calls the plugin for a block of no frames: between two, it leaves the notes held playing from
+    // their frames.
     let mut plugin = instrument(format);
     let played = events(&[
         Event::note_on(500, 0, 60, 127),
@@ -119,7 +118,6 @@ pub fn a_block_of_no_frames_carries_its_events(format: Format) {
             0.0
         }
     });
-    skip(skipped::NO_EVENTS_IN_NO_FRAMES);
 }
 
 /// A ramp from 0 by 1/1000 a sample, a channel's, offset by `channel` tenths.
@@ -172,7 +170,7 @@ pub fn a_stereo_key_reaches_the_plugin(format: Format) {
 pub fn note_expressions_shape_the_note_of_their_id(format: Format) {
     #[cfg(target_os = "macos")]
     if matches!(format, Format::Au) {
-        skip(skipped::AU_MIDI_ALONE);
+        plugframe_test_host::skip(crate::skipped::AU_MIDI_ALONE);
     }
     let mut plugin = instrument(format);
     let note = |velocity| Note::new(0, 60, velocity).with_id(7);
@@ -370,13 +368,15 @@ pub fn an_edit_outside_the_editor_reaches_the_host_as_a_gesture(format: Format) 
 
 pub fn a_setting_changed_outside_the_editor_marks_the_state_changed(format: Format) {
     let mut plugin = instrument(format);
-    // Nothing marks the state changed before the controller does.
-    plugin.play_with(Play::new(BLOCK));
-    let before = plugin
-        .chain
-        .take_parameter_events(0)
-        .expect(errors::EVENTS_READ)
-        .events;
+    // Nothing marks the state changed before the quiet controller does: not the plugin's setting up, nor an edit.
+    // The edit reaches the host on its main thread as a notice does, so once the edit has, a notice from before
+    // would have too.
+    let gain_id = u64::from(parameter(GAIN).numeric_id());
+    let edit = events(&[Event::control_change(0, 0, REMOTE_CONTROLLER, 127)]);
+    plugin.play_with(Play::new(BLOCK).events(&edit));
+    let before = told(&mut plugin, |events| {
+        events.contains(&ParameterEvent::EndEdit { id: gain_id })
+    });
     assert!(
         !before.contains(&ParameterEvent::Dirty { dirty: true }),
         "{before:?}"
@@ -387,31 +387,10 @@ pub fn a_setting_changed_outside_the_editor_marks_the_state_changed(format: Form
     told(&mut plugin, |events| {
         events.contains(&ParameterEvent::Dirty { dirty: true })
     });
-    let expected = level(60) * QUIET_LEVEL;
+    let expected = level(60) * gain(REMOTE_GAIN) * QUIET_LEVEL;
     let actual = middle_c(&mut plugin);
     assert!(
         (actual - expected).abs() < 1e-6,
         "{actual} is not {expected}"
     );
-}
-
-pub fn all_notes_off_and_a_choke_end_the_notes_held(format: Format) {
-    skip(match format {
-        Format::Clap => skipped::CLAP_NOTES_BY_KEY,
-        _ => skipped::CLAP_ONLY,
-    })
-}
-
-pub fn a_note_off_of_an_id_alone_ends_that_note(format: Format) {
-    skip(match format {
-        Format::Clap => skipped::CLAP_NOTES_BY_KEY,
-        _ => skipped::CLAP_ONLY,
-    })
-}
-
-pub fn a_note_held_keeps_the_plugin_awake(format: Format) {
-    skip(match format {
-        Format::Clap => skipped::CLAP_SLEEP_UNSEEN,
-        _ => skipped::CLAP_ONLY,
-    })
 }

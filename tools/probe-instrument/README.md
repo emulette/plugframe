@@ -59,3 +59,6 @@ sleep only once every note has ended.
 
 Bitwig Studio (CLAP): a note's pitch expression from the note editor bends that note alone; a note off of its id alone
 ends it.
+
+plughost addresses each CLAP note event by its port, channel and key, sends no choke and reads no process status, so
+only these hosts show the all-notes-off, the choke, the note off of an id alone and the sleep.
