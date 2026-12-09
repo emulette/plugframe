@@ -45,6 +45,7 @@ use std::sync::Arc;
 use crate::block::Transport;
 use crate::editor::{EditorContext, HostEdits, NoHost};
 use crate::errors;
+use crate::event::{Event, EventBuffer};
 use crate::layout::{Buses, Layout};
 use crate::notifier::Notice;
 use crate::parameters::Parameters;
@@ -60,7 +61,8 @@ use crate::wrapper::{Active, Instance, Processing};
 pub struct TestHost<P: Plugin> {
     instance: Instance<P>,
     host: Rc<dyn HostEdits>,
-    /// The processor, from `activate` to `deactivate`, and the mode processing was set up in.
+    /// The processor, from `activate` to `deactivate`, and the mode its blocks are processed in: the one processing was
+    /// set up in, until `set_mode`.
     active: RefCell<Option<(Active<P>, ProcessMode)>>,
 }
 
@@ -225,6 +227,55 @@ impl<P: Plugin> TestHost<P> {
         active.process(channels, &self.instance.parameters, transport, *mode);
     }
 
+    /// Processes a block of `frames` frames as `process` does, `channels` in place, with the main input `input`, where
+    /// its layout is not the output's (`Setup::input`; `None` for none, as a host that gives none), and the host's
+    /// `events`, at their offsets from the block's first frame; what the block sent, for a plugin that sends events
+    /// (`Plugin::MIDI_OUTPUT`), with how many were dropped. A plugin without audio, a MIDI effect, has no channels: its
+    /// blocks are `frames` long alone. A plugin that takes no events (`Plugin::MIDI_INPUT` false) gets none, as from
+    /// every host, and `input` is not read where the channels hold the input. Nothing is processed, or sent, while the
+    /// instance is not active.
+    pub fn process_events(
+        &self,
+        frames: usize,
+        channels: &mut [&mut [f32]],
+        input: Option<&[&[f32]]>,
+        events: &[Event<'_>],
+        transport: Transport,
+    ) -> EventBuffer {
+        let mut sent = EventBuffer::new();
+        let mut active = self.active.borrow_mut();
+        let Some((active, mode)) = &mut *active else {
+            return sent;
+        };
+        active.hold_key(None);
+        active.hold_input(input);
+        for &event in events {
+            active.push_event(event);
+        }
+        active.process_frames(
+            frames,
+            channels,
+            &self.instance.parameters,
+            transport,
+            *mode,
+        );
+        for event in active.output_events() {
+            sent.push(event);
+        }
+        sent.count_dropped(active.dropped_events());
+        sent
+    }
+
+    /// Processes the blocks from now on in `mode`, as a host whose mode changes from block to block gives it, as one
+    /// that bounces while it plays in real time: `Block::mode` gives it, while the set-up's (`Setup::mode`), and the
+    /// latency and the tail with it, stay those `activate` set up. Until the next `activate`; nothing while the instance
+    /// is not active.
+    pub fn set_mode(&self, mode: ProcessMode) {
+        if let Some((_, active_mode)) = &mut *self.active.borrow_mut() {
+            *active_mode = mode;
+        }
+    }
+
     /// Sets the parameter at `index`, an index or a `Param`, to `normalized` from frame `frame` of the next block on, as
     /// a host's automation within a block does; at once while the instance is not active.
     pub fn change_at(&self, index: impl Into<usize>, frame: usize, normalized: f64) {
@@ -383,6 +434,7 @@ mod tests {
 
     use super::*;
     use crate::block::Block;
+    use crate::event::{Message, Note};
     use crate::notifier::HostNotifier;
     use crate::param::Param;
     use crate::parameter::{Automation, Parameter, Range};
@@ -920,5 +972,283 @@ mod tests {
         assert!(host.take_notices().is_empty());
         assert!(host.update_latency());
         assert_eq!(host.latency(), 64);
+    }
+
+    /// Plays each note at its velocity from its frame on until it ends, on every channel, adding the input's first
+    /// channel where it has one; notes each block's mode.
+    struct Voice {
+        level: f32,
+        modes: Arc<Mutex<Vec<ProcessMode>>>,
+    }
+
+    impl Processor for Voice {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            if let Ok(mut modes) = self.modes.lock() {
+                modes.push(block.mode());
+            }
+            let input = block.input().first().copied();
+            let events = block.events();
+            let mut events = events.iter().peekable();
+            for frame in 0..block.frames() {
+                while let Some(event) = events.next_if(|event| event.offset <= frame) {
+                    match event.message {
+                        Message::NoteOn(note) => self.level = note.velocity,
+                        Message::NoteOff(_) => self.level = 0.0,
+                        _ => {}
+                    }
+                }
+                let dry = input.map_or(0.0, |input| input[frame]);
+                for channel in block.channels() {
+                    channel[frame] = self.level + dry;
+                }
+            }
+        }
+
+        fn reset(&mut self) {
+            self.level = 0.0;
+        }
+    }
+
+    /// An instrument of `Voice`, stereo or mono; or, as an effect, mono in and stereo out.
+    struct Synth {
+        modes: Arc<Mutex<Vec<ProcessMode>>>,
+    }
+
+    impl Plugin for Synth {
+        const NAME: &'static str = "Synth";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+        const BUSES: &'static [Buses] = &[
+            Buses::instrument(Layout::Stereo),
+            Buses::instrument(Layout::Mono),
+        ];
+        const MIDI_INPUT: bool = true;
+        type Processor = Voice;
+
+        fn new() -> Self {
+            Synth {
+                modes: Arc::default(),
+            }
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Voice, PluginError> {
+            Ok(Voice {
+                level: 0.0,
+                modes: Arc::clone(&self.modes),
+            })
+        }
+
+        fn latency(&self, setup: &Setup, _parameters: &Parameters) -> u32 {
+            match setup.mode {
+                ProcessMode::Offline => 0,
+                _ => 16,
+            }
+        }
+    }
+
+    #[test]
+    fn an_instrument_plays_the_notes_it_is_given_from_silent_channels() {
+        let host = TestHost::<Synth>::new();
+        assert_eq!(
+            host.editor_context()
+                .setup()
+                .map(|setup| (setup.input, setup.layout)),
+            None
+        );
+        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
+        let setup = host.editor_context().setup();
+        assert_eq!(
+            setup.map(|setup| (setup.input, setup.layout)),
+            Some((None, Layout::Stereo))
+        );
+        let (mut left, mut right) = ([9.0f32; 6], [9.0f32; 6]);
+        let events = [
+            Event::new(2, Message::NoteOn(Note::new(0, 60, 0.5))),
+            Event::new(4, Message::NoteOff(Note::new(0, 60, 0.0))),
+        ];
+        let sent = host.process_events(
+            6,
+            &mut [&mut left, &mut right],
+            None,
+            &events,
+            Transport::default(),
+        );
+        assert_eq!(left, [0.0, 0.0, 0.5, 0.5, 0.0, 0.0]);
+        assert_eq!(right, left);
+        assert!(sent.events().is_empty(), "an instrument sends nothing");
+        // Bypassed, an instrument is silent.
+        host.parameters()
+            .set_normalized(host.parameters().bypass_index(), 1.0);
+        let mut mono = [9.0f32; 4];
+        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
+        let events = [Event::new(0, Message::NoteOn(Note::new(0, 60, 1.0)))];
+        host.process_events(4, &mut [&mut mono], None, &events, Transport::default());
+        assert_eq!(mono, [0.0; 4]);
+    }
+
+    #[test]
+    fn a_block_s_mode_is_the_host_s_while_the_latency_stays_the_set_up_s() {
+        let host = TestHost::<Synth>::new().with_buses(Buses::instrument(Layout::Mono));
+        assert_eq!(
+            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
+            Some(16)
+        );
+        let mut samples = [0.0f32; 4];
+        host.process(&mut [&mut samples], Transport::default());
+        host.set_mode(ProcessMode::Offline);
+        host.process(&mut [&mut samples], Transport::default());
+        assert_eq!(
+            *host.plugin().modes.lock().expect(errors::TEST_LOCK),
+            [ProcessMode::Realtime, ProcessMode::Offline]
+        );
+        assert_eq!(
+            host.editor_context().setup().map(|setup| setup.mode),
+            Some(ProcessMode::Realtime)
+        );
+        assert_eq!(host.latency(), 16);
+        assert!(!host.latency_changes());
+    }
+
+    #[test]
+    #[should_panic(expected = "does not take the pair of buses")]
+    fn a_pair_of_buses_the_plugin_does_not_take_is_refused() {
+        let _host = TestHost::<Synth>::new().with_buses(Buses::effect(Layout::Stereo));
+    }
+
+    /// `Voice` with a mono input and a stereo output.
+    struct Widening;
+
+    impl Plugin for Widening {
+        const NAME: &'static str = "Widening";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+        const BUSES: &'static [Buses] = &[
+            Buses::effect(Layout::Stereo),
+            Buses::new(Layout::Mono, Layout::Stereo),
+        ];
+        type Processor = Voice;
+
+        fn new() -> Self {
+            Widening
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Voice, PluginError> {
+            Ok(Voice {
+                level: 0.0,
+                modes: Arc::default(),
+            })
+        }
+    }
+
+    #[test]
+    fn an_effect_s_input_of_another_layout_reaches_the_processor_apart() {
+        let host = TestHost::<Widening>::new().with_buses(Buses::new(Layout::Mono, Layout::Stereo));
+        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
+        let input = [1.0f32, 2.0, 3.0];
+        let (mut left, mut right) = (input, [9.0f32; 3]);
+        host.process_events(
+            3,
+            &mut [&mut left, &mut right],
+            Some(&[&input]),
+            &[Event::new(0, Message::NoteOn(Note::new(0, 60, 1.0)))],
+            Transport::default(),
+        );
+        assert_eq!((left, right), (input, input), "it takes no events");
+    }
+
+    /// Sends each event an octave up, and system exclusive data as it is.
+    struct Transposing;
+
+    impl Processor for Transposing {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            for event in block.events() {
+                let message = match event.message {
+                    Message::NoteOn(note) => {
+                        Message::NoteOn(Note::new(note.channel, note.key + 12, note.velocity))
+                    }
+                    other => other,
+                };
+                block.send(Event::new(event.offset, message));
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    struct Transpose;
+
+    impl Plugin for Transpose {
+        const NAME: &'static str = "Transpose";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+        const BUSES: &'static [Buses] = &[Buses::NONE];
+        const MIDI_INPUT: bool = true;
+        const MIDI_OUTPUT: bool = true;
+        type Processor = Transposing;
+
+        fn new() -> Self {
+            Transpose
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Transposing, PluginError> {
+            Ok(Transposing)
+        }
+
+        fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
+            parameters.value(DELAY) as u32
+        }
+    }
+
+    #[test]
+    fn a_midi_effect_sends_its_events_and_bypassed_passes_the_host_s_on() {
+        let host = TestHost::<Transpose>::new();
+        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
+        let events = [
+            Event::new(1, Message::NoteOn(Note::new(0, 60, 1.0))),
+            Event::new(2, Message::SysEx(&[0xF0, 0x7E, 0xF7])),
+        ];
+        let sent = host.process_events(4, &mut [], None, &events, Transport::default());
+        assert_eq!(
+            sent.events().iter().collect::<Vec<_>>(),
+            [
+                Event::new(1, Message::NoteOn(Note::new(0, 60 + 12, 1.0))),
+                Event::new(2, Message::SysEx(&[0xF0, 0x7E, 0xF7])),
+            ]
+        );
+        assert_eq!(sent.dropped(), 0);
+        // Bypassed, lagging 2 samples: the host's events pass on as late.
+        host.parameters().set_plain(DELAY, 2.0);
+        host.parameters()
+            .set_normalized(host.parameters().bypass_index(), 1.0);
+        assert_eq!(
+            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
+            Some(2)
+        );
+        host.process_events(4, &mut [], None, &events[..1], Transport::default());
+        let sent = host.process_events(4, &mut [], None, &events, Transport::default());
+        assert_eq!(
+            sent.events().iter().collect::<Vec<_>>(),
+            [Event::new(3, Message::NoteOn(Note::new(0, 60, 1.0)))]
+        );
+        let sent = host.process_events(4, &mut [], None, &[], Transport::default());
+        assert_eq!(
+            sent.events().iter().collect::<Vec<_>>(),
+            [Event::new(0, Message::SysEx(&[0xF0, 0x7E, 0xF7]))]
+        );
     }
 }

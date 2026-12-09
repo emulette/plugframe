@@ -9,6 +9,12 @@
 //! plugframe adds the host bypass to every plugin: the processor keeps running, and while bypassed the output is the
 //! input delayed by the plugin's latency, crossfaded as the bypass switches. It saves the parameters in the state, with
 //! whatever the plugin keeps beside them, and tells the host when a parameter that changes the latency changes it.
+//!
+//! A plugin is an audio effect by default. One that lists its pairs of main input and output layouts (`Plugin::BUSES`)
+//! and takes or sends notes and MIDI (`Plugin::MIDI_INPUT`, `Plugin::MIDI_OUTPUT`) is an instrument, without an audio
+//! input, an effect controlled by MIDI, or a MIDI effect, without audio: its processor gets the host's events in each
+//! block (`Block::events`) and sends its own (`Block::send`), without allocating. Bypassed, an instrument is silent, a
+//! MIDI effect passes the host's events on delayed by the latency, and the notes the plugin left playing end.
 
 #![warn(missing_docs)]
 

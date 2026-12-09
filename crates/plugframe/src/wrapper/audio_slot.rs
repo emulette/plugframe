@@ -6,6 +6,7 @@ use std::thread;
 use atomic_refcell::AtomicRefCell;
 
 use crate::block::Transport;
+use crate::event::{Event, Events};
 use crate::parameters::Parameters;
 use crate::plugin::{ProcessMode, Processor};
 
@@ -101,6 +102,59 @@ impl<T: Processor> AudioSlot<T> {
             && let Some(active) = slot.as_mut()
         {
             active.process(channels, parameters, transport, mode);
+        }
+    }
+
+    /// On the audio thread: holds the main input's channels `input` for the next block, as `Bypassable::hold_input`
+    /// does, where the input has another layout than the output, copied out of the host's buffers before the output is
+    /// written; `None` for a block without an input. Nothing while processing is not active. Allocates nothing.
+    pub fn hold_input(&self, input: Option<&[&[f32]]>) {
+        if let Ok(mut slot) = self.0.try_borrow_mut()
+            && let Some(active) = slot.as_mut()
+        {
+            active.hold_input(input);
+        }
+    }
+
+    /// On the audio thread: gives the next block the host's `event`, at its offset from the block's first frame, as
+    /// `Bypassable::push_event` does; whether it was taken. False while processing is not active. Allocates nothing.
+    pub fn push_event(&self, event: Event<'_>) -> bool {
+        if let Ok(mut slot) = self.0.try_borrow_mut()
+            && let Some(active) = slot.as_mut()
+        {
+            active.push_event(event)
+        } else {
+            false
+        }
+    }
+
+    /// On the audio thread: processes a block of `frames` frames, `channels` in place, as `Bypassable::process_frames`
+    /// does, with what `hold_key`, `hold_input` and `push_event` held for it. Leaves them as they are while processing
+    /// is not active, or is being set up.
+    pub fn process_frames(
+        &self,
+        frames: usize,
+        channels: &mut [&mut [f32]],
+        parameters: &Parameters,
+        transport: Transport,
+        mode: ProcessMode,
+    ) {
+        if let Ok(mut slot) = self.0.try_borrow_mut()
+            && let Some(active) = slot.as_mut()
+        {
+            active.process_frames(frames, channels, parameters, transport, mode);
+        }
+    }
+
+    /// On the audio thread, after `process_frames`: `read` of the events the block sent, at their offsets from its
+    /// first frame (`Bypassable::output_events`); of none while processing is not active, or is being set up.
+    pub fn output_events<R>(&self, read: impl FnOnce(Events<'_>) -> R) -> R {
+        match self.0.try_borrow() {
+            Ok(slot) => read(
+                slot.as_ref()
+                    .map_or_else(Events::empty, Bypassable::output_events),
+            ),
+            Err(_) => read(Events::empty()),
         }
     }
 

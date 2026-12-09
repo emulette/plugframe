@@ -423,6 +423,17 @@ impl EventBuffer {
         self.dropped
     }
 
+    /// How many events it holds.
+    pub(crate) fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    /// The index of the first event from `from` on whose offset is `offset` or later; the buffer's length where none is.
+    pub(crate) fn index_from(&self, from: usize, offset: usize) -> usize {
+        let from = from.min(self.records.len());
+        from + self.records[from..].partition_point(|record| record.offset < offset)
+    }
+
     /// The events at `indices`, their offsets less `base` and at most `last`.
     pub(crate) fn window(
         &self,
@@ -436,6 +447,35 @@ impl EventBuffer {
             base,
             last,
         }
+    }
+
+    /// Takes away the first `count` events. Allocates nothing.
+    pub(crate) fn remove_front(&mut self, count: usize) {
+        let count = count.min(self.records.len());
+        let cut = self.records[count..]
+            .iter()
+            .find_map(Record::sysex_start)
+            .unwrap_or(self.sysex.len());
+        self.records.drain(..count);
+        self.sysex.copy_within(cut.., 0);
+        self.sysex.truncate(self.sysex.len() - cut);
+        for record in &mut self.records {
+            if let Stored::SysEx { start, .. } = &mut record.message {
+                *start -= cut;
+            }
+        }
+    }
+
+    /// Moves every event `frames` earlier, to its offset from a block that starts `frames` later; at 0 at the earliest.
+    pub(crate) fn advance(&mut self, frames: usize) {
+        for record in &mut self.records {
+            record.offset = record.offset.saturating_sub(frames);
+        }
+    }
+
+    /// Counts `count` events more as dropped.
+    pub(crate) fn count_dropped(&mut self, count: usize) {
+        self.dropped += count;
     }
 }
 
@@ -561,6 +601,10 @@ pub fn from_midi(bytes: &[u8]) -> Option<Message<'static>> {
 mod tests {
     use super::*;
 
+    fn offsets(events: Events<'_>) -> Vec<usize> {
+        events.iter().map(|event| event.offset).collect()
+    }
+
     fn note_on(offset: usize, key: u8) -> Event<'static> {
         Event::new(offset, Message::NoteOn(Note::new(0, key, 1.0)))
     }
@@ -601,6 +645,16 @@ mod tests {
                 Event::new(9, Message::SysEx(&[0xF0, 3, 0xF7])),
             ]
         );
+        buffer.remove_front(2);
+        buffer.advance(8);
+        let held: Vec<Event<'_>> = buffer.events().iter().collect();
+        assert_eq!(
+            held,
+            [
+                Event::new(0, Message::SysEx(&[0xF0, 1, 0xF7])),
+                Event::new(1, Message::SysEx(&[0xF0, 3, 0xF7])),
+            ]
+        );
     }
 
     #[test]
@@ -623,6 +677,17 @@ mod tests {
             buffer.push(note_on(0, 60)),
             "an event without data still fits"
         );
+    }
+
+    #[test]
+    fn a_window_counts_offsets_from_its_part_and_holds_later_ones_at_its_last_frame() {
+        let mut buffer = EventBuffer::new();
+        for offset in [1, 4, 6, 9] {
+            buffer.push(note_on(offset, 60));
+        }
+        let from = buffer.index_from(0, 4);
+        assert_eq!(from, 1);
+        assert_eq!(offsets(buffer.window(from..buffer.len(), 4, 3)), [0, 2, 3]);
     }
 
     #[test]

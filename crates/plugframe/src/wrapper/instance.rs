@@ -273,18 +273,17 @@ impl<P: Plugin> Instance<P> {
     ///
     /// An `Err` when processing was not set up, or the plugin's `Err` from `Plugin::processor`.
     pub fn activate(&self) -> Result<(Active<P>, u32), PluginError> {
-        let setup = self
-            .prepared()
-            .setup()
-            .ok_or(errors::PROCESSING_NOT_SET_UP)?;
+        let prepared = self.prepared();
+        let setup = prepared.setup().ok_or(errors::PROCESSING_NOT_SET_UP)?;
+        let buses = prepared.bus.buses;
         // The processor and its latency from the same values: a host or the editor may change them meanwhile.
         let parameters = self.parameters.snapshot();
         let latency = self.plugin.latency(&setup, &parameters);
         self.configured.tell_latency(latency);
         let processor = self.plugin.processor(&setup, &parameters)?;
-        let active = Bypassable::new(
+        let mut active = Bypassable::new(
             processor,
-            setup.layout.channels(),
+            buses.output().map_or(0, Layout::channels),
             setup.key.map_or(0, Layout::channels),
             latency,
             setup.max_frames,
@@ -293,10 +292,17 @@ impl<P: Plugin> Instance<P> {
         )
         .with_reset_request(self.reset_request.clone())
         .holding_values(parameters);
+        if buses.input() != buses.output() {
+            active = active.with_input_channels(buses.input().map_or(0, Layout::channels));
+        }
+        if P::MIDI_INPUT || P::MIDI_OUTPUT {
+            active = active.with_events(P::MIDI_INPUT, P::MIDI_OUTPUT);
+        }
         log::info!(
-            "processing set up: {} Hz, {:?}, blocks of up to {} frames, {:?}, latency {latency}",
+            "processing set up: {} Hz, {:?} in, {:?} out, blocks of up to {} frames, {:?}, latency {latency}",
             setup.sample_rate,
-            setup.layout,
+            buses.input(),
+            buses.output(),
             setup.max_frames,
             setup.mode
         );

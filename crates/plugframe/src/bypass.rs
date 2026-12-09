@@ -1,21 +1,32 @@
 //! The host bypass on the audio thread. The processor always runs, so that it is ready when the bypass ends, and each
-//! channel's input goes through a delay line as long as the latency. While bypassed, the output is that delayed
-//! input, so the latency the host compensates for stays the same; switching crossfades between the two.
+//! channel of the main input goes through a delay line as long as the latency. While bypassed, the output is that
+//! delayed input, so the latency the host compensates for stays the same; switching crossfades between the two. An
+//! input of another layout than the output's reaches the output as a mono input reaches every channel, and otherwise
+//! channel by channel, the output's channels past the input's silent; without an input, as an instrument's, a bypassed
+//! output is silence.
 //!
 //! A host's parameter change at a frame within the block splits the block there: the processor gets the part before
 //! it with the values before, and the part from it with the change, reading the parameters once a part.
 //!
 //! The key input, a sidechain, is held before the block is processed, copied out of the host's buffers before the
 //! output is written, as a host may give the key in a buffer it gives for the output too; each part gets the key's same
-//! frames, not delayed. A block splits
+//! frames, not delayed. A main input of another layout than the output's is held so too. A block splits
 //! at most `MAX_SPLITS` times; the changes after the last split take effect there, earlier than the host asked. Changes
 //! at the same frame are one split, and take effect in the order the host gave them.
+//!
+//! The host's events go to the part of the block they fall in, their offsets from the part's start; those at or past
+//! the block's end go to its last part, at its last frame. The events the processor sends come back at their offsets
+//! from the host block's start. While bypassed, the processor's events are dropped, and a plugin that sends events
+//! passes the host's on instead, delayed by the latency; one that takes events and sends none ignores them, as its
+//! output is its input. As the bypass switches, and as a block starts over, the output first ends each note it left
+//! playing.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::block::{Block, Transport};
 use crate::denormals::Flushed;
+use crate::event::{Event, EventBuffer, Events, Message, Note};
 use crate::layout::MAX_CHANNELS;
 use crate::parameters::Parameters;
 use crate::plugin::{ProcessMode, Processor};
@@ -29,6 +40,9 @@ const CHANGES: usize = 1024;
 /// How far a block's position may be from where the last one ended and still follow on: hosts that give the position in
 /// seconds round it to a sample.
 const POSITION_SLACK: i64 = 1;
+/// MIDI's channels, and its keys.
+const CHANNELS: usize = 16;
+const KEYS: usize = 128;
 
 /// Where the last block left the transport.
 #[derive(Clone, Copy)]
@@ -68,10 +82,16 @@ struct Change {
 /// The processor with its bypass, for blocks of up to `max_frames` frames.
 pub struct Bypassable<T: Processor> {
     processor: T,
-    /// Each channel's delay line of `latency + 1` slots; the delayed input is read from the slot after the one written.
+    /// How many output channels it processes.
+    outputs: usize,
+    /// The most frames a part of a block has.
+    max_frames: usize,
+    latency: usize,
+    /// Each input channel's delay line of `latency + 1` slots; the delayed input is read from the slot after the one
+    /// written.
     lines: Vec<Vec<f32>>,
     position: usize,
-    /// Each channel's delayed input for the part of the block being processed.
+    /// Each input channel's delayed input for the part of the block being processed.
     delayed: Vec<Vec<f32>>,
     /// How much of the output is the processor's: 1 active, 0 bypassed, in between while switching.
     mix: f32,
@@ -91,9 +111,69 @@ pub struct Bypassable<T: Processor> {
     key: Vec<Vec<f32>>,
     /// How many of `key`'s channels, and of their frames, the next block has; none while it has no key.
     held: Option<(usize, usize)>,
+    /// Whether the main input has another layout than the output, and comes apart from it, in `input`.
+    apart: bool,
+    /// The main input's channels for the next block, as `hold_input` copied them, where it comes apart.
+    input: Vec<Vec<f32>>,
+    /// How many of `input`'s channels, and of their frames, the next block has; none while it has no input.
+    held_input: Option<(usize, usize)>,
+    /// A part's frames of an input channel the host did not give.
+    silence: Vec<f32>,
     /// The parameters' values as each part starts, which its block gives, so that they hold for all its frames while a
     /// host or the editor changes the parameters; none for a processor whose blocks read the parameters themselves.
     values: Option<Parameters>,
+    /// The host's events for the next block, for a plugin that takes them.
+    events: Option<EventBuffer>,
+    /// The events of the last block's output, for a plugin that sends them.
+    output: Option<EventBuffer>,
+    /// The host's events to pass on while bypassed, at their offsets from the next block's start, delayed by the
+    /// latency, for a plugin that takes and sends them.
+    pending: Option<EventBuffer>,
+    /// The notes the output left playing: a bit of each key, of each channel.
+    notes: [u128; CHANNELS],
+    /// How many of `output`'s events `notes` follows.
+    tracked: usize,
+    /// Whether the last part processed was bypassed.
+    was_bypassed: bool,
+    /// Whether the next part ends the notes the output left playing, as the first of a block that starts over.
+    release: bool,
+}
+
+/// Copies `given`'s channels into `buffers`, as many as both have and of as many frames as the shortest and the
+/// buffers have; how many channels and frames it copied.
+fn hold(buffers: &mut [Vec<f32>], given: &[&[f32]]) -> (usize, usize) {
+    let channels = given.len().min(buffers.len());
+    let capacity = buffers.first().map_or(0, Vec::len);
+    let frames = given[..channels]
+        .iter()
+        .map(|channel| channel.len())
+        .min()
+        .unwrap_or(0)
+        .min(capacity);
+    for (held, given) in buffers.iter_mut().zip(&given[..channels]) {
+        held[..frames].copy_from_slice(&given[..frames]);
+    }
+    (channels, frames)
+}
+
+/// Writes each channel of `source`, a part's frames, into its delay line of `lines`, from `position` on, reading what
+/// the lines delayed into `delayed`.
+fn delay<'s>(
+    lines: &mut [Vec<f32>],
+    delayed: &mut [Vec<f32>],
+    position: &mut usize,
+    source: impl Iterator<Item = &'s [f32]>,
+) {
+    let slots = lines.first().map_or(1, Vec::len);
+    let start = *position;
+    for ((line, delayed), channel) in lines.iter_mut().zip(delayed.iter_mut()).zip(source) {
+        *position = start;
+        for (frame, sample) in channel.iter().enumerate() {
+            line[*position] = *sample;
+            *position = (*position + 1) % slots;
+            delayed[frame] = line[*position];
+        }
+    }
 }
 
 impl<T: Processor> Bypassable<T> {
@@ -109,11 +189,15 @@ impl<T: Processor> Bypassable<T> {
         sample_rate: f64,
         bypassed: bool,
     ) -> Self {
+        let max_frames = max_frames.max(1);
         Self {
             processor,
+            outputs: channels,
+            max_frames,
+            latency: latency as usize,
             lines: vec![vec![0.0; latency as usize + 1]; channels],
             position: 0,
-            delayed: vec![vec![0.0; max_frames.max(1)]; channels],
+            delayed: vec![vec![0.0; max_frames]; channels],
             mix: if bypassed { 0.0 } else { 1.0 },
             step: (1.0 / (CROSSFADE_S * sample_rate)).min(1.0) as f32,
             sample_rate,
@@ -122,9 +206,20 @@ impl<T: Processor> Bypassable<T> {
             changes: Vec::with_capacity(CHANGES),
             given: 0,
             reduction: 0.0,
-            key: vec![vec![0.0; max_frames.max(1)]; key_channels.min(MAX_CHANNELS)],
+            key: vec![vec![0.0; max_frames]; key_channels.min(MAX_CHANNELS)],
             held: None,
+            apart: false,
+            input: Vec::new(),
+            held_input: None,
+            silence: Vec::new(),
             values: None,
+            events: None,
+            output: None,
+            pending: None,
+            notes: [0; CHANNELS],
+            tracked: 0,
+            was_bypassed: bypassed,
+            release: false,
         }
     }
 
@@ -135,25 +230,70 @@ impl<T: Processor> Bypassable<T> {
         self
     }
 
+    /// The processor with a main input of `channels` channels, of another layout than its output's, or none for a
+    /// plugin without an input: `hold_input` holds it for each block, whose channels start silent, and a bypassed
+    /// output is this input delayed. Allocates; make it before processing starts.
+    pub fn with_input_channels(mut self, channels: usize) -> Self {
+        let channels = channels.min(MAX_CHANNELS);
+        self.apart = true;
+        self.lines = vec![vec![0.0; self.latency + 1]; channels];
+        self.delayed = vec![vec![0.0; self.max_frames]; channels];
+        self.input = vec![vec![0.0; self.max_frames]; channels];
+        self.silence = vec![0.0; self.max_frames];
+        self
+    }
+
+    /// The processor taking the host's events (`push_event`) if `input`, and sending its own (`output_events`) if
+    /// `output`, with room for a block's (`MAX_BLOCK_EVENTS`, `MAX_BLOCK_SYSEX`). Allocates; make it before processing
+    /// starts.
+    pub fn with_events(mut self, input: bool, output: bool) -> Self {
+        self.events = input.then(EventBuffer::new);
+        self.output = output.then(EventBuffer::new);
+        self.pending = (input && output).then(EventBuffer::new);
+        self
+    }
+
     /// Holds `key`, the key input's channels, for the next block, copied out of the host's buffers, which it may give
     /// for the output too: call it before writing the output. `None`, or no channels, for a block without a key. The
     /// key's frames past the most a block has here are none of it, as are its channels past those it was made for.
     /// Allocates nothing.
     pub fn hold_key(&mut self, key: Option<&[&[f32]]>) {
-        self.held = key.filter(|key| !key.is_empty()).map(|key| {
-            let channels = key.len().min(self.key.len());
-            let capacity = self.key.first().map_or(0, Vec::len);
-            let frames = key[..channels]
-                .iter()
-                .map(|channel| channel.len())
-                .min()
-                .unwrap_or(0)
-                .min(capacity);
-            for (held, given) in self.key.iter_mut().zip(&key[..channels]) {
-                held[..frames].copy_from_slice(&given[..frames]);
-            }
-            (channels, frames)
-        });
+        self.held = key
+            .filter(|key| !key.is_empty())
+            .map(|key| hold(&mut self.key, key));
+    }
+
+    /// Holds `input`, the main input's channels, for the next block, where the input has another layout than the
+    /// output (`with_input_channels`), copied out of the host's buffers, which it may give for the output too: call it
+    /// before writing the output. `None`, or no channels, for a block without an input, which is then silent, as are
+    /// its frames past the most a block has here and its channels past those it was made for. Nothing where the
+    /// channels hold the input. Allocates nothing.
+    pub fn hold_input(&mut self, input: Option<&[&[f32]]>) {
+        self.held_input = input
+            .filter(|input| !input.is_empty())
+            .map(|input| hold(&mut self.input, input));
+    }
+
+    /// Gives the next block the host's `event`, at its offset from the block's first frame, for a plugin that takes
+    /// events (`with_events`); whether it was taken. False for a plugin that takes none, and once the block's room is
+    /// full, which drops the event. Allocates nothing.
+    pub fn push_event(&mut self, event: Event<'_>) -> bool {
+        self.events
+            .as_mut()
+            .is_some_and(|events| events.push(event))
+    }
+
+    /// The events the last block sent, at their offsets from its first frame, in order; none for a plugin that sends
+    /// none (`with_events`).
+    pub fn output_events(&self) -> Events<'_> {
+        self.output
+            .as_ref()
+            .map_or_else(Events::empty, EventBuffer::events)
+    }
+
+    /// How many events the last block's output dropped, as its room was full.
+    pub fn dropped_events(&self) -> usize {
+        self.output.as_ref().map_or(0, EventBuffer::dropped)
     }
 
     /// Starts over before the next block whenever `request` is made.
@@ -208,11 +348,28 @@ impl<T: Processor> Bypassable<T> {
         }
     }
 
-    /// Processes `channels` in place, in parts no longer than the blocks it was made for and split at the host's
-    /// parameter changes (`change_at`), with denormals flushed to zero; channels past those it was made for, or past a
-    /// layout's most, are left as they are. Allocates nothing.
+    /// Processes `channels` in place, a block of the first channel's length, as `process_frames` does. Allocates
+    /// nothing.
     pub fn process(
         &mut self,
+        channels: &mut [&mut [f32]],
+        parameters: &Parameters,
+        transport: Transport,
+        mode: ProcessMode,
+    ) {
+        let frames = channels.first().map_or(0, |channel| channel.len());
+        self.process_frames(frames, channels, parameters, transport, mode);
+    }
+
+    /// Processes a block of `frames` frames, `channels` in place, in parts no longer than the blocks it was made for and
+    /// split at the host's parameter changes (`change_at`), with denormals flushed to zero; channels past those it was
+    /// made for, or past a layout's most, are left as they are, and frames past the shortest channel's are none of
+    /// the block. The parts take the events `push_event` gave, and the output's (`output_events`) are the block's
+    /// alone. A block of no frames, as a host gives to hand on events alone, is processed only for its events: one
+    /// part of no frames takes them. Allocates nothing.
+    pub fn process_frames(
+        &mut self,
+        frames: usize,
         channels: &mut [&mut [f32]],
         parameters: &Parameters,
         transport: Transport,
@@ -222,9 +379,12 @@ impl<T: Processor> Bypassable<T> {
         if self.reset_request.as_ref().is_some_and(ResetRequest::take) {
             self.reset();
         }
-        let count = channels.len().min(self.lines.len()).min(MAX_CHANNELS);
-        let frames = channels.first().map_or(0, |channel| channel.len());
-        let part = self.delayed.first().map_or(1, Vec::len);
+        let count = channels.len().min(self.outputs).min(MAX_CHANNELS);
+        let frames = channels[..count]
+            .iter()
+            .map(|channel| channel.len())
+            .min()
+            .map_or(frames, |shortest| frames.min(shortest));
         let mut starts_over = self.starts_over(&transport);
         if starts_over {
             // What the delay lines hold is of audio this block does not follow on from: the bypass's output and the
@@ -233,18 +393,29 @@ impl<T: Processor> Bypassable<T> {
                 line.fill(0.0);
             }
             self.position = 0;
+            if let Some(pending) = &mut self.pending {
+                pending.clear();
+            }
+            self.release = true;
         }
         self.left = Some(Left {
             playing: transport.playing,
             next: transport.position.map(|at| at + frames as i64),
         });
+        if let Some(output) = &mut self.output {
+            output.clear();
+        }
+        self.tracked = 0;
         self.changes
             .sort_unstable_by_key(|change| (change.frame, change.order));
+        let events = self.events.as_ref().map_or(0, EventBuffer::len);
         let mut next = 0;
         let mut splits = 0;
         let mut start = 0;
+        let mut first_event = 0;
+        let mut parts = 0;
         self.reduction = 0.0;
-        while start < frames {
+        while start < frames || (parts == 0 && events > 0) {
             // Past the last split, every change left takes effect here.
             while let Some(change) = self
                 .changes
@@ -255,7 +426,7 @@ impl<T: Processor> Bypassable<T> {
                 parameters.set_normalized(change.index, change.normalized);
                 next += 1;
             }
-            let mut end = (start + part).min(frames);
+            let mut end = (start + self.max_frames).min(frames);
             if let Some(change) = self.changes.get(next).filter(|change| change.frame < end) {
                 end = change.frame;
                 splits += 1;
@@ -264,16 +435,66 @@ impl<T: Processor> Bypassable<T> {
                 values.copy_from(parameters);
             }
             let bypassed = self.values.as_ref().unwrap_or(parameters).bypassed();
-            self.delay(&channels[..count], start, end);
+            if bypassed != self.was_bypassed || self.release {
+                self.release_notes(start);
+                self.release = false;
+            }
+            if self.was_bypassed
+                && !bypassed
+                && let Some(pending) = &mut self.pending
+            {
+                pending.clear();
+            }
+            self.was_bypassed = bypassed;
+            // The part's events: those before its end, and at its end every one left.
+            let last_event = match &self.events {
+                Some(held) if end < frames => held.index_from(first_event, end),
+                _ => events,
+            };
+            if bypassed {
+                self.pass_on(first_event..last_event, start, end, frames);
+            }
+            let length = end - start;
+            let mut input: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
+            for (index, slot) in input.iter_mut().enumerate().take(self.input.len()) {
+                *slot = match self.held_input {
+                    Some((held, held_frames)) if index < held && end <= held_frames => {
+                        &self.input[index][start..end]
+                    }
+                    _ => &self.silence[..length],
+                };
+            }
+            let input = &input[..self.input.len()];
+            let inputs = if self.apart { input.len() } else { count };
+            if self.apart {
+                delay(
+                    &mut self.lines,
+                    &mut self.delayed,
+                    &mut self.position,
+                    input.iter().copied(),
+                );
+            } else {
+                delay(
+                    &mut self.lines,
+                    &mut self.delayed,
+                    &mut self.position,
+                    channels[..count].iter().map(|channel| &channel[start..end]),
+                );
+            }
             let mut slices: [&mut [f32]; MAX_CHANNELS] =
                 std::array::from_fn(|_| <&mut [f32]>::default());
             for (slot, channel) in slices.iter_mut().zip(channels.iter_mut()) {
                 *slot = &mut channel[start..end];
             }
+            if self.apart {
+                for channel in &mut slices[..count] {
+                    channel.fill(0.0);
+                }
+            }
             let transport = self.advanced(transport, start);
             let mut delayed: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
             for (slot, line) in delayed.iter_mut().zip(&self.delayed) {
-                *slot = &line[..end - start];
+                *slot = &line[..length];
             }
             // The key's frames of the part, where the key held reaches them.
             let mut key: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
@@ -283,22 +504,37 @@ impl<T: Processor> Bypassable<T> {
                     *slot = &line[start..end];
                 }
             }
+            let part_events = self.events.as_ref().map_or_else(Events::empty, |held| {
+                held.window(first_event..last_event, start, length.saturating_sub(1))
+            });
             let mut block = Block::new(
                 &mut slices[..count],
-                &delayed[..count],
+                &delayed[..inputs],
                 self.values.as_ref().unwrap_or(parameters),
                 transport,
                 mode,
                 bypassed,
                 starts_over,
             )
-            .with_key(held.map(|(channels, _)| &key[..channels]));
+            .with_key(held.map(|(channels, _)| &key[..channels]))
+            .with_frames(length)
+            .with_input(input)
+            .with_events(part_events);
+            if let Some(output) = &mut self.output {
+                block = if bypassed {
+                    block.discarding_output()
+                } else {
+                    block.with_output_at(output, start)
+                };
+            }
             starts_over = false;
             self.processor.process(&mut block);
             if !bypassed {
                 self.reduction = self.reduction.max(self.processor.gain_reduction());
             }
-            self.mix(&mut slices[..count], end - start, bypassed);
+            self.mix(&mut slices[..count], length, bypassed);
+            first_event = last_event;
+            parts += 1;
             start = end;
         }
         // Changes at or past the block's end are the next block's from its start.
@@ -308,6 +544,95 @@ impl<T: Processor> Bypassable<T> {
         self.changes.clear();
         self.given = 0;
         self.held = None;
+        self.held_input = None;
+        self.track_notes();
+        if let Some(events) = &mut self.events {
+            events.clear();
+        }
+        if let Some(pending) = &mut self.pending {
+            pending.advance(frames);
+        }
+    }
+
+    /// Passes the host's events `indices` on, delayed by the latency, as a bypassed part from `start` to `end` of a
+    /// block of `frames` frames does, with those earlier ones that fall due in the part.
+    fn pass_on(
+        &mut self,
+        indices: std::ops::Range<usize>,
+        start: usize,
+        end: usize,
+        frames: usize,
+    ) {
+        let (Some(events), Some(pending), Some(output)) =
+            (&self.events, &mut self.pending, &mut self.output)
+        else {
+            return;
+        };
+        let last = frames.saturating_sub(1);
+        for event in events.window(indices, 0, last) {
+            let delayed = Event {
+                offset: event.offset + self.latency,
+                message: event.message,
+            };
+            if !pending.push(delayed) {
+                output.count_dropped(1);
+            }
+        }
+        let due = pending.index_from(0, if end < frames { end } else { last + 1 });
+        for event in pending.window(0..due, 0, last) {
+            output.push(Event {
+                offset: event.offset.max(start),
+                message: event.message,
+            });
+        }
+        pending.remove_front(due);
+    }
+
+    /// Notes the notes the output's events since the last time start and end.
+    fn track_notes(&mut self) {
+        let Some(output) = &self.output else {
+            return;
+        };
+        for event in output.window(self.tracked..output.len(), 0, usize::MAX) {
+            let (note, on) = match event.message {
+                Message::NoteOn(note) => (note, true),
+                Message::NoteOff(note) => (note, false),
+                _ => continue,
+            };
+            let (channel, key) = (usize::from(note.channel), u32::from(note.key));
+            if let Some(keys) = self.notes.get_mut(channel)
+                && (key as usize) < KEYS
+            {
+                if on {
+                    *keys |= 1 << key;
+                } else {
+                    *keys &= !(1 << key);
+                }
+            }
+        }
+        self.tracked = output.len();
+    }
+
+    /// Ends each note the output left playing, at `offset`.
+    fn release_notes(&mut self, offset: usize) {
+        self.track_notes();
+        let Some(output) = &mut self.output else {
+            return;
+        };
+        for (channel, keys) in self.notes.iter_mut().enumerate() {
+            if *keys == 0 {
+                continue;
+            }
+            for key in 0..KEYS {
+                if *keys & (1 << key) != 0 {
+                    let note = Note::new(channel as u8, key as u8, 0.0);
+                    if output.push(Event::new(offset, Message::NoteOff(note))) {
+                        *keys &= !(1 << key);
+                    }
+                }
+            }
+        }
+        self.tracked = output.len();
     }
 
     /// Sets the parameters as every change `change_at` holds for the next block says, at once, in the order of their
@@ -344,46 +669,38 @@ impl<T: Processor> Bypassable<T> {
         self.reduction
     }
 
-    /// Clears the delay lines and resets the processor, as at the start; the bypass stays as it is. Allocates nothing.
+    /// Clears the delay lines and the events waiting to pass on, and resets the processor, as at the start; the bypass
+    /// stays as it is, and the next block's output first ends the notes the last left playing. Allocates nothing.
     pub fn reset(&mut self) {
         for line in &mut self.lines {
             line.fill(0.0);
         }
         self.position = 0;
         self.left = None;
+        if let Some(pending) = &mut self.pending {
+            pending.clear();
+        }
         self.processor.reset();
     }
 
-    /// Writes frames `start..end` of `channels` into the delay lines, reading what they delayed.
-    fn delay(&mut self, channels: &[&mut [f32]], start: usize, end: usize) {
-        let slots = self.lines.first().map_or(1, Vec::len);
-        let mut position = self.position;
-        for ((line, delayed), channel) in self.lines.iter_mut().zip(&mut self.delayed).zip(channels)
-        {
-            position = self.position;
-            for (frame, sample) in channel[start..end].iter().enumerate() {
-                line[position] = *sample;
-                position = (position + 1) % slots;
-                delayed[frame] = line[position];
-            }
-        }
-        self.position = position;
-    }
-
-    /// Mixes the processor's output in `channels`, `frames` long, with the delayed input, ramping toward bypassed or not.
+    /// Mixes the processor's output in `channels`, `frames` long, with the delayed input, ramping toward bypassed or not:
+    /// a mono input's channel in each, and otherwise each input channel in its own, silence in those past the input's.
     fn mix(&mut self, channels: &mut [&mut [f32]], frames: usize, bypassed: bool) {
         let target = if bypassed { 0.0 } else { 1.0 };
         if self.mix == target && target == 1.0 {
             return;
         }
+        let mono = self.delayed.len() == 1;
         for frame in 0..frames {
             self.mix = if self.mix < target {
                 (self.mix + self.step).min(target)
             } else {
                 (self.mix - self.step).max(target)
             };
-            for (channel, delayed) in channels.iter_mut().zip(&self.delayed) {
-                channel[frame] = channel[frame] * self.mix + delayed[frame] * (1.0 - self.mix);
+            for (index, channel) in channels.iter_mut().enumerate() {
+                let source = if mono { 0 } else { index };
+                let delayed = self.delayed.get(source).map_or(0.0, |line| line[frame]);
+                channel[frame] = channel[frame] * self.mix + delayed * (1.0 - self.mix);
             }
         }
     }
@@ -907,6 +1224,284 @@ mod tests {
             processor.processor.reads,
             [(0.0, 0.0), (10.0, 10.0)],
             "each part reads its values as it starts"
+        );
+    }
+
+    /// Notes each part's frames and its events' offsets, and sends each event back at its offset.
+    struct Echo(Vec<(usize, Vec<usize>)>);
+
+    impl Processor for Echo {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let events = block.events();
+            self.0.push((
+                block.frames(),
+                events.iter().map(|event| event.offset).collect(),
+            ));
+            for event in events {
+                block.send(event);
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    fn note_on(offset: usize, key: u8) -> Event<'static> {
+        Event::new(offset, Message::NoteOn(Note::new(0, key, 1.0)))
+    }
+
+    fn note_off(offset: usize, key: u8) -> Event<'static> {
+        Event::new(offset, Message::NoteOff(Note::new(0, key, 0.0)))
+    }
+
+    /// A MIDI effect, without audio, that echoes its events, lagging `latency`, in parts of up to `max_frames`.
+    fn echo(latency: u32, max_frames: usize, bypassed: bool) -> Bypassable<Echo> {
+        Bypassable::new(
+            Echo(Vec::new()),
+            0,
+            0,
+            latency,
+            max_frames,
+            48_000.0,
+            bypassed,
+        )
+        .with_events(true, true)
+    }
+
+    /// Processes a block of `frames` frames without audio, with `events`; the events it sent.
+    fn play_events<T: Processor>(
+        processor: &mut Bypassable<T>,
+        parameters: &Parameters,
+        frames: usize,
+        events: &[Event<'_>],
+    ) -> Vec<(usize, Message<'static>)> {
+        for &event in events {
+            assert!(processor.push_event(event));
+        }
+        processor.process_frames(
+            frames,
+            &mut [],
+            parameters,
+            Transport::default(),
+            ProcessMode::Realtime,
+        );
+        processor
+            .output_events()
+            .iter()
+            .map(|event| {
+                let message = match event.message {
+                    Message::SysEx(_) => Message::SysEx(&[]),
+                    Message::NoteOn(note) => Message::NoteOn(note),
+                    Message::NoteOff(note) => Message::NoteOff(note),
+                    _ => Message::ProgramChange {
+                        channel: 0,
+                        program: 0,
+                    },
+                };
+                (event.offset, message)
+            })
+            .collect()
+    }
+
+    fn offsets(sent: &[(usize, Message<'static>)]) -> Vec<usize> {
+        sent.iter().map(|&(offset, _)| offset).collect()
+    }
+
+    #[test]
+    fn each_part_takes_the_events_it_holds_and_sends_them_back_from_the_block_s_start() {
+        let parameters = Parameters::new(&LIST);
+        let mut processor = echo(0, 4, false);
+        let events: Vec<_> = [0, 3, 4, 7, 12].map(|offset| note_on(offset, 60)).to_vec();
+        let sent = play_events(&mut processor, &parameters, 10, &events);
+        assert_eq!(
+            processor.processor.0,
+            [(4, vec![0, 3]), (4, vec![0, 3]), (2, vec![1])],
+            "an event past the block's end at its last part's last frame"
+        );
+        assert_eq!(offsets(&sent), [0, 3, 4, 7, 9]);
+        // A block of no frames hands its events on in a part of none.
+        processor.processor.0.clear();
+        let sent = play_events(&mut processor, &parameters, 0, &[note_on(5, 61)]);
+        assert_eq!(processor.processor.0, [(0, vec![0])]);
+        assert_eq!(offsets(&sent), [0]);
+        // Without events, a block of no frames is not processed, and sends nothing.
+        processor.processor.0.clear();
+        assert!(play_events(&mut processor, &parameters, 0, &[]).is_empty());
+        assert!(processor.processor.0.is_empty());
+    }
+
+    #[test]
+    fn a_change_splits_the_events_with_the_block() {
+        let parameters = Parameters::new(&LEVEL);
+        let mut processor =
+            Bypassable::new(Echo(Vec::new()), 0, 0, 0, 64, 48_000.0, false).with_events(true, true);
+        processor.change_at(&parameters, 0, 5, 0.5);
+        let sent = play_events(
+            &mut processor,
+            &parameters,
+            8,
+            &[note_on(2, 60), note_on(5, 61), note_on(6, 62)],
+        );
+        assert_eq!(processor.processor.0, [(5, vec![2]), (3, vec![0, 1])]);
+        assert_eq!(offsets(&sent), [2, 5, 6]);
+    }
+
+    #[test]
+    fn bypassed_the_events_pass_on_delayed_by_the_latency_and_the_notes_left_playing_end() {
+        let parameters = Parameters::new(&LIST);
+        let bypass = parameters.bypass_index();
+        parameters.set_normalized(bypass, 1.0);
+        let mut processor = echo(3, 8, true);
+        let sysex = Event::new(2, Message::SysEx(&[0xF0, 1, 0xF7]));
+        let sent = play_events(&mut processor, &parameters, 4, &[note_on(0, 60), sysex]);
+        assert_eq!(
+            sent,
+            [(3, Message::NoteOn(Note::new(0, 60, 1.0)))],
+            "the processor's own events are not heard"
+        );
+        assert_eq!(
+            processor.processor.0,
+            [(4, vec![0, 2])],
+            "the processor runs"
+        );
+        assert_eq!(processor.output_events().iter().count(), 1);
+        let sent: Vec<Event<'_>> = {
+            play_events(&mut processor, &parameters, 4, &[]);
+            processor.output_events().iter().collect()
+        };
+        assert_eq!(sent, [Event::new(1, Message::SysEx(&[0xF0, 1, 0xF7]))]);
+        // An event still waiting as the bypass ends is not passed on; the note passed on ends.
+        assert!(play_events(&mut processor, &parameters, 4, &[note_on(3, 62)]).is_empty());
+        parameters.set_normalized(bypass, 0.0);
+        let sent = play_events(&mut processor, &parameters, 4, &[note_on(1, 64)]);
+        assert_eq!(
+            sent,
+            [
+                (0, Message::NoteOff(Note::new(0, 60, 0.0))),
+                (1, Message::NoteOn(Note::new(0, 64, 1.0))),
+            ]
+        );
+        // The bypass switching within a block ends the processor's notes at the switch.
+        processor.change_at(&parameters, bypass, 2, 1.0);
+        let sent = play_events(&mut processor, &parameters, 4, &[]);
+        assert_eq!(sent, [(2, Message::NoteOff(Note::new(0, 64, 0.0)))]);
+    }
+
+    #[test]
+    fn a_block_after_a_reset_first_ends_the_notes_left_playing() {
+        let parameters = Parameters::new(&LIST);
+        let mut processor = echo(0, 8, false);
+        play_events(
+            &mut processor,
+            &parameters,
+            4,
+            &[note_on(0, 60), note_on(1, 61), note_off(2, 60)],
+        );
+        processor.reset();
+        let sent = play_events(&mut processor, &parameters, 4, &[note_on(3, 62)]);
+        assert_eq!(
+            sent,
+            [
+                (0, Message::NoteOff(Note::new(0, 61, 0.0))),
+                (3, Message::NoteOn(Note::new(0, 62, 1.0))),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_full_output_drops_and_counts_what_does_not_fit() {
+        let parameters = Parameters::new(&LIST);
+        let mut processor = echo(0, 8, false);
+        for _ in 0..crate::event::MAX_BLOCK_EVENTS {
+            assert!(processor.push_event(note_on(0, 60)));
+        }
+        assert!(
+            !processor.push_event(note_on(0, 60)),
+            "the input's room is full"
+        );
+        let sent = play_events(&mut processor, &parameters, 4, &[]);
+        assert_eq!(sent.len(), crate::event::MAX_BLOCK_EVENTS);
+        assert_eq!(processor.dropped_events(), 0);
+        let sent = play_events(&mut processor, &parameters, 4, &[]);
+        assert!(sent.is_empty(), "each block's output is its own");
+    }
+
+    /// Notes each part's input and whether its channels started silent, and writes the input's first channel times
+    /// one more than its index into each.
+    struct Spread(Vec<(Vec<f32>, bool)>);
+
+    impl Processor for Spread {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let input = block.input();
+            let first = input
+                .first()
+                .map(|channel| channel.to_vec())
+                .unwrap_or_default();
+            let silent = block
+                .channels()
+                .iter()
+                .all(|channel| channel.iter().all(|&sample| sample == 0.0));
+            self.0.push((first.clone(), silent));
+            for (index, channel) in block.channels().iter_mut().enumerate() {
+                for (frame, sample) in channel.iter_mut().enumerate() {
+                    *sample = first.get(frame).copied().unwrap_or(1.0) * (index + 1) as f32;
+                }
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn an_input_of_another_layout_comes_apart_from_the_channels_which_start_silent() {
+        let parameters = Parameters::new(&LIST);
+        // Mono in, stereo out.
+        let mut processor =
+            Bypassable::new(Spread(Vec::new()), 2, 0, 0, 8, 100.0, false).with_input_channels(1);
+        let input = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        // The host gives the output in the input's buffer.
+        let mut left = input;
+        let mut right = [9.0; 6];
+        // A change splits the block.
+        processor.change_at(&parameters, parameters.bypass_index(), 4, 0.0);
+        processor.hold_input(Some(&[&left[..]]));
+        process(&mut processor, &mut [&mut left, &mut right], &parameters);
+        assert_eq!(
+            processor.processor.0,
+            [(vec![1.0, 2.0, 3.0, 4.0], true), (vec![5.0, 6.0], true)]
+        );
+        assert_eq!(left, input);
+        assert_eq!(right, input.map(|sample| sample * 2.0));
+        // Bypassed, the mono input reaches both channels.
+        parameters.set_normalized(parameters.bypass_index(), 1.0);
+        let mut left = input;
+        let mut right = [9.0; 6];
+        processor.hold_input(Some(&[&left[..]]));
+        process(&mut processor, &mut [&mut left, &mut right], &parameters);
+        assert_eq!((left, right), (input, input));
+        // A block without an input has a silent one.
+        processor.processor.0.clear();
+        let (mut left, mut right) = ([9.0; 2], [9.0; 2]);
+        process(&mut processor, &mut [&mut left, &mut right], &parameters);
+        assert_eq!(processor.processor.0, [(vec![0.0, 0.0], true)]);
+        assert_eq!((left, right), ([0.0; 2], [0.0; 2]));
+    }
+
+    #[test]
+    fn an_instrument_bypassed_fades_to_silence() {
+        let parameters = Parameters::new(&LIST);
+        // A crossfade of 4 samples at 400 Hz.
+        let mut processor =
+            Bypassable::new(Spread(Vec::new()), 1, 0, 0, 8, 400.0, false).with_input_channels(0);
+        processor.change_at(&parameters, parameters.bypass_index(), 2, 1.0);
+        let mut samples = [9.0; 8];
+        process(&mut processor, &mut [&mut samples], &parameters);
+        assert_eq!(samples, [1.0, 1.0, 0.75, 0.5, 0.25, 0.0, 0.0, 0.0]);
+        assert!(
+            processor
+                .processor
+                .0
+                .iter()
+                .all(|(input, _)| input.is_empty())
         );
     }
 }
