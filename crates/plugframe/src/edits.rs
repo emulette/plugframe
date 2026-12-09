@@ -103,7 +103,8 @@ impl ParameterEdits {
     }
 
     /// Sets the parameter at `index`, an index or a `Param`, to `normalized`, clamped from 0 to 1, a stepped one to its
-    /// nearest step, as `Parameters::set_normalized` takes it; the host is told if that changed its value.
+    /// nearest step, as `Parameters::set_normalized` takes it; the host is told if that changed its value, or if a value
+    /// set before has yet to be told, as this one is the last.
     pub fn set(&self, index: impl Into<usize>, normalized: f64) {
         self.with(|shared| shared.set(index.into(), normalized));
     }
@@ -201,7 +202,10 @@ impl Shared {
         else {
             return false;
         };
-        if !self.parameters.set_normalized(index, normalized) {
+        let changed = self.parameters.set_normalized(index, normalized);
+        // A value the parameter has already is still the last set while one set before waits to be told: the host is
+        // told this one, and the parameter takes it again, rather than the earlier one.
+        if !changed && slot.sets.load(Ordering::Acquire) == slot.told_sets.load(Ordering::Relaxed) {
             return false;
         }
         let stored = parameter.normalized(parameter.plain(normalized));
@@ -589,6 +593,28 @@ mod tests {
             ]
         );
         assert_eq!(shared.parameters.normalized(0usize), 0.5);
+    }
+
+    #[test]
+    fn the_last_value_set_wins_though_the_parameter_has_it_already() {
+        let shared = owner();
+        let edits = ParameterEdits::of(&shared);
+        edits.set(0usize, 0.5);
+        // The host sets a value, which the handle then sets too.
+        shared.parameters.set_normalized(0usize, 0.25);
+        edits.set(0usize, 0.25);
+        assert_eq!(
+            told(&shared),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.25),
+                HostEdit::End(0)
+            ]
+        );
+        assert_eq!(shared.parameters.normalized(0usize), 0.25);
+        // Nothing waiting, a value the parameter has is not told.
+        edits.set(0usize, 0.25);
+        assert!(told(&shared).is_empty());
     }
 
     #[test]
