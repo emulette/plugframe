@@ -14,9 +14,10 @@
 //   process in place.
 // - A plugin with a key input has another input element, Sidechain, mono, stereo or one of the layouts of the plugin's
 //   pairs: an effect's second, an instrument's only. Each render pulls it before the main input and hands the plugin
-//   the key; an element the host feeds nothing gives no key. An instrument's channel configurations say no input, as
-//   it has no main one, while its input element is the key's, mono or stereo by default; how auval and hosts take an
-//   instrument's key element is unchecked.
+//   the key; an element the host feeds nothing gives no key. The key's element is stereo until the host sets it. The
+//   channel configurations a unit reports give input element 0's channels, which hosts and auval read as the input's:
+//   an instrument with a key reports each of the key's layouts with each output layout, as it initializes with any
+//   of them, and one without a key no input.
 // - A plugin that takes notes and MIDI gets the host's MIDI events, each at its offset in the next render, and its
 //   system exclusive messages at the next render's start; an event a host sends from another thread while a render is
 //   under way is dropped, and those a render that processes no block was given reach the plugin at its start, in a
@@ -263,15 +264,27 @@ public:
 			AddLayout(outputs, pair.output);
 			AddLayout(mKeyLayouts, pair.input);
 			AddLayout(mKeyLayouts, pair.output);
-			// A MIDI effect's output takes any channels, its audio silence: it says none.
-			if (pair.output == PF_LAYOUT_NONE)
-				continue;
-			const AUChannelInfo info{ static_cast<SInt16>(plugframe_layout_channels(pair.input)),
-				                      static_cast<SInt16>(plugframe_layout_channels(pair.output)) };
+		}
+		const auto addChannelInfo = [this](uint32_t input, uint32_t output) {
+			const AUChannelInfo info{ static_cast<SInt16>(plugframe_layout_channels(input)),
+				                      static_cast<SInt16>(plugframe_layout_channels(output)) };
 			if (std::none_of(mChannelInfo.begin(), mChannelInfo.end(), [&info](const AUChannelInfo& each) {
 				    return each.inChannels == info.inChannels && each.outChannels == info.outChannels;
 			    }))
 				mChannelInfo.push_back(info);
+		};
+		for (const PF_Pair& pair : mPairs)
+		{
+			// A MIDI effect's output takes any channels, its audio silence: it says none.
+			if (pair.output == PF_LAYOUT_NONE)
+				continue;
+			// Hosts and auval read the input channels as input element 0's: an effect's main input, and an instrument's
+			// key, which takes each of its layouts with each output, or none for an instrument without a key.
+			if (cPF_Effect || !mSidechain)
+				addChannelInfo(pair.input, pair.output);
+			else
+				for (const uint32_t key : mKeyLayouts)
+					addChannelInfo(key, pair.output);
 		}
 		mInputTags = Tags(inputs);
 		mOutputTags = Tags(outputs);
@@ -392,7 +405,8 @@ public:
 		return result;
 	}
 
-	/// The channels of each of the plugin's pairs: none in for an instrument; nothing for a MIDI effect.
+	/// The channels of each of the plugin's pairs, the input's those of input element 0: an instrument's key's, in each
+	/// of its layouts, and none for an instrument without a key; nothing for a MIDI effect.
 	UInt32 SupportedNumChannels(const AUChannelInfo** outInfo) override
 	{
 		if (outInfo)
@@ -949,7 +963,8 @@ protected:
 	const std::vector<PF_Pair> mPairs;
 	/// The layouts the key's element takes: mono, stereo and those of the pairs.
 	std::vector<uint32_t> mKeyLayouts;
-	/// The channels of each of the plugin's pairs, and the tags of the layouts each element takes.
+	/// The channels of input element 0 and of the output with which the unit initializes, and the tags of the layouts
+	/// each element takes.
 	std::vector<AUChannelInfo> mChannelInfo;
 	std::vector<AudioChannelLayoutTag> mInputTags;
 	std::vector<AudioChannelLayoutTag> mOutputTags;
