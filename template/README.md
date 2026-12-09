@@ -113,8 +113,10 @@ commands do.
 Before you hand the bundles to anyone, give them your dependencies' notices: your bundles carry their code, and their
 licenses ask for it. Generate the notices, for example with cargo-about, and name the file in the manifest's
 `[package.metadata.plugframe] resources = ["THIRD_PARTY_NOTICES.txt"]`; `cargo plugframe` copies it into every bundle.
-An Audio Unit also carries Apple's AudioUnitSDK (Apache-2.0), and an editor egui's fonts (SIL Open Font License 1.1,
-Ubuntu Font Licence 1.0) unless you turn off `plugframe-ui`'s `default-fonts` feature.
+An Audio Unit also carries Apple's AudioUnitSDK (Apache-2.0). An editor carries egui's fonts unless you turn off
+`plugframe-ui`'s `default-fonts` feature: Ubuntu Light (Ubuntu Font Licence 1.0), Hack (MIT, and the Bitstream Vera
+License for the glyphs it takes from Bitstream Vera) and egui's icons, a subset of emoji-icon-font (MIT); with egui's
+`monochrome_emoji_fonts` feature on, also Noto Emoji (SIL Open Font License 1.1) and the whole of emoji-icon-font.
 
 ## 7. Load it in a DAW
 

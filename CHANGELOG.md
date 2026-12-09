@@ -37,6 +37,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - CLAP: an instance being destroyed waits at most a second for a notice it is asking the host to call it for, then logs it and goes on; a host whose `request_callback` waited for its main thread, which destroys the instance, hung.
 - AAX: for a plugin whose tail depends on its layout, a processing AudioSuite render goes on past the selection for the tail of its plugin's layout, and an analysis plugin's render for the longest tail of the plugin's layouts; both took the tail of the layout the clip before was in, and cut the tail short or rendered on too long.
 - `cargo plugframe au` and `cargo plugframe aax` build the plugframe-glue a package depends on behind a feature that `--features` turns on; they stopped, saying the package depends on no plugframe-glue.
+- The README's and the template's third-party notices name every licence of the egui fonts an editor carries: Hack's (MIT, and the Bitstream Vera License) and that of egui's icons, from emoji-icon-font (MIT), beside the Ubuntu Font Licence; the SIL Open Font License is Noto Emoji's, which egui's `monochrome_emoji_fonts` feature adds.
 
 ## [0.2.1] - 2026-12-09
 
