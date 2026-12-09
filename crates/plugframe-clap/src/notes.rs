@@ -5,6 +5,11 @@
 //! that sends them has a note output, which gives notes and their expressions as CLAP's note events, and what only MIDI
 //! says, a controller, a channel's pressure, a pitch bend, a program change and system exclusive data, as MIDI events.
 //! Neither takes MIDI 2, nor MIDI's system messages beside system exclusive data, which the transport stands for.
+//!
+//! A choke reaches the processor as a note off of velocity 0. A note off or a choke that names no key or no channel,
+//! as a host's "all notes off" does, or a note by its id alone, reaches it as a note off for each note it holds that the
+//! event names. An expression that names no key or no channel does not reach it. The processor's notes end with their
+//! note offs: no NOTE_END goes out.
 
 use clack_extensions::note_ports::{
     NoteDialect, NoteDialects, NotePortInfo, NotePortInfoWriter, PluginNotePortsImpl,
@@ -61,12 +66,13 @@ impl<P: ClapPlugin> PluginNotePortsImpl for MainThread<'_, P> {
 }
 
 impl<P: ClapPlugin> PluginVoiceInfoImpl for MainThread<'_, P> {
-    /// The plugin's voices, as many as it plays at most, each note its own: a host may play a key twice at once.
+    /// The plugin's voices, as many as it plays at most. It does not offer the host overlapping notes, a key played
+    /// again on its channel before its note ends, which not every plugin tells apart.
     fn get(&self) -> Option<VoiceInfo> {
         (P::VOICES > 0).then_some(VoiceInfo {
             voice_count: P::VOICES,
             voice_capacity: P::VOICES,
-            flags: VoiceInfoFlags::SUPPORTS_OVERLAPPING_NOTES,
+            flags: VoiceInfoFlags::empty(),
         })
     }
 }
@@ -113,24 +119,62 @@ fn addressed(pckn: Pckn) -> Option<(Option<u32>, u8, u8)> {
     Some((pckn.note_id.into_specific(), channel as u8, key as u8))
 }
 
+/// `key` on `channel` at `velocity`, of the host's `id` if it gave one.
+fn identified(id: Option<u32>, channel: u8, key: u8, velocity: f32) -> Note {
+    let note = Note::new(channel, key, velocity);
+    match id {
+        Some(id) => note.with_id(id),
+        None => note,
+    }
+}
+
 /// The note `pckn` names at `velocity`.
 fn note(pckn: Pckn, velocity: f64) -> Option<Note> {
     let (id, channel, key) = addressed(pckn)?;
-    let note = Note::new(channel, key, velocity as f32);
-    Some(match id {
-        Some(id) => note.with_id(id),
-        None => note,
-    })
+    Some(identified(id, channel, key, velocity as f32))
 }
 
-/// The event the host's `event` is to the processor, at its frame of the block; `None` for one that is none: a
-/// parameter's, the transport, MIDI 2, a system message, and a note or an expression of another port, or naming no key
-/// or channel. A choke is a note off of velocity 0. System exclusive data borrows the host's bytes, which last the call.
-pub(crate) fn received(event: &UnknownEvent) -> Option<Event<'_>> {
+/// A host's event as the processor takes it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Received<'a> {
+    /// An event the processor takes as it is.
+    Event(Event<'a>),
+    /// The end, at frame `offset` and `velocity`, of every note held that `pckn` names: a note off or a choke of the
+    /// note input that names no key or no channel, as a host's "all notes off" does, or a note by its id alone.
+    Release {
+        offset: usize,
+        pckn: Pckn,
+        velocity: f32,
+    },
+}
+
+/// The end of the notes `pckn` names at frame `offset` and `velocity`: one note where it names a key and a channel, or
+/// else those held it names; `None` for a note of another port, or of no key or channel there is.
+fn release(offset: usize, pckn: Pckn, velocity: f64) -> Option<Received<'static>> {
+    if !pckn.port_index.matches(NOTE_PORT) {
+        return None;
+    }
+    if pckn.channel.is_all() || pckn.key.is_all() {
+        return Some(Received::Release {
+            offset,
+            pckn,
+            velocity: velocity as f32,
+        });
+    }
+    let off = Message::NoteOff(note(pckn, velocity)?);
+    Some(Received::Event(Event::new(offset, off)))
+}
+
+/// What the host's `event` is to the processor, at its frame of the block; `None` for one that is nothing to it: a
+/// parameter's, the transport, MIDI 2, a system message, a note or an expression of another port, and an expression
+/// naming no key or channel. A choke is a note off of velocity 0. System exclusive data borrows the host's bytes, which
+/// last the call.
+pub(crate) fn received(event: &UnknownEvent) -> Option<Received<'_>> {
+    let offset = event.header().time() as usize;
     let message = match event.as_core_event()? {
         CoreEventSpace::NoteOn(on) => Message::NoteOn(note(on.pckn(), on.velocity())?),
-        CoreEventSpace::NoteOff(off) => Message::NoteOff(note(off.pckn(), off.velocity())?),
-        CoreEventSpace::NoteChoke(choke) => Message::NoteOff(note(choke.pckn(), 0.0)?),
+        CoreEventSpace::NoteOff(off) => return release(offset, off.pckn(), off.velocity()),
+        CoreEventSpace::NoteChoke(choke) => return release(offset, choke.pckn(), 0.0),
         CoreEventSpace::NoteExpression(change) => {
             let (id, channel, key) = addressed(change.pckn())?;
             let kind = expression(change.expression_type()?)?;
@@ -151,57 +195,166 @@ pub(crate) fn received(event: &UnknownEvent) -> Option<Event<'_>> {
         }
         _ => return None,
     };
-    Some(Event::new(event.header().time() as usize, message))
+    Some(Received::Event(Event::new(offset, message)))
 }
 
-/// Gives `push` each of the host's events in `input` that is one to the processor (`received`), in the host's order.
-/// Allocates nothing.
-pub(crate) fn receive(input: &InputEvents, mut push: impl FnMut(Event<'_>)) {
-    for event in input {
-        if let Some(event) = received(event) {
-            push(event);
+/// No id in `Held::ids`: CLAP's ids are below 2^31.
+const NO_ID: u32 = u32::MAX;
+
+/// The notes the processor took that it holds: each key of each channel, and the id the host started it with. Holds
+/// one note of a key on a channel; a key started twice ends with its first note off.
+pub(crate) struct Held {
+    keys: [u128; 16],
+    ids: [u32; 16 * 128],
+}
+
+impl Held {
+    pub(crate) fn new() -> Self {
+        Self {
+            keys: [0; 16],
+            ids: [NO_ID; 16 * 128],
+        }
+    }
+
+    /// Whether a note is held.
+    pub(crate) fn any(&self) -> bool {
+        self.keys.iter().any(|&keys| keys != 0)
+    }
+
+    /// Forgets every note, as the processor does as it starts over.
+    pub(crate) fn clear(&mut self) {
+        self.keys = [0; 16];
+    }
+
+    /// Notes that the processor took `message`: a note on holds its key, a note off lets it go.
+    fn took(&mut self, message: &Message<'_>) {
+        let (note, on) = match *message {
+            Message::NoteOn(note) => (note, true),
+            Message::NoteOff(note) => (note, false),
+            _ => return,
+        };
+        if note.channel >= 16 || note.key >= 128 {
+            return;
+        }
+        let bit = 1u128 << note.key;
+        let keys = &mut self.keys[usize::from(note.channel)];
+        if on {
+            *keys |= bit;
+            self.ids[usize::from(note.channel) * 128 + usize::from(note.key)] =
+                note.id.unwrap_or(NO_ID);
+        } else {
+            *keys &= !bit;
+        }
+    }
+
+    /// Gives `push` a note off at `offset` and `velocity` for each note held that `pckn` names, with the id it was
+    /// started with, channel by channel and key by key.
+    fn release(
+        &mut self,
+        offset: usize,
+        pckn: Pckn,
+        velocity: f32,
+        push: &mut impl FnMut(Event<'_>) -> bool,
+    ) {
+        for channel in 0..16u8 {
+            if !pckn.channel.matches(u16::from(channel)) {
+                continue;
+            }
+            let mut keys = self.keys[usize::from(channel)];
+            while keys != 0 {
+                let key = keys.trailing_zeros() as u8;
+                keys &= keys - 1;
+                let id = self.ids[usize::from(channel) * 128 + usize::from(key)];
+                let named = pckn.key.matches(u16::from(key))
+                    && match pckn.note_id {
+                        Match::All => true,
+                        Match::Specific(wanted) => id == wanted,
+                    };
+                if !named {
+                    continue;
+                }
+                let id = (id != NO_ID).then_some(id);
+                let off = Message::NoteOff(identified(id, channel, key, velocity));
+                if push(Event::new(offset, off)) {
+                    self.took(&off);
+                }
+            }
         }
     }
 }
 
-/// The note port's target of a note of `id` (`None` for none), `channel` and `key`.
-fn target(id: Option<u32>, channel: u8, key: u8) -> Pckn {
+/// Gives `push` each of the host's events in `input` that is one to the processor (`received`), in the host's order,
+/// a note off of no key or no channel as one for each note held that it names; `held` follows the notes `push` takes.
+/// Allocates nothing.
+pub(crate) fn receive(
+    input: &InputEvents,
+    held: &mut Held,
+    mut push: impl FnMut(Event<'_>) -> bool,
+) {
+    for event in input {
+        match received(event) {
+            Some(Received::Event(event)) => {
+                if push(event) {
+                    held.took(&event.message);
+                }
+            }
+            Some(Received::Release {
+                offset,
+                pckn,
+                velocity,
+            }) => held.release(offset, pckn, velocity, &mut push),
+            None => {}
+        }
+    }
+}
+
+/// The note port's target of a note of `id` (`None` for none), `channel` and `key`; `None` for a channel or key MIDI has
+/// not.
+fn target(id: Option<u32>, channel: u8, key: u8) -> Option<Pckn> {
+    if channel >= 16 || key >= 128 {
+        return None;
+    }
     // CLAP's ids are below 2^31; a larger one names no note of the host's.
     let id = id.filter(|&id| i32::try_from(id).is_ok());
-    Pckn::new(
+    Some(Pckn::new(
         NOTE_PORT,
         u16::from(channel),
         u16::from(key),
         id.map_or(Match::All, Match::Specific),
-    )
+    ))
 }
 
 /// Sends the processor's `events` to the host in `output`, after what is already there, in their order: notes and
-/// expressions as CLAP's note events, the rest as MIDI's. An event the host has no room for, or that neither says, is
-/// lost. System exclusive data points into `events`' bytes, which last until the processor's next block. Allocates
-/// nothing.
+/// expressions as CLAP's note events, the rest as MIDI's. An event the host has no room for, or that neither says, as a
+/// note of a channel or key MIDI has not, is lost. System exclusive data points into `events`' bytes, which last until
+/// the processor's next block. A note's end is its note off: no NOTE_END goes out. Allocates nothing.
 pub(crate) fn send(events: Events<'_>, output: &mut OutputEvents) {
     for event in events {
         let time = u32::try_from(event.offset).unwrap_or(u32::MAX);
         // An event the host has no room for is lost, as the host's own would be.
         let _ = match event.message {
-            Message::NoteOn(note) => output.try_push(NoteOnEvent::new(
-                time,
-                target(note.id, note.channel, note.key),
-                f64::from(note.velocity),
-            )),
-            Message::NoteOff(note) => output.try_push(NoteOffEvent::new(
-                time,
-                target(note.id, note.channel, note.key),
-                f64::from(note.velocity),
-            )),
+            Message::NoteOn(note) => {
+                let Some(target) = target(note.id, note.channel, note.key) else {
+                    continue;
+                };
+                output.try_push(NoteOnEvent::new(time, target, f64::from(note.velocity)))
+            }
+            Message::NoteOff(note) => {
+                let Some(target) = target(note.id, note.channel, note.key) else {
+                    continue;
+                };
+                output.try_push(NoteOffEvent::new(time, target, f64::from(note.velocity)))
+            }
             Message::Expression(change) => {
-                let Some(kind) = expression_type(change.kind) else {
+                let (Some(kind), Some(target)) = (
+                    expression_type(change.kind),
+                    target(change.id, change.channel, change.key),
+                ) else {
                     continue;
                 };
                 output.try_push(NoteExpressionEvent::new(
                     time,
-                    target(change.id, change.channel, change.key),
+                    target,
                     kind,
                     f64::from(change.value),
                 ))
@@ -253,22 +406,28 @@ mod tests {
         input.push(&MidiEvent::new(8, NOTE_PORT, [0xE0, 0, 0x40]));
         // SAFETY: the bytes outlast the buffer's reads.
         input.push(&unsafe { MidiSysExEvent::new(9, NOTE_PORT, &sysex) });
-        // None of the processor's: a system message, another port's MIDI and note, a choke of every key, a parameter's
-        // change.
+        // None of the processor's: a system message, another port's MIDI and note, an expression of every key, a
+        // parameter's change, and a choke of every key while none is held.
         input.push(&MidiEvent::new(10, NOTE_PORT, [0xF8, 0, 0]));
         input.push(&MidiEvent::new(10, 1, [0x90, 64, 127]));
         input.push(&NoteOnEvent::new(10, Pckn::from_raw(1, 0, 60, -1), 1.0));
-        input.push(&NoteChokeEvent::new(10, pckn(-1, -1, -1)));
+        input.push(&NoteExpressionEvent::new(
+            10,
+            pckn(-1, -1, -1),
+            NoteExpressionType::Volume,
+            1.0,
+        ));
         input.push(&ParamValueEvent::new(
             10,
             ClapId::new(0),
             Pckn::match_all(),
             1.0,
         ));
+        input.push(&NoteChokeEvent::new(10, pckn(-1, -1, -1)));
         let mut received = Room::new();
-        receive(&input.as_input(), |event| {
-            assert!(received.push(event));
-        });
+        let mut held = Held::new();
+        receive(&input.as_input(), &mut held, |event| received.push(event));
+        assert!(!held.any());
         let events: Vec<_> = received.events().iter().collect();
         assert_eq!(
             events,
@@ -305,6 +464,50 @@ mod tests {
     }
 
     #[test]
+    fn a_note_off_of_no_key_ends_each_note_held_that_it_names() {
+        let mut input = EventBuffer::new();
+        input.push(&NoteOnEvent::new(1, pckn(0, 60, 5), 1.0));
+        input.push(&MidiEvent::new(2, NOTE_PORT, [0x90, 62, 127]));
+        input.push(&NoteOnEvent::new(3, pckn(1, 60, 9), 1.0));
+        // By its id alone.
+        input.push(&NoteOffEvent::new(4, pckn(-1, -1, 9), 0.5));
+        // Every key of a channel.
+        input.push(&NoteOffEvent::new(5, pckn(0, -1, -1), 0.25));
+        input.push(&NoteOnEvent::new(6, pckn(2, 64, -1), 1.0));
+        // Every note, as a host's "all notes off" chokes them.
+        input.push(&NoteChokeEvent::new(7, pckn(-1, -1, -1)));
+        let mut received = Room::new();
+        let mut held = Held::new();
+        let mut offs = Vec::new();
+        receive(&input.as_input(), &mut held, |event| {
+            if let Message::NoteOff(note) = event.message {
+                offs.push((event.offset, note));
+            }
+            received.push(event)
+        });
+        assert_eq!(
+            offs,
+            [
+                (4, Note::new(1, 60, 0.5).with_id(9)),
+                (5, Note::new(0, 60, 0.25).with_id(5)),
+                (5, Note::new(0, 62, 0.25)),
+                (7, Note::new(2, 64, 0.0)),
+            ]
+        );
+        assert!(!held.any());
+        // A note off the processor does not take leaves its note held.
+        let mut input = EventBuffer::new();
+        input.push(&NoteOnEvent::new(0, pckn(3, 70, -1), 1.0));
+        input.push(&NoteChokeEvent::new(1, pckn(-1, -1, -1)));
+        receive(&input.as_input(), &mut held, |event| {
+            matches!(event.message, Message::NoteOn(_))
+        });
+        assert!(held.any());
+        held.clear();
+        assert!(!held.any());
+    }
+
+    #[test]
     fn the_processor_s_events_follow_what_the_call_sent_in_their_order() {
         let sysex = [0xF0, 0x43, 0x10, 0xF7];
         let mut room = Room::new();
@@ -338,6 +541,12 @@ mod tests {
                 },
             ),
             Event::new(8, Message::NoteOff(Note::new(0, 60, 0.0))),
+            // Neither a key nor a channel MIDI has: not sent.
+            Event::new(3, Message::NoteOn(Note::new(0, 128, 1.0))),
+            Event::new(
+                3,
+                Message::Expression(NoteExpression::new(16, 60, Expression::Pan, 0.5)),
+            ),
         ] {
             assert!(room.push(event));
         }
@@ -430,7 +639,7 @@ mod tests {
             let voices = PluginVoiceInfoImpl::get(main_thread).expect(TEST_PANICS);
             assert_eq!(
                 (voices.voice_count, voices.voice_capacity, voices.flags),
-                (16, 16, VoiceInfoFlags::SUPPORTS_OVERLAPPING_NOTES)
+                (16, 16, VoiceInfoFlags::empty())
             );
         });
         with_main_thread::<Effect, _>(|main_thread| {

@@ -34,6 +34,8 @@ pub struct AudioProcessor<'a, P: ClapPlugin> {
     tail: Tail,
     /// The audio ports the plugin has.
     ports: Ports,
+    /// The host's notes the processor took that it holds.
+    held: notes::Held,
 }
 
 impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P>>
@@ -76,6 +78,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
             setup,
             tail: shared.instance.tail(),
             ports: Ports::of::<P>(),
+            held: notes::Held::new(),
         })
     }
 
@@ -83,14 +86,17 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         self.shared.active.store(false, Ordering::Release);
     }
 
+    /// The processor starts over, holding no note.
     fn reset(&mut self) {
         self.active.reset();
+        self.held.clear();
     }
 
     /// The host stopped processing, as it does to let a quiet plugin sleep: the next block does not follow on from the
-    /// last, so the processor starts over.
+    /// last, so the processor starts over, holding no note.
     fn stop_processing(&mut self) {
         self.active.reset();
+        self.held.clear();
     }
 
     fn process(
@@ -102,10 +108,11 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         let processed = self.process_audio(process, audio, events);
         // After the call's changes, which a call without audio takes too.
         self.tell_tail();
-        // An infinite tail keeps sounding over silence, and a plugin without an audio output is always quiet while it
-        // may still have notes to send, so the host must not stop processing either.
+        // An infinite tail keeps sounding over silence, a note held may sound later, as a gate's opens, and a plugin
+        // without an audio output is always quiet while it may still have notes to send: the host must not stop
+        // processing any, which would start the processor over.
         Ok(
-            if processed? && self.ports.output && self.tail != Tail::Infinite {
+            if processed? && self.ports.output && self.tail != Tail::Infinite && !self.held.any() {
                 ProcessStatus::ContinueIfNotQuiet
             } else {
                 ProcessStatus::Continue
@@ -132,9 +139,9 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
         let mut buffers: [&mut [f32]; MAX_CHANNELS] =
             std::array::from_fn(|_| <&mut [f32]>::default());
         let mut taken = 0;
+        let frames = audio.frames_count() as usize;
         if !self.ports.output {
             // No audio, as a MIDI effect has: the block is as long as the host says.
-            let frames = audio.frames_count() as usize;
             self.run(frames, &mut [], process, events);
             return Ok(true);
         }
@@ -142,32 +149,40 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             // Before the outputs are written, which a host may give the input's buffers as.
             self.hold_input(&audio);
             let Some(mut port) = audio.output_port(0) else {
-                return self.skip(Ok(false));
+                return self.skip(Ok(false), frames, process, events);
             };
             let channels = match port.channels() {
                 Ok(channels) => channels.into_f32(),
-                Err(error) => return self.skip(Err(error.into())),
+                Err(error) => return self.skip(Err(error.into()), frames, process, events),
             };
             let Some(mut channels) = channels else {
-                return self.skip(Err(PluginError::Message(errors::SAMPLES_NOT_F32)));
+                let error = PluginError::Message(errors::SAMPLES_NOT_F32);
+                return self.skip(Err(error), frames, process, events);
             };
-            for (slot, output) in buffers.iter_mut().zip(channels.iter_mut()) {
-                *slot = output;
-                taken += 1;
+            let count = self.setup.layout.channels();
+            for (index, output) in channels.iter_mut().enumerate() {
+                match buffers.get_mut(taken) {
+                    Some(slot) if index < count => {
+                        *slot = output;
+                        taken += 1;
+                    }
+                    // A channel past the layout's has nothing of the processor's.
+                    _ => output.fill(0.0),
+                }
             }
-            let frames = buffers[..taken].first().map_or(0, |channel| channel.len());
             self.run(frames, &mut buffers[..taken], process, events);
             return Ok(true);
         }
         let Some(mut port) = audio.port_pair(0) else {
-            return self.skip(Ok(false));
+            return self.skip(Ok(false), frames, process, events);
         };
         let channels = match port.channels() {
             Ok(channels) => channels.into_f32(),
-            Err(error) => return self.skip(Err(error.into())),
+            Err(error) => return self.skip(Err(error.into()), frames, process, events),
         };
         let Some(channels) = channels else {
-            return self.skip(Err(PluginError::Message(errors::SAMPLES_NOT_F32)));
+            let error = PluginError::Message(errors::SAMPLES_NOT_F32);
+            return self.skip(Err(error), frames, process, events);
         };
         for pair in channels {
             let output: &mut [f32] = match pair {
@@ -193,10 +208,21 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
         Ok(true)
     }
 
-    /// Ends a call that processes no block with `result`: it takes the block's changes at once, and the host's notes
-    /// and MIDI are not heard.
-    fn skip(&mut self, result: Result<bool, PluginError>) -> Result<bool, PluginError> {
-        self.active.apply_changes(&self.shared.instance.parameters);
+    /// Ends a call without audio to process with `result`. A plugin that takes notes processes a block of `frames`
+    /// frames without channels, so that it hears the host's notes and MIDI, its note offs among them; another takes the
+    /// block's changes at once.
+    fn skip(
+        &mut self,
+        result: Result<bool, PluginError>,
+        frames: usize,
+        process: Process,
+        events: Events,
+    ) -> Result<bool, PluginError> {
+        if P::MIDI_INPUT {
+            self.run(frames, &mut [], process, events);
+        } else {
+            self.active.apply_changes(&self.shared.instance.parameters);
+        }
         result
     }
 
@@ -211,9 +237,9 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
     ) {
         if P::MIDI_INPUT {
             let active = &mut self.active;
-            notes::receive(events.input, |event| {
-                // An event past the block's room is dropped, and counted.
-                let _ = active.push_event(event);
+            // An event past the block's room is dropped, and counted.
+            notes::receive(events.input, &mut self.held, |event| {
+                active.push_event(event)
             });
         }
         let transport = match process.transport {
@@ -346,7 +372,7 @@ impl<P: ClapPlugin> PluginTailImpl for AudioProcessor<'_, P> {
 #[cfg(test)]
 mod tests {
     use clack_plugin::events::event_types::{
-        MidiEvent, MidiSysExEvent, NoteOnEvent, ParamValueEvent,
+        MidiEvent, MidiSysExEvent, NoteChokeEvent, NoteOnEvent, ParamValueEvent,
     };
     use clack_plugin::events::io::EventBuffer;
     use clack_plugin::events::spaces::CoreEventSpace;
@@ -359,7 +385,7 @@ mod tests {
     use crate::errors::TEST_PANICS;
     use crate::testing::{
         Arpeggiator, Effect, GAIN, Heard, Part, Recorded, Synth, Vocoder, Widening, process,
-        with_processor,
+        process_in_place, with_processor,
     };
 
     const GAIN_ID: ClapId = ClapId::new(GAIN[0].numeric_id());
@@ -379,33 +405,43 @@ mod tests {
         input.push(&unsafe { MidiSysExEvent::new(50, 0, &sysex) });
         input.push(&MidiEvent::new(60, 0, [0x90, 62, 0]));
         with_processor::<Synth, _>(|processor, main_thread| {
-            // No main input: the first input would be the key's.
+            // No main input: the first input is the key's.
+            let mut inputs = [vec![vec![0.125; 64], vec![0.25; 64]]];
             let mut outputs = [vec![vec![0.0; 64]; 2]];
-            let (status, _) = process(processor, 64, &mut [], &mut outputs, &input);
-            assert_eq!(status.ok(), Some(ProcessStatus::ContinueIfNotQuiet));
+            let (status, _) = process(processor, 64, &mut inputs, &mut outputs, &input);
+            assert_eq!(status.ok(), Some(ProcessStatus::Continue), "a note is held");
             assert!(outputs[0].iter().flatten().all(|&sample| sample == 0.5));
             // A block of no frames is processed for its events alone.
             let mut input = EventBuffer::new();
             input.push(&NoteOnEvent::new(0, Pckn::from_raw(0, 0, 61, -1), 1.0));
             let mut outputs = [vec![Vec::new(); 2]];
             let (status, _) = process(processor, 0, &mut [], &mut outputs, &input);
+            assert_eq!(status.ok(), Some(ProcessStatus::Continue));
+            // The host stops every note: each held ends, and the host may let the plugin sleep.
+            let mut input = EventBuffer::new();
+            input.push(&NoteChokeEvent::new(2, Pckn::from_raw(-1, -1, -1, -1)));
+            let mut outputs = [vec![vec![0.0; 16]; 2]];
+            let (status, _) = process(processor, 16, &mut [], &mut outputs, &input);
             assert_eq!(status.ok(), Some(ProcessStatus::ContinueIfNotQuiet));
+            let part = |frames, key: Vec<Vec<f32>>, gain, events| Part {
+                frames,
+                channels: 2,
+                first: vec![0.0; 2],
+                input: Vec::new(),
+                key,
+                gain,
+                events,
+            };
+            let keyed = || vec![vec![0.125; 32], vec![0.25; 32]];
             assert_eq!(
                 main_thread.shared.instance.plugin.parts(),
                 [
-                    Part {
-                        frames: 32,
-                        channels: 2,
-                        input: Vec::new(),
-                        gain: 0.0,
-                        events: vec![note_on(8, 60)],
-                    },
-                    Part {
-                        frames: 32,
-                        channels: 2,
-                        input: Vec::new(),
-                        gain: 1.0,
-                        events: vec![
+                    part(32, keyed(), 0.0, vec![note_on(8, 60)]),
+                    part(
+                        32,
+                        keyed(),
+                        1.0,
+                        vec![
                             Heard::Message(
                                 8,
                                 Message::ControlChange {
@@ -416,15 +452,18 @@ mod tests {
                             ),
                             Heard::SysEx(18, sysex.to_vec()),
                             Heard::Message(28, Message::NoteOff(Note::new(0, 62, 0.0))),
-                        ],
-                    },
-                    Part {
-                        frames: 0,
-                        channels: 2,
-                        input: Vec::new(),
-                        gain: 1.0,
-                        events: vec![note_on(0, 61)],
-                    },
+                        ]
+                    ),
+                    part(0, Vec::new(), 1.0, vec![note_on(0, 61)]),
+                    part(
+                        16,
+                        Vec::new(),
+                        1.0,
+                        vec![
+                            Heard::Message(2, Message::NoteOff(Note::new(0, 60, 0.0))),
+                            Heard::Message(2, Message::NoteOff(Note::new(0, 61, 0.0))),
+                        ]
+                    ),
                 ]
             );
         });
@@ -491,7 +530,8 @@ mod tests {
         with_processor::<Widening, _>(|processor, main_thread| {
             let ramp: Vec<f32> = (0..64).map(|frame| frame as f32).collect();
             let mut inputs = [vec![ramp.clone()]];
-            let mut outputs = [vec![vec![0.0; 64]; 2]];
+            // A channel more than the stereo output has.
+            let mut outputs = [vec![vec![1.0; 64]; 3]];
             let (status, _) = process(
                 processor,
                 64,
@@ -500,7 +540,16 @@ mod tests {
                 &EventBuffer::new(),
             );
             assert_eq!(status.ok(), Some(ProcessStatus::ContinueIfNotQuiet));
-            assert!(outputs[0].iter().flatten().all(|&sample| sample == 0.5));
+            assert!(
+                outputs[0][..2]
+                    .iter()
+                    .flatten()
+                    .all(|&sample| sample == 0.5)
+            );
+            assert!(
+                outputs[0][2].iter().all(|&sample| sample == 0.0),
+                "a channel past the layout's is silent"
+            );
             let parts = main_thread.shared.instance.plugin.parts();
             assert_eq!(
                 parts
@@ -513,37 +562,69 @@ mod tests {
     }
 
     #[test]
-    fn an_effect_processes_in_place_as_it_did_and_takes_notes_where_it_declares_them() {
+    fn an_effect_processes_its_input_in_place_or_copied_to_its_output() {
         let mut input = EventBuffer::new();
         input.push(&NoteOnEvent::new(10, Pckn::from_raw(0, 0, 60, -1), 1.0));
         with_processor::<Effect, _>(|processor, main_thread| {
+            let mut ports = [vec![vec![0.25; 64]; 2]];
+            let (status, _) = process_in_place(processor, 64, &mut ports, &input);
+            assert_eq!(status.ok(), Some(ProcessStatus::ContinueIfNotQuiet));
+            assert!(ports[0].iter().flatten().all(|&sample| sample == 0.5));
             let mut inputs = [vec![vec![0.25; 64]; 2]];
             let mut outputs = [vec![vec![0.0; 64]; 2]];
             let (status, _) = process(processor, 64, &mut inputs, &mut outputs, &input);
             assert_eq!(status.ok(), Some(ProcessStatus::ContinueIfNotQuiet));
+            assert!(outputs[0].iter().flatten().all(|&sample| sample == 0.5));
+            assert!(inputs[0].iter().flatten().all(|&sample| sample == 0.25));
             // A call without audio processes nothing.
             let (status, _) = process(processor, 64, &mut [], &mut [], &input);
             assert_eq!(status.ok(), Some(ProcessStatus::Continue));
+            let processed = Part {
+                frames: 64,
+                channels: 2,
+                first: vec![0.25; 2],
+                input: Vec::new(),
+                key: Vec::new(),
+                gain: 0.0,
+                events: Vec::new(),
+            };
             assert_eq!(
                 main_thread.shared.instance.plugin.parts(),
-                [Part {
-                    frames: 64,
-                    channels: 2,
-                    input: Vec::new(),
-                    gain: 0.0,
-                    events: Vec::new(),
-                }]
+                [processed.clone(), processed]
             );
         });
+    }
+
+    #[test]
+    fn an_effect_that_takes_notes_hears_them_with_its_audio_or_without() {
+        let mut input = EventBuffer::new();
+        input.push(&NoteOnEvent::new(10, Pckn::from_raw(0, 0, 60, -1), 1.0));
         with_processor::<Vocoder, _>(|processor, main_thread| {
-            let mut inputs = [vec![vec![0.25; 64]; 2]];
-            let mut outputs = [vec![vec![0.0; 64]; 2]];
-            let (status, _) = process(processor, 64, &mut inputs, &mut outputs, &input);
+            let mut ports = [vec![vec![0.25; 64]; 2]];
+            let (status, _) = process_in_place(processor, 64, &mut ports, &input);
+            assert_eq!(status.ok(), Some(ProcessStatus::Continue), "a note is held");
+            // A call without audio still ends the note.
+            let mut input = EventBuffer::new();
+            input.push(&NoteChokeEvent::new(5, Pckn::from_raw(0, 0, -1, -1)));
+            let (status, _) = process(processor, 64, &mut [], &mut [], &input);
+            assert_eq!(status.ok(), Some(ProcessStatus::Continue));
+            let (status, _) = process_in_place(processor, 64, &mut ports, &EventBuffer::new());
             assert_eq!(status.ok(), Some(ProcessStatus::ContinueIfNotQuiet));
             let parts = main_thread.shared.instance.plugin.parts();
             assert_eq!(
-                parts.iter().map(|part| &part.events).collect::<Vec<_>>(),
-                [&vec![note_on(10, 60)]]
+                parts
+                    .iter()
+                    .map(|part| (part.frames, part.channels, part.events.clone()))
+                    .collect::<Vec<_>>(),
+                [
+                    (64, 2, vec![note_on(10, 60)]),
+                    (
+                        64,
+                        0,
+                        vec![Heard::Message(5, Message::NoteOff(Note::new(0, 60, 0.0)))]
+                    ),
+                    (64, 2, Vec::new()),
+                ]
             );
         });
     }

@@ -226,7 +226,7 @@ struct Configuration {
 
 impl<P: ClapPlugin> MainThread<'_, P> {
     /// What `list` asks for, where the plugin takes it all. Of a plugin that lists pairs, a request for one main port
-    /// alone takes the first pair of that layout there.
+    /// alone leaves the other's layout as it is: a pair it does not take is refused.
     fn taken(&self, list: &[AudioPortRequest<'_>]) -> Option<Configuration> {
         let instance = &self.shared.instance;
         let configuration = if P::BUSES.is_empty() {
@@ -237,11 +237,15 @@ impl<P: ClapPlugin> MainThread<'_, P> {
             }
         } else {
             let sides = sides(list, Ports::of::<P>())?;
+            let current = instance.prepared().bus.buses;
             let buses = match (sides.input, sides.output) {
                 (None, None) => None,
                 (Some(input), Some(output)) => Some(Buses::new(input, output)),
-                (Some(input), None) => Some(instance.buses_with_input(Some(input))?),
-                (None, Some(output)) => Some(instance.buses_with_output(Some(output))?),
+                (Some(input), None) => Some(Buses::new(input, current.output()?)),
+                (None, Some(output)) => Some(match current.input() {
+                    Some(input) => Buses::new(input, output),
+                    None => Buses::instrument(output),
+                }),
             };
             Configuration {
                 buses,
@@ -559,7 +563,7 @@ mod tests {
     #[test]
     fn each_kind_has_the_audio_ports_of_its_pair() {
         use crate::testing::{Arpeggiator, Effect, Synth, Vocoder, Widening};
-        // An effect that declares nothing new keeps its ports: stereo, in place.
+        // An effect of its `LAYOUTS` has a stereo input and output, in place.
         assert!(infos::<Effect>(true) == [main(b"Input", Layout::Stereo, true)]);
         assert!(infos::<Effect>(false) == [main(b"Output", Layout::Stereo, true)]);
         assert!(infos::<Vocoder>(true) == [main(b"Input", Layout::Stereo, true)]);
@@ -599,9 +603,15 @@ mod tests {
             assert_eq!(bus().buses, Buses::new(Layout::Mono, Layout::Stereo));
             // Stereo in and mono out is no pair of the plugin's.
             assert!(!main_thread.can_apply_configuration(&[input(0, stereo()), output(0, mono())]));
-            // One side alone takes the first pair of that layout there.
+            // One side alone leaves the other as it is.
             assert!(main_thread.apply_configuration(&[input(0, mono())]));
-            assert_eq!(bus().buses, Buses::effect(Layout::Mono));
+            assert_eq!(bus().buses, Buses::new(Layout::Mono, Layout::Stereo));
+            assert!(main_thread.apply_configuration(&[input(0, stereo())]));
+            assert_eq!(bus().buses, Buses::effect(Layout::Stereo));
+            // Mono out of a stereo input is no pair of the plugin's: refused, the pair stays.
+            assert!(!main_thread.apply_configuration(&[output(0, mono())]));
+            assert_eq!(bus().buses, Buses::effect(Layout::Stereo));
+            assert!(main_thread.apply_configuration(&[input(0, mono()), output(0, mono())]));
             assert!(
                 main_thread.apply_configuration(&[output(0, stereo()), input(KEY_PORT, mono())])
             );

@@ -36,8 +36,12 @@ pub(crate) const GAIN: [Parameter; 1] = [Parameter::new(
 pub(crate) struct Part {
     pub(crate) frames: usize,
     pub(crate) channels: usize,
+    /// Each channel's first sample as the part took it.
+    pub(crate) first: Vec<f32>,
     /// The main input apart from the channels.
     pub(crate) input: Vec<Vec<f32>>,
+    /// The key input; none for a part without one.
+    pub(crate) key: Vec<Vec<f32>>,
     /// The gain as the part read it.
     pub(crate) gain: f64,
     pub(crate) events: Vec<Heard>,
@@ -65,6 +69,11 @@ impl Processor for Recording {
                 })
             })
             .collect();
+        let first = block
+            .channels()
+            .iter()
+            .map(|channel| channel.first().copied().unwrap_or(0.0))
+            .collect();
         for channel in block.channels().iter_mut() {
             channel.fill(0.5);
         }
@@ -74,8 +83,15 @@ impl Processor for Recording {
         let part = Part {
             frames: block.frames(),
             channels: block.channels().len(),
+            first,
             input: block
                 .input()
+                .iter()
+                .map(|channel| channel.to_vec())
+                .collect(),
+            key: block
+                .key()
+                .unwrap_or_default()
                 .iter()
                 .map(|channel| channel.to_vec())
                 .collect(),
@@ -252,36 +268,77 @@ pub(crate) fn process<P: ClapPlugin>(
     outputs: &mut [Vec<Vec<f32>>],
     input: &EventBuffer,
 ) -> (Result<ProcessStatus, ClapError>, EventBuffer) {
-    let pointers = |ports: &mut [Vec<Vec<f32>>]| -> Vec<Vec<*mut f32>> {
-        ports
-            .iter_mut()
-            .map(|port| {
-                port.iter_mut()
-                    .map(|channel| channel.as_mut_ptr())
-                    .collect()
-            })
-            .collect()
-    };
     let mut input_pointers = pointers(inputs);
     let mut output_pointers = pointers(outputs);
-    let buffers = |pointers: &mut Vec<Vec<*mut f32>>| -> Vec<clap_audio_buffer> {
-        pointers
-            .iter_mut()
-            .map(|channels| clap_audio_buffer {
-                data32: channels.as_mut_ptr(),
-                data64: std::ptr::null_mut(),
-                channel_count: channels.len() as u32,
-                latency: 0,
-                constant_mask: 0,
-            })
-            .collect()
-    };
     let input_buffers = buffers(&mut input_pointers);
     let mut output_buffers = buffers(&mut output_pointers);
+    call(
+        processor,
+        frames,
+        &input_buffers,
+        &mut output_buffers,
+        input,
+    )
+}
+
+/// A process call as `process` makes it, the input and output ports one buffer each, `ports`, as a host processing in
+/// place gives them.
+pub(crate) fn process_in_place<P: ClapPlugin>(
+    processor: &mut AudioProcessor<'_, P>,
+    frames: u32,
+    ports: &mut [Vec<Vec<f32>>],
+    input: &EventBuffer,
+) -> (Result<ProcessStatus, ClapError>, EventBuffer) {
+    let mut pointers = pointers(ports);
+    let input_buffers = buffers(&mut pointers);
+    let mut output_buffers = buffers(&mut pointers);
+    call(
+        processor,
+        frames,
+        &input_buffers,
+        &mut output_buffers,
+        input,
+    )
+}
+
+/// Where each channel of each of `ports` starts.
+fn pointers(ports: &mut [Vec<Vec<f32>>]) -> Vec<Vec<*mut f32>> {
+    ports
+        .iter_mut()
+        .map(|port| {
+            port.iter_mut()
+                .map(|channel| channel.as_mut_ptr())
+                .collect()
+        })
+        .collect()
+}
+
+/// The ports whose channels start at `pointers`.
+fn buffers(pointers: &mut [Vec<*mut f32>]) -> Vec<clap_audio_buffer> {
+    pointers
+        .iter_mut()
+        .map(|channels| clap_audio_buffer {
+            data32: channels.as_mut_ptr(),
+            data64: std::ptr::null_mut(),
+            channel_count: channels.len() as u32,
+            latency: 0,
+            constant_mask: 0,
+        })
+        .collect()
+}
+
+/// A process call of `frames` frames with the ports `inputs` and `outputs` and the host's events `input`.
+fn call<P: ClapPlugin>(
+    processor: &mut AudioProcessor<'_, P>,
+    frames: u32,
+    inputs: &[clap_audio_buffer],
+    outputs: &mut [clap_audio_buffer],
+    input: &EventBuffer,
+) -> (Result<ProcessStatus, ClapError>, EventBuffer) {
     let mut sent = EventBuffer::new();
     let status = {
         // SAFETY: the buffers point at channels of `frames` samples or more, which outlast the call.
-        let audio = unsafe { Audio::from_raw_buffers(&input_buffers, &mut output_buffers, frames) };
+        let audio = unsafe { Audio::from_raw_buffers(inputs, outputs, frames) };
         let input = input.as_input();
         let mut output = sent.as_output();
         processor.process(
