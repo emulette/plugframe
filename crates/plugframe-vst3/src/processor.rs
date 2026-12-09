@@ -19,9 +19,9 @@ use vst3::Steinberg::Vst::ProcessContext_::StatesAndFlags_::{
     kSmpteValid, kTempoValid, kTimeSigValid,
 };
 use vst3::Steinberg::Vst::{
-    BusDirection, IAudioProcessorTrait, IProcessContextRequirementsTrait, MediaType, MediaTypes_,
-    ProcessContext, ProcessData, ProcessModes_, ProcessSetup, SpeakerArr, SpeakerArrangement,
-    SymbolicSampleSizes_, kInfiniteTail,
+    AudioBusBuffers, BusDirection, IAudioProcessorTrait, IProcessContextRequirementsTrait,
+    MediaType, MediaTypes_, ProcessContext, ProcessData, ProcessModes_, ProcessSetup, SpeakerArr,
+    SpeakerArrangement, SymbolicSampleSizes_, kInfiniteTail,
 };
 use vst3::Steinberg::{
     TBool, kInternalError, kInvalidArgument, kResultFalse, kResultOk, kResultTrue, tresult,
@@ -118,6 +118,23 @@ impl<P: Vst3Plugin> Component<P> {
             *samples = unsafe { slice::from_raw_parts(*buffers.add(channel), frames) };
         }
         self.audio.hold_key(Some(&key[..channels]));
+    }
+}
+
+/// Fills the output channels of `bus` from `first` on with `frames` of silence.
+fn silence(bus: &mut AudioBusBuffers, first: usize, frames: usize) {
+    // SAFETY: processing is set up in 32-bit samples only, so the bus holds `channelBuffers32`.
+    let buffers = unsafe { bus.__field0.channelBuffers32 };
+    if buffers.is_null() {
+        return;
+    }
+    for channel in first..bus.numChannels.max(0) as usize {
+        // SAFETY: a 32-bit bus holds `numChannels` channel pointers, each to `numSamples` writable samples.
+        let samples = unsafe { *buffers.add(channel) };
+        if !samples.is_null() {
+            // SAFETY: as above; nothing else refers to the channel during the call.
+            unsafe { slice::from_raw_parts_mut(samples, frames) }.fill(0.0);
+        }
     }
 }
 
@@ -285,6 +302,11 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                 parameters::take_changes(changes, parameters, |index, _, value| {
                     parameters.set_normalized(index, value);
                 });
+                // Without an input the outputs hold whatever the host left in them: they are silence.
+                if frames > 0 && data.numOutputs >= 1 && !data.outputs.is_null() {
+                    // SAFETY: the host passes `numOutputs` buses, at least one, in an array checked not null.
+                    silence(unsafe { &mut *data.outputs }, 0, frames);
+                }
                 return kResultOk;
             }
             parameters::take_changes(changes, parameters, |index, frame, value| {
@@ -316,6 +338,8 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                 // it while the slice lives.
                 *samples = unsafe { slice::from_raw_parts_mut(to, frames) };
             }
+            // The output channels without an input hold whatever the host left in them: they are silence.
+            silence(output, channels, frames);
             output.silenceFlags = 0;
             // SAFETY: the host passes a valid process context for the call, or null.
             let context = unsafe { data.processContext.as_ref() };
@@ -427,5 +451,50 @@ mod tests {
         data.numOutputs = 1;
         // SAFETY: the data lives for the call; its bus arrays are null, which the call is to take as no audio.
         assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+    }
+
+    #[test]
+    fn output_channels_without_an_input_are_silence() {
+        let component = Component::<Kinds>::new();
+        let mut setup = ProcessSetup {
+            processMode: enums::as_i32(ProcessModes_::kRealtime),
+            symbolicSampleSize: enums::as_i32(SymbolicSampleSizes_::kSample32),
+            maxSamplesPerBlock: 8,
+            sampleRate: 48_000.0,
+        };
+        // SAFETY: the setup lives for the call.
+        assert_eq!(unsafe { component.setupProcessing(&mut setup) }, kResultOk);
+        // SAFETY: a plain call on a component that is set up.
+        assert_eq!(unsafe { component.setActive(1) }, kResultOk);
+        let mut input = [0.5f32; 8];
+        let mut left = [9.0f32; 8];
+        let mut right = [9.0f32; 8];
+        let mut inputs = [input.as_mut_ptr()];
+        let mut outputs = [left.as_mut_ptr(), right.as_mut_ptr()];
+        // SAFETY: AudioBusBuffers is plain C data, all of it null or zero.
+        let mut input_bus: AudioBusBuffers = unsafe { std::mem::zeroed() };
+        input_bus.numChannels = 1;
+        input_bus.__field0.channelBuffers32 = inputs.as_mut_ptr();
+        // SAFETY: as above.
+        let mut output_bus: AudioBusBuffers = unsafe { std::mem::zeroed() };
+        output_bus.numChannels = 2;
+        output_bus.__field0.channelBuffers32 = outputs.as_mut_ptr();
+        // SAFETY: ProcessData is plain C data, all of it null or zero.
+        let mut data: ProcessData = unsafe { std::mem::zeroed() };
+        data.numSamples = 8;
+        data.numInputs = 1;
+        data.numOutputs = 1;
+        data.inputs = &mut input_bus;
+        data.outputs = &mut output_bus;
+        // SAFETY: the data, its buses and their channels live for the call.
+        assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+        assert_eq!(left, [0.5; 8], "the input passes");
+        assert_eq!(right, [0.0; 8]);
+        // A host that turned the main input off.
+        right.fill(9.0);
+        data.numInputs = 0;
+        // SAFETY: as above.
+        assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+        assert_eq!((left, right), ([0.0; 8], [0.0; 8]));
     }
 }

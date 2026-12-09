@@ -11,6 +11,12 @@ use vst3::Steinberg::kResultOk;
 
 use crate::strings;
 
+/// The parameter's steps as VST3 counts them, at most one short of `i32::MAX`: a host adds one to the count in an `i32`.
+/// A parameter of more steps keeps its whole values; the host's steps take more than one each.
+fn step_count(parameter: &Parameter) -> i32 {
+    i32::try_from(parameter.step_count()).map_or(i32::MAX - 1, |steps| steps.min(i32::MAX - 1))
+}
+
 /// Fills `info` with the parameter `parameter` at `index` of `parameters`, in the unit of its group.
 pub(crate) fn info(
     parameters: &Parameters,
@@ -22,7 +28,7 @@ pub(crate) fn info(
     strings::copy_utf16(parameter.name, &mut info.title);
     strings::copy_utf16(parameter.short_name, &mut info.shortTitle);
     strings::copy_utf16(parameter.unit, &mut info.units);
-    info.stepCount = parameter.step_count() as i32;
+    info.stepCount = step_count(parameter);
     info.defaultNormalizedValue = parameter.default_normalized();
     info.unitId = parameters.group(index) as i32;
     let mut flags = if parameter.automatable() {
@@ -70,6 +76,24 @@ pub(crate) fn take_changes(
             if unsafe { queue.getPoint(point, &mut offset, &mut value) } == kResultOk {
                 change(parameter, offset.max(0) as usize, value);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use plugframe::Range;
+
+    use super::*;
+
+    #[test]
+    fn a_host_can_count_one_past_the_steps_of_any_parameter() {
+        let stepped = |min, max| Parameter::new("offset", "Offset", Range::Steps { min, max }, 0.0);
+        assert_eq!(step_count(&stepped(0, 4_096)), 4_096);
+        for parameter in [stepped(i32::MIN, i32::MAX), stepped(-1, i32::MAX)] {
+            let steps = step_count(&parameter);
+            assert!(steps.checked_add(1).is_some(), "{steps} steps");
+            assert!(steps > 0);
         }
     }
 }

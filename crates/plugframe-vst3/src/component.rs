@@ -9,13 +9,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use plugframe::panics;
-use plugframe::wrapper::{AudioSlot, Instance, Restored};
-use plugframe::{Layout, Plugin, Preset};
+use plugframe::wrapper::{AudioSlot, Instance, MainTimer, NOTICE_PERIOD, Restored};
+use plugframe::{Layout, Notice, Plugin, Preset};
 use vst3::Steinberg::Vst::RestartFlags_::{kLatencyChanged, kParamValuesChanged};
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
-    IComponentHandler, IComponentHandlerTrait, IComponentTrait, IEditController,
-    IProcessContextRequirements, IUnitInfo, IoMode, MediaType, MediaTypes_, RoutingInfo,
+    IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
+    IComponentTrait, IEditController, IProcessContextRequirements, IUnitInfo, IoMode, MediaType,
+    MediaTypes_, RoutingInfo,
 };
 use vst3::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, kInternalError, kInvalidArgument,
@@ -70,6 +71,8 @@ pub(crate) struct Component<P: Vst3Plugin> {
     /// The editor, made as the host first asks for a view and kept while the instance lives; on the host's UI thread
     /// alone, as the SDK makes and closes views.
     pub(crate) editor: RefCell<Option<KeptEditor>>,
+    /// What tells the host the plugin's notices, on its UI thread, from `initialize` to `terminate`.
+    notices: RefCell<Option<MainTimer>>,
 }
 
 impl<P: Vst3Plugin> Class for Component<P> {
@@ -94,6 +97,7 @@ impl<P: Vst3Plugin> Component<P> {
             audio: AudioSlot::default(),
             key: KeyBus::default(),
             editor: RefCell::new(None),
+            notices: RefCell::new(None),
         }
     }
 }
@@ -165,6 +169,28 @@ impl<P: Vst3Plugin> Shared<P> {
             .compare_exchange(NO_PROGRAM, 0, Ordering::Relaxed, Ordering::Relaxed);
     }
 
+    /// On the host's UI thread: tells the host the plugin's notices, once it gave its handler, which takes them; before,
+    /// they wait. A new latency the host takes as it sets processing up again; a tail it reads again itself.
+    pub(crate) fn tell_notices(&self) {
+        let Some(handler) = self.handler() else {
+            return;
+        };
+        let notices = self.instance.take_notices();
+        if notices.is_empty() {
+            return;
+        }
+        if notices.contains(Notice::Latency) && self.instance.update_latency() {
+            // SAFETY: the host's handler is alive while it is held, and is called on the UI thread.
+            unsafe { handler.restartComponent(kLatencyChanged) };
+        }
+        if notices.contains(Notice::State)
+            && let Some(handler) = handler.cast::<IComponentHandler2>()
+        {
+            // SAFETY: as above.
+            unsafe { handler.setDirty(1) };
+        }
+    }
+
     /// On the host's UI thread, after a parameter that changes the latency changed: tells the host if it did.
     pub(crate) fn latency_may_have_changed(&self) {
         if self.instance.update_latency() {
@@ -184,12 +210,22 @@ impl<P: Vst3Plugin> Component<P> {
 }
 
 impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
+    /// On the host's UI thread, as the SDK calls it.
     unsafe fn initialize(&self, _context: *mut FUnknown) -> tresult {
-        panics::caught(kInternalError, || kResultOk)
+        panics::caught(kInternalError, || {
+            let shared = Arc::clone(&self.shared);
+            let timer = MainTimer::start(NOTICE_PERIOD, Box::new(move || shared.tell_notices()));
+            if timer.is_none() {
+                log::warn!("{}", errors::NOTICES_TIMER);
+            }
+            *self.notices.borrow_mut() = timer;
+            kResultOk
+        })
     }
 
     unsafe fn terminate(&self) -> tresult {
         panics::caught(kInternalError, || {
+            self.notices.borrow_mut().take();
             self.shared.set_handler(None);
             kResultOk
         })
@@ -345,10 +381,11 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicI32;
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicI32, AtomicU32};
 
     use plugframe::{
-        Block, Parameter, Parameters, PluginError, Processor, Range, Setup, StateKind,
+        Block, HostNotifier, Parameter, Parameters, PluginError, Processor, Range, Setup, StateKind,
     };
     use vst3::ComWrapper;
     use vst3::Steinberg::Vst::{IEditControllerTrait, ParamID, ParamValue};
@@ -466,5 +503,148 @@ mod tests {
         }
         assert_eq!(restarts.load(Ordering::Relaxed), 0);
         assert_eq!(restored.shared.instance.parameters.plain(0usize), 3.0);
+    }
+
+    /// A delay the user sets beside its parameters, which it tells the host of.
+    struct Delaying {
+        notifier: OnceLock<HostNotifier>,
+        delay: AtomicU32,
+    }
+
+    impl Plugin for Delaying {
+        const NAME: &'static str = "Delaying";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &GAIN;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Delaying {
+                notifier: OnceLock::new(),
+                delay: AtomicU32::new(0),
+            }
+        }
+
+        fn set_host_notifier(&self, notifier: HostNotifier) {
+            let _ = self.notifier.set(notifier);
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn latency(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
+            self.delay.load(Ordering::Relaxed)
+        }
+    }
+
+    impl Vst3Plugin for Delaying {
+        const CLASS_ID: [u32; 4] = [9, 10, 11, 12];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    /// A host's component handler, with the second interface, that keeps the flags of the restarts it is asked for and
+    /// whether it was told the state is dirty.
+    struct Dirtying {
+        restarts: Arc<AtomicI32>,
+        dirty: Arc<AtomicBool>,
+    }
+
+    impl Class for Dirtying {
+        type Interfaces = (IComponentHandler, IComponentHandler2);
+    }
+
+    impl IComponentHandlerTrait for Dirtying {
+        unsafe fn beginEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn performEdit(&self, _id: ParamID, _value: ParamValue) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn endEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn restartComponent(&self, flags: int32) -> tresult {
+            self.restarts.fetch_or(flags, Ordering::Relaxed);
+            kResultOk
+        }
+    }
+
+    impl IComponentHandler2Trait for Dirtying {
+        unsafe fn setDirty(&self, state: TBool) -> tresult {
+            self.dirty.store(state != 0, Ordering::Relaxed);
+            kResultOk
+        }
+
+        unsafe fn requestOpenEditor(&self, _name: vst3::Steinberg::FIDString) -> tresult {
+            kResultFalse
+        }
+
+        unsafe fn startGroupEdit(&self) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn finishGroupEdit(&self) -> tresult {
+            kResultOk
+        }
+    }
+
+    #[test]
+    fn notices_wait_for_the_host_s_handler_and_then_reach_it() {
+        let component = Component::<Delaying>::new();
+        let shared = &component.shared;
+        let notifier = shared
+            .instance
+            .plugin
+            .notifier
+            .get()
+            .expect(errors::TEST_PANICS);
+        let mut setup = vst3::Steinberg::Vst::ProcessSetup {
+            processMode: crate::enums::as_i32(vst3::Steinberg::Vst::ProcessModes_::kRealtime),
+            symbolicSampleSize: crate::enums::as_i32(
+                vst3::Steinberg::Vst::SymbolicSampleSizes_::kSample32,
+            ),
+            maxSamplesPerBlock: 64,
+            sampleRate: 48_000.0,
+        };
+        // SAFETY: the setup lives for the call.
+        let set_up = unsafe {
+            vst3::Steinberg::Vst::IAudioProcessorTrait::setupProcessing(&component, &mut setup)
+        };
+        assert_eq!(set_up, kResultOk);
+        shared.instance.plugin.delay.store(64, Ordering::Relaxed);
+        notifier.notify(Notice::Latency);
+        notifier.notify(Notice::State);
+        shared.tell_notices();
+        assert_eq!(shared.instance.latency(), 0, "not told before the handler");
+
+        let restarts = Arc::new(AtomicI32::new(0));
+        let dirty = Arc::new(AtomicBool::new(false));
+        let handler = ComWrapper::new(Dirtying {
+            restarts: Arc::clone(&restarts),
+            dirty: Arc::clone(&dirty),
+        })
+        .to_com_ptr::<IComponentHandler>()
+        .expect(errors::VST3_INTERFACE);
+        // SAFETY: the component and the handler are alive for the call.
+        let connected = unsafe { component.setComponentHandler(handler.as_ptr()) };
+        assert_eq!(connected, kResultOk);
+        shared.tell_notices();
+        assert_eq!(restarts.load(Ordering::Relaxed), kLatencyChanged);
+        assert!(dirty.load(Ordering::Relaxed));
+        assert_eq!(shared.instance.latency(), 64);
+
+        restarts.store(0, Ordering::Relaxed);
+        dirty.store(false, Ordering::Relaxed);
+        shared.tell_notices();
+        assert_eq!(restarts.load(Ordering::Relaxed), 0, "told once");
+        assert!(!dirty.load(Ordering::Relaxed));
     }
 }

@@ -20,6 +20,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - A block's parameter values hold for all its frames, as `Block` says, while the host or the editor changes a parameter on another thread: each block reads them as it starts.
 - `Parameter::surface_steps` is at most 2,048 for a stepped parameter too, as it says; the parameter keeps its whole values.
 - CLAP: a change of a parameter that changes the latency, from the editor or the host's automation, asks the host to restart the plugin only while it is active and the latency changed, not on every move of the control.
+- VST3: output channels without an input, as when the host turns the main input off or gives fewer input channels than output ones, are silence; they held whatever the host left in its buffers.
+- VST3: a stepped parameter of more steps than an `i32` holds gives the host one step short of `i32::MAX`, which the host can count one past, where its step count wrapped negative.
 - Asking an instance for its tail on the audio thread, as AU and VST3 hosts do, no longer waits while the main thread changes the processing set-up: it gives the tail last found.
 
 ## [0.2.0] - 2026-12-08

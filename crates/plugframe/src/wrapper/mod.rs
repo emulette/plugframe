@@ -5,9 +5,11 @@
 mod audio_slot;
 mod instance;
 mod setup;
+mod timer;
 
 pub use crate::notifier::Notices;
 pub use audio_slot::AudioSlot;
 pub use instance::{Active, Instance, Restored};
 pub(crate) use setup::Configured;
 pub use setup::{Bus, MAX_CHANNELS, Prepared, Processing};
+pub use timer::{MainTimer, NOTICE_PERIOD};
