@@ -1,5 +1,5 @@
-//! The built bundles as plughost loads them, for chains the tests set up themselves: an instrument's output without
-//! an input, which test-host's own plugins, set up with an input of their output's layout, do not have.
+//! The built bundles in a chain the tests set up and drive through plughost's own API, as a host does: each block's
+//! context and transport, and the events, as the tests give them.
 
 use plugframe_test_host::plughost::{
     Chain, ChainSlot, Layout, PluginRef, RoutedChainConfig, SpawnOptions,
