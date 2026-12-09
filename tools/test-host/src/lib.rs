@@ -548,12 +548,6 @@ impl Plugin {
 
     /// Chooses `preset` as the format's hosts do.
     pub fn choose(&mut self, preset: &FactoryPreset) {
-        assert!(self.try_choose(preset), "{}", errors::PRESET_CHOSEN);
-    }
-
-    /// Chooses `preset` as the format's hosts do; whether the plugin took it, where a plugin that refuses a preset's
-    /// state tells the host it failed.
-    pub fn try_choose(&mut self, preset: &FactoryPreset) -> bool {
         match &preset.choice {
             Choice::Native(id) => self.chain.select_factory_preset(0, id),
             Choice::Discovered { location, load_key } => {
@@ -561,7 +555,7 @@ impl Plugin {
                     .load_discovered_preset(0, location, load_key.as_deref())
             }
         }
-        .is_ok()
+        .expect(errors::PRESET_CHOSEN);
     }
 
     /// Bypasses the plugin as the host's own bypass does.
@@ -685,25 +679,16 @@ impl Plugin {
     ///
     /// # Panics
     ///
-    /// If a block fails, as one whose events plughost cannot take.
+    /// If a block fails, as one whose events plughost cannot take; if `play`'s input or key is not a channel as long as
+    /// the play for each of the buses', an event or a change of its automation is at or past its frames, or the blocks
+    /// it names do not add up to its frames or one is longer than `BLOCK`.
     pub fn play_with(&mut self, play: Play<'_>) -> Played {
         self.try_play_with(play).expect(errors::PLUGIN_PROCESSES)
     }
 
-    /// Plays `play` block by block; what the chain gave back, or the error of the first block that failed, after which
-    /// it plays no more. What a failed block leaves of the chain is plughost's: a block whose events outgrow those a
-    /// later slot takes leaves the chain refusing the blocks after it until it is reset (`Chain::reset`).
-    ///
-    /// # Errors
-    ///
-    /// plughost's error of the block that failed.
-    ///
-    /// # Panics
-    ///
-    /// If `play`'s input or key is not a channel as long as the play for each of the buses', an event or a change of
-    /// its automation is at or past its frames, or the blocks it names do not add up to its frames or one is longer
-    /// than `BLOCK`.
-    pub fn try_play_with(&mut self, play: Play<'_>) -> Result<Played, plughost::Error> {
+    /// Plays `play` block by block; what the chain gave back, or plughost's error of the first block that failed,
+    /// after which it plays no more.
+    fn try_play_with(&mut self, play: Play<'_>) -> Result<Played, plughost::Error> {
         let frames = play.frames;
         let silence;
         let input = if play.input.is_empty() && self.inputs != 0 {
