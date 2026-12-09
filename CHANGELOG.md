@@ -31,6 +31,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: a stepped parameter of more than 2,048 steps gives Pro Tools 2,048, which the AAX Validator takes; the parameter keeps its whole values.
 - AAX: an AudioSuite render refuses input and output channel counts other than its layout's, where it read past the outputs it was given.
 - AAX: a changed state lights Pro Tools' Compare, through its count of changes, and a changed latency the plugin tells reaches Pro Tools on its main thread.
+- Editor: a frame that fails to draw no longer closes the editor's window: it is skipped, the first failure logged, and the next frame drawn.
+- Editor, Windows: when the system takes the Direct3D device away, as a driver update or a change of graphics card does, the open editors make it again and go on drawing; an editor opened afterwards no longer draws with the device lost.
+- Editor: a menu's choice and what a dialog gave reach the editor's state without it borrowed, so one that asks for a new size, which a VST3 host answers at once, or that opens a modal dialog no longer panics in each frame drawn meanwhile.
 - Asking an instance for its tail on the audio thread, as AU and VST3 hosts do, no longer waits while the main thread changes the processing set-up: it gives the tail last found.
 
 ## [0.2.0] - 2026-12-08

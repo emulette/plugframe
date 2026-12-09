@@ -63,7 +63,8 @@ impl<S> AskedMenu<S> {
     ) {
         let at = self.anchor.left_bottom() * self.zoom;
         if let Some(index) = menu::pop_up(window, at, self.items) {
-            (self.chosen)(index, &mut content.borrow_mut().state, context);
+            let chosen = self.chosen;
+            Content::lend(content, |state| chosen(index, state, context));
         }
     }
 }

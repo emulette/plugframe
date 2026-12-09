@@ -9,7 +9,10 @@
 //! system shows the back buffer's values as sRGB.
 //!
 //! The device, its context, the shaders and the states are made once on the window thread and shared by every editor
-//! of the process; each editor keeps its own swap chain and textures, since egui numbers them per editor.
+//! of the process; each editor keeps its own swap chain and textures, since egui numbers them per editor. A device the
+//! system took away, as a driver update or a change of graphics card does, is made again: an editor whose frame failed
+//! on it makes its swap chain and its textures again on the new one, from the copies of the textures it keeps, and the
+//! next editor to open takes the new one too.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -21,7 +24,7 @@ use egui::epaint::{ImageDelta, Vertex};
 
 use crate::meshes::gather;
 use egui::{Context, FullOutput, TextureFilter, TextureId, TextureOptions, TextureWrapMode};
-use windows::Win32::Foundation::{E_POINTER, HMODULE, RECT};
+use windows::Win32::Foundation::{E_POINTER, HMODULE, HWND, RECT};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
@@ -133,7 +136,7 @@ impl Gpu {
     /// The open editors', made now if none is open.
     fn shared() -> Result<Rc<Self>, NoDirect3D> {
         GPU.with_borrow_mut(|gpu| {
-            if let Some(gpu) = gpu.upgrade() {
+            if let Some(gpu) = gpu.upgrade().filter(|gpu| !gpu.removed()) {
                 return Ok(gpu);
             }
             let made = Rc::new(Self::new()?);
@@ -242,6 +245,12 @@ impl Gpu {
         }
     }
 
+    /// Whether the system took the device away, so that nothing draws with it any more.
+    fn removed(&self) -> bool {
+        // SAFETY: the device is alive.
+        unsafe { self.device.GetDeviceRemovedReason() }.is_err()
+    }
+
     /// The sampler for textures with `options`, made the first time.
     fn sampler(&self, options: TextureOptions) -> Result<ID3D11SamplerState, NoDirect3D> {
         if let Some(sampler) = self.samplers.borrow().get(&options) {
@@ -333,13 +342,75 @@ struct Texture {
     sampler: ID3D11SamplerState,
 }
 
+/// A copy of a texture as egui set and patched it, to make it again on a new device.
+struct Kept {
+    width: usize,
+    height: usize,
+    /// Its texels, 4 bytes each, rows packed.
+    texels: Vec<u8>,
+    options: TextureOptions,
+}
+
+impl Kept {
+    /// Writes the `width` × `height` texels `texels` over the copy's at `at`, as far as the copy reaches.
+    fn patch(&mut self, at: [usize; 2], width: usize, height: usize, texels: &[u8]) {
+        let texel = BYTES_PER_TEXEL as usize;
+        let [x, y] = at;
+        let columns = width.min(self.width.saturating_sub(x));
+        for row in 0..height.min(self.height.saturating_sub(y)) {
+            let from = row * width * texel;
+            let to = ((y + row) * self.width + x) * texel;
+            let (Some(source), Some(target)) = (
+                texels.get(from..from + columns * texel),
+                self.texels.get_mut(to..to + columns * texel),
+            ) else {
+                return;
+            };
+            target.copy_from_slice(source);
+        }
+    }
+}
+
 pub(crate) struct Renderer {
     gpu: Rc<Gpu>,
-    swap_chain: IDXGISwapChain1,
+    /// The editor's window.
+    hwnd: HWND,
+    /// None only while it is made again on a new device.
+    swap_chain: Option<IDXGISwapChain1>,
     /// The back buffer's size in pixels, and the view drawn into it, made again after the buffers are resized.
     size: [u32; 2],
     target: Option<ID3D11RenderTargetView>,
     textures: HashMap<TextureId, Texture>,
+    kept: HashMap<TextureId, Kept>,
+}
+
+/// A swap chain of `size` pixels for the window `hwnd`, drawn with `gpu`.
+fn swap_chain(gpu: &Gpu, hwnd: HWND, size: [u32; 2]) -> Result<IDXGISwapChain1, NoDirect3D> {
+    let description = DXGI_SWAP_CHAIN_DESC1 {
+        Width: size[0],
+        Height: size[1],
+        Format: BACK_BUFFER_FORMAT,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        BufferCount: BUFFERS,
+        Scaling: DXGI_SCALING_NONE,
+        SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+        AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+        ..DXGI_SWAP_CHAIN_DESC1::default()
+    };
+    // SAFETY: `hwnd` is an editor's window, alive while its renderer is, and the description outlives the call.
+    unsafe {
+        let swap_chain =
+            gpu.factory
+                .CreateSwapChainForHwnd(&gpu.device, hwnd, &description, None, None)?;
+        // Alt-Enter belongs to the host.
+        gpu.factory
+            .MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
+        Ok(swap_chain)
+    }
 }
 
 impl Renderer {
@@ -349,39 +420,15 @@ impl Renderer {
         let hwnd = view::hwnd(window).ok_or_else(|| NoDirect3D(Error::from(E_POINTER)))?;
         let physical = window.size().physical;
         let size = [physical.width.max(1), physical.height.max(1)];
-        let description = DXGI_SWAP_CHAIN_DESC1 {
-            Width: size[0],
-            Height: size[1],
-            Format: BACK_BUFFER_FORMAT,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-            BufferCount: BUFFERS,
-            Scaling: DXGI_SCALING_NONE,
-            SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-            AlphaMode: DXGI_ALPHA_MODE_IGNORE,
-            ..DXGI_SWAP_CHAIN_DESC1::default()
-        };
-        // SAFETY: `hwnd` is the editor's window, alive while `window` is, and the description outlives the call.
-        let swap_chain = unsafe {
-            let swap_chain = gpu
-                .factory
-                .CreateSwapChainForHwnd(&gpu.device, hwnd, &description, None, None)
-                .map_err(NoDirect3D)?;
-            // Alt-Enter belongs to the host.
-            gpu.factory
-                .MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)
-                .map_err(NoDirect3D)?;
-            swap_chain
-        };
+        let swap_chain = swap_chain(&gpu, hwnd, size)?;
         Ok(Self {
             gpu,
-            swap_chain,
+            hwnd,
+            swap_chain: Some(swap_chain),
             size,
             target: None,
             textures: HashMap::new(),
+            kept: HashMap::new(),
         })
     }
 
@@ -395,20 +442,113 @@ impl Renderer {
         mut output: FullOutput,
         _shown_with_host: bool,
     ) -> Result<(), HandlerError> {
-        // The textures delta must be emptied as it is applied: egui checks that none is left when it drops.
-        for (id, deltas) in output.textures_delta.set.drain() {
-            for delta in deltas {
-                self.set_texture(id, &delta)?;
-            }
+        // The textures delta must be emptied as it is applied: egui checks that none is left when it drops. Each change
+        // reaches the copies, whatever the device does with it.
+        let deltas: Vec<(TextureId, ImageDelta)> = output
+            .textures_delta
+            .set
+            .drain()
+            .flat_map(|(id, deltas)| deltas.into_iter().map(move |delta| (id, delta)))
+            .collect();
+        for (id, delta) in &deltas {
+            self.keep(*id, delta);
         }
         let pixels_per_point = egui.pixels_per_point();
         let primitives = egui.tessellate(output.shapes, pixels_per_point);
         let background = egui.global_style().visuals.panel_fill;
-        self.present(size, &primitives, pixels_per_point, background)?;
+        // A device made again lacks the swap chain until one is made on it, and any texture not yet made again on it,
+        // as where making them failed: each frame makes what is missing first.
+        let drawn = (if self.swap_chain.is_none() {
+            self.make_again()
+        } else {
+            Ok(())
+        })
+        .and_then(|()| {
+            deltas
+                .iter()
+                .try_for_each(|(id, delta)| self.set_texture(*id, delta))
+        })
+        .and_then(|()| self.restore_missing())
+        .and_then(|()| self.present(size, &primitives, pixels_per_point, background));
         for id in output.textures_delta.free.drain() {
             self.textures.remove(&id);
+            self.kept.remove(&id);
         }
+        if drawn.is_err() && self.gpu.removed() {
+            // The frame is lost with the device; the next is drawn on the new one.
+            self.make_again()?;
+        }
+        Ok(drawn?)
+    }
+
+    /// Notes `delta` in the copy of texture `id`.
+    fn keep(&mut self, id: TextureId, delta: &ImageDelta) {
+        let [width, height] = delta.image.resolution();
+        let egui::ImageData::Color(image) = &delta.image;
+        match delta.pos {
+            Some(at) => {
+                if let Some(kept) = self.kept.get_mut(&id) {
+                    kept.patch(at, width, height, image.as_raw());
+                }
+            }
+            None => {
+                self.kept.insert(
+                    id,
+                    Kept {
+                        width,
+                        height,
+                        texels: image.as_raw().to_vec(),
+                        options: delta.options,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Draws with a new device, the one the system took away let go: the swap chain made again on it, and the textures
+    /// left for `restore_missing` to make again from their copies.
+    fn make_again(&mut self) -> Result<(), NoDirect3D> {
+        // The window takes a new swap chain once nothing holds the last one: the renderer's references go first, then
+        // the context's, and the context destroys them as it is flushed.
+        self.target = None;
+        self.textures.clear();
+        self.swap_chain = None;
+        // SAFETY: the context is alive; this unbinds what it holds of the old buffers.
+        unsafe {
+            self.gpu.context.ClearState();
+            self.gpu.context.Flush();
+        }
+        self.gpu = Gpu::shared()?;
+        self.swap_chain = Some(swap_chain(&self.gpu, self.hwnd, self.size)?);
         Ok(())
+    }
+
+    /// Makes each texture kept but not on the device from its copy.
+    fn restore_missing(&mut self) -> Result<(), NoDirect3D> {
+        let missing: Vec<TextureId> = self
+            .kept
+            .keys()
+            .filter(|id| !self.textures.contains_key(id))
+            .copied()
+            .collect();
+        missing.into_iter().try_for_each(|id| self.restore(id))
+    }
+
+    /// Makes texture `id` from its copy, if one is kept.
+    fn restore(&mut self, id: TextureId) -> Result<(), NoDirect3D> {
+        let Some(kept) = self.kept.get(&id) else {
+            return Err(NoDirect3D(Error::from(E_POINTER)));
+        };
+        let texture = self.texture(kept.width, kept.height, &kept.texels, kept.options)?;
+        self.textures.insert(id, texture);
+        Ok(())
+    }
+
+    /// The swap chain, which only a device made again lacks, for a moment.
+    fn chain(&self) -> Result<&IDXGISwapChain1, NoDirect3D> {
+        self.swap_chain
+            .as_ref()
+            .ok_or_else(|| NoDirect3D(Error::from(E_POINTER)))
     }
 
     fn set_texture(&mut self, id: TextureId, delta: &ImageDelta) -> Result<(), NoDirect3D> {
@@ -421,7 +561,8 @@ impl Renderer {
         match delta.pos {
             Some([x, y]) => {
                 let Some(texture) = self.textures.get(&id) else {
-                    return Err(NoDirect3D(Error::from(E_POINTER)));
+                    // Its copy has the patch already.
+                    return self.restore(id);
                 };
                 let region = D3D11_BOX {
                     left: x as u32,
@@ -445,48 +586,64 @@ impl Renderer {
                 }
             }
             None => {
-                let description = D3D11_TEXTURE2D_DESC {
-                    Width: width,
-                    Height: height,
-                    MipLevels: 1,
-                    ArraySize: 1,
-                    Format: TEXTURE_FORMAT,
-                    SampleDesc: DXGI_SAMPLE_DESC {
-                        Count: 1,
-                        Quality: 0,
-                    },
-                    Usage: D3D11_USAGE_DEFAULT,
-                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-                    ..D3D11_TEXTURE2D_DESC::default()
-                };
-                let data = D3D11_SUBRESOURCE_DATA {
-                    pSysMem: pixels.as_ptr().cast(),
-                    SysMemPitch: row_bytes,
-                    SysMemSlicePitch: 0,
-                };
-                let mut texture = None;
-                // SAFETY: `pixels` holds `width` × `height` texels of 4 bytes, rows packed, and the descriptions
-                // outlive the call.
-                unsafe {
-                    gpu.device
-                        .CreateTexture2D(&description, Some(&data), Some(&mut texture))?;
-                }
-                let texture = made(texture)?;
-                let mut view = None;
-                // SAFETY: the texture is alive, made to be read by shaders.
-                unsafe {
-                    gpu.device
-                        .CreateShaderResourceView(&texture, None, Some(&mut view))?;
-                }
-                let texture = Texture {
-                    texture,
-                    view: made(view)?,
-                    sampler: gpu.sampler(delta.options)?,
-                };
+                let texture =
+                    self.texture(width as usize, height as usize, pixels, delta.options)?;
                 self.textures.insert(id, texture);
             }
         }
         Ok(())
+    }
+
+    /// A texture of `width` × `height` texels `texels`, 4 bytes each, rows packed, sampled as `options` say.
+    fn texture(
+        &self,
+        width: usize,
+        height: usize,
+        texels: &[u8],
+        options: TextureOptions,
+    ) -> Result<Texture, NoDirect3D> {
+        let gpu = &self.gpu;
+        let (width, height) = (width as u32, height as u32);
+        let row_bytes = width * BYTES_PER_TEXEL;
+        let description = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: TEXTURE_FORMAT,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            ..D3D11_TEXTURE2D_DESC::default()
+        };
+        let data = D3D11_SUBRESOURCE_DATA {
+            pSysMem: texels.as_ptr().cast(),
+            SysMemPitch: row_bytes,
+            SysMemSlicePitch: 0,
+        };
+        let mut texture = None;
+        // SAFETY: `texels` holds `width` × `height` texels of 4 bytes, rows packed, and the descriptions
+        // outlive the call.
+        unsafe {
+            gpu.device
+                .CreateTexture2D(&description, Some(&data), Some(&mut texture))?;
+        }
+        let texture = made(texture)?;
+        let mut view = None;
+        // SAFETY: the texture is alive, made to be read by shaders.
+        unsafe {
+            gpu.device
+                .CreateShaderResourceView(&texture, None, Some(&mut view))?;
+        }
+        let texture = Texture {
+            texture,
+            view: made(view)?,
+            sampler: gpu.sampler(options)?,
+        };
+        Ok(texture)
     }
 
     /// Draws `primitives` into the next back buffer and presents it.
@@ -566,7 +723,7 @@ impl Renderer {
                     );
                 }
             }
-            self.swap_chain.Present(0, DXGI_PRESENT(0)).ok()?;
+            self.chain()?.Present(0, DXGI_PRESENT(0)).ok()?;
         }
         Ok(())
     }
@@ -579,7 +736,7 @@ impl Renderer {
             // SAFETY: no view of the buffers is left, as resizing asks.
             unsafe {
                 self.gpu.context.OMSetRenderTargets(None, None);
-                self.swap_chain.ResizeBuffers(
+                self.chain()?.ResizeBuffers(
                     0,
                     physical[0],
                     physical[1],
@@ -595,7 +752,7 @@ impl Renderer {
         let mut target = None;
         // SAFETY: buffer 0 is the one drawn into next, and the view refers to it until the buffers are resized.
         unsafe {
-            let buffer: ID3D11Texture2D = self.swap_chain.GetBuffer(0)?;
+            let buffer: ID3D11Texture2D = self.chain()?.GetBuffer(0)?;
             self.gpu
                 .device
                 .CreateRenderTargetView(&buffer, None, Some(&mut target))?;
@@ -626,5 +783,27 @@ impl Renderer {
                 .CreateBuffer(&description, Some(&contents), Some(&mut buffer))?;
         }
         made(buffer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_copy_takes_each_patch_as_far_as_it_reaches() {
+        let texel = BYTES_PER_TEXEL as usize;
+        let mut kept = Kept {
+            width: 3,
+            height: 2,
+            texels: vec![0; 3 * 2 * texel],
+            options: TextureOptions::default(),
+        };
+        // A 2 × 2 patch from the second column lies all within.
+        kept.patch([1, 0], 2, 2, &[1; 2 * 2 * 4]);
+        // A patch past the right edge reaches only as far as the copy.
+        kept.patch([2, 1], 2, 1, &[2; 2 * 4]);
+        let texels: Vec<u8> = kept.texels.chunks(texel).map(|texel| texel[0]).collect();
+        assert_eq!(texels, [0, 1, 1, 0, 1, 2]);
     }
 }

@@ -72,7 +72,8 @@ pub(crate) type Style = dyn Fn(&Context);
 
 /// The editor's own part, which outlives a window: the next one opens with it as the last left it.
 pub(crate) struct Content<S> {
-    pub(crate) state: S,
+    /// The editor's state; none while what runs after a frame has it, outside the content's borrow.
+    pub(crate) state: Option<S>,
     pub(crate) update: Box<Update<S>>,
     /// The editor's size, in logical pixels.
     pub(crate) size: Vec2,
@@ -91,9 +92,34 @@ pub(crate) struct Content<S> {
 }
 
 impl<S> Content<S> {
+    /// Runs `run` with the editor's state, as a menu's choice and what a dialog gave do, without the content borrowed:
+    /// what `run` brings about within it, as a host's answer to a resize or a dialog's own events, finds the content
+    /// free, and a frame asked for meanwhile is drawn once the state is back. Nothing while the state is lent already.
+    pub(crate) fn lend(content: &RefCell<Self>, run: impl FnOnce(&mut S)) {
+        let state = content.borrow_mut().state.take();
+        let mut lent = Lent { content, state };
+        if let Some(state) = lent.state.as_mut() {
+            run(state);
+        }
+    }
+
     /// Takes `limits` as how far the user may resize the editor; whether they are new.
     pub(crate) fn take_limits(&mut self, limits: ResizeLimits) -> bool {
         self.resize_limits.replace(limits) != Some(limits)
+    }
+}
+
+/// The editor's state lent by `Content::lend`, given back as the call ends, whether it returned or panicked.
+struct Lent<'a, S> {
+    content: &'a RefCell<Content<S>>,
+    state: Option<S>,
+}
+
+impl<S> Drop for Lent<'_, S> {
+    fn drop(&mut self) {
+        if let Some(state) = self.state.take() {
+            self.content.borrow_mut().state = Some(state);
+        }
     }
 }
 
@@ -391,8 +417,8 @@ struct EditorWindow<S> {
     /// The editor took the keys in the last frame, with `Frame::take_keys`.
     keys: Cell<bool>,
     start: Instant,
-    /// A frame failed and the log says so: the window library drops the errors, and a failure repeats every frame.
-    failure_logged: Cell<bool>,
+    /// How many frames in a row failed: the log names the first, and the next is drawn later each time.
+    failures: Cell<u32>,
     /// Whether a frame is being drawn now, and whether one was asked for meanwhile, as for the size the frame's resize
     /// brought.
     drawing: Drawing,
@@ -484,7 +510,7 @@ impl<S: 'static> EditorWindow<S> {
             typing: Cell::new(false),
             keys: Cell::new(false),
             start: Instant::now(),
-            failure_logged: Cell::new(false),
+            failures: Cell::new(0),
             drawing: Drawing::default(),
             fit: Cell::new(None),
             limits_untold: Cell::new(false),
@@ -504,13 +530,22 @@ impl<S: 'static> EditorWindow<S> {
         matches!(self.kind, Kind::Hosted { .. } | Kind::Standalone)
     }
 
-    /// Draws a frame as `frame` does, and logs the first that fails.
-    fn logged_frame(&self, presenting: Presenting) -> Result<(), HandlerError> {
-        self.frame(presenting).inspect_err(|error| {
-            if !self.failure_logged.replace(true) {
-                log::error!("{}: {error}", errors::EDITOR_NOT_DRAWN);
+    /// Draws a frame as `frame` does. One that fails is skipped, the first of a run logged, and the timer draws the
+    /// next after `retry_after`: the window library closes a window whose drawing fails, and the renderer may draw
+    /// again, as on a device made anew.
+    fn logged_frame(&self, presenting: Presenting) {
+        match self.frame(presenting) {
+            Ok(()) => self.failures.set(0),
+            Err(error) => {
+                let failures = self.failures.get().saturating_add(1);
+                self.failures.set(failures);
+                if failures == 1 {
+                    log::error!("{}: {error}", errors::EDITOR_NOT_DRAWN);
+                }
+                self.redraw_at
+                    .set(Some(Instant::now() + retry_after(failures)));
             }
-        })
+        }
     }
 
     fn push(&self, event: egui::Event) {
@@ -537,10 +572,10 @@ impl<S: 'static> EditorWindow<S> {
             return false;
         };
         let content = &mut *content;
-        content
-            .redraw_when
-            .as_mut()
-            .is_some_and(|changed| changed(&mut content.state))
+        match (content.redraw_when.as_mut(), content.state.as_mut()) {
+            (Some(changed), Some(state)) => changed(state),
+            _ => false,
+        }
     }
 
     /// Lays out and draws one frame, presents it as `presenting` says, and does what it asked for; within a frame being
@@ -568,6 +603,12 @@ impl<S: 'static> EditorWindow<S> {
     fn draw(&self, presenting: Presenting) -> Result<Option<Asked<S>>, HandlerError> {
         if presenting == Presenting::WhenSeen && !view::window_shows(&self.window) {
             // The timer draws the frame once the window shows again.
+            self.redraw_at.set(Some(Instant::now()));
+            return Ok(None);
+        }
+        if self.content.borrow().state.is_none() {
+            // What runs after a frame has the state, as a menu's choice that opened a dialog: the timer draws the frame
+            // once it is done.
             self.redraw_at.set(Some(Instant::now()));
             return Ok(None);
         }
@@ -655,9 +696,11 @@ impl<S: 'static> EditorWindow<S> {
                 if let Some(limits) = limits {
                     frame = frame.with_resize_limits(limits);
                 }
-                match beside_update.as_mut() {
-                    Some(update) => update(ui, &mut content.state, &mut frame),
-                    None => (content.update)(ui, &mut content.state, &mut frame),
+                if let Some(state) = content.state.as_mut() {
+                    match beside_update.as_mut() {
+                        Some(update) => update(ui, state, &mut frame),
+                        None => (content.update)(ui, state, &mut frame),
+                    }
                 }
                 let mut pass = frame.finish();
                 if let Some(limits) = pass.resize_limits
@@ -807,7 +850,7 @@ impl<S: 'static> EditorWindow<S> {
                 After::Menu(menu) => menu.pop_up(&self.window, &self.context, &self.content),
                 After::Run(run) => {
                     let apply = run(&self.context);
-                    apply(&mut self.content.borrow_mut().state);
+                    Content::lend(&self.content, apply);
                 }
             }
             self.window.request_redraw();
@@ -1270,7 +1313,7 @@ impl<S: 'static> EditorWindow<S> {
             .iter()
             .any(|event| matches!(event, egui::Event::PointerMoved(_)));
         if pressed && moves_pending {
-            let _ = self.logged_frame(Presenting::WhenSeen);
+            self.logged_frame(Presenting::WhenSeen);
         }
         self.push(egui::Event::PointerButton {
             pos,
@@ -1313,16 +1356,17 @@ impl<S> Drop for EditorWindow<S> {
 
 impl<S: 'static> WindowHandler for EditorWindow<S> {
     fn draw(&self) -> Result<(), HandlerError> {
-        panics::caught(Ok(()), || self.logged_frame(Presenting::WhenSeen))
+        panics::caught(Ok(()), || {
+            self.logged_frame(Presenting::WhenSeen);
+            Ok(())
+        })
     }
 
     fn damage(&self, _area: DamageArea) {
         // In AppKit's display pass, which comes before the host shows the view; the window library has no result here.
         // On Windows a draw follows at once, in the same paint.
         #[cfg(target_os = "macos")]
-        panics::caught((), || {
-            let _ = self.logged_frame(Presenting::Always);
-        })
+        panics::caught((), || self.logged_frame(Presenting::Always))
     }
 
     fn resized(&self, new_size: WindowSize) -> Result<(), HandlerError> {
@@ -1334,7 +1378,8 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
             if self.is_editor() && logical.x > 0.0 && logical.y > 0.0 {
                 self.content.borrow_mut().size = logical;
             }
-            self.logged_frame(Presenting::Always)
+            self.logged_frame(Presenting::Always);
+            Ok(())
         })
     }
 
@@ -1433,5 +1478,28 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 self.window.request_redraw();
             }
         })
+    }
+}
+
+/// How long after the last of `failures` frames that failed in a row the next is drawn: 50 ms after the first, twice
+/// as long after each more, up to a second.
+fn retry_after(failures: u32) -> Duration {
+    const FIRST: Duration = Duration::from_millis(50);
+    const MOST: Duration = Duration::from_secs(1);
+    FIRST
+        .checked_mul(1 << failures.saturating_sub(1).min(16))
+        .map_or(MOST, |delay| delay.min(MOST))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_after_failures_waits_longer_each_time_up_to_a_second() {
+        let delays: Vec<u128> = [1, 2, 3, 5, 6, 40, u32::MAX]
+            .map(|failures| retry_after(failures).as_millis())
+            .to_vec();
+        assert_eq!(delays, [50, 100, 200, 800, 1_000, 1_000, 1_000]);
     }
 }

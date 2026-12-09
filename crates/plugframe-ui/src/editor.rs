@@ -26,7 +26,7 @@ pub fn editor<S: 'static>(
 ) -> EguiEditor<S> {
     EguiEditor {
         content: Rc::new(RefCell::new(Content {
-            state,
+            state: Some(state),
             update: Box::new(update),
             size,
             zoom: 1.0,
@@ -195,6 +195,30 @@ mod tests {
         assert!(
             !resizable.content.borrow_mut().take_limits(doubled),
             "the same limits again are not new"
+        );
+    }
+
+    #[test]
+    fn a_callback_with_the_lent_state_finds_the_content_free_and_gives_the_state_back() {
+        let counted = editor(vec2(360.0, 240.0), 0u32, |_, _, _| {});
+        let content = &counted.content;
+        Content::lend(content, |state| {
+            *state += 1;
+            // The host's answer to a resize the callback asked for, and a frame drawn meanwhile, which waits.
+            content.borrow_mut().size = vec2(720.0, 480.0);
+            assert!(content.borrow().state.is_none());
+            Content::lend(content, |_| unreachable!("the state is lent already"));
+        });
+        assert_eq!(content.borrow().state, Some(1));
+        assert_eq!(counted.size(), (720.0, 480.0));
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Content::lend(content, |_| panic!("the callback panics"));
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(
+            content.borrow().state,
+            Some(1),
+            "given back after a panic too"
         );
     }
 }
