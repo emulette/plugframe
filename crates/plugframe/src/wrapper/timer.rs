@@ -262,6 +262,10 @@ mod platform {
     }
 
     /// Windows calls it for the thread's timer `id`, as the thread dispatches the timer's message.
+    ///
+    /// # Safety
+    ///
+    /// Only Windows calls it, on the thread that set the timer, with that timer's `id`.
     unsafe extern "system" fn fired(_window: *mut c_void, _message: u32, id: usize, _time: u32) {
         // Out of the map before the callback runs, so that a timer the callback makes or drops changes it freely.
         let ticking = TIMERS.with_borrow(|timers| timers.get(&id).cloned());
@@ -481,7 +485,7 @@ mod tests {
         let moved = timer.map(Moved);
         std::thread::spawn(move || drop(moved.map(|moved| moved.0)))
             .join()
-            .expect("the drop does not panic");
+            .expect(crate::errors::TEST_PANICS);
         // A tick under way as it was dropped may still end.
         run_for(0.01);
         let after = ticks.get();

@@ -10,7 +10,8 @@ set to Listen plays in place of the input (a mono key on every channel, no key a
 nothing of the sound, on a logarithmic range finer than a control surface's knob steps; Fine Steps, 4,097 whole values,
 more than a control surface takes; an Echo that repeats the output 50 ms later at half its level, which is its tail; a
 Measure that stands for a measurement the processor makes, adding 32 samples to the latency and telling the host so from
-the audio thread; each parameter in a group of its own, factory presets, one AudioSuite plugin that both processes the
+the audio thread; each parameter in a group of its own but the checks, Move Gain, Measure and Fine Steps, which
+share one; factory presets, one AudioSuite plugin that both processes the
 clips and notes each clip's peak, an editor with zoom, resize limits and presets, and a panel of what the processor last
 saw: the sample rate, the latency, the bypass, the layout and the speaker each channel feeds, the key, the transport,
 the musical position, the time signature, the loop and the timecode. A project keeps the editor's zoom, which it opens
@@ -155,8 +156,9 @@ REAPER (VST3 and CLAP):
 - Groups: the parameter list shows the gain under Level and the lookahead under Timing.
 - Dirty: type in the Name field only; the project is marked changed, in VST3 and CLAP. Changing the zoom alone does
   not mark it.
-- Measure: from the CLAP editor or automation, turning Measure on restarts the plugin once, with 32 samples more
-  latency; dragging the lookahead's control without changing its value restarts nothing.
+- Measure: turning Measure on adds 32 samples to the plugin's delay compensation, in VST3 and CLAP; in CLAP, from the
+  editor or automation, it restarts the plugin once, and dragging the lookahead's control without changing its value
+  restarts nothing.
 - Factory presets: the VST3 preset menu lists Quiet and Look ahead, and choosing one sets the parameters (REAPER has no
   CLAP preset discovery).
 - Reopen a preset: choose Look ahead, change the gain, save the project and open it again; the gain is as changed.

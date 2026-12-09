@@ -1,8 +1,8 @@
 //! plugframe's probe: a plugin with every feature plugframe has, to check plugframe in hosts and in its bundle tests,
 //! not to learn from (the examples are for that). It is a gain with a lookahead: the output is the input times the
 //! gain, ramped over 10 ms as it changes, delayed by the lookahead, which is the plugin's latency. The lookahead is not
-//! automatable, and changing it tells the host the new latency. Each parameter is in a group of its own. It has factory
-//! presets, one AudioSuite plugin that both processes the clips and notes the peak of each, and an editor that shows
+//! automatable, and changing it tells the host the new latency. Each parameter is in a group of its own, but the checks, Move Gain, Measure and
+//! Fine Steps, share one. It has factory presets, one AudioSuite plugin that both processes the clips and notes the peak of each, and an editor that shows
 //! what the processor last saw of the host, to check a host against. It takes a key input: its Key parameter set to
 //! Listen, the output is the key, a mono key on every channel, in place of the input, and no key is silence. It takes
 //! every layout plugframe has, and its Solo parameter silences every channel but the one that feeds the speaker chosen.
@@ -181,7 +181,7 @@ pub const MEASURED_SAMPLES: u32 = 32;
 /// bytes, then the Name, UTF-8.
 pub const SEEN_MARK: &[u8; 6] = b"PfSeen";
 
-/// The Name a project's state `bytes` holds; `None` for a state without one, as before the Name was kept.
+/// The Name a project's state `bytes` holds; `None` for a state without one, as one of the zoom alone.
 fn saved_name(bytes: &[u8]) -> Option<&str> {
     let seen = bytes.get(4..)?.strip_prefix(&SEEN_MARK[..])?;
     std::str::from_utf8(seen.get(10..)?).ok()
@@ -327,12 +327,12 @@ impl Plugin for Probe {
             }
             return Ok(());
         }
-        let zoom = bytes
-            .split_at_checked(4)
-            .filter(|(_, rest)| {
-                rest.is_empty() || (rest.starts_with(SEEN_MARK) && saved_name(bytes).is_some())
-            })
-            .and_then(|(zoom, _)| <[u8; 4]>::try_from(zoom).ok())
+        let (zoom, rest) = bytes.split_at_checked(4).ok_or(errors::ZOOM_UNSAVED)?;
+        if !rest.is_empty() && saved_name(bytes).is_none() {
+            return Err(errors::STATE_UNREAD.into());
+        }
+        let zoom = <[u8; 4]>::try_from(zoom)
+            .ok()
             .map(f32::from_le_bytes)
             .filter(|zoom| zoom.is_finite() && *zoom > 0.0)
             .ok_or(errors::ZOOM_UNSAVED)?;
@@ -594,7 +594,31 @@ mod tests {
         expected.extend_from_slice(&4_096i64.to_le_bytes());
         assert_eq!(seen, expected);
         // What the processor saw is not taken back; the zoom is.
+        host.plugin().zoom.store(2f32.to_bits(), Ordering::Relaxed);
         assert!(host.restore(&project, StateKind::Project).is_ok());
+        assert_eq!(
+            f32::from_bits(host.plugin().zoom.load(Ordering::Relaxed)),
+            1.0
+        );
+    }
+
+    #[test]
+    fn a_project_s_state_cut_short_or_with_a_name_not_utf_8_is_refused_and_leaves_the_zoom() {
+        let host = TestHost::<Probe>::new();
+        let mut cut = 2f32.to_le_bytes().to_vec();
+        cut.extend_from_slice(SEEN_MARK);
+        cut.extend_from_slice(&[0; 9]);
+        let mut garbled = 2f32.to_le_bytes().to_vec();
+        garbled.extend_from_slice(SEEN_MARK);
+        garbled.extend_from_slice(&[0; 10]);
+        garbled.push(0xff);
+        for bytes in [cut, garbled] {
+            assert!(host.plugin().restore(&bytes, StateKind::Project).is_err());
+            assert_eq!(
+                f32::from_bits(host.plugin().zoom.load(Ordering::Relaxed)),
+                1.0
+            );
+        }
     }
 
     #[test]
@@ -623,7 +647,7 @@ mod tests {
                 .as_deref(),
             Some("프로브")
         );
-        // A state of the zoom alone, as before the Name was kept, leaves the Name, and so matches whatever it is.
+        // A state of the zoom alone leaves the Name, and so matches whatever it is.
         let zoom_alone = 1f32.to_le_bytes();
         assert!(
             host.plugin()

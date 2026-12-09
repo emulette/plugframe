@@ -170,7 +170,7 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     ///
     /// When a setting it holds changes, the plugin tells the host (`Notice::State` through its `HostNotifier`), so that
     /// the host sees the session or the preset as changed and not saved; it does not for what changes alone beside the
-    /// settings, as measurements or how the editor was left, nor within `restore`. The settings are those
+    /// settings, as measurements or how the editor was left, nor within `restore` or `initial_values`. The settings are those
     /// `state_matches` compares.
     fn save(&self, _kind: StateKind) -> Vec<u8> {
         Vec::new()
