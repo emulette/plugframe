@@ -121,6 +121,9 @@ Pro Tools (AAX, Pro Tools Developer):
 - Surround AudioSuite: in multi-input mode, Render on a 5.1 clip renders it as the 5.1 insert does, each channel in
   place, Solo included; Analyze on a 5.1 clip logs "analysis clip begun in Surround51". A surround insert's key is
   mono, and Listen plays it on every channel.
+- Track Commit: on a track of four clips or more with gaps of exact silence between them (1.2 s), commit the probe's
+  insert with Consolidate Clips off, at the defaults, at Lookahead 64 and at Lookahead 256: the committed track has as
+  many clips as before, each starting and ending on the same sample as its original, its end not cut.
 - Gain reduction: the gain at -6 dB shows 6 dB in the insert's and the mixer's gain reduction meter, and none while
   bypassed or at 0 dB and above.
 - AudioSuite tail: with Echo on, Render on a clip with a clip after it renders 50 ms past the selection, the echo of the

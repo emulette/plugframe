@@ -1,6 +1,6 @@
 // The plugin as Pro Tools discovers it: a version for each of its layouts, of that layout's stem in and out, with the
 // ids the manifest gives the layout, processing in the data model (the SDK's monolithic parameters) with the transport,
-// and asked to process over silence too, where a tail or a delay still sounds; for a plugin with a processing
+// and left to Pro Tools' Dynamic Plug-In Processing as any effect is; for a plugin with a processing
 // AudioSuite plugin, each version runs offline as AudioSuite too, with the same processing, through the host processor,
 // which renders each clip aligned and on for its tail. A plugin with an analysis
 // has an analysis AudioSuite plugin in its place, an effect of its own, which hands the clips selected to it through
@@ -91,7 +91,10 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 	err = properties->AddProperty(AAX_eProperty_CanBypass, true);
 	err = properties->AddProperty(AAX_eProperty_Constraint_Location, AAX_eConstraintLocationMask_DataModel);
 	err = properties->AddProperty(AAX_eProperty_UsesTransport, true);
-	err = properties->AddProperty(AAX_eProperty_Constraint_AlwaysProcess, true);
+	// No AAX_eProperty_Constraint_AlwaysProcess: Pro Tools stops a chain once its output has been silent a while, and
+	// Track Commit splits its render into clips there; one plugin that always processes keeps its whole chain going,
+	// and the render in one clip. The chain's output, a delay or a tail still sounding included, keeps it processing
+	// until then; in playback, the block after the stop, whose position has jumped, starts over (`Block::starts_over`).
 	err = properties->AddProperty(AAX_eProperty_ManufacturerID, static_cast<int32_t>(cPF_ManufacturerID));
 	err = properties->AddProperty(AAX_eProperty_ProductID, static_cast<int32_t>(cPF_ProductID));
 	err = properties->AddProperty(AAX_eProperty_PlugInID_Native, static_cast<int32_t>(plugInID));
