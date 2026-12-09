@@ -7,7 +7,7 @@ use plugframe::{Param, Parameter, Plugin};
 use plugframe_probe_midi::{DELAY, ECHO, ProbeMidi, TRANSPOSE};
 
 use plugframe_test_host::plughost::{Event, EventData, Events, Layout};
-use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, skip};
+use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, errors, skip};
 
 use crate::skipped;
 
@@ -42,10 +42,7 @@ fn heard(events: &Events) -> Vec<(usize, Vec<u8>)> {
         .map(|event| {
             let bytes = match event.data {
                 EventData::SysEx(bytes) => bytes.to_vec(),
-                data => data
-                    .to_midi()
-                    .expect("an event the probe sends has a MIDI form")
-                    .to_vec(),
+                data => data.to_midi().expect(errors::MIDI_FORM).to_vec(),
             };
             (event.offset, bytes)
         })
@@ -64,60 +61,6 @@ fn note_off(offset: usize, key: u8) -> (usize, Vec<u8>) {
 fn sent(plugin: &mut Hosted, played: &[Event<'static>]) -> Vec<(usize, Vec<u8>)> {
     let played = events(played);
     heard(&plugin.play_with(Play::new(LENGTH).events(&played)).events)
-}
-
-/// What a plugin hears of `expected` through VST3, whose host gives controllers, channel pressure and pitch bend as
-/// changes of the parameters the plugin maps them to (`IMidiMapping`): plughost, as VST3 plugins may ramp between a
-/// parameter's points, keeps the previous value up to the frame before a change after the start of a block, and
-/// plugframe passes that point on as a message of its own. `delay` is how much later than played the plugin sends.
-fn as_heard(
-    format: Format,
-    expected: Vec<(usize, Vec<u8>)>,
-    delay: usize,
-) -> Vec<(usize, Vec<u8>)> {
-    if !matches!(format, Format::Vst3) {
-        return expected;
-    }
-    // Each mapped controller's last value and the offset it came at, from the start.
-    let mut last: Vec<(Vec<u8>, Vec<u8>, Option<usize>)> = Vec::new();
-    let mut heard = Vec::new();
-    for (offset, bytes) in expected {
-        let kind = match bytes[0] & 0xF0 {
-            0xB0 => Some(bytes[..2].to_vec()),
-            0xD0 | 0xE0 => Some(bytes[..1].to_vec()),
-            _ => None,
-        };
-        if let Some(kind) = kind {
-            let at = match last.iter().position(|(held, ..)| *held == kind) {
-                Some(at) => at,
-                None => {
-                    let initial = match bytes[0] & 0xF0 {
-                        0xB0 => vec![bytes[0], bytes[1], 0],
-                        0xD0 => vec![bytes[0], 0, 0],
-                        _ => vec![bytes[0], 0, 64],
-                    };
-                    last.push((kind, initial, None));
-                    last.len() - 1
-                }
-            };
-            let played = offset - delay;
-            let (_, previous, previous_offset) = &last[at];
-            let queued_before = previous_offset
-                .is_some_and(|before| before / BLOCK == played / BLOCK && before + 1 >= played);
-            if !played.is_multiple_of(BLOCK) && !queued_before {
-                heard.push((offset - 1, previous.clone(), true));
-            }
-            last[at].1 = bytes.clone();
-            last[at].2 = Some(played);
-        }
-        heard.push((offset, bytes, false));
-    }
-    // The points that hold come before what else comes at their frame.
-    heard.sort_by_key(|(offset, _, hold)| (*offset, !*hold));
-    heard
-        .into_iter()
-        .map(|(offset, bytes, _)| (offset, bytes))
-        .collect()
 }
 
 /// Polls until `poll` gives something, for up to 10 s.
@@ -174,7 +117,7 @@ pub fn notes_are_transposed_and_other_messages_pass_on_at_their_offsets(format: 
     if matches!(format, Format::Vst3) {
         expected.retain(|(_, bytes)| bytes[0] & 0xF0 != 0xC0);
     }
-    assert_eq!(output, as_heard(format, expected, 0));
+    assert_eq!(output, expected);
 }
 
 pub fn controllers_pressure_and_bend_pass_on_each_at_its_offset(format: Format) {
@@ -195,7 +138,7 @@ pub fn controllers_pressure_and_bend_pass_on_each_at_its_offset(format: Format) 
         .iter()
         .map(|event| (event.offset, event.data.to_midi().unwrap().to_vec()))
         .collect();
-    assert_eq!(sent(&mut plugin, &played), as_heard(format, expected, 0));
+    assert_eq!(sent(&mut plugin, &played), expected);
 }
 
 pub fn what_the_plugin_sends_comes_in_the_order_of_its_offsets(format: Format) {
@@ -234,6 +177,36 @@ pub fn what_the_plugin_sends_comes_in_the_order_of_its_offsets(format: Format) {
             note_off(560, 69),
             note_off(562, 79),
             note_off(592, 81),
+        ]
+    );
+}
+
+pub fn a_note_s_echo_ends_with_it_whatever_echo_is_then(format: Format) {
+    let mut plugin = midi(format);
+    let echo = parameter(ECHO).numeric_id();
+    let played = events(&[
+        Event::note_on(0, 0, 60, 100),
+        Event::note_on(200, 0, 62, 100),
+        Event::note_off(250, 0, 60, 0),
+        Event::note_off(400, 0, 62, 0),
+    ]);
+    // Echo on from frame 100 to frame 300: the note started before ends without an echo, the one started in it with
+    // its echo.
+    let automation = [(echo, 100, 1.0), (echo, 300, 0.0)];
+    let output = heard(
+        &plugin
+            .play_with(Play::new(LENGTH).events(&played).automation(&automation))
+            .events,
+    );
+    assert_eq!(
+        output,
+        [
+            note_on(0, 60, 100),
+            note_on(200, 62, 100),
+            note_on(232, 74, 50),
+            note_off(250, 60),
+            note_off(400, 62),
+            note_off(432, 74),
         ]
     );
 }
@@ -280,7 +253,7 @@ pub fn a_delay_sends_everything_later_and_tells_the_host_its_latency(format: For
         (534, vec![0xB0, 1, 5]),
         note_off(544, 60),
     ];
-    assert_eq!(output, as_heard(format, expected, 64));
+    assert_eq!(output, expected);
 }
 
 pub fn bypassed_the_events_pass_on_delayed_and_the_notes_left_playing_end(format: Format) {

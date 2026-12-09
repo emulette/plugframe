@@ -15,8 +15,9 @@ cargo plugframe au -p plugframe-probe-midi         # macOS: plugframe Probe MIDI
 cargo plugframe aax -p plugframe-probe-midi        # with AAX_SDK_DIR: plugframe Probe MIDI.aaxplugin
 ```
 
-`plughost check` cannot check it: it prepares a stereo main bus, which a plugin without audio has not. Its bundle
-tests play it through plughost instead.
+`plughost check` cannot check it: it asks for stereo main buses, which its VST3 and CLAP plugins have none of, and
+for a stereo main input, which its AU, a MIDI processor (aumi), lacks. Its bundle tests play it through plughost
+instead.
 
 ## Checks in a DAW
 
@@ -29,7 +30,8 @@ Every host:
   held.
 - Delay: at 64 and 256 samples, the instrument after the probe stays aligned with the other tracks: the host
   compensates the latency, and changing Delay during playback changes it.
-- Echo: each note sounds again 32 samples later, an octave up and softer.
+- Echo: each note sounds again 32 samples later, an octave up and softer; a note held while Echo is turned on or off
+  ends with its echo, or without one, as it started.
 - Pass-through: the modulation wheel, pitch bend, channel pressure and sustain reach the instrument after the probe, at
   the times recorded; a SysEx dump (a synth's patch request, say) passes whole.
 - Bypass: bypassed while notes are held, the held notes end at once and nothing hangs; the notes played while bypassed

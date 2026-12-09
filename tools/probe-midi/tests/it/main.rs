@@ -25,6 +25,10 @@ const TESTS: &[Test] = &[
         midi::what_the_plugin_sends_comes_in_the_order_of_its_offsets,
     ),
     (
+        "a_note_s_echo_ends_with_it_whatever_echo_is_then",
+        midi::a_note_s_echo_ends_with_it_whatever_echo_is_then,
+    ),
+    (
         "system_exclusive_data_passes_on_whole",
         midi::system_exclusive_data_passes_on_whole,
     ),

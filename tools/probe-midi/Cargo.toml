@@ -27,8 +27,8 @@ short-names = ["Pf MIDI", "PfMi"]
 
 # The layouts the audio passes through in Pro Tools, which a MIDI effect's insert has.
 [package.metadata.plugframe.aax.layouts]
-mono = { insert = "PfM1" }
-stereo = { insert = "PfM2" }
+mono = { insert = "PfJ1" }
+stereo = { insert = "PfJ2" }
 
 [lib]
 # cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.

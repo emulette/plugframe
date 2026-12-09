@@ -90,12 +90,19 @@ impl ClapPlugin for ProbeMidi {
     const FEATURES: &'static [&'static std::ffi::CStr] = &[features::UTILITY];
 }
 
+/// A note the processor started: the key it was sent at, and its echo's, if Echo was on as it started.
+#[derive(Clone, Copy)]
+struct Started {
+    key: u8,
+    echo: Option<u8>,
+}
+
 /// The notes transposed, everything delayed by the latency, and the echoes. It allocates nothing as it processes.
 pub struct MidiProcessor {
     /// The latency the processor was made with, in samples.
     delay: usize,
-    /// The key each channel's key started at, as Transpose took it, while it plays.
-    started: [[Option<u8>; 128]; 16],
+    /// The note each channel's key started, as Transpose and Echo took it, while it plays.
+    started: [[Option<Started>; 128]; 16],
     /// What is sent in a later block, at its frame counted from the processor's first.
     pending: EventBuffer,
     /// Room the pending events not yet due move to.
@@ -142,13 +149,14 @@ impl Processor for MidiProcessor {
                     let Some(key) = transposed(note.key, transpose) else {
                         continue;
                     };
+                    let echoed = echo
+                        .then(|| key.checked_add(ECHO_INTERVAL).filter(|&key| key < 128))
+                        .flatten();
                     self.started[usize::from(note.channel & 0x0F)][usize::from(note.key)] =
-                        Some(key);
+                        Some(Started { key, echo: echoed });
                     note.key = key;
                     self.send(block, at, Message::NoteOn(note));
-                    if echo
-                        && let Some(key) = key.checked_add(ECHO_INTERVAL).filter(|&key| key < 128)
-                    {
+                    if let Some(key) = echoed {
                         note.key = key;
                         note.id = None;
                         note.velocity /= 2.0;
@@ -156,17 +164,20 @@ impl Processor for MidiProcessor {
                     }
                 }
                 Message::NoteOff(mut note) => {
-                    let started =
-                        &mut self.started[usize::from(note.channel & 0x0F)][usize::from(note.key)];
-                    let Some(key) = started.take().or_else(|| transposed(note.key, transpose))
-                    else {
+                    // A note off ends the echo its note started, whatever Echo is now; one of a note the processor
+                    // did not start ends the key Transpose gives, and no echo.
+                    let started = self.started[usize::from(note.channel & 0x0F)]
+                        [usize::from(note.key)]
+                    .take()
+                    .or_else(|| {
+                        transposed(note.key, transpose).map(|key| Started { key, echo: None })
+                    });
+                    let Some(started) = started else {
                         continue;
                     };
-                    note.key = key;
+                    note.key = started.key;
                     self.send(block, at, Message::NoteOff(note));
-                    if echo
-                        && let Some(key) = key.checked_add(ECHO_INTERVAL).filter(|&key| key < 128)
-                    {
+                    if let Some(key) = started.echo {
                         note.key = key;
                         note.id = None;
                         self.send(block, at + ECHO_FRAMES, Message::NoteOff(note));
@@ -175,7 +186,9 @@ impl Processor for MidiProcessor {
                 Message::Expression(mut expression) => {
                     let started = self.started[usize::from(expression.channel & 0x0F)]
                         [usize::from(expression.key)];
-                    let Some(key) = started.or_else(|| transposed(expression.key, transpose))
+                    let Some(key) = started
+                        .map(|started| started.key)
+                        .or_else(|| transposed(expression.key, transpose))
                     else {
                         continue;
                     };
