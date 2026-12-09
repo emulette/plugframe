@@ -146,7 +146,8 @@ Logic Pro (AU):
 - The preset menu lists Quiet and Look ahead, and choosing one sets the parameters.
 - The panel's beats and bar follow the playhead.
 - Value text: the generic view shows the gain as "-6.0 dB" and the frequency in Hz, the unit once.
-- Tail: Echo turned on lengthens the region's tail a bounce renders by 50 ms.
+- Tail: with Echo on, the sound a bounce renders (Bounce in Place, Include Audio Tail) ends 50 ms later; the file is as
+  long either way.
 - Dirty: type in the Name field only; the project is marked changed. Changing the zoom alone does not mark it.
 - A lookahead changed during playback breaks the null until playback starts again: Logic compensates a new latency
   only then, though the probe has it at once (its log shows the processing set up with it).
