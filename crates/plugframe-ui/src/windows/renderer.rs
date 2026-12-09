@@ -40,12 +40,13 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_FILTER_MIN_MAG_MIP_POINT,
     D3D11_FILTER_MIN_POINT_MAG_MIP_LINEAR, D3D11_FLOAT32_MAX, D3D11_INPUT_ELEMENT_DESC,
     D3D11_INPUT_PER_VERTEX_DATA, D3D11_RASTERIZER_DESC, D3D11_RENDER_TARGET_BLEND_DESC,
-    D3D11_SAMPLER_DESC, D3D11_SDK_VERSION, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE_ADDRESS_CLAMP,
-    D3D11_TEXTURE_ADDRESS_MIRROR, D3D11_TEXTURE_ADDRESS_WRAP, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_DEFAULT, D3D11_USAGE_IMMUTABLE, D3D11_VIEWPORT, D3D11CreateDevice,
-    ID3D11BlendState, ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11InputLayout,
-    ID3D11PixelShader, ID3D11RasterizerState, ID3D11RenderTargetView, ID3D11SamplerState,
-    ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader,
+    D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION, D3D11_SAMPLER_DESC, D3D11_SDK_VERSION,
+    D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_MIRROR,
+    D3D11_TEXTURE_ADDRESS_WRAP, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_IMMUTABLE,
+    D3D11_VIEWPORT, D3D11CreateDevice, ID3D11BlendState, ID3D11Buffer, ID3D11Device,
+    ID3D11DeviceContext, ID3D11InputLayout, ID3D11PixelShader, ID3D11RasterizerState,
+    ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D,
+    ID3D11VertexShader,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -110,6 +111,9 @@ const TEXTURE_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
 const BYTES_PER_TEXEL: u32 = textures::BYTES_PER_TEXEL as u32;
 /// Two buffers, the fewest a flip swap chain takes: one shown while the other is drawn.
 const BUFFERS: u32 = 2;
+/// The widest and tallest texture a device of feature level 10_0 or 10_1 takes, Direct3D 10's
+/// `D3D10_REQ_TEXTURE2D_U_OR_V_DIMENSION`.
+const LEVEL_10_TEXTURE_SIDE: u32 = 8192;
 
 thread_local! {
     /// The Direct3D objects the open editors draw with, made by the first that opens and released with the last that
@@ -246,6 +250,18 @@ impl Gpu {
         }
     }
 
+    /// The widest and tallest texture the device takes, in texels.
+    fn max_texture_side(&self) -> usize {
+        // SAFETY: the device is alive.
+        let level = unsafe { self.device.GetFeatureLevel() };
+        let side = if level.0 >= D3D_FEATURE_LEVEL_11_0.0 {
+            D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
+        } else {
+            LEVEL_10_TEXTURE_SIDE
+        };
+        side as usize
+    }
+
     /// Whether the system took the device away, so that nothing draws with it any more.
     fn removed(&self) -> bool {
         // SAFETY: the device is alive.
@@ -329,6 +345,7 @@ impl Gpu {
             texture,
             view: made(view)?,
             sampler: self.sampler(options)?,
+            size: [width, height],
         })
     }
 }
@@ -397,6 +414,8 @@ struct Texture {
     texture: ID3D11Texture2D,
     view: ID3D11ShaderResourceView,
     sampler: ID3D11SamplerState,
+    /// Its width and height in texels.
+    size: [u32; 2],
 }
 
 pub(crate) struct Renderer {
@@ -459,6 +478,11 @@ impl Renderer {
             textures: HashMap::new(),
             kept: Copies::default(),
         })
+    }
+
+    /// The widest and tallest texture the renderer draws, in texels, which egui keeps its textures within.
+    pub(crate) fn max_texture_side(&self) -> usize {
+        self.gpu.max_texture_side()
     }
 
     /// Takes the texture changes in `output` of `egui`, and draws and presents its shapes over the whole window,
@@ -562,6 +586,8 @@ impl Renderer {
         let (width, height) = (width as u32, height as u32);
         let row_bytes = width * BYTES_PER_TEXEL;
         let gpu = &self.gpu;
+        // The context copies what it writes into a texture the GPU may still be reading, and the GPU reads it once the
+        // frames before are drawn.
         match delta.pos {
             Some([x, y]) => {
                 let Some(texture) = self.textures.get(&id) else {
@@ -590,6 +616,25 @@ impl Renderer {
                 }
             }
             None => {
+                // A texture set again at its size, as a video's each frame, takes the image in place, rather than one
+                // made anew each time.
+                if let Some(texture) = self.textures.get_mut(&id)
+                    && texture.size == [width, height]
+                {
+                    texture.sampler = gpu.sampler(delta.options)?;
+                    // SAFETY: `pixels` holds `width` × `height` texels of 4 bytes, rows packed: the whole texture.
+                    unsafe {
+                        gpu.context.UpdateSubresource(
+                            &texture.texture,
+                            0,
+                            None,
+                            pixels.as_ptr().cast(),
+                            row_bytes,
+                            0,
+                        );
+                    }
+                    return Ok(());
+                }
                 let texture =
                     gpu.texture(width as usize, height as usize, pixels, delta.options)?;
                 self.textures.insert(id, texture);

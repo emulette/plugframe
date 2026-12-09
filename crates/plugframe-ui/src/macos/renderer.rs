@@ -17,6 +17,10 @@
 //!
 //! The device, its queue, the pipeline and the samplers are made once on the main thread and shared by every editor
 //! of the process; each editor keeps its own textures, since egui numbers them per editor.
+//!
+//! The frames in flight may still be reading a texture egui changes: the change is copied into it on the GPU, by a
+//! command buffer committed before the frame's, which the GPU runs once the frames before are done with the texture,
+//! rather than written by the CPU at once, under them. A texture set again at its size takes the new image in place.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -38,12 +42,13 @@ use objc2::runtime::ProtocolObject;
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_metal::{
-    MTLBlendFactor, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue,
-    MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable, MTLIndexType, MTLLibrary, MTLLoadAction,
-    MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRegion, MTLRenderCommandEncoder,
-    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
-    MTLResourceOptions, MTLSamplerAddressMode, MTLSamplerDescriptor, MTLSamplerMinMagFilter,
-    MTLSamplerState, MTLScissorRect, MTLSize, MTLStoreAction, MTLTexture, MTLTextureDescriptor,
+    MTLBlendFactor, MTLBlitCommandEncoder, MTLBuffer, MTLClearColor, MTLCommandBuffer,
+    MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable,
+    MTLIndexType, MTLLibrary, MTLLoadAction, MTLOrigin, MTLPixelFormat, MTLPrimitiveType,
+    MTLRegion, MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
+    MTLRenderPipelineState, MTLResourceOptions, MTLSamplerAddressMode, MTLSamplerDescriptor,
+    MTLSamplerMinMagFilter, MTLSamplerState, MTLScissorRect, MTLSize, MTLStoreAction, MTLTexture,
+    MTLTextureDescriptor,
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
 
@@ -95,6 +100,8 @@ const VERTEX_FUNCTION: &str = "vertex_main";
 const FRAGMENT_FUNCTION: &str = "fragment_main";
 const DRAWABLE_FORMAT: MTLPixelFormat = MTLPixelFormat::BGRA8Unorm;
 const TEXTURE_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA8Unorm;
+/// The widest and tallest texture every Apple silicon GPU takes, of the Apple3 family on.
+const MAX_TEXTURE_SIDE: usize = 16384;
 
 thread_local! {
     /// The process's Metal objects, made by the first editor that opens.
@@ -204,42 +211,97 @@ impl Gpu {
             .device
             .newTextureWithDescriptor(&descriptor)
             .ok_or(NoMetal)?;
-        write(&texture, [0, 0], width, height, texels);
+        let region = MTLRegion {
+            origin: MTLOrigin { x: 0, y: 0, z: 0 },
+            size: MTLSize {
+                width,
+                height,
+                depth: 1,
+            },
+        };
+        let pointer = NonNull::from(texels).cast::<c_void>();
+        // SAFETY: `texels` holds `width` × `height` texels of 4 bytes, rows packed, the whole texture; no command
+        // buffer has the new texture yet, so the CPU writes it at once.
+        unsafe {
+            texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+                region,
+                0,
+                pointer,
+                width * BYTES_PER_TEXEL,
+            );
+        }
         Ok(Texture {
             texture,
             sampler: self.sampler(options)?,
         })
     }
+
+    /// A buffer holding a copy of `data`.
+    fn buffer<T>(&self, data: &[T]) -> Result<Retained<ProtocolObject<dyn MTLBuffer>>, NoMetal> {
+        let pointer = NonNull::from(data).cast::<c_void>();
+        // SAFETY: `pointer` points to `size_of_val(data)` readable bytes, copied before the call returns.
+        unsafe {
+            self.device.newBufferWithBytes_length_options(
+                pointer,
+                size_of_val(data),
+                MTLResourceOptions::StorageModeShared,
+            )
+        }
+        .ok_or(NoMetal)
+    }
 }
 
-/// Writes the `width` × `height` texels `texels`, 4 bytes each, rows packed, into `texture` at `at`, which the caller
-/// has checked they lie within.
-fn write(
+/// The changes a frame copies into textures the GPU may still be reading, in a command buffer of their own.
+struct Uploads {
+    commands: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
+    blit: Retained<ProtocolObject<dyn MTLBlitCommandEncoder>>,
+}
+
+/// Copies the `width` × `height` texels `texels`, 4 bytes each, rows packed, into `texture` at `at`, which the caller
+/// has checked they lie within, among the frame's `uploads`, begun here if they are not yet.
+fn upload(
+    uploads: &mut Option<Uploads>,
+    gpu: &Gpu,
     texture: &ProtocolObject<dyn MTLTexture>,
     at: [usize; 2],
     width: usize,
     height: usize,
     texels: &[u8],
-) {
-    let [x, y] = at;
-    let region = MTLRegion {
-        origin: MTLOrigin { x, y, z: 0 },
-        size: MTLSize {
-            width,
-            height,
-            depth: 1,
-        },
+) -> Result<(), NoMetal> {
+    if width == 0 || height == 0 {
+        return Ok(());
+    }
+    let uploads = match uploads {
+        Some(uploads) => uploads,
+        None => {
+            let commands = gpu.queue.commandBuffer().ok_or(NoMetal)?;
+            let blit = commands.blitCommandEncoder().ok_or(NoMetal)?;
+            uploads.insert(Uploads { commands, blit })
+        }
     };
-    let pointer = NonNull::from(texels).cast::<c_void>();
-    // SAFETY: `texels` holds `width` × `height` texels of 4 bytes, rows packed, and the region lies within the texture.
+    let source = gpu.buffer(texels)?;
+    let row_bytes = width * BYTES_PER_TEXEL;
+    let [x, y] = at;
+    // SAFETY: `source` holds `width` × `height` texels of 4 bytes, rows packed, and the region lies within the texture;
+    // the command buffer keeps both alive until it is done with them.
     unsafe {
-        texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-            region,
+        uploads.blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+            &source,
             0,
-            pointer,
-            width * BYTES_PER_TEXEL,
+            row_bytes,
+            row_bytes * height,
+            MTLSize {
+                width,
+                height,
+                depth: 1,
+            },
+            texture,
+            0,
+            0,
+            MTLOrigin { x, y, z: 0 },
         );
     }
+    Ok(())
 }
 
 fn filter(filter: TextureFilter) -> MTLSamplerMinMagFilter {
@@ -261,6 +323,8 @@ pub(crate) struct Renderer {
     /// A copy of each texture whose setting failed, with the patches egui sent for it since, which each frame tries to
     /// make it from again.
     failed: Copies,
+    /// The changes the frame being drawn copies into its textures, committed before it draws.
+    uploads: Option<Uploads>,
     /// The layer's geometry as last set: its size in physical pixels and its scale.
     geometry: Option<([u32; 2], f64)>,
     /// The frames presented and not yet shown, each holding its drawable, beside the one the screen shows. Metal counts
@@ -292,11 +356,17 @@ impl Renderer {
             layer,
             textures: HashMap::new(),
             failed: Copies::default(),
+            uploads: None,
             geometry: None,
             in_flight: Arc::new(AtomicUsize::new(0)),
             skipped: Arc::new(AtomicBool::new(false)),
             waker: window.waker(),
         })
+    }
+
+    /// The widest and tallest texture the renderer draws, in texels, which egui keeps its textures within.
+    pub(crate) fn max_texture_side(&self) -> usize {
+        MAX_TEXTURE_SIDE
     }
 
     /// Takes the texture changes in `output` of `egui`, and draws and presents its shapes over the whole window,
@@ -318,6 +388,10 @@ impl Renderer {
                     set = set.and(Err(failed));
                 }
             }
+        }
+        if let Some(uploads) = self.uploads.take() {
+            uploads.blit.endEncoding();
+            uploads.commands.commit();
         }
         let pixels_per_point = egui.pixels_per_point();
         let primitives = egui.tessellate(output.shapes, pixels_per_point);
@@ -364,28 +438,56 @@ impl Renderer {
                 if x + width > texture.texture.width() || y + height > texture.texture.height() {
                     return Err(NoMetal);
                 }
-                write(&texture.texture, [x, y], width, height, image.as_raw());
+                upload(
+                    &mut self.uploads,
+                    &self.gpu,
+                    &texture.texture,
+                    [x, y],
+                    width,
+                    height,
+                    image.as_raw(),
+                )
             }
             None => {
-                // A texture set again that cannot be made goes, so that no patch of its new size reaches the old one;
-                // its copy takes them, and it is made from that in the next frames.
-                self.textures.remove(&id);
-                match self
-                    .gpu
-                    .texture(width, height, image.as_raw(), delta.options)
-                {
-                    Ok(texture) => {
-                        self.textures.insert(id, texture);
-                        self.failed.remove(id);
+                let set = match self.textures.get_mut(&id) {
+                    // A texture set again at its size, as a video's each frame, takes the image in place.
+                    Some(texture)
+                        if texture.texture.width() == width
+                            && texture.texture.height() == height =>
+                    {
+                        self.gpu.sampler(delta.options).and_then(|sampler| {
+                            texture.sampler = sampler;
+                            upload(
+                                &mut self.uploads,
+                                &self.gpu,
+                                &texture.texture,
+                                [0, 0],
+                                width,
+                                height,
+                                image.as_raw(),
+                            )
+                        })
                     }
+                    _ => self
+                        .gpu
+                        .texture(width, height, image.as_raw(), delta.options)
+                        .map(|texture| {
+                            self.textures.insert(id, texture);
+                        }),
+                };
+                // A texture set again that cannot be set goes, so that no patch of its new image reaches the old one;
+                // its copy takes them, and it is made from that in the next frames.
+                match set {
+                    Ok(()) => self.failed.remove(id),
                     Err(failed) => {
+                        self.textures.remove(&id);
                         self.failed.note(id, delta);
                         return Err(failed);
                     }
                 }
+                Ok(())
             }
         }
-        Ok(())
     }
 
     /// Draws `primitives` over `background` into the layer's next drawable and presents it, with the current
@@ -433,8 +535,8 @@ impl Renderer {
             .renderCommandEncoderWithDescriptor(&pass)
             .ok_or(NoMetal)?;
         if !draws.is_empty() {
-            let vertex_buffer = self.buffer(&vertices)?;
-            let index_buffer = self.buffer(&indices)?;
+            let vertex_buffer = self.gpu.buffer(&vertices)?;
+            let index_buffer = self.gpu.buffer(&indices)?;
             let screen = [
                 physical[0] as f32 / pixels_per_point,
                 physical[1] as f32 / pixels_per_point,
@@ -518,20 +620,6 @@ impl Renderer {
         self.layer
             .setDrawableSize(NSSize::new(f64::from(physical[0]), f64::from(physical[1])));
         CATransaction::commit();
-    }
-
-    /// A buffer holding a copy of `data`.
-    fn buffer<T>(&self, data: &[T]) -> Result<Retained<ProtocolObject<dyn MTLBuffer>>, NoMetal> {
-        let pointer = NonNull::from(data).cast::<c_void>();
-        // SAFETY: `pointer` points to `size_of_val(data)` readable bytes, copied before the call returns.
-        unsafe {
-            self.gpu.device.newBufferWithBytes_length_options(
-                pointer,
-                size_of_val(data),
-                MTLResourceOptions::StorageModeShared,
-            )
-        }
-        .ok_or(NoMetal)
     }
 }
 

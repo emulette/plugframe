@@ -57,17 +57,27 @@ impl Copies {
                     kept.patch(at, width, height, image.as_raw());
                 }
             }
-            None => {
-                self.0.insert(
-                    id,
-                    Kept {
-                        width,
-                        height,
-                        texels: image.as_raw().to_vec(),
-                        options: delta.options,
-                    },
-                );
-            }
+            // A copy of the image's size takes it in place, as a video's each frame.
+            None => match self.0.get_mut(&id) {
+                Some(kept)
+                    if [kept.width, kept.height] == [width, height]
+                        && kept.texels.len() == image.as_raw().len() =>
+                {
+                    kept.texels.copy_from_slice(image.as_raw());
+                    kept.options = delta.options;
+                }
+                _ => {
+                    self.0.insert(
+                        id,
+                        Kept {
+                            width,
+                            height,
+                            texels: image.as_raw().to_vec(),
+                            options: delta.options,
+                        },
+                    );
+                }
+            },
         }
     }
 
@@ -209,6 +219,13 @@ mod tests {
             Ok(())
         );
         assert_eq!(made[&id], [3], "a whole image again replaces the copy");
+        copies.note(id, &delta(None, 1, 1, 4));
+        made.clear();
+        assert_eq!(
+            copies.restore(&mut made, |kept| gpu.make(kept), lasting, true),
+            Ok(())
+        );
+        assert_eq!(made[&id], [4], "at its size too");
     }
 
     #[test]

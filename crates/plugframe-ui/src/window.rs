@@ -645,6 +645,9 @@ impl<S: 'static> EditorWindow<S> {
         let in_view = vec2(size.logical.width as f32, size.logical.height as f32);
         let mut input = self.input.take();
         input.time = Some(self.start.elapsed().as_secs_f64());
+        // egui grows its font atlas, and checks the images an editor loads, up to the side the GPU takes rather than its
+        // default of 2048 texels.
+        input.max_texture_side = Some(self.renderer.borrow().max_texture_side());
         input.hovered_files.clone_from(&self.hovered.borrow());
         // An editor that scales with its size zooms as its size says, from this frame on.
         let scaling = self.content.borrow().scaling.filter(|_| self.is_editor());
