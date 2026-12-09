@@ -2,6 +2,11 @@
 //! from the bundles `cargo plugframe bundle` and `au` built, and played block by block. A test binary of its own
 //! (`harness = false`) runs its tests with `run`, which first gives the process a home folder of its own. A test that
 //! cannot judge what it checks in a format ends with `skip`, and is reported skipped rather than passed.
+//!
+//! An effect plays its main input to its main output of the same layout (`Plugin::new`, `Plugin::with_layout`); an
+//! instrument, a MIDI effect and an effect of another input than its output name their main buses' layouts
+//! (`Plugin::with_buses`), and a chain of plugins one after the other each slot's (`Plugin::chain`). `Plugin::play_with`
+//! plays the host's notes and MIDI with the audio, and gives back what the plugins sent.
 
 use std::env::consts::EXE_SUFFIX;
 use std::fs;
@@ -39,7 +44,9 @@ pub struct Bundle {
     pub name: &'static str,
     /// `ClapPlugin::ID`.
     pub clap_id: &'static str,
-    /// The AU's type, subtype and manufacturer, joined by colons, as `aufx:PfGn:Pfrm`.
+    /// The AU's type, subtype and manufacturer, joined by colons, as `aufx:PfGn:Pfrm`. The type is the one of the
+    /// manifest's `kind`: `aufx` for an effect, `aumf` for a MIDI-controlled effect, `aumu` for an instrument and
+    /// `aumi` for a MIDI effect.
     pub au_unit: &'static str,
 }
 
@@ -139,7 +146,8 @@ fn isolate_home() {
     }
 }
 
-fn reference(bundle: &Bundle, format: Format) -> PluginRef {
+/// How plughost finds `bundle` in `format`: a VST3 bundle scanned, as a host scans it, the others by their ids.
+pub fn reference(bundle: &Bundle, format: Format) -> PluginRef {
     assert!(helper().exists(), "{}", errors::BUNDLES_BUILT);
     match format {
         #[cfg(target_os = "macos")]
@@ -183,27 +191,64 @@ fn reference(bundle: &Bundle, format: Format) -> PluginRef {
     }
 }
 
-/// A new instance of `bundle` in `format` in a chain of its own, and the chain's configuration: main buses of `main`,
-/// and its first auxiliary input turned on with `key`'s layout, fed by the chain's second input, as a host turns it on
-/// when the user picks a key.
-fn keyed(bundle: &Bundle, format: Format, main: Layout, key: Layout) -> (Chain, RoutedChainConfig) {
-    let slot = ChainSlot::new(reference(bundle, format));
-    let mut chain =
-        Chain::spawn(&helper(), &[slot], &SpawnOptions::default()).expect(errors::PLUGIN_LOADS);
+/// A chain of new instances of `bundles` in `format`, one a slot in their order, the first restored from `state` if
+/// given.
+fn spawn(bundles: &[&Bundle], format: Format, state: Option<PluginState>) -> Chain {
+    let slots: Vec<ChainSlot> = bundles
+        .iter()
+        .enumerate()
+        .map(|(index, bundle)| {
+            let slot = ChainSlot::new(reference(bundle, format));
+            match &state {
+                Some(state) if index == 0 => slot.with_state(state.clone()),
+                _ => slot,
+            }
+        })
+        .collect();
+    Chain::spawn(&helper(), &slots, &SpawnOptions::default()).expect(errors::PLUGIN_LOADS)
+}
+
+/// The configuration of `chain` through each slot's main buses, its main input of `input` and each slot's main output
+/// of the layout in `outputs`, `Layout::None` for none, as `Chain::main_bus_config` makes it: the chain's events reach
+/// the first slot's first event input and each slot's first event output the next slot's first event input. The events
+/// of every slot but the last reach the test too. With `key`, the first slot's first auxiliary input is turned on with
+/// its layout, fed by the chain's input after the main one, as a host turns it on when the user picks a key.
+fn configured(
+    chain: &mut Chain,
+    input: Layout,
+    outputs: &[Layout],
+    key: Option<Layout>,
+) -> RoutedChainConfig {
     let mut config = chain
-        .main_bus_config(SAMPLE_RATE, BLOCK, main, &[main])
+        .main_bus_config(SAMPLE_RATE, BLOCK, input, outputs)
         .expect(errors::PLUGIN_LOADS);
-    let aux = chain
-        .audio_buses(0)
-        .expect(errors::PLUGIN_LOADS)
-        .into_iter()
-        .find(|bus| bus.direction == AudioDirection::Input && bus.role == AudioBusRole::Auxiliary)
-        .expect(errors::KEY_BUS);
-    config.inputs.push(key);
-    config.slots[0].inputs.push(AudioInputRoute::new(
-        AudioBusConfig::new(aux.id, key, true),
-        AudioSource::External { bus: 1 },
-    ));
+    if outputs.len() > 1 {
+        config = config.with_event_output_slots((0..outputs.len() - 1).collect());
+    }
+    if let Some(key) = key {
+        let aux = chain
+            .audio_buses(0)
+            .expect(errors::PLUGIN_LOADS)
+            .into_iter()
+            .find(|bus| {
+                bus.direction == AudioDirection::Input && bus.role == AudioBusRole::Auxiliary
+            })
+            .expect(errors::KEY_BUS);
+        let bus = config.inputs.len();
+        config.inputs.push(key);
+        config.slots[0].inputs.push(AudioInputRoute::new(
+            AudioBusConfig::new(aux.id, key, true),
+            AudioSource::External { bus },
+        ));
+    }
+    config
+}
+
+/// A new instance of `bundle` in `format` in a chain of its own, and the chain's configuration: main buses of `main`,
+/// and its first auxiliary input turned on with `key`'s layout, as a host turns it on when the user picks a key.
+fn keyed(bundle: &Bundle, format: Format, main: Layout, key: Layout) -> (Chain, RoutedChainConfig) {
+    let mut chain = spawn(&[bundle], format, None);
+    let config = configured(&mut chain, main, &[main], Some(key));
     (chain, config)
 }
 
@@ -224,12 +269,112 @@ enum Choice {
     },
 }
 
-/// The plugin in a chain of its own, processing its main buses' layout, stereo unless it was made with another.
+/// What a test plays the plugin: so many frames of its main input, its key, the host's notes and MIDI and the host's
+/// automation, in blocks of `BLOCK` frames unless it names their lengths. Nothing but silence of no events by default.
+#[derive(Clone, Copy)]
+pub struct Play<'a> {
+    frames: usize,
+    input: &'a [Vec<f32>],
+    key: &'a [Vec<f32>],
+    events: Option<&'a Events>,
+    automation: &'a [(u32, usize, f64)],
+    blocks: Option<&'a [usize]>,
+}
+
+impl<'a> Play<'a> {
+    /// `frames` frames of silence, of no events.
+    pub fn new(frames: usize) -> Self {
+        Self {
+            frames,
+            input: &[],
+            key: &[],
+            events: None,
+            automation: &[],
+            blocks: None,
+        }
+    }
+
+    /// The main input: a channel for each of the main input's, each `frames` long. An instrument and a MIDI effect
+    /// have none; an effect played without one is given silence.
+    pub fn input(self, channels: &'a [Vec<f32>]) -> Self {
+        Self {
+            input: channels,
+            ..self
+        }
+    }
+
+    /// The key: a channel for each of the key's, each `frames` long, for a plugin made with a key.
+    pub fn key(self, channels: &'a [Vec<f32>]) -> Self {
+        Self {
+            key: channels,
+            ..self
+        }
+    }
+
+    /// The host's notes and MIDI, on the chain's event input, in the order of their offsets from the first frame
+    /// played, each before `frames`. Each block takes those of its frames: a block of no frames takes none.
+    pub fn events(self, events: &'a Events) -> Self {
+        Self {
+            events: Some(events),
+            ..self
+        }
+    }
+
+    /// The host's automation of the first slot's parameters: each change a parameter's numeric id, the frame it takes
+    /// effect at, and its normalized value, in the order of their frames.
+    pub fn automation(self, automation: &'a [(u32, usize, f64)]) -> Self {
+        Self { automation, ..self }
+    }
+
+    /// The blocks' lengths, adding up to `frames`, any of them 0 and none over `BLOCK`, in place of blocks of `BLOCK`.
+    pub fn blocks(self, lengths: &'a [usize]) -> Self {
+        Self {
+            blocks: Some(lengths),
+            ..self
+        }
+    }
+
+    /// The blocks' lengths: those named, or `BLOCK` each and the rest.
+    fn lengths(&self) -> Vec<usize> {
+        match self.blocks {
+            Some(lengths) => {
+                assert_eq!(
+                    lengths.iter().sum::<usize>(),
+                    self.frames,
+                    "{}",
+                    errors::BLOCKS_PLAYED
+                );
+                lengths.to_vec()
+            }
+            None => (0..self.frames)
+                .step_by(BLOCK)
+                .map(|start| BLOCK.min(self.frames - start))
+                .collect(),
+        }
+    }
+}
+
+/// What a play gave back: each channel of the main output of the chain's last slot, and the events each slot sent, at
+/// their offsets from the first frame played, as plughost reports them: on the processing's timeline, not moved by a
+/// slot's latency.
+pub struct Played {
+    /// A channel for each of the main output's, as long as the play.
+    pub channels: Vec<Vec<f32>>,
+    /// What the chain's last slot sent through its first event output.
+    pub events: Events,
+    /// What each slot before the last sent through its first event output, in the order of the slots.
+    pub slot_events: Vec<Events>,
+}
+
+/// The plugin in a chain of its own, processing its main buses' layout, stereo unless it was made with another; or a
+/// chain of plugins one after the other (`Plugin::chain`), whose first slot the methods that name no slot address.
 pub struct Plugin {
     pub chain: Chain,
     format: Format,
-    /// The main buses' channels.
-    channels: usize,
+    /// The main input's channels: the chain's first slot's.
+    inputs: usize,
+    /// The main output's channels: the chain's last slot's.
+    outputs: usize,
     /// Where its CLAP bundle is, whose preset providers list its CLAP presets.
     clap_bundle: PathBuf,
 }
@@ -237,7 +382,14 @@ pub struct Plugin {
 impl Plugin {
     /// A new instance of `bundle` in `format`, restored from `state` if given.
     pub fn new(bundle: &Bundle, format: Format, state: Option<PluginState>) -> Self {
-        Self::prepared(bundle, format, state, Layout::Stereo)
+        Self::prepared(
+            &[bundle],
+            format,
+            state,
+            Layout::Stereo,
+            &[Layout::Stereo],
+            None,
+        )
     }
 
     /// A new instance of `bundle` in `format` whose main buses are of `layout`.
@@ -246,30 +398,65 @@ impl Plugin {
     ///
     /// If the plugin does not take `layout`.
     pub fn with_layout(bundle: &Bundle, format: Format, layout: Layout) -> Self {
-        Self::prepared(bundle, format, None, layout)
+        Self::prepared(&[bundle], format, None, layout, &[layout], None)
+    }
+
+    /// A new instance of `bundle` in `format` whose main input is of `input` and main output of `output`, either
+    /// `Layout::None` for none: an instrument's input, a MIDI effect's input and output. The chain's notes and MIDI
+    /// reach its first event input, and what its first event output sends is the play's (`Played::events`).
+    ///
+    /// # Panics
+    ///
+    /// If the plugin does not take the pair.
+    pub fn with_buses(bundle: &Bundle, format: Format, input: Layout, output: Layout) -> Self {
+        Self::prepared(&[bundle], format, None, input, &[output], None)
+    }
+
+    /// A new instance of `bundle` in `format` as `with_buses` makes it, with a key of `key`'s layout, which `Play::key`
+    /// plays into its first auxiliary input, turned on as a host turns it on when the user picks a key.
+    ///
+    /// # Panics
+    ///
+    /// If the plugin does not take the pair with `key`.
+    pub fn with_buses_and_key(
+        bundle: &Bundle,
+        format: Format,
+        input: Layout,
+        output: Layout,
+        key: Layout,
+    ) -> Self {
+        Self::prepared(&[bundle], format, None, input, &[output], Some(key))
+    }
+
+    /// New instances of `bundles` in `format`, one after the other in a chain: the main input of `input` feeds the
+    /// first slot's, each slot's main output of the layout in `outputs` the next slot's main input, and each slot's first
+    /// event output the next slot's first event input, as `Chain::main_bus_config` routes them. What each slot before
+    /// the last sends is the play's too (`Played::slot_events`).
+    ///
+    /// # Panics
+    ///
+    /// If `outputs` does not hold a layout for each of `bundles`, or a plugin does not take its buses.
+    pub fn chain(bundles: &[&Bundle], format: Format, input: Layout, outputs: &[Layout]) -> Self {
+        Self::prepared(bundles, format, None, input, outputs, None)
     }
 
     fn prepared(
-        bundle: &Bundle,
+        bundles: &[&Bundle],
         format: Format,
         state: Option<PluginState>,
-        layout: Layout,
+        input: Layout,
+        outputs: &[Layout],
+        key: Option<Layout>,
     ) -> Self {
-        let mut slot = ChainSlot::new(reference(bundle, format));
-        if let Some(state) = state {
-            slot = slot.with_state(state);
-        }
-        let mut chain =
-            Chain::spawn(&helper(), &[slot], &SpawnOptions::default()).expect(errors::PLUGIN_LOADS);
-        let config = chain
-            .main_bus_config(SAMPLE_RATE, BLOCK, layout, &[layout])
-            .expect(errors::PLUGIN_LOADS);
+        let mut chain = spawn(bundles, format, state);
+        let config = configured(&mut chain, input, outputs, key);
         chain.prepare_audio(&config).expect(errors::PLUGIN_LOADS);
         Self {
             chain,
             format,
-            channels: layout.channels(),
-            clap_bundle: path(bundle, "clap"),
+            inputs: input.channels(),
+            outputs: outputs.last().map_or(0, |output| output.channels()),
+            clap_bundle: path(bundles[0], "clap"),
         }
     }
 
@@ -280,14 +467,7 @@ impl Plugin {
     ///
     /// If the plugin does not take `main` with `key`.
     pub fn with_key(bundle: &Bundle, format: Format, main: Layout, key: Layout) -> Self {
-        let (mut chain, config) = keyed(bundle, format, main, key);
-        chain.prepare_audio(&config).expect(errors::PLUGIN_LOADS);
-        Self {
-            chain,
-            format,
-            channels: main.channels(),
-            clap_bundle: path(bundle, "clap"),
-        }
+        Self::prepared(&[bundle], format, None, main, &[main], Some(key))
     }
 
     /// What a host that asks `bundle` in `format` for a main input and output of `main` with a key of `key`, all at
@@ -358,6 +538,12 @@ impl Plugin {
 
     /// Chooses `preset` as the format's hosts do.
     pub fn choose(&mut self, preset: &FactoryPreset) {
+        assert!(self.try_choose(preset), "{}", errors::PRESET_CHOSEN);
+    }
+
+    /// Chooses `preset` as the format's hosts do; whether the plugin took it, where a plugin that refuses a preset's
+    /// state tells the host it failed.
+    pub fn try_choose(&mut self, preset: &FactoryPreset) -> bool {
         match &preset.choice {
             Choice::Native(id) => self.chain.select_factory_preset(0, id),
             Choice::Discovered { location, load_key } => {
@@ -365,7 +551,7 @@ impl Plugin {
                     .load_discovered_preset(0, location, load_key.as_deref())
             }
         }
-        .expect(errors::PRESET_CHOSEN);
+        .is_ok()
     }
 
     /// Bypasses the plugin as the host's own bypass does.
@@ -446,14 +632,16 @@ impl Plugin {
     /// Plays `channels`, one for each of the main buses' channels and as long as each other, block by block; every
     /// channel out.
     pub fn play_channels(&mut self, channels: &[Vec<f32>]) -> Vec<Vec<f32>> {
-        let inputs: Vec<&[f32]> = channels.iter().map(Vec::as_slice).collect();
-        self.play_blocks(&inputs, &[], &[])
+        let frames = channels.first().map_or(0, Vec::len);
+        self.play_with(Play::new(frames).input(channels)).channels
     }
 
     /// Plays `samples` as `play` does, with `key`, one channel as long for each of the key's channels; every channel
     /// out.
     pub fn play_keyed(&mut self, samples: &[f32], key: &[Vec<f32>]) -> Vec<Vec<f32>> {
-        self.play_blocks(&vec![samples; self.channels], key, &[])
+        let input = vec![samples.to_vec(); self.inputs];
+        self.play_with(Play::new(samples.len()).input(&input).key(key))
+            .channels
     }
 
     /// Plays `samples` as `play` does, the host automating the parameters as `automation` says: each change a
@@ -464,39 +652,81 @@ impl Plugin {
         samples: &[f32],
         automation: &[(u32, usize, f64)],
     ) -> Vec<f32> {
-        let mut output = self.play_blocks(&vec![samples; self.channels], &[], automation);
-        output.swap_remove(0)
+        let input = vec![samples.to_vec(); self.inputs];
+        let mut played = self.play_with(
+            Play::new(samples.len())
+                .input(&input)
+                .automation(automation),
+        );
+        played.channels.swap_remove(0)
     }
 
-    /// Plays `inputs`, one for each of the main buses' channels, block by block, with `key`'s channels on the key's;
-    /// every channel out.
-    fn play_blocks(
-        &mut self,
-        inputs: &[&[f32]],
-        key: &[Vec<f32>],
-        automation: &[(u32, usize, f64)],
-    ) -> Vec<Vec<f32>> {
-        let length = inputs.first().map_or(0, |input| input.len());
+    /// Plays `play` block by block; what the chain gave back.
+    ///
+    /// # Panics
+    ///
+    /// If a block fails, as one whose events plughost cannot take.
+    pub fn play_with(&mut self, play: Play<'_>) -> Played {
+        self.try_play_with(play).expect(errors::PLUGIN_PROCESSES)
+    }
+
+    /// Plays `play` block by block; what the chain gave back, or the error of the first block that failed. A block
+    /// that fails leaves the chain refusing the next until it is reset, as plughost does when the events a slot takes
+    /// outgrow a block's.
+    ///
+    /// # Errors
+    ///
+    /// plughost's error of the block that failed.
+    ///
+    /// # Panics
+    ///
+    /// If `play`'s input or key is not a channel as long as the play for each of the buses', or its blocks do not
+    /// add up to it.
+    pub fn try_play_with(&mut self, play: Play<'_>) -> Result<Played, plughost::Error> {
+        let frames = play.frames;
+        let silence;
+        let input = if play.input.is_empty() && self.inputs != 0 {
+            silence = vec![vec![0.0; frames]; self.inputs];
+            &silence
+        } else {
+            play.input
+        };
         assert!(
-            inputs.len() == self.channels && inputs.iter().all(|input| input.len() == length),
+            input.len() == self.inputs
+                && input
+                    .iter()
+                    .chain(play.key)
+                    .all(|channel| channel.len() == frames),
             "{}",
             errors::CHANNELS_PLAYED
         );
-        let mut output = vec![Vec::with_capacity(length); self.channels];
+        let none = Events::new();
+        let events = play.events.unwrap_or(&none);
+        assert!(
+            events.iter().all(|event| event.offset < frames),
+            "{}",
+            errors::EVENTS_PLAYED
+        );
+        let mut played = Played {
+            channels: vec![Vec::with_capacity(frames); self.outputs],
+            events: Events::new(),
+            slot_events: Vec::new(),
+        };
         let mut produced = Events::for_block();
-        let mut position = 0;
-        for start in (0..length).step_by(BLOCK) {
-            let frames = BLOCK.min(length - start);
-            let mut input: Vec<&[f32]> = inputs
+        let mut start = 0;
+        for length in play.lengths() {
+            let end = start + length;
+            let block: Vec<&[f32]> = input
                 .iter()
-                .map(|channel| &channel[start..start + frames])
+                .chain(play.key)
+                .map(|channel| &channel[start..end])
                 .collect();
-            input.extend(key.iter().map(|channel| &channel[start..start + frames]));
-            let mut buffers = vec![vec![0.0; frames]; self.channels];
+            let mut buffers = vec![vec![0.0; length]; self.outputs];
             let mut out: Vec<&mut [f32]> = buffers.iter_mut().map(Vec::as_mut_slice).collect();
-            let changes: Vec<AutomationEvent> = automation
+            let changes: Vec<AutomationEvent> = play
+                .automation
                 .iter()
-                .filter(|(_, frame, _)| (start..start + frames).contains(frame))
+                .filter(|(_, frame, _)| (start..end).contains(frame))
                 .map(|&(id, frame, value)| {
                     AutomationEvent::new(
                         0,
@@ -504,22 +734,44 @@ impl Plugin {
                     )
                 })
                 .collect();
-            let context = BlockContext::new(frames).with_transport(Transport::new(position, true));
-            self.chain
-                .process_audio_f32(
-                    &context,
-                    &input,
-                    &mut out,
-                    &changes,
-                    &Events::new(),
-                    &mut produced,
-                )
-                .expect(errors::PLUGIN_PROCESSES);
-            for (channel, samples) in output.iter_mut().zip(&buffers) {
+            let mut taken = Events::new();
+            for event in events
+                .iter()
+                .filter(|event| (start..end).contains(&event.offset))
+            {
+                taken
+                    .push(event.at(event.offset - start))
+                    .expect(errors::EVENTS_PLAYED);
+            }
+            let context =
+                BlockContext::new(length).with_transport(Transport::new(start as i64, true));
+            self.chain.process_audio_f32(
+                &context,
+                &block,
+                &mut out,
+                &changes,
+                &taken,
+                &mut produced,
+            )?;
+            for (channel, samples) in played.channels.iter_mut().zip(&buffers) {
                 channel.extend_from_slice(samples);
             }
-            position += frames as i64;
+            moved(&produced, start, &mut played.events);
+            let slots = self.chain.slot_events();
+            played.slot_events.resize_with(slots.len(), Events::new);
+            for (sent, all) in slots.iter().zip(&mut played.slot_events) {
+                moved(sent, start, all);
+            }
+            start = end;
         }
-        output
+        Ok(played)
+    }
+}
+
+/// Appends `events` of a block to `all`, their offsets moved on by `start`, the block's first frame in the play.
+fn moved(events: &Events, start: usize, all: &mut Events) {
+    for event in events {
+        all.push(event.at(event.offset + start))
+            .expect(errors::EVENTS_READ);
     }
 }
