@@ -133,9 +133,15 @@ pub(crate) struct Au {
     pub(crate) description: String,
 }
 
-/// Whether the manifest's `multi-mono` lets Pro Tools offer the plugin in multi-mono: unless it is `false`.
-fn multi_mono(value: &Value) -> bool {
-    value.as_bool().unwrap_or(true)
+/// Whether the manifest's `multi-mono` lets Pro Tools offer the plugin in multi-mono: unless it is `false`; an error for
+/// a value other than `true` and `false`.
+fn multi_mono(value: &Value) -> Result<bool, String> {
+    if value.is_null() {
+        return Ok(true);
+    }
+    value
+        .as_bool()
+        .ok_or_else(|| format!("{}: {value}", errors::AAX_MULTI_MONO_NOT_BOOL))
 }
 
 /// The workspace's plugin package named `name`, or its one plugin package.
@@ -240,7 +246,7 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
                         .unwrap_or_else(|| format!("{effect_id}.analysis")),
                     effect_id,
                     short_names: names(&aax["short-names"]).unwrap_or_default(),
-                    multi_mono: multi_mono(&aax["multi-mono"]),
+                    multi_mono: multi_mono(&aax["multi-mono"])?,
                 })
             }
             _ => None,
@@ -426,10 +432,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_plugin_runs_in_multi_mono_unless_the_manifest_says_false() {
-        assert!(multi_mono(&Value::Null));
-        assert!(multi_mono(&Value::from(true)));
-        assert!(!multi_mono(&Value::from(false)));
+    fn a_plugin_runs_in_multi_mono_unless_the_manifest_says_false_and_takes_no_other_value() {
+        assert_eq!(multi_mono(&Value::Null), Ok(true));
+        assert_eq!(multi_mono(&Value::from(true)), Ok(true));
+        assert_eq!(multi_mono(&Value::from(false)), Ok(false));
+        assert_eq!(
+            multi_mono(&Value::from("no")),
+            Err(format!("{}: \"no\"", errors::AAX_MULTI_MONO_NOT_BOOL))
+        );
     }
 
     fn refused(package: &Package) -> String {

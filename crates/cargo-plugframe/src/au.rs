@@ -281,6 +281,24 @@ mod tests {
     }
 
     #[test]
+    fn auval_checks_the_unit_of_the_plugin_s_kind() {
+        let au = Au {
+            subtype: "Prob".to_owned(),
+            manufacturer: "Plgf".to_owned(),
+            vendor: "plugframe".to_owned(),
+            description: "Probe".to_owned(),
+        };
+        for (kind, unit_type) in [
+            (Kind::Effect, "aufx"),
+            (Kind::MidiControlledEffect, "aumf"),
+            (Kind::Instrument, "aumu"),
+            (Kind::MidiEffect, "aumi"),
+        ] {
+            assert_eq!(codes(&au, kind), [unit_type, "Prob", "PfVd"]);
+        }
+    }
+
+    #[test]
     fn the_copy_validated_declares_the_validation_manufacturer_and_an_identifier_of_its_own() {
         let folder = tempfile::tempdir().expect(errors::TEST_FOLDER_WRITTEN);
         let bundle = component(folder.path());
