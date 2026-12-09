@@ -6,7 +6,7 @@ use std::error::Error;
 use crate::analysis::Analysis;
 use crate::block::Block;
 use crate::editor::{Editor, EditorContext};
-use crate::layout::Layout;
+use crate::layout::{Buses, Layout};
 use crate::notifier::HostNotifier;
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
@@ -42,8 +42,13 @@ pub struct Setup {
     pub sample_rate: f64,
     /// The most frames a block has.
     pub max_frames: usize,
-    /// The layout of the main input and output, one of `Plugin::LAYOUTS`: a block has its channels, in its order.
+    /// The layout of the main output, and of the input where they are the same: one of `Plugin::LAYOUTS`, or an output
+    /// of `Plugin::BUSES` for a plugin that lists them. A block has its channels, in its order. `Layout::Mono` for a
+    /// plugin without audio (`Buses::NONE`), whose blocks have no channels.
     pub layout: Layout,
+    /// The layout of the main input; `None` for a plugin without an input, an instrument or a MIDI effect. Where it is
+    /// not `layout`, a block's channels start silent and `Block::input` gives the input.
+    pub input: Option<Layout>,
     /// The layout of the key input the host chose, for a plugin with one (`Plugin::SIDECHAIN`): mono, stereo or one
     /// of `Plugin::LAYOUTS`. `None` for a plugin without a key input.
     pub key: Option<Layout>,
@@ -79,8 +84,14 @@ pub enum StateKind {
 /// An error a plugin gives when it cannot do what the host asks.
 pub type PluginError = Box<dyn Error + Send + Sync>;
 
-/// An audio effect with a main input and output of the same layout, one of those it takes (`LAYOUTS`), and a key input
-/// if it asks for one (`SIDECHAIN`).
+/// An audio plugin: by default an effect with a main input and output of the same layout, one of those it takes
+/// (`LAYOUTS`), and a key input if it asks for one (`SIDECHAIN`).
+///
+/// A plugin that lists the pairs of layouts it takes (`BUSES`) may have an output of another layout than its input, or
+/// no input, as an instrument, or no audio at all, as a MIDI effect. One that takes notes and MIDI (`MIDI_INPUT`) gets
+/// them in each block (`Block::events`), and one that sends them (`MIDI_OUTPUT`) gives them the host from each block
+/// (`Block::send`): an instrument takes them, a MIDI-controlled effect takes them beside its audio, and a MIDI effect
+/// takes and sends them without audio.
 ///
 /// One value of the type is one instance. The host's threads share it: the main thread describes, saves and restores
 /// it, and makes its processor, which the audio thread runs.
@@ -95,7 +106,7 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     const PARAMETERS: &'static [Parameter];
     /// The layouts the main input and output take, the same in and out: mono and stereo by default. A host that does
     /// not choose one gets stereo where they have it, or else the first. A plugin that lists none, or one twice, does
-    /// not build.
+    /// not build. A plugin that lists `BUSES` takes those pairs instead.
     const LAYOUTS: &'static [Layout] = &[Layout::Mono, Layout::Stereo];
     /// The factory presets, which the editor can apply and VST3, CLAP and AU hosts list; none by default. A preset naming an id
     /// none of the parameters has does not build.
@@ -109,11 +120,26 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     const GAIN_REDUCTION_METER: bool = false;
     /// Whether the plugin takes a key input, a sidechain: another track's audio, which `Block::key` gives the processor
     /// beside the main input, as a ducker's or a keyed gate's. Its layout is the host's choice, mono, stereo or one of
-    /// `LAYOUTS`, whatever the main input's, and `Setup::key` gives it: Pro Tools gives a mono key alone. Whether a key
+    /// `LAYOUTS` (of `BUSES`' inputs and outputs, for a plugin that lists them), whatever the main input's, and `Setup::key` gives it: Pro Tools gives a mono key alone. Whether a key
     /// that is not routed reaches the processor as none or as silence is the host's: a VST3 host turns the bus off and
     /// Pro Tools gives none, while a CLAP host that does not turn the port off, and an AU host that keeps the element
     /// connected, give silence. Not by default.
     const SIDECHAIN: bool = false;
+    /// The main input's and output's layouts the plugin takes, as pairs. None listed, the default: each of `LAYOUTS`,
+    /// the same in and out. An effect lists pairs with an input, as mono in and stereo out; an instrument lists outputs
+    /// without an input (`Buses::instrument`); a MIDI effect lists `Buses::NONE` alone, with `MIDI_INPUT` and
+    /// `MIDI_OUTPUT`. A host that does not choose one gets the first whose output is stereo, or else the first. A
+    /// plugin whose pairs mix having an input or an output with not, that lists one twice, that lists `Buses::NONE`
+    /// otherwise, or that has a key input (`SIDECHAIN`) without audio, does not build.
+    const BUSES: &'static [Buses] = &[];
+    /// Whether the plugin takes notes and MIDI, which `Block::events` gives its processor. Not by default.
+    const MIDI_INPUT: bool = false;
+    /// Whether the plugin sends notes and MIDI, which its processor gives the host through `Block::send`. Not by
+    /// default.
+    const MIDI_OUTPUT: bool = false;
+    /// How many voices the plugin plays at most, for a host that shows it, as CLAP's voice info; 0, the default, tells
+    /// none.
+    const VOICES: u32 = 0;
 
     /// The processor the audio thread runs.
     type Processor: Processor;

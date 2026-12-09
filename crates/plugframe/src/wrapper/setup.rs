@@ -4,16 +4,30 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, TryLockError};
 
 use crate::errors;
-use crate::layout::{self, Layout};
+use crate::layout::{self, Buses, Layout};
 use crate::plugin::{ProcessMode, Role, Setup, Tail};
 
 /// The layouts of the main input and output, and of the key input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bus {
-    /// The main input's and output's, one of the plugin's `LAYOUTS`.
+    /// The main output's, `buses`' output: one of the plugin's `LAYOUTS` for a plugin that lists no `BUSES`; mono for a
+    /// plugin without audio.
     pub layout: Layout,
+    /// The main input's and output's, one of the plugin's pairs (`wrapper::buses`).
+    pub buses: Buses,
     /// The key input's, for a plugin with one: mono, stereo or one of its `LAYOUTS`.
     pub key: Option<Layout>,
+}
+
+impl Bus {
+    /// The main buses `buses` and the key input `key`.
+    pub(crate) fn new(buses: Buses, key: Option<Layout>) -> Self {
+        Self {
+            layout: buses.output().unwrap_or(Layout::Mono),
+            buses,
+            key,
+        }
+    }
 }
 
 /// The processing a host set up, before it starts.
@@ -136,6 +150,7 @@ impl Prepared {
             sample_rate: processing.sample_rate,
             max_frames: processing.max_frames,
             layout: self.bus.layout,
+            input: self.bus.buses.input(),
             key: self.bus.key,
             mode: processing.mode,
             role: self.role,

@@ -9,13 +9,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use crate::bypass::{Bypassable, ResetRequest};
 use crate::editor::{EditorContext, HostEdits};
 use crate::errors;
-use crate::layout::{self, Layout};
+use crate::layout::{self, Buses, Layout};
 use crate::notifier::{HostNotifier, Notices};
 use crate::parameters::{self, Parameters};
 use crate::plugin::{Plugin, PluginError, Role, StateKind, Tail};
 use crate::preset;
 use crate::state;
 use crate::wrapper::setup::{Bus, Configured, Prepared, Processing};
+use crate::wrapper::shape;
 
 /// The processor the audio thread runs, with its host bypass.
 pub type Active<P> = Bypassable<<P as Plugin>::Processor>;
@@ -66,15 +67,16 @@ impl<P: Plugin> Instance<P> {
         const {
             parameters::check(P::PARAMETERS);
             layout::check(P::LAYOUTS);
+            layout::check_buses(P::BUSES, P::MIDI_INPUT, P::MIDI_OUTPUT, P::SIDECHAIN);
             preset::check(P::PARAMETERS, P::PRESETS);
         };
         let instance = Self {
             plugin: P::new(),
             parameters: Arc::new(Parameters::new(P::PARAMETERS)),
-            configured: Arc::new(Configured::new(Bus {
-                layout: layout::default_of(P::LAYOUTS),
-                key: P::SIDECHAIN.then_some(Layout::Stereo),
-            })),
+            configured: Arc::new(Configured::new(Bus::new(
+                shape::default_buses::<P>(),
+                P::SIDECHAIN.then_some(Layout::Stereo),
+            ))),
             reset_request: ResetRequest::default(),
             notifier: HostNotifier::default(),
         };
@@ -108,24 +110,51 @@ impl<P: Plugin> Instance<P> {
         self.plugin.set_role(role);
     }
 
-    /// Whether the plugin's main input and output take `layout`: one of its `LAYOUTS`.
+    /// Whether the plugin's main input and output take `layout`, the same in and out: one of its `LAYOUTS`, for a
+    /// plugin that lists no `BUSES`.
     pub fn takes_layout(&self, layout: Layout) -> bool {
-        P::LAYOUTS.contains(&layout)
+        self.takes_buses(Buses::effect(layout))
+    }
+
+    /// Whether the plugin takes the main input and output `buses`: one of its pairs (`wrapper::buses`).
+    pub fn takes_buses(&self, buses: Buses) -> bool {
+        shape::listed::<P>().any(|each| each == buses)
+    }
+
+    /// The first of the plugin's pairs whose input is `input`, `None` for none: for a host that sets the input alone.
+    pub fn buses_with_input(&self, input: Option<Layout>) -> Option<Buses> {
+        shape::listed::<P>().find(|buses| buses.input() == input)
+    }
+
+    /// The first of the plugin's pairs whose output is `output`, `None` for none: for a host that sets the output
+    /// alone.
+    pub fn buses_with_output(&self, output: Option<Layout>) -> Option<Buses> {
+        shape::listed::<P>().find(|buses| buses.output() == output)
     }
 
     /// Whether the plugin's key input takes `key`: a plugin with one (`Plugin::SIDECHAIN`) takes mono, stereo and its
     /// `LAYOUTS`.
     pub fn takes_key(&self, key: Layout) -> bool {
-        P::SIDECHAIN && layout::takes_key(P::LAYOUTS, key)
+        P::SIDECHAIN
+            && shape::listed::<P>().any(|buses| {
+                layout::takes_key(buses.input().as_slice(), key)
+                    || layout::takes_key(buses.output().as_slice(), key)
+            })
     }
 
-    /// Sets the main input's and output's layout, which the host may change only while processing is not active;
-    /// whether the plugin takes it (`takes_layout`). A layout it does not take leaves the one it had.
+    /// Sets the main input's and output's layout, the same in and out, which the host may change only while processing
+    /// is not active; whether the plugin takes it (`takes_layout`). A layout it does not take leaves the one it had.
     pub fn set_layout(&self, layout: Layout) -> bool {
-        let takes = self.takes_layout(layout);
+        self.set_buses(Buses::effect(layout))
+    }
+
+    /// Sets the main input's and output's layouts, which the host may change only while processing is not active;
+    /// whether the plugin takes them (`takes_buses`). A pair it does not take leaves the one it had.
+    pub fn set_buses(&self, buses: Buses) -> bool {
+        let takes = self.takes_buses(buses);
         if takes {
             self.configured
-                .change(|prepared| prepared.bus.layout = layout);
+                .change(|prepared| prepared.bus = Bus::new(buses, prepared.bus.key));
         }
         takes
     }
@@ -142,11 +171,11 @@ impl<P: Plugin> Instance<P> {
     }
 
     /// The layout of a clip of `channels` channels, as a host that tells only how many gives it: the first of the
-    /// plugin's `LAYOUTS` with as many; `None` where none has.
+    /// plugin's layouts the same in and out (`takes_layout`) with as many; `None` where none has.
     pub fn layout_of(&self, channels: usize) -> Option<Layout> {
-        P::LAYOUTS
-            .iter()
-            .copied()
+        shape::listed::<P>()
+            .filter(|buses| buses.input() == buses.output())
+            .filter_map(Buses::output)
             .find(|layout| layout.channels() == channels)
     }
 
@@ -212,7 +241,7 @@ impl<P: Plugin> Instance<P> {
     /// of one frame where none were, with the key and role as they are: for an AudioSuite host, which renders offline and
     /// asks before it sets processing up. None for a layout the plugin does not take.
     pub fn tail_before_set_up(&self, sample_rate: f64, layout: Layout) -> Tail {
-        if !P::LAYOUTS.contains(&layout) {
+        if !self.takes_layout(layout) {
             return Tail::None;
         }
         let prepared = self.prepared();
@@ -222,6 +251,7 @@ impl<P: Plugin> Instance<P> {
                 .processing
                 .map_or(1, |processing| processing.max_frames.max(1)),
             layout,
+            input: Some(layout),
             key: prepared.bus.key,
             mode: crate::plugin::ProcessMode::Offline,
             role: prepared.role,
@@ -357,7 +387,7 @@ mod tests {
     use crate::parameter::{Automation, Parameter, Range};
     use crate::plugin::{ProcessMode, Processor, Setup};
     use crate::preset::Preset;
-    use crate::wrapper::Processing;
+    use crate::wrapper::{Kind, Processing, Shape, buses};
 
     const LOOKAHEAD: [Parameter; 1] =
         [
@@ -530,6 +560,7 @@ mod tests {
                 sample_rate: 48_000.0,
                 max_frames: 64,
                 layout: Layout::Mono,
+                input: Some(Layout::Mono),
                 key: None,
                 mode: ProcessMode::Realtime,
                 role: Role::Insert,
@@ -908,5 +939,161 @@ mod tests {
             *instance.plugin.reads.lock().expect(errors::TEST_LOCK),
             [(0.0, 0.0)]
         );
+    }
+
+    /// Declares a plugin of `Passing` named `$name`, with the items `$items`.
+    macro_rules! shaped {
+        ($name:ident, $($items:item)*) => {
+            struct $name;
+
+            impl Plugin for $name {
+                const NAME: &'static str = stringify!($name);
+                const VENDOR: &'static str = "plugframe";
+                const VERSION: &'static str = "0";
+                const PARAMETERS: &'static [Parameter] = &[];
+                $($items)*
+                type Processor = Passing;
+
+                fn new() -> Self {
+                    $name
+                }
+
+                fn processor(
+                    &self,
+                    _setup: &Setup,
+                    _parameters: &Parameters,
+                ) -> Result<Passing, PluginError> {
+                    Ok(Passing)
+                }
+            }
+        };
+    }
+
+    shaped! {
+        Widening,
+        const BUSES: &'static [Buses] = &[
+            Buses::effect(Layout::Mono),
+            Buses::new(Layout::Mono, Layout::Stereo),
+            Buses::effect(Layout::Stereo),
+        ];
+        const SIDECHAIN: bool = true;
+    }
+    shaped! {
+        Synth,
+        const BUSES: &'static [Buses] = &[
+            Buses::instrument(Layout::Surround51),
+            Buses::instrument(Layout::Stereo),
+        ];
+        const MIDI_INPUT: bool = true;
+    }
+    shaped! {
+        Arpeggiator,
+        const BUSES: &'static [Buses] = &[Buses::NONE];
+        const MIDI_INPUT: bool = true;
+        const MIDI_OUTPUT: bool = true;
+    }
+    shaped! {
+        Vocoder,
+        const MIDI_INPUT: bool = true;
+    }
+
+    #[test]
+    fn a_plugin_s_shape_and_kind_come_from_its_buses_and_its_midi() {
+        assert_eq!(Shape::of::<Lookahead>().kind(), Kind::Effect);
+        assert_eq!(Shape::of::<Widening>().kind(), Kind::Effect);
+        assert_eq!(Shape::of::<Vocoder>().kind(), Kind::MidiControlledEffect);
+        assert_eq!(
+            Shape::of::<Synth>(),
+            Shape {
+                input: false,
+                output: true,
+                midi_input: true,
+                midi_output: false,
+            }
+        );
+        assert_eq!(Shape::of::<Synth>().kind(), Kind::Instrument);
+        assert_eq!(Shape::of::<Arpeggiator>().kind(), Kind::MidiEffect);
+        assert_eq!(
+            [
+                Kind::Effect,
+                Kind::MidiControlledEffect,
+                Kind::Instrument,
+                Kind::MidiEffect
+            ]
+            .map(Kind::name),
+            [
+                "effect",
+                "midi-controlled-effect",
+                "instrument",
+                "midi-effect"
+            ]
+        );
+        assert_eq!(
+            buses::<Lookahead>(),
+            [Buses::effect(Layout::Mono), Buses::effect(Layout::Stereo)],
+            "a plugin that lists no pairs takes its layouts the same in and out"
+        );
+    }
+
+    #[test]
+    fn a_host_chooses_among_the_pairs_whole_or_by_one_side() {
+        let instance = Instance::<Widening>::new();
+        let bus = instance.prepared().bus;
+        assert_eq!(
+            (bus.buses, bus.layout),
+            (Buses::new(Layout::Mono, Layout::Stereo), Layout::Stereo),
+            "the first pair with a stereo output"
+        );
+        assert_eq!(
+            instance.buses_with_input(Some(Layout::Mono)),
+            Some(Buses::effect(Layout::Mono))
+        );
+        assert_eq!(
+            instance.buses_with_output(Some(Layout::Stereo)),
+            Some(Buses::new(Layout::Mono, Layout::Stereo))
+        );
+        assert_eq!(instance.buses_with_input(None), None);
+        assert!(!instance.set_buses(Buses::new(Layout::Stereo, Layout::Mono)));
+        assert!(instance.set_layout(Layout::Stereo));
+        assert_eq!(instance.prepared().bus.buses, Buses::effect(Layout::Stereo));
+        assert_eq!(instance.layout_of(1), Some(Layout::Mono));
+        // A key takes the layouts of the pairs.
+        assert!(instance.takes_key(Layout::Stereo));
+        assert!(!instance.takes_key(Layout::Surround51));
+        assert!(instance.set_buses(Buses::new(Layout::Mono, Layout::Stereo)));
+        instance.set_up(Processing {
+            sample_rate: 48_000.0,
+            max_frames: 64,
+            mode: ProcessMode::Realtime,
+        });
+        let setup = instance.prepared().setup();
+        assert_eq!(
+            setup.map(|setup| (setup.input, setup.layout)),
+            Some((Some(Layout::Mono), Layout::Stereo))
+        );
+    }
+
+    #[test]
+    fn an_instrument_and_a_midi_effect_have_no_input() {
+        let instance = Instance::<Synth>::new();
+        assert_eq!(
+            instance.prepared().bus.buses,
+            Buses::instrument(Layout::Stereo)
+        );
+        assert!(!instance.takes_layout(Layout::Stereo));
+        assert_eq!(instance.layout_of(2), None);
+        let instance = Instance::<Arpeggiator>::new();
+        instance.set_up(Processing {
+            sample_rate: 48_000.0,
+            max_frames: 64,
+            mode: ProcessMode::Realtime,
+        });
+        let setup = instance.prepared().setup();
+        assert_eq!(
+            setup.map(|setup| (setup.input, setup.layout)),
+            Some((None, Layout::Mono)),
+            "a plugin without audio is mono, of no channels"
+        );
+        assert!(instance.activate().is_ok());
     }
 }

@@ -45,7 +45,7 @@ use std::sync::Arc;
 use crate::block::Transport;
 use crate::editor::{EditorContext, HostEdits, NoHost};
 use crate::errors;
-use crate::layout::Layout;
+use crate::layout::{Buses, Layout};
 use crate::notifier::Notice;
 use crate::parameters::Parameters;
 use crate::plugin::{Plugin, PluginError, ProcessMode, Role, StateKind, Tail};
@@ -101,6 +101,22 @@ impl<P: Plugin> TestHost<P> {
             self.instance.set_layout(layout),
             "{}: {layout:?}",
             errors::LAYOUT_REFUSED
+        );
+        self
+    }
+
+    /// The instance with its main input and output in `buses`, as a host sets its buses before processing: a plugin's
+    /// that lists `BUSES`. `with_layout(layout)` is `with_buses(Buses::effect(layout))`.
+    ///
+    /// # Panics
+    ///
+    /// If the plugin does not take `buses`, not one of its `BUSES`, or of its `LAYOUTS` the same in and out where it
+    /// lists none, as a host's would be refused.
+    pub fn with_buses(self, buses: Buses) -> Self {
+        assert!(
+            self.instance.set_buses(buses),
+            "{}: {buses:?}",
+            errors::BUSES_REFUSED
         );
         self
     }

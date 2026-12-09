@@ -48,7 +48,7 @@ pub use event::{
     Event, EventBuffer, Events, EventsIter, Expression, MAX_BLOCK_EVENTS, MAX_BLOCK_SYSEX, Message,
     Note, NoteExpression,
 };
-pub use layout::{Layout, Speaker};
+pub use layout::{Buses, Layout, Speaker};
 pub use notifier::{HostNotifier, Notice};
 pub use param::{Param, Value};
 pub use parameter::{Automation, Parameter, Range};

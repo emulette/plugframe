@@ -194,6 +194,56 @@ impl Layout {
     }
 }
 
+/// The layouts of a plugin's main input and output, as a pair it takes: an effect's input and output, an instrument's
+/// output without an input, or no audio at all, a MIDI effect's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Buses {
+    input: Option<Layout>,
+    output: Option<Layout>,
+}
+
+impl Buses {
+    /// No audio, in or out: a MIDI effect's.
+    pub const NONE: Buses = Buses {
+        input: None,
+        output: None,
+    };
+
+    /// An input and an output both of `layout`.
+    pub const fn effect(layout: Layout) -> Buses {
+        Buses {
+            input: Some(layout),
+            output: Some(layout),
+        }
+    }
+
+    /// An input of `input` and an output of `output`, as mono in and stereo out.
+    pub const fn new(input: Layout, output: Layout) -> Buses {
+        Buses {
+            input: Some(input),
+            output: Some(output),
+        }
+    }
+
+    /// An output of `output` without an input: an instrument's.
+    pub const fn instrument(output: Layout) -> Buses {
+        Buses {
+            input: None,
+            output: Some(output),
+        }
+    }
+
+    /// The main input's layout; `None` without an input.
+    pub const fn input(self) -> Option<Layout> {
+        self.input
+    }
+
+    /// The main output's layout; `None` without audio.
+    pub const fn output(self) -> Option<Layout> {
+        self.output
+    }
+}
+
 /// The most channels a layout has: 9.1.6's.
 pub(crate) const MAX_CHANNELS: usize = Layout::Surround916.channels();
 
@@ -213,6 +263,63 @@ pub(crate) const fn check(layouts: &[Layout]) {
         }
         each += 1;
     }
+}
+
+/// Whether `a` and `b` are the same, or both none, as a `const fn` compares them.
+const fn same(a: Option<Layout>, b: Option<Layout>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a as u8 == b as u8,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Checks a plugin's pairs of buses as it builds, none listed passing: they agree on whether there is an input and on
+/// whether there is an output, none is listed twice, and no audio at all is listed alone, for a plugin that takes and
+/// sends notes and MIDI, without a key input.
+pub(crate) const fn check_buses(
+    buses: &[Buses],
+    midi_input: bool,
+    midi_output: bool,
+    sidechain: bool,
+) {
+    let mut each = 0;
+    while each < buses.len() {
+        if buses[each].input.is_some() != buses[0].input.is_some()
+            || buses[each].output.is_some() != buses[0].output.is_some()
+        {
+            panic!("{}", errors::BUSES_MIXED);
+        }
+        let mut other = each + 1;
+        while other < buses.len() {
+            if same(buses[each].input, buses[other].input)
+                && same(buses[each].output, buses[other].output)
+            {
+                panic!("{}", errors::BUSES_REPEATED);
+            }
+            other += 1;
+        }
+        each += 1;
+    }
+    if let [first, ..] = buses
+        && first.output.is_none()
+    {
+        if buses.len() > 1 || !midi_input || !midi_output {
+            panic!("{}", errors::BUSES_NONE);
+        }
+        if sidechain {
+            panic!("{}", errors::SIDECHAIN_WITHOUT_AUDIO);
+        }
+    }
+}
+
+/// The pair of `buses` a host that does not choose one gets: the first whose output is stereo, or else the first.
+pub(crate) fn default_buses(buses: &[Buses]) -> Buses {
+    buses
+        .iter()
+        .copied()
+        .find(|buses| buses.output == Some(Layout::Stereo))
+        .unwrap_or(buses[0])
 }
 
 /// The layout of `layouts` a host that does not choose one gets: stereo where they have it, or else the first.
@@ -283,5 +390,83 @@ mod tests {
         assert!(takes_key(&layouts, Layout::Stereo));
         assert!(takes_key(&layouts, Layout::Surround51));
         assert!(!takes_key(&layouts, Layout::Surround714));
+    }
+
+    #[test]
+    fn a_host_that_chooses_no_pair_gets_the_first_with_a_stereo_output_or_else_the_first() {
+        let mono_in = [
+            Buses::new(Layout::Mono, Layout::Mono),
+            Buses::new(Layout::Mono, Layout::Stereo),
+        ];
+        assert_eq!(default_buses(&mono_in), mono_in[1]);
+        let instrument = [
+            Buses::instrument(Layout::Surround51),
+            Buses::instrument(Layout::Quad),
+        ];
+        assert_eq!(default_buses(&instrument), instrument[0]);
+    }
+
+    #[test]
+    fn pairs_that_agree_pass_the_check() {
+        check_buses(&[], false, false, true);
+        check_buses(
+            &[
+                Buses::effect(Layout::Stereo),
+                Buses::new(Layout::Mono, Layout::Stereo),
+            ],
+            false,
+            false,
+            true,
+        );
+        check_buses(
+            &[
+                Buses::instrument(Layout::Stereo),
+                Buses::instrument(Layout::Mono),
+            ],
+            false,
+            true,
+            true,
+        );
+        check_buses(&[Buses::NONE], true, true, false);
+    }
+
+    #[test]
+    #[should_panic(expected = "with and without an input")]
+    fn pairs_with_and_without_an_input_fail_the_check() {
+        check_buses(
+            &[
+                Buses::effect(Layout::Stereo),
+                Buses::instrument(Layout::Stereo),
+            ],
+            true,
+            false,
+            false,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "lists a pair twice")]
+    fn a_pair_listed_twice_fails_the_check() {
+        check_buses(
+            &[
+                Buses::new(Layout::Mono, Layout::Stereo),
+                Buses::new(Layout::Mono, Layout::Stereo),
+            ],
+            false,
+            false,
+            false,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "no audio")]
+    fn no_audio_without_midi_in_and_out_fails_the_check() {
+        check_buses(&[Buses::NONE], true, false, false);
+    }
+
+    #[test]
+    #[should_panic(expected = "key input")]
+    fn a_key_input_without_audio_fails_the_check() {
+        check_buses(&[Buses::NONE], true, true, true);
     }
 }

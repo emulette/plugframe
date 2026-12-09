@@ -21,6 +21,12 @@ pub(crate) const PRESET_NAME_SHARED: &str =
 pub(crate) const PARAMETER_IDS_SHARED: &str = "two parameters, the host bypass among them, share a numeric id: their ids are the same, or hash the same; give one another id";
 pub(crate) const LAYOUTS_NONE: &str = "a plugin takes no layout: its LAYOUTS lists at least one";
 pub(crate) const LAYOUTS_REPEATED: &str = "a plugin's LAYOUTS lists a layout twice: list each once";
+pub(crate) const BUSES_MIXED: &str = "a plugin's BUSES lists pairs with and without an input, or with and without an output: an effect lists inputs and outputs, an instrument outputs alone, a MIDI effect Buses::NONE";
+pub(crate) const BUSES_REPEATED: &str = "a plugin's BUSES lists a pair twice: list each once";
+pub(crate) const BUSES_NONE: &str = "a plugin's BUSES lists no audio (Buses::NONE) beside other pairs, or for a plugin that does not both take and send MIDI: a MIDI effect lists it alone, with MIDI_INPUT and MIDI_OUTPUT";
+pub(crate) const SIDECHAIN_WITHOUT_AUDIO: &str =
+    "a plugin without audio (Buses::NONE) has a key input (SIDECHAIN): it has no audio to key";
+pub(crate) const BUSES_REFUSED: &str = "the plugin does not take the pair of buses, not one of its BUSES, or of its LAYOUTS where it lists none";
 pub(crate) const LAYOUT_REFUSED: &str =
     "the plugin does not take the layout, not one of its LAYOUTS";
 pub(crate) const KEY_LAYOUT_REFUSED: &str = "the plugin does not take the key layout: it has no key input, or the layout is neither mono, stereo nor one of its LAYOUTS";

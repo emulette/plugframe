@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Notes and MIDI as a block holds them: `Event`, `Message`, `Note`, `NoteExpression` and `Expression`, and `EventBuffer`, room for a block's events made before processing, which keeps them in order and never allocates after: at most `MAX_BLOCK_EVENTS` events and `MAX_BLOCK_SYSEX` bytes of system exclusive data, past which an event is dropped and counted. `Events` reads them.
+- `Plugin::BUSES` lists the pairs of main input and output layouts a plugin takes (`Buses`), so that an effect may take mono in and stereo out, an instrument has an output without an input (`Buses::instrument`), and a MIDI effect has no audio (`Buses::NONE`). A plugin that lists none takes its `LAYOUTS` the same in and out, as before; one whose pairs disagree on having an input or an output, that lists a pair twice, or that lists `Buses::NONE` beside others or without both taking and sending MIDI does not build. `Setup::input` gives the main input's layout. `Plugin::MIDI_INPUT` and `Plugin::MIDI_OUTPUT` say whether the plugin takes and sends notes and MIDI, and `Plugin::VOICES` how many voices it plays, for a host that shows it. `testing::TestHost::with_buses` sets the pair a test processes with. The format adapters do not offer these plugins to hosts yet.
 
 ## [0.2.1] - 2026-12-09
 

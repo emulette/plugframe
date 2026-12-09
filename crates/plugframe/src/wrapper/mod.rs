@@ -5,6 +5,7 @@
 mod audio_slot;
 mod instance;
 mod setup;
+mod shape;
 mod timer;
 
 pub use crate::event::{from_midi, to_midi};
@@ -13,4 +14,5 @@ pub use audio_slot::AudioSlot;
 pub use instance::{Active, Instance, Restored};
 pub(crate) use setup::Configured;
 pub use setup::{Bus, MAX_CHANNELS, Prepared, Processing};
+pub use shape::{Kind, Shape, buses};
 pub use timer::{MainTimer, NOTICE_PERIOD};
