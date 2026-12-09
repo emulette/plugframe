@@ -23,7 +23,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - The docs of `Setup::mode`, `Block::mode`, `Plugin::latency` and `Plugin::tail` say that a block's mode is the host's for that block and may differ from the set-up's, while the latency and the tail stay the set-up's.
 - `plugframe-ui`: egui learns the largest texture the GPU takes (`RawInput::max_texture_side`): 16384 texels a side on Apple silicon and on Direct3D 11 devices of feature level 11, 8192 on those of 10.x, where it took 2048. egui's font atlas may grow past 2048 texels, and an editor's own image larger than that no longer trips egui's debug check.
 - `plugframe-ui`: a texture egui sets again at the size it had, as a video's each frame, takes the new image in place, as the editor's copy of it does on Windows, rather than a texture and a copy made anew each time.
-- AAX: the plugin's log says so, once, when the host sets an instance up or frees it on a thread other than the one it set the first instance up on, which Pro Tools does not do: there the plugin's notices, a changed latency or state, may not reach the host.
+- AAX: the plugin's log says so, the first time the host sets an instance up on a thread other than the one it set the first instance up on, and the first time it frees an instance on a thread other than the one it set that instance up on, neither of which Pro Tools does: the plugin's notices, a changed latency or state, may then not reach the host, or reach a freed instance.
 
 ### Fixed
 
@@ -33,13 +33,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`: an editor frame that fails to draw is logged, and waited after, as that frame's own. Before, a frame drawn while a menu or dialog the frame opened waited for the user took the failure as its own and the frame that failed counted as drawn, a failure was left over for the next frame after the editor's update panicked, and the frames skipped while the editor was hidden or a dialog had its state cleared the wait before the next try, so the first failure of the same run was logged again.
 - `plugframe-ui`, macOS: a change egui makes to a texture is copied into it by the GPU once the frames still drawing with it are done; the CPU wrote it at once, under up to two frames in flight, so text could show garbled for a frame after egui's font atlas changed.
 - `plugframe-ui`, macOS: a panic while the input method talks to an editor's view, as it composes, is logged and the call answered as with no composition, rather than unwinding into AppKit and taking the host down.
-- macOS: a VST3 or AAX instance that the host frees on a thread other than its main one, as a VST3 host's last release without `terminate` may, is freed with all it holds; the timer that tells the host of its notices kept it until the host quit.
 - CLAP: an instance being destroyed waits at most a second for a notice it is asking the host to call it for, then logs it and goes on; a host whose `request_callback` waited for its main thread, which destroys the instance, hung.
 - AU: a host that initializes the unit off its main thread is told the latency of the processing it set up on the main thread, as the plugin's other notices are; its listeners were called on the thread that initialized the unit.
 - AAX: for a plugin whose tail depends on its layout, a processing AudioSuite render goes on past the selection for the tail of its plugin's layout, and an analysis plugin's render for the longest tail of the plugin's layouts; both took the tail of the layout the clip before was in, and cut the tail short or rendered on too long.
 - `cargo plugframe au` and `cargo plugframe aax` build the plugframe-glue a package depends on behind a feature that `--features` turns on; they stopped, saying the package depends on no plugframe-glue.
 - The README's and the template's third-party notices name every licence of the egui fonts an editor carries: Hack's (MIT, and the Bitstream Vera License) and that of egui's icons, from emoji-icon-font (MIT), beside the Ubuntu Font Licence; the SIL Open Font License is Noto Emoji's, which egui's `monochrome_emoji_fonts` feature adds.
 - AAX: a processing AudioSuite plugin renders its clips in its own layout, where the plugin lists another layout of as many channels before it, as 7.1 before 5.1.2 or 7.1.2 before 5.1.4; it rendered them in that other layout, its channels mapped to the wrong speakers.
+- macOS: a VST3 instance that the host frees on a thread other than its main one, as its last release without `terminate` may, is freed with all it holds; the timer that tells the host of its notices kept it until the host quit. An AAX instance freed so no longer leaves that timer's own memory behind.
 
 ## [0.2.1] - 2026-12-09
 
