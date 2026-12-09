@@ -105,6 +105,9 @@ constexpr size_t cPF_PacketListWords = (4096 * 16 + 65536 + 1024) / 4;
 /// The input element the key comes in on, for a plugin with a key input: an effect's second, an instrument's only.
 constexpr AudioUnitElement cPF_KeyElement = cPF_Effect ? 1 : 0;
 
+/// The version of the class info the SDK's base saves, the only one it restores.
+constexpr SInt32 cPF_ClassInfoVersion = 0;
+
 /// The class info's key for plugframe's state.
 CFStringRef StateKey()
 {
@@ -792,30 +795,35 @@ public:
 		return noErr;
 	}
 
+	/// A class info that is not this unit's, or that holds no state plugframe takes back, as one the plugin's check_state
+	/// refuses, is an error that changes nothing: plugframe takes its state back before the base restores the rest of the
+	/// class info, the preset's name, the element names and the render quality.
 	OSStatus RestoreState(CFPropertyListRef plist) override
 	{
-		if (!plist || CFGetTypeID(plist) != CFDictionaryGetTypeID())
+		if (!plist || CFGetTypeID(plist) != CFDictionaryGetTypeID() || !IsOwn(static_cast<CFDictionaryRef>(plist)))
 			return kAudioUnitErr_InvalidPropertyValue;
 		// The base class reads the parameters' values from the class info's data without checking its length, so broken
 		// data is read past its end. plugframe's state holds the values, so the base class is given the class info
-		// without the data, and checks it is this unit's.
+		// without the data.
 		const auto classInfo = ausdk::Owned<CFMutableDictionaryRef>::from_create(
 			CFDictionaryCreateMutableCopy(nullptr, 0, static_cast<CFDictionaryRef>(plist)));
 		if (!*classInfo)
 			return kAudio_MemFullError;
 		CFDictionaryRemoveValue(*classInfo, CFSTR(kAUPresetDataKey));
-		const OSStatus result = Base::RestoreState(*classInfo);
-		if (result != noErr)
-			return result;
 		const auto* const state =
 			static_cast<CFDataRef>(CFDictionaryGetValue(static_cast<CFDictionaryRef>(plist), StateKey()));
 		const uint32_t restored =
 			state && CFGetTypeID(state) == CFDataGetTypeID()
 				? plugframe_restore(mPlugin, CFDataGetBytePtr(state), static_cast<size_t>(CFDataGetLength(state)), false)
 				: PF_RESTORED_NOTHING;
+		if (restored == PF_RESTORED_NOTHING)
+			return kAudioUnitErr_InvalidPropertyValue;
+		const OSStatus result = Base::RestoreState(*classInfo);
 		// The element's parameters take the values plugframe holds: the state's, though the plugin did not take back its
-		// own part of it, or, for a state plugframe refused, those from before, which the plugin goes on processing with.
+		// own part of it.
 		TakeValues(false);
+		if (result != noErr)
+			return result;
 		return restored == PF_RESTORED_ALL ? noErr : kAudioUnitErr_InvalidPropertyValue;
 	}
 
@@ -1245,6 +1253,30 @@ private:
 			if (mIds[index] == id)
 				return static_cast<int>(index);
 		return -1;
+	}
+
+	/// Whether classInfo is this unit's, as the base checks it before it restores any of it: the global state, not a
+	/// part's, saved in the base's version, by a unit of this one's subtype and manufacturer.
+	bool IsOwn(CFDictionaryRef classInfo) const
+	{
+		// Read as the base reads them: a number that is no SInt32 is taken as converted.
+		const auto number = [classInfo](CFStringRef key, SInt32& value) {
+			const auto* const found = static_cast<CFNumberRef>(CFDictionaryGetValue(classInfo, key));
+			if (!found || CFGetTypeID(found) != CFNumberGetTypeID())
+				return false;
+			CFNumberGetValue(found, kCFNumberSInt32Type, &value);
+			return true;
+		};
+		const AudioComponentDescription description = this->GetComponentDescription();
+		SInt32 version = 0;
+		SInt32 subtype = 0;
+		SInt32 manufacturer = 0;
+		return !CFDictionaryContainsKey(classInfo, CFSTR(kAUPresetPartKey)) &&
+		       number(CFSTR(kAUPresetVersionKey), version) && version == cPF_ClassInfoVersion &&
+		       number(CFSTR(kAUPresetSubtypeKey), subtype) &&
+		       static_cast<UInt32>(subtype) == description.componentSubType &&
+		       number(CFSTR(kAUPresetManufacturerKey), manufacturer) &&
+		       static_cast<UInt32>(manufacturer) == description.componentManufacturer;
 	}
 
 	/// What the host callbacks say about the block being rendered: tempo and musical position, the bar and time
