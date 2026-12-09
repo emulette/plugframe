@@ -119,7 +119,7 @@ mod tests {
 
     use super::*;
     use crate::abi::layout::PF_LAYOUT_NONE;
-    use crate::abi::plugin::{new, plugframe_free, plugframe_layout_of};
+    use crate::abi::plugin::{PF_KIND_EFFECT, new, plugframe_free, plugframe_layout_of};
 
     /// What the test plugin's analysis saw: each clip's layout and frames, and the runs begun and ended.
     type Seen = (Vec<(Layout, usize)>, usize, usize);
@@ -195,7 +195,7 @@ mod tests {
     fn each_clip_reaches_the_analysis_in_the_first_layout_with_its_channels() {
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
         unsafe {
-            let plugin = new::<Analysed>(c"test".as_ptr());
+            let plugin = new::<Analysed>(c"test".as_ptr(), PF_KIND_EFFECT);
             let left = [0.5f32; 64];
             let inputs = [left.as_ptr(), left.as_ptr()];
             plugframe_analysis_run(plugin);

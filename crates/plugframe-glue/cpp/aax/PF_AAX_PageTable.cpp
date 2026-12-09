@@ -36,7 +36,7 @@ int main(int argc, char** argv)
 		std::fputs("usage: PF_AAX_PageTable <output file>\n", stderr);
 		return 2;
 	}
-	PfPlugin* const plugin = plugframe_new("AAX page table");
+	PfPlugin* const plugin = plugframe_new("AAX page table", PF_KIND_EFFECT);
 	if (!plugin)
 	{
 		std::fputs("PF_AAX_PageTable: the plugin panicked as it was made\n", stderr);

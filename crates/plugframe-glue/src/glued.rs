@@ -6,10 +6,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use plugframe::wrapper::{AudioSlot, Instance, Notices, Processing, Restored};
+use plugframe::wrapper::{AudioSlot, Instance, Notices, Processing, Restored, to_midi};
 use plugframe::{
-    Analysis, Editor, EditorContext, HostEdits, Layout, Parameters, Plugin, Preset, ProcessMode,
-    Role, StateKind, Tail, Transport,
+    Analysis, Buses, Editor, EditorContext, Event, HostEdits, Layout, Message, Parameters, Plugin,
+    Preset, ProcessMode, Role, StateKind, Tail, Transport,
 };
 
 /// What the glue does with an instance, whatever its plugin. The glue calls it from its host's threads through a raw
@@ -17,17 +17,23 @@ use plugframe::{
 pub trait Glued {
     /// The instance's parameters.
     fn parameters(&self) -> &Arc<Parameters>;
-    /// Sets up processing for the main input and output in `layout`, and the key in `key`, `None` keeping the key's;
+    /// Sets up processing for the main input and output in `buses`, and the key in `key`, `None` keeping the key's;
     /// whether the plugin takes the layouts and can run so.
     fn prepare(
         &self,
         sample_rate: f64,
-        layout: Layout,
+        buses: Buses,
         key: Option<Layout>,
         max_frames: usize,
     ) -> bool;
-    /// The main input's and output's layout: the plugin's default until processing is set up in another.
+    /// The main output's layout, mono for a plugin without audio: the plugin's default until processing is set up in
+    /// another.
     fn layout(&self) -> Layout;
+    /// The main input's and output's layouts: the plugin's default pair until processing is set up in another.
+    fn buses(&self) -> Buses;
+    /// Whether the main input set up has another layout than the output, or there is none: the processor then reads it
+    /// apart from the channels it processes in place. It never waits, for the audio thread asks.
+    fn input_apart(&self) -> bool;
     /// Ends processing until it is set up again.
     fn stop(&self);
     /// Clears what the processor holds of the audio, keeping its set-up; on any thread.
@@ -49,8 +55,19 @@ pub trait Glued {
     /// On the audio thread, before `process`: holds the key input's channels for its block, which the processor gets as
     /// the block's key; `None` for none.
     fn hold_key(&self, key: Option<&[&[f32]]>);
-    /// On the audio thread: processes `channels` in place.
-    fn process(&self, channels: &mut [&mut [f32]], transport: Transport);
+    /// On the audio thread, before `process`: gives the block the host's `event`, at its offset from the block's first
+    /// frame; whether it was taken.
+    fn push_event(&self, event: Event<'_>) -> bool;
+    /// On the audio thread: whether `push_event` took an event since the last time, which it forgets.
+    fn take_events_held(&self) -> bool;
+    /// On the audio thread, before `process`: holds the main input's channels for its block, where the input is apart
+    /// from the channels processed (`input_apart`); `None` for none.
+    fn hold_input(&self, input: Option<&[&[f32]]>);
+    /// On the audio thread: processes a block of `frames` frames, `channels` in place.
+    fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport);
+    /// On the audio thread, after `process`: hands `send` each event the block sent that MIDI can say, in order, with
+    /// its offset from the block's first frame and its bytes, a whole system exclusive message as one.
+    fn output_midi(&self, send: &mut dyn FnMut(usize, &[u8]));
     /// On the audio thread, after `process`: how far the processor lowered the gain over the block, in decibels.
     fn gain_reduction(&self) -> f32;
     /// The latency the host was last told.
@@ -103,6 +120,13 @@ pub(crate) struct Glue<P: Plugin> {
     offline: AtomicBool,
     /// The instance is an AudioSuite plugin's, whose clips are processed without playback.
     audiosuite: AtomicBool,
+    /// The main input set up is apart from the channels processed in place.
+    apart: AtomicBool,
+    /// An event was pushed for the next block.
+    events_held: AtomicBool,
+    /// The last call on the audio thread processed a block, whose events are the ones sent: one that processed none
+    /// sent none, though the processor still holds the last block's.
+    processed: AtomicBool,
     /// The analysis, once a run asked for it.
     analysis: RefCell<Option<Box<dyn Analysis>>>,
 }
@@ -114,6 +138,9 @@ impl<P: Plugin> Glue<P> {
             audio: AudioSlot::default(),
             offline: AtomicBool::new(false),
             audiosuite: AtomicBool::new(false),
+            apart: AtomicBool::new(false),
+            events_held: AtomicBool::new(false),
+            processed: AtomicBool::new(false),
             analysis: RefCell::new(None),
         }
     }
@@ -135,17 +162,19 @@ impl<P: Plugin> Glued for Glue<P> {
     fn prepare(
         &self,
         sample_rate: f64,
-        layout: Layout,
+        buses: Buses,
         key: Option<Layout>,
         max_frames: usize,
     ) -> bool {
         self.audio.set(None);
         if !(sample_rate >= 1.0 && sample_rate.is_finite())
-            || !self.instance.set_layout(layout)
+            || !self.instance.set_buses(buses)
             || key.is_some_and(|key| !self.instance.set_key(key))
         {
             return false;
         }
+        self.apart
+            .store(buses.input() != buses.output(), Ordering::Release);
         self.instance.set_up(Processing {
             sample_rate,
             max_frames: max_frames.max(1),
@@ -195,10 +224,27 @@ impl<P: Plugin> Glued for Glue<P> {
     }
 
     fn apply_changes(&self) {
+        self.processed.store(false, Ordering::Relaxed);
         self.audio.apply_changes(&self.instance.parameters);
     }
 
-    fn process(&self, channels: &mut [&mut [f32]], transport: Transport) {
+    fn push_event(&self, event: Event<'_>) -> bool {
+        let taken = self.audio.push_event(event);
+        if taken {
+            self.events_held.store(true, Ordering::Relaxed);
+        }
+        taken
+    }
+
+    fn take_events_held(&self) -> bool {
+        self.events_held.swap(false, Ordering::Relaxed)
+    }
+
+    fn hold_input(&self, input: Option<&[&[f32]]>) {
+        self.audio.hold_input(input);
+    }
+
+    fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport) {
         // Pro Tools says an AudioSuite clip plays from a position that does not move, which would start every block
         // over: a clip is processed without playback, and starts over only as its pass does.
         let transport = if self.audiosuite.load(Ordering::Acquire) {
@@ -212,8 +258,32 @@ impl<P: Plugin> Glued for Glue<P> {
         } else {
             transport
         };
-        self.audio
-            .process(channels, &self.instance.parameters, transport, self.mode());
+        self.processed.store(true, Ordering::Relaxed);
+        self.audio.process_frames(
+            frames,
+            channels,
+            &self.instance.parameters,
+            transport,
+            self.mode(),
+        );
+    }
+
+    fn output_midi(&self, send: &mut dyn FnMut(usize, &[u8])) {
+        if !self.processed.load(Ordering::Relaxed) {
+            return;
+        }
+        self.audio.output_events(|events| {
+            for event in events {
+                match event.message {
+                    Message::SysEx(bytes) => send(event.offset, bytes),
+                    message => {
+                        if let Some(bytes) = to_midi(&message) {
+                            send(event.offset, &bytes[..midi_length(bytes[0])]);
+                        }
+                    }
+                }
+            }
+        });
     }
 
     fn hold_key(&self, key: Option<&[&[f32]]>) {
@@ -300,5 +370,22 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn layout(&self) -> Layout {
         self.instance.prepared().bus.layout
+    }
+
+    fn buses(&self) -> Buses {
+        self.instance.prepared().bus.buses
+    }
+
+    fn input_apart(&self) -> bool {
+        self.apart.load(Ordering::Acquire)
+    }
+}
+
+/// How many bytes the MIDI channel message of `status` has: two for a program change and a channel pressure, three for
+/// the others.
+fn midi_length(status: u8) -> usize {
+    match status & 0xF0 {
+        0xC0 | 0xD0 => 2,
+        _ => 3,
     }
 }

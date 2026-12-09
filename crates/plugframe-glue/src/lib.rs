@@ -16,7 +16,9 @@ mod errors;
 mod glued;
 
 pub use abi::{
-    PF_LABEL_ID, PF_LABEL_NAME, PF_LABEL_UNIT, PfBytes, PfClipReader, PfEditor, PfEdits,
+    PF_KIND_EFFECT, PF_KIND_INSTRUMENT, PF_KIND_MIDI_CONTROLLED_EFFECT, PF_KIND_MIDI_EFFECT,
+    PF_LABEL_ID, PF_LABEL_NAME, PF_LABEL_UNIT, PF_SHAPE_INPUT, PF_SHAPE_MIDI_INPUT,
+    PF_SHAPE_MIDI_OUTPUT, PF_SHAPE_OUTPUT, PfBytes, PfClipReader, PfEditor, PfEdits, PfMidiSender,
     PfParameterInfo, PfPlugin, PfResizer, PfSize, PfTransport, new,
 };
 #[cfg(target_os = "macos")]
@@ -33,25 +35,57 @@ pub fn sidechain<P: plugframe::Plugin>() -> bool {
     P::SIDECHAIN
 }
 
-/// Writes the numbers of the layouts `P`'s main input and output take (`Plugin::LAYOUTS`), in its order, up to
-/// `capacity`, to `layouts`, and gives how many there are, for `export!`.
+/// Writes the numbers of the layouts of `P`'s main output that come with an input of the same layout, or with none, in
+/// its order, up to `capacity`, to `layouts`, and gives how many there are, for `export!`: its `LAYOUTS` where it lists
+/// no `BUSES`, an instrument's outputs, and none for a MIDI effect.
 ///
 /// # Safety
 ///
 /// `layouts` is null or holds `capacity` writable numbers.
 pub unsafe fn layouts<P: plugframe::Plugin>(layouts: *mut u32, capacity: u32) -> u32 {
+    let mut outputs: Vec<plugframe::Layout> = Vec::new();
+    for buses in plugframe::wrapper::buses::<P>() {
+        if let Some(output) = buses.output()
+            && buses.input().is_none_or(|input| input == output)
+            && !outputs.contains(&output)
+        {
+            outputs.push(output);
+        }
+    }
     // SAFETY: the caller passes `capacity` numbers or null.
-    unsafe { abi::write_numbers(P::LAYOUTS, layouts, capacity) }
+    unsafe { abi::write_numbers(&outputs, layouts, capacity) }
+}
+
+/// Writes the numbers of the layouts of each of `P`'s pairs of main input and output (`plugframe::wrapper::buses`),
+/// in its order, the input's to `inputs` and the output's to `outputs`, `u32::MAX` for none, up to `capacity` pairs,
+/// and gives how many pairs there are, for `export!`.
+///
+/// # Safety
+///
+/// `inputs` and `outputs` are each null or hold `capacity` writable numbers.
+pub unsafe fn buses<P: plugframe::Plugin>(
+    inputs: *mut u32,
+    outputs: *mut u32,
+    capacity: u32,
+) -> u32 {
+    // SAFETY: the caller passes `capacity` numbers or null, each.
+    unsafe { abi::write_buses(&plugframe::wrapper::buses::<P>(), inputs, outputs, capacity) }
+}
+
+/// `P`'s buses and MIDI as `PF_SHAPE_*` bits: whether it has a main input, an audio output, takes notes and MIDI, and
+/// sends them, for `export!`.
+pub fn shape<P: plugframe::Plugin>() -> u32 {
+    abi::shape_bits(plugframe::wrapper::Shape::of::<P>())
 }
 
 /// Exports `$plugin` from the crate's static library for the C++ glue: `plugframe_new`, which makes an instance, and
-/// `plugframe_gain_reduction_meter`, `plugframe_sidechain` and `plugframe_layouts`, which say what the plugin shows the
-/// host and takes before there is one.
+/// `plugframe_gain_reduction_meter`, `plugframe_sidechain`, `plugframe_layouts`, `plugframe_buses` and
+/// `plugframe_shape`, which say what the plugin shows the host and takes before there is one.
 #[macro_export]
 macro_rules! export {
     ($plugin:ty) => {
-        /// A new instance for the C++ glue; `format` names the format in the log. Null when the plugin panics as it is
-        /// made.
+        /// A new instance for the C++ glue; `format` names the format in the log, and `kind` the kind of plugin the
+        /// bundle was built as. Null when the plugin panics as it is made, and when it is another kind.
         ///
         /// # Safety
         ///
@@ -59,9 +93,10 @@ macro_rules! export {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn plugframe_new(
             format: *const ::std::ffi::c_char,
+            kind: u32,
         ) -> *mut $crate::PfPlugin {
             // SAFETY: the caller passes a nul-terminated string.
-            unsafe { $crate::new::<$plugin>(format) }
+            unsafe { $crate::new::<$plugin>(format, kind) }
         }
 
         /// Whether the plugin shows the host its gain reduction, as the AAX plugin is described.
@@ -76,8 +111,9 @@ macro_rules! export {
             $crate::sidechain::<$plugin>()
         }
 
-        /// Writes the numbers of the layouts the plugin's main input and output take, up to `capacity`, to
-        /// `layouts`, and gives how many there are, as the AU's channels are described.
+        /// Writes the numbers of the layouts of the plugin's main output that come with an input of the same
+        /// layout, or with none, up to `capacity`, to `layouts`, and gives how many there are, as the AAX plugin's
+        /// stems are described.
         ///
         /// # Safety
         ///
@@ -86,6 +122,29 @@ macro_rules! export {
         pub unsafe extern "C" fn plugframe_layouts(layouts: *mut u32, capacity: u32) -> u32 {
             // SAFETY: the caller passes `capacity` numbers or null.
             unsafe { $crate::layouts::<$plugin>(layouts, capacity) }
+        }
+
+        /// Writes the numbers of the layouts of each of the plugin's pairs of main input and output, the input's to
+        /// `inputs` and the output's to `outputs`, none as `u32::MAX`, up to `capacity` pairs, and gives how many
+        /// there are, as the AU's channels are described.
+        ///
+        /// # Safety
+        ///
+        /// `inputs` and `outputs` are each null or hold `capacity` writable numbers.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn plugframe_buses(
+            inputs: *mut u32,
+            outputs: *mut u32,
+            capacity: u32,
+        ) -> u32 {
+            // SAFETY: the caller passes `capacity` numbers or null, each.
+            unsafe { $crate::buses::<$plugin>(inputs, outputs, capacity) }
+        }
+
+        /// The plugin's buses and MIDI, as bits: a main input 1, an audio output 2, notes and MIDI in 4 and out 8.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn plugframe_shape() -> u32 {
+            $crate::shape::<$plugin>()
         }
     };
 }

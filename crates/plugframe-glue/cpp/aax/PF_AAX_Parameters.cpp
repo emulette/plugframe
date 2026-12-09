@@ -246,12 +246,12 @@ AAX_CEffectParameters* AAX_CALLBACK PF_AAX_Parameters::Create()
 }
 
 PF_AAX_Parameters::PF_AAX_Parameters()
-	: mPlugin(plugframe_new("AAX"))
+	: mPlugin(plugframe_new("AAX", PF_KIND_EFFECT))
 	, mChannels(1)
 	, mGainReductionMeter(plugframe_gain_reduction_meter())
 	, mSidechain(plugframe_sidechain())
 {
-	plugframe_glue_abi_11();
+	plugframe_glue_abi_12();
 	// A plugin that panicked as it was made fails in EffectInit, which the host stops at.
 	if (!mPlugin)
 		return;
@@ -368,7 +368,8 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	// The stem's layout, one of the plugin's as it is described; Pro Tools gives a key in mono.
 	const uint32_t layout = plugframe_aax_layout(static_cast<uint32_t>(stemFormat), mOrder.data());
 	mChannels = plugframe_layout_channels(layout);
-	if (!plugframe_prepare(mPlugin, sampleRate, layout, mSidechain ? PF_LAYOUT_MONO : PF_LAYOUT_NONE, cPF_MaxFrames))
+	if (!plugframe_prepare(mPlugin, sampleRate, layout, layout, mSidechain ? PF_LAYOUT_MONO : PF_LAYOUT_NONE,
+	                       cPF_MaxFrames))
 		return AAX_ERROR_INVALID_ARGUMENT;
 	PushValues();
 	if (mTellsLatency)
@@ -538,7 +539,7 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		inputs[channel] = ioRenderInfo->mAudioInputs[mOrder[channel]];
 		outputs[channel] = ioRenderInfo->mAudioOutputs[mOrder[channel]];
 	}
-	plugframe_process(mPlugin, inputs.data(), outputs.data(), mChannels,
+	plugframe_process(mPlugin, inputs.data(), mChannels, outputs.data(), mChannels,
 	                  static_cast<uint32_t>(*ioRenderInfo->mNumSamples), key, key ? 1 : 0, transport);
 	// The gain reduction meter takes one value a buffer, from 0 for none toward 1, as 1 less the gain.
 	if (mGainReductionMeter)

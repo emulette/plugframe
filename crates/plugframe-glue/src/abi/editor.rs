@@ -175,7 +175,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::abi::plugin::{new, plugframe_free, plugframe_set_edits};
+    use crate::abi::plugin::{PF_KIND_EFFECT, new, plugframe_free, plugframe_set_edits};
 
     const PARAMETERS: [Parameter; 1] = [Parameter::new(
         "gain",
@@ -245,7 +245,7 @@ mod tests {
     fn edits_outside_the_editor_reach_the_host_as_the_editor_s_do() {
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
         unsafe {
-            let plugin = new::<Connected>(c"test".as_ptr());
+            let plugin = new::<Connected>(c"test".as_ptr(), PF_KIND_EFFECT);
             plugframe_set_edits(
                 plugin,
                 PfEdits {

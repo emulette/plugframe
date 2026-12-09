@@ -5,7 +5,7 @@
 use std::slice;
 
 use plugframe::wrapper::MAX_CHANNELS;
-use plugframe::{Layout, panics};
+use plugframe::{Buses, Layout, panics};
 
 /// Each layout, by its number across the C ABI.
 const LAYOUTS: [Layout; 13] = [
@@ -53,6 +53,32 @@ pub(crate) unsafe fn write_numbers(layouts: &[Layout], numbers: *mut u32, capaci
         }
     }
     layouts.len() as u32
+}
+
+/// Writes the numbers of the inputs and outputs of `buses`, `PF_LAYOUT_NONE` for none, up to `capacity` of each, to
+/// `inputs` and `outputs`, and gives how many pairs there are.
+///
+/// # Safety
+///
+/// `inputs` and `outputs` are each null or hold `capacity` writable numbers.
+pub(crate) unsafe fn write_buses(
+    buses: &[Buses],
+    inputs: *mut u32,
+    outputs: *mut u32,
+    capacity: u32,
+) -> u32 {
+    let side = |layout: Option<Layout>| layout.map_or(PF_LAYOUT_NONE, number);
+    for (index, buses) in buses.iter().take(capacity as usize).enumerate() {
+        if !inputs.is_null() {
+            // SAFETY: the caller passes `capacity` numbers, and `index` is below it.
+            unsafe { *inputs.add(index) = side(buses.input()) };
+        }
+        if !outputs.is_null() {
+            // SAFETY: as above.
+            unsafe { *outputs.add(index) = side(buses.output()) };
+        }
+    }
+    buses.len() as u32
 }
 
 /// The channels of the layout numbered `layout`; 0 for none.

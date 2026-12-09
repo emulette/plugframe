@@ -26,6 +26,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`: egui learns the largest texture the GPU takes (`RawInput::max_texture_side`): 16384 texels a side on Apple silicon and on Direct3D 11 devices of feature level 11, 8192 on those of 10.x, where it took 2048. egui's font atlas may grow past 2048 texels, and an editor's own image larger than that no longer trips egui's debug check.
 - `plugframe-ui`: a texture egui sets again at the size it had, as a video's each frame, takes the new image in place, as the editor's copy of it does on Windows, rather than a texture and a copy made anew each time.
 - AAX: the plugin's log says so, the first time the host sets an instance up on a thread other than the one it set the first instance up on, and the first time it frees an instance on a thread other than the one it set that instance up on, neither of which Pro Tools does: the plugin's notices, a changed latency or state, may then not reach the host, or reach a freed instance.
+- `plugframe-glue`'s C ABI between its C++ glue and its Rust library is version 12: it gives the glue the plugin's pairs of layouts and its buses and MIDI, refuses an instance whose bundle was built as another kind of plugin, and carries notes and MIDI into and out of each block.
 
 ### Fixed
 

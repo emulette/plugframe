@@ -106,7 +106,20 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_11();
+void plugframe_glue_abi_12();
+
+/// The kind of plugin a bundle is built as, which plugframe_new takes: an effect, an effect that takes notes and MIDI,
+/// an instrument, and a MIDI effect.
+const uint32_t PF_KIND_EFFECT = 0;
+const uint32_t PF_KIND_MIDI_CONTROLLED_EFFECT = 1;
+const uint32_t PF_KIND_INSTRUMENT = 2;
+const uint32_t PF_KIND_MIDI_EFFECT = 3;
+
+/// What plugframe_shape gives: the plugin has a main audio input, an audio output, takes notes and MIDI, and sends them.
+const uint32_t PF_SHAPE_INPUT = 1;
+const uint32_t PF_SHAPE_OUTPUT = 2;
+const uint32_t PF_SHAPE_MIDI_INPUT = 4;
+const uint32_t PF_SHAPE_MIDI_OUTPUT = 8;
 
 /// Each speaker layout, by its number, its channels in plugframe's order: mono (M), stereo (L R), LCR (L R C), quad (L R
 /// Ls Rs), 5.0 (L R C Ls Rs), 5.1 (L R C LFE Ls Rs), 7.0 (L R C Ls Rs Lss Rss), 7.1 (L R C LFE Ls Rs Lss Rss), 5.1.2 (L
@@ -131,9 +144,16 @@ const uint32_t PF_LAYOUT_NONE = UINT32_MAX;
 /// The most channels a layout has.
 const uint32_t PF_MAX_CHANNELS = 16;
 
-/// Writes the layouts the plugin's main input and output take, without an instance, in its order, up to capacity, and
-/// returns how many there are. A key takes mono, stereo and these.
+/// Writes the layouts of the plugin's main output that come with an input of the same layout, or with none, without an
+/// instance, in its order, up to capacity, and returns how many there are: an effect's that keep their layout, an
+/// instrument's, and none for a MIDI effect.
 uint32_t plugframe_layouts(uint32_t* layouts, uint32_t capacity);
+/// Writes the layouts of each of the plugin's pairs of main input and output, without an instance, in its order, the
+/// input's to inputs and the output's to outputs, PF_LAYOUT_NONE for none, up to capacity pairs, and returns how many
+/// there are: an instrument's have no input, and a MIDI effect's one pair neither. A key takes mono, stereo and these.
+uint32_t plugframe_buses(uint32_t* inputs, uint32_t* outputs, uint32_t capacity);
+/// The plugin's buses and MIDI, without an instance, as PF_SHAPE_* bits.
+uint32_t plugframe_shape();
 /// The channels of layout; 0 for none.
 uint32_t plugframe_layout_channels(uint32_t layout);
 /// Writes the AudioChannelLayoutTags an AU offers for layout, up to capacity, and returns how many there are.
@@ -148,8 +168,9 @@ uint32_t plugframe_aax_stem(uint32_t layout);
 /// channel it is, of PF_MAX_CHANNELS; PF_LAYOUT_NONE for a stem of no layout.
 uint32_t plugframe_aax_layout(uint32_t stem, uint32_t* order);
 
-/// format names the format in the log: "AU" or "AAX". Null when the plugin panicked as it was made.
-PfPlugin* plugframe_new(const char* format);
+/// format names the format in the log: "AU" or "AAX"; kind is the kind of plugin the bundle was built as (PF_KIND_*).
+/// Null when the plugin panicked as it was made, and, logged, when its buses and MIDI make it another kind.
+PfPlugin* plugframe_new(const char* format, uint32_t kind);
 /// Null frees nothing.
 void plugframe_free(PfPlugin* plugin);
 /// Whether the plugin shows the host its gain reduction, without an instance: as the AAX plugin is described.
@@ -194,11 +215,17 @@ void plugframe_set_edits(const PfPlugin* plugin, PfEdits edits);
 /// gave; on the host's main thread, once the host's parameters are there to take them.
 void plugframe_host_connected(const PfPlugin* plugin);
 
-/// Sets up processing for the main input and output in layout, and the key in key, PF_LAYOUT_NONE keeping the key's;
-/// whether the plugin takes the layouts and can run so. Not called during plugframe_process.
-bool plugframe_prepare(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t key, uint32_t max_frames);
-/// The number of the main input's and output's layout: the plugin's default until plugframe_prepare sets up another.
+/// Sets up processing for the main input in input and the output in output, PF_LAYOUT_NONE for none, as an instrument
+/// has no input and a MIDI effect no audio, and the key in key, PF_LAYOUT_NONE keeping the key's; whether the plugin
+/// takes the layouts and can run so. Not called during plugframe_process.
+bool plugframe_prepare(const PfPlugin* plugin, double sample_rate, uint32_t input, uint32_t output, uint32_t key,
+                       uint32_t max_frames);
+/// The number of the main output's layout, mono for a plugin without audio: the plugin's default until
+/// plugframe_prepare sets up another.
 uint32_t plugframe_layout(const PfPlugin* plugin);
+/// The number of the main input's layout, PF_LAYOUT_NONE for none: the plugin's default until plugframe_prepare sets up
+/// another.
+uint32_t plugframe_input_layout(const PfPlugin* plugin);
 /// The layout of a clip of channels channels, as a host that tells only how many gives it: the first of the plugin's
 /// with as many; PF_LAYOUT_NONE where none has.
 uint32_t plugframe_layout_of(const PfPlugin* plugin, uint32_t channels);
@@ -216,12 +243,31 @@ const uint32_t PF_ROLE_AUDIOSUITE = 1;
 /// instance processes offline from then, its blocks neither playing nor at a position: each clip starts over as its pass
 /// does.
 void plugframe_set_role(const PfPlugin* plugin, uint32_t role);
-/// Holds the key's key_channels channels, each of frames samples, for the block: null for none. Then copies each input
-/// channel to its output, unless they are the same, and processes the outputs in place. The channels are in
-/// plugframe's order of the layouts set up. The key may be in an output's
-/// buffer: it is held before the outputs are written.
-void plugframe_process(const PfPlugin* plugin, const float* const* inputs, float* const* outputs, uint32_t channels,
-                       uint32_t frames, const float* const* key, uint32_t key_channels, PfTransport transport);
+/// Holds the key's key_channels channels, each of frames samples, for the block: null for none. Then processes a block
+/// of frames frames, the outputs in place. Where the main input set up has the output's layout, each input channel is
+/// copied to its output first, unless they are the same; where it has another, or there is none, the plugin reads the
+/// inputs apart, and the outputs start silent. The channels are in plugframe's order of the layouts set up. The key
+/// and the inputs may be in an output's buffer: they are held before the outputs are written. A block of no frames is
+/// processed only for the events plugframe_push_midi gave it; a MIDI effect's has no channels, and null pointers.
+/// Without the outputs, or an input of the output's layout, no block is processed: the parameter changes held for it
+/// take effect at once.
+void plugframe_process(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels,
+                       float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key,
+                       uint32_t key_channels, PfTransport transport);
+/// On the audio thread, before plugframe_process: gives the next block the MIDI message of len bytes at data, at offset
+/// frames from its first, a channel message or a whole system exclusive one (0xF0 to 0xF7); whether the plugin took it.
+/// A plugin that takes no notes and MIDI, a system message other than system exclusive, and a full block take none.
+bool plugframe_push_midi(const PfPlugin* plugin, uint32_t offset, const uint8_t* data, size_t len);
+/// How plugframe_output_midi hands the glue each event: send is called with context, the event's offset in frames from
+/// the block's first, and its bytes, valid for the call alone.
+struct PfMidiSender {
+	void* context;
+	void (*send)(void* context, uint32_t offset, const uint8_t* data, size_t len);
+};
+/// On the audio thread, after plugframe_process: hands sender each event the block sent that MIDI can say, in the order
+/// of their offsets, a channel message's two or three bytes or a whole system exclusive message's; none when the call
+/// processed no block.
+void plugframe_output_midi(const PfPlugin* plugin, PfMidiSender sender);
 /// After plugframe_process, on the audio thread: how far the processor lowered the gain over the block, at most, in
 /// decibels: 0 for none, 6 for a gain 6 dB down.
 float plugframe_gain_reduction(const PfPlugin* plugin);
@@ -309,6 +355,8 @@ static_assert(sizeof(PfEdits) == 32 && offsetof(PfEdits, begin) == 8 && offsetof
 static_assert(sizeof(PfSize) == 16 && offsetof(PfSize, height) == 8, "PfSize as the Rust side lays it out");
 static_assert(sizeof(PfResizer) == 16 && offsetof(PfResizer, resize) == 8, "PfResizer as the Rust side lays it out");
 static_assert(sizeof(PfBytes) == 16 && offsetof(PfBytes, len) == 8, "PfBytes as the Rust side lays it out");
+static_assert(sizeof(PfMidiSender) == 16 && offsetof(PfMidiSender, send) == 8,
+              "PfMidiSender as the Rust side lays it out");
 static_assert(sizeof(PfClipReader) == 16 && offsetof(PfClipReader, read) == 8,
               "PfClipReader as the Rust side lays it out");
 static_assert(sizeof(PfTransport) == 80 && offsetof(PfTransport, has_position) == 3 &&

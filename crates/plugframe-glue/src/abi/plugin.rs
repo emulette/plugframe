@@ -10,10 +10,12 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::ThreadId;
 
-use plugframe::wrapper::{MAX_CHANNELS, MainTimer, NOTICE_PERIOD, Restored};
+use plugframe::wrapper::{
+    Kind, MAX_CHANNELS, MainTimer, NOTICE_PERIOD, Restored, Shape, from_midi,
+};
 use plugframe::{
-    Editor, FrameRate, Notice, Role, StateKind, Tail, TimeSignature, Timecode, Transport, logging,
-    panics,
+    Buses, Editor, Event, FrameRate, Message, Notice, Role, StateKind, Tail, TimeSignature,
+    Timecode, Transport, logging, panics,
 };
 
 use super::layout::{self, PF_LAYOUT_NONE};
@@ -23,7 +25,48 @@ use crate::glued::{Glue, Glued};
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
 #[unsafe(no_mangle)]
-pub extern "C" fn plugframe_glue_abi_11() {}
+pub extern "C" fn plugframe_glue_abi_12() {}
+
+/// The kind of plugin a bundle is built as, from its manifest's `kind`, which `plugframe_new` takes: an effect.
+pub const PF_KIND_EFFECT: u32 = 0;
+/// An effect that takes notes and MIDI.
+pub const PF_KIND_MIDI_CONTROLLED_EFFECT: u32 = 1;
+/// An instrument.
+pub const PF_KIND_INSTRUMENT: u32 = 2;
+/// A MIDI effect.
+pub const PF_KIND_MIDI_EFFECT: u32 = 3;
+
+/// The number of `kind` across the C ABI.
+pub(crate) fn kind_number(kind: Kind) -> u32 {
+    match kind {
+        Kind::Effect => PF_KIND_EFFECT,
+        Kind::MidiControlledEffect => PF_KIND_MIDI_CONTROLLED_EFFECT,
+        Kind::Instrument => PF_KIND_INSTRUMENT,
+        Kind::MidiEffect => PF_KIND_MIDI_EFFECT,
+    }
+}
+
+/// A bit of what `plugframe_shape` gives: the plugin has a main audio input.
+pub const PF_SHAPE_INPUT: u32 = 1;
+/// It has an audio output.
+pub const PF_SHAPE_OUTPUT: u32 = 2;
+/// It takes notes and MIDI.
+pub const PF_SHAPE_MIDI_INPUT: u32 = 4;
+/// It sends notes and MIDI.
+pub const PF_SHAPE_MIDI_OUTPUT: u32 = 8;
+
+/// `shape` as `PF_SHAPE_*` bits.
+pub(crate) fn shape_bits(shape: Shape) -> u32 {
+    [
+        (shape.input, PF_SHAPE_INPUT),
+        (shape.output, PF_SHAPE_OUTPUT),
+        (shape.midi_input, PF_SHAPE_MIDI_INPUT),
+        (shape.midi_output, PF_SHAPE_MIDI_OUTPUT),
+    ]
+    .into_iter()
+    .filter(|&(has, _)| has)
+    .fold(0, |bits, (_, bit)| bits | bit)
+}
 
 /// One instance, as the glue holds it, with the glue's edit callbacks for its editor.
 pub struct PfPlugin {
@@ -131,6 +174,7 @@ const SUBFRAMES: i64 = 80;
 
 // The C header asserts the same layouts, so that a field changed on one side only stops the build.
 const _: () = assert!(size_of::<PfBytes>() == 16 && offset_of!(PfBytes, len) == 8);
+const _: () = assert!(size_of::<PfMidiSender>() == 16 && offset_of!(PfMidiSender, send) == 8);
 const _: () = assert!(
     size_of::<PfEdits>() == 32
         && offset_of!(PfEdits, begin) == 8
@@ -157,16 +201,36 @@ const _: () = assert!(
         && offset_of!(PfTransport, loop_end) == 72
 );
 
-/// A new instance of `P` for the glue, which frees it with `plugframe_free`; logging starts, as `format`. Null when
-/// the plugin's `new` or `initial_values` panics: the host fails to make the instance rather than stopping.
+/// A new instance of `P` for the glue, which frees it with `plugframe_free`; logging starts, as `format`. Null, the
+/// host failing to make the instance rather than stopping, when the plugin's `new` or `initial_values` panics, and,
+/// logged, when the bundle was built as another kind of plugin, `kind` (`PF_KIND_*`), than `P`'s buses and MIDI make
+/// it.
 ///
 /// # Safety
 ///
 /// `format` is a nul-terminated string.
-pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char) -> *mut PfPlugin {
+pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mut PfPlugin {
     // SAFETY: the caller passes a nul-terminated string.
     let format = unsafe { CStr::from_ptr(format) };
     logging::init::<P>(&format.to_string_lossy());
+    let shaped = Shape::of::<P>().kind();
+    if kind_number(shaped) != kind {
+        let built = [
+            Kind::Effect,
+            Kind::MidiControlledEffect,
+            Kind::Instrument,
+            Kind::MidiEffect,
+        ]
+        .into_iter()
+        .find(|&each| kind_number(each) == kind)
+        .map_or("unknown", Kind::name);
+        log::error!(
+            "{}: the plugin is a {}, the bundle a {built}",
+            errors::KIND_DIFFERS,
+            shaped.name()
+        );
+        return ptr::null_mut();
+    }
     panics::caught(ptr::null_mut(), || {
         Box::into_raw(Box::new(PfPlugin {
             glued: Box::new(Glue::<P>::new()),
@@ -247,9 +311,25 @@ pub unsafe extern "C" fn plugframe_set_bypass(plugin: *const PfPlugin, bypassed:
     });
 }
 
-/// Sets up processing for the main input and output in the layout numbered `layout`, and the key in the one numbered
-/// `key`, `PF_LAYOUT_NONE` keeping the key's layout, in blocks of up to `max_frames`; whether the plugin takes the
-/// layouts and can run so. Not called during `plugframe_process`.
+/// The pair of the main input's and output's layouts numbered `input` and `output`, `PF_LAYOUT_NONE` for none; `None`
+/// for a number of no layout, and for an input without an output.
+pub(crate) fn buses_of(input: u32, output: u32) -> Option<Buses> {
+    let side = |number| match number {
+        PF_LAYOUT_NONE => Some(None),
+        number => layout::layout(number).map(Some),
+    };
+    Some(match (side(input)?, side(output)?) {
+        (None, None) => Buses::NONE,
+        (Some(input), Some(output)) => Buses::new(input, output),
+        (None, Some(output)) => Buses::instrument(output),
+        (Some(_), None) => return None,
+    })
+}
+
+/// Sets up processing for the main input and output in the layouts numbered `input` and `output`, `PF_LAYOUT_NONE`
+/// for none, as an instrument has no input and a MIDI effect no audio, and the key in the one numbered `key`,
+/// `PF_LAYOUT_NONE` keeping the key's layout, in blocks of up to `max_frames`; whether the plugin takes the layouts and
+/// can run so. Not called during `plugframe_process`.
 ///
 /// # Safety
 ///
@@ -258,12 +338,13 @@ pub unsafe extern "C" fn plugframe_set_bypass(plugin: *const PfPlugin, bypassed:
 pub unsafe extern "C" fn plugframe_prepare(
     plugin: *const PfPlugin,
     sample_rate: f64,
-    layout: u32,
+    input: u32,
+    output: u32,
     key: u32,
     max_frames: u32,
 ) -> bool {
     panics::caught(false, || {
-        let Some(layout) = layout::layout(layout) else {
+        let Some(buses) = buses_of(input, output) else {
             return false;
         };
         let key = match key {
@@ -274,7 +355,7 @@ pub unsafe extern "C" fn plugframe_prepare(
             },
         };
         // SAFETY: the caller passes a live instance.
-        unsafe { glued(plugin) }.prepare(sample_rate, layout, key, max_frames as usize)
+        unsafe { glued(plugin) }.prepare(sample_rate, buses, key, max_frames as usize)
     })
 }
 
@@ -359,44 +440,80 @@ unsafe fn hold_key(glued: &dyn Glued, key: *const *const f32, channels: u32, fra
     glued.hold_key(Some(&channels_key[..count]));
 }
 
-/// Holds the key's `key_channels` channels, if any, then copies each input channel to its output, unless they are the
-/// same, and processes the outputs in place. Allocates nothing.
+/// Holds the key's `key_channels` channels, if any, then processes a block of `frames` frames, the outputs in place.
+/// Where the main input set up has the output's layout, each input channel is copied to its output first, unless they
+/// are the same, and an output without an input is silence; where it has another, or there is none, as for an
+/// instrument, the plugin reads the inputs apart from the outputs, which start silent. A block of no frames is
+/// processed only for the events `plugframe_push_midi` gave it; a MIDI effect's has no channels, and null pointers.
+/// Without the outputs, or an input of the output's layout, the block is not processed, and the parameter changes it
+/// held take effect at once. Allocates nothing.
 ///
 /// # Safety
 ///
-/// `plugin` is a live instance from `plugframe_new`; `inputs` and `outputs` hold `channels` pointers, each to `frames`
-/// samples, the outputs writable and not overlapping another output; `key` is null or holds `key_channels` pointers,
-/// each to `frames` samples.
+/// `plugin` is a live instance from `plugframe_new`; `inputs` is null or holds `input_channels` pointers, and
+/// `outputs` is null or holds `output_channels` pointers, each to `frames` samples, the outputs writable and not
+/// overlapping another output, nor an input other than their own; `key` is null or holds `key_channels` pointers, each
+/// to `frames` samples.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn plugframe_process(
     plugin: *const PfPlugin,
     inputs: *const *const f32,
+    input_channels: u32,
     outputs: *const *mut f32,
-    channels: u32,
+    output_channels: u32,
     frames: u32,
     key: *const *const f32,
     key_channels: u32,
     transport: PfTransport,
 ) {
     panics::caught((), || {
-        let channels = (channels as usize).min(MAX_CHANNELS);
+        // SAFETY: the caller passes a live instance.
+        let glued = unsafe { glued(plugin) };
+        let input_channels = if inputs.is_null() {
+            0
+        } else {
+            (input_channels as usize).min(MAX_CHANNELS)
+        };
+        let output_channels = (output_channels as usize).min(MAX_CHANNELS);
         let frames = frames as usize;
-        if frames == 0 || inputs.is_null() || outputs.is_null() {
-            // SAFETY: the caller passes a live instance.
-            unsafe { glued(plugin) }.apply_changes();
+        let apart = glued.input_apart();
+        let events = glued.take_events_held();
+        if (frames == 0 && !events)
+            || (outputs.is_null() && output_channels > 0)
+            || (!apart && output_channels > 0 && input_channels == 0)
+        {
+            glued.apply_changes();
             return;
         }
-        // SAFETY: the caller passes a live instance, and `key_channels` pointers to `frames` samples or a null `key`.
-        unsafe { hold_key(glued(plugin), key, key_channels, frames) };
+        let output_channels = if outputs.is_null() {
+            0
+        } else {
+            output_channels
+        };
+        // SAFETY: the caller passes `key_channels` pointers to `frames` samples or a null `key`.
+        unsafe { hold_key(glued, key, key_channels, frames) };
+        if apart {
+            // SAFETY: the caller passes `input_channels` pointers to `frames` samples.
+            unsafe { hold_input(glued, inputs, input_channels, frames) };
+        }
         let mut buffers: [&mut [f32]; MAX_CHANNELS] =
             std::array::from_fn(|_| <&mut [f32]>::default());
-        for (channel, samples) in buffers.iter_mut().enumerate().take(channels) {
-            // SAFETY: the caller passes `channels` pointers each.
-            let (from, to) = unsafe { (*inputs.add(channel), *outputs.add(channel)) };
-            if from != to.cast_const() {
-                // SAFETY: both point to `frames` samples; an input and its output do not overlap unless they are the
-                // same, which is skipped.
-                unsafe { ptr::copy_nonoverlapping(from, to, frames) };
+        for (channel, samples) in buffers.iter_mut().enumerate().take(output_channels) {
+            // SAFETY: the caller passes `output_channels` pointers.
+            let to = unsafe { *outputs.add(channel) };
+            if !apart {
+                if channel < input_channels {
+                    // SAFETY: the caller passes `input_channels` pointers.
+                    let from = unsafe { *inputs.add(channel) };
+                    if from != to.cast_const() {
+                        // SAFETY: both point to `frames` samples; an input and its output do not overlap unless they
+                        // are the same, which is skipped.
+                        unsafe { ptr::copy_nonoverlapping(from, to, frames) };
+                    }
+                } else {
+                    // SAFETY: the output holds `frames` writable samples.
+                    unsafe { ptr::write_bytes(to, 0, frames) };
+                }
             }
             // SAFETY: the output holds `frames` writable samples, and nothing else refers to it while the slice lives.
             *samples = unsafe { slice::from_raw_parts_mut(to, frames) };
@@ -427,8 +544,93 @@ pub unsafe extern "C" fn plugframe_process(
                 start: transport.timecode_start * SUBFRAMES,
             }),
         };
+        glued.process(frames, &mut buffers[..output_channels], transport);
+    });
+}
+
+/// Holds the main input's `channels` channels for the block, where it is apart from the outputs, copied out before the
+/// outputs are written, which a host may give the input's buffers as: none for no channels. Allocates nothing.
+///
+/// # Safety
+///
+/// `inputs` holds `channels` pointers, each to `frames` readable samples, or `channels` is 0.
+unsafe fn hold_input(glued: &dyn Glued, inputs: *const *const f32, channels: usize, frames: usize) {
+    if channels == 0 {
+        glued.hold_input(None);
+        return;
+    }
+    let mut input: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
+    for (channel, samples) in input.iter_mut().enumerate().take(channels) {
+        // SAFETY: the caller passes `channels` pointers, each to `frames` samples, which nothing writes while the slices
+        // live: they end with this call.
+        *samples = unsafe { slice::from_raw_parts(*inputs.add(channel), frames) };
+    }
+    glued.hold_input(Some(&input[..channels]));
+}
+
+/// Gives the next block the MIDI message of `len` bytes at `data`, at `offset` frames from the block's first: a channel
+/// message, or a whole system exclusive one, from 0xF0 to 0xF7; whether the plugin took it. Not a plugin that takes
+/// notes and MIDI, a system message other than system exclusive, and a block whose room for events is full take none.
+/// On the audio thread, before `plugframe_process`; allocates nothing.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `data` is null or holds `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_push_midi(
+    plugin: *const PfPlugin,
+    offset: u32,
+    data: *const u8,
+    len: usize,
+) -> bool {
+    panics::caught(false, || {
+        if data.is_null() || len == 0 {
+            return false;
+        }
+        // SAFETY: the caller passes `len` readable bytes.
+        let bytes = unsafe { slice::from_raw_parts(data, len) };
+        let message = match bytes[0] {
+            0xF0 => Message::SysEx(bytes),
+            _ => match from_midi(bytes) {
+                Some(message) => message,
+                None => return false,
+            },
+        };
         // SAFETY: the caller passes a live instance.
-        unsafe { glued(plugin) }.process(&mut buffers[..channels], transport);
+        unsafe { glued(plugin) }.push_event(Event::new(offset as usize, message))
+    })
+}
+
+/// How `plugframe_output_midi` hands the glue each event: `send` is called with `context`, the event's offset in frames
+/// from the block's first, and its MIDI bytes, valid for the call alone.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PfMidiSender {
+    /// What `send` is called with.
+    pub context: *mut c_void,
+    /// Takes an event.
+    pub send: extern "C" fn(context: *mut c_void, offset: u32, data: *const u8, len: usize),
+}
+
+/// After `plugframe_process`, on the audio thread: hands `sender` each event the block sent that MIDI can say, in the
+/// order of their offsets, a channel message's two or three bytes or a whole system exclusive message's; an event
+/// MIDI cannot say, as a note's expression other than its pressure, is left out. Allocates nothing.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_output_midi(plugin: *const PfPlugin, sender: PfMidiSender) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.output_midi(&mut |offset, bytes| {
+            (sender.send)(
+                sender.context,
+                u32::try_from(offset).unwrap_or(u32::MAX),
+                bytes.as_ptr(),
+                bytes.len(),
+            );
+        });
     });
 }
 
@@ -448,7 +650,8 @@ pub unsafe extern "C" fn plugframe_layout_of(plugin: *const PfPlugin, channels: 
     })
 }
 
-/// The number of the main input's and output's layout: the plugin's default until `plugframe_prepare` sets up another.
+/// The number of the main output's layout, mono's for a plugin without audio: the plugin's default until
+/// `plugframe_prepare` sets up another.
 ///
 /// # Safety
 ///
@@ -458,6 +661,23 @@ pub unsafe extern "C" fn plugframe_layout(plugin: *const PfPlugin) -> u32 {
     panics::caught(PF_LAYOUT_NONE, || {
         // SAFETY: the caller passes a live instance.
         layout::number(unsafe { glued(plugin) }.layout())
+    })
+}
+
+/// The number of the main input's layout, `PF_LAYOUT_NONE` for none: the plugin's default until `plugframe_prepare`
+/// sets up another.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_input_layout(plugin: *const PfPlugin) -> u32 {
+    panics::caught(PF_LAYOUT_NONE, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }
+            .buses()
+            .input()
+            .map_or(PF_LAYOUT_NONE, layout::number)
     })
 }
 
@@ -852,7 +1072,7 @@ pub(crate) mod tests {
     fn a_plugin_that_panics_as_it_is_made_gives_no_instance() {
         // SAFETY: the format is a nul-terminated string; freeing null frees nothing.
         unsafe {
-            let plugin = new::<Panicking>(c"test".as_ptr());
+            let plugin = new::<Panicking>(c"test".as_ptr(), PF_KIND_EFFECT);
             assert!(plugin.is_null());
             plugframe_free(plugin);
         }
@@ -892,11 +1112,12 @@ pub(crate) mod tests {
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
         // buffer holds a block.
         unsafe {
-            let plugin = new::<Delayed>(c"test".as_ptr());
+            let plugin = new::<Delayed>(c"test".as_ptr(), PF_KIND_EFFECT);
             plugframe_set_role(plugin, PF_ROLE_AUDIOSUITE);
             assert!(plugframe_prepare(
                 plugin,
                 48_000.0,
+                mono(),
                 mono(),
                 PF_LAYOUT_NONE,
                 4_096
@@ -905,6 +1126,7 @@ pub(crate) mod tests {
                 plugframe_process(
                     plugin,
                     [input.as_ptr()].as_ptr(),
+                    1,
                     [output.as_mut_ptr()].as_ptr(),
                     1,
                     BLOCK as u32,
@@ -968,10 +1190,11 @@ pub(crate) mod tests {
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
         // buffer holds a block.
         unsafe {
-            let plugin = new::<Keyed>(c"test".as_ptr());
+            let plugin = new::<Keyed>(c"test".as_ptr(), PF_KIND_EFFECT);
             assert!(plugframe_prepare(
                 plugin,
                 48_000.0,
+                mono(),
                 mono(),
                 mono(),
                 BLOCK as u32
@@ -982,6 +1205,7 @@ pub(crate) mod tests {
                 plugframe_process(
                     plugin,
                     [input.as_ptr()].as_ptr(),
+                    1,
                     [out].as_ptr(),
                     1,
                     BLOCK as u32,
@@ -1041,7 +1265,7 @@ pub(crate) mod tests {
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; the state's
         // bytes are freed after the last restore of them.
         unsafe {
-            let plugin = new::<Refusing>(c"test".as_ptr());
+            let plugin = new::<Refusing>(c"test".as_ptr(), PF_KIND_EFFECT);
             glued(plugin).parameters().set_plain(0usize, 3.0);
             let saved = plugframe_save(plugin, false);
             glued(plugin).parameters().set_plain(0usize, 0.0);
@@ -1092,11 +1316,12 @@ pub(crate) mod tests {
         let number = layout::number;
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
         unsafe {
-            let plugin = new::<Surround>(c"test".as_ptr());
+            let plugin = new::<Surround>(c"test".as_ptr(), PF_KIND_EFFECT);
             assert_eq!(plugframe_layout(plugin), number(Stereo));
             assert!(plugframe_prepare(
                 plugin,
                 48_000.0,
+                number(Surround51),
                 number(Surround51),
                 number(Surround51),
                 512
@@ -1105,12 +1330,14 @@ pub(crate) mod tests {
                 plugin,
                 48_000.0,
                 number(Stereo),
+                number(Stereo),
                 number(Mono),
                 512
             ));
             assert!(plugframe_prepare(
                 plugin,
                 48_000.0,
+                number(Surround51),
                 number(Surround51),
                 PF_LAYOUT_NONE,
                 512
@@ -1120,6 +1347,7 @@ pub(crate) mod tests {
                 plugin,
                 48_000.0,
                 number(Surround71),
+                number(Surround71),
                 PF_LAYOUT_NONE,
                 512
             ));
@@ -1127,12 +1355,14 @@ pub(crate) mod tests {
                 plugin,
                 48_000.0,
                 number(Stereo),
+                number(Stereo),
                 number(Surround71),
                 512
             ));
             assert!(!plugframe_prepare(
                 plugin,
                 48_000.0,
+                PF_LAYOUT_NONE,
                 PF_LAYOUT_NONE,
                 PF_LAYOUT_NONE,
                 512
@@ -1230,10 +1460,11 @@ pub(crate) mod tests {
     fn a_latency_parameter_set_at_a_frame_changes_the_latency_only_as_the_glue_checks_it() {
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
         unsafe {
-            let plugin = new::<Looking>(c"test".as_ptr());
+            let plugin = new::<Looking>(c"test".as_ptr(), PF_KIND_EFFECT);
             assert!(plugframe_prepare(
                 plugin,
                 48_000.0,
+                mono(),
                 mono(),
                 PF_LAYOUT_NONE,
                 64
@@ -1255,7 +1486,7 @@ pub(crate) mod tests {
     fn the_glue_takes_the_notices_and_the_tail_before_processing_is_set_up() {
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
         unsafe {
-            let plugin = new::<Ringing>(c"test".as_ptr());
+            let plugin = new::<Ringing>(c"test".as_ptr(), PF_KIND_EFFECT);
             assert_eq!(plugframe_tail_at(plugin, 44_100.0, mono()), 44_100);
             assert_eq!(plugframe_tail_at(plugin, 44_100.0, PF_LAYOUT_NONE), 0);
             let surround = layout::number(plugframe::Layout::Surround51);
@@ -1269,6 +1500,7 @@ pub(crate) mod tests {
             assert!(plugframe_prepare(
                 plugin,
                 48_000.0,
+                mono(),
                 mono(),
                 PF_LAYOUT_NONE,
                 64
@@ -1314,5 +1546,410 @@ pub(crate) mod tests {
                 .expect(crate::errors::TEST_THREAD_ENDS)
         });
         assert!(other);
+    }
+
+    /// Sends back each event it takes, at its offset.
+    struct Echo;
+
+    impl Processor for Echo {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            for event in block.events() {
+                block.send(event);
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// A MIDI effect: no audio, notes and MIDI in and out.
+    struct Echoing;
+
+    impl Plugin for Echoing {
+        const NAME: &'static str = "Echoing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const BUSES: &'static [Buses] = &[Buses::NONE];
+        const MIDI_INPUT: bool = true;
+        const MIDI_OUTPUT: bool = true;
+        type Processor = Echo;
+
+        fn new() -> Self {
+            Echoing
+        }
+
+        fn processor(&self, _setup: &Setup, _parameters: &Parameters) -> Result<Echo, PluginError> {
+            Ok(Echo)
+        }
+    }
+
+    /// Plays 1 in every channel from each note's start.
+    struct Sounding;
+
+    impl Processor for Sounding {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let starts: Vec<usize> = block
+                .events()
+                .into_iter()
+                .filter(|event| matches!(event.message, Message::NoteOn(_)))
+                .map(|event| event.offset)
+                .collect();
+            for channel in block.channels() {
+                for &start in &starts {
+                    channel[start..].fill(1.0);
+                }
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// An instrument with a stereo output.
+    struct Played;
+
+    impl Plugin for Played {
+        const NAME: &'static str = "Played";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const BUSES: &'static [Buses] = &[Buses::instrument(plugframe::Layout::Stereo)];
+        const MIDI_INPUT: bool = true;
+        type Processor = Sounding;
+
+        fn new() -> Self {
+            Played
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Sounding, PluginError> {
+            Ok(Sounding)
+        }
+    }
+
+    /// Writes its input's one channel to each of its output's.
+    struct Spreading;
+
+    impl Processor for Spreading {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let input = block.input()[0];
+            for channel in block.channels() {
+                channel.copy_from_slice(input);
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// Mono in, stereo out, and stereo in and out.
+    struct Widening;
+
+    impl Plugin for Widening {
+        const NAME: &'static str = "Widening";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const BUSES: &'static [Buses] = &[
+            Buses::new(plugframe::Layout::Mono, plugframe::Layout::Stereo),
+            Buses::effect(plugframe::Layout::Stereo),
+        ];
+        type Processor = Spreading;
+
+        fn new() -> Self {
+            Widening
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Spreading, PluginError> {
+            Ok(Spreading)
+        }
+    }
+
+    #[test]
+    fn a_bundle_built_as_another_kind_than_the_plugin_gives_no_instance() {
+        // SAFETY: the format is a nul-terminated string; each instance is freed, null freeing nothing.
+        unsafe {
+            for (plugin, made) in [
+                (new::<Delayed>(c"test".as_ptr(), PF_KIND_INSTRUMENT), false),
+                (
+                    new::<Delayed>(c"test".as_ptr(), PF_KIND_MIDI_CONTROLLED_EFFECT),
+                    false,
+                ),
+                (new::<Played>(c"test".as_ptr(), PF_KIND_EFFECT), false),
+                (new::<Played>(c"test".as_ptr(), 7), false),
+                (new::<Played>(c"test".as_ptr(), PF_KIND_INSTRUMENT), true),
+                (new::<Echoing>(c"test".as_ptr(), PF_KIND_MIDI_EFFECT), true),
+            ] {
+                assert_eq!(!plugin.is_null(), made);
+                plugframe_free(plugin);
+            }
+        }
+    }
+
+    #[test]
+    fn the_shape_and_pairs_of_layouts_are_the_plugin_s() {
+        use plugframe::Layout::{Mono, Stereo};
+        let number = layout::number;
+        assert_eq!(crate::shape::<Delayed>(), PF_SHAPE_INPUT | PF_SHAPE_OUTPUT);
+        assert_eq!(
+            crate::shape::<Played>(),
+            PF_SHAPE_OUTPUT | PF_SHAPE_MIDI_INPUT
+        );
+        assert_eq!(
+            crate::shape::<Echoing>(),
+            PF_SHAPE_MIDI_INPUT | PF_SHAPE_MIDI_OUTPUT
+        );
+        let pairs = |buses: unsafe fn(*mut u32, *mut u32, u32) -> u32| {
+            let mut inputs = [0; 4];
+            let mut outputs = [0; 4];
+            // SAFETY: each holds 4 writable numbers.
+            let count = unsafe { buses(inputs.as_mut_ptr(), outputs.as_mut_ptr(), 4) } as usize;
+            inputs
+                .into_iter()
+                .zip(outputs)
+                .take(count)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            pairs(crate::buses::<Widening>),
+            [
+                (number(Mono), number(Stereo)),
+                (number(Stereo), number(Stereo))
+            ]
+        );
+        assert_eq!(
+            pairs(crate::buses::<Played>),
+            [(PF_LAYOUT_NONE, number(Stereo))]
+        );
+        assert_eq!(
+            pairs(crate::buses::<Echoing>),
+            [(PF_LAYOUT_NONE, PF_LAYOUT_NONE)]
+        );
+        let layouts = |layouts: unsafe fn(*mut u32, u32) -> u32| {
+            let mut numbers = [0; 4];
+            // SAFETY: it holds 4 writable numbers.
+            let count = unsafe { layouts(numbers.as_mut_ptr(), 4) } as usize;
+            numbers[..count].to_vec()
+        };
+        assert_eq!(layouts(crate::layouts::<Widening>), [number(Stereo)]);
+        assert_eq!(layouts(crate::layouts::<Played>), [number(Stereo)]);
+        assert_eq!(layouts(crate::layouts::<Echoing>), []);
+        assert_eq!(
+            layouts(crate::layouts::<Delayed>),
+            [number(Mono), number(Stereo)]
+        );
+    }
+
+    #[test]
+    fn an_instrument_plays_its_notes_at_their_offsets_into_silence() {
+        let number = layout::number;
+        let mut left = [7.0f32; 16];
+        let mut right = [7.0f32; 16];
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
+        // output holds 16 samples, and each message its bytes.
+        unsafe {
+            let plugin = new::<Played>(c"test".as_ptr(), PF_KIND_INSTRUMENT);
+            let stereo = number(plugframe::Layout::Stereo);
+            assert!(!plugframe_prepare(
+                plugin,
+                48_000.0,
+                stereo,
+                stereo,
+                PF_LAYOUT_NONE,
+                16
+            ));
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                PF_LAYOUT_NONE,
+                stereo,
+                PF_LAYOUT_NONE,
+                16
+            ));
+            assert_eq!(plugframe_layout(plugin), stereo);
+            assert_eq!(plugframe_input_layout(plugin), PF_LAYOUT_NONE);
+            let note = [0x90, 60, 100];
+            assert!(plugframe_push_midi(plugin, 10, note.as_ptr(), note.len()));
+            plugframe_process(
+                plugin,
+                ptr::null(),
+                0,
+                [left.as_mut_ptr(), right.as_mut_ptr()].as_ptr(),
+                2,
+                16,
+                ptr::null(),
+                0,
+                transport(),
+            );
+            plugframe_free(plugin);
+        }
+        for channel in [left, right] {
+            assert!(channel[..10].iter().all(|&sample| sample == 0.0));
+            assert!(channel[10..].iter().all(|&sample| sample == 1.0));
+        }
+    }
+
+    #[test]
+    fn a_mono_input_is_read_apart_from_a_stereo_output() {
+        let number = layout::number;
+        let input = [0.5f32; 16];
+        let mut left = [7.0f32; 16];
+        let mut right = [7.0f32; 16];
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
+        // buffer holds 16 samples.
+        unsafe {
+            let plugin = new::<Widening>(c"test".as_ptr(), PF_KIND_EFFECT);
+            let (mono, stereo) = (
+                number(plugframe::Layout::Mono),
+                number(plugframe::Layout::Stereo),
+            );
+            assert!(!plugframe_prepare(
+                plugin,
+                48_000.0,
+                stereo,
+                mono,
+                PF_LAYOUT_NONE,
+                16
+            ));
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                mono,
+                stereo,
+                PF_LAYOUT_NONE,
+                16
+            ));
+            assert_eq!(
+                (plugframe_input_layout(plugin), plugframe_layout(plugin)),
+                (mono, stereo)
+            );
+            plugframe_process(
+                plugin,
+                [input.as_ptr()].as_ptr(),
+                1,
+                [left.as_mut_ptr(), right.as_mut_ptr()].as_ptr(),
+                2,
+                16,
+                ptr::null(),
+                0,
+                transport(),
+            );
+            plugframe_free(plugin);
+        }
+        assert!(left.iter().chain(&right).all(|&sample| sample == 0.5));
+    }
+
+    /// Keeps each event `plugframe_output_midi` hands it.
+    extern "C" fn keep(context: *mut c_void, offset: u32, data: *const u8, len: usize) {
+        // SAFETY: the test passes its list as the context, and the glue `len` bytes.
+        let (kept, bytes) = unsafe {
+            (
+                &mut *context.cast::<Vec<(u32, Vec<u8>)>>(),
+                slice::from_raw_parts(data, len),
+            )
+        };
+        kept.push((offset, bytes.to_vec()));
+    }
+
+    /// The events `plugin` sent in its last block.
+    ///
+    /// # Safety
+    ///
+    /// `plugin` is a live instance from `plugframe_new`.
+    unsafe fn sent(plugin: *const PfPlugin) -> Vec<(u32, Vec<u8>)> {
+        let mut kept: Vec<(u32, Vec<u8>)> = Vec::new();
+        let sender = PfMidiSender {
+            context: (&raw mut kept).cast(),
+            send: keep,
+        };
+        // SAFETY: the caller passes a live instance.
+        unsafe { plugframe_output_midi(plugin, sender) };
+        kept
+    }
+
+    #[test]
+    fn a_midi_effect_s_events_go_out_as_midi_system_exclusive_whole() {
+        let note = [0x91, 60, 100];
+        let program = [0xC2, 5];
+        let sysex = [0xF0, 0x7D, 0x01, 0x02, 0x03, 0x04, 0x05, 0xF7];
+        let clock = [0xF8];
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
+        // message holds its bytes.
+        unsafe {
+            let plugin = new::<Echoing>(c"test".as_ptr(), PF_KIND_MIDI_EFFECT);
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                PF_LAYOUT_NONE,
+                PF_LAYOUT_NONE,
+                PF_LAYOUT_NONE,
+                64
+            ));
+            assert!(plugframe_push_midi(plugin, 3, note.as_ptr(), note.len()));
+            assert!(plugframe_push_midi(
+                plugin,
+                4,
+                program.as_ptr(),
+                program.len()
+            ));
+            assert!(plugframe_push_midi(plugin, 5, sysex.as_ptr(), sysex.len()));
+            assert!(!plugframe_push_midi(plugin, 6, clock.as_ptr(), clock.len()));
+            assert!(!plugframe_push_midi(plugin, 6, ptr::null(), 0));
+            let process = |frames| {
+                plugframe_process(
+                    plugin,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    frames,
+                    ptr::null(),
+                    0,
+                    transport(),
+                )
+            };
+            process(16);
+            assert_eq!(
+                sent(plugin),
+                [
+                    (3, note.to_vec()),
+                    (4, program.to_vec()),
+                    (5, sysex.to_vec())
+                ]
+            );
+            // A block of no frames is processed for its events alone.
+            assert!(plugframe_push_midi(plugin, 0, note.as_ptr(), note.len()));
+            process(0);
+            assert_eq!(sent(plugin), [(0, note.to_vec())]);
+            process(0);
+            assert_eq!(sent(plugin), [], "no block processed, none sent");
+            process(16);
+            assert_eq!(sent(plugin), []);
+            plugframe_free(plugin);
+        }
+    }
+
+    #[test]
+    fn an_effect_takes_no_midi() {
+        let note = [0x90, 60, 100];
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
+        unsafe {
+            let plugin = new::<Delayed>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                mono(),
+                mono(),
+                PF_LAYOUT_NONE,
+                64
+            ));
+            assert!(!plugframe_push_midi(plugin, 0, note.as_ptr(), note.len()));
+            plugframe_free(plugin);
+        }
     }
 }

@@ -1,6 +1,7 @@
 //! The glue's log messages, and the reasons its `expect`s give.
 
 pub(crate) const TIMER_STARTED_ELSEWHERE: &str = "the plugin's main-thread timer was started on a thread other than the first timer's, taken for the host's main thread: the plugin's notices, as a changed latency or state, may not reach the host";
+pub(crate) const KIND_DIFFERS: &str = "the bundle was built as another kind of plugin than the plugin's buses and MIDI make it, so the host is not given an instance: set the manifest's `kind` to the plugin's";
 pub(crate) const TIMER_STOPPED_ELSEWHERE: &str = "the plugin's main-thread timer was stopped on a thread other than its own, as the host freed an instance there: a notice its own thread was telling may reach the freed instance";
 
 #[cfg(target_os = "macos")]

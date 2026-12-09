@@ -153,11 +153,11 @@ class PF_AU final : public ausdk::AUEffectBase
 public:
 	explicit PF_AU(AudioComponentInstance unit)
 		: AUEffectBase(unit, true)
-		, mPlugin(plugframe_new("AU"))
+		, mPlugin(plugframe_new("AU", PF_KIND_EFFECT))
 		, mSidechain(plugframe_sidechain())
 		, mLayouts(Layouts())
 	{
-		plugframe_glue_abi_11();
+		plugframe_glue_abi_12();
 		// The host fails to open the unit, rather than stopping, when the plugin panicked as it was made.
 		ausdk::ThrowExceptionIf(mPlugin == nullptr, kAudioUnitErr_FailedInitialization);
 		for (const uint32_t layout : mLayouts)
@@ -250,7 +250,8 @@ public:
 		mKeyLayout = mSidechain ? LayoutOf(kAudioUnitScope_Input, cPF_KeyElement, mKeyLayouts) : PF_ElementLayout{};
 		if (mLayout.layout == PF_LAYOUT_NONE || !mLayout.Same(LayoutOf(kAudioUnitScope_Output, 0, mLayouts)) ||
 		    (mSidechain && mKeyLayout.layout == PF_LAYOUT_NONE) ||
-		    !plugframe_prepare(mPlugin, GetSampleRate(), mLayout.layout, mKeyLayout.layout, GetMaxFramesPerSlice()))
+		    !plugframe_prepare(mPlugin, GetSampleRate(), mLayout.layout, mLayout.layout, mKeyLayout.layout,
+		                       GetMaxFramesPerSlice()))
 			return false;
 		mChannels = plugframe_layout_channels(mLayout.layout);
 		const UInt32 keyChannels = plugframe_layout_channels(mKeyLayout.layout);
@@ -736,7 +737,7 @@ public:
 			inputs[channel] = static_cast<const float*>(inBuffer.mBuffers[theirs].mData);
 			outputs[channel] = static_cast<float*>(outBuffer.mBuffers[theirs].mData);
 		}
-		plugframe_process(mPlugin, inputs.data(), outputs.data(), channels, inFramesToProcess,
+		plugframe_process(mPlugin, inputs.data(), channels, outputs.data(), channels, inFramesToProcess,
 		                  mKeyChannels > 0 ? mKey.data() : nullptr, mKeyChannels, Transport());
 		return noErr;
 	}

@@ -9,7 +9,7 @@ use std::slice;
 use std::sync::atomic::Ordering;
 
 use plugframe::wrapper::MAX_CHANNELS;
-use plugframe::{Transport, panics};
+use plugframe::{Buses, Transport, panics};
 
 use super::layout;
 use super::plugin::{PfPlugin, glued};
@@ -52,8 +52,14 @@ pub unsafe extern "C" fn plugframe_render_begin(
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
         let (instance, glued) = unsafe { (&*plugin, glued(plugin)) };
-        let prepared = layout::layout(layout)
-            .is_some_and(|layout| glued.prepare(sample_rate, layout, None, max_frames as usize));
+        let prepared = layout::layout(layout).is_some_and(|layout| {
+            glued.prepare(
+                sample_rate,
+                Buses::effect(layout),
+                None,
+                max_frames as usize,
+            )
+        });
         instance.unprimed.store(
             if prepared { glued.latency() } else { 0 },
             Ordering::Relaxed,
@@ -144,7 +150,7 @@ unsafe fn window(
         buffer[read..].fill(0.0);
     }
     // A clip has no playback: its transport says nothing.
-    glued.process(&mut buffers[..outputs.len()], Transport::default());
+    glued.process(frames, &mut buffers[..outputs.len()], Transport::default());
 }
 
 #[cfg(test)]
@@ -153,7 +159,7 @@ mod tests {
 
     use super::*;
     use crate::abi::plugin::tests::{Delayed, LATENCY};
-    use crate::abi::plugin::{new, plugframe_free, plugframe_layout_of};
+    use crate::abi::plugin::{PF_KIND_EFFECT, new, plugframe_free, plugframe_layout_of};
 
     const CLIP: usize = 5_000;
     const WINDOW: usize = 1_024;
@@ -191,7 +197,7 @@ mod tests {
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; the
         // output holds a window.
         unsafe {
-            let plugin = new::<Delayed>(c"test".as_ptr());
+            let plugin = new::<Delayed>(c"test".as_ptr(), PF_KIND_EFFECT);
             for _ in 0..2 {
                 // Each clip from a fresh start.
                 rendered.clear();
@@ -233,7 +239,7 @@ mod tests {
         let mut right = [7.0f32; WINDOW];
         // SAFETY: as above; the outputs hold a window each.
         unsafe {
-            let plugin = new::<Delayed>(c"test".as_ptr());
+            let plugin = new::<Delayed>(c"test".as_ptr(), PF_KIND_EFFECT);
             assert!(plugframe_render_begin(
                 plugin,
                 48_000.0,
