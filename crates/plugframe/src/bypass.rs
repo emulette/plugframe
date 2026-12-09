@@ -388,7 +388,9 @@ impl<T: Processor> Bypassable<T> {
             .map(|channel| channel.len())
             .min()
             .map_or(frames, |shortest| frames.min(shortest));
-        let mut starts_over = self.starts_over(&transport);
+        // A block of no frames hands on events alone, and hosts may give it without their transport: it neither
+        // starts over nor moves where the last block left the transport.
+        let mut starts_over = frames > 0 && self.starts_over(&transport);
         if starts_over {
             // What the delay lines hold is of audio this block does not follow on from: the bypass's output and the
             // processor's delayed input start over with the block, from silence.
@@ -400,10 +402,12 @@ impl<T: Processor> Bypassable<T> {
                 pending.clear();
             }
         }
-        self.left = Some(Left {
-            playing: transport.playing,
-            next: transport.position.map(|at| at + frames as i64),
-        });
+        if frames > 0 {
+            self.left = Some(Left {
+                playing: transport.playing,
+                next: transport.position.map(|at| at + frames as i64),
+            });
+        }
         if let Some(output) = &mut self.output {
             output.clear();
         }
@@ -1040,6 +1044,44 @@ mod tests {
         let mut long = [0.0; 10];
         process(&mut processor, &mut [&mut long], &parameters);
         assert_eq!(processor.processor.0[9..], [true, false, false]);
+    }
+
+    #[test]
+    fn a_block_of_no_frames_neither_starts_over_nor_moves_the_transport_on() {
+        let parameters = Parameters::new(&LIST);
+        let mut processor =
+            Bypassable::new(Starts(Vec::with_capacity(8)), 1, 0, 0, 4, 48_000.0, false)
+                .with_events(true, false);
+        let mut samples = [0.0; 4];
+        let playing = |position| Transport {
+            playing: true,
+            position: Some(position),
+            ..Transport::default()
+        };
+        processor.process_frames(
+            4,
+            &mut [&mut samples[..]],
+            &parameters,
+            playing(0),
+            ProcessMode::Realtime,
+        );
+        // Events alone, without the host's transport, between two blocks that follow on.
+        assert!(processor.push_event(Event::new(0, Message::NoteOn(Note::new(0, 60, 1.0)))));
+        processor.process_frames(
+            0,
+            &mut [&mut samples[..0]],
+            &parameters,
+            Transport::default(),
+            ProcessMode::Realtime,
+        );
+        processor.process_frames(
+            4,
+            &mut [&mut samples[..]],
+            &parameters,
+            playing(4),
+            ProcessMode::Realtime,
+        );
+        assert_eq!(processor.processor.0, [true, false, false]);
     }
 
     /// Notes each part's musical position.

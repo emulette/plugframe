@@ -148,7 +148,8 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// default.
     const MIDI_OUTPUT: bool = false;
     /// How many voices the plugin plays at most, for a host that shows it, as CLAP's voice info; 0, the default, tells
-    /// none.
+    /// none. CLAP hosts are not told that the plugin plays a key again on its channel before its note ends: a host that
+    /// offers such overlapping notes plays the key as one note.
     const VOICES: u32 = 0;
 
     /// The processor the audio thread runs.
