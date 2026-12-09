@@ -16,7 +16,9 @@ const CLOSE_WAIT: Duration = Duration::from_secs(1);
 
 /// What asks the host for a call on its main thread, from any thread, while the instance lives: once the instance goes,
 /// a call asks nothing, and the instance waits, for at most `CLOSE_WAIT`, for a call that is asking to finish before
-/// the host it names is released.
+/// the host it names is released. A call still under way after that is within the host's own `request_callback`:
+/// clack reads the host's function and calls it, and touches no host memory once the call starts. The call is made on
+/// a `Waking` that the notifier's wake, which holds an `Arc` of it, keeps alive.
 pub(crate) struct Waking {
     host: HostSharedHandle<'static>,
     /// The instance lives.
@@ -26,7 +28,8 @@ pub(crate) struct Waking {
 }
 
 impl Waking {
-    /// Asks `host`, which must stay valid until `close` returns.
+    /// Asks `host`, which must stay valid until `close` returns, as far as this reads it: a call `close` stops waiting
+    /// for is within the host's own `request_callback`, which clack reads `host` no more for.
     pub(crate) fn new(host: HostSharedHandle<'static>) -> Arc<Self> {
         Arc::new(Self {
             host,

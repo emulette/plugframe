@@ -90,7 +90,9 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
     fn new_shared(host: HostSharedHandle<'_>) -> Result<Shared<'_, P>, PluginError> {
         logging::init::<P>("CLAP");
         let instance = Instance::<P>::new();
-        // SAFETY: `Shared`'s drop closes the waking before the host it names is released.
+        // SAFETY: `Shared`'s drop closes the waking before the host it names is released. A call `close` stopped
+        // waiting for is within the host's own `request_callback`, as clack touches no host memory once it calls it, on
+        // a waking the notifier's wake keeps alive.
         let waking = Waking::new(unsafe { host.with_arbitrary_lifetime() });
         let woken = Arc::clone(&waking);
         instance.wake_on_notice(Box::new(move || woken.wake()));
