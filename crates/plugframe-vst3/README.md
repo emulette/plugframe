@@ -21,7 +21,8 @@ Hosts get:
 - the audio buses of the plugin's layouts: an instrument's output alone, none for a MIDI effect
 - event buses for a plugin that takes or sends notes and MIDI, its controllers, pressure and pitch bend as hidden
   parameters (`IMidiMapping`), and its note expressions; a host that ignores `kIsHidden` lists those 2,080
-  parameters with the plugin's own
+  parameters with the plugin's own. A controller reaches the plugin only as it changes: one the host sends again
+  at the value it has, as a pedal pressed again, is no parameter change, and the plugin gets it once
 - the parameters, in a unit for each group, and the host bypass
 - the factory presets as a program list
 - the state, latency, tail, transport and the editor

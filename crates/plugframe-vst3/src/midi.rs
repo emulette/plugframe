@@ -5,7 +5,13 @@
 //! the plugin may have its id. A process call turns their changes back into the events they were, at their frames,
 //! and they never reach the parameters' values. The program change is not assigned: a host sends it to choose a
 //! factory preset, as the program change parameter does.
+//!
+//! A change is an event only where its value is not the one the controller last gave the plugin, its default after a
+//! reset: hosts put a point holding the value before each change at the frame before it, which is no event. A parameter
+//! change cannot say that a controller was sent again at its value, as a pedal pressed again, and the plugin gets it
+//! once. The value the host reads back is the one last given the plugin, or the one it set itself since.
 
+use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
 use plugframe::{BYPASS, Message, Parameter, panics};
@@ -71,6 +77,13 @@ pub(crate) fn controller(id: ParamID) -> Option<(u8, u8)> {
         .checked_sub(FIRST_ID)
         .filter(|&index| index < COUNT as ParamID)?;
     Some(((index / CONTROLLERS) as u8, (index % CONTROLLERS) as u8))
+}
+
+/// The index in the block of the controller's parameter `id`; none for an id outside the block.
+pub(crate) fn index(id: ParamID) -> Option<usize> {
+    id.checked_sub(FIRST_ID)
+        .map(|index| index as usize)
+        .filter(|&index| index < COUNT)
 }
 
 /// The controller's parameter at `index` of the block, its id, as hosts list it after the plugin's own.
@@ -195,19 +208,30 @@ impl<P: Vst3Plugin> Component<P> {
         P::MIDI_INPUT && controller(id).is_some()
     }
 
-    /// The value the host last set the MIDI controller's parameter `id` to; its default before. Any for another id.
+    /// The value the MIDI controller's parameter `id` was last set to, by the host or by the controller's last event
+    /// given the processor; its default before. Any for another id.
     pub(crate) fn controller_value(&self, id: ParamID) -> f64 {
-        id.checked_sub(FIRST_ID)
-            .and_then(|index| self.controllers.get(index as usize))
+        index(id)
+            .and_then(|index| self.controllers.get(index))
             .map_or(0.0, |value| f64::from_bits(value.load(Ordering::Relaxed)))
     }
 
     /// Notes `normalized` as the value of the MIDI controller's parameter `id`, which the host reads back.
     pub(crate) fn set_controller_value(&self, id: ParamID, normalized: f64) {
-        if let Some(value) = id
-            .checked_sub(FIRST_ID)
-            .and_then(|index| self.controllers.get(index as usize))
-        {
+        if let Some(value) = index(id).and_then(|index| self.controllers.get(index)) {
+            value.store(normalized.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// Forgets the host's notes playing and its controllers' values as the processor is reset: each controller is at
+    /// its default again, for the processor and as the host reads it back, and its next value is an event.
+    pub(crate) fn restart_incoming(&self) {
+        self.incoming
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .restart();
+        for (index, value) in self.controllers.iter().enumerate() {
+            let normalized = id_at(index).map_or(0.0, default_normalized);
             value.store(normalized.to_bits(), Ordering::Relaxed);
         }
     }

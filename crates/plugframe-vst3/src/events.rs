@@ -9,6 +9,7 @@
 //! untuned.
 
 use std::slice;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use plugframe::wrapper::to_midi;
 use plugframe::{Event, Events, Expression, MAX_BLOCK_EVENTS, Message, Note, NoteExpression};
@@ -34,10 +35,13 @@ use crate::midi;
 const KEPT_NOTES: usize = 1024;
 
 /// What the processor's side keeps between the host's events: room for the controllers' events of a call, made before
-/// processing, and the notes playing that the host gave ids.
+/// processing, the value each controller last gave the plugin, and the notes playing that the host gave ids.
 pub(crate) struct Incoming {
     /// The controllers' events of a call, at their frames, each with the order it came in.
     controllers: Vec<(usize, usize, Message<'static>)>,
+    /// The normalized value of each controller's parameter, by its index in the block, that the controller's last event
+    /// given the plugin was of; its default before.
+    values: Box<[f64]>,
     /// The notes playing that the host gave ids, oldest first: their id, channel and key.
     notes: Vec<(i32, u8, u8)>,
 }
@@ -48,13 +52,21 @@ impl Incoming {
         let room = |capacity| if midi_input { capacity } else { 0 };
         Self {
             controllers: Vec::with_capacity(room(MAX_BLOCK_EVENTS)),
+            values: (0..room(midi::COUNT))
+                .filter_map(midi::id_at)
+                .map(midi::default_normalized)
+                .collect(),
             notes: Vec::with_capacity(room(KEPT_NOTES)),
         }
     }
 
-    /// Forgets the notes playing, as processing starts again.
-    pub(crate) fn forget_notes(&mut self) {
+    /// Forgets the notes playing and the controllers' values, each its default again, as the plugin, reset, forgets
+    /// them too.
+    pub(crate) fn restart(&mut self) {
         self.notes.clear();
+        for (index, value) in self.values.iter_mut().enumerate() {
+            *value = midi::id_at(index).map_or(0.0, midi::default_normalized);
+        }
     }
 
     /// Keeps the note `id` of `key` on `channel`, which its expressions name it by. Allocates nothing.
@@ -90,7 +102,8 @@ impl Incoming {
     /// Gives `give` the host's events of a process call, in the order of their frames: the changes of the MIDI
     /// controllers' parameters among `changes`, as their events, and `events`' notes, poly pressure, note expressions
     /// and system exclusive data, on the event input bus; a controller's change before an event at its frame, as it
-    /// sets what the event plays with. How many `give` took. Allocates nothing.
+    /// sets what the event plays with. Notes in `noted`, which the host reads back, the value each controller's last
+    /// event is of, by its index in the block. How many `give` took. Allocates nothing.
     ///
     /// The controllers' events past the room of a block's events reach `give` last, which has no room left for them
     /// either: the processor drops them, and counts them among the events it had no room for.
@@ -98,9 +111,10 @@ impl Incoming {
         &mut self,
         changes: Option<ComRef<'_, IParameterChanges>>,
         events: Option<ComRef<'_, IEventList>>,
+        noted: &[AtomicU64],
         mut give: impl FnMut(Event<'_>) -> bool,
     ) -> usize {
-        let past = self.take_controllers(changes);
+        let past = self.take_controllers(changes, noted);
         let mut taken = 0;
         let mut next = 0;
         let mut push = |event: Event<'_>| taken += usize::from(give(event));
@@ -144,11 +158,16 @@ impl Incoming {
     }
 
     /// Holds the controllers' events of the changes among `changes` to their parameters, at their frames and in the
-    /// order of them, for `take`; as many as a block has room for. Of those past it: the first, and how many. Allocates
-    /// nothing.
+    /// order of them, for `take`; as many as a block has room for. Of those past it: the first, and how many. Notes the
+    /// value of each event in `noted`. Allocates nothing.
+    ///
+    /// A point is an event only where it changes what the controller last gave the plugin: a host puts a point holding
+    /// the value before a change at the frame before it, which is no event. A controller the host sends twice at one
+    /// value, as a pedal pressed again, so reaches the plugin once, as no parameter change can say it twice either.
     fn take_controllers(
         &mut self,
         changes: Option<ComRef<'_, IParameterChanges>>,
+        noted: &[AtomicU64],
     ) -> Option<(Event<'static>, usize)> {
         self.controllers.clear();
         let mut past: Option<(Event<'static>, usize)> = None;
@@ -164,7 +183,9 @@ impl Incoming {
             };
             // SAFETY: the host's queue is valid for the process call.
             let (id, points) = unsafe { (queue.getParameterId(), queue.getPointCount()) };
-            let Some((channel, controller)) = midi::controller(id) else {
+            let (Some((channel, controller)), Some(index)) =
+                (midi::controller(id), midi::index(id))
+            else {
                 continue;
             };
             for point in 0..points {
@@ -177,6 +198,15 @@ impl Incoming {
                 let Some(message) = midi::message(channel, controller, value) else {
                     continue;
                 };
+                if let Some(last) = self.values.get_mut(index) {
+                    if midi::message(channel, controller, *last) == Some(message) {
+                        continue;
+                    }
+                    *last = value;
+                }
+                if let Some(noted) = noted.get(index) {
+                    noted.store(value.to_bits(), Ordering::Relaxed);
+                }
                 let offset = offset.max(0) as usize;
                 if self.controllers.len() >= MAX_BLOCK_EVENTS {
                     match &mut past {
@@ -853,6 +883,7 @@ mod tests {
         let taken = incoming.take(
             changes.map(ComPtr::as_com_ref),
             events.map(ComPtr::as_com_ref),
+            &[],
             |event| {
                 given.push(got(event));
                 given.len() <= room
@@ -995,7 +1026,6 @@ mod tests {
             assert_eq!(
                 log.events,
                 [
-                    cc(1, 0.0),
                     (2, Err(sysex.to_vec())),
                     cc(4, 1.0),
                     (
@@ -1019,8 +1049,8 @@ mod tests {
         unsafe {
             assert_eq!(
                 component.getParamNormalized(modulation),
-                0.0,
-                "not set by the host"
+                1.0,
+                "as the processor got it"
             );
             assert_eq!(component.setParamNormalized(modulation, 0.5), kResultOk);
             assert_eq!(component.getParamNormalized(modulation), 0.5);
@@ -1102,10 +1132,16 @@ mod tests {
         let mut incoming = Incoming::new(true);
         let modulation = midi::id(0, 1).expect(errors::TEST_CONTROLLER_MAPPED);
         let volume = midi::id(0, 7).expect(errors::TEST_CONTROLLER_MAPPED);
+        // Each point changes its controller's value.
         let changes = changes(vec![
-            (modulation, vec![(1, 0.0); MAX_BLOCK_EVENTS - 1]),
-            (volume, vec![(0, 1.0); 3]),
-            (modulation, vec![(0, 1.0); 2]),
+            (
+                modulation,
+                (0..MAX_BLOCK_EVENTS - 1)
+                    .map(|point| (1, if point % 2 == 0 { 1.0 } else { 0.5 }))
+                    .collect(),
+            ),
+            (volume, vec![(0, 1.0), (0, 0.5), (0, 1.0)]),
+            (modulation, vec![(0, 0.25), (0, 0.75)]),
         ]);
         let events = list(vec![host_event(
             0,
@@ -1133,9 +1169,132 @@ mod tests {
         assert_eq!(given[1], (0, Ok(Message::NoteOn(Note::new(0, 60, 1.0)))));
         assert_eq!(
             given[MAX_BLOCK_EVENTS + 1..],
-            vec![(0, volume(1.0)); 4],
+            vec![(0, volume(0.5)); 4],
             "the first past the room, as many times as there were"
         );
+    }
+
+    #[test]
+    fn a_host_s_hold_points_and_repeated_values_are_no_events() {
+        let mut incoming = Incoming::new(true);
+        let noted: Vec<AtomicU64> = (0..midi::COUNT)
+            .filter_map(midi::id_at)
+            .map(|id| AtomicU64::new(midi::default_normalized(id).to_bits()))
+            .collect();
+        let modulation = midi::id(0, 1).expect(errors::TEST_CONTROLLER_MAPPED);
+        let sustain = midi::id(0, 64).expect(errors::TEST_CONTROLLER_MAPPED);
+        let call = |incoming: &mut Incoming, queues| {
+            let changes = changes(queues);
+            let mut given = Vec::new();
+            incoming.take(Some(changes.as_com_ref()), None, &noted, |event| {
+                given.push(got(event));
+                true
+            });
+            given
+        };
+        let cc = |offset, controller, value| {
+            (
+                offset,
+                Ok(Message::ControlChange {
+                    channel: 0,
+                    controller,
+                    value,
+                }),
+            )
+        };
+        let half = 64.0 / 127.0;
+        // A host's change of controller 1 to 64 at frame 10, with the point holding its value before at frame 9.
+        assert_eq!(
+            call(
+                &mut incoming,
+                vec![(modulation, vec![(9, 0.0), (10, half)])]
+            ),
+            [cc(10, 1, half as f32)]
+        );
+        let value = |id| {
+            let index = midi::index(id).expect(errors::TEST_CONTROLLER_MAPPED);
+            f64::from_bits(noted[index].load(Ordering::Relaxed))
+        };
+        assert_eq!(value(modulation), half, "as the host reads it back");
+        assert_eq!(
+            call(
+                &mut incoming,
+                vec![
+                    (modulation, vec![(2, half), (3, half), (5, 0.0)]),
+                    (sustain, vec![(0, 1.0), (4, 1.0)]),
+                ]
+            ),
+            [cc(0, 64, 1.0), cc(5, 1, 0.0)],
+            "a point at the value the controller last gave is none"
+        );
+        assert_eq!(
+            call(&mut incoming, vec![(sustain, vec![(0, 1.0)])]),
+            [],
+            "a pedal pressed again at its value"
+        );
+        assert_eq!((value(modulation), value(sustain)), (0.0, 1.0));
+        incoming.restart();
+        assert_eq!(
+            call(&mut incoming, vec![(sustain, vec![(0, 1.0)])]),
+            [cc(0, 64, 1.0)],
+            "the plugin, reset, gets the value again"
+        );
+    }
+
+    #[test]
+    fn a_pitch_bend_starts_at_its_centre_and_each_controller_at_its_default_again_after_a_reset() {
+        let component = active::<Synth>();
+        let log = Arc::clone(&component.shared.instance.plugin.0);
+        let bend = midi::id(0, 129).expect(errors::TEST_CONTROLLER_MAPPED);
+        let volume = midi::id(0, 7).expect(errors::TEST_CONTROLLER_MAPPED);
+        let centre = midi::default_normalized(bend);
+        let call = |queues| {
+            let changes = changes(queues);
+            let mut left = [0.0f32; 8];
+            let mut right = [0.0f32; 8];
+            let mut outputs = [left.as_mut_ptr(), right.as_mut_ptr()];
+            let mut output = bus(&mut outputs);
+            let mut data = data(8);
+            data.numOutputs = 1;
+            data.outputs = &mut output;
+            data.inputParameterChanges = changes.as_ptr();
+            // SAFETY: the data, its bus and its changes live for the call.
+            assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+            std::mem::take(&mut log.lock().expect(errors::TEST_LOG_LOCK).events)
+        };
+        let bent = |offset, value| (offset, Ok(Message::PitchBend { channel: 0, value }));
+        // SAFETY: plain calls on the component.
+        let read = |id| unsafe { component.getParamNormalized(id) };
+        assert_eq!((read(bend), read(volume)), (centre, 0.0));
+        assert_eq!(
+            call(vec![
+                (bend, vec![(0, 0.5), (3, 1.0)]),
+                (volume, vec![(1, 0.0)]),
+            ]),
+            [bent(3, 8_191.0 / 8_192.0)],
+            "a host's centre and a controller at 0 hold the values the plugin starts with"
+        );
+        assert_eq!((read(bend), read(volume)), (1.0, 0.0));
+        let held = vec![(bend, vec![(0, 1.0)]), (volume, vec![(0, 1.0)])];
+        assert_eq!(call(held.clone()).len(), 1, "the volume alone changes");
+        for activated in [false, true] {
+            // SAFETY: plain calls on the component, which processes no call meanwhile.
+            unsafe {
+                if activated {
+                    assert_eq!(component.setActive(0), kResultOk);
+                    assert_eq!(component.setActive(1), kResultOk);
+                } else {
+                    assert_eq!(component.setProcessing(0), kResultOk);
+                    assert_eq!(component.setProcessing(1), kResultOk);
+                }
+            }
+            assert_eq!((read(bend), read(volume)), (centre, 0.0));
+            assert_eq!(
+                call(held.clone()).len(),
+                2,
+                "the plugin, reset, gets the values again"
+            );
+        }
     }
 
     #[test]

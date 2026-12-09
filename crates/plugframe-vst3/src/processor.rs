@@ -150,7 +150,9 @@ impl<P: Vst3Plugin> Component<P> {
                 ComRef::from_raw(data.inputEvents),
             )
         };
-        incoming.take(changes, events, |event| self.audio.push_event(event))
+        incoming.take(changes, events, &self.controllers, |event| {
+            self.audio.push_event(event)
+        })
     }
 
     /// Gives the host, in the process call `data`, the events the processor sent in it, for a plugin that sends notes
@@ -400,6 +402,7 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
         panics::caught(kInternalError, || {
             if state == 0 {
                 self.audio.reset();
+                self.restart_incoming();
             }
             kResultOk
         })

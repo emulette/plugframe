@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use plugframe::panics;
 use plugframe::wrapper::{AudioSlot, Instance, MainTimer, NOTICE_PERIOD, Restored, Shape};
@@ -96,8 +96,9 @@ pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) apart: AtomicBool,
     /// What the audio thread keeps of the host's events between process calls, for a plugin that takes notes and MIDI.
     pub(crate) incoming: Mutex<Incoming>,
-    /// The values the host last set the MIDI controllers' parameters to, by their index in the block, as `f64` bits:
-    /// for a plugin that takes notes and MIDI, which has them.
+    /// The values of the MIDI controllers' parameters the host reads back, by their index in the block, as `f64` bits:
+    /// each as the host last set it or as the processor last got it. For a plugin that takes notes and MIDI, which has
+    /// them.
     pub(crate) controllers: Box<[AtomicU64]>,
     /// The editor, made as the host first asks for a view and kept while the instance lives; on the host's UI thread
     /// alone, as the SDK makes and closes views.
@@ -520,11 +521,8 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
             if state == 0 {
                 return kResultOk;
             }
-            // The notes the host gave ids end with the processing they played in.
-            self.incoming
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .forget_notes();
+            // The notes the host gave ids and its controllers' values end with the processing they played in.
+            self.restart_incoming();
             match self.shared.instance.activate() {
                 Ok((active, _latency)) => {
                     // The buses stay as they are while processing is active.
