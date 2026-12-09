@@ -1,17 +1,18 @@
 # plugframe
 
-> Build VST3, CLAP, Audio Unit and AAX effects in Rust, with egui editors.
+> Build VST3, CLAP, Audio Unit and AAX effects, instruments and MIDI effects in Rust, with egui editors.
 
 This file describes plugframe 0.2.1 (Rust 1.99 or newer). Targets: `aarch64-apple-darwin` and
-`x86_64-pc-windows-msvc`; Audio Units are macOS-only. Not supported: instruments, notes and MIDI, buses beyond the main
-input and output and the key input, Linux, Intel Macs, AU v3, 64-bit processing, and distribution signing (Developer ID,
-Authenticode, PACE, notarization). Releases before 1.0 change the API, so check the changelog before relying on remembered
+`x86_64-pc-windows-msvc`; Audio Units are macOS-only. Not supported: buses beyond the main input and output and the key
+input, MIDI 2.0, MIDI's system messages but system exclusive data, CLAP's note end and polyphonic modulation, Linux,
+Intel Macs, AU v3, 64-bit processing, and distribution signing (Developer ID, Authenticode, PACE, notarization). Releases before 1.0 change the API, so check the changelog before relying on remembered
 signatures.
 
 ## Start
 
 - `cargo install --locked cargo-plugframe --version 0.2.1` installs `cargo plugframe`.
 - [Start guide](https://raw.githubusercontent.com/emulette/plugframe/v0.2.1/template/README.md): copy `template/`, make its names, ids and codes yours, then build.
+- [Instrument start guide](https://raw.githubusercontent.com/emulette/plugframe/v0.2.1/template-instrument/README.md): the same from `template-instrument/`, for an instrument.
 - A plugin crate has `[lib] crate-type = ["lib", "cdylib", "staticlib"]`, `[package.metadata.plugframe]` with `name`
   and `bundle-id`, and ends with `plugframe_vst3::export!(T); plugframe_clap::export!(T); plugframe_glue::export!(T);`.
 - Build with `cargo plugframe bundle --release` (and `au`, `aax`). Inside plugframe's own repository, add
@@ -33,13 +34,19 @@ signatures.
 - [presets](https://raw.githubusercontent.com/emulette/plugframe/v0.2.1/examples/presets/README.md): factory presets, the user's default, user presets and A/B
 - [analysis](https://raw.githubusercontent.com/emulette/plugframe/v0.2.1/examples/analysis/README.md): an analysis AudioSuite plugin
 - [window](https://raw.githubusercontent.com/emulette/plugframe/v0.2.1/examples/window/README.md): the editor in an app window of its own
+- [synth](https://raw.githubusercontent.com/emulette/plugframe/v0.2.1/examples/synth/README.md): an instrument: voices, notes at their frames, velocity, pitch bend, note expressions, the tail
+- [chords](https://raw.githubusercontent.com/emulette/plugframe/v0.2.1/examples/chords/README.md): a MIDI effect without audio, which sends a chord for each note and ends what it started
 
 ## Shape of a plugin
 
-- Targets: `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are macOS-only. Plugins are effects with one
-  main input and output in the same layout, one of `Plugin::LAYOUTS` (mono to 9.1.6; mono and stereo by default; CLAP
-  all but 9.1.6), and an optional key input (`Plugin::SIDECHAIN`) in mono, stereo or one of them, processed in place on
-  32-bit samples.
+- Targets: `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are macOS-only. An effect has one main
+  input and output in the same layout, one of `Plugin::LAYOUTS` (mono to 9.1.6; mono and stereo by default; CLAP all
+  but 9.1.6), or in one of the pairs `Plugin::BUSES` lists (`Buses::new`, as mono in and stereo out, the input then
+  read from `Block::input`), and an optional key input (`Plugin::SIDECHAIN`) in mono, stereo or one of them, processed
+  in place on 32-bit samples. An instrument lists `Buses::instrument(layout)`, an output without an input, and a MIDI
+  effect `Buses::NONE`, no audio. `Plugin::MIDI_INPUT` and `MIDI_OUTPUT` say whether it takes and sends notes and MIDI;
+  an effect that takes them is a MIDI-controlled effect. The manifest's `kind` (`effect`, `midi-controlled-effect`,
+  `instrument`, `midi-effect`) must be the kind these make it, or the bundle does not load.
 - A plugin crate is a `cdylib` and a `staticlib`. It implements `Plugin` and `Processor`, then `Vst3Plugin` and
   `ClapPlugin` for its format ids, and exports itself with `plugframe_vst3::export!`, `plugframe_clap::export!` and
   `plugframe_glue::export!` (AU and AAX). `[package.metadata.plugframe]` in its manifest names the bundles and gives
@@ -49,6 +56,13 @@ signatures.
 
 ## Model
 
+- **Notes and MIDI.** `Block::events` gives the host's notes, MIDI 1.0 messages, system exclusive data and note
+  expressions (`Message`) in order, each at its frame; `Block::send` gives the host the plugin's own. Room for them is
+  made before processing, at most `MAX_BLOCK_EVENTS` events and `MAX_BLOCK_SYSEX` bytes a block. VST3 carries
+  controllers, channel pressure and pitch bend through 2,080 hidden parameters with ids from 2^31 - 2,080, which a
+  plugin's own may not use; AU and AAX carry MIDI 1.0 alone; Pro Tools takes only notes, pitch bend, pressure, bank
+  select and program changes from a plugin.
+  `testing::TestHost::process_events` tests a block with events.
 - **Threads.** `Plugin::processor` and the processor's drop run on the main thread. `Processor::process`, `reset` and
   `gain_reduction` run on the audio thread and must not allocate, free, lock, block, log or do I/O; denormals flush to
   zero meanwhile. In `ProcessMode::Offline` a block may wait. `Smoothed`, `ring` and `Worker` cover ramps and hand-off

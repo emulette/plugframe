@@ -6,11 +6,11 @@
 [![MSRV](https://img.shields.io/crates/msrv/plugframe.svg?label=MSRV)](https://crates.io/crates/plugframe)
 [![License](https://img.shields.io/crates/l/plugframe.svg)](https://crates.io/crates/plugframe)
 
-Build VST3, CLAP, Audio Unit and AAX effects in Rust, with egui editors.
+Build VST3, CLAP, Audio Unit and AAX effects, instruments and MIDI effects in Rust, with egui editors.
 
-You write the effect once, in one crate. plugframe exports it as VST3 and CLAP on macOS and Windows, as an Audio Unit
-for Logic Pro, and as AAX for Pro Tools, where it can also run as an AudioSuite plugin. `cargo plugframe` builds the
-bundles.
+You write the plugin once, in one crate. plugframe exports it as VST3 and CLAP on macOS and Windows, as an Audio Unit
+for Logic Pro, and as AAX for Pro Tools, where an effect can also run as an AudioSuite plugin. `cargo plugframe` builds
+the bundles.
 
 [API docs](https://docs.rs/plugframe/0.2.1/plugframe/) ·
 [Start guide](https://github.com/emulette/plugframe/blob/v0.2.1/template/README.md) ·
@@ -27,11 +27,44 @@ bundles.
 | Audio Unit v2 | yes | no |
 | AAX: insert, AudioSuite, analysis AudioSuite | yes | yes |
 
-plugframe makes effects: one main input and output in the same speaker layout, from mono to 9.1.6 (mono and stereo
-unless the plugin lists others), and an optional key (sidechain) input. CLAP takes every layout but 9.1.6. Instruments,
-MIDI, Linux, Intel Macs, AU v3, ambisonics and an output of another layout than the input are not supported. plugframe
-is young, and its API still changes between releases; the
+plugframe makes four kinds of plugin:
+
+- **Effects:** one main input and output in the same speaker layout, from mono to 9.1.6 (mono and stereo unless the
+  plugin lists others), or in pairs of layouts the plugin lists, as mono in and stereo out, and an optional key
+  (sidechain) input.
+- **MIDI-controlled effects:** effects that also take notes and MIDI, as a gate the notes open.
+- **Instruments:** an output and no input, playing the notes and MIDI the host gives them.
+- **MIDI effects:** no audio, taking notes and MIDI and sending their own, as an arpeggiator.
+
+Any plugin may send notes and MIDI too. A block gives the processor the host's notes, controllers, channel and poly
+pressure, pitch bend, program changes, system exclusive data and each note's expressions at their frames, and takes
+what it sends, without allocating. CLAP takes every layout but 9.1.6. Linux, Intel Macs, AU v3, ambisonics, MIDI 2.0
+and MIDI's system messages (clock, start, stop and song position; the transport stands for them) are not supported.
+plugframe is young, and its API still changes between releases; the
 [changelog](https://github.com/emulette/plugframe/blob/v0.2.1/CHANGELOG.md) lists every change.
+
+Each format takes the kinds its own way:
+
+| Format | Instrument | MIDI effect | MIDI-controlled effect | Notes and MIDI |
+|---|---|---|---|---|
+| VST3 | An output bus alone | Event buses, no audio bus | An event input beside the audio | Notes, poly pressure, six note expressions and system exclusive data as VST3's events; controllers, channel pressure and pitch bend through the 2,080 hidden parameters VST3 maps MIDI to; out, controllers as `LegacyMIDICCOutEvent` |
+| CLAP | An output port alone | Note ports, no audio port | A note input beside the audio | CLAP's note events and MIDI, its note expressions, the voices for a host that shows them |
+| Audio Unit v2 | A music device (`aumu`) | A MIDI processor (`aumi`), its audio output silent | A music effect (`aumf`) | MIDI 1.0 at its frames, and one MIDI output |
+| AAX | An instrument, without an input stem | A MIDI effect, the track's audio passing through | An effect with a MIDI input | MIDI 1.0 on a MIDI input and output of the plugin's own |
+
+What the formats and hosts leave out:
+
+- CLAP: a note ends with its note off; plugframe sends no note end (`NOTE_END`) as a voice falls silent, and its
+  parameters take no modulation of a single note, so a CLAP host offers no polyphonic modulation.
+- VST3: the 2,080 parameters that carry a host's controllers, pressure and pitch bend are hidden and not automatable;
+  a host that ignores VST3's hidden flag lists them with the plugin's own. A plugin that takes notes and MIDI does not
+  build if the id of one of its own parameters falls among theirs.
+- AAX: Pro Tools takes notes, pitch bend, poly and channel pressure, bank select (controller 0) and program changes
+  from a plugin's MIDI output, and nothing else. Its MIDI plug-in menu on instrument tracks is in Pro Tools 2024.3 and
+  later. A plugin that takes or sends notes and MIDI never runs in multi-mono, and an instrument or a MIDI effect has
+  no AudioSuite plugin. The manifest describes a version for each layout the same in and out, or out alone: a pair of
+  another layout in than out, as mono in and stereo out, has no AAX version.
+- Audio Unit: an instrument that takes a key input takes it on its only input element, which auval has not checked.
 
 Hosts ask for surround layouts their own way:
 
@@ -46,7 +79,7 @@ Hosts ask for surround layouts their own way:
   analysing a clip none has as many channels as, and fails to render it. Pro Tools
   gives the key in mono.
 
-For instruments, MIDI or Linux, look at [nice-plug](https://codeberg.org/RustAudio/nice-plug) or
+For Linux, look at [nice-plug](https://codeberg.org/RustAudio/nice-plug) or
 [truce](https://github.com/truce-audio/truce).
 
 ## Quick start
@@ -67,7 +100,8 @@ load on the machine that built them.
 
 To start a plugin of your own, copy `template/` out of the clone and follow its
 [start guide](https://github.com/emulette/plugframe/blob/v0.2.1/template/README.md). It walks you through making the names, ids and codes yours, building every
-format, and where each DAW looks for the bundles.
+format, and where each DAW looks for the bundles. For an instrument, copy `template-instrument/` and follow
+[its guide](https://github.com/emulette/plugframe/blob/v0.2.1/template-instrument/README.md).
 
 You need Rust 1.99 or newer. The Audio Unit, the AAX plugin and the validators also need CMake and Git, plus Xcode on
 macOS or Visual Studio's C++ tools on Windows. AAX also needs the AAX SDK from [Avid](https://developer.avid.com/aax/),
@@ -154,7 +188,10 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
 - **One crate, four formats.** VST3 and CLAP on macOS and Windows, Audio Unit v2 on macOS, and AAX on both, from the
   same plugin type.
 - **Surround.** Speaker layouts from mono to 9.1.6, each channel's speaker known, in one channel order whatever the
-  format's; a plugin lists the layouts it takes. A key input takes mono, stereo or one of them.
+  format's; a plugin lists the layouts it takes, or pairs of an input and an output layout. A key input takes mono,
+  stereo or one of them.
+- **Instruments and MIDI.** Instruments, MIDI effects and effects that take notes, in every format: the host's notes
+  and MIDI at their frames in each block, the plugin's own sent back, in room made before processing.
 - **Pro Tools.** An insert, and a processing AudioSuite plugin or one that analyses too, from one crate, with Pro
   Tools' gain-reduction meter, a key input and Compare.
 - **egui editors.** The editor is [egui](https://github.com/emilk/egui) itself, drawn with Metal on macOS and
@@ -204,6 +241,8 @@ Each example has a how-to beside its code.
 | [presets](https://github.com/emulette/plugframe/blob/v0.2.1/examples/presets/README.md) | A saturator with factory presets, the user's default, user presets and A/B |
 | [analysis](https://github.com/emulette/plugframe/blob/v0.2.1/examples/analysis/README.md) | An analysis AudioSuite plugin that measures the clips selected in Pro Tools |
 | [window](https://github.com/emulette/plugframe/blob/v0.2.1/examples/window/README.md) | The plugin's editor in an app window of its own |
+| [synth](https://github.com/emulette/plugframe/blob/v0.2.1/examples/synth/README.md) | An instrument: voices, notes at their frames, velocity, pitch bend and note expressions |
+| [chords](https://github.com/emulette/plugframe/blob/v0.2.1/examples/chords/README.md) | A MIDI effect without audio, which plays a chord for each note and sends it on |
 
 ## Crates
 
