@@ -71,7 +71,8 @@ pub(crate) fn folder(package: &Package, build: &cargo::Build) -> Result<PathBuf,
 }
 
 /// The manifest of the plugframe-glue the workspace's package `name` depends on, in `cargo metadata`'s output: the
-/// nearest in its dependencies, its own before those of a crate it depends on.
+/// nearest in its normal dependencies, its own before those of a crate it depends on; a dev- or build-dependency's glue
+/// is not the one its library links.
 fn glue_manifest<'a>(metadata: &'a Value, name: &str) -> Option<&'a str> {
     let packages = metadata["packages"].as_array()?;
     let members = metadata["workspace_members"].as_array()?;
@@ -85,7 +86,17 @@ fn glue_manifest<'a>(metadata: &'a Value, name: &str) -> Option<&'a str> {
     let mut next = VecDeque::from([&own["id"]]);
     while let Some(id) = next.pop_front() {
         let node = nodes.iter().find(|node| node["id"] == *id)?;
-        for dependency in node["deps"].as_array()?.iter().map(|dep| &dep["pkg"]) {
+        let normal = |dep: &&Value| {
+            dep["dep_kinds"]
+                .as_array()
+                .is_none_or(|kinds| kinds.iter().any(|kind| kind["kind"].is_null()))
+        };
+        for dependency in node["deps"]
+            .as_array()?
+            .iter()
+            .filter(normal)
+            .map(|dep| &dep["pkg"])
+        {
             if seen.contains(&dependency) {
                 continue;
             }
@@ -145,6 +156,37 @@ mod tests {
             "resolve": { "nodes": [
                 { "id": "plugin", "deps": [{ "name": "common", "pkg": "common" }] },
                 { "id": "common", "deps": [{ "name": "plugframe_glue", "pkg": "glue" }] },
+                { "id": "glue", "deps": [] },
+            ] },
+        });
+        assert_eq!(
+            glue_manifest(&metadata, "plugin"),
+            Some("/registry/plugframe-glue-0.2.1/Cargo.toml")
+        );
+    }
+
+    #[test]
+    fn a_glue_a_dev_dependency_brings_is_not_the_package_s() {
+        let package = |id: &str, name: &str, manifest: &str| json!({ "id": id, "name": name, "manifest_path": manifest });
+        let normal = json!([{ "kind": null, "target": null }]);
+        let dev = json!([{ "kind": "dev", "target": null }]);
+        let metadata = json!({
+            "packages": [
+                package("old-glue", GLUE_PACKAGE, "/registry/plugframe-glue-0.2.0/Cargo.toml"),
+                package("glue", GLUE_PACKAGE, "/registry/plugframe-glue-0.2.1/Cargo.toml"),
+                package("checks", "checks", "/workspace/checks/Cargo.toml"),
+                package("common", "common", "/workspace/common/Cargo.toml"),
+                package("plugin", "plugin", "/workspace/plugin/Cargo.toml"),
+            ],
+            "workspace_members": ["checks", "common", "plugin"],
+            "resolve": { "nodes": [
+                { "id": "plugin", "deps": [
+                    { "name": "checks", "pkg": "checks", "dep_kinds": dev },
+                    { "name": "common", "pkg": "common", "dep_kinds": normal },
+                ] },
+                { "id": "checks", "deps": [{ "name": "plugframe_glue", "pkg": "old-glue", "dep_kinds": normal }] },
+                { "id": "common", "deps": [{ "name": "plugframe_glue", "pkg": "glue", "dep_kinds": normal }] },
+                { "id": "old-glue", "deps": [] },
                 { "id": "glue", "deps": [] },
             ] },
         });

@@ -262,7 +262,7 @@ PF_AAX_Parameters::~PF_AAX_Parameters()
 	plugframe_free(mPlugin);
 }
 
-void PF_AAX_Parameters::Tick(void* context)
+void PF_AAX_Parameters::Tick(void* context) noexcept
 {
 	static_cast<PF_AAX_Parameters*>(context)->TellNotices();
 }
@@ -272,7 +272,7 @@ void PF_AAX_Parameters::TellNotices()
 	const uint32_t notices = plugframe_take_notices(mPlugin);
 	if ((notices & PF_NOTICE_STATE) != 0)
 		mStateChanges.fetch_add(1, std::memory_order_relaxed);
-	if ((notices & PF_NOTICE_LATENCY) != 0 && !mRendersClips && plugframe_update_latency(mPlugin))
+	if ((notices & PF_NOTICE_LATENCY) != 0 && mTellsLatency && plugframe_update_latency(mPlugin))
 		RequestLatency();
 }
 
@@ -330,13 +330,17 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 		plugframe_set_role(mPlugin, PF_ROLE_AUDIOSUITE);
 		mAnalysis = true;
 		mRendersClips = true;
+		mTellsLatency = false;
 		plugframe_host_connected(mPlugin);
 		PushValues();
 		return AAX_SUCCESS;
 	}
 	AAX_CBoolean audioSuite = false;
 	if (Controller()->GetIsAudioSuite(&audioSuite) == AAX_SUCCESS && audioSuite)
+	{
 		plugframe_set_role(mPlugin, PF_ROLE_AUDIOSUITE);
+		mTellsLatency = false;
+	}
 	plugframe_host_connected(mPlugin);
 	AAX_EStemFormat stemFormat = AAX_eStemFormat_Mono;
 	AAX_Result result = Controller()->GetOutputStemFormat(&stemFormat);
@@ -352,7 +356,7 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	if (!plugframe_prepare(mPlugin, sampleRate, layout, mSidechain ? PF_LAYOUT_MONO : PF_LAYOUT_NONE, cPF_MaxFrames))
 		return AAX_ERROR_INVALID_ARGUMENT;
 	PushValues();
-	if (!mRendersClips)
+	if (mTellsLatency)
 		RequestLatency();
 	return AAX_SUCCESS;
 }
@@ -384,7 +388,7 @@ AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParam
 	const int index = IndexOf(iParameterID);
 	// A change of the latency reaches the processing once the host has taken it. An AudioSuite plugin tells the host no
 	// latency: it aligns each clip it renders by itself, at the latency it has as the clip starts.
-	if (index >= 0 && plugframe_set_normalized(mPlugin, static_cast<uint32_t>(index), iValue, !mRendersClips))
+	if (index >= 0 && plugframe_set_normalized(mPlugin, static_cast<uint32_t>(index), iValue, mTellsLatency))
 		RequestLatency();
 	return result;
 }
@@ -596,7 +600,7 @@ AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInCh
 		return AAX_ERROR_INCORRECT_CHUNK_SIZE;
 	// The state's values, as plugframe took them, are the host's too, though the plugin did not take back its own part.
 	PushValues();
-	if (!mRendersClips && plugframe_update_latency(mPlugin))
+	if (mTellsLatency && plugframe_update_latency(mPlugin))
 		RequestLatency();
 	return restored == PF_RESTORED_ALL ? AAX_SUCCESS : AAX_ERROR_INCORRECT_CHUNK_SIZE;
 }

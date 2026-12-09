@@ -31,7 +31,8 @@ MACOS = sys.platform == "darwin"
 EXE = ".exe" if os.name == "nt" else ""
 # The plughost the template's CI installs.
 PLUGHOST_VERSION = "0.3.0"
-# A cargo-plugframe too old to say its version to the glue's build.
+# A cargo-plugframe too old to say its version to the glue's build. It stays as it is when a release moves the
+# workspace's version.
 OLD_CARGO_PLUGFRAME = "0.2.0"
 # What the glue's build says when the cargo-plugframe that runs it is too old.
 OLD_CARGO_PLUGFRAME_REFUSED = "install a newer one with `cargo install cargo-plugframe"
@@ -133,7 +134,7 @@ def old_cargo_plugframe_refused(effect: Path, env: dict[str, str]) -> None:
     and says what to install."""
     old = WORK / "old-tools"
     run(["cargo", "install", "--locked", "cargo-plugframe", "--version", f"={OLD_CARGO_PLUGFRAME}", "--root", str(old)],
-        WORK, tools_env(old))
+        WORK, dict(tools_env(old), RUSTUP_TOOLCHAIN=env["RUSTUP_TOOLCHAIN"]))
     command = ["cargo", "plugframe", "au"]
     print("> " + " ".join(command) + f" (cargo-plugframe {OLD_CARGO_PLUGFRAME})", flush=True)
     env = dict(env, PATH=str(old / "bin") + os.pathsep + env["PATH"])

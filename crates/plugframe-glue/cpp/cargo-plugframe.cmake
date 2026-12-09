@@ -1,5 +1,6 @@
 # The cargo-plugframe that builds this glue passes its version: an older one passes none, and may pass values this glue
 # reads otherwise, or lack ones it needs. The build stops, saying what to install, before it builds a wrong bundle.
+# The least cargo-plugframe of this minor version; a patch release leaves it as it is.
 set(PF_LEAST_CARGO_PLUGFRAME 0.2.0)
 set(PF_INSTALL_CARGO_PLUGFRAME "cargo install cargo-plugframe --version ~0.2 --locked")
 if(NOT PF_CARGO_PLUGFRAME_VERSION)

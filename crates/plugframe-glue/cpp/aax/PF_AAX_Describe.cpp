@@ -186,7 +186,8 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 	// AudioSuite renders through the host processor, which reads ahead by the latency and lengthens the clip by the
 	// tail: Pro Tools compensates no host processor's latency, nor renders past the selection by itself. The algorithm,
 	// which the versions' AudioSuite ids name too, processes as an insert's until the host processor renders a clip,
-	// and lets the audio pass from then on, so that the clip is processed once however the host combines the two.
+	// and lets the audio pass from then on, so that the clip is processed once however the host combines the two. An
+	// AudioSuite instance tells the host no latency, which would have it shift the aligned render again.
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_HostProcessor::Create), kAAX_ProcPtrID_Create_HostProcessor);
 	err = properties->AddProperty(AAX_eProperty_UsesRandomAccess, true);
 #endif

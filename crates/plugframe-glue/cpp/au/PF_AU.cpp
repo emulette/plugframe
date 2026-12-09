@@ -757,8 +757,10 @@ private:
 	struct Notices;
 
 	/// On the main thread, at each tick of the timer, unless the host is in a call: tells the host what the plugin told,
-	/// and what changed off the main thread, the latency and the tail. A listener the host calls may dispose of the unit:
-	/// after each call to the host, the unit goes on only while notices still names it its owner.
+	/// and what changed off the main thread, the latency and the tail. It calls the host's listeners holding the unit's
+	/// mutex, as the SDK's own calls do, so a host that disposes of the unit on another thread waits for them, and a
+	/// listener must not wait for that thread. A listener does not dispose of the unit, whose listener list AudioToolbox
+	/// goes on reading.
 	void TellNotices(Notices& notices)
 	{
 		const std::unique_lock<ausdk::AUMutex> entered(notices.mutex, std::try_to_lock);
@@ -806,10 +808,10 @@ private:
 			notices.timer = nullptr;
 		}
 
-		static void Tick(void* context)
+		static void Tick(void* context) noexcept
 		{
 			auto& notices = *static_cast<Notices*>(context);
-			// Kept while the unit the tick tells of may be disposed of within it.
+			// Kept through the tick, whatever the host does in its listeners.
 			const std::shared_ptr<Notices> kept = notices.shared_from_this();
 			const std::lock_guard<std::recursive_mutex> held(notices.lock);
 			if (notices.owner)
