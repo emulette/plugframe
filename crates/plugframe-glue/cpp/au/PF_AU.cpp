@@ -21,8 +21,10 @@
 //   system exclusive messages at the next render's start; an event a host sends from another thread while a render is
 //   under way is dropped, and those a render that processes no block was given reach the plugin at its start, in a
 //   block of no frames; an instrument also gets the notes the host starts and stops through the music device calls, a
-//   note's key its pitch rounded. A plugin that sends notes and MIDI has one MIDI output, "MIDI Out", and gives the
-//   host the events each render sent through the callback the host set, each packet at its offset in the render.
+//   note's key its pitch rounded. The unit takes no MIDI 2.0 event lists, so that hosts send it MIDI 1.0 through the
+//   MIDI event and system exclusive calls. A plugin that sends notes and MIDI has one MIDI output, "MIDI Out", and
+//   gives the host the events each render sent through the callback the host set, each packet at its offset in the
+//   render.
 // - The parameters are the plugin's, each group of them a clump, without plugframe's host bypass: AU has its own, the
 //   bypass property, which the render passes on, so that the plugin keeps its latency while bypassed. Hosts set and
 //   schedule them through the SDK's global element, which passes each value on to plugframe at the frame of the next
@@ -1501,13 +1503,30 @@ public:
 	using PF_Kind::PF_Kind;
 };
 
+/// The calls the SDK's lookup offers, without the MIDI 2.0 event list, whose base the SDK leaves unimplemented: a host
+/// asks whether the unit takes event lists (AudioComponentInstanceCanDo) and, as for a unit built before them, sends
+/// its MIDI through the MIDI event and system exclusive calls.
+template <class SDKLookup>
+struct PF_Lookup
+{
+	static AudioComponentMethod Lookup(SInt16 selector)
+	{
+#if AUSDK_HAVE_MIDI2
+		if (selector == kMusicDeviceMIDIEventListSelect)
+			return nullptr;
+#endif
+		return SDKLookup::Lookup(selector);
+	}
+};
+
 /// The factory for the kind's calls: an instrument's take the music device calls, and the other kinds that take MIDI
 /// the MIDI calls.
 template <class Implementor>
-using PF_Factory = std::conditional_t<
-	cPF_Kind == PF_KIND_EFFECT, ausdk::AUBaseFactory<Implementor>,
-	std::conditional_t<cPF_Kind == PF_KIND_INSTRUMENT, ausdk::AUMusicDeviceFactory<Implementor>,
-	                   ausdk::AUMIDIEffectFactory<Implementor>>>;
+using PF_Factory = ausdk::APFactory<
+	PF_Lookup<std::conditional_t<cPF_Kind == PF_KIND_EFFECT, ausdk::AUBaseLookup,
+	                             std::conditional_t<cPF_Kind == PF_KIND_INSTRUMENT, ausdk::AUMusicLookup,
+	                                                ausdk::AUMIDILookup>>>,
+	Implementor>;
 
 AUSDK_END_NO_RT_WARNINGS
 
