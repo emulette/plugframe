@@ -11,8 +11,9 @@
 //! event names. A choke that names no key and no note id, as a host's panic or stop does, then reaches it as MIDI's All
 //! Sound Off (controller 120 at 0) on each channel it names, all 16 where it names none, which silences notes already
 //! released. plugframe has no message that silences a single key: a choke of a key or of a note id is its note off
-//! alone. An expression that names no key or no channel does not reach it. The processor's notes end with their note
-//! offs: no NOTE_END goes out.
+//! alone. An expression that names a note by its id but no key or no channel reaches it as one for each note it holds
+//! that the event names; one that names no key or no channel and no note id does not reach it. The processor's notes
+//! end with their note offs: no NOTE_END goes out.
 
 use clack_extensions::note_ports::{
     NoteDialect, NoteDialects, NotePortInfo, NotePortInfoWriter, PluginNotePortsImpl,
@@ -152,6 +153,14 @@ pub(crate) enum Received<'a> {
     /// A choke of the note input that names no key and no note id, as a host's panic is, at frame `offset`: the end at
     /// velocity 0 of every note held that `pckn` names, then All Sound Off on each channel it names.
     Silence { offset: usize, pckn: Pckn },
+    /// The change at frame `offset` of the expression `kind` to `value` of every note held that `pckn` names: an
+    /// expression of the note input that names a note by its id, but no key or no channel.
+    Express {
+        offset: usize,
+        pckn: Pckn,
+        kind: Expression,
+        value: f32,
+    },
 }
 
 /// MIDI's All Sound Off, the controller that silences a channel's notes, those released too.
@@ -185,8 +194,8 @@ fn release(offset: usize, pckn: Pckn, velocity: f64) -> Option<Received<'static>
 
 /// What the host's `event` is to the processor, at its frame of the block; `None` for one that is nothing to it: a
 /// parameter's, the transport, MIDI 2, a system message, a note or an expression of another port, and an expression
-/// naming no key or channel. A choke is a note off of velocity 0, and one naming no key and no note id silences the
-/// channels it names as well. System exclusive data borrows the host's bytes, which last the call.
+/// naming no key or channel and no note id. A choke is a note off of velocity 0, and one naming no key and no note id
+/// silences the channels it names as well. System exclusive data borrows the host's bytes, which last the call.
 pub(crate) fn received(event: &UnknownEvent) -> Option<Received<'_>> {
     let offset = event.header().time() as usize;
     let message = match event.as_core_event()? {
@@ -194,9 +203,19 @@ pub(crate) fn received(event: &UnknownEvent) -> Option<Received<'_>> {
         CoreEventSpace::NoteOff(off) => return release(offset, off.pckn(), off.velocity()),
         CoreEventSpace::NoteChoke(event) => return choke(offset, event.pckn()),
         CoreEventSpace::NoteExpression(change) => {
-            let (id, channel, key) = addressed(change.pckn())?;
+            let pckn = change.pckn();
             let kind = expression(change.expression_type()?)?;
-            let expression = NoteExpression::new(channel, key, kind, change.value() as f32);
+            let value = change.value() as f32;
+            let Some((id, channel, key)) = addressed(pckn) else {
+                let by_id = pckn.port_index.matches(NOTE_PORT) && !pckn.note_id.is_all();
+                return by_id.then_some(Received::Express {
+                    offset,
+                    pckn,
+                    kind,
+                    value,
+                });
+            };
+            let expression = NoteExpression::new(channel, key, kind, value);
             Message::Expression(match id {
                 Some(id) => expression.with_id(id),
                 None => expression,
@@ -265,15 +284,9 @@ impl Held {
         }
     }
 
-    /// Gives `push` a note off at `offset` and `velocity` for each note held that `pckn` names, with the id it was
-    /// started with, channel by channel and key by key.
-    fn release(
-        &mut self,
-        offset: usize,
-        pckn: Pckn,
-        velocity: f32,
-        push: &mut impl FnMut(Event<'_>) -> bool,
-    ) {
+    /// Gives `named` the channel, the key and the id it was started with of each note held that `pckn` names, channel
+    /// by channel and key by key.
+    fn each_named(&self, pckn: Pckn, mut named: impl FnMut(u8, u8, Option<u32>)) {
         for channel in 0..16u8 {
             if !pckn.channel.matches(u16::from(channel)) {
                 continue;
@@ -283,28 +296,64 @@ impl Held {
                 let key = keys.trailing_zeros() as u8;
                 keys &= keys - 1;
                 let id = self.ids[usize::from(channel) * 128 + usize::from(key)];
-                let named = pckn.key.matches(u16::from(key))
+                let names = pckn.key.matches(u16::from(key))
                     && match pckn.note_id {
                         Match::All => true,
                         Match::Specific(wanted) => id == wanted,
                     };
-                if !named {
-                    continue;
-                }
-                let id = (id != NO_ID).then_some(id);
-                let off = Message::NoteOff(identified(id, channel, key, velocity));
-                if push(Event::new(offset, off)) {
-                    self.took(&off);
+                if names {
+                    named(channel, key, (id != NO_ID).then_some(id));
                 }
             }
         }
     }
+
+    /// Gives `push` a note off at `offset` and `velocity` for each note held that `pckn` names, with the id it was
+    /// started with, channel by channel and key by key.
+    fn release(
+        &mut self,
+        offset: usize,
+        pckn: Pckn,
+        velocity: f32,
+        push: &mut impl FnMut(Event<'_>) -> bool,
+    ) {
+        let mut ended = [0u128; 16];
+        self.each_named(pckn, |channel, key, id| {
+            let off = Message::NoteOff(identified(id, channel, key, velocity));
+            if push(Event::new(offset, off)) {
+                ended[usize::from(channel)] |= 1 << key;
+            }
+        });
+        for (keys, ended) in self.keys.iter_mut().zip(ended) {
+            *keys &= !ended;
+        }
+    }
+
+    /// Gives `push` the change at `offset` of the expression `kind` to `value` of each note held that `pckn` names,
+    /// with the id it was started with.
+    fn express(
+        &self,
+        offset: usize,
+        pckn: Pckn,
+        kind: Expression,
+        value: f32,
+        push: &mut impl FnMut(Event<'_>) -> bool,
+    ) {
+        self.each_named(pckn, |channel, key, id| {
+            let change = NoteExpression::new(channel, key, kind, value);
+            let change = match id {
+                Some(id) => change.with_id(id),
+                None => change,
+            };
+            push(Event::new(offset, Message::Expression(change)));
+        });
+    }
 }
 
 /// Gives `push` each of the host's events in `input` that is one to the processor (`received`), in the host's order,
-/// a note off of no key or no channel as one for each note held that it names, and a choke of no key and no note id as
-/// those note offs followed by All Sound Off on each channel it names; `held` follows the notes `push` takes. Allocates
-/// nothing.
+/// a note off of no key or no channel, and an expression of a note id and no key or no channel, as one for each note
+/// held that it names, and a choke of no key and no note id as those note offs followed by All Sound Off on each channel
+/// it names; `held` follows the notes `push` takes. Allocates nothing.
 pub(crate) fn receive(
     input: &InputEvents,
     held: &mut Held,
@@ -334,6 +383,12 @@ pub(crate) fn receive(
                     push(Event::new(offset, off));
                 }
             }
+            Some(Received::Express {
+                offset,
+                pckn,
+                kind,
+                value,
+            }) => held.express(offset, pckn, kind, value, &mut push),
             None => {}
         }
     }
@@ -576,6 +631,41 @@ mod tests {
         ];
         expected.extend((0..16).map(|channel| sound_off(4, channel)));
         assert_eq!(events, expected);
+    }
+
+    #[test]
+    fn an_expression_of_a_note_id_alone_reaches_the_note_held_of_that_id() {
+        let tuning =
+            |offset, pckn| NoteExpressionEvent::new(offset, pckn, NoteExpressionType::Tuning, 2.0);
+        let mut input = EventBuffer::new();
+        input.push(&NoteOnEvent::new(0, pckn(2, 60, 11), 1.0));
+        input.push(&NoteOnEvent::new(0, pckn(2, 61, 12), 1.0));
+        input.push(&tuning(1, pckn(-1, -1, 11)));
+        input.push(&tuning(2, pckn(2, -1, 12)));
+        // A note of no id held, of a channel it does not hold, and of every note: none reached.
+        input.push(&tuning(3, pckn(-1, -1, 13)));
+        input.push(&tuning(3, pckn(3, -1, 12)));
+        input.push(&tuning(3, pckn(-1, -1, -1)));
+        // A note no longer held.
+        input.push(&NoteOffEvent::new(4, pckn(2, 60, 11), 0.0));
+        input.push(&tuning(5, pckn(-1, -1, 11)));
+        let mut received = Room::new();
+        let mut held = Held::new();
+        receive(&input.as_input(), &mut held, |event| received.push(event));
+        let changes: Vec<_> = received
+            .events()
+            .iter()
+            .filter(|event| matches!(event.message, Message::Expression(_)))
+            .collect();
+        let change = |offset, key, id| {
+            Event::new(
+                offset,
+                Message::Expression(
+                    NoteExpression::new(2, key, Expression::Tuning, 2.0).with_id(id),
+                ),
+            )
+        };
+        assert_eq!(changes, [change(1, 60, 11), change(2, 61, 12)]);
     }
 
     #[test]
