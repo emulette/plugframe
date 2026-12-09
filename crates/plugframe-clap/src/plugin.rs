@@ -50,7 +50,6 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
     fn declare_extensions(builder: &mut PluginExtensions<Self>, _shared: Option<&Shared<'_, P>>) {
         builder
             .register::<PluginAudioPorts>()
-            .register::<PluginConfigurableAudioPorts>()
             .register::<PluginParams>()
             .register::<PluginState>()
             .register::<PluginStateContext>()
@@ -60,6 +59,9 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
             .register::<PluginGui>()
             .register::<PluginPresetLoad>()
             .register::<PluginSurround>();
+        if ports::Ports::of::<P>().configurable() {
+            builder.register::<PluginConfigurableAudioPorts>();
+        }
         if P::SIDECHAIN {
             builder.register::<PluginAudioPortsActivation>();
         }

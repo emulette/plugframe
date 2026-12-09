@@ -3,8 +3,8 @@
 //! stereo or one of the layouts of the plugin's pairs. An instrument has no main input, its key's port coming first,
 //! and a MIDI effect no audio port at all. Each layout but mono and stereo is a surround port, whose channel map, given
 //! through the surround extension, is the layout's speakers in plugframe's order; 9.1.6, whose wide speakers CLAP
-//! lacks, is none. The host configures the ports while the plugin is inactive; until it does, they are of the pair
-//! plugframe gives a host that chooses none. The host may turn the key's port off while the plugin is inactive, as it
+//! lacks, is none. The host configures the ports while the plugin is inactive, a MIDI effect's not at all; until it
+//! does, they are of the pair plugframe gives a host that chooses none. The host may turn the key's port off while the plugin is inactive, as it
 //! does when no key is routed: the processor then gets none.
 
 use std::sync::atomic::Ordering;
@@ -64,6 +64,12 @@ impl Ports {
             output: shape.output,
             key: P::SIDECHAIN.then_some(if shape.input { KEY_PORT } else { 0 }),
         }
+    }
+
+    /// Whether there is a port at all, which a host may configure. A MIDI effect has none, and offering a host the
+    /// configuration of its ports would have it look for a request the plugin takes where there is none.
+    pub(crate) fn configurable(self) -> bool {
+        self.input || self.output || self.key.is_some()
     }
 
     /// How many inputs, or outputs, there are.
@@ -587,6 +593,34 @@ mod tests {
         assert!(infos::<Arpeggiator>(true).is_empty());
         assert!(infos::<Arpeggiator>(false).is_empty());
         assert_eq!(Ports::of::<Arpeggiator>().at(false, 0), None);
+    }
+
+    #[test]
+    fn only_a_plugin_with_audio_ports_offers_their_configuration() {
+        use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
+        use clap_sys::ext::audio_ports_config::CLAP_EXT_AUDIO_PORTS_CONFIG;
+        use clap_sys::ext::configurable_audio_ports::{
+            CLAP_EXT_CONFIGURABLE_AUDIO_PORTS, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT,
+        };
+
+        use crate::testing::{Arpeggiator, Effect, Synth, Vocoder, Widening, offers};
+        let configurable = [
+            CLAP_EXT_CONFIGURABLE_AUDIO_PORTS,
+            CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT,
+        ];
+        for id in configurable {
+            assert!(offers::<Effect>(id));
+            assert!(offers::<Vocoder>(id));
+            assert!(offers::<Widening>(id));
+            assert!(offers::<Synth>(id));
+            assert!(!offers::<Arpeggiator>(id), "a MIDI effect has no port");
+        }
+        assert!(
+            offers::<Arpeggiator>(CLAP_EXT_AUDIO_PORTS),
+            "none, as it says"
+        );
+        assert!(!offers::<Effect>(CLAP_EXT_AUDIO_PORTS_CONFIG));
+        assert!(!offers::<Arpeggiator>(CLAP_EXT_AUDIO_PORTS_CONFIG));
     }
 
     #[test]

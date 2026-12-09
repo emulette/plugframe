@@ -1,18 +1,23 @@
 //! What the adapter's tests share: plugins of each kind, whose processor notes what each block holds and sends the
 //! host's events back, a host that offers nothing, and the plugin's parts and process calls as such a host makes them.
 
+use std::ffi::CStr;
+use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use clack_plugin::entry::DefaultPluginFactory as _;
 use clack_plugin::events::io::EventBuffer;
-use clack_plugin::host::{HostAudioProcessorHandle, HostMainThreadHandle, HostSharedHandle};
-use clack_plugin::plugin::{PluginAudioProcessor, PluginError as ClapError};
+use clack_plugin::host::{
+    HostAudioProcessorHandle, HostInfo, HostMainThreadHandle, HostSharedHandle,
+};
+use clack_plugin::plugin::{PluginAudioProcessor, PluginError as ClapError, PluginInstance};
 use clack_plugin::process::{
     Audio, Events as ClapEvents, PluginAudioConfiguration, Process, ProcessStatus,
 };
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::host::clap_host;
+use clap_sys::plugin::clap_plugin;
 use clap_sys::version::CLAP_VERSION;
 use plugframe::{
     Block, Buses, Layout, Message, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
@@ -286,6 +291,39 @@ pub(crate) fn with_main_thread<P: ClapPlugin, R>(test: impl FnOnce(&MainThread<'
         Clap::<P>::new_main_thread(unsafe { HostMainThreadHandle::from_raw(raw) }, &shared)
             .expect(TEST_PANICS);
     test(&main_thread)
+}
+
+/// Whether a new `P`, made and initialized as the host that offers nothing makes it, offers the host the extension
+/// `id`.
+pub(crate) fn offers<P: ClapPlugin>(id: &CStr) -> bool {
+    let descriptor = Clap::<P>::get_descriptor();
+    // SAFETY: the host is a static, valid for the test.
+    let host = unsafe { HostInfo::from_raw(NonNull::from(&HOST)) };
+    // The plugin's `destroy` frees what the instance holds, as a host's call frees a plugin a factory made: the
+    // instance is not dropped as well.
+    let instance = ManuallyDrop::new(PluginInstance::new::<Clap<P>>(
+        host,
+        &descriptor,
+        Clap::<P>::new_shared,
+        Clap::<P>::new_main_thread,
+    ));
+    let plugin: *const clap_plugin = instance.as_raw();
+    // SAFETY: the plugin is clack's, valid until it is destroyed, last.
+    let (init, get_extension, destroy) = unsafe {
+        (
+            (*plugin).init.expect(TEST_PANICS),
+            (*plugin).get_extension.expect(TEST_PANICS),
+            (*plugin).destroy.expect(TEST_PANICS),
+        )
+    };
+    // SAFETY: clack's functions of the plugin it made, called on the test's thread, its main thread, with a
+    // nul-terminated id, the plugin destroyed once and used no more.
+    unsafe {
+        assert!(init(plugin), "{}", TEST_PANICS);
+        let offered = !get_extension(plugin, id.as_ptr()).is_null();
+        destroy(plugin);
+        offered
+    }
 }
 
 /// Runs `test` with a new `P` activated by the host that offers nothing, in blocks of up to 64 frames.
