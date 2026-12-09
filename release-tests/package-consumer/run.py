@@ -160,8 +160,10 @@ def old_cargo_plugframe_refused(effect: Path, env: dict[str, str]) -> None:
 
 
 def parsed(text: str) -> tuple[int, ...]:
-    """The version `text`, as `0.2.1`, as numbers to compare."""
-    return tuple(int(part) for part in text.split("."))
+    """The version `text`, as `0.2.1`, as numbers to compare: its major, minor and patch, without a pre-release or build
+    metadata, as `-rc.1` or `+build`."""
+    core = text.split("-", 1)[0].split("+", 1)[0]
+    return tuple(int(part) for part in core.split("."))
 
 
 def installed_version(tools: Path, package: str) -> str:
