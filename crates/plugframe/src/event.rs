@@ -1,0 +1,727 @@
+//! Notes and MIDI as a block holds them: the events the host gives a plugin that takes them, and those a plugin that
+//! sends them gives the host, each at a frame of the block.
+//!
+//! A block's events are held in room made before processing starts, so that neither taking nor sending one allocates:
+//! at most `MAX_BLOCK_EVENTS` events and `MAX_BLOCK_SYSEX` bytes of system exclusive data a block, either way. An event
+//! past them is dropped and counted.
+
+use std::fmt;
+use std::ops::RangeInclusive;
+
+/// The most events a block holds, the host's to the plugin and the plugin's to the host each.
+pub const MAX_BLOCK_EVENTS: usize = 4096;
+/// The most bytes of system exclusive data a block's events hold, the host's to the plugin and the plugin's to the host
+/// each.
+pub const MAX_BLOCK_SYSEX: usize = 64 * 1024;
+
+/// A note, or a MIDI message, at a frame of a block.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct Event<'a> {
+    /// The frame it comes at, from the block's first.
+    pub offset: usize,
+    /// What it is.
+    pub message: Message<'a>,
+}
+
+impl<'a> Event<'a> {
+    /// `message` at frame `offset` of the block.
+    pub const fn new(offset: usize, message: Message<'a>) -> Self {
+        Self { offset, message }
+    }
+}
+
+/// What an event says. Channels are 0 to 15, keys, controllers and programs 0 to 127, as MIDI numbers them; values
+/// are in the ranges each variant gives, which MIDI's 7-bit and 14-bit values map onto.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum Message<'a> {
+    /// A note starts.
+    NoteOn(Note),
+    /// A note ends; its velocity is how it is released.
+    NoteOff(Note),
+    /// A change of one expression of the notes it addresses: MIDI's poly pressure is `Expression::Pressure`.
+    Expression(NoteExpression),
+    /// A controller of a channel changes.
+    ControlChange {
+        /// The channel.
+        channel: u8,
+        /// The controller.
+        controller: u8,
+        /// Its value, 0 to 1: MIDI's 0 to 127.
+        value: f32,
+    },
+    /// The pressure on a channel's keys, all of them as one, changes.
+    ChannelPressure {
+        /// The channel.
+        channel: u8,
+        /// The pressure, 0 to 1: MIDI's 0 to 127.
+        pressure: f32,
+    },
+    /// A channel's pitch bends.
+    PitchBend {
+        /// The channel.
+        channel: u8,
+        /// How far, -1 to 1, 0 not bent: MIDI's 14-bit value less its centre, 8192, over 8192.
+        value: f32,
+    },
+    /// A channel changes its program.
+    ProgramChange {
+        /// The channel.
+        channel: u8,
+        /// The program.
+        program: u8,
+    },
+    /// A whole system exclusive message, from its F0 to its F7.
+    SysEx(&'a [u8]),
+}
+
+/// A note: its key on its channel, how hard it is played or released, and the id a host that tells notes apart by it
+/// gives.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct Note {
+    /// The id the host gives the note, which its expressions and its end name; `None` where it gives none, as MIDI
+    /// does, and the note is its key on its channel.
+    pub id: Option<u32>,
+    /// The channel.
+    pub channel: u8,
+    /// The key.
+    pub key: u8,
+    /// How hard it is played or released, 0 to 1: MIDI's 0 to 127.
+    pub velocity: f32,
+}
+
+impl Note {
+    /// `key` on `channel` at `velocity`, without an id.
+    pub const fn new(channel: u8, key: u8, velocity: f32) -> Self {
+        Self {
+            id: None,
+            channel,
+            key,
+            velocity,
+        }
+    }
+
+    /// The note with the host's id `id`.
+    pub const fn with_id(mut self, id: u32) -> Self {
+        self.id = Some(id);
+        self
+    }
+}
+
+/// A change of one expression of a note, or of every note of a key on a channel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct NoteExpression {
+    /// The id of the note it changes; `None` for every note of its key on its channel.
+    pub id: Option<u32>,
+    /// The channel.
+    pub channel: u8,
+    /// The key.
+    pub key: u8,
+    /// The expression it changes.
+    pub kind: Expression,
+    /// The expression's new value, in its range (`Expression::range`).
+    pub value: f32,
+}
+
+impl NoteExpression {
+    /// `kind` of `key` on `channel` changing to `value`, for every note of the key.
+    pub const fn new(channel: u8, key: u8, kind: Expression, value: f32) -> Self {
+        Self {
+            id: None,
+            channel,
+            key,
+            kind,
+            value,
+        }
+    }
+
+    /// The change for the note of the host's id `id` alone.
+    pub const fn with_id(mut self, id: u32) -> Self {
+        self.id = Some(id);
+        self
+    }
+}
+
+/// An expression of a single note, in CLAP's ranges, which VST3's note expressions map onto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Expression {
+    /// Its gain, linear, 0 to 4: 1 leaves it as played.
+    Volume,
+    /// Where it sits between the speakers, 0 to 1: 0 left, 0.5 centre, 1 right.
+    Pan,
+    /// How far it is tuned off its key, -120 to 120 semitones.
+    Tuning,
+    /// How much vibrato it has, 0 to 1.
+    Vibrato,
+    /// Its expression, as a controller's, 0 to 1.
+    Expression,
+    /// How bright it sounds, 0 to 1.
+    Brightness,
+    /// How hard its key is pressed, 0 to 1: MIDI's poly pressure.
+    Pressure,
+}
+
+impl Expression {
+    /// The range of the expression's values.
+    pub fn range(self) -> RangeInclusive<f32> {
+        match self {
+            Self::Volume => 0.0..=4.0,
+            Self::Tuning => -120.0..=120.0,
+            Self::Pan | Self::Vibrato | Self::Expression | Self::Brightness | Self::Pressure => {
+                0.0..=1.0
+            }
+        }
+    }
+}
+
+/// An event as a buffer holds it: its system exclusive data, if any, as the place of its bytes among the buffer's.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Record {
+    offset: usize,
+    message: Stored,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Stored {
+    Message(Message<'static>),
+    SysEx { start: usize, len: usize },
+}
+
+impl Record {
+    fn sysex_start(&self) -> Option<usize> {
+        match self.message {
+            Stored::SysEx { start, .. } => Some(start),
+            Stored::Message(_) => None,
+        }
+    }
+}
+
+/// `message` borrowing nothing; `None` for system exclusive data, which a buffer holds apart.
+fn owned(message: Message<'_>) -> Option<Message<'static>> {
+    Some(match message {
+        Message::NoteOn(note) => Message::NoteOn(note),
+        Message::NoteOff(note) => Message::NoteOff(note),
+        Message::Expression(expression) => Message::Expression(expression),
+        Message::ControlChange {
+            channel,
+            controller,
+            value,
+        } => Message::ControlChange {
+            channel,
+            controller,
+            value,
+        },
+        Message::ChannelPressure { channel, pressure } => {
+            Message::ChannelPressure { channel, pressure }
+        }
+        Message::PitchBend { channel, value } => Message::PitchBend { channel, value },
+        Message::ProgramChange { channel, program } => Message::ProgramChange { channel, program },
+        Message::SysEx(_) => return None,
+    })
+}
+
+/// A block's events in the order of their offsets, earlier first; events at one offset in the order they came.
+#[derive(Clone, Copy)]
+pub struct Events<'a> {
+    records: &'a [Record],
+    sysex: &'a [u8],
+    /// Taken from each record's offset, for a part of the block the records' offsets count from the start of.
+    base: usize,
+    /// The most an offset is: the last frame of the part, where records at or past its end go.
+    last: usize,
+}
+
+impl<'a> Events<'a> {
+    /// No events.
+    pub const fn empty() -> Self {
+        Self {
+            records: &[],
+            sysex: &[],
+            base: 0,
+            last: usize::MAX,
+        }
+    }
+
+    /// How many events there are.
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    /// The events, in order. Allocates nothing.
+    pub fn iter(&self) -> EventsIter<'a> {
+        EventsIter { events: *self }
+    }
+
+    fn event(&self, record: &Record) -> Event<'a> {
+        let offset = record.offset.saturating_sub(self.base).min(self.last);
+        let message = match record.message {
+            Stored::Message(message) => message,
+            Stored::SysEx { start, len } => {
+                Message::SysEx(self.sysex.get(start..start + len).unwrap_or_default())
+            }
+        };
+        Event { offset, message }
+    }
+}
+
+impl Default for Events<'_> {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl fmt::Debug for Events<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl<'a> IntoIterator for Events<'a> {
+    type Item = Event<'a>;
+    type IntoIter = EventsIter<'a>;
+
+    fn into_iter(self) -> EventsIter<'a> {
+        self.iter()
+    }
+}
+
+impl<'a> IntoIterator for &Events<'a> {
+    type Item = Event<'a>;
+    type IntoIter = EventsIter<'a>;
+
+    fn into_iter(self) -> EventsIter<'a> {
+        self.iter()
+    }
+}
+
+/// The events of `Events`, in order.
+#[derive(Clone)]
+pub struct EventsIter<'a> {
+    events: Events<'a>,
+}
+
+impl<'a> Iterator for EventsIter<'a> {
+    type Item = Event<'a>;
+
+    fn next(&mut self) -> Option<Event<'a>> {
+        let (first, rest) = self.events.records.split_first()?;
+        let event = self.events.event(first);
+        self.events.records = rest;
+        Some(event)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.events.len();
+        (len, Some(len))
+    }
+}
+
+impl DoubleEndedIterator for EventsIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let (last, rest) = self.events.records.split_last()?;
+        let event = self.events.event(last);
+        self.events.records = rest;
+        Some(event)
+    }
+}
+
+impl ExactSizeIterator for EventsIter<'_> {}
+
+/// Room for a block's events, made before processing starts: at most `MAX_BLOCK_EVENTS` events and `MAX_BLOCK_SYSEX`
+/// bytes of system exclusive data, kept in the order of their offsets. Nothing allocates after it is made.
+pub struct EventBuffer {
+    records: Vec<Record>,
+    sysex: Vec<u8>,
+    dropped: usize,
+}
+
+impl EventBuffer {
+    /// An empty buffer, with room for `MAX_BLOCK_EVENTS` events and `MAX_BLOCK_SYSEX` bytes. Allocates; make it before
+    /// processing starts.
+    pub fn new() -> Self {
+        Self {
+            records: Vec::with_capacity(MAX_BLOCK_EVENTS),
+            sysex: Vec::with_capacity(MAX_BLOCK_SYSEX),
+            dropped: 0,
+        }
+    }
+
+    /// Adds `event` after those of its offset or an earlier one; whether it fits. One past `MAX_BLOCK_EVENTS`, or whose
+    /// system exclusive data would take the bytes past `MAX_BLOCK_SYSEX`, is dropped and counted (`dropped`).
+    /// Allocates nothing.
+    pub fn push(&mut self, event: Event<'_>) -> bool {
+        if self.records.len() >= MAX_BLOCK_EVENTS {
+            self.dropped += 1;
+            return false;
+        }
+        let index = self
+            .records
+            .partition_point(|record| record.offset <= event.offset);
+        let message = match owned(event.message) {
+            Some(message) => Stored::Message(message),
+            None => {
+                let Message::SysEx(bytes) = event.message else {
+                    return false;
+                };
+                if bytes.len() > MAX_BLOCK_SYSEX - self.sysex.len() {
+                    self.dropped += 1;
+                    return false;
+                }
+                // The bytes stay in the order of the records, so that those of the earliest go first as they leave.
+                let start = self.records[index..]
+                    .iter()
+                    .find_map(Record::sysex_start)
+                    .unwrap_or(self.sysex.len());
+                let held = self.sysex.len();
+                self.sysex.resize(held + bytes.len(), 0);
+                self.sysex.copy_within(start..held, start + bytes.len());
+                self.sysex[start..start + bytes.len()].copy_from_slice(bytes);
+                for record in &mut self.records[index..] {
+                    if let Stored::SysEx { start, .. } = &mut record.message {
+                        *start += bytes.len();
+                    }
+                }
+                Stored::SysEx {
+                    start,
+                    len: bytes.len(),
+                }
+            }
+        };
+        self.records.insert(
+            index,
+            Record {
+                offset: event.offset,
+                message,
+            },
+        );
+        true
+    }
+
+    /// Empties the buffer, its count of dropped events too. Allocates nothing.
+    pub fn clear(&mut self) {
+        self.records.clear();
+        self.sysex.clear();
+        self.dropped = 0;
+    }
+
+    /// The events, in the order of their offsets.
+    pub fn events(&self) -> Events<'_> {
+        self.window(0..self.records.len(), 0, usize::MAX)
+    }
+
+    /// How many events were dropped since the buffer was made or cleared, as there was no room for them.
+    pub fn dropped(&self) -> usize {
+        self.dropped
+    }
+
+    /// The events at `indices`, their offsets less `base` and at most `last`.
+    pub(crate) fn window(
+        &self,
+        indices: std::ops::Range<usize>,
+        base: usize,
+        last: usize,
+    ) -> Events<'_> {
+        Events {
+            records: self.records.get(indices).unwrap_or_default(),
+            sysex: &self.sysex,
+            base,
+            last,
+        }
+    }
+}
+
+impl Default for EventBuffer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for EventBuffer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("EventBuffer")
+            .field("events", &self.events())
+            .field("dropped", &self.dropped)
+            .finish()
+    }
+}
+
+/// A 7-bit MIDI value for `value`, 0 to 1.
+fn seven_bit(value: f32) -> u8 {
+    (value * 127.0).round().clamp(0.0, 127.0) as u8
+}
+
+/// The three bytes of the MIDI message `message` is, for a format whose events are MIDI; the third is 0 for a message
+/// of two, a program change or a channel pressure. `None` for what MIDI's channel messages cannot say: system
+/// exclusive data, an expression other than pressure, one of a single note's id, and a channel, key, controller or
+/// program out of MIDI's range. A note on's velocity is at least 1, as MIDI's note on of velocity 0 is a note off.
+pub fn to_midi(message: &Message<'_>) -> Option<[u8; 3]> {
+    let status = |kind: u8, channel: u8| (channel < 16).then_some(kind | channel);
+    let data = |byte: u8| (byte < 128).then_some(byte);
+    Some(match *message {
+        Message::NoteOn(note) => [
+            status(0x90, note.channel)?,
+            data(note.key)?,
+            seven_bit(note.velocity).max(1),
+        ],
+        Message::NoteOff(note) => [
+            status(0x80, note.channel)?,
+            data(note.key)?,
+            seven_bit(note.velocity),
+        ],
+        Message::Expression(expression) => {
+            if expression.kind != Expression::Pressure || expression.id.is_some() {
+                return None;
+            }
+            [
+                status(0xA0, expression.channel)?,
+                data(expression.key)?,
+                seven_bit(expression.value),
+            ]
+        }
+        Message::ControlChange {
+            channel,
+            controller,
+            value,
+        } => [status(0xB0, channel)?, data(controller)?, seven_bit(value)],
+        Message::ProgramChange { channel, program } => [status(0xC0, channel)?, data(program)?, 0],
+        Message::ChannelPressure { channel, pressure } => {
+            [status(0xD0, channel)?, seven_bit(pressure), 0]
+        }
+        Message::PitchBend { channel, value } => {
+            let bent = (value * 8192.0 + 8192.0).round().clamp(0.0, 16383.0) as u16;
+            [
+                status(0xE0, channel)?,
+                (bent & 0x7F) as u8,
+                (bent >> 7) as u8,
+            ]
+        }
+        Message::SysEx(_) => return None,
+    })
+}
+
+/// The event MIDI's channel message `bytes` is, status 0x80 to 0xEF and its one or two data bytes: a note on of
+/// velocity 0 is a note off of velocity 0, and poly pressure `Expression::Pressure` for every note of its key. `None`
+/// for anything else, as a system message (a clock, a start), running status, or bytes too few or out of range.
+pub fn from_midi(bytes: &[u8]) -> Option<Message<'static>> {
+    let (&status, data) = bytes.split_first()?;
+    let channel = status & 0x0F;
+    let byte = |index: usize| data.get(index).copied().filter(|&byte| byte < 128);
+    let value = |index: usize| byte(index).map(|byte| f32::from(byte) / 127.0);
+    Some(match status & 0xF0 {
+        0x80 => Message::NoteOff(Note::new(channel, byte(0)?, value(1)?)),
+        0x90 => {
+            let note = Note::new(channel, byte(0)?, value(1)?);
+            if byte(1)? == 0 {
+                Message::NoteOff(note)
+            } else {
+                Message::NoteOn(note)
+            }
+        }
+        0xA0 => Message::Expression(NoteExpression::new(
+            channel,
+            byte(0)?,
+            Expression::Pressure,
+            value(1)?,
+        )),
+        0xB0 => Message::ControlChange {
+            channel,
+            controller: byte(0)?,
+            value: value(1)?,
+        },
+        0xC0 => Message::ProgramChange {
+            channel,
+            program: byte(0)?,
+        },
+        0xD0 => Message::ChannelPressure {
+            channel,
+            pressure: value(0)?,
+        },
+        0xE0 => {
+            let bent = u16::from(byte(0)?) | u16::from(byte(1)?) << 7;
+            Message::PitchBend {
+                channel,
+                value: (f32::from(bent) - 8192.0) / 8192.0,
+            }
+        }
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note_on(offset: usize, key: u8) -> Event<'static> {
+        Event::new(offset, Message::NoteOn(Note::new(0, key, 1.0)))
+    }
+
+    #[test]
+    fn a_buffer_keeps_its_events_in_order_and_those_at_one_offset_as_they_came() {
+        let mut buffer = EventBuffer::new();
+        for (offset, key) in [(4, 1), (2, 2), (4, 3), (0, 4), (2, 5)] {
+            assert!(buffer.push(note_on(offset, key)));
+        }
+        let keys: Vec<(usize, u8)> = buffer
+            .events()
+            .iter()
+            .map(|event| match event.message {
+                Message::NoteOn(note) => (event.offset, note.key),
+                _ => (event.offset, 0),
+            })
+            .collect();
+        assert_eq!(keys, [(0, 4), (2, 2), (2, 5), (4, 1), (4, 3)]);
+        buffer.clear();
+        assert!(buffer.events().is_empty());
+    }
+
+    #[test]
+    fn system_exclusive_data_keeps_its_bytes_wherever_its_event_goes() {
+        let mut buffer = EventBuffer::new();
+        assert!(buffer.push(Event::new(8, Message::SysEx(&[0xF0, 1, 0xF7]))));
+        assert!(buffer.push(Event::new(2, Message::SysEx(&[0xF0, 2, 2, 0xF7]))));
+        assert!(buffer.push(note_on(5, 60)));
+        assert!(buffer.push(Event::new(9, Message::SysEx(&[0xF0, 3, 0xF7]))));
+        let held: Vec<Event<'_>> = buffer.events().iter().collect();
+        assert_eq!(
+            held,
+            [
+                Event::new(2, Message::SysEx(&[0xF0, 2, 2, 0xF7])),
+                note_on(5, 60),
+                Event::new(8, Message::SysEx(&[0xF0, 1, 0xF7])),
+                Event::new(9, Message::SysEx(&[0xF0, 3, 0xF7])),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_event_past_the_room_is_dropped_and_counted() {
+        let mut buffer = EventBuffer::new();
+        for _ in 0..MAX_BLOCK_EVENTS {
+            assert!(buffer.push(note_on(0, 60)));
+        }
+        assert!(!buffer.push(note_on(0, 61)));
+        assert_eq!(
+            (buffer.events().len(), buffer.dropped()),
+            (MAX_BLOCK_EVENTS, 1)
+        );
+        buffer.clear();
+        let large = vec![0u8; MAX_BLOCK_SYSEX];
+        assert!(buffer.push(Event::new(0, Message::SysEx(&large))));
+        assert!(!buffer.push(Event::new(0, Message::SysEx(&[0xF0, 0xF7]))));
+        assert_eq!(buffer.dropped(), 1);
+        assert!(
+            buffer.push(note_on(0, 60)),
+            "an event without data still fits"
+        );
+    }
+
+    #[test]
+    fn midi_s_channel_messages_convert_both_ways() {
+        let messages = [
+            Message::NoteOn(Note::new(3, 60, 100.0 / 127.0)),
+            Message::NoteOff(Note::new(3, 60, 0.0)),
+            Message::Expression(NoteExpression::new(1, 64, Expression::Pressure, 1.0)),
+            Message::ControlChange {
+                channel: 15,
+                controller: 7,
+                value: 0.0,
+            },
+            Message::ProgramChange {
+                channel: 0,
+                program: 12,
+            },
+            Message::ChannelPressure {
+                channel: 2,
+                pressure: 64.0 / 127.0,
+            },
+            Message::PitchBend {
+                channel: 0,
+                value: 0.0,
+            },
+            Message::PitchBend {
+                channel: 0,
+                value: -1.0,
+            },
+        ];
+        let bytes = [
+            [0x93, 60, 100],
+            [0x83, 60, 0],
+            [0xA1, 64, 127],
+            [0xBF, 7, 0],
+            [0xC0, 12, 0],
+            [0xD2, 64, 0],
+            [0xE0, 0, 64],
+            [0xE0, 0, 0],
+        ];
+        for (message, bytes) in messages.iter().zip(bytes) {
+            assert_eq!(to_midi(message), Some(bytes), "{message:?}");
+            assert_eq!(from_midi(&bytes).as_ref(), Some(message), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn midi_s_edges_convert_as_midi_means_them() {
+        assert_eq!(
+            from_midi(&[0x90, 60, 0]),
+            Some(Message::NoteOff(Note::new(0, 60, 0.0))),
+            "a note on of velocity 0 ends the note"
+        );
+        assert_eq!(
+            to_midi(&Message::NoteOn(Note::new(0, 60, 0.0))),
+            Some([0x90, 60, 1]),
+            "a note on stays one"
+        );
+        assert_eq!(
+            to_midi(&Message::PitchBend {
+                channel: 0,
+                value: 1.0
+            }),
+            Some([0xE0, 0x7F, 0x7F])
+        );
+        assert_eq!(
+            to_midi(&Message::ControlChange {
+                channel: 0,
+                controller: 1,
+                value: 2.0
+            }),
+            Some([0xB0, 1, 127]),
+            "clamped"
+        );
+        for refused in [
+            Message::NoteOn(Note::new(16, 60, 1.0)),
+            Message::NoteOn(Note::new(0, 128, 1.0)),
+            Message::Expression(NoteExpression::new(0, 60, Expression::Tuning, 1.0)),
+            Message::Expression(NoteExpression::new(0, 60, Expression::Pressure, 1.0).with_id(3)),
+            Message::SysEx(&[0xF0, 0xF7]),
+        ] {
+            assert_eq!(to_midi(&refused), None, "{refused:?}");
+        }
+        for refused in [
+            &[0xF8][..],
+            &[0xFA],
+            &[0x40, 0x40],
+            &[0x90, 60],
+            &[0x90, 200, 1],
+            &[],
+        ] {
+            assert_eq!(from_midi(refused), None, "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn each_expression_has_its_range() {
+        assert_eq!(Expression::Volume.range(), 0.0..=4.0);
+        assert_eq!(Expression::Tuning.range(), -120.0..=120.0);
+        assert_eq!(Expression::Pan.range(), 0.0..=1.0);
+    }
+}

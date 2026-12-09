@@ -7,6 +7,7 @@ mod instance;
 mod setup;
 mod timer;
 
+pub use crate::event::{from_midi, to_midi};
 pub use crate::notifier::Notices;
 pub use audio_slot::AudioSlot;
 pub use instance::{Active, Instance, Restored};

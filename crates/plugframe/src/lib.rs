@@ -19,6 +19,7 @@ mod bypass;
 mod denormals;
 mod editor;
 mod errors;
+mod event;
 mod layout;
 pub mod logging;
 mod notifier;
@@ -42,6 +43,10 @@ pub use block::{Block, FrameRate, TimeSignature, Timecode, Transport};
 pub use bypass::{Bypassable, ResetRequest};
 pub use editor::{
     Editor, EditorContext, HostEdits, NoHost, OpenEditor, ParentWindow, ResizeLimits,
+};
+pub use event::{
+    Event, EventBuffer, Events, EventsIter, Expression, MAX_BLOCK_EVENTS, MAX_BLOCK_SYSEX, Message,
+    Note, NoteExpression,
 };
 pub use layout::{Layout, Speaker};
 pub use notifier::{HostNotifier, Notice};

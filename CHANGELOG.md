@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Notes and MIDI as a block holds them: `Event`, `Message`, `Note`, `NoteExpression` and `Expression`, and `EventBuffer`, room for a block's events made before processing, which keeps them in order and never allocates after: at most `MAX_BLOCK_EVENTS` events and `MAX_BLOCK_SYSEX` bytes of system exclusive data, past which an event is dropped and counted. `Events` reads them.
+
 ## [0.2.1] - 2026-12-09
 
 ### Added
