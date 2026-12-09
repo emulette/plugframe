@@ -544,9 +544,7 @@ impl Renderer {
                 if self.gpu.removed() {
                     return Err(refused);
                 }
-                log::warn!(
-                    "Direct3D refused the editor's texture {id:?}, which is drawn without: {refused}"
-                );
+                log::warn!("{} ({id:?}): {refused}", super::errors::TEXTURE_REFUSED);
                 self.kept.remove(&id);
             }
         }

@@ -810,7 +810,7 @@ impl<S: 'static> EditorWindow<S> {
         if self.cursor.replace(cursor) != cursor
             && let Err(error) = self.window.set_mouse_cursor(cursor)
         {
-            log::warn!("The editor's cursor is not shown: {error}");
+            log::warn!("{}: {error}", errors::CURSOR_NOT_SHOWN);
         }
         // A frame the renderer fails still does what it asked for, as a menu a click opened: the click is spent.
         if let Err(failed) = self.renderer.borrow_mut().render(

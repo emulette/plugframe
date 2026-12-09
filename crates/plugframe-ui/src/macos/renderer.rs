@@ -279,10 +279,18 @@ impl Renderer {
         let egui::ImageData::Color(image) = &delta.image;
         let origin = match delta.pos {
             Some([x, y]) => {
-                let texture = self.textures.get(&id).ok_or(NoMetal)?;
+                // A texture whose setting failed is drawn without, as that frame told; its patches go.
+                let Some(texture) = self.textures.get(&id) else {
+                    return Ok(());
+                };
+                if x + width > texture.texture.width() || y + height > texture.texture.height() {
+                    return Err(NoMetal);
+                }
                 (x, y, &texture.texture)
             }
             None => {
+                // A texture set again that cannot be made goes, so that no patch of its new size reaches the old one.
+                self.textures.remove(&id);
                 // SAFETY: a 2D texture descriptor of a format and size the device takes.
                 let descriptor = unsafe {
                     MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
@@ -318,7 +326,7 @@ impl Renderer {
         };
         let pointer = NonNull::from(bytes).cast::<c_void>();
         // SAFETY: `bytes` holds `width` × `height` texels of 4 bytes, rows packed, and the region lies within the
-        // texture: egui sends patches within the texture it set before.
+        // texture: a new one is as large, and a patch was checked against the one it patches.
         unsafe {
             texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
                 region,

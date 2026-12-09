@@ -7,6 +7,7 @@ pub(crate) const TITLE: &str = "plugframe editor";
 pub(crate) const EDITOR_NOT_OPENED: &str = "the editor did not open";
 pub(crate) const EDITOR_NOT_DRAWN: &str = "the editor could not draw a frame";
 pub(crate) const EDITOR_NOT_RESIZED: &str = "the editor's window did not resize";
+pub(crate) const CURSOR_NOT_SHOWN: &str = "the editor's cursor is not shown";
 const RESIZE_REFUSED: &str = "the host refused to resize the editor";
 #[cfg(test)]
 pub(crate) const TEST_PANICS: &str = "the test panics";
