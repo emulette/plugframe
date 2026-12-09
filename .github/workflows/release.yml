@@ -89,7 +89,8 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           version="${RELEASE_TAG#v}"
-          for crate in plugframe plugframe-vst3 plugframe-clap plugframe-glue plugframe-ui cargo-plugframe; do
+          # cargo-plugframe before plugframe-glue: a glue that asks for a newer cargo-plugframe names one already there.
+          for crate in plugframe plugframe-vst3 plugframe-clap cargo-plugframe plugframe-glue plugframe-ui; do
             if response="$(curl --fail --silent --show-error \
               --header 'User-Agent: plugframe-release (https://github.com/emulette/plugframe)' \
               "https://crates.io/api/v1/crates/$crate/versions")" &&

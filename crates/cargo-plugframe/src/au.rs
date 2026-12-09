@@ -72,6 +72,10 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Strin
             .arg(&source)
             .arg("-B")
             .arg(&cmake_build)
+            .arg(define(
+                "PF_CARGO_PLUGFRAME_VERSION",
+                glue::CARGO_PLUGFRAME_VERSION,
+            ))
             .arg(define("PF_NAME", &package.bundle_name))
             .arg(define("PF_VENDOR", &au.vendor))
             .arg(define("PF_DESCRIPTION", &au.description))

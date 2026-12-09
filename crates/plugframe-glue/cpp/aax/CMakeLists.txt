@@ -2,6 +2,7 @@
 # Rust static library. `cargo plugframe aax` builds it, passing the plugin's names, ids and version, the SDK folder, its
 # library, and where to put the bundle.
 cmake_minimum_required(VERSION 3.19)
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cargo-plugframe.cmake)
 foreach(variable PF_NAME PF_VENDOR PF_BUNDLE_ID PF_VERSION PF_AAX_MANUFACTURER PF_AAX_PRODUCT PF_AAX_CATEGORY
                  PF_EFFECT_ID PF_ANALYSIS_EFFECT_ID PF_RUST_LIBRARY AAX_SDK_DIR)
 	if(NOT ${variable})

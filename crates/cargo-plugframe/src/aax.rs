@@ -175,6 +175,10 @@ pub(crate) fn build(
             .arg(&source)
             .arg("-B")
             .arg(&cmake_build)
+            .arg(define(
+                "PF_CARGO_PLUGFRAME_VERSION",
+                glue::CARGO_PLUGFRAME_VERSION,
+            ))
             .arg(define("PF_NAME", &package.bundle_name))
             .arg(define(
                 "PF_COPYRIGHT",

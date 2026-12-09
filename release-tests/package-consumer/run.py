@@ -4,7 +4,9 @@
 By default, from the packaged crates, before a release: packages the six published crates, unpacks them, installs
 `cargo plugframe` from its package, makes an effect from the template that depends on the packages by version (each
 version patched to its unpacked package), bundles it, on macOS as an Audio Unit too, and runs `plughost check` on each
-bundle. Run from a checkout, after the verify script installed plughost's command in `target/plughost`.
+bundle. On macOS it then builds the Audio Unit with the first release of cargo-plugframe of the workspace's minor
+version, which says no version of its own to the glue, and sees the glue's build stop and name the cargo-plugframe to
+install. Run from a checkout, after the verify script installed plughost's command in `target/plughost`.
 
 With `--published`, from crates.io, after a release: makes the effect from the template on the current releases of the
 workspace's minor version, installs `cargo plugframe` and plughost's command from crates.io, and runs the template's
@@ -13,6 +15,7 @@ own CI steps on it: the bundles in release, the format validators, `plughost che
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -28,6 +31,10 @@ MACOS = sys.platform == "darwin"
 EXE = ".exe" if os.name == "nt" else ""
 # The plughost the template's CI installs.
 PLUGHOST_VERSION = "0.3.0"
+# A cargo-plugframe too old to say its version to the glue's build.
+OLD_CARGO_PLUGFRAME = "0.2.0"
+# What the glue's build says when the cargo-plugframe that runs it is too old.
+OLD_CARGO_PLUGFRAME_REFUSED = "install a newer one with `cargo install cargo-plugframe"
 
 
 def run(command: list[str], cwd: Path, env: dict[str, str] | None = None) -> None:
@@ -117,7 +124,27 @@ def packaged() -> None:
     if MACOS:
         run(["cargo", "plugframe", "au"], effect, env)
         run([str(plughost), "check", str(bundles / "My Effect.component")], effect)
+        old_cargo_plugframe_refused(effect, env)
     print("The packaged crates build a plugin that passes plughost check.")
+
+
+def old_cargo_plugframe_refused(effect: Path, env: dict[str, str]) -> None:
+    """Builds `effect`'s Audio Unit with a cargo-plugframe too old for its glue, and fails unless the glue's build stops
+    and says what to install."""
+    old = WORK / "old-tools"
+    run(["cargo", "install", "--locked", "cargo-plugframe", "--version", f"={OLD_CARGO_PLUGFRAME}", "--root", str(old)],
+        WORK, tools_env(old))
+    command = ["cargo", "plugframe", "au"]
+    print("> " + " ".join(command) + f" (cargo-plugframe {OLD_CARGO_PLUGFRAME})", flush=True)
+    env = dict(env, PATH=str(old / "bin") + os.pathsep + env["PATH"])
+    built = subprocess.run(command, cwd=effect, env=env, capture_output=True, text=True)
+    output = built.stdout + built.stderr
+    # CMake wraps its messages' lines.
+    if built.returncode == 0 or OLD_CARGO_PLUGFRAME_REFUSED not in " ".join(output.split()):
+        print(output)
+        sys.exit(f"cargo-plugframe {OLD_CARGO_PLUGFRAME} built the glue, or its build stopped without naming the "
+                 "cargo-plugframe to install")
+    print(f"cargo-plugframe {OLD_CARGO_PLUGFRAME} is refused, as the glue's build says.")
 
 
 def published() -> None:
@@ -141,8 +168,24 @@ def published() -> None:
     print(f"The template on crates.io's plugframe {minor} passes its CI's checks.")
 
 
+def writable_removed(function, path: str, _error) -> None:
+    """Removes `path` again, made writable: Windows refuses to remove a read-only file, as git writes its packs."""
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
+
+
+def remove_work() -> None:
+    """Removes the work folder of an earlier run, read-only files and all."""
+    if not WORK.exists():
+        return
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(WORK, onexc=writable_removed)
+    else:
+        shutil.rmtree(WORK, onerror=writable_removed)
+
+
 def main() -> None:
-    shutil.rmtree(WORK, ignore_errors=True)
+    remove_work()
     WORK.mkdir(parents=True)
     if sys.argv[1:] == ["--published"]:
         published()

@@ -8,6 +8,8 @@ pub(crate) const CARGO_FAILED: &str = "cargo build failed";
 pub(crate) const LIBRARY_NOT_BUILT: &str = "cargo built the package without the library its crate types name: make it a cdylib and a staticlib";
 pub(crate) const CODE_NOT_FOUR_CHARACTERS: &str =
     "a code in [package.metadata.plugframe] is not four ASCII characters";
+pub(crate) const CODE_UNQUOTABLE: &str = "a code in [package.metadata.plugframe] has ', \\, &, < or >, which the AAX build would take for another code and which breaks the AU's property list";
+pub(crate) const PLUGIN_ID_SHARED: &str = "two of the insert, audiosuite and analysis ids in [package.metadata.plugframe.aax] are the same: Pro Tools takes each for a plugin of its own";
 pub(crate) const BUNDLE_NOT_WRITTEN: &str = "the bundle could not be written";
 pub(crate) const FORMAT_UNKNOWN: &str =
     "[package.metadata.plugframe] formats names a format other than vst3 and clap";

@@ -211,7 +211,9 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
 
 impl Package {
     /// An error naming the first of the AU's and AAX's codes that is not four ASCII characters, as the AU registry and
-    /// Pro Tools take a code: a longer or shorter one would build into another code, or none.
+    /// Pro Tools take a code: a longer or shorter one would build into another code, or none; or that has a character
+    /// the AAX build's C character literal or the AU's property list would take for another; or the first AAX plugin id,
+    /// an insert's, an AudioSuite plugin's or the analysis plugin's, that another has too.
     fn check_codes(&self) -> Result<(), String> {
         let au = self.au.iter().flat_map(|au| {
             [
@@ -244,17 +246,155 @@ impl Package {
                 })
             }))
         });
-        match au.chain(aax).find(|(_, code)| {
+        let codes: Vec<(String, &String)> = au.chain(aax).collect();
+        if let Some((field, code)) = codes.iter().find(|(_, code)| {
             code.len() != 4
                 || !code
                     .bytes()
                     .all(|byte| byte.is_ascii_graphic() || byte == b' ')
         }) {
-            Some((field, code)) => Err(format!(
+            return Err(format!(
                 "{}: {field} = {code:?}",
                 errors::CODE_NOT_FOUR_CHARACTERS
-            )),
-            None => Ok(()),
+            ));
         }
+        if let Some((field, code)) = codes
+            .iter()
+            .find(|(_, code)| code.contains(['\'', '\\', '&', '<', '>']))
+        {
+            return Err(format!("{}: {field} = {code:?}", errors::CODE_UNQUOTABLE));
+        }
+        let plugins: Vec<&(String, &String)> = codes
+            .iter()
+            .filter(|(field, _)| {
+                field == "aax.analysis"
+                    || field.ends_with(".insert")
+                    || field.ends_with(".audiosuite")
+            })
+            .collect();
+        for (index, (field, code)) in plugins.iter().enumerate() {
+            if let Some((other, _)) = plugins[index + 1..].iter().find(|(_, other)| other == code) {
+                return Err(format!(
+                    "{}: {field} and {other} = {code:?}",
+                    errors::PLUGIN_ID_SHARED
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A package with `au` and `aax`, the rest as any package's.
+    fn package(au: Option<Au>, aax: Option<Aax>) -> Package {
+        Package {
+            name: "plugin".to_owned(),
+            library: "plugin".to_owned(),
+            bundle_name: "Plugin".to_owned(),
+            bundle_id: "com.example.plugin".to_owned(),
+            version: "0.1.0".to_owned(),
+            workspace_root: PathBuf::new(),
+            target_directory: PathBuf::new(),
+            formats: None,
+            copyright: None,
+            resources: Vec::new(),
+            au,
+            aax,
+        }
+    }
+
+    fn au(subtype: &str) -> Au {
+        Au {
+            subtype: subtype.to_owned(),
+            manufacturer: "Exmp".to_owned(),
+            vendor: "Example".to_owned(),
+            description: "Plugin".to_owned(),
+        }
+    }
+
+    /// Pro Tools' ids: an insert and an AudioSuite plugin for each of `layouts`' ids, and `analysis`.
+    fn aax(layouts: &[(&str, &str)], analysis: Option<&str>) -> Aax {
+        Aax {
+            manufacturer: "Exmp".to_owned(),
+            product: "Plug".to_owned(),
+            layouts: layouts
+                .iter()
+                .enumerate()
+                .map(|(index, (insert, audiosuite))| AaxLayout {
+                    name: format!("layout {index}"),
+                    insert: Some((*insert).to_owned()),
+                    audiosuite: Some((*audiosuite).to_owned()),
+                })
+                .collect(),
+            replaced: Vec::new(),
+            analysis: analysis.map(str::to_owned),
+            analysis_renders: false,
+            vendor: "Example".to_owned(),
+            category: "effect".to_owned(),
+            effect_id: "com.example.plugin".to_owned(),
+            analysis_effect_id: "com.example.plugin.analysis".to_owned(),
+            short_names: Vec::new(),
+        }
+    }
+
+    fn refused(package: &Package) -> String {
+        package.check_codes().expect_err("the codes are refused")
+    }
+
+    #[test]
+    fn codes_of_four_characters_each_and_ids_of_their_own_are_taken() {
+        let package = package(
+            Some(au("Plg1")),
+            Some(aax(&[("Pl1i", "Pl1a"), ("Pl2i", "Pl2a")], Some("Plan"))),
+        );
+        assert_eq!(package.check_codes(), Ok(()));
+    }
+
+    #[test]
+    fn a_code_another_build_would_quote_as_another_is_refused() {
+        for code in ["Pl'g", "Pl\\g", "P&lg", "<Plg", "Plg>"] {
+            let error = refused(&package(Some(au(code)), None));
+            assert!(error.starts_with(errors::CODE_UNQUOTABLE), "{error}");
+            let error = refused(&package(None, Some(aax(&[(code, "Pl1a")], None))));
+            assert!(error.contains("aax.layouts.\"layout 0\".insert"), "{error}");
+        }
+        let error = refused(&package(Some(au("Plg")), None));
+        assert!(
+            error.starts_with(errors::CODE_NOT_FOUR_CHARACTERS),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_aax_plugin_id_another_has_too_is_refused() {
+        for (layouts, analysis, fields) in [
+            (
+                &[("Pl1i", "Pl1a"), ("Pl1i", "Pl2a")][..],
+                None,
+                "aax.layouts.\"layout 0\".insert and aax.layouts.\"layout 1\".insert",
+            ),
+            (
+                &[("Pl1i", "Pl1i")][..],
+                None,
+                "aax.layouts.\"layout 0\".insert and aax.layouts.\"layout 0\".audiosuite",
+            ),
+            (
+                &[("Pl1i", "Pl1a")][..],
+                Some("Pl1a"),
+                "aax.analysis and aax.layouts.\"layout 0\".audiosuite",
+            ),
+        ] {
+            let error = refused(&package(None, Some(aax(layouts, analysis))));
+            assert!(error.starts_with(errors::PLUGIN_ID_SHARED), "{error}");
+            assert!(error.contains(fields), "{error}");
+        }
+        // The manufacturer's and the product's codes are no plugin's ids.
+        assert_eq!(
+            package(None, Some(aax(&[("Exmp", "Plug")], None))).check_codes(),
+            Ok(())
+        );
     }
 }

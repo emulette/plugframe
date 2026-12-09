@@ -14,10 +14,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - `plugframe-glue`'s C ABI between its C++ glue and its Rust library is version 11.
+- `cargo plugframe au` and `cargo plugframe aax` tell the glue's build cargo-plugframe's version, and the glue's build stops with the command that installs a newer cargo-plugframe when the one running is too old for it or says no version, as cargo-plugframe 0.2.0 does.
+- The template installs the latest cargo-plugframe 0.2 (`--version ~0.2`), in its README and its CI, so that a newer glue finds the cargo-plugframe it needs.
 - The docs of `Plugin::latency`, `Plugin::processor`, `Plugin::tail`, `Tail` and `Plugin::save` say how a latency the plugin's own state changes reaches the host, that a tail does not count the latency, and when to tell the host the state changed.
 
 ### Fixed
 
+- cargo-plugframe refuses an AU or AAX code with `'`, `\`, `&`, `<` or `>`, which the AAX build took for another code and which broke the AU's property list, and two AAX plugins of one id, an insert's, an AudioSuite plugin's or the analysis plugin's, which Pro Tools took for one plugin.
+- `cargo plugframe au` and `cargo plugframe aax` build the glue the package depends on, where a workspace's other package depends on another plugframe-glue.
 - A block's parameter values hold for all its frames, as `Block` says, while the host or the editor changes a parameter on another thread: each block reads them as it starts.
 - `Parameter::surface_steps` is at most 2,048 for a stepped parameter too, as it says; the parameter keeps its whole values.
 - CLAP: a change of a parameter that changes the latency, from the editor or the host's automation, asks the host to restart the plugin only while it is active and the latency changed, not on every move of the control.

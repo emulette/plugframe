@@ -1,7 +1,10 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      # The template's CI, which each plugin made from it copies.
+      - /template/.github/workflows
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

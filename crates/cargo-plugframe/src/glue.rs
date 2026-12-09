@@ -1,9 +1,11 @@
 //! plugframe-glue's sources, which the AU and AAX bundles are built from: those of the plugframe-glue the package
-//! depends on, wherever cargo put it, so that the C++ and the Rust library are of one version.
+//! depends on, wherever cargo put it, so that the C++ and the Rust library are of one version, though another package
+//! of the workspace depends on another plugframe-glue.
 //!
 //! The CMake build folder outlives a change of plugframe-glue, whose sources then are in another folder; CMake refuses a
 //! build folder it configured from other sources, so such a folder is removed before configuring.
 
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,6 +17,8 @@ use crate::errors;
 use crate::package::Package;
 
 const GLUE_PACKAGE: &str = "plugframe-glue";
+/// This cargo-plugframe's version, which it passes to the glue's build: a glue that needs a newer one stops there.
+pub(crate) const CARGO_PLUGFRAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The cache CMake writes in a build folder, and its line naming the sources the folder was configured from.
 const CMAKE_CACHE: &str = "CMakeCache.txt";
 const CACHED_SOURCE: &str = "CMAKE_HOME_DIRECTORY:INTERNAL=";
@@ -38,7 +42,7 @@ pub(crate) fn clear_stale_build(build: &Path, source: &Path) -> Result<(), Strin
         .map_err(|error| format!("{}: {error}", errors::CMAKE_BUILD_NOT_REMOVED))
 }
 
-/// The folder of the plugframe-glue the package depends on, as `cargo metadata` names it, with the lockfile as it is
+/// The folder of the plugframe-glue the package depends on, as `cargo metadata` resolves it, with the lockfile as it is
 /// when `build` asks for that.
 pub(crate) fn folder(package: &Package, build: &cargo::Build) -> Result<PathBuf, String> {
     let mut command = Command::new(cargo::program());
@@ -60,22 +64,95 @@ pub(crate) fn folder(package: &Package, build: &cargo::Build) -> Result<PathBuf,
     }
     let metadata: Value = serde_json::from_slice(&output.stdout)
         .map_err(|error| format!("{}: {error}", errors::METADATA_READS))?;
-    metadata["packages"]
-        .as_array()
-        .and_then(|packages| {
-            packages
-                .iter()
-                .find(|package| package["name"] == GLUE_PACKAGE)
-        })
-        .and_then(|glue| glue["manifest_path"].as_str())
+    glue_manifest(&metadata, &package.name)
         .and_then(|manifest| Path::new(manifest).parent())
         .map(Path::to_path_buf)
         .ok_or_else(|| errors::GLUE_NOT_FOUND.to_owned())
 }
 
+/// The manifest of the plugframe-glue the workspace's package `name` depends on, in `cargo metadata`'s output: the
+/// nearest in its dependencies, its own before those of a crate it depends on.
+fn glue_manifest<'a>(metadata: &'a Value, name: &str) -> Option<&'a str> {
+    let packages = metadata["packages"].as_array()?;
+    let members = metadata["workspace_members"].as_array()?;
+    let nodes = metadata["resolve"]["nodes"].as_array()?;
+    let by_id = |id: &Value| packages.iter().find(|package| package["id"] == *id);
+    let own = members
+        .iter()
+        .filter_map(by_id)
+        .find(|package| package["name"] == name)?;
+    let mut seen = vec![&own["id"]];
+    let mut next = VecDeque::from([&own["id"]]);
+    while let Some(id) = next.pop_front() {
+        let node = nodes.iter().find(|node| node["id"] == *id)?;
+        for dependency in node["deps"].as_array()?.iter().map(|dep| &dep["pkg"]) {
+            if seen.contains(&dependency) {
+                continue;
+            }
+            if let Some(glue) = by_id(dependency).filter(|dep| dep["name"] == GLUE_PACKAGE) {
+                return glue["manifest_path"].as_str();
+            }
+            seen.push(dependency);
+            next.push_back(dependency);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn the_glue_is_the_one_the_package_depends_on() {
+        let package = |id: &str, name: &str, manifest: &str| json!({ "id": id, "name": name, "manifest_path": manifest });
+        let metadata = json!({
+            "packages": [
+                package("old-glue", GLUE_PACKAGE, "/registry/plugframe-glue-0.1.0/Cargo.toml"),
+                package("other", "other-plugin", "/workspace/other/Cargo.toml"),
+                package("new-glue", GLUE_PACKAGE, "/registry/plugframe-glue-0.2.1/Cargo.toml"),
+                package("plugin", "plugin", "/workspace/plugin/Cargo.toml"),
+            ],
+            "workspace_members": ["other", "plugin"],
+            "resolve": { "nodes": [
+                { "id": "other", "deps": [{ "name": "plugframe_glue", "pkg": "old-glue" }] },
+                { "id": "plugin", "deps": [{ "name": "plugframe_glue", "pkg": "new-glue" }] },
+            ] },
+        });
+        assert_eq!(
+            glue_manifest(&metadata, "plugin"),
+            Some("/registry/plugframe-glue-0.2.1/Cargo.toml")
+        );
+        assert_eq!(
+            glue_manifest(&metadata, "other-plugin"),
+            Some("/registry/plugframe-glue-0.1.0/Cargo.toml")
+        );
+        assert_eq!(glue_manifest(&metadata, "missing"), None);
+    }
+
+    #[test]
+    fn a_glue_reached_through_another_crate_is_found() {
+        let package = |id: &str, name: &str, manifest: &str| json!({ "id": id, "name": name, "manifest_path": manifest });
+        let metadata = json!({
+            "packages": [
+                package("glue", GLUE_PACKAGE, "/registry/plugframe-glue-0.2.1/Cargo.toml"),
+                package("common", "common", "/workspace/common/Cargo.toml"),
+                package("plugin", "plugin", "/workspace/plugin/Cargo.toml"),
+            ],
+            "workspace_members": ["common", "plugin"],
+            "resolve": { "nodes": [
+                { "id": "plugin", "deps": [{ "name": "common", "pkg": "common" }] },
+                { "id": "common", "deps": [{ "name": "plugframe_glue", "pkg": "glue" }] },
+                { "id": "glue", "deps": [] },
+            ] },
+        });
+        assert_eq!(
+            glue_manifest(&metadata, "plugin"),
+            Some("/registry/plugframe-glue-0.2.1/Cargo.toml")
+        );
+    }
 
     /// A folder of CMake sources that configure without a compiler, named `name`, in `parent`.
     fn sources(parent: &Path, name: &str) -> PathBuf {
