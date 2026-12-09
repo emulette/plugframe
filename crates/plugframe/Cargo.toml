@@ -1,6 +1,6 @@
 [package]
 name = "plugframe"
-description = "Build VST3, CLAP, Audio Unit and AAX effects in Rust, with egui editors"
+description = "Build VST3, CLAP, Audio Unit and AAX effects, instruments and MIDI effects in Rust, with egui editors"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
