@@ -155,6 +155,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// input, an instrument's bypassed output is silent.
     const BUSES: &'static [Buses] = &[];
     /// Whether the plugin takes notes and MIDI, which `Block::events` gives its processor. Not by default.
+    ///
+    /// The processor takes each controller, the channel pressure and the pitch bend as 0 until an event says otherwise,
+    /// at the start and after a reset: a VST3 host's first value of 0 is no change and does not reach it.
     const MIDI_INPUT: bool = false;
     /// Whether the plugin sends notes and MIDI, which its processor gives the host through `Block::send`. Not by
     /// default.

@@ -22,7 +22,9 @@ Hosts get:
 - event buses for a plugin that takes or sends notes and MIDI, its controllers, pressure and pitch bend as hidden
   parameters (`IMidiMapping`), and its note expressions; a host that ignores `kIsHidden` lists those 2,080
   parameters with the plugin's own. A controller reaches the plugin only as it changes: one the host sends again
-  at the value it has, as a pedal pressed again, is no parameter change, and the plugin gets it once
+  at the value it has, as a pedal pressed again, is no parameter change, and the plugin gets it once. Each starts
+  at 0, the pitch bend at its centre, so a first value of 0 does not reach the plugin: take every controller as 0
+  until an event says otherwise
 - the parameters, in a unit for each group, and the host bypass
 - the factory presets as a program list
 - the state, latency, tail, transport and the editor
