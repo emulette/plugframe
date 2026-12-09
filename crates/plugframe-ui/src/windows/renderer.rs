@@ -470,6 +470,13 @@ impl Renderer {
         })
         .and_then(|()| self.restore_missing())
         .and_then(|()| self.present(size, &primitives, pixels_per_point, background));
+        if drawn.is_err() {
+            // The deltas after the one that failed did not reach the device: each texture the frame changed is made
+            // again from its copy, which has them all.
+            for (id, _) in &deltas {
+                self.textures.remove(id);
+            }
+        }
         for id in output.textures_delta.free.drain() {
             self.textures.remove(&id);
             self.kept.remove(&id);
@@ -523,7 +530,8 @@ impl Renderer {
         Ok(())
     }
 
-    /// Makes each texture kept but not on the device from its copy.
+    /// Makes each texture kept but not on the device from its copy. One a device still there refuses, as an image
+    /// larger than it takes, is let go, and the editor draws without it rather than failing every frame for it.
     fn restore_missing(&mut self) -> Result<(), NoDirect3D> {
         let missing: Vec<TextureId> = self
             .kept
@@ -531,7 +539,18 @@ impl Renderer {
             .filter(|id| !self.textures.contains_key(id))
             .copied()
             .collect();
-        missing.into_iter().try_for_each(|id| self.restore(id))
+        for id in missing {
+            if let Err(refused) = self.restore(id) {
+                if self.gpu.removed() {
+                    return Err(refused);
+                }
+                log::warn!(
+                    "Direct3D refused the editor's texture {id:?}, which is drawn without: {refused}"
+                );
+                self.kept.remove(&id);
+            }
+        }
+        Ok(())
     }
 
     /// Makes texture `id` from its copy, if one is kept.

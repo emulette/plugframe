@@ -403,6 +403,10 @@ struct EditorWindow<S> {
     shown: RefCell<Vec<f64>>,
     /// When egui asked to be drawn again, after a delay: the timer draws then.
     redraw_at: Cell<Option<Instant>>,
+    /// Before when no frame is drawn, after frames that failed: other requests to draw wait for it too.
+    retry_at: Cell<Option<Instant>>,
+    /// Why the renderer failed the frame being drawn, which is reported once what the frame asked for is done.
+    render_failed: Cell<Option<HandlerError>>,
     /// Input since the last frame; on Windows the window's input method gives it its composition too.
     input: Rc<RefCell<RawInput>>,
     /// The files dragged over the window, which each frame's input holds until the drag ends.
@@ -502,6 +506,8 @@ impl<S: 'static> EditorWindow<S> {
             followed: Cell::new(0),
             shown: RefCell::new(Vec::new()),
             redraw_at: Cell::new(None),
+            retry_at: Cell::new(None),
+            render_failed: Cell::new(None),
             input,
             hovered: RefCell::new(Vec::new()),
             pointer: Cell::new(None),
@@ -534,16 +540,26 @@ impl<S: 'static> EditorWindow<S> {
     /// next after `retry_after`: the window library closes a window whose drawing fails, and the renderer may draw
     /// again, as on a device made anew.
     fn logged_frame(&self, presenting: Presenting) {
+        if let Some(at) = self.retry_at.get()
+            && Instant::now() < at
+        {
+            self.redraw_at.set(Some(at));
+            return;
+        }
         match self.frame(presenting) {
-            Ok(()) => self.failures.set(0),
+            Ok(()) => {
+                self.failures.set(0);
+                self.retry_at.set(None);
+            }
             Err(error) => {
                 let failures = self.failures.get().saturating_add(1);
                 self.failures.set(failures);
                 if failures == 1 {
                     log::error!("{}: {error}", errors::EDITOR_NOT_DRAWN);
                 }
-                self.redraw_at
-                    .set(Some(Instant::now() + retry_after(failures)));
+                let at = Instant::now() + retry_after(failures);
+                self.retry_at.set(Some(at));
+                self.redraw_at.set(Some(at));
             }
         }
     }
@@ -592,6 +608,9 @@ impl<S: 'static> EditorWindow<S> {
             },
             |asked| self.follow(asked),
         )?;
+        if let Some(failed) = self.render_failed.take() {
+            return Err(failed);
+        }
         if !drawn {
             self.window.request_redraw();
         }
@@ -788,15 +807,20 @@ impl<S: 'static> EditorWindow<S> {
             );
         }
         let cursor = input::mouse_cursor(output.platform_output.cursor_icon);
-        if self.cursor.replace(cursor) != cursor {
-            self.window.set_mouse_cursor(cursor)?;
+        if self.cursor.replace(cursor) != cursor
+            && let Err(error) = self.window.set_mouse_cursor(cursor)
+        {
+            log::warn!("The editor's cursor is not shown: {error}");
         }
-        self.renderer.borrow_mut().render(
+        // A frame the renderer fails still does what it asked for, as a menu a click opened: the click is spent.
+        if let Err(failed) = self.renderer.borrow_mut().render(
             size,
             &self.egui,
             output,
             presenting == Presenting::Always,
-        )?;
+        ) {
+            self.render_failed.set(Some(failed));
+        }
         self.redraw_at.set(None);
         match repaint {
             Some(Duration::ZERO) => self.window.request_redraw(),

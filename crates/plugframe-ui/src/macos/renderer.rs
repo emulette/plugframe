@@ -246,26 +246,32 @@ impl Renderer {
         mut output: FullOutput,
         with_transaction: bool,
     ) -> Result<(), HandlerError> {
-        // The textures delta must be emptied as it is applied: egui checks that none is left when it drops.
+        // The textures delta must be emptied as it is applied, a frame that fails included: egui checks that none is
+        // left when it drops, and the textures it frees go.
+        let mut set = Ok(());
         for (id, deltas) in output.textures_delta.set.drain() {
             for delta in deltas {
-                self.set_texture(id, &delta)?;
+                if let Err(failed) = self.set_texture(id, &delta) {
+                    set = set.and(Err(failed));
+                }
             }
         }
         let pixels_per_point = egui.pixels_per_point();
         let primitives = egui.tessellate(output.shapes, pixels_per_point);
         let background = egui.global_style().visuals.panel_fill;
-        self.present(
-            size,
-            &primitives,
-            pixels_per_point,
-            background,
-            with_transaction,
-        )?;
+        let drawn = set.and_then(|()| {
+            self.present(
+                size,
+                &primitives,
+                pixels_per_point,
+                background,
+                with_transaction,
+            )
+        });
         for id in output.textures_delta.free.drain() {
             self.textures.remove(&id);
         }
-        Ok(())
+        Ok(drawn?)
     }
 
     fn set_texture(&mut self, id: TextureId, delta: &ImageDelta) -> Result<(), NoMetal> {
