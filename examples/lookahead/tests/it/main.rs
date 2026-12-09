@@ -2,6 +2,7 @@
 //! lookahead gives and kept to the ceiling, the delta, and the tail a CLAP host is told of.
 
 mod lookahead;
+mod skipped;
 
 use std::process::ExitCode;
 

@@ -7,14 +7,13 @@ use plugframe_example_lookahead::{CEILING, DELTA, LOOKAHEAD, LOOKAHEAD_MS, Looka
 use plugframe_test_host::plughost::Tail;
 use plugframe_test_host::{BLOCK, Bundle, Format, Plugin as Hosted, SAMPLE_RATE, skip};
 
+use crate::skipped;
+
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Lookahead",
     clap_id: "dev.plugframe.example.lookahead",
     au_unit: "aufx:PfLk:Pfrm",
 };
-
-/// Why the tail's test skips the formats other than CLAP.
-const TAIL_ASKED: &str = "a VST3 or AU host asks for the tail when it wants it; a CLAP host reads it again only when told it changed";
 
 /// The ceiling the tests set, in dB.
 const CEILING_DB: f64 = -12.0;
@@ -126,7 +125,7 @@ pub fn the_delta_is_what_the_limiter_takes_away(format: Format) {
 
 pub fn a_clap_host_is_told_of_the_tail_the_release_it_automates_gives(format: Format) {
     if !matches!(format, Format::Clap) {
-        skip(TAIL_ASKED);
+        skip(skipped::TAIL_ASKED);
     }
     let mut plugin = limiter(format, LONGEST);
     // The longest release, 1 s, which a CLAP host's plain value, between the least and the most, gives too. The host
