@@ -1,0 +1,48 @@
+[package]
+name = "plugframe-template-instrument"
+description = "An instrument to start a plugframe plugin from"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# The bundles' name and identifier, and the codes the AU registry and Pro Tools know the plugin by: make them your own
+# before the plugin's first release. Each plugin of a vendor needs codes of its own; changing one later drops the plugin
+# from the sessions made before. `kind` builds the Audio Unit and the AAX plugin as an instrument.
+[package.metadata.plugframe]
+name = "My Instrument"
+bundle-id = "com.example.my-instrument"
+kind = "instrument"
+
+[package.metadata.plugframe.au]
+subtype = "Myin"
+manufacturer = "Exmp"
+vendor = "Example"
+
+[package.metadata.plugframe.aax]
+manufacturer = "Exmp"
+product = "Myin"
+vendor = "Example"
+category = "sw-generators"
+
+# An instrument's layouts are those of its output.
+[package.metadata.plugframe.aax.layouts]
+stereo = { insert = "Myi2" }
+
+[lib]
+# cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.
+crate-type = ["lib", "cdylib", "staticlib"]
+
+# plugframe's lints; a project of its own drops this or sets its own.
+[lints]
+workspace = true
+
+# In plugframe's repository the template builds against the crates beside it. A project of its own made from it depends
+# on their releases instead, from 0.2.2, the first with instruments: plugframe = "0.2.2", and so on.
+[dependencies]
+plugframe.workspace = true
+plugframe-clap.workspace = true
+plugframe-glue.workspace = true
+plugframe-ui.workspace = true
+plugframe-vst3.workspace = true

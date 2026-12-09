@@ -1320,6 +1320,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugframe-template-instrument"
+version = "0.1.0"
+dependencies = [
+ "plugframe",
+ "plugframe-clap",
+ "plugframe-glue",
+ "plugframe-ui",
+ "plugframe-vst3",
+]
+
+[[package]]
 name = "plugframe-test-host"
 version = "0.2.1"
 dependencies = [

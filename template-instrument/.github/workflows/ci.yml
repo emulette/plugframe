@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-and-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    # Bash on both systems, so one set of commands serves both.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install cargo-plugframe and plughost
+        run: |
+          cargo install cargo-plugframe --version ~0.2 --locked
+          cargo install plughost-cli --version 0.3.1 --locked
+      - name: Build the VST3 and CLAP bundles
+        run: cargo plugframe bundle --release
+      - name: Validate the bundles
+        run: cargo plugframe validate
+      - name: Check the bundles with plughost
+        run: |
+          for bundle in target/bundles/*.vst3 target/bundles/*.clap; do
+            plughost check "$bundle"
+          done
+      - name: Build and check the Audio Unit
+        if: runner.os == 'macOS'
+        run: |
+          cargo plugframe au --release
+          for component in target/bundles/*.component; do
+            plughost check "$component"
+          done

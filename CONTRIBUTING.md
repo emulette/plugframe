@@ -44,8 +44,8 @@ them on their own. While you work, run the narrowest test first, for example `ca
 Also run, when your change touches them:
 
 - **Packaged crates**, when you change a manifest or what a package includes:
-  `python3 release-tests/package-consumer/run.py` (`python` on Windows), after the verify script. It builds a plugin
-  from the packaged crates alone.
+  `python3 release-tests/package-consumer/run.py` (`python` on Windows), after the verify script. It builds an effect
+  and an instrument from the packaged crates alone.
 - **Fuzzing**, when you change the state or settings parsers: see `fuzz/README.md`. Keep the minimized input of a fixed
   failure among the seeds.
 - **Hosts.** The scripts cannot run a DAW. For a change in what hosts see, check the probe in the hosts it concerns, as

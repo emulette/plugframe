@@ -3,7 +3,8 @@
 This folder is a small effect, a gain with a ramp, the host's bypass and an editor with a slider and a check box, made
 to be copied: it is the plugin to change into yours. It builds as VST3, CLAP, Audio Unit and AAX, and carries a GitHub
 Actions workflow that builds and checks it. The gain is walked through line by line in
-[the first example's how-to](../examples/gain/README.md).
+[the first example's how-to](../examples/gain/README.md). For an instrument, start from
+[the instrument template](../template-instrument/README.md) instead.
 
 Code: [`src/lib.rs`](src/lib.rs). Manifest: [`Cargo.toml`](Cargo.toml). CI:
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
@@ -150,3 +151,5 @@ out, as its SDK is yours to download.
   comparison.
 - [`examples/window`](../examples/window): the plugin's editor in an app's window of its own, which lists the files
   dropped on it.
+- [`examples/synth`](../examples/synth/README.md) and [`examples/chords`](../examples/chords/README.md): an instrument
+  and a MIDI effect, which take and send notes and MIDI.

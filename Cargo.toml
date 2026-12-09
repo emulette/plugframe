@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/*", "examples/*", "tools/*", "template"]
-# A plain `cargo build` or `cargo test` covers the crates; the examples, tools and template are built by name.
+members = ["crates/*", "examples/*", "tools/*", "template", "template-instrument"]
+# A plain `cargo build` or `cargo test` covers the crates; the examples, tools and templates are built by name.
 default-members = ["crates/*"]
 # Its own workspace, built with cargo-fuzz.
 exclude = ["fuzz"]
