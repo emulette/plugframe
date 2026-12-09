@@ -387,6 +387,29 @@ fn a_latency_scheduled_on_another_thread_is_told_on_the_main_thread(component: A
     assert!(told_on_main(LATENCY, latency));
 }
 
+fn a_latency_set_up_as_the_unit_initializes_on_another_thread_is_told_on_the_main_thread(
+    component: AudioComponent,
+) {
+    // Uninitialized as it drops, as it is initialized below.
+    let unit = Unit(open(component));
+    // SAFETY: the unit is alive; the listener goes with it.
+    let status =
+        unsafe { AudioUnitAddPropertyListener(unit.0, LATENCY, listen, std::ptr::null_mut()) };
+    assert_eq!(status, 0, "{}", errors::LISTENER_ADDS);
+    let sent = Sent(unit.0);
+    // As a host that initializes its units off its main thread.
+    let status = thread::spawn(move || {
+        let sent = sent;
+        // SAFETY: the unit outlives the thread, which is joined below.
+        unsafe { AudioUnitInitialize(sent.0) }
+    })
+    .join()
+    .expect(errors::UNIT_OPENS);
+    assert_eq!(status, 0, "{}", errors::UNIT_OPENS);
+    let latency = f64::from(LOOKAHEAD_SAMPLES[0]) / SAMPLE_RATE;
+    assert!(told_on_main(LATENCY, latency));
+}
+
 fn a_listener_told_of_the_latency_as_the_unit_initializes_may_wait_for_a_thread_that_reads_it(
     component: AudioComponent,
 ) {
@@ -427,6 +450,10 @@ const TESTS: &[Test] = &[
     (
         "a_latency_scheduled_on_another_thread_is_told_on_the_main_thread",
         a_latency_scheduled_on_another_thread_is_told_on_the_main_thread,
+    ),
+    (
+        "a_latency_set_up_as_the_unit_initializes_on_another_thread_is_told_on_the_main_thread",
+        a_latency_set_up_as_the_unit_initializes_on_another_thread_is_told_on_the_main_thread,
     ),
     (
         "a_listener_told_of_the_latency_as_the_unit_initializes_may_wait_for_a_thread_that_reads_it",

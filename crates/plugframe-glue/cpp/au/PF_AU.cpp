@@ -17,13 +17,14 @@
 // - Processing is set up when the host initializes the unit, and ends when it uninitializes it; a reset clears what
 //   the processor holds.
 // - Each block goes to the plugin with the transport the host callbacks give during the render.
-// - What the plugin tells the host, its latency, its tail and a changed state, reaches the host from a timer on the main
-//   thread, where the host's listeners expect to be called: a parameter that changes the latency, set from another
-//   thread, is noted there, and the processor is made again on the main thread. A host that never runs the main
-//   thread's run loop learns of none of them. The timer's work on the plugin holds a lock of the unit's, which the host's
-//   calls that set processing up, end or reset it and its changes to the listeners take too, and waits for none: a tick
-//   that finds one under way skips. The timer calls the host's listeners holding no lock a host's call takes, so a
-//   listener may wait for another thread that calls the unit.
+// - What the plugin tells the host, its latency, its tail and a changed state, reaches the host from a timer on the
+//   main thread, where the host's listeners expect to be called: a parameter that changes the latency, set from another
+//   thread, is noted there, and the processor is made again on the main thread. So is the latency of processing that a
+//   host sets up on another thread, as it initializes the unit. A host that never runs the main thread's run loop
+//   learns of none of them. The timer's work on the plugin holds a lock of the unit's, which the host's calls that set
+//   processing up, end or reset it and its changes to the listeners take too, and waits for none: a tick that finds one
+//   under way skips. The timer calls the host's listeners holding no lock a host's call takes, so a listener may wait
+//   for another thread that calls the unit.
 // - Continuous parameters have their values as plugframe's text, without the unit, which the host shows beside it.
 // - Offline rendering comes as a property the SDK does not handle.
 // - The class info holds plugframe's state under a key of its own: AU has one state for sessions and presets alike.
@@ -88,6 +89,18 @@ std::vector<AudioChannelLayoutTag> Tags(const std::vector<uint32_t>& layouts)
 		tags.insert(tags.end(), each.begin(), each.end());
 	}
 	return tags;
+}
+
+/// Tells the host of unit, an AU of any kind, that its latency changed as processing was set up anew, as initializing
+/// it does: at once on the main thread, where the host's listeners expect to be called, and elsewhere by setting toTell,
+/// for the main thread's timer. The timer tells it without comparing the latency with the one the host was last told,
+/// which setting processing up already made the new one.
+void TellSetUpLatency(ausdk::AUBase& unit, std::atomic<bool>& toTell)
+{
+	if (pthread_main_np() != 0)
+		unit.PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
+	else
+		toTell.store(true, std::memory_order_release);
 }
 
 /// The labels of the channels of the layout tag names, in its order, as the system gives them; none where it gives
@@ -223,7 +236,7 @@ public:
 			return result;
 		if (!SetUp())
 			return kAudioUnitErr_FormatNotSupported;
-		PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
+		TellSetUpLatency(*this, mNotices->latencyToTell);
 		return noErr;
 	}
 
@@ -824,7 +837,8 @@ private:
 				return;
 			const uint32_t taken = plugframe_take_notices(mPlugin);
 			const bool noted = !mLatencyChecked.exchange(true, std::memory_order_acq_rel);
-			if (((taken & PF_NOTICE_LATENCY) != 0 || noted) && UpdateLatency())
+			const bool setUp = notices.latencyToTell.exchange(false, std::memory_order_acq_rel);
+			if ((((taken & PF_NOTICE_LATENCY) != 0 || noted) && UpdateLatency()) || setUp)
 				changed[count++] = kAudioUnitProperty_Latency;
 			if (plugframe_update_tail(mPlugin))
 				changed[count++] = kAudioUnitProperty_TailTime;
@@ -889,6 +903,8 @@ private:
 		std::condition_variable_any called;
 		PF_AU* owner{ nullptr };
 		PfTimer* timer{ nullptr };
+		/// Set where processing was set up off the main thread, for the timer to tell the host its latency.
+		std::atomic<bool> latencyToTell{ false };
 
 		static void Start(Notices& notices)
 		{
