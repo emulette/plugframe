@@ -36,6 +36,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - macOS: a VST3 or AAX instance that the host frees on a thread other than its main one, as a VST3 host's last release without `terminate` may, is freed with all it holds; the timer that tells the host of its notices kept it until the host quit.
 - CLAP: an instance being destroyed waits at most a second for a notice it is asking the host to call it for, then logs it and goes on; a host whose `request_callback` waited for its main thread, which destroys the instance, hung.
 - AAX: for a plugin whose tail depends on its layout, a processing AudioSuite render goes on past the selection for the tail of its plugin's layout, and an analysis plugin's render for the longest tail of the plugin's layouts; both took the tail of the layout the clip before was in, and cut the tail short or rendered on too long.
+- `cargo plugframe au` and `cargo plugframe aax` build the plugframe-glue a package depends on behind a feature that `--features` turns on; they stopped, saying the package depends on no plugframe-glue.
 
 ## [0.2.1] - 2026-12-09
 

@@ -285,11 +285,11 @@ impl Package {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A package with `au` and `aax`, the rest as any package's.
-    fn package(au: Option<Au>, aax: Option<Aax>) -> Package {
+    pub(crate) fn package(au: Option<Au>, aax: Option<Aax>) -> Package {
         Package {
             name: "plugin".to_owned(),
             library: "plugin".to_owned(),

@@ -42,13 +42,16 @@ pub(crate) fn clear_stale_build(build: &Path, source: &Path) -> Result<(), Strin
         .map_err(|error| format!("{}: {error}", errors::CMAKE_BUILD_NOT_REMOVED))
 }
 
-/// The folder of the plugframe-glue the package depends on, as `cargo metadata` resolves it, with the lockfile as it is
-/// when `build` asks for that.
+/// The folder of the plugframe-glue the package depends on, as `cargo metadata` resolves it with the features `build`
+/// gives, which may bring the glue in, and with the lockfile as it is when `build` asks for that.
 pub(crate) fn folder(package: &Package, build: &cargo::Build) -> Result<PathBuf, String> {
     let mut command = Command::new(cargo::program());
     command
         .args(["metadata", "--format-version", "1"])
         .current_dir(&package.workspace_root);
+    if let Some(features) = &build.features {
+        command.args(["--features", &member_features(&package.name, features)]);
+    }
     if build.locked {
         command.arg("--locked");
     }
@@ -68,6 +71,24 @@ pub(crate) fn folder(package: &Package, build: &cargo::Build) -> Result<PathBuf,
         .and_then(|manifest| Path::new(manifest).parent())
         .map(Path::to_path_buf)
         .ok_or_else(|| errors::GLUE_NOT_FOUND.to_owned())
+}
+
+/// `features`, as `--features` takes them for the package `name` alone, as `cargo metadata` takes them from the workspace
+/// root, which selects no package: each of the package's own as `<name>/<feature>`, and a dependency's
+/// (`<dependency>/<feature>`) as it is.
+fn member_features(name: &str, features: &str) -> String {
+    features
+        .split([',', ' '])
+        .filter(|feature| !feature.is_empty())
+        .map(|feature| {
+            if feature.contains('/') {
+                feature.to_owned()
+            } else {
+                format!("{name}/{feature}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// The manifest of the plugframe-glue the workspace's package `name` depends on, in `cargo metadata`'s output: the
@@ -193,6 +214,62 @@ mod tests {
         assert_eq!(
             glue_manifest(&metadata, "plugin"),
             Some("/registry/plugframe-glue-0.2.1/Cargo.toml")
+        );
+    }
+
+    #[test]
+    fn the_package_s_features_are_named_with_it() {
+        assert_eq!(
+            member_features("plugin", "au, extra,plugframe/serde"),
+            "plugin/au,plugin/extra,plugframe/serde"
+        );
+    }
+
+    /// Writes the manifest `manifest` and an empty library of a package in `folder`.
+    fn write_package(folder: &Path, manifest: &str) {
+        fs::create_dir_all(folder.join("src")).expect(errors::TEST_FOLDER_WRITTEN);
+        fs::write(folder.join("Cargo.toml"), manifest).expect(errors::TEST_FOLDER_WRITTEN);
+        fs::write(folder.join("src/lib.rs"), "").expect(errors::TEST_FOLDER_WRITTEN);
+    }
+
+    #[test]
+    fn a_glue_a_feature_of_a_workspace_s_package_brings_is_found_with_the_feature() {
+        let workspace = tempfile::tempdir().expect(errors::TEST_FOLDER_WRITTEN);
+        fs::write(
+            workspace.path().join("Cargo.toml"),
+            "[workspace]\nmembers = [\"plugin\", \"other\"]\nresolver = \"3\"\n",
+        )
+        .expect(errors::TEST_FOLDER_WRITTEN);
+        write_package(
+            &workspace.path().join("plugin"),
+            "[package]\nname = \"plugin\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\nplugframe-glue = { path = \"../glue\", optional = true }\n\n\
+             [features]\nau = [\"dep:plugframe-glue\"]\n",
+        );
+        write_package(
+            &workspace.path().join("other"),
+            "[package]\nname = \"other\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        );
+        let glue = workspace.path().join("glue");
+        write_package(
+            &glue,
+            "[package]\nname = \"plugframe-glue\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        );
+        let mut package = crate::package::tests::package(None, None);
+        package.workspace_root = workspace.path().to_path_buf();
+        let build = |features: Option<&str>| cargo::Build {
+            features: features.map(str::to_owned),
+            ..cargo::Build::default()
+        };
+        assert_eq!(
+            folder(&package, &build(None)),
+            Err(errors::GLUE_NOT_FOUND.to_owned()),
+            "the package depends on no glue without the feature"
+        );
+        let found = folder(&package, &build(Some("au")));
+        assert_eq!(
+            found.ok().and_then(|found| fs::canonicalize(found).ok()),
+            fs::canonicalize(&glue).ok()
         );
     }
 
