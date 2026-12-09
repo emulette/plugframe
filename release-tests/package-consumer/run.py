@@ -202,7 +202,8 @@ def published() -> None:
         if MACOS:
             run(["cargo", "plugframe", "au", "--release"], project, env)
             run([plughost, "check", str(bundles / f"{name}.component")], project, env)
-    print(f"The templates on crates.io's plugframe {minor} pass their CI's checks.")
+    checked = " and ".join(name for _, name in templates)
+    print(f"{checked}, from the templates on crates.io's plugframe {minor}, pass their CI's checks.")
 
 
 def writable_removed(function, path: str, _error) -> None:
