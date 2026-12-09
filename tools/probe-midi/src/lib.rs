@@ -1,0 +1,209 @@
+//! plugframe's MIDI effect probe: notes and MIDI in and out, without audio, to check plugframe's MIDI effects in hosts
+//! and in its bundle tests, not to learn from. It transposes the notes it takes by its Transpose, and sends every other
+//! message on as it came: controllers, channel pressure, pitch bend, program changes and system exclusive data. Its
+//! Delay sends everything later by 64 or 256 samples, which is its latency, and tells the host so as it changes. Its
+//! Echo plays each note again an octave up, `ECHO_FRAMES` later, at half its velocity. A note ends at the key its start
+//! was transposed to, whatever Transpose is by then.
+
+use std::mem;
+
+use plugframe::{
+    Automation, Block, Buses, Event, EventBuffer, Message, Param, Parameter, Parameters, Plugin,
+    PluginError, Processor, Range, Setup,
+};
+use plugframe_clap::{ClapPlugin, features};
+use plugframe_vst3::Vst3Plugin;
+
+/// The Delay choices, in samples.
+pub const DELAY_SAMPLES: [u32; 3] = [0, 64, 256];
+/// How long after a note Echo plays it again.
+pub const ECHO_FRAMES: usize = 32;
+/// How far up Echo plays a note again, in semitones.
+pub const ECHO_INTERVAL: u8 = 12;
+
+const PARAMETERS: [Parameter; 3] = [
+    Parameter::new(
+        "transpose",
+        "Transpose",
+        Range::Steps { min: -24, max: 24 },
+        0.0,
+    )
+    .with_unit("st"),
+    Parameter::new("delay", "Delay", Range::Choice(&["Off", "64", "256"]), 0.0)
+        .with_automation(Automation::ChangesLatency),
+    Parameter::new("echo", "Echo", Range::Toggle, 0.0),
+];
+/// How far the notes are transposed, in semitones.
+pub const TRANSPOSE: Param<i32> = Param::new(&PARAMETERS, 0);
+/// The delay's choice, an index into `DELAY_SAMPLES`.
+pub const DELAY: Param<usize> = Param::new(&PARAMETERS, 1);
+/// While on, each note plays again `ECHO_FRAMES` later.
+pub const ECHO: Param<bool> = Param::new(&PARAMETERS, 2);
+/// The host's bypass, which plugframe adds after the plugin's parameters.
+pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
+
+pub struct ProbeMidi;
+
+impl Plugin for ProbeMidi {
+    const NAME: &'static str = "plugframe Probe MIDI";
+    const VENDOR: &'static str = "plugframe";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+    const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+    const BUSES: &'static [Buses] = &[Buses::NONE];
+    const MIDI_INPUT: bool = true;
+    const MIDI_OUTPUT: bool = true;
+
+    type Processor = MidiProcessor;
+
+    fn new() -> Self {
+        ProbeMidi
+    }
+
+    fn processor(
+        &self,
+        setup: &Setup,
+        parameters: &Parameters,
+    ) -> Result<MidiProcessor, PluginError> {
+        Ok(MidiProcessor {
+            delay: self.latency(setup, parameters) as usize,
+            started: [[None; 128]; 16],
+            pending: EventBuffer::new(),
+            kept: EventBuffer::new(),
+            now: 0,
+        })
+    }
+
+    fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
+        DELAY_SAMPLES[parameters.value(DELAY)]
+    }
+}
+
+impl Vst3Plugin for ProbeMidi {
+    const CLASS_ID: [u32; 4] = [0x5046_5052, 0x4F42_0002, 0x9D41_2E7B, 0x60C3_A518];
+    const SUBCATEGORIES: &'static str = "Fx";
+}
+
+impl ClapPlugin for ProbeMidi {
+    const ID: &'static str = "dev.plugframe.probe.midi";
+    const DESCRIPTION: &'static str =
+        "Transposes notes, delays and echoes them, and passes MIDI on";
+    const FEATURES: &'static [&'static std::ffi::CStr] = &[features::UTILITY];
+}
+
+/// The notes transposed, everything delayed by the latency, and the echoes. It allocates nothing as it processes.
+pub struct MidiProcessor {
+    /// The latency the processor was made with, in samples.
+    delay: usize,
+    /// The key each channel's key started at, as Transpose took it, while it plays.
+    started: [[Option<u8>; 128]; 16],
+    /// What is sent in a later block, at its frame counted from the processor's first.
+    pending: EventBuffer,
+    /// Room the pending events not yet due move to.
+    kept: EventBuffer,
+    /// The frame the block starts at, counted from the processor's first.
+    now: usize,
+}
+
+impl MidiProcessor {
+    /// Sends `message` `offset` frames after the block's first, in this block if it falls in it and later otherwise.
+    fn send(&mut self, block: &mut Block<'_, '_>, offset: usize, message: Message<'_>) {
+        if offset < block.frames() {
+            block.send(Event::new(offset, message));
+        } else {
+            self.pending.push(Event::new(self.now + offset, message));
+        }
+    }
+
+    /// Sends the pending events due in a block of `frames` frames, in their order, and keeps the others.
+    fn send_due(&mut self, block: &mut Block<'_, '_>, frames: usize) {
+        let end = self.now + frames;
+        for event in self.pending.events() {
+            if event.offset < end {
+                block.send(Event::new(event.offset - self.now, event.message));
+            } else {
+                self.kept.push(event);
+            }
+        }
+        self.pending.clear();
+        mem::swap(&mut self.pending, &mut self.kept);
+    }
+}
+
+impl Processor for MidiProcessor {
+    fn process(&mut self, block: &mut Block<'_, '_>) {
+        let frames = block.frames();
+        self.send_due(block, frames);
+        let transpose = block.value(TRANSPOSE);
+        let echo = block.value(ECHO);
+        for event in block.events() {
+            let at = event.offset + self.delay;
+            match event.message {
+                Message::NoteOn(mut note) => {
+                    let Some(key) = transposed(note.key, transpose) else {
+                        continue;
+                    };
+                    self.started[usize::from(note.channel & 0x0F)][usize::from(note.key)] =
+                        Some(key);
+                    note.key = key;
+                    self.send(block, at, Message::NoteOn(note));
+                    if echo
+                        && let Some(key) = key.checked_add(ECHO_INTERVAL).filter(|&key| key < 128)
+                    {
+                        note.key = key;
+                        note.id = None;
+                        note.velocity /= 2.0;
+                        self.send(block, at + ECHO_FRAMES, Message::NoteOn(note));
+                    }
+                }
+                Message::NoteOff(mut note) => {
+                    let started =
+                        &mut self.started[usize::from(note.channel & 0x0F)][usize::from(note.key)];
+                    let Some(key) = started.take().or_else(|| transposed(note.key, transpose))
+                    else {
+                        continue;
+                    };
+                    note.key = key;
+                    self.send(block, at, Message::NoteOff(note));
+                    if echo
+                        && let Some(key) = key.checked_add(ECHO_INTERVAL).filter(|&key| key < 128)
+                    {
+                        note.key = key;
+                        note.id = None;
+                        self.send(block, at + ECHO_FRAMES, Message::NoteOff(note));
+                    }
+                }
+                Message::Expression(mut expression) => {
+                    let started = self.started[usize::from(expression.channel & 0x0F)]
+                        [usize::from(expression.key)];
+                    let Some(key) = started.or_else(|| transposed(expression.key, transpose))
+                    else {
+                        continue;
+                    };
+                    expression.key = key;
+                    self.send(block, at, Message::Expression(expression));
+                }
+                message => self.send(block, at, message),
+            }
+        }
+        self.now += frames;
+    }
+
+    /// Forgets the notes it transposed and what it was to send later.
+    fn reset(&mut self) {
+        self.started = [[None; 128]; 16];
+        self.pending.clear();
+        self.kept.clear();
+        self.now = 0;
+    }
+}
+
+/// `key` transposed by `semitones`; `None` past MIDI's keys.
+fn transposed(key: u8, semitones: i32) -> Option<u8> {
+    u8::try_from(i32::from(key) + semitones)
+        .ok()
+        .filter(|&key| key < 128)
+}
+
+plugframe_vst3::export!(ProbeMidi);
+plugframe_clap::export!(ProbeMidi);
+plugframe_glue::export!(ProbeMidi);
