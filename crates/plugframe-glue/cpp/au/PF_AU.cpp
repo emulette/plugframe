@@ -1079,13 +1079,17 @@ private:
 	using PropertyListener = ausdk::AUBase::PropertyListener;
 	using PropertyListeners = ausdk::AUBase::PropertyListeners;
 
-	/// On the main thread, at each tick of the timer, unless a call that holds the work lock is under way: tells the host
-	/// what the plugin told, and what changed off the main thread, the latency and the tail. The plugin's work and the
-	/// copy of the listeners hold the work lock; the listeners are called without it, each only while it still listens,
-	/// so that one may wait for a thread that calls the unit, but not for one that removes that listener. A listener may
-	/// dispose of the unit on the main thread, whose listener list AudioToolbox goes on reading: the calls stop there.
+	/// On the main thread, at each tick of the timer: tells the host the plugin's edits outside its editor, as the
+	/// editor's are, without the work lock; then, unless a call that holds the work lock is under way, what the plugin
+	/// told, and what changed off the main thread, the latency and the tail. The plugin's work and the copy of the
+	/// listeners hold the work lock; the listeners are called without it, each only while it still listens, so that one
+	/// may wait for a thread that calls the unit, but not for one that removes that listener. A listener may dispose of
+	/// the unit on the main thread, whose listener list AudioToolbox goes on reading: the calls stop there.
 	void TellNotices(Notices& notices)
 	{
+		plugframe_au_take_edits(mPlugin, this->GetComponentInstance());
+		if (notices.owner != this)
+			return;
 		std::array<AudioUnitPropertyID, 3> changed{};
 		size_t count = 0;
 		PropertyListeners listeners;

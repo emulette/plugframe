@@ -780,8 +780,8 @@ pub unsafe extern "C" fn plugframe_bytes_free(bytes: PfBytes) {
     });
 }
 
-/// What `plugframe_restore` changed: nothing, the bytes not a state plugframe saved; the whole state; or the parameters
-/// alone, the plugin not taking back its own part.
+/// What `plugframe_restore` changed: nothing, the bytes not a state plugframe saved or one the plugin's `check_state`
+/// refused; the whole state; or the parameters alone, the plugin not taking back its own part.
 pub const PF_RESTORED_NOTHING: u32 = 0;
 pub const PF_RESTORED_ALL: u32 = 1;
 pub const PF_RESTORED_PARAMETERS: u32 = 2;
@@ -1292,6 +1292,71 @@ pub(crate) mod tests {
                 plugframe_restore(plugin, other.as_ptr(), other.len(), false),
                 PF_RESTORED_NOTHING
             );
+            plugframe_free(plugin);
+        }
+    }
+
+    /// A gain whose state and second factory preset are a newer version's, which it refuses.
+    struct Newer;
+
+    impl Plugin for Newer {
+        const NAME: &'static str = "Newer";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &GAIN;
+        const PRESETS: &'static [plugframe::Preset] = &[
+            plugframe::Preset::new("Quiet", &[("gain", -12.0)]),
+            plugframe::Preset::new("Newer", &[("gain", 6.0)]),
+        ];
+        type Processor = Delaying;
+
+        fn new() -> Self {
+            Newer
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Delaying, PluginError> {
+            Ok(Delaying)
+        }
+
+        fn save(&self, _kind: StateKind) -> Vec<u8> {
+            b"newer".to_vec()
+        }
+
+        fn check_state(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+            if bytes == b"newer" {
+                return Err(crate::errors::TEST_STATE_REFUSED.into());
+            }
+            Ok(())
+        }
+
+        fn preset_state(&self, preset: usize) -> Option<Vec<u8>> {
+            (preset == 1).then(|| b"newer".to_vec())
+        }
+    }
+
+    #[test]
+    fn a_state_or_preset_the_plugin_s_check_refuses_changes_nothing() {
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; the state's
+        // bytes are freed after the restore of them.
+        unsafe {
+            let plugin = new::<Newer>(c"test".as_ptr(), PF_KIND_EFFECT);
+            glued(plugin).parameters().set_plain(0usize, 3.0);
+            let saved = plugframe_save(plugin, false);
+            glued(plugin).parameters().set_plain(0usize, 0.0);
+            assert_eq!(
+                plugframe_restore(plugin, saved.data, saved.len, false),
+                PF_RESTORED_NOTHING
+            );
+            plugframe_bytes_free(saved);
+            assert_eq!(glued(plugin).parameters().plain(0usize), 0.0);
+            assert!(!crate::abi::parameters::plugframe_apply_preset(plugin, 1));
+            assert_eq!(glued(plugin).parameters().plain(0usize), 0.0);
+            assert!(crate::abi::parameters::plugframe_apply_preset(plugin, 0));
+            assert_eq!(glued(plugin).parameters().plain(0usize), -12.0);
             plugframe_free(plugin);
         }
     }

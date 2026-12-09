@@ -80,7 +80,8 @@ private:
 	static void PostMIDI(void* context, uint32_t offset, const uint8_t* data, size_t len);
 	/// Asks the host for the latency the parameters give, if it is not the one it has.
 	void RequestLatency();
-	/// On the main thread, at each tick of the timer: tells the host what the plugin told.
+	/// On the main thread, at each tick of the timer: tells the host the plugin's edits outside its editor, and what
+	/// it told.
 	void TellNotices();
 	static void Tick(void* context) noexcept;
 

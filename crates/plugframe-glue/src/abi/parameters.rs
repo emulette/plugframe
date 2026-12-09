@@ -244,7 +244,8 @@ pub unsafe extern "C" fn plugframe_preset_name(
     })
 }
 
-/// Sets the parameters to the factory preset at `index`, on the host's main thread; whether there is one. The glue then
+/// Sets the parameters to the factory preset at `index`, on the host's main thread; whether it did: not where there is
+/// none, or where the plugin's `check_state` refuses the preset's bytes, the parameters left as they were. The glue then
 /// gives the host the parameters' values and checks the latency.
 ///
 /// # Safety

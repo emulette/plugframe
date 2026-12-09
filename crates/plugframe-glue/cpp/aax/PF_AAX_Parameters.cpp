@@ -292,6 +292,8 @@ void PF_AAX_Parameters::Tick(void* context) noexcept
 
 void PF_AAX_Parameters::TellNotices()
 {
+	// The plugin's edits outside its editor, as touch, value and release, as the editor's are.
+	plugframe_take_edits(mPlugin);
 	const uint32_t notices = plugframe_take_notices(mPlugin);
 	if ((notices & PF_NOTICE_STATE) != 0)
 		mStateChanges.fetch_add(1, std::memory_order_relaxed);

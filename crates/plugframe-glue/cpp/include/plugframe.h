@@ -187,7 +187,8 @@ uint32_t plugframe_parameter_group(const PfPlugin* plugin, uint32_t index);
 /// Writes the name of the group numbered group, nul-terminated; whether there is one and it fit.
 bool plugframe_group_name(const PfPlugin* plugin, uint32_t group, char* buffer, size_t capacity);
 /// The plugin's factory presets: how many, the name of the one at index (nul-terminated, whether it fit), and setting
-/// the parameters to it on the main thread, after which the glue gives the host the values and checks the latency.
+/// the parameters to it on the main thread, after which the glue gives the host the values and checks the latency;
+/// false, the parameters left as they were, where there is none or the plugin's check_state refuses its bytes.
 uint32_t plugframe_preset_count(const PfPlugin* plugin);
 bool plugframe_preset_name(const PfPlugin* plugin, uint32_t index, char* buffer, size_t capacity);
 bool plugframe_apply_preset(const PfPlugin* plugin, uint32_t index);
@@ -214,6 +215,10 @@ void plugframe_set_edits(const PfPlugin* plugin, PfEdits edits);
 /// Gives the plugin its context outside the editor, whose edits reach the host through the callbacks plugframe_set_edits
 /// gave; on the host's main thread, once the host's parameters are there to take them.
 void plugframe_host_connected(const PfPlugin* plugin);
+/// On the host's main thread: tells the host the edits the plugin made through its ParameterEdits since the last call,
+/// through the callbacks plugframe_set_edits gave, as the editor's are, with or without an editor open; until those are
+/// given, the edits wait. The callbacks do not free the instance.
+void plugframe_take_edits(const PfPlugin* plugin);
 
 /// Sets up processing for the main input in input and the output in output, PF_LAYOUT_NONE for none, as an instrument
 /// has no input and a MIDI effect no audio, and the key in key, PF_LAYOUT_NONE keeping the key's; whether the plugin
@@ -303,8 +308,8 @@ void plugframe_timer_stop(PfTimer* timer);
 
 PfBytes plugframe_save(const PfPlugin* plugin, bool preset);
 void plugframe_bytes_free(PfBytes bytes);
-/// What plugframe_restore changed: nothing, the bytes not a state plugframe saved; the whole state; or the parameters
-/// alone, the plugin not taking back its own part. Unless nothing, the glue tells its host the parameters' values;
+/// What plugframe_restore changed: nothing, the bytes not a state plugframe saved or one the plugin's check_state
+/// refused; the whole state; or the parameters alone, the plugin not taking back its own part. Unless nothing, the glue tells its host the parameters' values;
 /// unless all, it reports an error.
 const uint32_t PF_RESTORED_NOTHING = 0;
 const uint32_t PF_RESTORED_ALL = 1;

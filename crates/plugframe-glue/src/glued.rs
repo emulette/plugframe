@@ -92,6 +92,9 @@ pub trait Glued {
     fn take_notices(&self) -> Notices {
         Notices::default()
     }
+    /// On the host's main thread: tells `host` the edits the plugin made through its `ParameterEdits` since the last
+    /// time; none by default.
+    fn take_edits(&self, _host: &dyn HostEdits) {}
     /// The instance's state for `kind`.
     fn save(&self, kind: StateKind) -> Vec<u8>;
     /// Takes back a saved state: what it changed.
@@ -100,7 +103,8 @@ pub trait Glued {
     fn matches_as_preset(&self, bytes: &[u8]) -> bool;
     /// The plugin's factory presets.
     fn presets(&self) -> &'static [Preset];
-    /// Sets the parameters to the factory preset at `index`; whether there is one.
+    /// Sets the parameters to the factory preset at `index`; whether it did, which it does not where there is none or the
+    /// plugin refuses its bytes.
     fn apply_preset(&self, index: usize) -> bool;
     /// The plugin's editor; `None` for a plugin without one.
     fn editor(&self) -> Option<Box<dyn Editor>>;
@@ -322,6 +326,10 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn take_notices(&self) -> Notices {
         self.instance.take_notices()
+    }
+
+    fn take_edits(&self, host: &dyn HostEdits) {
+        self.instance.take_edits(host);
     }
 
     fn save(&self, kind: StateKind) -> Vec<u8> {

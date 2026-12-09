@@ -4,7 +4,8 @@
 //! the editor asks, and the host follows its frame. The editor closes when the host lets the view go.
 //!
 //! The editor's edits go to the unit as a host's would, with `AudioUnitSetParameter`, and its listeners hear of them,
-//! with the begin and end of each gesture; an edit of the host bypass sets the unit's bypass property.
+//! with the begin and end of each gesture; an edit of the host bypass sets the unit's bypass property. The plugin's edits
+//! through its `ParameterEdits` go so too, as the unit's timer ticks, with or without a view open.
 //!
 //! Both classes are registered at run time under names made unique by an address in the loaded image, so that two
 //! plugins, or two builds of one, loaded in one host do not register the same class. A class registered at run time
@@ -220,7 +221,7 @@ extern "C-unwind" fn view_for_unit(
         let host = Rc::new(UnitHost {
             unit,
             parameters: Arc::clone(glued.parameters()),
-            view: Weak::from_retained(&view),
+            view: Some(Weak::from_retained(&view)),
         });
         let context = glued.editor_context(host);
         let open =
@@ -291,12 +292,32 @@ fn plugin_of(unit: *mut c_void) -> Option<NonNull<PfPlugin>> {
     NonNull::new(plugin)
 }
 
-/// What the unit's host does for the open editor: the unit takes the edits as a host's, and the view follows the
-/// editor's size, which the host follows.
+/// On the host's main thread, as the unit's timer ticks: tells the unit's host the edits the plugin made through its
+/// `ParameterEdits` since the last call, as the editor's are, with or without a view open.
+///
+/// # Safety
+///
+/// `plugin` is the live instance of `unit`, the unit the host made, alive for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_au_take_edits(plugin: *const PfPlugin, unit: *mut c_void) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        let glued = unsafe { &*plugin }.glued();
+        glued.take_edits(&UnitHost {
+            unit,
+            parameters: Arc::clone(glued.parameters()),
+            view: None,
+        });
+    });
+}
+
+/// What the unit's host does for the plugin's edits: the unit takes them as a host's, and, for an open editor, the view
+/// follows the editor's size, which the host follows.
 struct UnitHost {
     unit: *mut c_void,
     parameters: Arc<Parameters>,
-    view: Weak<NSView>,
+    /// The open editor's view; none for the edits made outside the editor.
+    view: Option<Weak<NSView>>,
 }
 
 impl UnitHost {
@@ -317,7 +338,8 @@ impl UnitHost {
     fn gesture(&self, index: usize, kind: u32) {
         if let Some(parameter) = self.parameter(index) {
             let event = AudioUnitEvent { kind, parameter };
-            // SAFETY: the unit is alive while its view is; the event is valid for the call.
+            // SAFETY: the unit outlives its view and each call of `plugframe_au_take_edits`; the event is valid for
+            // the call.
             unsafe { AUEventListenerNotify(ptr::null_mut(), ptr::null_mut(), &event) };
         }
     }
@@ -331,7 +353,8 @@ impl HostEdits for UnitHost {
     fn perform(&self, index: usize, _normalized: f64) {
         if index == self.parameters.bypass_index() {
             let bypassed = u32::from(self.parameters.bypassed());
-            // SAFETY: the unit is alive while its view is; the property takes the `UInt32` given, of its size.
+            // SAFETY: the unit outlives its view and each call of `plugframe_au_take_edits`; the property takes the
+            // `UInt32` given, of its size.
             unsafe {
                 AudioUnitSetProperty(
                     self.unit,
@@ -348,7 +371,8 @@ impl HostEdits for UnitHost {
             return;
         };
         let plain = self.parameters.plain(index) as f32;
-        // SAFETY: the unit is alive while its view is; the parameter is valid for the calls.
+        // SAFETY: the unit outlives its view and each call of `plugframe_au_take_edits`; the parameter is valid for the
+        // calls.
         unsafe {
             AudioUnitSetParameter(
                 parameter.unit,
@@ -367,7 +391,7 @@ impl HostEdits for UnitHost {
     }
 
     fn resize(&self, width: f64, height: f64) -> bool {
-        let Some(view) = self.view.load() else {
+        let Some(view) = self.view.as_ref().and_then(Weak::load) else {
             return false;
         };
         view.setFrameSize(NSSize::new(width, height));

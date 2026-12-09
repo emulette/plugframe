@@ -133,6 +133,28 @@ pub unsafe extern "C" fn plugframe_host_connected(plugin: *const PfPlugin) {
     });
 }
 
+/// On the host's main thread: tells the host the edits the plugin made through its `ParameterEdits` since the last call,
+/// through the callbacks `plugframe_set_edits` gave, as the editor's are, with or without an editor open. Until those
+/// are given, the edits wait.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`, which the callbacks do not free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_take_edits(plugin: *const PfPlugin) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        let plugin = unsafe { &*plugin };
+        if plugin.edits.get().is_none() {
+            return;
+        }
+        plugin.glued().take_edits(&GlueHost {
+            edits: Rc::clone(&plugin.edits),
+            resizer: None,
+        });
+    });
+}
+
 /// What the glue's host does for the instance: its edits, while the instance lives, and, for an open editor, its
 /// resizing.
 struct GlueHost {
@@ -170,8 +192,8 @@ mod tests {
     use std::cell::RefCell;
 
     use plugframe::{
-        Block, EditorContext, Param, Parameter, Parameters, Plugin, PluginError, Processor, Range,
-        Setup,
+        Block, EditorContext, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
+        Processor, Range, Setup,
     };
 
     use super::*;
@@ -191,6 +213,8 @@ mod tests {
     thread_local! {
         /// The context the test plugin was given outside its editor.
         static CONTEXT: RefCell<Option<EditorContext>> = const { RefCell::new(None) };
+        /// The handle the test plugin was given for its edits outside the editor.
+        static HANDLE: RefCell<Option<ParameterEdits>> = const { RefCell::new(None) };
         /// What reached the glue's callbacks: each edit's kind and parameter.
         static EDITS: RefCell<Vec<(&'static str, u32)>> = const { RefCell::new(Vec::new()) };
     }
@@ -270,6 +294,61 @@ mod tests {
                 context.edit(GAIN, 3.0);
             }
         });
+        EDITS.with(|edits| {
+            assert_eq!(*edits.borrow(), [("begin", 0), ("perform", 0), ("end", 0)]);
+        });
+    }
+
+    struct Remote;
+
+    impl Plugin for Remote {
+        const NAME: &'static str = "Remote";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Remote
+        }
+
+        fn set_parameter_edits(&self, edits: ParameterEdits) {
+            HANDLE.with(|kept| *kept.borrow_mut() = Some(edits));
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+    }
+
+    #[test]
+    fn the_plugin_s_edits_wait_for_the_glue_s_callbacks_and_then_reach_them() {
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
+        unsafe {
+            let plugin = new::<Remote>(c"test".as_ptr(), PF_KIND_EFFECT);
+            let edits = HANDLE.with(|kept| kept.borrow().clone());
+            edits
+                .expect(crate::errors::TEST_EDITS_GIVEN)
+                .edit(0usize, 0.5);
+            plugframe_take_edits(plugin);
+            plugframe_set_edits(
+                plugin,
+                PfEdits {
+                    context: ptr::null_mut(),
+                    begin,
+                    perform,
+                    end,
+                },
+            );
+            EDITS.with(|edits| assert!(edits.borrow().is_empty(), "not before a call"));
+            plugframe_take_edits(plugin);
+            plugframe_take_edits(plugin);
+            plugframe_free(plugin);
+        }
         EDITS.with(|edits| {
             assert_eq!(*edits.borrow(), [("begin", 0), ("perform", 0), ("end", 0)]);
         });

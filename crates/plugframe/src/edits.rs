@@ -22,9 +22,18 @@ use crate::parameters::Parameters;
 /// editor read it; a value set on the audio thread during a block applies from the next. An index past the last
 /// parameter does nothing.
 ///
-/// The host is told on its main thread, soon after, as the format's adapter tells it the plugin's notices: VST3's and
-/// AU's as the instance's timer fires on the host's main thread, CLAP's as the host calls the plugin back there, AAX's
-/// as its timer does. For each parameter whose value was set or whose gesture began or ended since the last time, the
+/// The host is told on its main thread, soon after, as the format's adapter tells it the plugin's notices, with or
+/// without the editor open:
+///
+/// - VST3: as the instance's timer fires, through the component handler's `beginEdit`, `performEdit` and `endEdit`;
+///   edits made before the host gives its handler wait for it.
+/// - CLAP: as the host calls the plugin back, which an edit asks for, as gesture and value events the plugin sends at
+///   its next process or flush call, a flush asked for.
+/// - AU: as the unit's timer fires, set on the unit as a host's change, its listeners hearing of it and of each
+///   gesture's begin and end.
+/// - AAX: as the instance's timer fires, as a touch, a value and a release of the parameter.
+///
+/// For each parameter whose value was set or whose gesture began or ended since the last time, the
 /// host is told a begin, unless it knows of a gesture on the parameter already, the value the parameter has then, if
 /// one was set, and an end, once the gesture ended. Values set between two such times reach the host as the last of
 /// them, never lost. A value set outside a gesture (`begin` to `end`) reaches the host as an edit of its own, between a

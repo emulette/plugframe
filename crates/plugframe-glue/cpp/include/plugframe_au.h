@@ -1,4 +1,5 @@
-// What only the AU glue takes from the Rust side, beside plugframe.h: the editor's view for AU v2 hosts.
+// What only the AU glue takes from the Rust side, beside plugframe.h: the editor's view for AU v2 hosts, and the
+// plugin's edits outside it.
 
 #pragma once
 
@@ -18,6 +19,12 @@ struct PfCocoaView {
 };
 
 PfCocoaView plugframe_au_cocoa_view();
+
+struct PfPlugin;
+/// On the main thread: tells the unit's host the edits the plugin made through its ParameterEdits since the last call,
+/// as the editor's are, with or without a view open: the unit takes each as a host's, its listeners hearing of it and
+/// of each gesture's begin and end. plugin is the live instance of unit, alive for the call.
+void plugframe_au_take_edits(const PfPlugin* plugin, void* unit);
 
 }
 
