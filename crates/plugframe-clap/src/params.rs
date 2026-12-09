@@ -60,6 +60,12 @@ impl<P: ClapPlugin> MainThread<'_, P> {
         if let Some(params) = &self.params {
             params.rescan(&self.host, ParamRescanFlags::VALUES);
         }
+        self.restart_if_latency_changed();
+    }
+
+    /// Asks the host to restart the plugin if it is active and the latency changed, as a CLAP host takes a new latency
+    /// only as it activates the plugin.
+    pub(crate) fn restart_if_latency_changed(&self) {
         if self.shared.active.load(Ordering::Acquire) && self.shared.instance.latency_changes() {
             self.host.request_restart();
         }
@@ -143,15 +149,16 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
 }
 
 impl<P: ClapPlugin> AudioProcessor<'_, P> {
-    /// Takes the changes the host sends while the plugin is active, each from its frame of the block to come, asking
-    /// the host to restart the plugin if they changed the latency.
+    /// Takes the changes the host sends while the plugin is active, each from its frame of the block to come; after a
+    /// change of a parameter that changes the latency, the main thread's call asks the host to restart the plugin if
+    /// the latency changed.
     pub(crate) fn take_changes(&mut self, input: &InputEvents) {
         let shared = self.shared;
         let active = &mut self.active;
         if take_changes(input, shared, |index, frame, normalized| {
             active.change_at(&shared.instance.parameters, index, frame, normalized);
         }) {
-            shared.host.request_restart();
+            shared.host.request_callback();
         }
     }
 }

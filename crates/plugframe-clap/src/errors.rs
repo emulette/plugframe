@@ -14,4 +14,6 @@ pub(crate) const PRESET_REFUSED: &str = "the host refused a factory preset";
 pub(crate) const PRESET_TEXT_NUL: &str = "a factory preset's name or the plugin's id holds a nul";
 pub(crate) const PRESET_UNKNOWN: &str = "no factory preset has that location and load key";
 #[cfg(test)]
+pub(crate) const TEST_PANICS: &str = "the test panics";
+#[cfg(test)]
 pub(crate) const TEST_STATE_REFUSED: &str = "the test plugin takes back no state of its own";

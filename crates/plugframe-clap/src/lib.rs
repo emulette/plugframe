@@ -12,6 +12,7 @@ use std::ffi::CStr;
 mod edits;
 mod errors;
 mod gui;
+mod notices;
 mod params;
 mod plugin;
 mod ports;

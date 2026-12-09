@@ -17,7 +17,7 @@ use clack_extensions::latency::{HostLatency, PluginLatency, PluginLatencyImpl};
 use clack_extensions::params::{HostParams, PluginParams};
 use clack_extensions::preset_discovery::PluginPresetLoad;
 use clack_extensions::render::{PluginRender, PluginRenderImpl, RenderMode};
-use clack_extensions::state::PluginState;
+use clack_extensions::state::{HostState, PluginState};
 use clack_extensions::state_context::PluginStateContext;
 use clack_extensions::surround::PluginSurround;
 use clack_extensions::tail::PluginTail;
@@ -27,11 +27,12 @@ use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
 use clack_plugin::plugin::features;
 use clack_plugin::plugin::{Plugin, PluginDescriptor, PluginError, PluginMainThread, PluginShared};
 use plugframe::wrapper::Instance;
-use plugframe::{Layout, ProcessMode, logging};
+use plugframe::{Layout, Notice, ProcessMode, logging};
 
 use crate::ClapPlugin;
 use crate::edits::Edits;
 use crate::gui::Gui;
+use crate::notices::Waking;
 use crate::ports;
 use crate::processor::AudioProcessor;
 
@@ -89,9 +90,14 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
     fn new_shared(host: HostSharedHandle<'_>) -> Result<Shared<'_, P>, PluginError> {
         logging::init::<P>("CLAP");
         let instance = Instance::<P>::new();
+        // SAFETY: `Shared`'s drop closes the waking before the host it names is released.
+        let waking = Waking::new(unsafe { host.with_arbitrary_lifetime() });
+        let woken = Arc::clone(&waking);
+        instance.wake_on_notice(Box::new(move || woken.wake()));
         Ok(Shared {
             instance,
             host,
+            waking,
             offline: AtomicBool::new(false),
             active: AtomicBool::new(false),
             key: KeyPort::default(),
@@ -105,11 +111,13 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
     ) -> Result<MainThread<'a, P>, PluginError> {
         let latency = host.get_extension::<HostLatency>();
         let params = host.get_extension::<HostParams>();
+        let state = host.get_extension::<HostState>();
         Ok(MainThread {
             shared,
             host,
             latency,
             params,
+            state,
             gui: Gui::default(),
         })
     }
@@ -118,6 +126,8 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
 pub struct Shared<'a, P: ClapPlugin> {
     pub(crate) instance: Instance<P>,
     pub(crate) host: HostSharedHandle<'a>,
+    /// What asks the host for a call on its main thread as the plugin gives a notice.
+    pub(crate) waking: Arc<Waking>,
     /// The host renders offline.
     pub(crate) offline: AtomicBool,
     /// The host has the plugin active, from its activation to its deactivation.
@@ -129,6 +139,12 @@ pub struct Shared<'a, P: ClapPlugin> {
 }
 
 impl<'a, P: ClapPlugin> PluginShared<'a> for Shared<'a, P> {}
+
+impl<P: ClapPlugin> Drop for Shared<'_, P> {
+    fn drop(&mut self) {
+        self.waking.close();
+    }
+}
 
 impl<P: ClapPlugin> Shared<'_, P> {
     pub(crate) fn mode(&self) -> ProcessMode {
@@ -161,11 +177,26 @@ pub struct MainThread<'a, P: ClapPlugin> {
     pub(crate) latency: Option<HostLatency>,
     /// The host's params extension, which is told when a state changes the values.
     pub(crate) params: Option<HostParams>,
+    /// The host's state extension, which is told when the plugin's state beside its parameters changes.
+    pub(crate) state: Option<HostState>,
     /// The editor while the host shows it; it closes when dropped, at the latest with this part.
     pub(crate) gui: Gui,
 }
 
-impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P> {}
+impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P> {
+    /// The host's call on its main thread, which a notice of the plugin's or a change of a parameter that changes the
+    /// latency asked for: an active plugin whose latency changed asks to be restarted, and the host marks a changed
+    /// state as not saved.
+    fn on_main_thread(&self) {
+        let notices = self.shared.instance.take_notices();
+        self.restart_if_latency_changed();
+        if notices.contains(Notice::State)
+            && let Some(state) = &self.state
+        {
+            state.mark_dirty(&self.host);
+        }
+    }
+}
 
 impl<P: ClapPlugin> PluginRenderImpl for MainThread<'_, P> {
     fn has_hard_realtime_requirement(&self) -> bool {
@@ -183,5 +214,176 @@ impl<P: ClapPlugin> PluginRenderImpl for MainThread<'_, P> {
 impl<P: ClapPlugin> PluginLatencyImpl for MainThread<'_, P> {
     fn get(&self) -> u32 {
         self.shared.instance.latency()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::{CStr, c_char, c_void};
+    use std::ptr::NonNull;
+    use std::sync::atomic::AtomicUsize;
+
+    use clap_sys::ext::state::{CLAP_EXT_STATE, clap_host_state};
+    use clap_sys::host::clap_host;
+    use clap_sys::version::CLAP_VERSION;
+    use plugframe::{
+        Automation, Block, HostNotifier, Parameter, Parameters, Processor, Range, Setup,
+    };
+
+    use super::*;
+
+    const LOOKAHEAD: [Parameter; 1] = [Parameter::new(
+        "lookahead",
+        "Lookahead",
+        Range::Choice(&["Off", "Short", "Also short"]),
+        0.0,
+    )
+    .with_automation(Automation::ChangesLatency)];
+
+    struct Passing;
+
+    impl Processor for Passing {
+        fn process(&mut self, _block: &mut Block<'_, '_>) {}
+
+        fn reset(&mut self) {}
+    }
+
+    /// 64 samples late with either lookahead on; it keeps its notifier.
+    struct Lookahead(std::sync::OnceLock<HostNotifier>);
+
+    impl plugframe::Plugin for Lookahead {
+        const NAME: &'static str = "Lookahead";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Lookahead(std::sync::OnceLock::new())
+        }
+
+        fn set_host_notifier(&self, notifier: HostNotifier) {
+            let _ = self.0.set(notifier);
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, plugframe::PluginError> {
+            Ok(Passing)
+        }
+
+        fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
+            if parameters.plain(0usize) >= 1.0 {
+                64
+            } else {
+                0
+            }
+        }
+    }
+
+    impl ClapPlugin for Lookahead {
+        const ID: &'static str = "dev.plugframe.test.lookahead";
+        const DESCRIPTION: &'static str = "";
+        const FEATURES: &'static [&'static CStr] = &[];
+    }
+
+    static RESTARTS: AtomicUsize = AtomicUsize::new(0);
+    static DIRTIES: AtomicUsize = AtomicUsize::new(0);
+    static CALLBACKS: AtomicUsize = AtomicUsize::new(0);
+
+    extern "C" fn request_callback(_host: *const clap_host) {
+        CALLBACKS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    extern "C" fn request_restart(_host: *const clap_host) {
+        RESTARTS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    extern "C" fn mark_dirty(_host: *const clap_host) {
+        DIRTIES.fetch_add(1, Ordering::Relaxed);
+    }
+
+    static HOST_STATE: clap_host_state = clap_host_state {
+        mark_dirty: Some(mark_dirty),
+    };
+
+    /// The host's state extension, and no other.
+    ///
+    /// # Safety
+    ///
+    /// `id` is a nul-terminated string, as CLAP gives an extension's id.
+    unsafe extern "C" fn extension(_host: *const clap_host, id: *const c_char) -> *const c_void {
+        // SAFETY: clack passes an extension's nul-terminated id.
+        if unsafe { CStr::from_ptr(id) } == CLAP_EXT_STATE {
+            std::ptr::from_ref(&HOST_STATE).cast()
+        } else {
+            std::ptr::null()
+        }
+    }
+
+    static HOST: clap_host = clap_host {
+        clap_version: CLAP_VERSION,
+        host_data: std::ptr::null_mut(),
+        name: c"test".as_ptr(),
+        vendor: c"plugframe".as_ptr(),
+        url: c"".as_ptr(),
+        version: c"0".as_ptr(),
+        get_extension: Some(extension),
+        request_restart: Some(request_restart),
+        request_process: None,
+        request_callback: Some(request_callback),
+    };
+
+    #[test]
+    fn the_main_thread_s_call_restarts_an_active_plugin_whose_latency_changed_and_marks_a_changed_state()
+     {
+        let raw = NonNull::from(&HOST);
+        // SAFETY: the host is a static, valid for the test.
+        let shared = Clap::<Lookahead>::new_shared(unsafe { HostSharedHandle::from_raw(raw) })
+            .expect(crate::errors::TEST_PANICS);
+        // SAFETY: as above.
+        let main_thread = Clap::<Lookahead>::new_main_thread(
+            unsafe { HostMainThreadHandle::from_raw(raw) },
+            &shared,
+        )
+        .expect(crate::errors::TEST_PANICS);
+        let lookahead = |plain| shared.instance.parameters.set_plain(0usize, plain);
+        shared.instance.set_up(plugframe::wrapper::Processing {
+            sample_rate: 48_000.0,
+            max_frames: 64,
+            mode: ProcessMode::Realtime,
+        });
+        lookahead(1.0);
+        main_thread.on_main_thread();
+        assert_eq!(RESTARTS.load(Ordering::Relaxed), 0, "not active");
+        shared.active.store(true, Ordering::Release);
+        let _ = shared.instance.update_latency();
+        lookahead(2.0);
+        main_thread.on_main_thread();
+        assert_eq!(RESTARTS.load(Ordering::Relaxed), 0, "the latency stays");
+        lookahead(0.0);
+        main_thread.on_main_thread();
+        assert_eq!(RESTARTS.load(Ordering::Relaxed), 1);
+
+        assert_eq!(DIRTIES.load(Ordering::Relaxed), 0);
+        let notifier = shared
+            .instance
+            .plugin
+            .0
+            .get()
+            .expect(crate::errors::TEST_PANICS);
+        notifier.notify(Notice::State);
+        notifier.notify(Notice::State);
+        assert_eq!(
+            CALLBACKS.load(Ordering::Relaxed),
+            1,
+            "asked once while pending"
+        );
+        main_thread.on_main_thread();
+        assert_eq!(DIRTIES.load(Ordering::Relaxed), 1);
+        main_thread.on_main_thread();
+        assert_eq!(DIRTIES.load(Ordering::Relaxed), 1, "told once");
     }
 }

@@ -240,6 +240,8 @@ mod tests {
             host: unsafe { HostSharedHandle::from_raw(raw) },
             offline: AtomicBool::new(false),
             active: AtomicBool::new(false),
+            // SAFETY: as above.
+            waking: crate::notices::Waking::new(unsafe { HostSharedHandle::from_raw(raw) }),
             key: Default::default(),
             edits: Arc::new(crate::edits::Edits::new()),
         };
@@ -250,6 +252,7 @@ mod tests {
             params: host.get_extension(),
             host,
             latency: None,
+            state: None,
             gui: Gui::default(),
         };
         shared.instance.parameters.set_plain(0usize, 3.0);

@@ -1,7 +1,7 @@
 //! The plugin's editor, embedded in the host's window: a Win32 window on Windows, a Cocoa view on macOS. The editor
 //! sizes itself: it starts at its own size, and when it asks for another, the host is asked to resize, and may answer
 //! by setting the size. Its edits reach the host as events, and a change to a parameter that changes the latency asks
-//! the host to restart the plugin.
+//! the host to restart the plugin while it is active and its latency changed.
 //!
 //! Sizes are in the host's units: points on macOS, which are the editor's logical pixels, and physical pixels on
 //! Windows, where the host tells the editor its scale; the editor draws at it and gives the host its size in pixels at
@@ -280,8 +280,10 @@ impl HostEdits for GuiHost {
             parameter.numeric_id(),
             parameter.plain(normalized),
         ));
+        // The main thread's call sees whether the plugin is active and its latency changed, before it asks to be
+        // restarted.
         if parameter.changes_latency() {
-            self.host.request_restart();
+            self.host.request_callback();
         }
     }
 
@@ -327,6 +329,9 @@ mod tests {
         Block, EditorContext, Parameter, Parameters, Plugin, Processor, Setup, wrapper,
     };
 
+    use clack_plugin::entry::DefaultPluginFactory;
+    use clack_plugin::plugin::PluginMainThread;
+
     use super::*;
     use crate::plugin::Shared;
 
@@ -350,6 +355,25 @@ mod tests {
 
     /// How often the host was told the resize hints changed.
     static HINTS_CHANGED: AtomicUsize = AtomicUsize::new(0);
+    /// How often the host was asked to restart the plugin, and for a call on its main thread.
+    static RESTARTS: AtomicUsize = AtomicUsize::new(0);
+    static CALLBACKS: AtomicUsize = AtomicUsize::new(0);
+
+    const LOOKAHEAD: [Parameter; 1] = [Parameter::new(
+        "lookahead",
+        "Lookahead",
+        plugframe::Range::Choice(&["Off", "Short", "Also short"]),
+        0.0,
+    )
+    .with_automation(plugframe::Automation::ChangesLatency)];
+
+    extern "C" fn request_restart(_host: *const clap_host) {
+        RESTARTS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    extern "C" fn request_callback(_host: *const clap_host) {
+        CALLBACKS.fetch_add(1, Ordering::Relaxed);
+    }
 
     struct Passing;
 
@@ -408,11 +432,19 @@ mod tests {
         const NAME: &'static str = "Resizable";
         const VENDOR: &'static str = "plugframe";
         const VERSION: &'static str = "0";
-        const PARAMETERS: &'static [Parameter] = &[];
+        const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
         type Processor = Passing;
 
         fn new() -> Self {
             Resizable
+        }
+
+        fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
+            if parameters.plain(0usize) >= 1.0 {
+                64
+            } else {
+                0
+            }
         }
 
         fn processor(
@@ -476,9 +508,9 @@ mod tests {
         url: c"".as_ptr(),
         version: c"0".as_ptr(),
         get_extension: Some(extension),
-        request_restart: None,
+        request_restart: Some(request_restart),
         request_process: None,
-        request_callback: None,
+        request_callback: Some(request_callback),
     };
 
     /// Whether the editor gives the host resize hints, and the least size it takes.
@@ -499,6 +531,8 @@ mod tests {
             host: unsafe { HostSharedHandle::from_raw(raw) },
             offline: AtomicBool::new(false),
             active: AtomicBool::new(false),
+            // SAFETY: as above.
+            waking: crate::notices::Waking::new(unsafe { HostSharedHandle::from_raw(raw) }),
             key: Default::default(),
             edits: Arc::new(crate::edits::Edits::new()),
         };
@@ -508,6 +542,7 @@ mod tests {
             host: unsafe { HostMainThreadHandle::from_raw(raw) },
             latency: None,
             params: None,
+            state: None,
             gui: Gui::default(),
         };
         let configuration = GuiConfiguration {
@@ -542,6 +577,56 @@ mod tests {
                 })
             )
         );
+        main_thread.destroy();
+    }
+
+    #[test]
+    fn an_edit_of_the_latency_restarts_the_plugin_only_while_it_is_active_and_the_latency_changed()
+    {
+        let raw = NonNull::from(&HOST);
+        // SAFETY: the host is a static, valid for the test.
+        let shared = crate::plugin::Clap::<Resizable>::new_shared(unsafe {
+            HostSharedHandle::from_raw(raw)
+        })
+        .expect(errors::TEST_PANICS);
+        // SAFETY: as above.
+        let main_thread = crate::plugin::Clap::<Resizable>::new_main_thread(
+            unsafe { HostMainThreadHandle::from_raw(raw) },
+            &shared,
+        )
+        .expect(errors::TEST_PANICS);
+        shared.instance.set_up(plugframe::wrapper::Processing {
+            sample_rate: 48_000.0,
+            max_frames: 64,
+            mode: plugframe::ProcessMode::Realtime,
+        });
+        let configuration = GuiConfiguration {
+            api_type: API,
+            is_floating: false,
+        };
+        assert!(main_thread.create(configuration).is_ok());
+        let parent = HostWindow::from_generic_ptr(API, NonNull::<c_void>::dangling().as_ptr());
+        assert!(main_thread.set_parent(parent).is_ok());
+        let edit = |plain: f64| {
+            CONTEXT.with_borrow(|context| {
+                if let Some(context) = context {
+                    context.begin(0usize);
+                    context.set_plain(0usize, plain);
+                    context.end(0usize);
+                }
+            });
+            main_thread.on_main_thread();
+        };
+
+        edit(1.0);
+        assert!(CALLBACKS.load(Ordering::Relaxed) > 0);
+        assert_eq!(RESTARTS.load(Ordering::Relaxed), 0, "not active");
+        shared.active.store(true, Ordering::Release);
+        let _ = shared.instance.update_latency();
+        edit(2.0);
+        assert_eq!(RESTARTS.load(Ordering::Relaxed), 0, "the latency stays");
+        edit(0.0);
+        assert_eq!(RESTARTS.load(Ordering::Relaxed), 1);
         main_thread.destroy();
     }
 }
