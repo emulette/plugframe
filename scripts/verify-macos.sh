@@ -12,7 +12,7 @@ run() {
     "$@"
 }
 # The plughost the bundle tests use; its helpers must be of the same version.
-plughost_version=0.3.0
+plughost_version=0.3.1
 plughost=target/plughost/bin/plughost
 run cargo install --locked --quiet plughost-cli --version "$plughost_version" --root target/plughost
 check() {

@@ -30,7 +30,7 @@ CRATES = ["plugframe", "plugframe-vst3", "plugframe-clap", "plugframe-glue", "pl
 MACOS = sys.platform == "darwin"
 EXE = ".exe" if os.name == "nt" else ""
 # The plughost the template's CI installs.
-PLUGHOST_VERSION = "0.3.0"
+PLUGHOST_VERSION = "0.3.1"
 # A cargo-plugframe too old to say its version to the glue's build. It stays as it is when a release moves the
 # workspace's version.
 OLD_CARGO_PLUGFRAME = "0.2.0"
