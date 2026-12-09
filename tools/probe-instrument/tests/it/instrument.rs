@@ -385,6 +385,17 @@ pub fn an_edit_outside_the_editor_reaches_the_host_as_a_gesture(format: Format) 
 
 pub fn a_setting_changed_outside_the_editor_marks_the_state_changed(format: Format) {
     let mut plugin = instrument(format);
+    // Nothing marks the state changed before the controller does.
+    plugin.play_with(Play::new(BLOCK));
+    let before = plugin
+        .chain
+        .take_parameter_events(0)
+        .expect(errors::EVENTS_READ)
+        .events;
+    assert!(
+        !before.contains(&ParameterEvent::Dirty { dirty: true }),
+        "{before:?}"
+    );
     // The processor sets the state's level and tells the host at the change that turns the quiet controller on.
     let turned_on = events(&[Event::control_change(0, 0, QUIET_CONTROLLER, 127)]);
     plugin.play_with(Play::new(BLOCK).events(&turned_on));
