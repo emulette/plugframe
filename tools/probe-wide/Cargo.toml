@@ -27,7 +27,7 @@ short-names = ["Pf Wide", "PfWi"]
 
 # AAX versions have a stem of one layout in and out: the stereo pair alone.
 [package.metadata.plugframe.aax.layouts]
-stereo = { insert = "PfW2" }
+stereo = { insert = "PfV2" }
 
 [lib]
 # cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.
@@ -51,7 +51,7 @@ name = "it"
 harness = false
 
 # The many parameters' costs, measured in each format and printed: left out of `cargo test`, run on its own with
-# `cargo test --release --test measure`.
+# `cargo test --release -p plugframe-probe-wide --test measure`, as the README says.
 [[test]]
 name = "measure"
 harness = false

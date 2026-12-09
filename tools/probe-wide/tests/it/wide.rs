@@ -126,11 +126,12 @@ fn main_layout(plugin: &mut Hosted, direction: AudioDirection) -> Option<Layout>
 }
 
 pub fn a_host_that_asks_for_the_input_alone_keeps_the_output(format: Format) {
-    if !matches!(format, Format::Clap) {
-        skip(skipped::ONE_SIDE_CLAP_ONLY);
+    if matches!(format, Format::Vst3) {
+        skip(skipped::BOTH_SIDES_VST3);
     }
     // plughost asks a CLAP plugin only for the ports whose layout is not the one wanted: the output, stereo in each of
-    // the plugin's configurations, never, and the input alone, from mono to stereo and back.
+    // the plugin's configurations, never, and the input alone, from mono to stereo and back. An AU host sets each
+    // element's stream format on its own.
     let mut plugin = Hosted::with_buses(&BUNDLE, format, Layout::Stereo, Layout::Stereo);
     assert_eq!(
         main_layout(&mut plugin, AudioDirection::Input),

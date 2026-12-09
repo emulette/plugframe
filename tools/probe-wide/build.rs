@@ -1,11 +1,15 @@
 //! Writes the wide probe's parameters, `parameters.rs` in `OUT_DIR`: its globals, then `BANDS` bands of an equalizer
 //! with dynamics, each a group of `BAND.len()` parameters, 487 in all, as many as a full equalizer with dynamics has.
+//! `PROBE_WIDE_BANDS` set to another count as it builds gives it that many bands: 0 for the probe without them, which
+//! the measurements compare it with. An environment variable rather than a feature, so that a build of every feature
+//! still builds the probe its bundle tests expect.
 
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
+/// How many bands the probe has unless `PROBE_WIDE_BANDS` says otherwise.
 const BANDS: usize = 24;
 
 /// Each band's parameters: the id's and the name's ends, the range, the default and the unit.
@@ -129,14 +133,18 @@ const BAND: [(&str, &str, &str, &str, &str); 20] = [
 ];
 
 fn main() {
+    println!("cargo::rerun-if-env-changed=PROBE_WIDE_BANDS");
+    let bands = env::var("PROBE_WIDE_BANDS").map_or(BANDS, |bands| {
+        bands.parse().expect("PROBE_WIDE_BANDS is a count of bands")
+    });
     let mut code = String::new();
-    let count = BANDS * BAND.len();
+    let count = bands * BAND.len();
     writeln!(
         code,
-        "/// The globals, then each band's parameters.\nconst PARAMETERS: &[Parameter] = &{{\n    let mut parameters = [GLOBALS[0]; GLOBALS.len() + {count}];\n    let mut index = 0;\n    while index < GLOBALS.len() {{\n        parameters[index] = GLOBALS[index];\n        index += 1;\n    }}\n    let bands = ["
+        "/// The globals, then each band's parameters.\nconst PARAMETERS: &[Parameter] = &{{\n    let mut parameters = [GLOBALS[0]; GLOBALS.len() + {count}];\n    let mut index = 0;\n    while index < GLOBALS.len() {{\n        parameters[index] = GLOBALS[index];\n        index += 1;\n    }}\n    let bands: [Parameter; {count}] = ["
     )
     .unwrap();
-    for band in 1..=BANDS {
+    for band in 1..=bands {
         for (id, name, range, default, unit) in BAND {
             let unit = if unit.is_empty() {
                 String::new()
@@ -152,7 +160,7 @@ fn main() {
     }
     writeln!(
         code,
-        "    ];\n    let mut band = 0;\n    while band < bands.len() {{\n        parameters[GLOBALS.len() + band] = bands[band];\n        band += 1;\n    }}\n    parameters\n}};\n/// How many bands there are.\npub const BANDS: usize = {BANDS};\n/// How many parameters a band has.\npub const BAND_PARAMETERS: usize = {};",
+        "    ];\n    let mut band = 0;\n    while band < bands.len() {{\n        parameters[GLOBALS.len() + band] = bands[band];\n        band += 1;\n    }}\n    parameters\n}};\n/// How many bands there are.\npub const BANDS: usize = {bands};\n/// How many parameters a band has.\npub const BAND_PARAMETERS: usize = {};",
         BAND.len()
     )
     .unwrap();

@@ -1,3 +1,3 @@
 //! Why a bundle test of the wide probe skips a format: what it cannot judge there.
 
-pub const ONE_SIDE_CLAP_ONLY: &str = "only a CLAP host asks a plugin for one of its main ports' layouts and leaves the other as it is";
+pub const BOTH_SIDES_VST3: &str = "a VST3 host sets the input's and the output's arrangements in one call (setBusArrangements), so it cannot ask for one side alone";
