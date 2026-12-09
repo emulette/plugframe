@@ -37,6 +37,8 @@ pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 
 /// How many notes sound at once at most.
 pub const VOICES: usize = 8;
+/// MIDI's "all notes off", the controller by which a host ends the notes of a channel.
+const ALL_NOTES_OFF: u8 = 123;
 /// How long a note takes to rise to its level.
 pub const ATTACK_SECONDS: f64 = 0.005;
 /// How long a note takes to fall silent once it ends.
@@ -150,23 +152,47 @@ pub struct MyInstrumentProcessor {
 }
 
 impl MyInstrumentProcessor {
-    /// Plays `note` on a free voice, or else on the one whose note started first.
+    /// Plays what `message` says: notes, and MIDI's "all notes off". Pitch bend, the other controllers and each note's
+    /// expressions are yours to add.
+    fn take(&mut self, message: Message<'_>) {
+        match message {
+            Message::NoteOn(note) => self.start(note),
+            Message::NoteOff(note) => self.stop(note),
+            Message::ControlChange {
+                channel,
+                controller: ALL_NOTES_OFF,
+                ..
+            } => {
+                for voice in &mut self.voices {
+                    if voice.note.is_some_and(|note| note.channel == channel) {
+                        voice.released = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Plays `note` on a free voice, or else on the voice of the note that started first among those released, or
+    /// else among those held.
     fn start(&mut self, note: Note) {
         let voice = match self.voices.iter().position(|voice| voice.note.is_none()) {
             Some(free) => free,
             None => (0..VOICES)
-                .min_by_key(|&voice| self.voices[voice].started)
+                .min_by_key(|&voice| (!self.voices[voice].released, self.voices[voice].started))
                 .unwrap_or(0),
         };
         self.started += 1;
         let frequency = 440.0 * 2f64.powf((f64::from(note.key) - 69.0) / 12.0);
+        // A voice taken from another note goes on from that note's phase and level, which softens the change.
+        let Voice { phase, level, .. } = self.voices[voice];
         self.voices[voice] = Voice {
             note: Some(note),
             started: self.started,
+            phase,
             increment: frequency / self.sample_rate,
-            // A voice taken from another note rises from that note's level, so that it does not click.
-            level: self.voices[voice].level,
-            ..Voice::default()
+            level,
+            released: false,
         };
     }
 
@@ -193,11 +219,7 @@ impl Processor for MyInstrumentProcessor {
         let channels = block.channels();
         for frame in 0..frames {
             while let Some(event) = events.next_if(|event| event.offset <= frame) {
-                match event.message {
-                    Message::NoteOn(note) => self.start(note),
-                    Message::NoteOff(note) => self.stop(note),
-                    _ => {}
-                }
+                self.take(event.message);
             }
             let mut sample = 0.0;
             for voice in &mut self.voices {
@@ -220,6 +242,11 @@ impl Processor for MyInstrumentProcessor {
             for channel in channels.iter_mut() {
                 channel[frame] = sample;
             }
+        }
+        // The events past the last frame, as all those of a block of no frames, by which a host may end a note between
+        // blocks.
+        for event in events {
+            self.take(event.message);
         }
     }
 
@@ -250,3 +277,45 @@ impl ClapPlugin for MyInstrument {
 plugframe_vst3::export!(MyInstrument);
 plugframe_clap::export!(MyInstrument);
 plugframe_glue::export!(MyInstrument);
+
+#[cfg(test)]
+mod tests {
+    use plugframe::testing::TestHost;
+    use plugframe::{Event, Message, Note, PluginError, ProcessMode, Transport};
+
+    use super::MyInstrument;
+
+    const FRAMES: usize = 4_800;
+
+    /// Plays a block of `frames` frames with `events`; whether it sounds.
+    fn sounds(host: &TestHost<MyInstrument>, frames: usize, events: &[Event<'_>]) -> bool {
+        let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
+        host.process_events(
+            frames,
+            &mut [&mut left, &mut right],
+            None,
+            events,
+            Transport::default(),
+        );
+        left.iter().any(|&sample| sample != 0.0)
+    }
+
+    #[test]
+    fn a_note_off_in_a_block_of_no_frames_ends_the_note() -> Result<(), PluginError> {
+        let host = TestHost::<MyInstrument>::new();
+        host.activate(48_000.0, FRAMES, ProcessMode::Realtime)?;
+        assert!(sounds(
+            &host,
+            FRAMES,
+            &[Event::new(0, Message::NoteOn(Note::new(0, 60, 1.0)))]
+        ));
+        sounds(
+            &host,
+            0,
+            &[Event::new(0, Message::NoteOff(Note::new(0, 60, 0.0)))],
+        );
+        sounds(&host, FRAMES, &[]);
+        assert!(!sounds(&host, FRAMES, &[]), "the release of 50 ms is over");
+        Ok(())
+    }
+}

@@ -70,6 +70,75 @@ fn a_note_past_the_voices_takes_the_oldest_s_voice() -> Result<(), PluginError> 
 }
 
 #[test]
+fn a_note_past_the_voices_takes_a_released_note_s_voice_first() -> Result<(), PluginError> {
+    let host = synth()?;
+    let keys = 40..40 + VOICES as u8;
+    let started: Vec<Event<'_>> = keys
+        .clone()
+        .enumerate()
+        .map(|(frame, key)| note_on(frame, key))
+        .collect();
+    play(&host, &started);
+    // Key 50 is still in its release, 5 ms, when the next note comes, and the note takes its voice and not the
+    // oldest's, key 40's, which then plays on alone.
+    play(&host, &[note_off(0, 50), note_on(1, 70)]);
+    let ended: Vec<Event<'_>> = keys
+        .skip(1)
+        .chain([70])
+        .map(|key| note_off(0, key))
+        .collect();
+    play(&host, &ended);
+    let (left, _) = play(&host, &[]);
+    assert!(!silent(&left), "key 40 plays on");
+    play(&host, &[note_off(0, 40)]);
+    let (left, _) = play(&host, &[]);
+    assert!(silent(&left));
+    Ok(())
+}
+
+#[test]
+fn a_note_off_in_a_block_of_no_frames_ends_the_note() -> Result<(), PluginError> {
+    let host = synth()?;
+    play(&host, &[note_on(0, 60)]);
+    host.process_events(
+        0,
+        &mut [&mut [], &mut []],
+        None,
+        &[note_off(0, 60)],
+        Transport::default(),
+    );
+    play(&host, &[]);
+    let (left, _) = play(&host, &[]);
+    assert!(silent(&left));
+    Ok(())
+}
+
+#[test]
+fn all_sound_off_silences_at_once_where_all_notes_off_releases() -> Result<(), PluginError> {
+    let control = |controller| {
+        Event::new(
+            0,
+            Message::ControlChange {
+                channel: 0,
+                controller,
+                value: 0.0,
+            },
+        )
+    };
+    let sounding = |controller| -> Result<(bool, bool), PluginError> {
+        let host = synth()?;
+        host.parameters().set_value(RELEASE, 2_000.0);
+        play(&host, &[note_on(0, 60)]);
+        let (left, _) = play(&host, &[control(controller)]);
+        // 3 ms of fade, 144 frames at 48 kHz, are over by frame 200.
+        Ok((!silent(&left[..200]), !silent(&left[200..])))
+    };
+    assert_eq!(sounding(120)?, (true, false), "all sound off fades in 3 ms");
+    assert_eq!(sounding(123)?, (true, true), "all notes off releases");
+    Ok(())
+}
+
+#[test]
 fn a_note_off_of_an_id_ends_that_note_alone() -> Result<(), PluginError> {
     let host = synth()?;
     let on = |id| Event::new(0, Message::NoteOn(Note::new(0, 60, 1.0).with_id(id)));

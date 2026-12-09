@@ -185,7 +185,12 @@ impl SynthProcessor {
             Message::PitchBend { channel, value } => self.voices.bend(channel, value, settings),
             Message::ControlChange {
                 channel,
-                controller: ALL_SOUND_OFF | ALL_NOTES_OFF,
+                controller: ALL_SOUND_OFF,
+                ..
+            } => self.voices.silence(channel),
+            Message::ControlChange {
+                channel,
+                controller: ALL_NOTES_OFF,
                 ..
             } => self.voices.stop_all(channel, settings),
             _ => {}
@@ -221,6 +226,11 @@ impl Processor for SynthProcessor {
                 }
                 [] => {}
             }
+        }
+        // The events past the last frame, as all those of a block of no frames, by which a host may end a note between
+        // blocks.
+        for event in events {
+            self.take(event.message, &settings);
         }
     }
 

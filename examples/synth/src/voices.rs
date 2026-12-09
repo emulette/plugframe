@@ -5,8 +5,12 @@ use std::f64::consts::TAU;
 
 use plugframe::{Expression, Note, NoteExpression};
 
-/// How many notes sound at once at most; a note past them takes the voice of the oldest.
+/// How many notes sound at once at most; a note past them takes the voice of the oldest released note, or else of the
+/// oldest.
 pub const VOICES: usize = 16;
+
+/// How long MIDI's "all sound off" takes to fade the notes out, short enough to be at once and long enough not to click.
+const SOUND_OFF_SECONDS: f64 = 0.003;
 
 /// The MIDI channels, each with a pitch bend of its own.
 const CHANNELS: usize = 16;
@@ -101,11 +105,19 @@ impl Voice {
         self.note.is_some() && self.releasing == 0
     }
 
-    /// Starts releasing the note, its level falling to silence over `release` samples, at least one.
+    /// Starts releasing a held note, its level falling to silence over `release` samples, at least one.
     fn release(&mut self, release: u32) {
         if self.held() {
-            self.releasing = release.max(1);
-            self.falling = self.level / self.releasing as f32;
+            self.fade(release);
+        }
+    }
+
+    /// Fades the note out within `samples` samples, at least one, held or already released.
+    fn fade(&mut self, samples: u32) {
+        let samples = samples.max(1);
+        if self.note.is_some() && (self.releasing == 0 || self.releasing > samples) {
+            self.releasing = samples;
+            self.falling = self.level / samples as f32;
         }
     }
 
@@ -164,20 +176,24 @@ impl Voices {
         }
     }
 
-    /// Plays `note` on a free voice, or else on the one whose note started first, released or not.
+    /// Plays `note` on a free voice, or else on the voice of the note that started first among those released, or
+    /// else among those held.
     pub fn start(&mut self, note: Note, settings: &Settings) {
         let voice = match self.voices.iter().position(|voice| voice.note.is_none()) {
             Some(free) => free,
             None => (0..VOICES)
-                .min_by_key(|&voice| self.voices[voice].started)
+                .min_by_key(|&voice| (self.voices[voice].held(), self.voices[voice].started))
                 .unwrap_or(0),
         };
         self.started += 1;
-        // A voice taken from another note keeps its level, which the attack rises from, so that it does not click.
-        let level = self.voices[voice].level;
+        // A voice taken from another note keeps its oscillator's phase and its level, which the attack rises from, so
+        // that the waveform goes on from where it was: that softens the change, which a new velocity can still make
+        // audible.
+        let Voice { level, phase, .. } = self.voices[voice];
         self.voices[voice] = Voice {
             note: Some(note),
             started: self.started,
+            phase,
             level,
             gain: 1.0,
             pan: 0.5,
@@ -205,11 +221,23 @@ impl Voices {
         }
     }
 
+    /// Fades every note of `channel` out within a few milliseconds, held or released, as MIDI's "all sound off" asks.
+    pub fn silence(&mut self, channel: u8) {
+        let samples = (SOUND_OFF_SECONDS * self.sample_rate).round() as u32;
+        for voice in &mut self.voices {
+            if voice.note.is_some_and(|note| note.channel == channel) {
+                voice.fade(samples);
+            }
+        }
+    }
+
     /// Changes the expression of the notes `change` names: their gain, pan and tuning; the other expressions do not
     /// change the synth's sound.
     pub fn express(&mut self, change: NoteExpression, settings: &Settings) {
-        let bend = self.bend[usize::from(change.channel) % CHANNELS];
         for voice in &mut self.voices {
+            let Some(note) = voice.note else {
+                continue;
+            };
             if !voice.plays(change.id, change.channel, change.key) {
                 continue;
             }
@@ -217,6 +245,8 @@ impl Voices {
                 Expression::Volume => voice.gain = change.value,
                 Expression::Pan => voice.pan = change.value,
                 Expression::Tuning => {
+                    // The bend of the note's own channel, which an expression naming the note by its id need not give.
+                    let bend = self.bend[usize::from(note.channel) % CHANNELS];
                     voice.tuning = change.value;
                     voice.tune(bend, settings.bend_range, self.sample_rate);
                 }

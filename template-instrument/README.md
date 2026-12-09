@@ -86,11 +86,13 @@ A UUID for `CLASS_ID` comes from `uuidgen` on macOS or `[guid]::NewGuid().ToStri
 Your sound goes in `Processor::process`: it gets the block's channels, silent, to write the sound into, the parameters'
 values by their handles, and the notes and MIDI of the block (`Block::events`), in order, each at its frame, and it must
 not allocate, lock, block or log. What it holds between blocks, the voices, lives in the processor's struct, made in
-`Plugin::processor` on the host's main thread, where allocating is allowed. A note on takes a free voice, or the oldest
-note's; a note off releases the notes it names, by the host's id or else by key and channel. The template takes notes
-alone; pitch bend, controllers and each note's expressions come as the other kinds of `Message`, which
-[the synth](../examples/synth/README.md) plays. `Plugin::tail` tells the host how long the release goes on after the last
-note ends.
+`Plugin::processor` on the host's main thread, where allocating is allowed. A note on takes a free voice, or else the
+voice of the oldest note in its release, or else of the oldest held, going on from its phase and level to soften the
+change; a note off releases the notes it names, by the host's id or else by key and channel. The events left after the
+last frame are taken too, as a host may end a note in a block of no frames. The template takes notes and MIDI's "all
+notes off" (controller 123) alone; pitch bend, the other controllers, "all sound off" (120) among them, and each note's
+expressions come as the other kinds of `Message`, which [the synth](../examples/synth/README.md) plays.
+`Plugin::tail` tells the host how long the release goes on after the last note ends.
 
 ## 5. Build each format
 

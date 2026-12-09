@@ -54,7 +54,9 @@ An instrument has no AudioSuite plugin, so its layouts have insert ids alone, an
 ## 2. Notes at their frames
 
 `Block::events` gives the notes and MIDI of the block in order, each at its offset from the block's first frame. The
-synth takes each as the frame it names comes, so a note starts on its sample whatever the block's size:
+synth takes each as the frame it names comes, so a note starts on its sample whatever the block's size, and takes the
+events left after the last frame too: a host may give a block of no frames, its events all past it, to end a note
+between blocks, and a note off left untaken would leave the note playing.
 
 ```rust
 let events = block.events();
@@ -68,6 +70,9 @@ for frame in 0..frames {
     let (left, right) = self.voices.next(&settings);
     // ... into the channels, times the volume
 }
+for event in events {
+    self.take(event.message, &settings);
+}
 ```
 
 `Message` is what an event says: a note on and off (`Note`: its channel, key, velocity 0 to 1, and the host's id for
@@ -80,28 +85,37 @@ match message {
     Message::NoteOff(note) => self.voices.stop(note, settings),
     Message::Expression(change) => self.voices.express(change, settings),
     Message::PitchBend { channel, value } => self.voices.bend(channel, value, settings),
-    Message::ControlChange { channel, controller: ALL_SOUND_OFF | ALL_NOTES_OFF, .. } => {
+    Message::ControlChange { channel, controller: ALL_SOUND_OFF, .. } => self.voices.silence(channel),
+    Message::ControlChange { channel, controller: ALL_NOTES_OFF, .. } => {
         self.voices.stop_all(channel, settings)
     }
     _ => {}
 }
 ```
 
-Where the host splits a block, at a parameter's change within it, each part gets the events that fall in it, their
-offsets from its own first frame.
+MIDI's "all notes off" (controller 123) releases the channel's notes as their note offs would; "all sound off"
+(controller 120) silences them, released ones too, fading them out in 3 ms so that they do not click.
+
+Where plugframe splits the host's block at a parameter's change within it, each part gets the events that fall in it,
+their offsets from its own first frame.
 
 ## 3. Voices that never allocate
 
 The processor runs on the audio thread, so its voices are made with it, on the main thread, as a fixed array; a note
-takes a free voice, or else the oldest note's, which keeps its level and rises from it, so that taking it does not
-click:
+takes a free voice, or else the voice of the oldest note in its release, or else of the oldest note held:
 
 ```rust
 let voice = match self.voices.iter().position(|voice| voice.note.is_none()) {
     Some(free) => free,
-    None => (0..VOICES).min_by_key(|&voice| self.voices[voice].started).unwrap_or(0),
+    None => (0..VOICES)
+        .min_by_key(|&voice| (self.voices[voice].held(), self.voices[voice].started))
+        .unwrap_or(0),
 };
 ```
+
+The voice keeps its oscillator's phase and its level, which the new note's attack rises from, so the waveform goes on
+from where it was. That softens taking a voice, though it is not free of clicks: the new note's velocity and pitch
+still change the sound at once.
 
 A note off ends the notes it names: the note of its id, where the host gives notes ids (VST3 and CLAP hosts may), or
 else every note of its key on its channel, as MIDI names them. Ending one of two notes of a key held at once is then
