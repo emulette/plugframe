@@ -1,0 +1,58 @@
+[package]
+name = "plugframe-probe-wide"
+description = "plugframe's wide probe: an effect that takes notes, mono or stereo in and stereo out, with 487 parameters, to check and measure plugframe's MIDI-controlled effects and many parameters in hosts and in its bundle tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[package.metadata.plugframe]
+name = "plugframe Probe Wide"
+bundle-id = "dev.plugframe.probe.wide"
+kind = "midi-controlled-effect"
+
+[package.metadata.plugframe.au]
+subtype = "PfWi"
+manufacturer = "Pfrm"
+vendor = "plugframe"
+
+[package.metadata.plugframe.aax]
+manufacturer = "Pfrm"
+product = "PfWi"
+vendor = "plugframe"
+category = "dynamics"
+short-names = ["Pf Wide", "PfWi"]
+
+# AAX versions have a stem of one layout in and out: the stereo pair alone.
+[package.metadata.plugframe.aax.layouts]
+stereo = { insert = "PfW2" }
+
+[lib]
+# cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+plugframe.workspace = true
+plugframe-clap.workspace = true
+plugframe-glue.workspace = true
+plugframe-vst3.workspace = true
+
+[dev-dependencies]
+plugframe-test-host.workspace = true
+
+# Its own runners, which give the tests a home folder of their own before any starts a thread or a helper.
+[[test]]
+name = "it"
+harness = false
+
+# The many parameters' costs, measured in each format and printed: left out of `cargo test`, run on its own with
+# `cargo test --release --test measure`.
+[[test]]
+name = "measure"
+harness = false
+test = false
