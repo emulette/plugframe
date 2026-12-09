@@ -167,7 +167,7 @@ pub enum Expression {
 
 impl Expression {
     /// The range of the expression's values.
-    pub fn range(self) -> RangeInclusive<f32> {
+    pub const fn range(self) -> RangeInclusive<f32> {
         match self {
             Self::Volume => 0.0..=4.0,
             Self::Tuning => -120.0..=120.0,
@@ -182,6 +182,8 @@ impl Expression {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Record {
     offset: usize,
+    /// The order it was pushed in, among the buffer's.
+    order: usize,
     message: Stored,
 }
 
@@ -337,11 +339,15 @@ impl DoubleEndedIterator for EventsIter<'_> {
 impl ExactSizeIterator for EventsIter<'_> {}
 
 /// Room for a block's events, made before processing starts: at most `MAX_BLOCK_EVENTS` events and `MAX_BLOCK_SYSEX`
-/// bytes of system exclusive data, kept in the order of their offsets. Nothing allocates after it is made.
+/// bytes of system exclusive data, given in the order of their offsets. Nothing allocates after it is made.
 pub struct EventBuffer {
     records: Vec<Record>,
     sysex: Vec<u8>,
     dropped: usize,
+    /// How many events were pushed since the buffer was cleared, which orders those at one offset.
+    pushed: usize,
+    /// Whether the records are in order: no push came before an earlier one's offset since they were last sorted.
+    sorted: bool,
 }
 
 impl EventBuffer {
@@ -352,20 +358,19 @@ impl EventBuffer {
             records: Vec::with_capacity(MAX_BLOCK_EVENTS),
             sysex: Vec::with_capacity(MAX_BLOCK_SYSEX),
             dropped: 0,
+            pushed: 0,
+            sorted: true,
         }
     }
 
-    /// Adds `event` after those of its offset or an earlier one; whether it fits. One past `MAX_BLOCK_EVENTS`, or whose
-    /// system exclusive data would take the bytes past `MAX_BLOCK_SYSEX`, is dropped and counted (`dropped`).
-    /// Allocates nothing.
+    /// Adds `event`, which `events` gives after those of its offset or an earlier one pushed before; whether it fits. One
+    /// past `MAX_BLOCK_EVENTS`, or whose system exclusive data would take the bytes past `MAX_BLOCK_SYSEX`, is dropped
+    /// and counted (`dropped`). Allocates nothing, and takes as long whatever its offset.
     pub fn push(&mut self, event: Event<'_>) -> bool {
         if self.records.len() >= MAX_BLOCK_EVENTS {
             self.dropped += 1;
             return false;
         }
-        let index = self
-            .records
-            .partition_point(|record| record.offset <= event.offset);
         let message = match owned(event.message) {
             Some(message) => Stored::Message(message),
             None => {
@@ -376,33 +381,27 @@ impl EventBuffer {
                     self.dropped += 1;
                     return false;
                 }
-                // The bytes stay in the order of the records, so that those of the earliest go first as they leave.
-                let start = self.records[index..]
-                    .iter()
-                    .find_map(Record::sysex_start)
-                    .unwrap_or(self.sysex.len());
-                let held = self.sysex.len();
-                self.sysex.resize(held + bytes.len(), 0);
-                self.sysex.copy_within(start..held, start + bytes.len());
-                self.sysex[start..start + bytes.len()].copy_from_slice(bytes);
-                for record in &mut self.records[index..] {
-                    if let Stored::SysEx { start, .. } = &mut record.message {
-                        *start += bytes.len();
-                    }
-                }
+                let start = self.sysex.len();
+                self.sysex.extend_from_slice(bytes);
                 Stored::SysEx {
                     start,
                     len: bytes.len(),
                 }
             }
         };
-        self.records.insert(
-            index,
-            Record {
-                offset: event.offset,
-                message,
-            },
-        );
+        if self
+            .records
+            .last()
+            .is_some_and(|last| last.offset > event.offset)
+        {
+            self.sorted = false;
+        }
+        self.records.push(Record {
+            offset: event.offset,
+            order: self.pushed,
+            message,
+        });
+        self.pushed += 1;
         true
     }
 
@@ -411,11 +410,15 @@ impl EventBuffer {
         self.records.clear();
         self.sysex.clear();
         self.dropped = 0;
+        self.pushed = 0;
+        self.sorted = true;
     }
 
-    /// The events, in the order of their offsets.
-    pub fn events(&self) -> Events<'_> {
-        self.window(0..self.records.len(), 0, usize::MAX)
+    /// The events, in the order of their offsets, and those at one offset in the order they were pushed. Puts them in
+    /// that order first, without allocating.
+    pub fn events(&mut self) -> Events<'_> {
+        self.sort_from(0);
+        self.held()
     }
 
     /// How many events were dropped since the buffer was made or cleared, as there was no room for them.
@@ -426,6 +429,22 @@ impl EventBuffer {
     /// How many events it holds.
     pub(crate) fn len(&self) -> usize {
         self.records.len()
+    }
+
+    /// The events as they are held: in order once sorted.
+    pub(crate) fn held(&self) -> Events<'_> {
+        self.window(0..self.records.len(), 0, usize::MAX)
+    }
+
+    /// Puts the events from `from` on in order, where a push came out of order: for a buffer whose events before `from`
+    /// come before those after. Allocates nothing.
+    pub(crate) fn sort_from(&mut self, from: usize) {
+        if !self.sorted {
+            if let Some(tail) = self.records.get_mut(from..) {
+                tail.sort_unstable_by_key(|record| (record.offset, record.order));
+            }
+            self.sorted = true;
+        }
     }
 
     /// The index of the first event from `from` on whose offset is `offset` or later; the buffer's length where none is.
@@ -449,7 +468,8 @@ impl EventBuffer {
         }
     }
 
-    /// Takes away the first `count` events. Allocates nothing.
+    /// Takes away the first `count` events, of a buffer whose events were pushed in order, so that their system
+    /// exclusive data is held in their order. Allocates nothing.
     pub(crate) fn remove_front(&mut self, count: usize) {
         let count = count.min(self.records.len());
         let cut = self.records[count..]
@@ -489,7 +509,7 @@ impl fmt::Debug for EventBuffer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("EventBuffer")
-            .field("events", &self.events())
+            .field("events", &self.held())
             .field("dropped", &self.dropped)
             .finish()
     }
@@ -538,7 +558,11 @@ pub fn to_midi(message: &Message<'_>) -> Option<[u8; 3]> {
             [status(0xD0, channel)?, seven_bit(pressure), 0]
         }
         Message::PitchBend { channel, value } => {
-            let bent = (value * 8192.0 + 8192.0).round().clamp(0.0, 16383.0) as u16;
+            let bent = if value.is_nan() {
+                8192
+            } else {
+                (value * 8192.0 + 8192.0).round().clamp(0.0, 16383.0) as u16
+            };
             [
                 status(0xE0, channel)?,
                 (bent & 0x7F) as u8,
@@ -645,8 +669,18 @@ mod tests {
                 Event::new(9, Message::SysEx(&[0xF0, 3, 0xF7])),
             ]
         );
+    }
+
+    #[test]
+    fn events_taken_from_the_front_leave_their_bytes_behind() {
+        let mut buffer = EventBuffer::new();
+        assert!(buffer.push(Event::new(2, Message::SysEx(&[0xF0, 2, 2, 0xF7]))));
+        assert!(buffer.push(note_on(5, 60)));
+        assert!(buffer.push(Event::new(8, Message::SysEx(&[0xF0, 1, 0xF7]))));
+        assert!(buffer.push(Event::new(9, Message::SysEx(&[0xF0, 3, 0xF7]))));
         buffer.remove_front(2);
         buffer.advance(8);
+        assert_eq!(buffer.sysex.len(), 6, "the bytes of those taken are gone");
         let held: Vec<Event<'_>> = buffer.events().iter().collect();
         assert_eq!(
             held,
@@ -654,6 +688,32 @@ mod tests {
                 Event::new(0, Message::SysEx(&[0xF0, 1, 0xF7])),
                 Event::new(1, Message::SysEx(&[0xF0, 3, 0xF7])),
             ]
+        );
+    }
+
+    #[test]
+    fn events_pushed_in_reverse_come_out_in_order() {
+        let mut buffer = EventBuffer::new();
+        for offset in (0..MAX_BLOCK_EVENTS).rev() {
+            let message = if offset % 2 == 0 {
+                Message::SysEx(&[0xF0, 0xF7])
+            } else {
+                Message::NoteOn(Note::new(0, 60, 1.0))
+            };
+            assert!(buffer.push(Event::new(offset, message)));
+        }
+        let events = buffer.events();
+        assert!(
+            events
+                .iter()
+                .map(|event| event.offset)
+                .eq(0..MAX_BLOCK_EVENTS)
+        );
+        assert!(
+            events
+                .iter()
+                .step_by(2)
+                .all(|event| event.message == Message::SysEx(&[0xF0, 0xF7]))
         );
     }
 
@@ -736,6 +796,14 @@ mod tests {
 
     #[test]
     fn midi_s_edges_convert_as_midi_means_them() {
+        assert_eq!(
+            to_midi(&Message::PitchBend {
+                channel: 0,
+                value: f32::NAN
+            }),
+            Some([0xE0, 0, 64]),
+            "no number bends nothing"
+        );
         assert_eq!(
             from_midi(&[0x90, 60, 0]),
             Some(Message::NoteOff(Note::new(0, 60, 0.0))),

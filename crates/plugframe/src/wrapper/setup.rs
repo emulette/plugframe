@@ -15,7 +15,7 @@ pub struct Bus {
     pub layout: Layout,
     /// The main input's and output's, one of the plugin's pairs (`wrapper::buses`).
     pub buses: Buses,
-    /// The key input's, for a plugin with one: mono, stereo or one of its `LAYOUTS`.
+    /// The key input's, for a plugin with one: mono, stereo or a layout of one of its pairs (`wrapper::buses`).
     pub key: Option<Layout>,
 }
 

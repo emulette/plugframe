@@ -132,8 +132,8 @@ impl<P: Plugin> Instance<P> {
         shape::listed::<P>().find(|buses| buses.output() == output)
     }
 
-    /// Whether the plugin's key input takes `key`: a plugin with one (`Plugin::SIDECHAIN`) takes mono, stereo and its
-    /// `LAYOUTS`.
+    /// Whether the plugin's key input takes `key`: a plugin with one (`Plugin::SIDECHAIN`) takes mono, stereo and the
+    /// layouts of its pairs' inputs and outputs (`wrapper::buses`), its `LAYOUTS` where it lists no `BUSES`.
     pub fn takes_key(&self, key: Layout) -> bool {
         P::SIDECHAIN
             && shape::listed::<P>().any(|buses| {

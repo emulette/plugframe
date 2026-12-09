@@ -53,7 +53,7 @@ use crate::plugin::{Plugin, PluginError, ProcessMode, Role, StateKind, Tail};
 use crate::preset::Preset;
 #[doc(inline)]
 pub use crate::wrapper::Restored;
-use crate::wrapper::{Active, Instance, Processing};
+use crate::wrapper::{Active, Instance, MAX_CHANNELS, Processing};
 
 /// One instance of `P`, as a host holds it: in the layout a host that chooses none gets unless `with_layout` says
 /// otherwise, its editor's edits reaching the host `with_host` gives, or none. It processes through a shared reference,
@@ -128,7 +128,8 @@ impl<P: Plugin> TestHost<P> {
     /// # Panics
     ///
     /// If the plugin does not take `key`: it has no key input (`Plugin::SIDECHAIN`), or `key` is neither mono, stereo
-    /// nor one of its `LAYOUTS`, as a host's would be refused.
+    /// nor one of its `LAYOUTS`, or of its `BUSES`' inputs and outputs where it lists them, as a host's would be
+    /// refused.
     pub fn with_key(self, key: Layout) -> Self {
         assert!(
             self.instance.set_key(key),
@@ -205,7 +206,8 @@ impl<P: Plugin> TestHost<P> {
     }
 
     /// Processes `channels` in place as one host block with `transport`, without a key; nothing while the instance is
-    /// not active.
+    /// not active. For a plugin whose input's layout is not its output's (`Setup::input`), the input is the first of
+    /// `channels`, as many as it has, as a host that gives the input in the output's buffers does.
     pub fn process(&self, channels: &mut [&mut [f32]], transport: Transport) {
         self.process_keyed(channels, None, transport);
     }
@@ -224,6 +226,11 @@ impl<P: Plugin> TestHost<P> {
             return;
         };
         active.hold_key(key.filter(|_| P::SIDECHAIN));
+        let mut input: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
+        for (slot, channel) in input.iter_mut().zip(channels.iter()) {
+            *slot = channel;
+        }
+        active.hold_input(Some(&input[..channels.len().min(MAX_CHANNELS)]));
         active.process(channels, &self.instance.parameters, transport, *mode);
     }
 
@@ -234,6 +241,11 @@ impl<P: Plugin> TestHost<P> {
     /// blocks are `frames` long alone. A plugin that takes no events (`Plugin::MIDI_INPUT` false) gets none, as from
     /// every host, and `input` is not read where the channels hold the input. Nothing is processed, or sent, while the
     /// instance is not active.
+    ///
+    /// # Panics
+    ///
+    /// If `events` do not fit in a block's room (`MAX_BLOCK_EVENTS`, `MAX_BLOCK_SYSEX`), for a plugin that takes
+    /// events, as a test that gives a block more than a host can is mistaken.
     pub fn process_events(
         &self,
         frames: usize,
@@ -250,7 +262,11 @@ impl<P: Plugin> TestHost<P> {
         active.hold_key(None);
         active.hold_input(input);
         for &event in events {
-            active.push_event(event);
+            assert!(
+                active.push_event(event) || !P::MIDI_INPUT,
+                "{}",
+                errors::EVENTS_OVERFLOW
+            );
         }
         active.process_frames(
             frames,
@@ -1071,7 +1087,7 @@ mod tests {
             Event::new(2, Message::NoteOn(Note::new(0, 60, 0.5))),
             Event::new(4, Message::NoteOff(Note::new(0, 60, 0.0))),
         ];
-        let sent = host.process_events(
+        let mut sent = host.process_events(
             6,
             &mut [&mut left, &mut right],
             None,
@@ -1164,6 +1180,29 @@ mod tests {
             Transport::default(),
         );
         assert_eq!((left, right), (input, input), "it takes no events");
+        // A plain block gives the input in the output's first channel, as a host that shares their buffers.
+        let (mut left, mut right) = (input, [9.0f32; 3]);
+        host.process(&mut [&mut left, &mut right], Transport::default());
+        assert_eq!((left, right), (input, input));
+    }
+
+    #[test]
+    #[should_panic(expected = "do not fit in its room")]
+    fn events_past_a_block_s_room_are_a_test_s_mistake() {
+        let host = TestHost::<Synth>::new();
+        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
+        let events = vec![
+            Event::new(0, Message::NoteOn(Note::new(0, 60, 1.0)));
+            crate::event::MAX_BLOCK_EVENTS + 1
+        ];
+        let (mut left, mut right) = ([0.0f32; 4], [0.0f32; 4]);
+        host.process_events(
+            4,
+            &mut [&mut left, &mut right],
+            None,
+            &events,
+            Transport::default(),
+        );
     }
 
     /// Sends each event an octave up, and system exclusive data as it is.
@@ -1222,7 +1261,7 @@ mod tests {
             Event::new(1, Message::NoteOn(Note::new(0, 60, 1.0))),
             Event::new(2, Message::SysEx(&[0xF0, 0x7E, 0xF7])),
         ];
-        let sent = host.process_events(4, &mut [], None, &events, Transport::default());
+        let mut sent = host.process_events(4, &mut [], None, &events, Transport::default());
         assert_eq!(
             sent.events().iter().collect::<Vec<_>>(),
             [
@@ -1240,12 +1279,12 @@ mod tests {
             Some(2)
         );
         host.process_events(4, &mut [], None, &events[..1], Transport::default());
-        let sent = host.process_events(4, &mut [], None, &events, Transport::default());
+        let mut sent = host.process_events(4, &mut [], None, &events, Transport::default());
         assert_eq!(
             sent.events().iter().collect::<Vec<_>>(),
             [Event::new(3, Message::NoteOn(Note::new(0, 60, 1.0)))]
         );
-        let sent = host.process_events(4, &mut [], None, &[], Transport::default());
+        let mut sent = host.process_events(4, &mut [], None, &[], Transport::default());
         assert_eq!(
             sent.events().iter().collect::<Vec<_>>(),
             [Event::new(0, Message::SysEx(&[0xF0, 0x7E, 0xF7]))]

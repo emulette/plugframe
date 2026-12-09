@@ -27,9 +27,10 @@ pub(crate) const BUSES_NONE: &str = "a plugin's BUSES lists no audio (Buses::NON
 pub(crate) const SIDECHAIN_WITHOUT_AUDIO: &str =
     "a plugin without audio (Buses::NONE) has a key input (SIDECHAIN): it has no audio to key";
 pub(crate) const BUSES_REFUSED: &str = "the plugin does not take the pair of buses, not one of its BUSES, or of its LAYOUTS where it lists none";
+pub(crate) const EVENTS_OVERFLOW: &str = "a block's events do not fit in its room: at most MAX_BLOCK_EVENTS events and MAX_BLOCK_SYSEX bytes of system exclusive data";
 pub(crate) const LAYOUT_REFUSED: &str =
     "the plugin does not take the layout, not one of its LAYOUTS";
-pub(crate) const KEY_LAYOUT_REFUSED: &str = "the plugin does not take the key layout: it has no key input, or the layout is neither mono, stereo nor one of its LAYOUTS";
+pub(crate) const KEY_LAYOUT_REFUSED: &str = "the plugin does not take the key layout: it has no key input, or the layout is neither mono, stereo nor one of its LAYOUTS, or of its BUSES' inputs and outputs where it lists them";
 #[cfg(test)]
 pub(crate) const TEST_PANICS: &str = "the test panics";
 #[cfg(test)]
