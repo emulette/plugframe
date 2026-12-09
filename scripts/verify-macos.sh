@@ -41,7 +41,7 @@ for other in \
     run cargo run --locked --package cargo-plugframe -- au --package "$package"
     run cargo run --locked --package cargo-plugframe -- validate-au --package "$package"
     if [ "$package" = plugframe-probe-midi ]; then
-        echo "plughost check prepares a stereo main bus, which a plugin without audio has not: skipping it for $name"
+        echo "plughost check asks for stereo main buses, which the VST3 and the CLAP plugin have none of, and for a stereo main input, which the AU, a MIDI processor (aumi), lacks: skipping it for $name"
     else
         check "target/bundles/$name.vst3"
         check "target/bundles/$name.clap"

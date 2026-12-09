@@ -43,7 +43,7 @@ try {
         Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package)
         Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'validate', '--package', $package)
         if ($package -eq 'plugframe-probe-midi') {
-            Write-Output "plughost check prepares a stereo main bus, which a plugin without audio has not: skipping it for $name"
+            Write-Output "plughost check asks for stereo main buses, which the VST3 and the CLAP plugin have none of: skipping it for $name"
         } else {
             Invoke-Check @("target/bundles/$name.vst3")
             Invoke-Check @("target/bundles/$name.clap")
