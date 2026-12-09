@@ -4,9 +4,14 @@ The instrument probe is an instrument, notes in and audio out, to check plugfram
 bundle tests, not to learn from. It plays up to eight notes at once, a new note past them taking the oldest's place. Its
 Shape plays each note as a sine at the note's pitch, or as a level that tells a test which notes play: the note's
 velocity times `(key + tuning + 1) / 128`. Each note's volume and tuning expressions shape it, and its Gain all of it,
-from the frame each comes at. It takes a key, mono or stereo, which its Key set to Listen adds to the output. It has the
-factory presets Soft and Refused, and a Mark, not automatable, that marks the state it saves: the probe refuses to take
-a marked state back.
+from the frame each comes at. It takes a key, mono or stereo, which its Key set to Listen adds to the output. Its state
+holds a level that multiplies the output. Its factory preset Soft plays levels at -18 dB and halves the level through
+the bytes it keeps beside its values; Refused keeps a marked state, which the probe refuses, as it refuses any state
+saved while its Mark is on, before a parameter is set; Mark is not automatable. Two MIDI controllers stand for what
+changes an instrument outside its editor, each turned on by a change to 64 or more from less: controller 85, Remote,
+sets the Gain to -3 dB as an edit the host is told of, a begin, a value and an end, and controller 86, Quiet, sets the
+state's level to a quarter and tells the host the state changed. They are controllers, not parameters, so that a host
+that sets the parameters, whether it processes or not, reads the values it set.
 
 ## Building
 
@@ -32,12 +37,21 @@ Every host:
 - Key: route a track to the probe's sidechain and set Key to Listen: the track's audio plays through the probe's
   output, beside its notes.
 - Bypass: bypassed while notes are held, the probe falls silent, without a click.
-- Presets: the host's preset menu lists Soft and Refused, and each sets the gain.
+- Presets: the host's preset menu lists Soft and Refused; Soft plays levels at -18 dB and at half the level, quieter
+  than the gain alone makes it.
+- Refused: choosing Refused from the host's preset menu changes nothing: the gain, the shape and the level stay as
+  they were.
+- Remote: controller 85 sent to 127 from a MIDI track or a controller, the Gain moves to -3 dB, and the host records
+  it as an edit: in its undo history, in the automation lane with the track in Touch or Latch.
+- Quiet: controller 86 sent to 127, the output falls to a quarter, and the host marks the project as changed and not
+  saved.
 - Mark: with Mark on, save the project and open it again; the probe refuses its state, and the host opens the project
   all the same, with the probe at its defaults or a message that it could not restore it.
 
 Pro Tools (AAX): an instrument plugin on an instrument track, mono and stereo; the key is a sidechain input. No
-AudioSuite and no multi-mono.
+AudioSuite and no multi-mono. Remote's edit, controller 85, reaches Pro Tools as a touch, a value and a release of the
+Gain: it lights Compare, and with the track's automation in Touch or Latch it writes the Gain's lane. Quiet, controller
+86, marks the session changed.
 
 Logic Pro (AU): an instrument in the track's instrument slot; the Side Chain menu routes the key.
 

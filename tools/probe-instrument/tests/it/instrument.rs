@@ -1,13 +1,18 @@
 //! The instrument probe's notes, key, expressions, voices, bypass and presets through each format.
 
+use std::thread;
+use std::time::{Duration, Instant};
+
 use plugframe::{Param, Parameter, Plugin};
 use plugframe_probe_instrument::{
-    GAIN, KEY, KEY_LISTEN, MARK, ProbeInstrument, SHAPE, SHAPE_LEVEL,
+    GAIN, KEY, KEY_LISTEN, MARK, ProbeInstrument, QUIET_CONTROLLER, QUIET_LEVEL, REMOTE_CONTROLLER,
+    REMOTE_GAIN, SHAPE, SHAPE_LEVEL, SOFT_LEVEL,
 };
 
 use plugframe_test_host::errors;
 use plugframe_test_host::plughost::{
-    Event, EventData, Events, ExpressionKind, Layout, Note, NoteExpression, StatePurpose,
+    Event, EventData, Events, ExpressionKind, Layout, Note, NoteExpression, ParameterEvent,
+    StatePurpose,
 };
 use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, skip};
 
@@ -45,7 +50,7 @@ pub fn levels(plugin: &mut Hosted, slot: usize) {
         plugin
             .chain
             .set_parameter(slot, u64::from(param.numeric_id()), param.normalized(value))
-            .expect("plughost sets the parameter");
+            .expect(errors::PARAMETER_SETS);
     }
 }
 
@@ -231,30 +236,77 @@ pub fn bypassed_the_instrument_falls_silent(format: Format) {
     assert_levels(&after, |_| 0.0);
 }
 
-pub fn the_factory_presets_are_listed_and_set_their_values(format: Format) {
-    let mut plugin = instrument(format);
+/// The level of a held middle C through `plugin` as its parameters and state are, Shape at Level: the first sample of a
+/// block that starts it.
+fn middle_c(plugin: &mut Hosted) -> f32 {
+    let played = events(&[
+        Event::note_on(0, 0, 60, 127),
+        Event::note_off(BLOCK - 1, 0, 60, 0),
+    ]);
+    plugin.play_with(Play::new(BLOCK).events(&played)).channels[0][0]
+}
+
+/// The normalized value of `param` in `plugin`.
+fn value_of<T: plugframe::Value>(plugin: &mut Hosted, param: Param<T>) -> f64 {
+    plugin
+        .value(parameter(param).numeric_id())
+        .expect(errors::VALUE_READ)
+}
+
+fn assert_value<T: plugframe::Value>(plugin: &mut Hosted, param: Param<T>, plain: f64) {
+    let value = value_of(plugin, param);
+    let expected = parameter(param).normalized(plain);
+    assert!(
+        (value - expected).abs() < 1e-6,
+        "{}: {value} is not {expected}",
+        parameter(param).id
+    );
+}
+
+pub fn the_factory_presets_are_listed_and_set_their_values_then_their_state(format: Format) {
+    let mut plugin = Hosted::with_buses(&BUNDLE, format, Layout::None, Layout::Stereo);
     let presets = plugin.factory_presets();
     let names: Vec<&str> = presets.iter().map(|preset| preset.name.as_str()).collect();
     assert_eq!(names, ["Soft", "Refused"]);
-    let gain = parameter(GAIN);
     plugin.choose(&presets[0]);
-    let value = plugin
-        .value(gain.numeric_id())
-        .expect("the gain has a value");
-    assert!((value - gain.normalized(-18.0)).abs() < 1e-6);
+    assert_value(&mut plugin, GAIN, -18.0);
+    assert_value(&mut plugin, SHAPE, SHAPE_LEVEL as f64);
+    // Soft's bytes halve the level the state holds.
+    let expected = level(60) * gain(-18.0) * SOFT_LEVEL;
+    let actual = middle_c(&mut plugin);
+    assert!(
+        (actual - expected).abs() < 1e-6,
+        "{actual} is not {expected}"
+    );
 }
 
-pub fn a_state_saved_marked_is_refused(format: Format) {
+pub fn a_factory_preset_the_plugin_refuses_changes_nothing(format: Format) {
     let mut plugin = instrument(format);
-    let mark = parameter(MARK);
-    plugin.set(mark.numeric_id(), 1.0);
+    let presets = plugin.factory_presets();
+    let before = middle_c(&mut plugin);
+    // Refused's state is marked: the plugin refuses it before its values are set. A VST3 host chooses a program
+    // through a parameter, which tells it of no failure.
+    let took = plugin.try_choose(&presets[1]);
+    if !matches!(format, Format::Vst3) {
+        assert!(!took);
+    }
+    assert_value(&mut plugin, GAIN, 0.0);
+    assert_value(&mut plugin, SHAPE, SHAPE_LEVEL as f64);
+    assert_eq!(middle_c(&mut plugin), before);
+}
+
+pub fn a_state_saved_marked_is_refused_and_changes_nothing(format: Format) {
+    let mut plugin = instrument(format);
+    let gain_id = parameter(GAIN).numeric_id();
+    plugin.set(gain_id, parameter(GAIN).normalized(-6.0));
+    plugin.set(parameter(MARK).numeric_id(), 1.0);
     // The processor tells the plugin Mark's value as it plays.
     plugin.play_with(Play::new(BLOCK));
     let marked = plugin
         .chain
         .save_state(0, StatePurpose::Project)
         .expect(errors::STATE_SAVES);
-    plugin.set(mark.numeric_id(), 0.0);
+    plugin.set(parameter(MARK).numeric_id(), 0.0);
     plugin.play_with(Play::new(BLOCK));
     let unmarked = plugin
         .chain
@@ -267,10 +319,84 @@ pub fn a_state_saved_marked_is_refused(format: Format) {
             .restore_state(0, &marked, StatePurpose::Project)
             .is_err()
     );
+    // Neither the gain nor Mark the state holds was set.
+    assert_value(&mut other, GAIN, 0.0);
+    assert_value(&mut other, MARK, 0.0);
     other
         .chain
         .restore_state(0, &unmarked, StatePurpose::Project)
         .expect(errors::STATE_RESTORES);
+    assert_value(&mut other, GAIN, -6.0);
+}
+
+/// Polls `plugin`'s parameter events, as plughost recorded what the plugin told it, until `done` says those taken so
+/// far are all that are awaited, for up to 10 s; those taken.
+fn told(plugin: &mut Hosted, done: impl Fn(&[ParameterEvent]) -> bool) -> Vec<ParameterEvent> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut taken = Vec::new();
+    loop {
+        taken.extend(
+            plugin
+                .chain
+                .take_parameter_events(0)
+                .expect(errors::EVENTS_READ)
+                .events,
+        );
+        if done(&taken) {
+            return taken;
+        }
+        assert!(Instant::now() < deadline, "{taken:?}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+pub fn an_edit_outside_the_editor_reaches_the_host_as_a_gesture(format: Format) {
+    let mut plugin = instrument(format);
+    let gain = u64::from(parameter(GAIN).numeric_id());
+    // What plughost recorded as the plugin was set up is not the edit's.
+    plugin.play_with(Play::new(BLOCK));
+    let _ = plugin
+        .chain
+        .take_parameter_events(0)
+        .expect(errors::EVENTS_READ);
+    // The processor edits the gain at the change that turns the remote controller on.
+    let turned_on = events(&[Event::control_change(0, 0, REMOTE_CONTROLLER, 127)]);
+    plugin.play_with(Play::new(BLOCK).events(&turned_on));
+    let ended = |events: &[ParameterEvent]| events.contains(&ParameterEvent::EndEdit { id: gain });
+    let gain_events: Vec<ParameterEvent> = told(&mut plugin, ended)
+        .into_iter()
+        .filter(|event| match event {
+            ParameterEvent::BeginEdit { id }
+            | ParameterEvent::EndEdit { id }
+            | ParameterEvent::Value { id, .. } => *id == gain,
+            _ => false,
+        })
+        .collect();
+    let normalized = parameter(GAIN).normalized(REMOTE_GAIN);
+    assert_eq!(gain_events.len(), 3, "{gain_events:?}");
+    assert_eq!(gain_events[0], ParameterEvent::BeginEdit { id: gain });
+    assert!(
+        matches!(gain_events[1], ParameterEvent::Value { id, normalized: value } if id == gain && (value - normalized).abs() < 1e-6),
+        "{gain_events:?}"
+    );
+    assert_eq!(gain_events[2], ParameterEvent::EndEdit { id: gain });
+    assert_value(&mut plugin, GAIN, REMOTE_GAIN);
+}
+
+pub fn a_setting_changed_outside_the_editor_marks_the_state_changed(format: Format) {
+    let mut plugin = instrument(format);
+    // The processor sets the state's level and tells the host at the change that turns the quiet controller on.
+    let turned_on = events(&[Event::control_change(0, 0, QUIET_CONTROLLER, 127)]);
+    plugin.play_with(Play::new(BLOCK).events(&turned_on));
+    told(&mut plugin, |events| {
+        events.contains(&ParameterEvent::Dirty { dirty: true })
+    });
+    let expected = level(60) * QUIET_LEVEL;
+    let actual = middle_c(&mut plugin);
+    assert!(
+        (actual - expected).abs() < 1e-6,
+        "{actual} is not {expected}"
+    );
 }
 
 pub fn all_notes_off_and_a_choke_end_the_notes_held(format: Format) {

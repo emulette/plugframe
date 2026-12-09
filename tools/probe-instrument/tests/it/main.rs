@@ -43,12 +43,24 @@ const TESTS: &[Test] = &[
         instrument::bypassed_the_instrument_falls_silent,
     ),
     (
-        "the_factory_presets_are_listed_and_set_their_values",
-        instrument::the_factory_presets_are_listed_and_set_their_values,
+        "the_factory_presets_are_listed_and_set_their_values_then_their_state",
+        instrument::the_factory_presets_are_listed_and_set_their_values_then_their_state,
     ),
     (
-        "a_state_saved_marked_is_refused",
-        instrument::a_state_saved_marked_is_refused,
+        "a_factory_preset_the_plugin_refuses_changes_nothing",
+        instrument::a_factory_preset_the_plugin_refuses_changes_nothing,
+    ),
+    (
+        "a_state_saved_marked_is_refused_and_changes_nothing",
+        instrument::a_state_saved_marked_is_refused_and_changes_nothing,
+    ),
+    (
+        "an_edit_outside_the_editor_reaches_the_host_as_a_gesture",
+        instrument::an_edit_outside_the_editor_reaches_the_host_as_a_gesture,
+    ),
+    (
+        "a_setting_changed_outside_the_editor_marks_the_state_changed",
+        instrument::a_setting_changed_outside_the_editor_marks_the_state_changed,
     ),
     (
         "all_notes_off_and_a_choke_end_the_notes_held",

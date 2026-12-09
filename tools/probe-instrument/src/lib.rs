@@ -3,18 +3,27 @@
 //! Shape plays each note as a sine at the note's pitch, or as a level that tells a test which notes play: the note's
 //! velocity times its pitch's fraction `(key + tuning + 1) / 128`. Each note's volume and tuning expressions shape it,
 //! and its Gain all of it, from the frame a change comes at. It takes a key, which its Key set to Listen adds to the
-//! output, a mono key to every channel. Its state holds a level, which multiplies the output, 1 in the states it saves.
-//! A state saved while Mark is on is marked: the plugin refuses to take it back.
+//! output, a mono key to every channel. Its state holds a level, which multiplies the output: the factory preset Soft
+//! halves it, through the bytes the preset keeps beside its values. A state saved while Mark is on is marked: the
+//! plugin refuses to take it back, before any of its parameters is set, and the factory preset Refused is one such.
+//!
+//! Two controllers stand for what changes an instrument outside its editor, as a remote control or the plugin's own
+//! work: turned on, `REMOTE_CONTROLLER` sets the Gain to `REMOTE_GAIN` as an edit the host is told of
+//! (`ParameterEdits`), and `QUIET_CONTROLLER` sets the state's level to `QUIET_LEVEL` and tells the host the state
+//! changed (`Notice::State`). The processor does either from the audio thread, at the change that turns the controller
+//! on, of any channel: to half or more from less. They are controllers, not parameters, so that a host that sets the
+//! parameters, whether it processes or not, reads the values it set.
 
 mod errors;
 
 use std::f64::consts::TAU;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use plugframe::{
-    Automation, Block, Buses, Expression, Layout, Message, Note, Param, Parameter, Parameters,
-    Plugin, PluginError, Preset, Processor, Range, Setup, StateKind,
+    Automation, Block, Buses, Expression, HostNotifier, Layout, Message, Note, Notice, Param,
+    Parameter, ParameterEdits, Parameters, Plugin, PluginError, Preset, Processor, Range, Setup,
+    StateKind,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -47,14 +56,26 @@ pub const KEY: Param<usize> = Param::new(&PARAMETERS, 2);
 pub const KEY_LISTEN: usize = 1;
 /// While on, a project's state is saved marked, and the plugin refuses to take it back.
 pub const MARK: Param<bool> = Param::new(&PARAMETERS, 3);
+/// The controller, MIDI's undefined 85, that, turned on, sets the Gain to `REMOTE_GAIN` as an edit from outside the
+/// editor.
+pub const REMOTE_CONTROLLER: u8 = 85;
+/// The Gain, in dB, the remote controller sets.
+pub const REMOTE_GAIN: f64 = -3.0;
+/// The controller, MIDI's undefined 86, that, turned on, sets the state's level to `QUIET_LEVEL` and tells the host
+/// the state changed.
+pub const QUIET_CONTROLLER: u8 = 86;
+/// The level the quiet controller sets.
+pub const QUIET_LEVEL: f32 = 0.25;
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 
-/// The factory presets: Soft and Refused, of the gain.
+/// The factory presets: Soft, playing levels, whose state halves the level, and Refused, whose state is marked.
 pub const PRESETS: [Preset; 2] = [
-    Preset::new("Soft", &[("gain", -18.0)]),
+    Preset::new("Soft", &[("shape", SHAPE_LEVEL as f64), ("gain", -18.0)]),
     Preset::new("Refused", &[("gain", -6.0)]),
 ];
+/// The level Soft's state holds.
+pub const SOFT_LEVEL: f32 = 0.5;
 
 /// How many notes play at once.
 pub const VOICES: usize = 8;
@@ -83,20 +104,28 @@ fn read_state(bytes: &[u8]) -> Result<(f32, bool), PluginError> {
     Ok((level, rest[4] == 1))
 }
 
+/// The level a state's `bytes` hold, refusing a marked state.
+fn unmarked(bytes: &[u8]) -> Result<f32, PluginError> {
+    let (level, marked) = read_state(bytes)?;
+    if marked {
+        return Err(errors::STATE_MARKED.into());
+    }
+    Ok(level)
+}
+
 pub struct ProbeInstrument {
     /// The level the state holds, as the bits of an `f32`.
     level: Arc<AtomicU32>,
     /// Whether the state is saved marked: Mark's value as the last processor saw it.
     marked: Arc<AtomicU32>,
+    edits: OnceLock<ParameterEdits>,
+    notifier: OnceLock<HostNotifier>,
 }
 
 impl ProbeInstrument {
     /// Takes back a state's `bytes`, refusing one that is marked.
     fn take(&self, bytes: &[u8]) -> Result<(), PluginError> {
-        let (level, marked) = read_state(bytes)?;
-        if marked {
-            return Err(errors::STATE_MARKED.into());
-        }
+        let level = unmarked(bytes)?;
         self.level.store(level.to_bits(), Ordering::Relaxed);
         Ok(())
     }
@@ -122,7 +151,17 @@ impl Plugin for ProbeInstrument {
         ProbeInstrument {
             level: Arc::new(AtomicU32::new(1f32.to_bits())),
             marked: Arc::default(),
+            edits: OnceLock::new(),
+            notifier: OnceLock::new(),
         }
+    }
+
+    fn set_host_notifier(&self, notifier: HostNotifier) {
+        let _ = self.notifier.set(notifier);
+    }
+
+    fn set_parameter_edits(&self, edits: ParameterEdits) {
+        let _ = self.edits.set(edits);
     }
 
     fn processor(
@@ -136,6 +175,10 @@ impl Plugin for ProbeInstrument {
             started: 0,
             level: Arc::clone(&self.level),
             marked: Arc::clone(&self.marked),
+            edits: self.edits.get().cloned().unwrap_or_default(),
+            notifier: self.notifier.get().cloned().unwrap_or_default(),
+            remote: false,
+            quiet: false,
         })
     }
 
@@ -148,6 +191,18 @@ impl Plugin for ProbeInstrument {
 
     fn restore(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
         self.take(bytes)
+    }
+
+    fn check_state(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+        unmarked(bytes).map(|_| ())
+    }
+
+    fn preset_state(&self, preset: usize) -> Option<Vec<u8>> {
+        match preset {
+            0 => Some(state_bytes(SOFT_LEVEL, false)),
+            1 => Some(state_bytes(1.0, true)),
+            _ => None,
+        }
     }
 }
 
@@ -203,6 +258,12 @@ pub struct InstrumentProcessor {
     started: u64,
     level: Arc<AtomicU32>,
     marked: Arc<AtomicU32>,
+    edits: ParameterEdits,
+    notifier: HostNotifier,
+    /// Whether the remote controller is on, as the processor last saw it.
+    remote: bool,
+    /// Whether the quiet controller is on, as the processor last saw it.
+    quiet: bool,
 }
 
 impl InstrumentProcessor {
@@ -254,6 +315,25 @@ impl InstrumentProcessor {
                         Expression::Tuning => voice.tuning = expression.value,
                         _ => {}
                     }
+                }
+            }
+            Message::ControlChange {
+                controller, value, ..
+            } => {
+                let on = value >= 0.5;
+                if controller == REMOTE_CONTROLLER {
+                    if on && !self.remote {
+                        self.edits.begin(GAIN);
+                        self.edits.set_value(GAIN, REMOTE_GAIN);
+                        self.edits.end(GAIN);
+                    }
+                    self.remote = on;
+                } else if controller == QUIET_CONTROLLER {
+                    if on && !self.quiet {
+                        self.level.store(QUIET_LEVEL.to_bits(), Ordering::Relaxed);
+                        self.notifier.notify(Notice::State);
+                    }
+                    self.quiet = on;
                 }
             }
             _ => {}
