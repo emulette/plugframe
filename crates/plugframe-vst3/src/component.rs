@@ -215,7 +215,9 @@ impl<P: Vst3Plugin> Shared<P> {
             return;
         }
         if !self.instance.apply_preset(index) {
-            // The host moved the program change parameter itself: it reads back the program still chosen.
+            // The host moved the program change parameter itself: it reads back the program still chosen, the first if
+            // none was, which it may send back without the parameters taking that preset.
+            self.keep_program();
             self.restart(kParamValuesChanged);
             return;
         }
@@ -1011,6 +1013,29 @@ mod tests {
             assert_eq!(component.getParamNormalized(programs::PROGRAM_ID), 0.0);
         }
         assert_eq!(component.shared.instance.parameters.plain(0usize), -12.0);
+    }
+
+    #[test]
+    fn a_refused_first_program_leaves_the_first_chosen_for_the_host_to_send_back() {
+        let (component, _, _) = remote();
+        // SAFETY: the component is alive for each call.
+        unsafe {
+            assert_eq!(
+                component.setParamNormalized(programs::PROGRAM_ID, 1.0),
+                kResultOk
+            );
+            assert_eq!(component.shared.program(), Some(0));
+            // The host sends back the value it read.
+            assert_eq!(
+                component.setParamNormalized(programs::PROGRAM_ID, 0.0),
+                kResultOk
+            );
+        }
+        assert_eq!(
+            component.shared.instance.parameters.plain(0usize),
+            0.0,
+            "the parameters as they were"
+        );
     }
 
     #[test]
