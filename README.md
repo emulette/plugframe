@@ -163,7 +163,8 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
 - **Parameters.** Typed handles (`Param<f64>`, `Param<bool>`, …) with linear, logarithmic and stepped ranges, choices,
   units and groups. In VST3, CLAP and AU an automation change inside a block takes effect where it happens.
 - **Bypass, latency and tail.** Every plugin gets a host bypass that stays in time with its latency, and every format
-  hears about its latency and tail.
+  hears about its latency and tail, AudioSuite's render included. A plugin whose own state changes its latency, its
+  tail or its settings tells the host from any thread, and the session shows unsaved changes.
 - **Presets and state.** Factory presets show in VST3, CLAP and AU preset menus; the editor can offer user presets and
   A/B. A session saved with an older version of the plugin restores the parameters it knows.
 - **Permissive license.** MIT OR Apache-2.0, as are the [`vst3`](https://crates.io/crates/vst3) and
