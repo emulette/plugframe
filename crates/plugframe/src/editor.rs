@@ -62,8 +62,9 @@ pub struct EditorContext {
     reset_request: ResetRequest,
     /// The instance's processing set-up and latency; none for a context made without an instance.
     configured: Option<Arc<Configured>>,
-    /// The instance's `ParameterEdits`, which learn the editor's gestures; none for a context made without an instance.
-    edits: Weak<edits::Shared>,
+    /// The gestures the context and its clones began and did not end, which the instance's `ParameterEdits` learn of;
+    /// none for a context made without an instance, whose gestures go to the host alone.
+    gestures: Option<Rc<edits::EditorGestures>>,
     /// The plugin, which takes back a factory preset's bytes; none for a context made without an instance.
     plugin: Option<Weak<dyn FactoryPresets>>,
 }
@@ -82,7 +83,7 @@ impl EditorContext {
             host,
             reset_request,
             configured: None,
-            edits: Weak::new(),
+            gestures: None,
             plugin: None,
         }
     }
@@ -100,7 +101,11 @@ impl EditorContext {
         edits: Weak<edits::Shared>,
         plugin: Weak<dyn FactoryPresets>,
     ) -> Self {
-        self.edits = edits;
+        self.gestures = Some(Rc::new(edits::EditorGestures::new(
+            edits,
+            Rc::clone(&self.host),
+            self.parameters.count(),
+        )));
         self.plugin = Some(plugin);
         self
     }
@@ -155,16 +160,17 @@ impl EditorContext {
         self.parameters.value(param)
     }
 
-    /// Starts a change of the parameter at `index`, as a drag does; end it with `end`. The instance's `ParameterEdits`
-    /// join it until then: the host, told of their gesture already, is not told of this one.
+    /// Starts a change of the parameter at `index`, as a drag does; end it with `end`.
+    ///
+    /// In an instance's context, the host is told once of the gestures on a parameter that overlap, the context's, its
+    /// clones' and another context's, and those of the instance's `ParameterEdits` (which see): a begin as the first
+    /// begins and an end as the last ends. A gesture the context and its clones leave open ends as the last of them is
+    /// dropped, as when the editor's window closes amid a drag.
     pub fn begin(&self, index: impl Into<usize>) {
         let index = index.into();
-        if self
-            .edits
-            .upgrade()
-            .is_none_or(|edits| edits.editor_begins(index))
-        {
-            self.host.begin(index);
+        match &self.gestures {
+            Some(gestures) => gestures.begin(index),
+            None => self.host.begin(index),
         }
     }
 
@@ -203,14 +209,17 @@ impl EditorContext {
     /// For one of the plugin's `PRESETS`, in an instance's context, the bytes `Plugin::preset_state` gives the preset
     /// come with it: the plugin's `check_state` is asked of them first, and a refusal leaves the parameters and the
     /// plugin as they are and tells the host nothing; after the values, the plugin's `restore` takes them back
-    /// (`StateKind::Preset`), and a failure there leaves the values set. Both are logged.
+    /// (`StateKind::Preset`), and a failure there leaves the values set. Both are logged. A parameter whose value the
+    /// plugin's `restore` changes is told the host as an edit of its own too.
     pub fn apply_preset(&self, preset: &Preset) {
+        let mut set = None;
         let mut set_values = || {
             for (index, parameter) in self.parameters.in_presets() {
                 self.begin(index);
                 self.set_plain(index, preset.value(parameter));
                 self.end(index);
             }
+            set = Some(self.parameters.snapshot());
         };
         let applied = match self.plugin.as_ref().and_then(Weak::upgrade) {
             Some(plugin) => plugin.apply_factory(preset, &mut set_values),
@@ -219,9 +228,20 @@ impl EditorContext {
                 true
             }
         };
-        if applied {
-            self.host.preset_applied(preset);
+        if !applied {
+            return;
         }
+        if let Some(set) = set {
+            for index in 0..self.parameters.count() {
+                let restored = self.parameters.normalized(index);
+                if restored.to_bits() != set.normalized(index).to_bits() {
+                    self.begin(index);
+                    self.host.perform(index, restored);
+                    self.end(index);
+                }
+            }
+        }
+        self.host.preset_applied(preset);
     }
 
     /// The values of the parameters presets hold, as they are now: to save as the user's preset, or to keep in an A/B
@@ -248,15 +268,13 @@ impl EditorContext {
         }
     }
 
-    /// Ends the change of the parameter at `index` that `begin` started.
+    /// Ends the change of the parameter at `index` that `begin` started. In an instance's context, an end without a
+    /// begin reaches the host only while it knows of no gesture on the parameter.
     pub fn end(&self, index: impl Into<usize>) {
         let index = index.into();
-        if self
-            .edits
-            .upgrade()
-            .is_none_or(|edits| edits.editor_ends(index))
-        {
-            self.host.end(index);
+        match &self.gestures {
+            Some(gestures) => gestures.end(index),
+            None => self.host.end(index),
         }
     }
 

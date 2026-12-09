@@ -168,6 +168,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// do (`ParameterEdits`), which the plugin keeps to call from any thread, as a network thread taking a remote's
     /// changes or another instance's link does. plugframe calls it once, after `new` and `set_host_notifier` and before
     /// `initial_values` and the first `processor`. Nothing by default.
+    ///
+    /// Keep the handle for later: a value set through it here or in `initial_values` reaches the host as the user's
+    /// edit, recorded as the host makes the instance. `initial_values` sets the parameters themselves.
     fn set_parameter_edits(&self, _edits: ParameterEdits) {}
 
     /// Sets where a new instance's `parameters` start, as the user's default preset gives them; by default they stay at

@@ -1,10 +1,14 @@
 //! What changes an instance's parameters from outside its editor and tells the host as the editor's edits do.
 
+use std::cell::RefCell;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::ops::Deref;
+use std::rc::Rc;
+use std::sync::atomic::{self, AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use crate::editor::HostEdits;
+use crate::errors;
 use crate::notifier::HostNotifier;
 use crate::param::{Param, Value};
 use crate::parameters::Parameters;
@@ -18,18 +22,29 @@ use crate::parameters::Parameters;
 /// editor read it; a value set on the audio thread during a block applies from the next. An index past the last
 /// parameter does nothing.
 ///
-/// The host is told on its main thread, soon after, as the format's adapter tells it the plugin's notices: `begin`,
-/// the value the parameter has then, and `end`, as the editor tells them, for each parameter changed. Values set
-/// between two such times reach the host as the last of them, never lost; a gesture that changed no value is not
-/// told. A value set outside a gesture (`begin` to `end`) reaches the host as an edit of its own, between a begin and
-/// an end; gestures begun and ended between two such times may reach the host as one.
+/// The host is told on its main thread, soon after, as the format's adapter tells it the plugin's notices: VST3's and
+/// AU's as the instance's timer fires on the host's main thread, CLAP's as the host calls the plugin back there, AAX's
+/// as its timer does. For each parameter whose value was set or whose gesture began or ended since the last time, the
+/// host is told a begin, unless it knows of a gesture on the parameter already, the value the parameter has then, if
+/// one was set, and an end, once the gesture ended. Values set between two such times reach the host as the last of
+/// them, never lost. A value set outside a gesture (`begin` to `end`) reaches the host as an edit of its own, between a
+/// begin and an end. A gesture begun and ended between two such times, no value set in it, is not told; one still open
+/// at such a time is told its begin then, whether or not a value was set, and its end once it ends. Gestures begun and
+/// ended between two such times may reach the host as one.
 ///
-/// The parameter takes the last value set, through the handle or the editor. While the editor holds a gesture on a
-/// parameter (`EditorContext::begin` without its `end` yet), the handle's values join it: the host is told them in
-/// the editor's gesture, without a begin and an end of their own.
+/// Gestures do not nest, and every clone of the handle shares them: `begin` on a parameter whose gesture is open, from
+/// any clone, goes on with it, and `end` from any clone ends it, as one that a peer which went away left open.
 ///
-/// After the instance is gone, calls do nothing; one made as the instance goes on another thread may be the one that
-/// frees what the instance shared with it. A handle made with `default` reaches no instance, for tests.
+/// The parameter takes the last value set, through the handle or the editor. A value the host is told while the editor
+/// holds a gesture on the parameter (`EditorContext::begin` without its `end` yet) is told in that gesture, without a
+/// begin and an end of its own; one set while the editor held its gesture but told after the editor's end is an edit of
+/// its own. An editor's gesture begun while the host knows of the handle's goes on in it: the host is told no begin and
+/// no end of its own, but an end once both ended.
+///
+/// Set no values in `Plugin::set_parameter_edits` or `Plugin::initial_values`: a host would record them as the user's
+/// edits as it makes the instance. `initial_values` sets the parameters themselves.
+///
+/// After the instance is gone, calls do nothing. A handle made with `default` reaches no instance, for tests.
 #[derive(Clone, Default)]
 pub struct ParameterEdits {
     shared: Weak<Shared>,
@@ -45,14 +60,15 @@ impl fmt::Debug for ParameterEdits {
 }
 
 impl ParameterEdits {
-    /// The handle of the instance whose edits `shared` holds.
-    pub(crate) fn of(shared: &Arc<Shared>) -> Self {
+    /// The handle of the instance whose edits `owner` holds.
+    pub(crate) fn of(owner: &Owner) -> Self {
         Self {
-            shared: Arc::downgrade(shared),
+            shared: owner.downgrade(),
         }
     }
 
-    /// Starts a change of the parameter at `index`, an index or a `Param`, as a drag does; end it with `end`.
+    /// Starts a change of the parameter at `index`, an index or a `Param`, as a drag does, or goes on with the one open;
+    /// end it with `end`.
     pub fn begin(&self, index: impl Into<usize>) {
         if let Some(shared) = self.shared.upgrade() {
             shared.begin(index.into());
@@ -76,7 +92,8 @@ impl ParameterEdits {
         }
     }
 
-    /// Ends the change of the parameter at `index` that `begin` started. An end without a begin does nothing.
+    /// Ends the change of the parameter at `index` that a `begin` of any clone started. An end without a begin does
+    /// nothing.
     pub fn end(&self, index: impl Into<usize>) {
         if let Some(shared) = self.shared.upgrade() {
             shared.end(index.into());
@@ -105,17 +122,22 @@ const GESTURE: u8 = 2;
 struct Slot {
     /// `VALUE` and `GESTURE`, set from any thread and taken on the main thread.
     pending: AtomicU8,
-    /// The gestures begun through the handles and not yet ended, from any thread.
-    open: AtomicU32,
-    /// The editor's gestures begun and not yet ended, on the main thread.
+    /// Whether the handles' gesture is open, from any thread.
+    open: AtomicBool,
+    /// How many times the handles set the value, wrapping, from any thread: counted before each value is stored, so
+    /// that a value read is never newer than the count read after it.
+    sets: AtomicU32,
+    /// The editors' gestures begun and not yet ended, on the main thread.
     editor: AtomicU32,
     /// Whether the host was told a begin of the handles' that it has not been told the end of, on the main thread.
     told: AtomicBool,
+    /// The value the host was last told, as `f64` bits, and `sets` as it was read then, on the main thread.
+    told_value: AtomicU64,
+    told_sets: AtomicU32,
 }
 
-/// What an instance shares with its `ParameterEdits` and its editor's context: its parameters, its notifier, whose
-/// wake the edits share, and each parameter's `Slot`. The instance alone holds it strongly. Made once, it allocates
-/// no more.
+/// What an instance shares with its `ParameterEdits` and its editors' contexts: its parameters, its notifier, whose
+/// wake the edits share, and each parameter's `Slot`. Made once, it allocates no more.
 pub(crate) struct Shared {
     parameters: Arc<Parameters>,
     notifier: HostNotifier,
@@ -143,35 +165,50 @@ impl Shared {
 
     fn begin(&self, index: usize) {
         if let Some(slot) = self.slots.get(index) {
-            slot.open.fetch_add(1, Ordering::Relaxed);
+            slot.open.store(true, Ordering::Relaxed);
             self.note(slot, GESTURE);
         }
     }
 
     fn set(&self, index: usize, normalized: f64) {
-        if let Some(slot) = self.slots.get(index)
-            && self.parameters.set_normalized(index, normalized)
-        {
-            self.note(slot, VALUE);
+        if let Some(slot) = self.slots.get(index) {
+            slot.sets.fetch_add(1, Ordering::Relaxed);
+            // With the fence in `fresh`: the main thread that reads the value stored next reads this count too.
+            atomic::fence(Ordering::Release);
+            if self.parameters.set_normalized(index, normalized) {
+                self.note(slot, VALUE);
+            }
         }
     }
 
     fn end(&self, index: usize) {
         if let Some(slot) = self.slots.get(index)
-            && slot
-                .open
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |open| {
-                    open.checked_sub(1)
-                })
-                .is_ok()
+            && slot.open.swap(false, Ordering::Relaxed)
         {
             self.note(slot, GESTURE);
         }
     }
 
+    /// On the main thread: whether the value `normalized`, just read, is other than the host was last told, or was set
+    /// again since; noted as told if it is. A value noted again after the host was told it, as one set while the last
+    /// telling read the parameters, is not told twice.
+    fn fresh(slot: &Slot, normalized: f64) -> bool {
+        atomic::fence(Ordering::Acquire);
+        let sets = slot.sets.load(Ordering::Relaxed);
+        let bits = normalized.to_bits();
+        if sets == slot.told_sets.load(Ordering::Relaxed)
+            && bits == slot.told_value.load(Ordering::Relaxed)
+        {
+            return false;
+        }
+        slot.told_sets.store(sets, Ordering::Relaxed);
+        slot.told_value.store(bits, Ordering::Relaxed);
+        true
+    }
+
     /// On the main thread: tells `host` what the handles did since the last time, parameter by parameter: a begin, for
-    /// a change that opens no gesture the host knows of, the value the parameter has now, if one was set, and an end,
-    /// once the handles' gestures ended, unless the editor's holds the parameter.
+    /// a change while the host knows of no gesture on the parameter, the value the parameter has now, if one was set,
+    /// and an end, once the handles' gesture ended, unless an editor's holds the parameter.
     pub(crate) fn tell(&self, host: &dyn HostEdits) {
         if !self.notifier.take_edits() {
             return;
@@ -181,8 +218,9 @@ impl Shared {
             if pending == 0 {
                 continue;
             }
-            let open = slot.open.load(Ordering::Relaxed) > 0;
-            let value = pending & VALUE != 0;
+            let open = slot.open.load(Ordering::Relaxed);
+            let normalized = self.parameters.normalized(index);
+            let value = pending & VALUE != 0 && Self::fresh(slot, normalized);
             let holding = slot.editor.load(Ordering::Relaxed) > 0;
             let mut told = slot.told.load(Ordering::Relaxed);
             if !told && !holding && (value || open) {
@@ -190,10 +228,10 @@ impl Shared {
                 told = true;
             }
             if value {
-                host.perform(index, self.parameters.normalized(index));
+                host.perform(index, normalized);
             }
             if told && !open {
-                // The editor's gesture, begun while the host knew the handles', goes on as the one the host knows.
+                // An editor's gesture, begun while the host knew the handles', goes on as the one the host knows.
                 if !holding {
                     host.end(index);
                 }
@@ -203,35 +241,141 @@ impl Shared {
         }
     }
 
-    /// On the main thread, as the editor begins a gesture on the parameter at `index`: whether to tell the host, which
-    /// does not know of a gesture of the handles' on it.
-    pub(crate) fn editor_begins(&self, index: usize) -> bool {
+    /// On the main thread, as an editor begins a gesture on the parameter at `index`: whether to tell the host, which
+    /// knows of no gesture on it then.
+    fn editor_begins(&self, index: usize) -> bool {
         let Some(slot) = self.slots.get(index) else {
             return true;
         };
-        slot.editor.fetch_add(1, Ordering::Relaxed);
-        !slot.told.load(Ordering::Relaxed)
+        let before = slot.editor.load(Ordering::Relaxed);
+        slot.editor
+            .store(before.saturating_add(1), Ordering::Relaxed);
+        before == 0 && !slot.told.load(Ordering::Relaxed)
     }
 
-    /// On the main thread, as the editor ends a gesture on the parameter at `index`: whether to tell the host, which
-    /// does not know of a gesture of the handles' on it.
-    pub(crate) fn editor_ends(&self, index: usize) -> bool {
+    /// On the main thread, as an editor ends `ending` of its gestures on the parameter at `index`, none for an end
+    /// without a begin: whether to tell the host, whose gesture on it no editor nor handle holds then.
+    fn editor_ends(&self, index: usize, ending: u32) -> bool {
         let Some(slot) = self.slots.get(index) else {
             return true;
         };
-        let _ = slot
-            .editor
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |editor| {
-                editor.checked_sub(1)
+        let after = slot.editor.load(Ordering::Relaxed).saturating_sub(ending);
+        slot.editor.store(after, Ordering::Relaxed);
+        after == 0 && !slot.told.load(Ordering::Relaxed)
+    }
+}
+
+/// The instance's hold on what it shares with its edits, the one strong hold outside a call.
+pub(crate) struct Owner(Option<Arc<Shared>>);
+
+impl Owner {
+    pub(crate) fn new(shared: Shared) -> Self {
+        Self(Some(Arc::new(shared)))
+    }
+
+    /// A hold that reaches it while the instance lives.
+    pub(crate) fn downgrade(&self) -> Weak<Shared> {
+        self.0.as_ref().map_or_else(Weak::new, Arc::downgrade)
+    }
+}
+
+impl Deref for Owner {
+    type Target = Shared;
+
+    fn deref(&self) -> &Shared {
+        self.0.as_deref().expect(errors::EDITS_HELD)
+    }
+}
+
+impl Drop for Owner {
+    /// Frees what the edits share on the thread that drops the instance, its main thread: a handle's call on another
+    /// thread, as an audio thread, holds it for that call alone, which this waits out, so that the call never frees it.
+    fn drop(&mut self) {
+        let Some(mut shared) = self.0.take() else {
+            return;
+        };
+        loop {
+            match Arc::try_unwrap(shared) {
+                Ok(_) => return,
+                Err(held) => {
+                    shared = held;
+                    std::thread::yield_now();
+                }
+            }
+        }
+    }
+}
+
+/// The gestures an instance's editor context began and has not ended, which its clones share: dropped with the last of
+/// them, as when the editor's window closes amid a drag, it ends them, telling the host the end of those it was told
+/// the begin of.
+pub(crate) struct EditorGestures {
+    shared: Weak<Shared>,
+    host: Rc<dyn HostEdits>,
+    /// By parameter, the gestures begun and not ended.
+    open: RefCell<Box<[u32]>>,
+}
+
+impl EditorGestures {
+    /// The gestures of a context telling `host`, of the instance whose edits `shared` holds, of `count` parameters.
+    pub(crate) fn new(shared: Weak<Shared>, host: Rc<dyn HostEdits>, count: usize) -> Self {
+        Self {
+            shared,
+            host,
+            open: RefCell::new(vec![0; count].into()),
+        }
+    }
+
+    /// The context begins a gesture on the parameter at `index`: the host is told unless it knows of one on it.
+    pub(crate) fn begin(&self, index: usize) {
+        let tell = self.shared.upgrade().is_none_or(|shared| {
+            if let Some(open) = self.open.borrow_mut().get_mut(index) {
+                *open = open.saturating_add(1);
+            }
+            shared.editor_begins(index)
+        });
+        if tell {
+            self.host.begin(index);
+        }
+    }
+
+    /// The context ends a gesture on the parameter at `index`: the host is told unless a gesture on it goes on.
+    pub(crate) fn end(&self, index: usize) {
+        let tell =
+            self.shared.upgrade().is_none_or(|shared| {
+                let ending = self.open.borrow_mut().get_mut(index).map_or(0, |open| {
+                    match open.checked_sub(1) {
+                        Some(left) => {
+                            *open = left;
+                            1
+                        }
+                        None => 0,
+                    }
+                });
+                shared.editor_ends(index, ending)
             });
-        !slot.told.load(Ordering::Relaxed)
+        if tell {
+            self.host.end(index);
+        }
+    }
+}
+
+impl Drop for EditorGestures {
+    fn drop(&mut self) {
+        let Some(shared) = self.shared.upgrade() else {
+            return;
+        };
+        for (index, &open) in self.open.get_mut().iter().enumerate() {
+            if open > 0 && shared.editor_ends(index, open) {
+                self.host.end(index);
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::errors;
     use crate::parameter::{Parameter, Range};
     use crate::testing::{HostEdit, RecordingHost};
 
@@ -241,8 +385,8 @@ mod tests {
     ];
     const MODE: Param<i32> = Param::new(&LIST, 1);
 
-    fn shared() -> Arc<Shared> {
-        Arc::new(Shared::new(
+    fn owner() -> Owner {
+        Owner::new(Shared::new(
             Arc::new(Parameters::new(&LIST)),
             HostNotifier::default(),
         ))
@@ -254,9 +398,18 @@ mod tests {
         host.take()
     }
 
+    /// An editor's gestures on `owner`'s instance, telling `host`.
+    fn editor(owner: &Owner, host: &Rc<RecordingHost>) -> EditorGestures {
+        EditorGestures::new(
+            owner.downgrade(),
+            Rc::clone(host) as Rc<dyn HostEdits>,
+            LIST.len() + 1,
+        )
+    }
+
     #[test]
     fn a_value_is_in_the_parameters_at_once_and_reaches_the_host_as_an_edit() {
-        let shared = shared();
+        let shared = owner();
         let edits = ParameterEdits::of(&shared);
         edits.edit(0usize, 0.25);
         assert_eq!(shared.parameters.normalized(0usize), 0.25);
@@ -279,7 +432,7 @@ mod tests {
 
     #[test]
     fn values_set_between_two_tellings_reach_the_host_as_the_last() {
-        let shared = shared();
+        let shared = owner();
         let edits = ParameterEdits::of(&shared);
         edits.begin(0usize);
         edits.set(0usize, 0.1);
@@ -299,8 +452,8 @@ mod tests {
     }
 
     #[test]
-    fn a_gesture_that_changes_nothing_is_not_told_and_one_left_open_is_ended_once() {
-        let shared = shared();
+    fn a_gesture_without_a_value_is_told_only_while_it_is_open_at_a_telling() {
+        let shared = owner();
         let edits = ParameterEdits::of(&shared);
         edits.begin(0usize);
         edits.end(0usize);
@@ -323,35 +476,98 @@ mod tests {
     }
 
     #[test]
-    fn values_join_the_editor_s_gesture_on_the_parameter() {
-        let shared = shared();
+    fn gestures_do_not_nest_and_any_clone_ends_one_left_open() {
+        let shared = owner();
+        let gone = ParameterEdits::of(&shared);
+        let other = gone.clone();
+        gone.begin(0usize);
+        gone.begin(0usize);
+        gone.set(0usize, 0.5);
+        assert_eq!(
+            told(&shared),
+            [HostEdit::Begin(0), HostEdit::Perform(0, 0.5)]
+        );
+        drop(gone);
+        other.end(0usize);
+        assert_eq!(told(&shared), [HostEdit::End(0)]);
+        // The editor's gestures are told again.
+        let host = Rc::new(RecordingHost::default());
+        let editor = editor(&shared, &host);
+        editor.begin(0);
+        editor.end(0);
+        assert_eq!(host.take(), [HostEdit::Begin(0), HostEdit::End(0)]);
+    }
+
+    #[test]
+    fn a_value_noted_again_after_it_was_told_is_not_told_twice() {
+        let shared = owner();
         let edits = ParameterEdits::of(&shared);
+        edits.edit(0usize, 0.5);
+        let _ = told(&shared);
+        // As a set that stored its value while the last telling read it notes it after.
+        shared.note(&shared.slots[0], VALUE);
+        assert!(told(&shared).is_empty());
+        // The host set another value, and the handle sets the one it was told again: it is told.
+        shared.parameters.set_normalized(0usize, 0.0);
+        edits.edit(0usize, 0.5);
+        assert_eq!(
+            told(&shared),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.5),
+                HostEdit::End(0)
+            ]
+        );
+    }
+
+    #[test]
+    fn values_told_while_the_editor_holds_the_parameter_join_its_gesture() {
+        let shared = owner();
+        let edits = ParameterEdits::of(&shared);
+        let host = Rc::new(RecordingHost::default());
+        let editor = editor(&shared, &host);
         // The editor holds the parameter: the handle's begin and end are not told.
-        assert!(shared.editor_begins(0));
+        editor.begin(0);
         edits.edit(0usize, 0.5);
         assert_eq!(told(&shared), [HostEdit::Perform(0, 0.5)]);
-        assert!(shared.editor_ends(0));
-        // The handle holds it: the editor's begin and end are not told, and the handle's end closes the gesture.
+        editor.end(0);
+        assert_eq!(host.take(), [HostEdit::Begin(0), HostEdit::End(0)]);
+        // The handle holds it: the editor's begin and end are not told, and the handle's end ends the gesture.
         edits.begin(0usize);
         edits.set(0usize, 0.25);
         assert_eq!(
             told(&shared),
             [HostEdit::Begin(0), HostEdit::Perform(0, 0.25)]
         );
-        assert!(!shared.editor_begins(0));
-        assert!(!shared.editor_ends(0));
+        editor.begin(0);
+        editor.end(0);
+        assert!(host.take().is_empty());
         edits.end(0usize);
         assert_eq!(told(&shared), [HostEdit::End(0)]);
         // The editor begins while the host knows the handle's gesture, which ends first: the editor's end ends it.
         edits.begin(0usize);
         edits.set(0usize, 0.5);
         let _ = told(&shared);
-        assert!(!shared.editor_begins(0));
+        editor.begin(0);
         edits.end(0usize);
         assert!(told(&shared).is_empty(), "the editor's gesture goes on");
-        assert!(shared.editor_ends(0));
+        editor.end(0);
+        assert_eq!(host.take(), [HostEdit::End(0)]);
+        // A value set while the editor held the parameter, told after its end, is an edit of its own.
+        editor.begin(0);
+        edits.set(0usize, 0.75);
+        editor.end(0);
+        assert_eq!(
+            told(&shared),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.75),
+                HostEdit::End(0)
+            ]
+        );
+        assert_eq!(host.take(), [HostEdit::Begin(0), HostEdit::End(0)]);
         // Another parameter's gestures are their own.
-        assert!(shared.editor_begins(0));
+        editor.begin(0);
         edits.edit(1usize, 0.25);
         assert_eq!(
             told(&shared),
@@ -361,7 +577,54 @@ mod tests {
                 HostEdit::End(1)
             ]
         );
-        assert!(shared.editor_ends(0));
+        editor.end(0);
+    }
+
+    #[test]
+    fn an_editor_gone_amid_its_gestures_ends_them() {
+        let shared = owner();
+        let edits = ParameterEdits::of(&shared);
+        let host = Rc::new(RecordingHost::default());
+        let editor = editor(&shared, &host);
+        editor.begin(0);
+        editor.begin(1);
+        editor.begin(1);
+        assert_eq!(host.take(), [HostEdit::Begin(0), HostEdit::Begin(1)]);
+        drop(editor);
+        assert_eq!(host.take(), [HostEdit::End(0), HostEdit::End(1)]);
+        edits.edit(0usize, 0.5);
+        assert_eq!(
+            told(&shared),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.5),
+                HostEdit::End(0)
+            ],
+            "the handle's edits are their own again"
+        );
+        // An editor gone amid a gesture begun in the handle's ends nothing: the handle's end does.
+        let editor = self::editor(&shared, &host);
+        edits.begin(0usize);
+        let _ = told(&shared);
+        editor.begin(0);
+        drop(editor);
+        assert!(host.take().is_empty());
+        edits.end(0usize);
+        assert_eq!(told(&shared), [HostEdit::End(0)]);
+    }
+
+    #[test]
+    fn an_end_without_a_begin_reaches_the_host_only_while_no_gesture_is_open() {
+        let shared = owner();
+        let edits = ParameterEdits::of(&shared);
+        let host = Rc::new(RecordingHost::default());
+        let editor = editor(&shared, &host);
+        editor.end(0);
+        assert_eq!(host.take(), [HostEdit::End(0)]);
+        edits.begin(0usize);
+        let _ = told(&shared);
+        editor.end(0);
+        assert!(host.take().is_empty());
     }
 
     #[test]
@@ -372,9 +635,11 @@ mod tests {
 
     #[test]
     fn nothing_happens_once_the_instance_is_gone() {
-        let shared = shared();
+        let shared = owner();
         let parameters = Arc::clone(&shared.parameters);
         let edits = ParameterEdits::of(&shared);
+        let host = Rc::new(RecordingHost::default());
+        let editor = editor(&shared, &host);
         assert!(format!("{edits:?}").contains("reaches_instance: true"));
         drop(shared);
         edits.edit(0usize, 0.5);
@@ -383,11 +648,54 @@ mod tests {
         assert_eq!(parameters.value(MODE), 0);
         assert!(format!("{edits:?}").contains("reaches_instance: false"));
         ParameterEdits::default().edit(0usize, 1.0);
+        editor.begin(0);
+        editor.end(0);
+        assert_eq!(
+            host.take(),
+            [HostEdit::Begin(0), HostEdit::End(0)],
+            "an editor of no instance tells its host alone"
+        );
+    }
+
+    #[test]
+    fn the_instance_frees_its_edits_though_a_call_holds_them() {
+        use std::sync::mpsc;
+
+        /// Notes the thread that drops it.
+        struct Noting(mpsc::Sender<std::thread::ThreadId>);
+
+        impl Drop for Noting {
+            fn drop(&mut self) {
+                let _ = self.0.send(std::thread::current().id());
+            }
+        }
+
+        let (dropped, freed_on) = mpsc::channel();
+        let notifier = HostNotifier::default();
+        let noting = Noting(dropped);
+        notifier.wake_with(Box::new(move || {
+            let _ = &noting;
+        }));
+        let owner = Owner::new(Shared::new(Arc::new(Parameters::new(&LIST)), notifier));
+        let held = owner.downgrade().upgrade().expect(errors::TEST_PANICS);
+        let (release, released) = mpsc::channel::<()>();
+        let calling = std::thread::spawn(move || {
+            let _ = released.recv();
+            drop(held);
+        });
+        let dropping = std::thread::spawn(move || {
+            let _ = release.send(());
+            drop(owner);
+            std::thread::current().id()
+        });
+        calling.join().expect(errors::TEST_PANICS);
+        let dropper = dropping.join().expect(errors::TEST_PANICS);
+        assert_eq!(freed_on.recv().ok(), Some(dropper));
     }
 
     #[test]
     fn an_index_past_the_last_parameter_does_nothing() {
-        let shared = shared();
+        let shared = owner();
         let edits = ParameterEdits::of(&shared);
         edits.edit(LIST.len() + 1, 1.0);
         assert!(told(&shared).is_empty());
@@ -395,7 +703,7 @@ mod tests {
 
     #[test]
     fn edits_from_other_threads_reach_the_host_paired_with_the_last_value() {
-        let shared = shared();
+        let shared = owner();
         let threads: Vec<_> = (0..4u32)
             .map(|thread| {
                 let edits = ParameterEdits::of(&shared);

@@ -35,12 +35,14 @@ pub enum Restored {
 
 /// One instance of plugin `P`, as a format adapter holds it.
 pub struct Instance<P: Plugin> {
-    /// The plugin, which the instance alone holds strongly: its editor's context reaches it while it lives.
+    /// The plugin. The instance's editor contexts reach it weakly, so that it goes with the instance unless the format
+    /// adapter keeps a clone.
     pub plugin: Arc<P>,
     /// The parameters' values, which the processor and the editor share.
     pub parameters: Arc<Parameters>,
-    /// What the plugin's `ParameterEdits` share, which the instance alone holds strongly.
-    edits: Arc<edits::Shared>,
+    /// What the plugin's `ParameterEdits` and the editor contexts share, freed with the instance on the thread that
+    /// drops it.
+    edits: edits::Owner,
     /// The buses' layouts, what processing was set up with, once it was, and the latency the host was last told,
     /// which the editor's context reads too.
     configured: Arc<Configured>,
@@ -77,7 +79,7 @@ impl<P: Plugin> Instance<P> {
         let notifier = HostNotifier::default();
         let instance = Self {
             plugin: Arc::new(P::new()),
-            edits: Arc::new(edits::Shared::new(
+            edits: edits::Owner::new(edits::Shared::new(
                 Arc::clone(&parameters),
                 notifier.clone(),
             )),
@@ -115,9 +117,13 @@ impl<P: Plugin> Instance<P> {
     /// the host calls it back after `wake_on_notice`'s wake: tells `host`, the `HostEdits` the adapter gives the
     /// instance's editor, what the plugin's `ParameterEdits` did since the last time. For each parameter changed it
     /// calls `begin`, `perform` with the value the parameter has now, and `end`, in that order, leaving out a begin or
-    /// an end the editor's gesture on the parameter makes, or that a gesture still open waits for; the parameters hold
-    /// the values already. `host` must reach the host without an open editor. A format that cannot tell the host yet
-    /// does not call it: the edits wait, and the values set meanwhile reach the host as the last of them.
+    /// an end an editor's gesture on the parameter makes, or that a gesture still open waits for; the parameters hold
+    /// the values already. `host` must reach the host without an open editor, and must not drop the instance. A format
+    /// that cannot tell the host yet does not call it: the edits wait, and the values set meanwhile reach the host as
+    /// the last of them.
+    ///
+    /// Dropping the instance waits for a `ParameterEdits` call on another thread to end, so that what the edits share
+    /// is freed on the thread that drops it.
     pub fn take_edits(&self, host: &dyn HostEdits) {
         self.edits.tell(host);
     }
@@ -344,7 +350,7 @@ impl<P: Plugin> Instance<P> {
             self.reset_request.clone(),
         )
         .with_configured(Arc::clone(&self.configured))
-        .with_instance(Arc::downgrade(&self.edits), plugin)
+        .with_instance(self.edits.downgrade(), plugin)
     }
 
     /// The state to save for `kind`.

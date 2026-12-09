@@ -350,10 +350,11 @@ impl<P: Plugin> TestHost<P> {
         self.instance.take_notices().iter().collect()
     }
 
-    /// Tells the host `with_host` gave what the plugin's `ParameterEdits` did since the last call, from any thread, as a
-    /// format's adapter does on the host's main thread: for each parameter changed, `begin`, `perform` with the value it
-    /// has now, and `end`, as a `RecordingHost` records them (`HostEdit`). A begin or an end is left out where the
-    /// editor's context holds a gesture on the parameter, or where the plugin's gesture is still open.
+    /// Tells the host `with_host` gave what the plugin did through its `ParameterEdits` since the last call, on whichever
+    /// threads it did it, as a format's adapter does on the host's main thread: for each parameter changed, `begin`,
+    /// `perform` with the value it has now, and `end`, as a `RecordingHost` records them (`HostEdit`). A begin or an end
+    /// is left out where an editor's context holds a gesture on the parameter, or where the plugin's gesture is still
+    /// open.
     pub fn tell_edits(&self) {
         self.instance.take_edits(&*self.host);
     }
@@ -885,6 +886,11 @@ mod tests {
                 .lock()
                 .expect(errors::TEST_LOCK)
                 .push((bytes.to_vec(), kind, gain));
+            if bytes == b"kick"
+                && let Some(parameters) = self.parameters.get()
+            {
+                parameters.set_value(DELAY, 3);
+            }
             Ok(())
         }
 
@@ -919,6 +925,7 @@ mod tests {
             restored(&host),
             [(b"kick".to_vec(), StateKind::Preset, 0.5)]
         );
+        assert_eq!(host.parameters().value(DELAY), 3, "the bytes' own delay");
         assert!(host.apply_preset(2));
         assert_eq!(host.parameters().value(GAIN), 0.75);
         assert!(restored(&host).is_empty(), "a preset of values alone");
@@ -931,8 +938,12 @@ mod tests {
                 HostEdit::End(0),
                 HostEdit::Begin(1),
                 HostEdit::End(1),
+                HostEdit::Begin(1),
+                HostEdit::Perform(1, 0.75),
+                HostEdit::End(1),
                 HostEdit::PresetApplied("Kick"),
-            ]
+            ],
+            "the delay the bytes set is told after the preset's values"
         );
         assert_eq!(
             restored(&host),
