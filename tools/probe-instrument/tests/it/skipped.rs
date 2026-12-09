@@ -6,4 +6,4 @@ pub const AU_MIDI_ALONE: &str =
 #[cfg(target_os = "macos")]
 pub const AU_INSTRUMENT_BYPASS: &str = "plughost refuses to bypass an AU instrument without asking the unit, where a host sets the bypass property the instrument offers, as it sets an effect's";
 #[cfg(target_os = "macos")]
-pub const AU_STATE_REFUSED: &str = "plughost restores an AU's state through AUAudioUnit's fullStateForDocument, which tells it no error, where a host that sets the class info is told the unit refused it";
+pub const AU_STATE_REFUSED: &str = "plughost restores an AU's state through AUAudioUnit's fullStateForDocument, which tells it no error, into a fresh instance that then takes the unit's place, where a host that sets the class info is told the unit refused it and keeps the unit as it was";

@@ -301,16 +301,24 @@ pub fn a_state_saved_marked_is_refused_and_changes_nothing(format: Format) {
         .expect(errors::STATE_SAVES);
     let mut other = instrument(format);
     let refused = other.chain.restore_state(0, &marked, StatePurpose::Project);
-    // Neither the gain nor Mark the state holds was set.
-    assert_value(&mut other, GAIN, 0.0);
-    assert_value(&mut other, MARK, 0.0);
+    // plughost restores a state into a fresh instance, which takes the plugin's place unless the restore fails: an AU's
+    // refusal, which reaches plughost as no error, leaves that instance's defaults rather than the plugin's values.
+    #[cfg(target_os = "macos")]
+    let au = matches!(format, Format::Au);
+    #[cfg(not(target_os = "macos"))]
+    let au = false;
+    if !au {
+        // Neither the gain nor Mark the state holds was set.
+        assert_value(&mut other, GAIN, 0.0);
+        assert_value(&mut other, MARK, 0.0);
+    }
     other
         .chain
         .restore_state(0, &unmarked, StatePurpose::Project)
         .expect(errors::STATE_RESTORES);
     assert_value(&mut other, GAIN, -6.0);
     #[cfg(target_os = "macos")]
-    if matches!(format, Format::Au) {
+    if au {
         plugframe_test_host::skip(crate::skipped::AU_STATE_REFUSED);
     }
     assert!(refused.is_err());
