@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Mutex;
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -151,6 +152,99 @@ unsafe extern "C" fn listen(
     }
 }
 
+/// Whether each waiting listener's call had its other thread read the property, in the order of the calls.
+static ANSWERED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+/// The waiting listeners' other threads, joined before their unit is disposed of.
+static READERS: Mutex<Vec<thread::JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// How long a waiting listener waits for its other thread: a unit that holds a lock the read takes keeps it longer.
+const ANSWER_WAIT: Duration = Duration::from_secs(2);
+
+/// Waits, as a host's listener may, for another thread that reads the property the unit tells of.
+unsafe extern "C" fn wait_for_a_reader(
+    _context: *mut c_void,
+    unit: AudioUnit,
+    property: u32,
+    scope: u32,
+    element: u32,
+) {
+    let sent = Sent(unit);
+    let (answer, answered) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        let sent = sent;
+        let mut seconds = 0.0f64;
+        let mut size = size_of::<f64>() as u32;
+        // SAFETY: the unit outlives the reader, which the test joins before it disposes of the unit.
+        let status = unsafe {
+            AudioUnitGetProperty(
+                sent.0,
+                property,
+                scope,
+                element,
+                (&raw mut seconds).cast(),
+                &raw mut size,
+            )
+        };
+        let _ = answer.send(status);
+    });
+    if let Ok(mut readers) = READERS.lock() {
+        readers.push(reader);
+    }
+    let read = answered.recv_timeout(ANSWER_WAIT) == Ok(0);
+    if let Ok(mut answers) = ANSWERED.lock() {
+        answers.push(read);
+    }
+}
+
+/// Opens the probe's AU, uninitialized.
+fn open(component: AudioComponent) -> AudioUnit {
+    let mut unit: AudioUnit = std::ptr::null_mut();
+    // SAFETY: the component is registered; the caller disposes of the unit.
+    let status = unsafe { AudioComponentInstanceNew(component, &raw mut unit) };
+    assert_eq!(status, 0, "{}", errors::UNIT_OPENS);
+    unit
+}
+
+/// Adds the waiting listener to `property` of `unit`.
+fn wait_on(unit: AudioUnit, property: u32) {
+    // SAFETY: the unit is alive; the listener goes with it.
+    let status = unsafe {
+        AudioUnitAddPropertyListener(unit, property, wait_for_a_reader, std::ptr::null_mut())
+    };
+    assert_eq!(status, 0, "{}", errors::LISTENER_ADDS);
+}
+
+/// The waiting listeners' answers once one is in, running the main thread's run loop for 10 s at the most; none after
+/// that. Their other threads are joined.
+fn answers() -> Vec<bool> {
+    let answers = answered();
+    let readers = READERS
+        .lock()
+        .map(|mut readers| std::mem::take(&mut *readers))
+        .unwrap_or_default();
+    for reader in readers {
+        let _ = reader.join();
+    }
+    answers
+}
+
+fn answered() -> Vec<bool> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let answers = ANSWERED
+            .lock()
+            .map(|answers| answers.clone())
+            .unwrap_or_default();
+        if !answers.is_empty() {
+            return answers;
+        }
+        // SAFETY: on the main thread, whose run loop this is.
+        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 0) };
+    }
+    Vec::new()
+}
+
 /// A four-character code as AudioToolbox takes it.
 fn code(text: &[u8; 4]) -> u32 {
     u32::from_be_bytes(*text)
@@ -211,7 +305,7 @@ impl Unit {
                     AudioUnitAddPropertyListener(unit, property, listen, std::ptr::null_mut()),
                     0,
                     "{}",
-                    errors::UNIT_OPENS
+                    errors::LISTENER_ADDS
                 );
             }
         }
@@ -293,6 +387,36 @@ fn a_latency_scheduled_on_another_thread_is_told_on_the_main_thread(component: A
     assert!(told_on_main(LATENCY, latency));
 }
 
+fn a_listener_told_of_the_latency_as_the_unit_initializes_may_wait_for_a_thread_that_reads_it(
+    component: AudioComponent,
+) {
+    let unit = open(component);
+    wait_on(unit, LATENCY);
+    // SAFETY: the unit is alive.
+    let status = unsafe { AudioUnitInitialize(unit) };
+    let answers = if status == 0 { answers() } else { Vec::new() };
+    // SAFETY: the unit is alive and disposed of once.
+    unsafe {
+        AudioUnitUninitialize(unit);
+        AudioComponentInstanceDispose(unit);
+    }
+    assert_eq!(status, 0, "{}", errors::UNIT_OPENS);
+    assert_eq!(answers, [true]);
+}
+
+fn a_listener_the_timer_tells_of_the_tail_may_wait_for_a_thread_that_reads_it(
+    component: AudioComponent,
+) {
+    let unit = Unit::new(component);
+    wait_on(unit.0, TAIL_TIME);
+    let echo = &Probe::PARAMETERS[ECHO.index()];
+    // SAFETY: the unit is alive.
+    let status =
+        unsafe { AudioUnitSetParameter(unit.0, echo.numeric_id(), GLOBAL_SCOPE, 0, 1.0, 0) };
+    assert_eq!(status, 0, "{}", errors::PARAMETER_SETS);
+    assert_eq!(answers(), [true]);
+}
+
 type Test = (&'static str, fn(AudioComponent));
 
 const TESTS: &[Test] = &[
@@ -303,6 +427,14 @@ const TESTS: &[Test] = &[
     (
         "a_latency_scheduled_on_another_thread_is_told_on_the_main_thread",
         a_latency_scheduled_on_another_thread_is_told_on_the_main_thread,
+    ),
+    (
+        "a_listener_told_of_the_latency_as_the_unit_initializes_may_wait_for_a_thread_that_reads_it",
+        a_listener_told_of_the_latency_as_the_unit_initializes_may_wait_for_a_thread_that_reads_it,
+    ),
+    (
+        "a_listener_the_timer_tells_of_the_tail_may_wait_for_a_thread_that_reads_it",
+        a_listener_the_timer_tells_of_the_tail_may_wait_for_a_thread_that_reads_it,
     ),
 ];
 
@@ -315,6 +447,9 @@ pub fn run() -> ExitCode {
     for (name, test) in TESTS {
         if let Ok(mut told) = TOLD.lock() {
             told.clear();
+        }
+        if let Ok(mut answers) = ANSWERED.lock() {
+            answers.clear();
         }
         let passed = std::panic::catch_unwind(|| test(component)).is_ok();
         let verdict = if passed { "ok" } else { "FAILED" };

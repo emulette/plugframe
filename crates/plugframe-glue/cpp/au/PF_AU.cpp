@@ -20,8 +20,10 @@
 // - What the plugin tells the host, its latency, its tail and a changed state, reaches the host from a timer on the main
 //   thread, where the host's listeners expect to be called: a parameter that changes the latency, set from another
 //   thread, is noted there, and the processor is made again on the main thread. A host that never runs the main
-//   thread's run loop learns of none of them. The timer's work holds the unit's mutex, which the SDK takes for the
-//   host's calls other than the render's, and waits for none: a tick that finds the host in a call skips.
+//   thread's run loop learns of none of them. The timer's work on the plugin holds a lock of the unit's, which the host's
+//   calls that set processing up, end or reset it and its changes to the listeners take too, and waits for none: a tick
+//   that finds one under way skips. The timer calls the host's listeners holding no lock a host's call takes, so a
+//   listener may wait for another thread that calls the unit.
 // - Continuous parameters have their values as plugframe's text, without the unit, which the host shows beside it.
 // - Offline rendering comes as a property the SDK does not handle.
 // - The class info holds plugframe's state under a key of its own: AU has one state for sessions and presets alike.
@@ -39,6 +41,7 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <condition_variable>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -173,7 +176,6 @@ public:
 			mPresets.push_back(AUPreset{ static_cast<SInt32>(index),
 			                             CFStringCreateWithCString(nullptr, name.data(), kCFStringEncodingUTF8) });
 		}
-		SetMutex(&mNotices->mutex);
 		mNotices->owner = this;
 		OnMain(mNotices, &Notices::Start);
 	}
@@ -184,7 +186,6 @@ public:
 			const std::lock_guard<std::recursive_mutex> held(mNotices->lock);
 			mNotices->owner = nullptr;
 		}
-		SetMutex(nullptr);
 		OnMain(mNotices, &Notices::Stop);
 		for (const AUPreset& preset : mPresets)
 			if (preset.presetName)
@@ -220,6 +221,16 @@ public:
 		const OSStatus result = AUEffectBase::Initialize();
 		if (result != noErr)
 			return result;
+		if (!SetUp())
+			return kAudioUnitErr_FormatNotSupported;
+		PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
+		return noErr;
+	}
+
+	/// Sets processing up in the elements' layouts, holding the work lock; whether the plugin took them.
+	bool SetUp()
+	{
+		const std::lock_guard<std::recursive_mutex> work(mNotices->work);
 		// The input and the output have one layout, their channels in one order: a buffer processed in place is the same
 		// channel on both sides.
 		mLayout = LayoutOf(kAudioUnitScope_Input, 0, mLayouts);
@@ -227,7 +238,7 @@ public:
 		if (mLayout.layout == PF_LAYOUT_NONE || !mLayout.Same(LayoutOf(kAudioUnitScope_Output, 0, mLayouts)) ||
 		    (mSidechain && mKeyLayout.layout == PF_LAYOUT_NONE) ||
 		    !plugframe_prepare(mPlugin, GetSampleRate(), mLayout.layout, mKeyLayout.layout, GetMaxFramesPerSlice()))
-			return kAudioUnitErr_FormatNotSupported;
+			return false;
 		mChannels = plugframe_layout_channels(mLayout.layout);
 		const UInt32 keyChannels = plugframe_layout_channels(mKeyLayout.layout);
 		mKeyLayoutChannels = keyChannels;
@@ -236,13 +247,17 @@ public:
 		// The key's copies in plugframe's order.
 		for (UInt32 channel = 0; channel < keyChannels; channel++)
 			mKey[channel] = mKeyCopy[mKeyLayout.order[channel]].data();
-		PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
-		return noErr;
+		mPrepared = true;
+		return true;
 	}
 
 	void Cleanup() override
 	{
-		plugframe_stop(mPlugin);
+		{
+			const std::lock_guard<std::recursive_mutex> work(mNotices->work);
+			plugframe_stop(mPlugin);
+			mPrepared = false;
+		}
 		AUEffectBase::Cleanup();
 	}
 
@@ -250,7 +265,31 @@ public:
 	OSStatus Reset(AudioUnitScope inScope, AudioUnitElement inElement) override
 	{
 		const OSStatus result = AUEffectBase::Reset(inScope, inElement);
+		const std::lock_guard<std::recursive_mutex> work(mNotices->work);
 		plugframe_reset(mPlugin);
+		return result;
+	}
+
+	/// A listener added or removed while the timer copies the listeners to call waits for the copy, and one removed off
+	/// the main thread while the timer calls it waits for the call to end, so that the host may free its context then.
+	OSStatus AddPropertyListener(
+		AudioUnitPropertyID inID, AudioUnitPropertyListenerProc inProc, void* inProcRefCon) override
+	{
+		const std::lock_guard<std::recursive_mutex> work(mNotices->work);
+		return AUEffectBase::AddPropertyListener(inID, inProc, inProcRefCon);
+	}
+
+	OSStatus RemovePropertyListener(AudioUnitPropertyID inID, AudioUnitPropertyListenerProc inProc, void* inProcRefCon,
+	                                bool refConSpecified) override
+	{
+		std::unique_lock<std::recursive_mutex> work(mNotices->work);
+		const OSStatus result = AUEffectBase::RemovePropertyListener(inID, inProc, inProcRefCon, refConSpecified);
+		if (pthread_main_np() == 0)
+			mNotices->called.wait(work, [&] {
+				const Notices::Call& call = mNotices->call;
+				return !call.on || call.id != inID || call.proc != inProc ||
+				       (refConSpecified && call.refCon != inProcRefCon);
+			});
 		return result;
 	}
 
@@ -750,47 +789,104 @@ private:
 	/// The latency the parameters give, made the processor's and told the host where it changed; on the main thread.
 	void CheckLatency()
 	{
-		if (plugframe_update_latency(mPlugin))
-			LatencyChanged();
+		if (UpdateLatency())
+			PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
+	}
+
+	/// The latency the parameters give, made the processor's, holding the work lock; whether it changed. An AU host
+	/// does not prepare the unit again for a new latency, as a VST3 host does: it reads the new latency and goes on
+	/// rendering. So an initialized unit makes its processor again now, with the new latency, before the host reads it.
+	bool UpdateLatency()
+	{
+		const std::lock_guard<std::recursive_mutex> work(mNotices->work);
+		if (!plugframe_update_latency(mPlugin))
+			return false;
+		if (mPrepared)
+			plugframe_restart(mPlugin);
+		return true;
 	}
 
 	struct Notices;
 
-	/// On the main thread, at each tick of the timer, unless the host is in a call: tells the host what the plugin told,
-	/// and what changed off the main thread, the latency and the tail. It calls the host's listeners holding the unit's
-	/// mutex, as the SDK's own calls do, so a host that disposes of the unit on another thread waits for them, and a
-	/// listener must not wait for that thread. A listener does not dispose of the unit, whose listener list AudioToolbox
-	/// goes on reading.
+	/// On the main thread, at each tick of the timer, unless a call that holds the work lock is under way: tells the host
+	/// what the plugin told, and what changed off the main thread, the latency and the tail. The plugin's work and the
+	/// copy of the listeners hold the work lock; the listeners are called without it, each only while it still listens,
+	/// so that one may wait for a thread that calls the unit, but not for one that removes that listener. A listener may
+	/// dispose of the unit on the main thread, whose listener list AudioToolbox goes on reading: the calls stop there.
 	void TellNotices(Notices& notices)
 	{
-		const std::unique_lock<ausdk::AUMutex> entered(notices.mutex, std::try_to_lock);
-		if (!entered.owns_lock())
-			return;
-		const uint32_t taken = plugframe_take_notices(mPlugin);
-		const bool noted = !mLatencyChecked.exchange(true, std::memory_order_acq_rel);
-		if ((taken & PF_NOTICE_LATENCY) != 0 || noted)
+		std::array<AudioUnitPropertyID, 3> changed{};
+		size_t count = 0;
+		PropertyListeners listeners;
 		{
-			CheckLatency();
-			if (notices.owner != this)
+			const std::unique_lock<std::recursive_mutex> work(notices.work, std::try_to_lock);
+			if (!work.owns_lock())
 				return;
-		}
-		if (plugframe_update_tail(mPlugin))
-		{
-			PropertyChanged(kAudioUnitProperty_TailTime, kAudioUnitScope_Global, 0);
-			if (notices.owner != this)
+			const uint32_t taken = plugframe_take_notices(mPlugin);
+			const bool noted = !mLatencyChecked.exchange(true, std::memory_order_acq_rel);
+			if (((taken & PF_NOTICE_LATENCY) != 0 || noted) && UpdateLatency())
+				changed[count++] = kAudioUnitProperty_Latency;
+			if (plugframe_update_tail(mPlugin))
+				changed[count++] = kAudioUnitProperty_TailTime;
+			if ((taken & PF_NOTICE_STATE) != 0)
+				changed[count++] = kAudioUnitProperty_ClassInfo;
+			if (count == 0)
 				return;
+			listeners = GetPropertyListeners();
 		}
-		if ((taken & PF_NOTICE_STATE) != 0)
-			PropertyChanged(kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0);
+		const AudioComponentInstance unit = GetComponentInstance();
+		for (size_t index = 0; index < count; index++)
+			for (const PropertyListener& listener : listeners)
+			{
+				if (listener.propertyID != changed[index])
+					continue;
+				{
+					const std::lock_guard<std::recursive_mutex> work(notices.work);
+					if (!Listens(listener))
+						continue;
+					notices.call = Notices::Call{ true, listener.propertyID, listener.listenerProc, listener.listenerRefCon };
+				}
+				listener.listenerProc(listener.listenerRefCon, unit, changed[index], kAudioUnitScope_Global, 0);
+				{
+					const std::lock_guard<std::recursive_mutex> work(notices.work);
+					notices.call = Notices::Call{};
+				}
+				notices.called.notify_all();
+				if (notices.owner != this)
+					return;
+			}
+	}
+
+	/// Whether listener is still among the unit's listeners.
+	bool Listens(const PropertyListener& listener)
+	{
+		const std::lock_guard<std::recursive_mutex> work(mNotices->work);
+		const PropertyListeners& now = GetPropertyListeners();
+		return std::any_of(now.begin(), now.end(), [&](const PropertyListener& kept) {
+			return kept.propertyID == listener.propertyID && kept.listenerProc == listener.listenerProc &&
+			       kept.listenerRefCon == listener.listenerRefCon;
+		});
 	}
 
 	/// The timer that tells the host the plugin's notices, shared with the main thread's work on it: the host may make and
 	/// dispose of the unit on another thread, and the timer is started and stopped on the main one. The unit is gone once
-	/// owner is null. It holds the unit's mutex too, which outlives a unit disposed of while the timer's work holds it.
+	/// owner is null. It holds the unit's work lock too, which outlives a unit disposed of while the timer holds it.
 	struct Notices : std::enable_shared_from_this<Notices>
 	{
 		std::recursive_mutex lock;
-		ausdk::AUMutex mutex;
+		std::recursive_mutex work;
+
+		/// The listener the timer calls, under the work lock.
+		struct Call
+		{
+			bool on{ false };
+			AudioUnitPropertyID id{ 0 };
+			AudioUnitPropertyListenerProc proc{ nullptr };
+			void* refCon{ nullptr };
+		};
+		Call call;
+		/// Told as a call of the timer's ends.
+		std::condition_variable_any called;
 		PF_AU* owner{ nullptr };
 		PfTimer* timer{ nullptr };
 
@@ -837,16 +933,6 @@ private:
 			const std::unique_ptr<Queued> queued(static_cast<Queued*>(context));
 			queued->work(*queued->notices);
 		});
-	}
-
-	/// The parameters give a new latency. An AU host does not prepare the unit again for it, as a VST3 host does: it
-	/// reads the new latency and goes on rendering. So an initialized unit makes its processor again now, with the new
-	/// latency, before the host reads it.
-	void LatencyChanged()
-	{
-		if (IsInitialized())
-			plugframe_restart(mPlugin);
-		PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
 	}
 
 	/// The index of the parameter with id, in the global scope; -1 for none.
@@ -955,6 +1041,8 @@ private:
 	bool mOffline{ false };
 	/// Cleared where a parameter that changes the latency was set off the main thread, for the timer to check it.
 	std::atomic<bool> mLatencyChecked{ true };
+	/// Processing is set up, from a set-up the plugin took to the cleanup; under the work lock.
+	bool mPrepared{ false };
 	std::shared_ptr<Notices> mNotices{ std::make_shared<Notices>() };
 };
 

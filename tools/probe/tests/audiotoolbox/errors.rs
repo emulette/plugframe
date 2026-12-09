@@ -5,3 +5,4 @@ pub const PARAMETER_SETS: &str = "the AU takes the parameter";
 pub const NOT_TOLD: &str = "the AU told its listeners of the property within 10 s";
 pub const MAIN_THREAD: &str = "the test runs on the process's main thread";
 pub const OUTPUT_WRITES: &str = "the test's output can be written";
+pub const LISTENER_ADDS: &str = "the AU takes the property listener";
