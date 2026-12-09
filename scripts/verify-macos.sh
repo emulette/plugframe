@@ -34,6 +34,7 @@ if [ -n "${AAX_SDK_DIR:-}" ]; then
     run cargo run --locked --package cargo-plugframe -- aax --package plugframe-probe
     run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-analysis
     run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-ducker
+    run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-lookahead
 else
     echo "AAX_SDK_DIR is unset: skipping the AAX builds"
 fi

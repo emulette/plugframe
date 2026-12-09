@@ -2,28 +2,34 @@
 //! not to learn from (the examples are for that). It is a gain with a lookahead: the output is the input times the
 //! gain, ramped over 10 ms as it changes, delayed by the lookahead, which is the plugin's latency. The lookahead is not
 //! automatable, and changing it tells the host the new latency. Each parameter is in a group of its own. It has factory
-//! presets, one AudioSuite plugin that both processes the clips and notes the peak of each, and an editor that shows what the processor
-//! last saw of the host, to check a host against. It takes a key input: its Key parameter set to Listen, the output is
-//! the key, a mono key on every channel, in place of the input, and no key is silence. It takes every layout plugframe
-//! has, and its Solo parameter silences every channel but the one that feeds the speaker chosen. A project's state keeps
-//! the editor's zoom, which the editor opens at.
-//! An AAX instance keeps its context outside the editor on the main thread, through which its analysis, as a run of
-//! clips ends, sets the gain that would bring the last clip's peak to -6 dBFS; the log says on which threads.
+//! presets, one AudioSuite plugin that both processes the clips and notes the peak of each, and an editor that shows
+//! what the processor last saw of the host, to check a host against. It takes a key input: its Key parameter set to
+//! Listen, the output is the key, a mono key on every channel, in place of the input, and no key is silence. It takes
+//! every layout plugframe has, and its Solo parameter silences every channel but the one that feeds the speaker chosen.
+//! A project's state keeps the editor's zoom, which the editor opens at; the process mode and the transport the
+//! processor last saw, for a host's test to read; and the Name typed in the editor, a setting, which the plugin tells
+//! the host of as it changes. Its Echo repeats the output once, at half its level, which is its tail. Its Measure
+//! stands for a measurement made on the audio thread: turned on, the processor adds to the latency and tells the host
+//! so, as a plugin whose own state sets its latency does. Fine Steps has 4,096 steps over 4,097 values, more than a
+//! control surface takes. An AAX instance keeps its context outside the editor on the main thread, through which its
+//! analysis, as a run of clips ends, sets the gain that would bring the last clip's peak to -6 dBFS; the log says on
+//! which threads.
 mod analysis;
 mod editor;
 mod errors;
 mod popup_menu;
 mod seen;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use analysis::{ClipPeak, LastPeak};
 use seen::Seen;
 
 use plugframe::{
-    Analysis, Automation, Block, Editor, EditorContext, Layout, Param, Parameter, Parameters,
-    Plugin, PluginError, Preset, Processor, Range, Setup, Smoothed, Speaker, StateKind,
+    Analysis, Automation, Block, Editor, EditorContext, HostNotifier, Layout, Notice, Param,
+    Parameter, Parameters, Plugin, PluginError, Preset, Processor, Range, Setup, Smoothed, Speaker,
+    StateKind, Tail,
 };
 use plugframe_clap::ClapPlugin;
 use plugframe_clap::features;
@@ -84,7 +90,7 @@ pub(crate) fn abbreviation(speaker: Speaker) -> &'static str {
         .map_or("?", |index| SOLO_CHOICES[index + 1])
 }
 
-const PARAMETERS: [Parameter; 6] = [
+const PARAMETERS: [Parameter; 9] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -122,7 +128,21 @@ const PARAMETERS: [Parameter; 6] = [
     .with_decimals(0)
     .with_group("Frequency"),
     Parameter::new("solo", "Solo", Range::Choice(&SOLO_CHOICES), 0.0).with_group("Layout"),
+    Parameter::new("echo", "Echo", Range::Toggle, 0.0).with_group("Tail"),
+    Parameter::new("measure", "Measure", Range::Toggle, 0.0).with_group("Checks"),
+    Parameter::new(
+        "fine_steps",
+        "Fine Steps",
+        Range::Steps {
+            min: 0,
+            max: FINE_STEPS,
+        },
+        0.0,
+    )
+    .with_group("Checks"),
 ];
+/// Fine Steps' steps, from 0.
+pub const FINE_STEPS: i32 = 4_096;
 /// The gain in dB.
 pub const GAIN: Param<f64> = Param::new(&PARAMETERS, 0);
 /// The lookahead's choice, an index into `LOOKAHEAD_SAMPLES`.
@@ -139,6 +159,12 @@ pub const FREQUENCY: Param<f64> = Param::new(&PARAMETERS, 4);
 /// Solo's choice: Off, or one past the index in `SPEAKERS` of the speaker whose channel alone is not silenced. A layout
 /// without that speaker is silent.
 pub const SOLO: Param<usize> = Param::new(&PARAMETERS, 5);
+/// While on, the output is repeated `ECHO_SECONDS` later at half its level: a tail of `ECHO_SECONDS`.
+pub const ECHO: Param<bool> = Param::new(&PARAMETERS, 6);
+/// While on, the latency is `MEASURED_SAMPLES` more than the lookahead's, as the processor finds and tells the host.
+pub const MEASURE: Param<bool> = Param::new(&PARAMETERS, 7);
+/// A step of `FINE_STEPS`, which changes nothing of the sound.
+pub const FINE: Param<i32> = Param::new(&PARAMETERS, 8);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
@@ -147,7 +173,32 @@ pub const PRESETS: [Preset; 2] = [
     Preset::new("Look ahead", &[("lookahead", 2.0)]),
 ];
 
+/// How long after the output Echo repeats it.
+pub const ECHO_SECONDS: f64 = 0.05;
+/// What Measure adds to the latency.
+pub const MEASURED_SAMPLES: u32 = 32;
+/// What a project's state holds after the zoom: then the process mode and the transport the processor last saw, 10
+/// bytes, then the Name, UTF-8.
+pub const SEEN_MARK: &[u8; 6] = b"PfSeen";
+
+/// The Name a project's state `bytes` holds; `None` for a state without one, as before the Name was kept.
+fn saved_name(bytes: &[u8]) -> Option<&str> {
+    let seen = bytes.get(4..)?.strip_prefix(&SEEN_MARK[..])?;
+    std::str::from_utf8(seen.get(10..)?).ok()
+}
+
+/// `ECHO_SECONDS` in samples at `sample_rate`.
+pub fn echo_samples(sample_rate: f64) -> usize {
+    (ECHO_SECONDS * sample_rate).round() as usize
+}
+
 pub struct Probe {
+    /// What tells the host of the latency the processor measured and of the Name typed in the editor.
+    notifier: Arc<OnceLock<HostNotifier>>,
+    /// The Name typed in the editor: a setting a project keeps.
+    name: Arc<Mutex<String>>,
+    /// The latency the processor measured beside the lookahead's.
+    measured: Arc<AtomicU32>,
     /// The peak of the last clip analysed.
     last_peak: Arc<LastPeak>,
     /// What the processor last saw of the host.
@@ -183,11 +234,18 @@ impl Plugin for Probe {
 
     fn new() -> Self {
         Probe {
+            notifier: Arc::default(),
+            name: Arc::default(),
+            measured: Arc::default(),
             last_peak: Arc::default(),
             seen: Arc::default(),
             zoom: Arc::new(AtomicU32::new(1f32.to_bits())),
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
         }
+    }
+
+    fn set_host_notifier(&self, notifier: HostNotifier) {
+        let _ = self.notifier.set(notifier);
     }
 
     fn processor(
@@ -196,53 +254,103 @@ impl Plugin for Probe {
         parameters: &Parameters,
     ) -> Result<GainProcessor, PluginError> {
         let latency = self.latency(setup, parameters);
-        self.seen
-            .made(setup.sample_rate, latency, setup.layout, setup.key);
+        self.seen.made(
+            setup.sample_rate,
+            latency,
+            setup.layout,
+            setup.key,
+            setup.mode,
+        );
         let latency = latency as usize;
+        let channels = setup.layout.channels();
         Ok(GainProcessor {
             gain: Smoothed::new(
                 linear(parameters.value(GAIN)),
                 RAMP_SECONDS,
                 setup.sample_rate,
             ),
-            lines: vec![vec![0.0; latency + 1]; setup.layout.channels()],
+            lines: vec![vec![0.0; latency + 1]; channels],
+            echoes: vec![vec![0.0; echo_samples(setup.sample_rate).max(1)]; channels],
+            echo_position: 0,
             speakers: setup.layout.speakers(),
             position: 0,
             seen: Arc::clone(&self.seen),
             reduction: 0.0,
+            measured: Arc::clone(&self.measured),
+            notifier: self.notifier.get().cloned(),
         })
     }
 
     fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
-        LOOKAHEAD_SAMPLES[parameters.value(LOOKAHEAD)]
+        LOOKAHEAD_SAMPLES[parameters.value(LOOKAHEAD)] + self.measured.load(Ordering::Relaxed)
     }
 
-    /// A project keeps the editor's zoom; a preset keeps nothing beside the parameters.
+    /// Echo's repeat, after the output's end.
+    fn tail(&self, setup: &Setup, parameters: &Parameters) -> Tail {
+        if parameters.value(ECHO) {
+            Tail::Samples(echo_samples(setup.sample_rate) as u32)
+        } else {
+            Tail::None
+        }
+    }
+
+    /// A project keeps the editor's zoom, then `SEEN_MARK`, the process mode and the transport the processor last saw,
+    /// then the Name; a preset keeps nothing beside the parameters.
     fn save(&self, kind: StateKind) -> Vec<u8> {
         match kind {
-            StateKind::Project => self.zoom.load(Ordering::Relaxed).to_le_bytes().to_vec(),
+            StateKind::Project => {
+                let mut bytes = self.zoom.load(Ordering::Relaxed).to_le_bytes().to_vec();
+                bytes.extend_from_slice(SEEN_MARK);
+                bytes.extend_from_slice(&self.seen.saved());
+                if let Ok(name) = self.name.lock() {
+                    bytes.extend_from_slice(name.as_bytes());
+                }
+                bytes
+            }
             StateKind::Preset => Vec::new(),
         }
     }
 
     /// A state without a zoom, as 0.1.0's, or a preset's, even in a project's bytes as an AAX .tfx preset brings them,
-    /// leaves the zoom as it is; a zoom that is not a finite one above 0 is no state the probe saved.
+    /// leaves the zoom as it is; a zoom that is not a finite one above 0 is no state the probe saved. What follows the
+    /// zoom, which the processor saw, is not taken back; the Name is, a .tfx's too, and a state without one leaves it
+    /// as it is.
     fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
-        if kind == StateKind::Preset || bytes.is_empty() {
+        if bytes.is_empty() {
             return Ok(());
         }
-        let zoom = <[u8; 4]>::try_from(bytes)
+        // Only Pro Tools gives bytes as a preset, a .tfx's, which are a project's: its Name is a setting the preset
+        // keeps, and its zoom and what the processor saw are not.
+        if kind == StateKind::Preset {
+            if let (Some(saved), Ok(mut name)) = (saved_name(bytes), self.name.lock()) {
+                saved.clone_into(&mut name);
+            }
+            return Ok(());
+        }
+        let zoom = bytes
+            .split_at_checked(4)
+            .filter(|(_, rest)| {
+                rest.is_empty() || (rest.starts_with(SEEN_MARK) && saved_name(bytes).is_some())
+            })
+            .and_then(|(zoom, _)| <[u8; 4]>::try_from(zoom).ok())
             .map(f32::from_le_bytes)
-            .ok()
             .filter(|zoom| zoom.is_finite() && *zoom > 0.0)
             .ok_or(errors::ZOOM_UNSAVED)?;
         self.zoom.store(zoom.to_bits(), Ordering::Relaxed);
+        if let (Some(saved), Ok(mut name)) = (saved_name(bytes), self.name.lock()) {
+            saved.clone_into(&mut name);
+        }
         Ok(())
     }
 
-    /// The zoom is no setting: Pro Tools' Compare looks at the parameters alone.
-    fn state_matches(&self, _saved: &[u8], _kind: StateKind) -> bool {
-        true
+    /// The Name is the one setting beside the parameters, in a project's state; the zoom and what the processor saw
+    /// are none.
+    fn state_matches(&self, saved: &[u8], kind: StateKind) -> bool {
+        kind == StateKind::Preset
+            || self
+                .name
+                .lock()
+                .is_ok_and(|name| saved_name(saved).is_none_or(|saved| saved == name.as_str()))
     }
 
     fn editor(&self) -> Option<Box<dyn Editor>> {
@@ -250,6 +358,8 @@ impl Plugin for Probe {
             Arc::clone(&self.last_peak),
             Arc::clone(&self.seen),
             Arc::clone(&self.zoom),
+            Arc::clone(&self.name),
+            Arc::clone(&self.notifier),
         )))
     }
 
@@ -289,21 +399,40 @@ fn linear(db: f64) -> f32 {
     10f64.powf(db / 20.0) as f32
 }
 
-/// The gain, ramped, through a delay line as long as the lookahead it was made with, then Solo.
+/// The gain, ramped, through a delay line as long as the latency it was made with, then Echo, then Solo.
 pub struct GainProcessor {
     gain: Smoothed,
     lines: Vec<Vec<f32>>,
+    /// Each channel's output of `ECHO_SECONDS` before, which Echo repeats.
+    echoes: Vec<Vec<f32>>,
+    echo_position: usize,
     /// The speaker each channel feeds.
     speakers: &'static [Speaker],
     position: usize,
     seen: Arc<Seen>,
     /// How far below 0 dB the gain went in the last block, in decibels.
     reduction: f32,
+    /// The latency measured beside the lookahead's, which Measure sets.
+    measured: Arc<AtomicU32>,
+    notifier: Option<HostNotifier>,
 }
 
 impl Processor for GainProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
         self.seen.see(block);
+        // The measurement is the processor's own: it tells the host as it changes, and the next processor has it.
+        let measured = if block.value(MEASURE) {
+            MEASURED_SAMPLES
+        } else {
+            0
+        };
+        if self.measured.swap(measured, Ordering::Relaxed) != measured
+            && let Some(notifier) = &self.notifier
+        {
+            notifier.notify(Notice::Latency);
+        }
+        let echo = block.value(ECHO);
+        let echo_slots = self.echoes.first().map_or(1, Vec::len);
         self.gain.set_target(linear(block.plain(GAIN)));
         let slots = self.lines.first().map_or(1, Vec::len);
         let frames = block.frames();
@@ -328,9 +457,14 @@ impl Processor for GainProcessor {
                     None => channel[frame],
                 };
                 let soloed = solo.is_none_or(|solo| self.speakers.get(index) == Some(&solo));
-                channel[frame] = if soloed { line[next] * gain } else { 0.0 };
+                let dry = line[next] * gain;
+                let repeat = &mut self.echoes[index][self.echo_position];
+                let wet = if echo { dry + *repeat * 0.5 } else { dry };
+                *repeat = dry;
+                channel[frame] = if soloed { wet } else { 0.0 };
             }
             self.position = next;
+            self.echo_position = (self.echo_position + 1) % echo_slots;
         }
         self.reduction = -20.0 * lowest.log10();
     }
@@ -340,10 +474,11 @@ impl Processor for GainProcessor {
     }
 
     fn reset(&mut self) {
-        for line in &mut self.lines {
+        for line in self.lines.iter_mut().chain(&mut self.echoes) {
             line.fill(0.0);
         }
         self.position = 0;
+        self.echo_position = 0;
     }
 }
 
@@ -359,8 +494,8 @@ plugframe_glue::export!(Probe);
 
 #[cfg(test)]
 mod tests {
-    use plugframe::Layout;
     use plugframe::testing::TestHost;
+    use plugframe::{Layout, ProcessMode, Transport};
 
     use super::*;
 
@@ -375,6 +510,142 @@ mod tests {
         analysis.end_run();
         // A peak of 0.5, -6.02 dBFS, wants 0.02 dB more to be at -6 dBFS.
         assert!((host.parameters().value(GAIN) - 0.0206).abs() < 0.001);
+    }
+
+    /// Plays `frames` frames of `input` then silence, on one channel, in blocks of 64; the output.
+    fn played(host: &TestHost<Probe>, input: &[f32], frames: usize) -> Vec<f32> {
+        let mut output = Vec::with_capacity(frames);
+        for start in (0..frames).step_by(64) {
+            let mut block: Vec<f32> = (start..(start + 64).min(frames))
+                .map(|frame| input.get(frame).copied().unwrap_or(0.0))
+                .collect();
+            host.process(&mut [&mut block], Transport::default());
+            output.extend(block);
+        }
+        output
+    }
+
+    #[test]
+    fn echo_repeats_the_output_at_half_its_level_for_its_tail() {
+        let host = TestHost::<Probe>::new().with_layout(Layout::Mono);
+        host.activate(48_000.0, 64, ProcessMode::Realtime)
+            .expect(errors::TEST_ACTIVATES);
+        assert_eq!(host.tail(), Tail::None);
+        host.parameters().set_plain(ECHO, 1.0);
+        let echo = echo_samples(48_000.0);
+        assert_eq!(host.tail(), Tail::Samples(echo as u32));
+        let output = played(&host, &[1.0], echo + 64);
+        assert_eq!(output[0], 1.0);
+        assert_eq!(output[echo], 0.5);
+        assert!(
+            output
+                .iter()
+                .enumerate()
+                .all(|(frame, sample)| { frame == 0 || frame == echo || *sample == 0.0 })
+        );
+    }
+
+    #[test]
+    fn measure_on_the_audio_thread_adds_to_the_latency_and_tells_the_host() {
+        let host = TestHost::<Probe>::new().with_layout(Layout::Mono);
+        assert_eq!(
+            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
+            Some(0)
+        );
+        host.parameters().set_plain(MEASURE, 1.0);
+        assert!(host.take_notices().is_empty(), "the processor measures");
+        played(&host, &[], 64);
+        assert_eq!(host.take_notices(), [Notice::Latency]);
+        assert!(host.update_latency());
+        assert_eq!(host.latency(), MEASURED_SAMPLES);
+        // The processor made again has the measured latency, and tells the host nothing more.
+        assert_eq!(
+            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
+            Some(MEASURED_SAMPLES)
+        );
+        played(&host, &[], 64);
+        assert!(host.take_notices().is_empty());
+        host.parameters().set_plain(MEASURE, 0.0);
+        played(&host, &[], 64);
+        assert_eq!(host.take_notices(), [Notice::Latency]);
+        assert!(host.update_latency());
+        assert_eq!(host.latency(), 0);
+    }
+
+    #[test]
+    fn a_project_keeps_the_mode_and_transport_the_processor_last_saw() {
+        let host = TestHost::<Probe>::new().with_layout(Layout::Mono);
+        host.activate(44_100.0, 64, ProcessMode::Offline)
+            .expect(errors::TEST_ACTIVATES);
+        let transport = Transport {
+            playing: true,
+            position: Some(4_096),
+            ..Transport::default()
+        };
+        host.process(&mut [&mut [0.0; 64]], transport);
+        let project = host.save(StateKind::Project);
+        let saved = plugframe::state::decode(&project).expect(errors::TEST_STATE_READ);
+        let seen = saved
+            .plugin
+            .strip_prefix(&1f32.to_le_bytes()[..])
+            .and_then(|seen| seen.strip_prefix(&SEEN_MARK[..]))
+            .expect(errors::TEST_STATE_READ);
+        let mut expected = vec![seen::mode_byte(ProcessMode::Offline), 1];
+        expected.extend_from_slice(&4_096i64.to_le_bytes());
+        assert_eq!(seen, expected);
+        // What the processor saw is not taken back; the zoom is.
+        assert!(host.restore(&project, StateKind::Project).is_ok());
+    }
+
+    #[test]
+    fn the_name_is_a_setting_a_project_keeps() {
+        let host = TestHost::<Probe>::new();
+        let earlier = host.save(StateKind::Project);
+        if let Ok(mut name) = host.plugin().name.lock() {
+            "프로브".clone_into(&mut name);
+        }
+        let named = host.save(StateKind::Project);
+        assert!(!host.state_matches(&earlier, StateKind::Project));
+        assert!(host.state_matches(&named, StateKind::Project));
+        assert!(
+            host.state_matches(&earlier, StateKind::Preset),
+            "a preset keeps no name"
+        );
+        assert!(host.restore(&earlier, StateKind::Project).is_ok());
+        assert!(host.state_matches(&earlier, StateKind::Project));
+        assert!(host.restore(&named, StateKind::Project).is_ok());
+        assert_eq!(
+            host.plugin()
+                .name
+                .lock()
+                .map(|name| name.clone())
+                .ok()
+                .as_deref(),
+            Some("프로브")
+        );
+        // A state of the zoom alone, as before the Name was kept, leaves the Name, and so matches whatever it is.
+        let zoom_alone = 1f32.to_le_bytes();
+        assert!(
+            host.plugin()
+                .restore(&zoom_alone, StateKind::Project)
+                .is_ok()
+        );
+        assert!(host.state_matches(&named, StateKind::Project));
+        assert!(host.plugin().state_matches(&zoom_alone, StateKind::Project));
+        // A .tfx preset, a project's bytes Pro Tools gives as a preset, brings its Name.
+        let project = host.plugin().save(StateKind::Project);
+        if let Ok(mut name) = host.plugin().name.lock() {
+            "other".clone_into(&mut name);
+        }
+        assert!(host.plugin().restore(&project, StateKind::Preset).is_ok());
+        assert!(host.plugin().state_matches(&project, StateKind::Project));
+    }
+
+    #[test]
+    fn fine_steps_has_more_steps_than_a_control_surface_takes() {
+        let fine = &PARAMETERS[FINE.index()];
+        assert_eq!(fine.step_count(), FINE_STEPS as u32);
+        assert!(fine.surface_steps() <= 2_048);
     }
 
     #[test]

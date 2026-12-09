@@ -22,3 +22,4 @@ pub const CHANNELS_PLAYED: &str =
 pub const STATE_READ: &str = "the state file holds a state plughost saved";
 pub const PARAMETER_DATA_FOUND: &str =
     "the AU state holds the parameter data of the global scope's first element";
+pub const PARAMETER_TEXT: &str = "plughost gives the parameter's text and reads it back";

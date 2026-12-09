@@ -5,7 +5,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
-use plugframe::{Block, Layout, TimeSignature, Timecode, Transport};
+use plugframe::{Block, Layout, ProcessMode, TimeSignature, Timecode, Transport};
 
 use crate::LAYOUTS;
 
@@ -59,6 +59,17 @@ pub struct Seen {
     /// The main and the key layout, each one past its index in `LAYOUTS`; 0 for none.
     layout: AtomicU8,
     key: AtomicU8,
+    /// The process mode the processor was made for, as `mode_byte` gives it.
+    mode: AtomicU8,
+}
+
+/// `mode` as a byte: 1 for real time, 2 for prefetch, 3 for offline; 0 before a processor was made.
+pub fn mode_byte(mode: ProcessMode) -> u8 {
+    match mode {
+        ProcessMode::Realtime => 1,
+        ProcessMode::Prefetch => 2,
+        ProcessMode::Offline => 3,
+    }
 }
 
 impl Default for Seen {
@@ -85,13 +96,22 @@ impl Default for Seen {
             latency: AtomicU32::new(0),
             layout: AtomicU8::new(0),
             key: AtomicU8::new(0),
+            mode: AtomicU8::new(0),
         }
     }
 }
 
 impl Seen {
-    /// Notes the sample rate, latency and layouts a processor was made with.
-    pub fn made(&self, sample_rate: f64, latency: u32, layout: Layout, key: Option<Layout>) {
+    /// Notes the sample rate, latency, layouts and process mode a processor was made with.
+    pub fn made(
+        &self,
+        sample_rate: f64,
+        latency: u32,
+        layout: Layout,
+        key: Option<Layout>,
+        mode: ProcessMode,
+    ) {
+        self.mode.store(mode_byte(mode), Ordering::Relaxed);
         self.sample_rate
             .store(sample_rate.to_bits(), Ordering::Relaxed);
         self.latency.store(latency, Ordering::Relaxed);
@@ -189,6 +209,16 @@ impl Seen {
     /// The key's layout the processor was made with; `None` for a plugin without a key, or before one was made.
     pub fn key(&self) -> Option<Layout> {
         loaded(&self.key)
+    }
+
+    /// What a project's state keeps of it: the process mode's byte, whether the transport played (1) or not (0), and the
+    /// last block's position, little-endian, `i64::MIN` for none.
+    pub fn saved(&self) -> [u8; 10] {
+        let mut bytes = [0; 10];
+        bytes[0] = self.mode.load(Ordering::Relaxed);
+        bytes[1] = u8::from(self.playing.load(Ordering::Relaxed));
+        bytes[2..].copy_from_slice(&self.position.load(Ordering::Relaxed).to_le_bytes());
+        bytes
     }
 
     /// The sample rate and latency the processor was made with; `None` before one was.

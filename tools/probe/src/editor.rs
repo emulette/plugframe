@@ -10,9 +10,9 @@
 //! Hangul font shows a Korean name.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use plugframe::{Layout, Timecode, Transport};
+use plugframe::{HostNotifier, Layout, Notice, Timecode, Transport};
 use plugframe_ui::egui::{self, Ui, Vec2, vec2};
 use plugframe_ui::{EguiEditor, Frame, widgets};
 
@@ -59,9 +59,14 @@ pub struct Shown {
     seen: Arc<Seen>,
     /// The zoom the plugin keeps, as the bits of an `f32`.
     zoom: Arc<AtomicU32>,
+    /// The Name the plugin keeps, and what tells the host it changed.
+    kept_name: Arc<Mutex<String>>,
+    notifier: Arc<OnceLock<HostNotifier>>,
     /// The zoom the editor was at, and the one the plugin kept, as the last frame found them.
     zoomed: f32,
     kept: f32,
+    /// The Name the plugin kept, as the last frame found it.
+    named: String,
     /// The editor has fitted its size to the screen since it was made.
     fitted: bool,
     /// The report as the last frame drew it.
@@ -81,42 +86,69 @@ pub struct Shown {
     pub(crate) menu: Menu,
 }
 
-/// The editor, opening at the zoom `zoom` holds, showing `last_peak` and `seen`.
+/// The editor, opening at the zoom `zoom` holds, showing `last_peak` and `seen`, its Name field `name`'s, telling the
+/// host through `notifier` as the Name changes.
 pub fn editor(
     last_peak: Arc<LastPeak>,
     seen: Arc<Seen>,
     zoom: Arc<AtomicU32>,
+    name: Arc<Mutex<String>>,
+    notifier: Arc<OnceLock<HostNotifier>>,
 ) -> EguiEditor<Shown> {
     let opening = f32::from_bits(zoom.load(Ordering::Relaxed));
-    plugframe_ui::editor(POINTS, shown(last_peak, seen, zoom), update)
+    plugframe_ui::editor(POINTS, shown(last_peak, seen, zoom, name, notifier), update)
         .with_style(add_hangul_font)
         .with_zoom(opening)
         .with_scaling(LEAST, MOST)
         .redraw_when(changed)
 }
 
-/// Whether the editor shows something new: the report, or a zoom the plugin took back from a state while no parameter
-/// changed with it, which nothing else draws the editor for.
+/// Whether the editor shows something new: the report, or a zoom or a Name the plugin took back from a state while no
+/// parameter changed with it, which nothing else draws the editor for.
 fn changed(shown: &mut Shown) -> bool {
-    f32::from_bits(shown.zoom.load(Ordering::Relaxed)) != shown.kept || report(shown) != shown.drawn
+    f32::from_bits(shown.zoom.load(Ordering::Relaxed)) != shown.kept
+        || kept_name(shown) != shown.named
+        || report(shown) != shown.drawn
+}
+
+/// The Name the plugin keeps.
+fn kept_name(shown: &Shown) -> String {
+    shown
+        .kept_name
+        .lock()
+        .map(|name| name.clone())
+        .unwrap_or_default()
 }
 
 /// What the editor shows as it opens, at the zoom `zoom` holds.
-fn shown(last_peak: Arc<LastPeak>, seen: Arc<Seen>, zoom: Arc<AtomicU32>) -> Shown {
+fn shown(
+    last_peak: Arc<LastPeak>,
+    seen: Arc<Seen>,
+    zoom: Arc<AtomicU32>,
+    kept_name: Arc<Mutex<String>>,
+    notifier: Arc<OnceLock<HostNotifier>>,
+) -> Shown {
     let opening = f32::from_bits(zoom.load(Ordering::Relaxed));
+    let name = kept_name
+        .lock()
+        .map(|name| name.clone())
+        .unwrap_or_default();
     Shown {
         last_peak,
         seen,
         zoom,
+        kept_name,
+        notifier,
         zoomed: opening,
         kept: opening,
+        named: name.clone(),
         fitted: false,
         drawn: Vec::new(),
         sizing: "nothing yet",
         panel: false,
         keys: Vec::new(),
         text: String::new(),
-        name: String::new(),
+        name,
         moving: false,
         menu: Menu::default(),
     }
@@ -135,6 +167,12 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
         shown.zoomed = current;
         shown.kept = current;
         shown.zoom.store(current.to_bits(), Ordering::Relaxed);
+    }
+    let named = kept_name(shown);
+    if named != shown.named {
+        // The plugin took back a project's state: the field shows its Name, in place of what was typed.
+        shown.name.clone_from(&named);
+        shown.named = named;
     }
     // A size larger than the screen, as a zoom kept from a larger screen gives, is made to fit once as the editor opens.
     if !shown.fitted
@@ -171,6 +209,14 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
             ui.label("Name");
             if ui.text_edit_singleline(&mut shown.name).changed() {
                 log::info!("The name field holds {:?}", shown.name);
+                // A setting the project keeps: the host is told it changed.
+                if let Ok(mut kept) = shown.kept_name.lock() {
+                    kept.clone_from(&shown.name);
+                }
+                shown.named.clone_from(&shown.name);
+                if let Some(notifier) = shown.notifier.get() {
+                    notifier.notify(Notice::State);
+                }
             }
         });
         ui.heading("plugframe Probe");
@@ -476,6 +522,40 @@ mod tests {
     }
 
     #[test]
+    fn an_open_editor_shows_the_name_of_a_state_taken_back() {
+        let context = EditorContext::new(
+            Arc::new(Parameters::new(&crate::PARAMETERS)),
+            Rc::new(NoHost),
+            ResetRequest::default(),
+        );
+        let frame = || {
+            Frame::detached(&context, POINTS)
+                .with_scaling(POINTS, LEAST, MOST)
+                .with_fit_size(vec2(1920.0, 1080.0))
+        };
+        let name = Arc::new(Mutex::new(String::from("A")));
+        let mut shown = shown(
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+            Arc::clone(&name),
+            Arc::default(),
+        );
+        assert_eq!(shown.name, "A");
+        run(&mut frame(), &mut shown, 1.0);
+        assert!(!changed(&mut shown));
+        // A state taken back while the editor is open, the parameters as they were: the editor draws again for it and
+        // its field shows the state's Name.
+        if let Ok(mut name) = name.lock() {
+            "B".clone_into(&mut name);
+        }
+        assert!(changed(&mut shown));
+        run(&mut frame(), &mut shown, 1.0);
+        assert_eq!(shown.name, "B");
+        assert!(!changed(&mut shown));
+    }
+
+    #[test]
     fn an_open_editor_takes_the_zoom_of_a_state_taken_back() {
         let context = EditorContext::new(
             Arc::new(Parameters::new(&crate::PARAMETERS)),
@@ -489,7 +569,13 @@ mod tests {
                 .with_fit_size(vec2(1920.0, 1080.0))
         };
         let zoom = Arc::new(AtomicU32::new(1f32.to_bits()));
-        let mut shown = shown(Arc::default(), Arc::default(), Arc::clone(&zoom));
+        let mut shown = shown(
+            Arc::default(),
+            Arc::default(),
+            Arc::clone(&zoom),
+            Arc::default(),
+            Arc::default(),
+        );
         let mut at_100 = frame(1.0);
         run(&mut at_100, &mut shown, 1.0);
         assert_eq!(at_100.asked_resize(), None);

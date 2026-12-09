@@ -63,3 +63,7 @@ plugframe-test-host.workspace = true
 [[test]]
 name = "it"
 harness = false
+
+[[test]]
+name = "audiotoolbox"
+harness = false

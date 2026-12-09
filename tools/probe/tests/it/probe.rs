@@ -4,7 +4,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use plugframe::{Parameter, Plugin};
-use plugframe_probe::{GAIN, KEY, KEY_LISTEN, LOOKAHEAD, Probe, RAMP_SECONDS, SOLO, SPEAKERS};
+use plugframe_probe::{
+    ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN, LOOKAHEAD, MEASURE, MEASURED_SAMPLES,
+    Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, echo_samples,
+};
 
 use plugframe_test_host::errors;
 use plugframe_test_host::plughost::Layout;
@@ -217,7 +220,7 @@ fn keeps_the_ratio(size: (u32, u32), base: (u32, u32)) -> bool {
 }
 
 pub fn the_editor_takes_each_size_the_host_asks_at_its_aspect_ratio(format: Format) {
-    // plughost reads no size of an AU's view.
+    // plughost gives an AU's view no size it asks for: the view takes the size of the window plughost opens it in.
     #[cfg(target_os = "macos")]
     if matches!(format, Format::Au) {
         return;
@@ -249,7 +252,7 @@ pub fn the_editor_takes_each_size_the_host_asks_at_its_aspect_ratio(format: Form
 }
 
 pub fn the_open_editor_takes_the_size_of_a_state_s_zoom(format: Format) {
-    // plughost reads no size of an AU's view.
+    // plughost gives an AU's view no size it asks for: the view takes the size of the window plughost opens it in.
     #[cfg(target_os = "macos")]
     if matches!(format, Format::Au) {
         return;
@@ -510,4 +513,134 @@ pub fn a_key_refused_with_the_main_layout_leaves_the_main_layout_as_its_format_d
     assert!(!took);
     assert_eq!(main, Some(expected_main), "main");
     assert_ne!(key, Some(Layout::Ambisonics1), "key");
+}
+
+pub fn echo_repeats_the_output_and_tells_the_host_its_tail(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let echo = parameter(ECHO);
+    let repeat = echo_samples(SAMPLE_RATE);
+    assert_eq!(plugin.chain.tail(), plughost::Tail::Samples(0));
+    plugin.set(echo.numeric_id(), 1.0);
+    let mut input = vec![0.0; repeat + 100];
+    input[0] = 1.0;
+    let output = plugin.play(&input);
+    assert_eq!(output[0], 1.0);
+    assert_eq!(output[repeat], 0.5);
+    assert!(
+        output
+            .iter()
+            .enumerate()
+            .all(|(frame, sample)| frame == 0 || frame == repeat || *sample == 0.0)
+    );
+    assert_eq!(plugin.chain.tail(), plughost::Tail::Samples(repeat as u32));
+}
+
+/// Whether plughost's helper runs its main thread's events between requests for `format`, where VST3's timer and
+/// CLAP's callback tell the host what the plugin told: for an AU, whose host runs its run loop, and for no other format
+/// in the plughost these tests use.
+fn runs_main_thread_between_requests(format: Format) -> bool {
+    match format {
+        #[cfg(target_os = "macos")]
+        Format::Au => true,
+        _ => false,
+    }
+}
+
+pub fn a_latency_the_processor_measures_reaches_the_host(format: Format) {
+    if !runs_main_thread_between_requests(format) {
+        return;
+    }
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let measure = parameter(MEASURE);
+    plugin.set(measure.numeric_id(), 1.0);
+    assert_eq!(
+        plugin.take_restart(),
+        0,
+        "the processor has measured nothing yet"
+    );
+    let input = ramp();
+    // The processor measures as it processes, and tells the host on the audio thread; the host hears of it on its main
+    // thread, between its requests.
+    plugin.play(&input);
+    eventually("the host takes the measured latency", || {
+        Some(plugin.take_restart()).filter(|latency| *latency == MEASURED_SAMPLES)
+    });
+    assert_close(
+        &plugin.play(&input),
+        &delayed(&input, MEASURED_SAMPLES as usize, 1.0),
+    );
+}
+
+pub fn a_parameter_s_text_is_plugframe_s_in_every_format(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    for (parameter, plain) in [
+        (parameter(GAIN), -6.5),
+        (parameter(FREQUENCY), 440.0),
+        (parameter(LOOKAHEAD), 1.0),
+    ] {
+        let id = u64::from(parameter.numeric_id());
+        // Normalized as the format's host normalizes it, which for CLAP and AU spans their plain ranges linearly.
+        let normalized = plugin
+            .chain
+            .parameter_to_normalized(0, id, plain)
+            .expect(errors::PARAMETER_TEXT);
+        let text = plugin
+            .chain
+            .parameter_text(0, id, normalized)
+            .expect(errors::PARAMETER_TEXT);
+        // A CLAP host shows the text alone, so CLAP's has the unit; the others' hosts show the unit beside it.
+        let expected = match (format, parameter.unit) {
+            (Format::Clap, unit) if !unit.is_empty() => format!("{} {unit}", parameter.text(plain)),
+            _ => parameter.text(plain),
+        };
+        assert_eq!(text, expected, "{}", parameter.id);
+        let read = plugin
+            .chain
+            .parameter_from_text(0, id, &text)
+            .expect(errors::PARAMETER_TEXT);
+        assert!((read - normalized).abs() < 1e-6, "{}: {read}", parameter.id);
+    }
+}
+
+pub fn a_parameter_of_more_steps_than_a_surface_takes_keeps_every_step(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let fine = parameter(FINE);
+    let details = plugin
+        .chain
+        .parameter_details(0, u64::from(fine.numeric_id()))
+        .expect(errors::PLUGIN_LOADS);
+    // An AU parameter has steps only as a list of names; a stepped one is a range of whole values.
+    #[cfg(target_os = "macos")]
+    let steps = if matches!(format, Format::Au) {
+        0
+    } else {
+        FINE_STEPS as u32
+    };
+    #[cfg(not(target_os = "macos"))]
+    let steps = FINE_STEPS as u32;
+    assert_eq!(details.info.step_count, steps);
+    for step in [4_095.0, f64::from(FINE_STEPS)] {
+        plugin.set(fine.numeric_id(), fine.normalized(step));
+        assert_eq!(plugin.value(fine.numeric_id()), Some(fine.normalized(step)));
+    }
+}
+
+pub fn a_project_keeps_the_mode_and_transport_the_processor_last_saw(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    plugin.play(&ramp());
+    let state = plugin
+        .chain
+        .save_state(0, plughost::StatePurpose::Project)
+        .expect(errors::STATE_SAVES);
+    let component = state.component();
+    let at = component
+        .windows(SEEN_MARK.len())
+        .position(|bytes| bytes == SEEN_MARK)
+        .expect(errors::STATE_READ)
+        + SEEN_MARK.len();
+    // Offline, as plughost processes unless told otherwise, playing, at the last block's start.
+    let last_block = (LENGTH - 1) / plugframe_test_host::BLOCK * plugframe_test_host::BLOCK;
+    let mut expected = vec![3, 1];
+    expected.extend_from_slice(&(last_block as i64).to_le_bytes());
+    assert_eq!(component.get(at..at + 10), Some(&expected[..]));
 }

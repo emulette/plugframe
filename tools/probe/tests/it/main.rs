@@ -96,6 +96,26 @@ const TESTS: &[Test] = &[
         "a_key_refused_with_the_main_layout_leaves_the_main_layout_as_its_format_does",
         probe::a_key_refused_with_the_main_layout_leaves_the_main_layout_as_its_format_does,
     ),
+    (
+        "echo_repeats_the_output_and_tells_the_host_its_tail",
+        probe::echo_repeats_the_output_and_tells_the_host_its_tail,
+    ),
+    (
+        "a_latency_the_processor_measures_reaches_the_host",
+        probe::a_latency_the_processor_measures_reaches_the_host,
+    ),
+    (
+        "a_parameter_s_text_is_plugframe_s_in_every_format",
+        probe::a_parameter_s_text_is_plugframe_s_in_every_format,
+    ),
+    (
+        "a_parameter_of_more_steps_than_a_surface_takes_keeps_every_step",
+        probe::a_parameter_of_more_steps_than_a_surface_takes_keeps_every_step,
+    ),
+    (
+        "a_project_keeps_the_mode_and_transport_the_processor_last_saw",
+        probe::a_project_keeps_the_mode_and_transport_the_processor_last_saw,
+    ),
 ];
 
 fn main() -> ExitCode {

@@ -6,3 +6,8 @@ pub(crate) const NO_HANGUL_FONT: &str =
     "the system's Hangul font could not be read: the editor shows Hangul as boxes";
 #[cfg(test)]
 pub(crate) const TEST_ANALYSIS: &str = "the probe has an analysis";
+#[cfg(test)]
+pub(crate) const TEST_ACTIVATES: &str = "the probe makes its processor";
+#[cfg(test)]
+pub(crate) const TEST_STATE_READ: &str =
+    "the probe's project state is plugframe's, its zoom then what it saw";
