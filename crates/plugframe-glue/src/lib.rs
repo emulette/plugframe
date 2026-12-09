@@ -21,18 +21,24 @@ pub use abi::{
     PF_KIND_EFFECT, PF_KIND_INSTRUMENT, PF_KIND_MIDI_CONTROLLED_EFFECT, PF_KIND_MIDI_EFFECT,
     PF_LABEL_ID, PF_LABEL_NAME, PF_LABEL_UNIT, PF_SHAPE_INPUT, PF_SHAPE_MIDI_INPUT,
     PF_SHAPE_MIDI_OUTPUT, PF_SHAPE_OUTPUT, PfBytes, PfClipReader, PfEditor, PfEdits, PfMidiSender,
-    PfParameterInfo, PfPlugin, PfResizer, PfSize, PfTransport, new,
+    PfParameterInfo, PfPlugin, PfResizer, PfSize, PfTransport,
 };
 #[cfg(target_os = "macos")]
 pub use au_view::{PfCocoaView, plugframe_au_cocoa_view};
+// What `export!` expands to calls these, which are no API of their own: they change as the macro does.
+#[doc(hidden)]
+pub use abi::new;
+#[doc(hidden)]
 pub use glued::Glued;
 
 /// Whether `P` shows the host its gain reduction (`Plugin::GAIN_REDUCTION_METER`), for `export!`.
+#[doc(hidden)]
 pub fn gain_reduction_meter<P: plugframe::Plugin>() -> bool {
     P::GAIN_REDUCTION_METER
 }
 
 /// Whether `P` takes a key input (`Plugin::SIDECHAIN`), for `export!`.
+#[doc(hidden)]
 pub fn sidechain<P: plugframe::Plugin>() -> bool {
     P::SIDECHAIN
 }
@@ -44,6 +50,7 @@ pub fn sidechain<P: plugframe::Plugin>() -> bool {
 /// # Safety
 ///
 /// `layouts` is null or holds `capacity` writable numbers.
+#[doc(hidden)]
 pub unsafe fn layouts<P: plugframe::Plugin>(layouts: *mut u32, capacity: u32) -> u32 {
     let mut outputs: Vec<plugframe::Layout> = Vec::new();
     for buses in plugframe::wrapper::buses::<P>() {
@@ -65,6 +72,7 @@ pub unsafe fn layouts<P: plugframe::Plugin>(layouts: *mut u32, capacity: u32) ->
 /// # Safety
 ///
 /// `inputs` and `outputs` are each null or hold `capacity` writable numbers.
+#[doc(hidden)]
 pub unsafe fn buses<P: plugframe::Plugin>(
     inputs: *mut u32,
     outputs: *mut u32,
@@ -76,6 +84,7 @@ pub unsafe fn buses<P: plugframe::Plugin>(
 
 /// `P`'s buses and MIDI as `PF_SHAPE_*` bits: whether it has a main input, an audio output, takes notes and MIDI, and
 /// sends them, for `export!`.
+#[doc(hidden)]
 pub fn shape<P: plugframe::Plugin>() -> u32 {
     abi::shape_bits(plugframe::wrapper::Shape::of::<P>())
 }
