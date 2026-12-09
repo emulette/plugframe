@@ -2,7 +2,7 @@
 //! beside its parameters.
 
 use std::fmt;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{self, AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 
 /// What a plugin tells its host through its `HostNotifier`.
@@ -12,7 +12,9 @@ pub enum Notice {
     /// The latency `Plugin::latency` gives changed with the plugin's own state, not a parameter's: the host reads it
     /// again, and processes with it once it sets processing up again.
     Latency,
-    /// The tail `Plugin::tail` gives changed with the plugin's own state, not a parameter's: the host reads it again.
+    /// The tail `Plugin::tail` gives changed with the plugin's own state, not a parameter's. An AU host is told, and
+    /// AAX reads the tail at each AudioSuite render; VST3 has no call that tells it, its host reading the tail when it
+    /// will, and a CLAP host is told after the next block the plugin processes.
     Tail,
     /// The settings the plugin keeps beside its parameters (`Plugin::save`) changed: the host marks the session or the
     /// preset as changed and not saved.
@@ -75,6 +77,9 @@ impl HostNotifier {
     /// Tells the host of the instance `notice`.
     pub fn notify(&self, notice: Notice) {
         let before = self.shared.pending.fetch_or(notice.bit(), Ordering::AcqRel);
+        // With the fence in `wake_with`: a notice given as the adapter connects is either seen pending there or finds
+        // the wake here, never neither.
+        atomic::fence(Ordering::SeqCst);
         if before & notice.bit() == 0
             && let Some(wake) = self.shared.wake.get()
         {
@@ -90,7 +95,9 @@ impl HostNotifier {
     /// Calls `wake` as a notice not already pending is given, and now if one is; once for the notifier's life, later
     /// calls doing nothing.
     pub(crate) fn wake_with(&self, wake: Wake) {
-        if self.shared.wake.set(wake).is_ok()
+        let set = self.shared.wake.set(wake).is_ok();
+        atomic::fence(Ordering::SeqCst);
+        if set
             && self.shared.pending.load(Ordering::Acquire) != 0
             && let Some(wake) = self.shared.wake.get()
         {
