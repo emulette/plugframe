@@ -1,6 +1,6 @@
 #!/bin/sh
 # macOS counterpart of verify-windows.ps1: installs plughost's command, which checks the bundles and is the helper the
-# bundle tests load them with, builds the probe's bundles (the AU and, given the AAX SDK, the AAX among them) and the
+# bundle tests load them with, builds the probes' bundles (the AU and, given the AAX SDK, the AAX among them) and the
 # examples' and the templates' VST3, CLAP and AU bundles, runs the format validators and `plughost check` on them,
 # builds the editor without egui's fonts, then every test, formatting, Clippy, documentation and dependency check. Stops
 # at the first failure, and at a warning of `plughost check`.
@@ -29,9 +29,31 @@ check --state "$states/clap.state" "target/bundles/$probe.clap"
 run cargo run --locked --package cargo-plugframe -- au --package plugframe-probe
 run cargo run --locked --package cargo-plugframe -- validate-au --package plugframe-probe
 check --state "$states/au.state" "target/bundles/$probe.component"
+# The MIDI effect, instrument and MIDI-controlled effect probes, each package and its bundles' name.
+for other in \
+    "plugframe-probe-midi:plugframe Probe MIDI" \
+    "plugframe-probe-instrument:plugframe Probe Instrument" \
+    "plugframe-probe-wide:plugframe Probe Wide"; do
+    package=${other%%:*}
+    name=${other#*:}
+    run cargo run --locked --package cargo-plugframe -- bundle --package "$package"
+    run cargo run --locked --package cargo-plugframe -- validate --package "$package"
+    run cargo run --locked --package cargo-plugframe -- au --package "$package"
+    run cargo run --locked --package cargo-plugframe -- validate-au --package "$package"
+    if [ "$package" = plugframe-probe-midi ]; then
+        echo "plughost check prepares a stereo main bus, which a plugin without audio has not: skipping it for $name"
+    else
+        check "target/bundles/$name.vst3"
+        check "target/bundles/$name.clap"
+        check "target/bundles/$name.component"
+    fi
+done
 # The AAX SDK is the developer's own download from Avid; without it the AAX builds are left out.
 if [ -n "${AAX_SDK_DIR:-}" ]; then
     run cargo run --locked --package cargo-plugframe -- aax --package plugframe-probe
+    run cargo run --locked --package cargo-plugframe -- aax --package plugframe-probe-midi
+    run cargo run --locked --package cargo-plugframe -- aax --package plugframe-probe-instrument
+    run cargo run --locked --package cargo-plugframe -- aax --package plugframe-probe-wide
     run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-analysis
     run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-ducker
     run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-lookahead
