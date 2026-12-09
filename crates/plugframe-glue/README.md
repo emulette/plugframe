@@ -1,6 +1,6 @@
 # plugframe-glue
 
-Builds a [plugframe](https://github.com/emulette/plugframe/blob/v0.2.0/README.md) plugin as an Audio Unit v2 on macOS and an AAX plugin on macOS and Windows: an
+Builds a [plugframe](https://github.com/emulette/plugframe/blob/v0.2.1/README.md) plugin as an Audio Unit v2 on macOS and an AAX plugin on macOS and Windows: an
 insert, and an AudioSuite plugin that processes, and for a plugin with an `Analysis` analyses first.
 
 A plugin's crate also builds as a `staticlib`, and exports the one function that knows its type:
@@ -19,7 +19,7 @@ releases.
 - Pro Tools keeps one state for a session and a .tfx preset, so `Plugin::restore` gets a project's bytes as
   `StateKind::Preset`.
 
-[plugframe](https://github.com/emulette/plugframe/blob/v0.2.0/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.2.0/template/README.md) · [API docs](https://docs.rs/plugframe-glue/0.2.0/plugframe_glue/)
+[plugframe](https://github.com/emulette/plugframe/blob/v0.2.1/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.2.1/template/README.md) · [API docs](https://docs.rs/plugframe-glue/0.2.1/plugframe_glue/)
 
-Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.2.0/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.2.0/LICENSE-MIT),
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.2.1/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.2.1/LICENSE-MIT),
 at your option.

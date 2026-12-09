@@ -7,6 +7,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-09
+
 ### Added
 
 - `Plugin::set_host_notifier` gives the instance a `HostNotifier`, which tells the host, from any thread and without blocking or allocating, that the latency (`Notice::Latency`), the tail (`Notice::Tail`) or the state beside the parameters (`Notice::State`) changed outside the parameters. `testing::TestHost::take_notices` gives the notices a plugin gave, for its tests.
@@ -293,7 +295,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/emulette/plugframe/releases/tag/v0.2.1
 [0.2.0]: https://github.com/emulette/plugframe/releases/tag/v0.2.0
 [0.1.10]: https://github.com/emulette/plugframe/releases/tag/v0.1.10
 [0.1.9]: https://github.com/emulette/plugframe/releases/tag/v0.1.9
