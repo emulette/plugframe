@@ -24,6 +24,7 @@ mod block;
 mod bypass;
 mod denormals;
 mod editor;
+mod edits;
 mod errors;
 mod event;
 mod layout;
@@ -50,6 +51,7 @@ pub use bypass::{Bypassable, ResetRequest};
 pub use editor::{
     Editor, EditorContext, HostEdits, NoHost, OpenEditor, ParentWindow, ResizeLimits,
 };
+pub use edits::ParameterEdits;
 pub use event::{
     Event, EventBuffer, Events, EventsIter, Expression, MAX_BLOCK_EVENTS, MAX_BLOCK_SYSEX, Message,
     Note, NoteExpression,

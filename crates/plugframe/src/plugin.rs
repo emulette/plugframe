@@ -6,6 +6,7 @@ use std::error::Error;
 use crate::analysis::Analysis;
 use crate::block::Block;
 use crate::editor::{Editor, EditorContext};
+use crate::edits::ParameterEdits;
 use crate::layout::{Buses, Layout};
 use crate::notifier::HostNotifier;
 use crate::parameter::Parameter;
@@ -113,7 +114,7 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// not build. A plugin that lists `BUSES` takes those pairs instead, and its `LAYOUTS` are not read.
     const LAYOUTS: &'static [Layout] = &[Layout::Mono, Layout::Stereo];
     /// The factory presets, which the editor can apply and VST3, CLAP and AU hosts list; none by default. A preset naming an id
-    /// none of the parameters has does not build.
+    /// none of the parameters has does not build. A preset's bytes beside its values come from `preset_state`.
     const PRESETS: &'static [Preset] = &[];
     /// The crates besides the plugin's own whose lines its log keeps from `info` up, by the name their log lines' target
     /// starts with (`env!("CARGO_CRATE_NAME")` of each, as `meter_ui`): the plugin's screen or measurement in crates of
@@ -162,6 +163,12 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// (`HostNotifier`), which the plugin keeps to call when they do, from any thread. plugframe calls it once, after
     /// `new` and before `initial_values` and the first `processor`. Nothing by default.
     fn set_host_notifier(&self, _notifier: HostNotifier) {}
+
+    /// Gives the instance what changes its parameters from outside its editor and tells the host as the editor's edits
+    /// do (`ParameterEdits`), which the plugin keeps to call from any thread, as a network thread taking a remote's
+    /// changes or another instance's link does. plugframe calls it once, after `new` and `set_host_notifier` and before
+    /// `initial_values` and the first `processor`. Nothing by default.
+    fn set_parameter_edits(&self, _edits: ParameterEdits) {}
 
     /// Sets where a new instance's `parameters` start, as the user's default preset gives them; by default they stay at
     /// their defaults. plugframe calls it once, after `new`. A host's reset of a parameter still goes to its default,
@@ -221,19 +228,45 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// as the editor's do (`begin`, `set_value`, `end`, or `edit`), for what sets the parameters without the editor, as
     /// an analysis that hands its results to an insert. The context is the main thread's: keep it there, as in a
     /// `thread_local`, with what knows which instance it is. AAX gives it as the instance is set up; VST3, CLAP and AU
-    /// instances get no such context. Nothing by default.
+    /// instances get no such context: `ParameterEdits` (`set_parameter_edits`) edits from any thread, in every format.
+    /// Nothing by default.
     fn host_context(&self, _context: EditorContext) {}
 
     /// Takes back what `save` gave, after plugframe restored the parameters. A preset's may come in what `save` gave for
     /// a project: Pro Tools keeps one state for its sessions and its .tfx presets, so an AAX plugin's .tfx preset comes
-    /// back as `StateKind::Preset` in a project's bytes, of which the plugin takes what a preset holds. An `Err` leaves
-    /// the parameters restored, which the host is told, and the host is told of the failure.
+    /// back as `StateKind::Preset` in a project's bytes, of which the plugin takes what a preset holds. A factory
+    /// preset's bytes (`preset_state`) come back as `StateKind::Preset` too.
+    ///
+    /// `check_state` was asked first, before the parameters were set: bytes the plugin cannot take back are refused
+    /// there, leaving the instance as it was. An `Err` here comes too late for that: it leaves the parameters restored,
+    /// which the host is told, and the host is told of the failure.
     ///
     /// # Errors
     ///
     /// An `Err` when the plugin cannot take `bytes` back, as bytes it did not save.
     fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
         Ok(())
+    }
+
+    /// Whether `restore` can take `bytes` back for `kind`, asked before plugframe sets the parameters, on every path
+    /// that restores: a project's or a preset's state from the host, and a factory preset's bytes (`preset_state`) as
+    /// the host or the editor applies it. `Ok` by default.
+    ///
+    /// # Errors
+    ///
+    /// An `Err` for bytes `restore` would refuse, as those of a newer version of the plugin: the instance is left as it
+    /// is, its parameters untouched and `restore` not called, and the host is told the restore failed; an editor's
+    /// preset is not applied.
+    fn check_state(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+        Ok(())
+    }
+
+    /// The bytes the factory preset at `preset`, an index into `PRESETS`, keeps beside its parameters' values, as its
+    /// samples or a macro's links: as a host or the editor applies the preset, plugframe asks `check_state` of them,
+    /// sets the values, and takes them back with `restore(bytes, StateKind::Preset)`. `None` by default: the preset is
+    /// its values alone, and the plugin's state is left as it is.
+    fn preset_state(&self, _preset: usize) -> Option<Vec<u8>> {
+        None
     }
 
     /// Whether taking back `saved`, which `save` gave for `kind`, would leave the instance's settings as they are, for

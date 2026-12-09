@@ -2,18 +2,19 @@
 //! with, and the latency the host was last told.
 
 use std::rc::Rc;
-use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Weak};
 
 use crate::bypass::{Bypassable, ResetRequest};
 use crate::editor::{EditorContext, HostEdits};
+use crate::edits::{self, ParameterEdits};
 use crate::errors;
 use crate::layout::{self, Buses, Layout};
 use crate::notifier::{HostNotifier, Notices};
 use crate::parameters::{self, Parameters};
 use crate::plugin::{Plugin, PluginError, Role, StateKind, Tail};
-use crate::preset;
+use crate::preset::{self, FactoryPresets};
 use crate::state;
 use crate::wrapper::setup::{Bus, Configured, Prepared, Processing};
 use crate::wrapper::shape;
@@ -25,7 +26,7 @@ pub type Active<P> = Bypassable<<P as Plugin>::Processor>;
 #[derive(Debug)]
 #[must_use]
 pub enum Restored {
-    /// Not a state plugframe saved: nothing changed.
+    /// Not a state plugframe saved, or one the plugin's `check_state` refused, with its error: nothing changed.
     Nothing(PluginError),
     /// The parameters took the state's values, and the plugin's `restore` gave this: a format adapter tells the host
     /// the new values either way, and reports an error to it.
@@ -34,10 +35,12 @@ pub enum Restored {
 
 /// One instance of plugin `P`, as a format adapter holds it.
 pub struct Instance<P: Plugin> {
-    /// The plugin.
-    pub plugin: P,
+    /// The plugin, which the instance alone holds strongly: its editor's context reaches it while it lives.
+    pub plugin: Arc<P>,
     /// The parameters' values, which the processor and the editor share.
     pub parameters: Arc<Parameters>,
+    /// What the plugin's `ParameterEdits` share, which the instance alone holds strongly.
+    edits: Arc<edits::Shared>,
     /// The buses' layouts, what processing was set up with, once it was, and the latency the host was last told,
     /// which the editor's context reads too.
     configured: Arc<Configured>,
@@ -54,7 +57,7 @@ impl<P: Plugin> Default for Instance<P> {
 }
 
 impl<P: Plugin> Instance<P> {
-    /// A new instance, in the layout a host that chooses none gets, its parameters where the plugin's `initial_values` sets them, the plugin given its `HostNotifier` before. A plugin two of whose parameters hosts could not tell
+    /// A new instance, in the layout a host that chooses none gets, its parameters where the plugin's `initial_values` sets them, the plugin given its `HostNotifier` and its `ParameterEdits` before. A plugin two of whose parameters hosts could not tell
     /// apart does not build.
     pub fn new() -> Self {
         let instance = Self::at_defaults();
@@ -70,23 +73,33 @@ impl<P: Plugin> Instance<P> {
             layout::check_buses(P::BUSES, P::MIDI_INPUT, P::MIDI_OUTPUT, P::SIDECHAIN);
             preset::check(P::PARAMETERS, P::PRESETS);
         };
+        let parameters = Arc::new(Parameters::new(P::PARAMETERS));
+        let notifier = HostNotifier::default();
         let instance = Self {
-            plugin: P::new(),
-            parameters: Arc::new(Parameters::new(P::PARAMETERS)),
+            plugin: Arc::new(P::new()),
+            edits: Arc::new(edits::Shared::new(
+                Arc::clone(&parameters),
+                notifier.clone(),
+            )),
+            parameters,
             configured: Arc::new(Configured::new(Bus::new(
                 shape::default_buses::<P>(),
                 P::SIDECHAIN.then_some(Layout::Stereo),
             ))),
             reset_request: ResetRequest::default(),
-            notifier: HostNotifier::default(),
+            notifier,
         };
         instance.plugin.set_host_notifier(instance.notifier.clone());
         instance
+            .plugin
+            .set_parameter_edits(ParameterEdits::of(&instance.edits));
+        instance
     }
 
-    /// Has `wake` called, from any thread, as the plugin gives a notice not already pending, and now if one is: for a
-    /// format whose host gives a way to ask for a call on its main thread, which then takes the notices. Once an
-    /// instance; later calls do nothing. The adapter keeps `wake` from reaching the host once the instance is gone.
+    /// Has `wake` called, from any thread, as the plugin gives a notice not already pending, or its `ParameterEdits`
+    /// an edit as none wait, and now if a notice or an edit waits: for a format whose host gives a way to ask for a call
+    /// on its main thread, which then takes the notices and the edits. Once an instance; later calls do nothing. The
+    /// adapter keeps `wake` from reaching the host once the instance is gone.
     pub fn wake_on_notice(&self, wake: Box<dyn Fn() + Send + Sync>) {
         self.notifier.wake_with(wake);
     }
@@ -96,6 +109,17 @@ impl<P: Plugin> Instance<P> {
     /// `latency_changes`. A format that cannot tell the host yet leaves them be.
     pub fn take_notices(&self) -> Notices {
         self.notifier.take()
+    }
+
+    /// On the host's main thread, where the format adapter takes the notices (`take_notices`), as its timer fires or
+    /// the host calls it back after `wake_on_notice`'s wake: tells `host`, the `HostEdits` the adapter gives the
+    /// instance's editor, what the plugin's `ParameterEdits` did since the last time. For each parameter changed it
+    /// calls `begin`, `perform` with the value the parameter has now, and `end`, in that order, leaving out a begin or
+    /// an end the editor's gesture on the parameter makes, or that a gesture still open waits for; the parameters hold
+    /// the values already. `host` must reach the host without an open editor. A format that cannot tell the host yet
+    /// does not call it: the edits wait, and the values set meanwhile reach the host as the last of them.
+    pub fn take_edits(&self, host: &dyn HostEdits) {
+        self.edits.tell(host);
     }
 
     /// The buses, the role, and the processing once the host set it up.
@@ -310,14 +334,17 @@ impl<P: Plugin> Instance<P> {
     }
 
     /// The context an editor of the instance reads and changes it through, its edits reaching the host through
-    /// `host`, with the instance's latency and processing set-up.
+    /// `host`, with the instance's latency and processing set-up; its gestures join the plugin's `ParameterEdits`, and
+    /// its factory presets come with the bytes the plugin gives them.
     pub fn editor_context(&self, host: Rc<dyn HostEdits>) -> EditorContext {
+        let plugin: Weak<dyn FactoryPresets> = Arc::downgrade(&self.plugin) as Weak<P>;
         EditorContext::new(
             Arc::clone(&self.parameters),
             host,
             self.reset_request.clone(),
         )
         .with_configured(Arc::clone(&self.configured))
+        .with_instance(Arc::downgrade(&self.edits), plugin)
     }
 
     /// The state to save for `kind`.
@@ -330,8 +357,9 @@ impl<P: Plugin> Instance<P> {
     ///
     /// # Errors
     ///
-    /// An `Err` for bytes that are not a state plugframe saved, which leaves the instance as it was, or the plugin's
-    /// `Err` from `Plugin::restore`, after the parameters took the state's values.
+    /// An `Err` for bytes that are not a state plugframe saved, or that the plugin's `check_state` refuses, which leaves
+    /// the instance as it was, or the plugin's `Err` from `Plugin::restore`, after the parameters took the state's
+    /// values.
     pub fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
         match self.take_back(bytes, kind) {
             Restored::Nothing(error) => Err(error),
@@ -339,8 +367,9 @@ impl<P: Plugin> Instance<P> {
         }
     }
 
-    /// Takes back a saved state, the parameters' values first, then the plugin's own, which may fail after the
-    /// parameters took theirs.
+    /// Takes back a saved state: asks the plugin's `check_state` of its own part, then sets the parameters' values,
+    /// then has the plugin take its own part back, which may fail after the parameters took theirs. Bytes that are not
+    /// a state plugframe saved, or that `check_state` refuses, change nothing.
     pub fn take_back(&self, bytes: &[u8], kind: StateKind) -> Restored {
         let saved = match state::decode(bytes) {
             Ok(saved) => saved,
@@ -349,21 +378,32 @@ impl<P: Plugin> Instance<P> {
                 return Restored::Nothing(error.into());
             }
         };
+        if let Err(error) = self.plugin.check_state(&saved.plugin, kind) {
+            log::warn!("{}: {error}", errors::STATE_REFUSED);
+            return Restored::Nothing(error);
+        }
         state::apply(&saved, &self.parameters, kind);
         Restored::Parameters(self.plugin.restore(&saved.plugin, kind))
     }
 
-    /// Sets the parameters to the factory preset at `index`; whether there is one. The format adapter tells the host
-    /// the new values and checks the latency.
+    /// Sets the parameters to the factory preset at `index`, with the bytes the plugin's `preset_state` gives it beside
+    /// them: `check_state` is asked of the bytes first, then the values are set, then the plugin's `restore` takes the
+    /// bytes back (`StateKind::Preset`). Whether the values were set: false for no preset at `index`, or bytes
+    /// `check_state` refuses, which change nothing; true though `restore` fails after the values were set, which is
+    /// logged. The format adapter tells the host the new values and checks the latency.
     pub fn apply_preset(&self, index: usize) -> bool {
         let Some(preset) = P::PRESETS.get(index) else {
             return false;
         };
-        for (index, parameter) in self.parameters.in_presets() {
-            self.parameters.set_plain(index, preset.value(parameter));
+        let applied = preset::apply(&*self.plugin, self.plugin.preset_state(index), || {
+            for (index, parameter) in self.parameters.in_presets() {
+                self.parameters.set_plain(index, preset.value(parameter));
+            }
+        });
+        if applied {
+            log::info!("factory preset {:?} applied", preset.name);
         }
-        log::info!("factory preset {:?} applied", preset.name);
-        true
+        applied
     }
 
     /// Whether taking back the project's state `bytes` as a preset would leave the parameters and the plugin's settings
@@ -546,6 +586,34 @@ mod tests {
             Restored::Nothing(_)
         ));
         assert_eq!(instance.parameters.plain(0usize), 0.0);
+    }
+
+    #[test]
+    fn an_edit_wakes_the_adapter_as_a_notice_does_and_waits_apart_from_the_notices() {
+        let instance = Instance::<Lookahead>::new();
+        let wakes = Arc::new(AtomicU32::new(0));
+        let counted = Arc::clone(&wakes);
+        instance.wake_on_notice(Box::new(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        }));
+        let edits = ParameterEdits::of(&instance.edits);
+        edits.begin(0usize);
+        edits.set(0usize, 1.0);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1, "once while edits wait");
+        assert!(instance.take_notices().is_empty());
+        let host = crate::testing::RecordingHost::default();
+        instance.take_edits(&host);
+        assert_eq!(
+            host.take(),
+            [
+                crate::testing::HostEdit::Begin(0),
+                crate::testing::HostEdit::Perform(0, 1.0)
+            ]
+        );
+        edits.end(0usize);
+        assert_eq!(wakes.load(Ordering::Relaxed), 2);
+        instance.take_edits(&host);
+        assert_eq!(host.take(), [crate::testing::HostEdit::End(0)]);
     }
 
     #[test]

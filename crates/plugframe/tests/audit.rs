@@ -2,12 +2,16 @@
 //! the most, of the most channels, 9.1.6's, with a key of as many, with a parameter moving, within the block too, and
 //! the bypass switching on and off, more changes than a block splits at, and a reset after each, and the gain reduction
 //! read after each block. The plugin is a gain behind a lookahead, which allocates nothing itself, so that what is
-//! counted is plugframe's.
+//! counted is plugframe's. Nor do the edits a plugin makes through its `ParameterEdits`, from any thread, and their
+//! telling on the main thread.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use plugframe::wrapper::{AudioSlot, Instance, Processing};
 use plugframe::{
-    Automation, Block, Layout, Param, Parameter, Parameters, Plugin, PluginError, ProcessMode,
-    Processor, Range, Setup, Smoothed, Transport, audit,
+    Automation, Block, Layout, NoHost, Param, Parameter, ParameterEdits, Parameters, Plugin,
+    PluginError, ProcessMode, Processor, Range, Setup, Smoothed, Transport, audit,
 };
 
 #[global_allocator]
@@ -17,6 +21,7 @@ const MAX_FRAMES: usize = 512;
 const CHANNELS: usize = Layout::Surround916.channels();
 const LOOKAHEAD_SAMPLES: u32 = 64;
 const ACTIVATES: &str = "the gain activates";
+const KEEPS_EDITS: &str = "the plugin keeps its edits";
 
 const PARAMETERS: [Parameter; 2] = [
     Parameter::new(
@@ -170,4 +175,56 @@ fn processing_allocates_nothing() {
     });
     assert_eq!(calls, 0);
     assert!(most_reduced > 0.0, "the gain went below 0 dB");
+}
+
+/// Keeps the `ParameterEdits` it is given.
+struct Remote {
+    edits: OnceLock<ParameterEdits>,
+}
+
+impl Plugin for Remote {
+    const NAME: &'static str = "Remote";
+    const VENDOR: &'static str = "plugframe";
+    const VERSION: &'static str = "0";
+    const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+    type Processor = Delayed;
+
+    fn new() -> Self {
+        Remote {
+            edits: OnceLock::new(),
+        }
+    }
+
+    fn set_parameter_edits(&self, edits: ParameterEdits) {
+        let _ = self.edits.set(edits);
+    }
+
+    fn processor(&self, setup: &Setup, parameters: &Parameters) -> Result<Delayed, PluginError> {
+        Gain.processor(setup, parameters)
+    }
+}
+
+/// Edits through a plugin's `ParameterEdits`, and their telling on the main thread, allocate nothing, the adapter woken
+/// as each waits.
+#[test]
+fn parameter_edits_allocate_nothing() {
+    let instance = Instance::<Remote>::new();
+    let wakes = Arc::new(AtomicU32::new(0));
+    let counted = Arc::clone(&wakes);
+    instance.wake_on_notice(Box::new(move || {
+        counted.fetch_add(1, Ordering::Relaxed);
+    }));
+    let edits = instance.plugin.edits.get().cloned().expect(KEEPS_EDITS);
+    let calls = audit::allocator_calls(|| {
+        for step in 0..100 {
+            edits.begin(GAIN);
+            edits.set(GAIN, f64::from(step) / 100.0);
+            edits.set_value(LOOKAHEAD, step % 2 == 0);
+            edits.end(GAIN);
+            edits.edit(GAIN, 0.5);
+            instance.take_edits(&NoHost);
+        }
+    });
+    assert_eq!(calls, 0);
+    assert_eq!(wakes.load(Ordering::Relaxed), 100);
 }

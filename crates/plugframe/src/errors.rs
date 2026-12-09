@@ -4,6 +4,11 @@ pub(crate) const PANICKED: &str = "panicked";
 pub(crate) const PREPARED_LOCK: &str = "no thread panicked while holding the processing set-up";
 pub(crate) const PROCESSING_NOT_SET_UP: &str = "processing was not set up before it was activated";
 pub(crate) const STATE_NOT_RESTORED: &str = "the state was not restored";
+pub(crate) const STATE_REFUSED: &str = "the plugin refused the state, which was not restored";
+pub(crate) const PRESET_REFUSED: &str =
+    "the plugin refused the factory preset's state, and the preset was not applied";
+pub(crate) const PRESET_STATE_NOT_RESTORED: &str =
+    "the factory preset's values were set, but the plugin did not take back its state";
 pub(crate) const STATE_NOT_PLUGFRAME: &str = "not a state plugframe saved";
 pub(crate) const STATE_NEWER_VERSION: &str = "saved in a newer state format";
 pub(crate) const STATE_TRUNCATED: &str = "the state ends early";
@@ -35,6 +40,8 @@ pub(crate) const KEY_LAYOUT_REFUSED: &str = "the plugin does not take the key la
 pub(crate) const TEST_PANICS: &str = "the test panics";
 #[cfg(test)]
 pub(crate) const TEST_STATE_REFUSED: &str = "the test plugin takes back no state of its own";
+#[cfg(test)]
+pub(crate) const TEST_STATE_NEWER: &str = "the test plugin takes back no newer version's state";
 #[cfg(test)]
 pub(crate) const TEST_STATE_DECODES: &str = "the state just encoded decodes";
 #[cfg(test)]

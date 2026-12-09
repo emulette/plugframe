@@ -1,9 +1,11 @@
 //! A factory preset: a name and the plain values it gives the plugin's parameters by id, those it does not name at
 //! their defaults; parameters excluded from presets stay as they are. The host bypass is no part of one. The editor
-//! applies one as the user's edits; VST3, CLAP and AU hosts list the plugin's in their preset menus.
+//! applies one as the user's edits; VST3, CLAP and AU hosts list the plugin's in their preset menus. Bytes the plugin
+//! keeps beside a preset's values (`Plugin::preset_state`) come back to it after them.
 
 use crate::errors;
 use crate::parameter::Parameter;
+use crate::plugin::{Plugin, StateKind};
 
 /// One of the plugin's factory presets.
 #[derive(Debug, Clone, Copy)]
@@ -67,6 +69,47 @@ impl Settings {
             .collect();
         Self { values }
     }
+}
+
+/// A plugin as an instance's editor context reaches it to apply one of its factory presets, its type erased.
+pub(crate) trait FactoryPresets: Send + Sync {
+    /// Applies `preset`, with the bytes `Plugin::preset_state` gives it if it is one of the plugin's `PRESETS`, its
+    /// values set by `set_values`, as `apply` does; whether it was applied.
+    fn apply_factory(&self, preset: &Preset, set_values: &mut dyn FnMut()) -> bool;
+}
+
+impl<P: Plugin> FactoryPresets for P {
+    fn apply_factory(&self, preset: &Preset, set_values: &mut dyn FnMut()) -> bool {
+        let bytes = P::PRESETS
+            .iter()
+            .position(|factory| factory.name == preset.name && factory.values == preset.values)
+            .and_then(|index| self.preset_state(index));
+        apply(self, bytes, set_values)
+    }
+}
+
+/// Applies a factory preset whose bytes beside its values are `bytes`: asks the plugin's `check_state` of them, and on
+/// a refusal changes nothing; otherwise sets the values with `set_values`, then has the plugin's `restore` take the
+/// bytes back. Whether the values were set: a `restore` that fails after `check_state` passed leaves them set, and is
+/// logged.
+pub(crate) fn apply<P: Plugin>(
+    plugin: &P,
+    bytes: Option<Vec<u8>>,
+    set_values: impl FnOnce(),
+) -> bool {
+    if let Some(bytes) = &bytes
+        && let Err(error) = plugin.check_state(bytes, StateKind::Preset)
+    {
+        log::warn!("{}: {error}", errors::PRESET_REFUSED);
+        return false;
+    }
+    set_values();
+    if let Some(bytes) = &bytes
+        && let Err(error) = plugin.restore(bytes, StateKind::Preset)
+    {
+        log::warn!("{}: {error}", errors::PRESET_STATE_NOT_RESTORED);
+    }
+    true
 }
 
 /// Panics if a preset of `presets` names an id none of `parameters` has, as a misspelt one, or one excluded from

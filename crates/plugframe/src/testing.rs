@@ -350,23 +350,34 @@ impl<P: Plugin> TestHost<P> {
         self.instance.take_notices().iter().collect()
     }
 
+    /// Tells the host `with_host` gave what the plugin's `ParameterEdits` did since the last call, from any thread, as a
+    /// format's adapter does on the host's main thread: for each parameter changed, `begin`, `perform` with the value it
+    /// has now, and `end`, as a `RecordingHost` records them (`HostEdit`). A begin or an end is left out where the
+    /// editor's context holds a gesture on the parameter, or where the plugin's gesture is still open.
+    pub fn tell_edits(&self) {
+        self.instance.take_edits(&*self.host);
+    }
+
     /// The state a host saves for `kind`.
     pub fn save(&self, kind: StateKind) -> Vec<u8> {
         self.instance.save(kind)
     }
 
-    /// Takes back a state `save` gave.
+    /// Takes back a state `save` gave, as a host does: the plugin's `check_state` first, then the parameters, then the
+    /// plugin's `restore`.
     ///
     /// # Errors
     ///
-    /// An `Err` for bytes that are not a state plugframe saved, which leaves the instance as it was, or the plugin's
-    /// `Err` from `Plugin::restore`, after the parameters took the state's values.
+    /// An `Err` for bytes that are not a state plugframe saved, or that the plugin's `check_state` refuses, which leaves
+    /// the instance as it was, or the plugin's `Err` from `Plugin::restore`, after the parameters took the state's
+    /// values.
     pub fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
         self.instance.restore(bytes, kind)
     }
 
     /// Takes back a state `save` gave, as `restore` does; what changed: nothing, for bytes that are not a state
-    /// plugframe saved, or the parameters, with what the plugin's `restore` gave.
+    /// plugframe saved or that the plugin's `check_state` refuses, or the parameters, with what the plugin's `restore`
+    /// gave.
     pub fn take_back(&self, bytes: &[u8], kind: StateKind) -> Restored {
         self.instance.take_back(bytes, kind)
     }
@@ -377,8 +388,10 @@ impl<P: Plugin> TestHost<P> {
         self.instance.state_matches(bytes, kind)
     }
 
-    /// Sets the parameters to the plugin's factory preset at `index`, as a host's preset menu does; whether there is
-    /// one. The host `with_host` gave is told nothing, as the format's host chose the preset itself; an editor's
+    /// Sets the parameters to the plugin's factory preset at `index`, as a host's preset menu does, with the bytes the
+    /// plugin's `preset_state` gives it: `check_state` first, then the values, then the plugin's `restore`. Whether the
+    /// values were set: false for no preset at `index`, or bytes `check_state` refuses, which change nothing. The host
+    /// `with_host` gave is told nothing, as the format's host chose the preset itself; an editor's
     /// `EditorContext::apply_preset` tells it.
     pub fn apply_preset(&self, index: usize) -> bool {
         self.instance.apply_preset(index)
@@ -401,9 +414,10 @@ pub enum HostEdit {
     PresetApplied(&'static str),
 }
 
-/// A host that records each edit, size request and applied preset an editor's context tells it of, in order, and
-/// refuses every resize, as `NoHost` does. A test gives it to the instance with `TestHost::with_host`, or to an
-/// editor's context made with `EditorContext::new`.
+/// A host that records each edit, size request and applied preset an editor's context tells it of, and each edit of
+/// the plugin's `ParameterEdits` that `TestHost::tell_edits` tells it of, in order, and refuses every resize, as
+/// `NoHost` does. A test gives it to the instance with `TestHost::with_host`, or to an editor's context made with
+/// `EditorContext::new`.
 #[derive(Debug, Default)]
 pub struct RecordingHost {
     edits: RefCell<Vec<HostEdit>>,
@@ -450,6 +464,7 @@ mod tests {
 
     use super::*;
     use crate::block::Block;
+    use crate::edits::ParameterEdits;
     use crate::event::{Message, Note};
     use crate::notifier::HostNotifier;
     use crate::param::Param;
@@ -722,6 +737,247 @@ mod tests {
             ]
         );
         assert!(recording.take().is_empty());
+    }
+
+    /// Keeps the `ParameterEdits` it is given, noting whether it had them before its initial values.
+    struct Remote {
+        edits: OnceLock<ParameterEdits>,
+        edits_before_initial_values: AtomicBool,
+    }
+
+    impl Plugin for Remote {
+        const NAME: &'static str = "Remote";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+        type Processor = Keyed;
+
+        fn new() -> Self {
+            Remote {
+                edits: OnceLock::new(),
+                edits_before_initial_values: AtomicBool::new(false),
+            }
+        }
+
+        fn set_parameter_edits(&self, edits: ParameterEdits) {
+            let _ = self.edits.set(edits);
+        }
+
+        fn initial_values(&self, _parameters: &Parameters) {
+            self.edits_before_initial_values
+                .store(self.edits.get().is_some(), Ordering::Relaxed);
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Keyed, PluginError> {
+            Ok(Keyed { reduction: 0.0 })
+        }
+    }
+
+    #[test]
+    fn a_plugin_s_edits_from_another_thread_reach_the_host_and_join_the_editor_s_gesture() {
+        let recording = Rc::new(RecordingHost::default());
+        let host = TestHost::<Remote>::new().with_host(Rc::clone(&recording) as Rc<dyn HostEdits>);
+        assert!(
+            host.plugin()
+                .edits_before_initial_values
+                .load(Ordering::Relaxed)
+        );
+        let edits = host
+            .plugin()
+            .edits
+            .get()
+            .cloned()
+            .expect(errors::TEST_PANICS);
+        let remote = edits.clone();
+        std::thread::spawn(move || remote.edit(GAIN, 0.5))
+            .join()
+            .expect(errors::TEST_PANICS);
+        assert_eq!(host.parameters().value(GAIN), 0.5, "at once");
+        assert!(recording.take().is_empty(), "the host is told later");
+        host.tell_edits();
+        assert_eq!(
+            recording.take(),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.5),
+                HostEdit::End(0)
+            ]
+        );
+        let context = host.editor_context();
+        context.begin(GAIN);
+        edits.edit(GAIN, 0.25);
+        host.tell_edits();
+        context.end(GAIN);
+        assert_eq!(
+            recording.take(),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.25),
+                HostEdit::End(0)
+            ],
+            "the editor's gesture holds the plugin's value"
+        );
+        drop(context);
+        drop(host);
+        edits.edit(GAIN, 1.0);
+        assert!(format!("{edits:?}").contains("reaches_instance: false"));
+    }
+
+    const SAMPLED: [Preset; 3] = [
+        Preset::new("Kick", &[("gain", 0.5)]),
+        Preset::new("Newer kick", &[("gain", 0.25)]),
+        Preset::new("Plain", &[("gain", 0.75)]),
+    ];
+
+    /// Keeps bytes beside its first two factory presets' values, refuses bytes that start with "newer", as a newer
+    /// version's, and notes each state it takes back with the gain the parameters have then.
+    struct Sampled {
+        parameters: OnceLock<Arc<Parameters>>,
+        saving: Mutex<Vec<u8>>,
+        restored: Mutex<Vec<(Vec<u8>, StateKind, f64)>>,
+    }
+
+    impl Plugin for Sampled {
+        const NAME: &'static str = "Sampled";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+        const PRESETS: &'static [Preset] = &SAMPLED;
+        type Processor = Keyed;
+
+        fn new() -> Self {
+            Sampled {
+                parameters: OnceLock::new(),
+                saving: Mutex::default(),
+                restored: Mutex::default(),
+            }
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Keyed, PluginError> {
+            Ok(Keyed { reduction: 0.0 })
+        }
+
+        fn save(&self, _kind: StateKind) -> Vec<u8> {
+            self.saving.lock().expect(errors::TEST_LOCK).clone()
+        }
+
+        fn check_state(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+            if bytes.starts_with(b"newer") {
+                return Err(errors::TEST_STATE_NEWER.into());
+            }
+            Ok(())
+        }
+
+        fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
+            let gain = self
+                .parameters
+                .get()
+                .map_or(f64::NAN, |parameters| parameters.value(GAIN));
+            self.restored
+                .lock()
+                .expect(errors::TEST_LOCK)
+                .push((bytes.to_vec(), kind, gain));
+            Ok(())
+        }
+
+        fn preset_state(&self, preset: usize) -> Option<Vec<u8>> {
+            match preset {
+                0 => Some(b"kick".to_vec()),
+                1 => Some(b"newer kick".to_vec()),
+                _ => None,
+            }
+        }
+    }
+
+    /// A `Sampled` at its defaults, its edits reaching `recording`.
+    fn sampled(recording: &Rc<RecordingHost>) -> TestHost<Sampled> {
+        let host =
+            TestHost::<Sampled>::at_defaults().with_host(Rc::clone(recording) as Rc<dyn HostEdits>);
+        let _ = host.plugin().parameters.set(Arc::clone(host.parameters()));
+        host
+    }
+
+    fn restored(host: &TestHost<Sampled>) -> Vec<(Vec<u8>, StateKind, f64)> {
+        std::mem::take(&mut *host.plugin().restored.lock().expect(errors::TEST_LOCK))
+    }
+
+    #[test]
+    fn a_factory_preset_s_bytes_are_taken_back_after_its_values() {
+        let recording = Rc::new(RecordingHost::default());
+        let host = sampled(&recording);
+        assert!(host.apply_preset(0));
+        assert_eq!(host.parameters().value(GAIN), 0.5);
+        assert_eq!(
+            restored(&host),
+            [(b"kick".to_vec(), StateKind::Preset, 0.5)]
+        );
+        assert!(host.apply_preset(2));
+        assert_eq!(host.parameters().value(GAIN), 0.75);
+        assert!(restored(&host).is_empty(), "a preset of values alone");
+        host.editor_context().apply_preset(&SAMPLED[0]);
+        assert_eq!(
+            recording.take(),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.5),
+                HostEdit::End(0),
+                HostEdit::Begin(1),
+                HostEdit::End(1),
+                HostEdit::PresetApplied("Kick"),
+            ]
+        );
+        assert_eq!(
+            restored(&host),
+            [(b"kick".to_vec(), StateKind::Preset, 0.5)]
+        );
+        // A preset of a factory preset's name and other values is not it.
+        host.editor_context()
+            .apply_preset(&Preset::new("Kick", &[("gain", 0.25)]));
+        assert_eq!(host.parameters().value(GAIN), 0.25);
+        assert!(restored(&host).is_empty());
+    }
+
+    #[test]
+    fn a_factory_preset_whose_bytes_the_plugin_refuses_changes_nothing() {
+        let recording = Rc::new(RecordingHost::default());
+        let host = sampled(&recording);
+        assert!(!host.apply_preset(1));
+        host.editor_context().apply_preset(&SAMPLED[1]);
+        assert_eq!(host.parameters().value(GAIN), 1.0);
+        assert!(recording.take().is_empty(), "the host is told nothing");
+        assert!(restored(&host).is_empty());
+    }
+
+    #[test]
+    fn a_state_the_plugin_refuses_changes_nothing_and_one_it_takes_comes_after_the_values() {
+        let recording = Rc::new(RecordingHost::default());
+        let saved = sampled(&recording);
+        saved.parameters().set_value(GAIN, 0.25);
+        *saved.plugin().saving.lock().expect(errors::TEST_LOCK) = b"newer".to_vec();
+        let newer = saved.save(StateKind::Project);
+        *saved.plugin().saving.lock().expect(errors::TEST_LOCK) = b"mine".to_vec();
+        let mine = saved.save(StateKind::Project);
+        let host = sampled(&recording);
+        assert!(host.restore(&newer, StateKind::Project).is_err());
+        assert!(matches!(
+            host.take_back(&newer, StateKind::Preset),
+            Restored::Nothing(_)
+        ));
+        assert_eq!(host.parameters().value(GAIN), 1.0);
+        assert!(restored(&host).is_empty());
+        assert!(host.restore(&mine, StateKind::Project).is_ok());
+        assert_eq!(
+            restored(&host),
+            [(b"mine".to_vec(), StateKind::Project, 0.25)]
+        );
     }
 
     /// Adds each channel's index to it, and the key's channel of the same index, where the key has one.

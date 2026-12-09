@@ -4,14 +4,15 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use crate::bypass::ResetRequest;
+use crate::edits;
 use crate::param::{Param, Value};
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 use crate::plugin::{PluginError, Role, Setup};
-use crate::preset::{Preset, Settings};
+use crate::preset::{FactoryPresets, Preset, Settings};
 use crate::wrapper::Configured;
 
 /// The host's view the editor opens in: an `NSView` on macOS, an `HWND` on Windows.
@@ -61,6 +62,10 @@ pub struct EditorContext {
     reset_request: ResetRequest,
     /// The instance's processing set-up and latency; none for a context made without an instance.
     configured: Option<Arc<Configured>>,
+    /// The instance's `ParameterEdits`, which learn the editor's gestures; none for a context made without an instance.
+    edits: Weak<edits::Shared>,
+    /// The plugin, which takes back a factory preset's bytes; none for a context made without an instance.
+    plugin: Option<Weak<dyn FactoryPresets>>,
 }
 
 impl EditorContext {
@@ -77,12 +82,26 @@ impl EditorContext {
             host,
             reset_request,
             configured: None,
+            edits: Weak::new(),
+            plugin: None,
         }
     }
 
     /// The context, reading the processing set-up and latency in `configured`.
     pub(crate) fn with_configured(mut self, configured: Arc<Configured>) -> Self {
         self.configured = Some(configured);
+        self
+    }
+
+    /// The context of an instance's editor, telling its `ParameterEdits` of the editor's gestures through `edits`, and
+    /// applying a factory preset with the bytes `plugin` gives it.
+    pub(crate) fn with_instance(
+        mut self,
+        edits: Weak<edits::Shared>,
+        plugin: Weak<dyn FactoryPresets>,
+    ) -> Self {
+        self.edits = edits;
+        self.plugin = Some(plugin);
         self
     }
 
@@ -136,9 +155,17 @@ impl EditorContext {
         self.parameters.value(param)
     }
 
-    /// Starts a change of the parameter at `index`, as a drag does; end it with `end`.
+    /// Starts a change of the parameter at `index`, as a drag does; end it with `end`. The instance's `ParameterEdits`
+    /// join it until then: the host, told of their gesture already, is not told of this one.
     pub fn begin(&self, index: impl Into<usize>) {
-        self.host.begin(index.into());
+        let index = index.into();
+        if self
+            .edits
+            .upgrade()
+            .is_none_or(|edits| edits.editor_begins(index))
+        {
+            self.host.begin(index);
+        }
     }
 
     /// Sets the parameter at `index` to the plain value `plain`, telling the host, between `begin` and `end`.
@@ -172,13 +199,29 @@ impl EditorContext {
 
     /// Sets the plugin's parameters to `preset`'s values, each change an edit of its own, as the user's, and tells the
     /// host which factory preset it was.
+    ///
+    /// For one of the plugin's `PRESETS`, in an instance's context, the bytes `Plugin::preset_state` gives the preset
+    /// come with it: the plugin's `check_state` is asked of them first, and a refusal leaves the parameters and the
+    /// plugin as they are and tells the host nothing; after the values, the plugin's `restore` takes them back
+    /// (`StateKind::Preset`), and a failure there leaves the values set. Both are logged.
     pub fn apply_preset(&self, preset: &Preset) {
-        for (index, parameter) in self.parameters.in_presets() {
-            self.begin(index);
-            self.set_plain(index, preset.value(parameter));
-            self.end(index);
+        let mut set_values = || {
+            for (index, parameter) in self.parameters.in_presets() {
+                self.begin(index);
+                self.set_plain(index, preset.value(parameter));
+                self.end(index);
+            }
+        };
+        let applied = match self.plugin.as_ref().and_then(Weak::upgrade) {
+            Some(plugin) => plugin.apply_factory(preset, &mut set_values),
+            None => {
+                set_values();
+                true
+            }
+        };
+        if applied {
+            self.host.preset_applied(preset);
         }
-        self.host.preset_applied(preset);
     }
 
     /// The values of the parameters presets hold, as they are now: to save as the user's preset, or to keep in an A/B
@@ -207,7 +250,14 @@ impl EditorContext {
 
     /// Ends the change of the parameter at `index` that `begin` started.
     pub fn end(&self, index: impl Into<usize>) {
-        self.host.end(index.into());
+        let index = index.into();
+        if self
+            .edits
+            .upgrade()
+            .is_none_or(|edits| edits.editor_ends(index))
+        {
+            self.host.end(index);
+        }
     }
 
     /// Asks the host to make the editor `width` by `height` logical pixels; whether it did.

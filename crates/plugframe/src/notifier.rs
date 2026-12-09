@@ -48,10 +48,14 @@ pub struct HostNotifier {
     shared: Arc<Shared>,
 }
 
+/// The bit of `Shared::pending` that says the instance's `ParameterEdits` have edits for the host, apart from the
+/// notices' bits.
+const EDITS: u8 = 0x80;
+
 /// What every clone of a `HostNotifier` shares.
 #[derive(Default)]
 struct Shared {
-    /// The notices given and not yet taken, as `Notice::bit`s.
+    /// The notices given and not yet taken, as `Notice::bit`s, and `EDITS` while edits wait to be told.
     pending: AtomicU8,
     /// What has the format's adapter take the notices on the host's main thread, for a format whose host gives a way to
     /// ask for a call there: called as a notice not already pending is given.
@@ -67,7 +71,7 @@ impl fmt::Debug for HostNotifier {
             .debug_struct("HostNotifier")
             .field(
                 "pending",
-                &Notices(self.shared.pending.load(Ordering::Relaxed)),
+                &Notices(self.shared.pending.load(Ordering::Relaxed) & !EDITS),
             )
             .finish_non_exhaustive()
     }
@@ -76,24 +80,40 @@ impl fmt::Debug for HostNotifier {
 impl HostNotifier {
     /// Tells the host of the instance `notice`.
     pub fn notify(&self, notice: Notice) {
-        let before = self.shared.pending.fetch_or(notice.bit(), Ordering::AcqRel);
+        self.mark(notice.bit());
+    }
+
+    /// Notes that the instance's `ParameterEdits` have edits for the host, waking the adapter as a notice does.
+    pub(crate) fn notify_edits(&self) {
+        self.mark(EDITS);
+    }
+
+    /// Sets `bit` pending, and wakes the adapter if it was not.
+    fn mark(&self, bit: u8) {
+        let before = self.shared.pending.fetch_or(bit, Ordering::AcqRel);
         // With the fence in `wake_with`: a notice given as the adapter connects is either seen pending there or finds
         // the wake here, never neither.
         atomic::fence(Ordering::SeqCst);
-        if before & notice.bit() == 0
+        if before & bit == 0
             && let Some(wake) = self.shared.wake.get()
         {
             wake();
         }
     }
 
-    /// The notices given since the last time, each once, in the order of `Notice::ALL`; none are left.
+    /// The notices given since the last time, each once, in the order of `Notice::ALL`; none are left. Edits waiting
+    /// stay so.
     pub(crate) fn take(&self) -> Notices {
-        Notices(self.shared.pending.swap(0, Ordering::AcqRel))
+        Notices(self.shared.pending.fetch_and(EDITS, Ordering::AcqRel) & !EDITS)
     }
 
-    /// Calls `wake` as a notice not already pending is given, and now if one is; once for the notifier's life, later
-    /// calls doing nothing.
+    /// Whether edits waited to be told since the last time; they no longer do.
+    pub(crate) fn take_edits(&self) -> bool {
+        self.shared.pending.fetch_and(!EDITS, Ordering::AcqRel) & EDITS != 0
+    }
+
+    /// Calls `wake` as a notice not already pending is given, or edits as none wait, and now if a notice or edits wait;
+    /// once for the notifier's life, later calls doing nothing.
     pub(crate) fn wake_with(&self, wake: Wake) {
         let set = self.shared.wake.set(wake).is_ok();
         atomic::fence(Ordering::SeqCst);
@@ -180,6 +200,29 @@ mod tests {
         let _ = notifier.take();
         notifier.notify(Notice::State);
         assert_eq!(wakes.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn edits_wake_the_adapter_and_are_taken_apart_from_the_notices() {
+        use std::sync::atomic::AtomicUsize;
+
+        let notifier = HostNotifier::default();
+        notifier.notify_edits();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&wakes);
+        notifier.wake_with(Box::new(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        }));
+        assert_eq!(wakes.load(Ordering::Relaxed), 1, "edits were waiting");
+        assert!(notifier.take().is_empty(), "edits are no notice");
+        assert!(notifier.take_edits());
+        assert!(!notifier.take_edits());
+        notifier.notify(Notice::State);
+        notifier.notify_edits();
+        notifier.notify_edits();
+        assert_eq!(wakes.load(Ordering::Relaxed), 3);
+        assert_eq!(notifier.take().iter().collect::<Vec<_>>(), [Notice::State]);
+        assert!(notifier.take_edits(), "taking the notices leaves the edits");
     }
 
     #[test]
