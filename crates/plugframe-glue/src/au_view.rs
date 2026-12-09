@@ -27,7 +27,7 @@ use objc2_app_kit::NSView;
 use objc2_foundation::{NSBundle, NSPoint, NSRect, NSSize, NSString};
 use plugframe::{HostEdits, Parameters, ParentWindow, panics};
 
-use crate::abi::{PfEditor, PfPlugin};
+use crate::abi::{PfEditor, PfPlugin, tell_gathered};
 use crate::errors;
 
 const FACTORY_PREFIX: &str = "PlugframeAUViewFactory_";
@@ -293,21 +293,34 @@ fn plugin_of(unit: *mut c_void) -> Option<NonNull<PfPlugin>> {
 }
 
 /// On the host's main thread, as the unit's timer ticks: tells the unit's host the edits the plugin made through its
-/// `ParameterEdits` since the last call, as the editor's are, with or without a view open.
+/// `ParameterEdits` since the last call, as the editor's are, with or without a view open. A listener the unit's calls
+/// reach may dispose of the unit, which frees the instance: the edits are gathered from the instance first, and each is
+/// told only while `alive`, called with `context`, says the unit lives.
 ///
 /// # Safety
 ///
-/// `plugin` is the live instance of `unit`, the unit the host made, alive for the call.
+/// `plugin` is the live instance of `unit`, the unit the host made, as the call begins; `alive` says whether they still
+/// live, and may be called until the call returns.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plugframe_au_take_edits(plugin: *const PfPlugin, unit: *mut c_void) {
+pub unsafe extern "C" fn plugframe_au_take_edits(
+    plugin: *const PfPlugin,
+    unit: *mut c_void,
+    context: *mut c_void,
+    alive: extern "C" fn(context: *mut c_void) -> bool,
+) {
     panics::caught((), || {
-        // SAFETY: the caller passes a live instance.
-        let glued = unsafe { &*plugin }.glued();
-        glued.take_edits(&UnitHost {
-            unit,
-            parameters: Arc::clone(glued.parameters()),
-            view: None,
-        });
+        // SAFETY: the caller passes a live instance as the call begins.
+        unsafe {
+            tell_gathered(
+                plugin,
+                |parameters| UnitHost {
+                    unit,
+                    parameters,
+                    view: None,
+                },
+                || alive(context),
+            );
+        }
     });
 }
 
@@ -338,8 +351,8 @@ impl UnitHost {
     fn gesture(&self, index: usize, kind: u32) {
         if let Some(parameter) = self.parameter(index) {
             let event = AudioUnitEvent { kind, parameter };
-            // SAFETY: the unit outlives its view and each call of `plugframe_au_take_edits`; the event is valid for
-            // the call.
+            // SAFETY: the unit outlives its view, and lives at each edit `plugframe_au_take_edits` tells; the event is
+            // valid for the call.
             unsafe { AUEventListenerNotify(ptr::null_mut(), ptr::null_mut(), &event) };
         }
     }
@@ -350,11 +363,11 @@ impl HostEdits for UnitHost {
         self.gesture(index, BEGIN_GESTURE);
     }
 
-    fn perform(&self, index: usize, _normalized: f64) {
+    fn perform(&self, index: usize, normalized: f64) {
         if index == self.parameters.bypass_index() {
             let bypassed = u32::from(self.parameters.bypassed());
-            // SAFETY: the unit outlives its view and each call of `plugframe_au_take_edits`; the property takes the
-            // `UInt32` given, of its size.
+            // SAFETY: the unit outlives its view, and lives at each edit `plugframe_au_take_edits` tells; the property
+            // takes the `UInt32` given, of its size.
             unsafe {
                 AudioUnitSetProperty(
                     self.unit,
@@ -367,12 +380,13 @@ impl HostEdits for UnitHost {
             }
             return;
         }
-        let Some(parameter) = self.parameter(index) else {
+        let (Some(parameter), Some(info)) = (self.parameter(index), self.parameters.info(index))
+        else {
             return;
         };
-        let plain = self.parameters.plain(index) as f32;
-        // SAFETY: the unit outlives its view and each call of `plugframe_au_take_edits`; the parameter is valid for the
-        // calls.
+        let plain = info.plain(normalized) as f32;
+        // SAFETY: the unit outlives its view, and lives at each edit `plugframe_au_take_edits` tells; the parameter is
+        // valid for the calls.
         unsafe {
             AudioUnitSetParameter(
                 parameter.unit,

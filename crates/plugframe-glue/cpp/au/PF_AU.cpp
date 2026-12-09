@@ -1087,7 +1087,7 @@ private:
 	/// the unit on the main thread, whose listener list AudioToolbox goes on reading: the calls stop there.
 	void TellNotices(Notices& notices)
 	{
-		plugframe_au_take_edits(mPlugin, this->GetComponentInstance());
+		plugframe_au_take_edits(mPlugin, this->GetComponentInstance(), &notices, &Notices::Alive);
 		if (notices.owner != this)
 			return;
 		std::array<AudioUnitPropertyID, 3> changed{};
@@ -1182,6 +1182,9 @@ private:
 			plugframe_timer_stop(notices.timer);
 			notices.timer = nullptr;
 		}
+
+		/// Whether the unit lives: its destructor clears the owner first. For the plugin's edits, told one by one.
+		static bool Alive(void* context) noexcept { return static_cast<Notices*>(context)->owner != nullptr; }
 
 		static void Tick(void* context) noexcept
 		{

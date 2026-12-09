@@ -23,8 +23,9 @@ PfCocoaView plugframe_au_cocoa_view();
 struct PfPlugin;
 /// On the main thread: tells the unit's host the edits the plugin made through its ParameterEdits since the last call,
 /// as the editor's are, with or without a view open: the unit takes each as a host's, its listeners hearing of it and
-/// of each gesture's begin and end. plugin is the live instance of unit, alive for the call.
-void plugframe_au_take_edits(const PfPlugin* plugin, void* unit);
+/// of each gesture's begin and end. plugin is the live instance of unit as the call begins; a listener may dispose of
+/// the unit, so each edit is told only while alive, called with context, says the unit lives.
+void plugframe_au_take_edits(const PfPlugin* plugin, void* unit, void* context, bool (*alive)(void* context));
 
 }
 

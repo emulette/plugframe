@@ -8,7 +8,11 @@ use std::ffi::c_void;
 use std::mem::offset_of;
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
+#[cfg(any(target_os = "macos", test))]
+use std::sync::Arc;
 
+#[cfg(any(target_os = "macos", test))]
+use plugframe::Parameters;
 use plugframe::{HostEdits, OpenEditor, ParentWindow, panics};
 
 use super::plugin::{PfEdits, PfPlugin};
@@ -153,6 +157,73 @@ pub unsafe extern "C" fn plugframe_take_edits(plugin: *const PfPlugin) {
             resizer: None,
         });
     });
+}
+
+/// Takes the edits the plugin made through its `ParameterEdits` from `plugin`, then tells each to the host `host`
+/// makes, of the instance's parameters, while `alive` says the instance lives: the instance is not reached after the
+/// edits are taken, so that a call of the host's that frees it, as an AU listener disposing of the unit, frees nothing
+/// in use, and the edits after are not told.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new` as the call begins.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) unsafe fn tell_gathered<H: HostEdits>(
+    plugin: *const PfPlugin,
+    host: impl FnOnce(Arc<Parameters>) -> H,
+    mut alive: impl FnMut() -> bool,
+) {
+    let gathered = Gathered::default();
+    let parameters = {
+        // SAFETY: the caller passes a live instance, which nothing frees before the edits are taken.
+        let glued = unsafe { &*plugin }.glued();
+        glued.take_edits(&gathered);
+        Arc::clone(glued.parameters())
+    };
+    let host = host(parameters);
+    for edit in gathered.0.into_inner() {
+        if !alive() {
+            return;
+        }
+        match edit {
+            Gather::Begin(index) => host.begin(index),
+            Gather::Perform(index, normalized) => host.perform(index, normalized),
+            Gather::End(index) => host.end(index),
+        }
+    }
+}
+
+/// One of the plugin's edits, by the parameter's index.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy)]
+enum Gather {
+    Begin(usize),
+    Perform(usize, f64),
+    End(usize),
+}
+
+/// The plugin's edits, gathered in order to be told after.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Default)]
+struct Gathered(std::cell::RefCell<Vec<Gather>>);
+
+#[cfg(any(target_os = "macos", test))]
+impl HostEdits for Gathered {
+    fn begin(&self, index: usize) {
+        self.0.borrow_mut().push(Gather::Begin(index));
+    }
+
+    fn perform(&self, index: usize, normalized: f64) {
+        self.0.borrow_mut().push(Gather::Perform(index, normalized));
+    }
+
+    fn end(&self, index: usize) {
+        self.0.borrow_mut().push(Gather::End(index));
+    }
+
+    fn resize(&self, _width: f64, _height: f64) -> bool {
+        false
+    }
 }
 
 /// What the glue's host does for the instance: its edits, while the instance lives, and, for an open editor, its
@@ -352,5 +423,55 @@ mod tests {
         EDITS.with(|edits| {
             assert_eq!(*edits.borrow(), [("begin", 0), ("perform", 0), ("end", 0)]);
         });
+    }
+
+    /// A host that frees the instance as it is told a begin, as an AU listener may dispose of the unit.
+    struct Freeing {
+        /// The instance, null once freed.
+        plugin: Rc<Cell<*mut PfPlugin>>,
+        told: Rc<RefCell<Vec<&'static str>>>,
+    }
+
+    impl HostEdits for Freeing {
+        fn begin(&self, _index: usize) {
+            self.told.borrow_mut().push("begin");
+            // SAFETY: the instance is live until this frees it, once.
+            unsafe { plugframe_free(self.plugin.replace(ptr::null_mut())) };
+        }
+
+        fn perform(&self, _index: usize, _normalized: f64) {
+            self.told.borrow_mut().push("perform");
+        }
+
+        fn end(&self, _index: usize) {
+            self.told.borrow_mut().push("end");
+        }
+
+        fn resize(&self, _width: f64, _height: f64) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_host_that_frees_the_instance_amid_the_edits_is_told_no_more() {
+        let told = Rc::new(RefCell::new(Vec::new()));
+        // SAFETY: the format is a nul-terminated string; the host frees the instance, which nothing uses after.
+        unsafe {
+            let plugin = new::<Remote>(c"test".as_ptr(), PF_KIND_EFFECT);
+            let edits = HANDLE.with(|kept| kept.borrow().clone());
+            edits
+                .expect(crate::errors::TEST_EDITS_GIVEN)
+                .edit(0usize, 0.5);
+            let live = Rc::new(Cell::new(plugin));
+            tell_gathered(
+                plugin,
+                |_parameters| Freeing {
+                    plugin: Rc::clone(&live),
+                    told: Rc::clone(&told),
+                },
+                || !live.get().is_null(),
+            );
+        }
+        assert_eq!(*told.borrow(), ["begin"]);
     }
 }

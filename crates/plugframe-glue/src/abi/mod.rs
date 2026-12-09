@@ -11,6 +11,8 @@ mod plugin;
 mod render;
 
 // The C functions are exported by their names; only the types are Rust's to name.
+#[cfg(target_os = "macos")]
+pub(crate) use editor::tell_gathered;
 pub use editor::{PfEditor, PfResizer, PfSize};
 pub(crate) use layout::{write_buses, write_numbers};
 pub use parameters::{PF_LABEL_ID, PF_LABEL_NAME, PF_LABEL_UNIT, PfParameterInfo};
