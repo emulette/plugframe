@@ -1,6 +1,6 @@
 # A plugframe plugin's AU v2 bundle: the C++ glue built with Apple's AudioUnitSDK and linked with the plugin's Rust
-# static library. `cargo plugframe au` builds it, passing the plugin's names, codes and version, its library, and where
-# to put the bundle.
+# static library. `cargo plugframe au` builds it, passing the plugin's names, codes and version, its kind, its library,
+# and where to put the bundle.
 cmake_minimum_required(VERSION 3.19)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cargo-plugframe.cmake)
 foreach(variable PF_NAME PF_VENDOR PF_DESCRIPTION PF_BUNDLE_ID PF_VERSION PF_SUBTYPE PF_MANUFACTURER PF_RUST_LIBRARY
@@ -10,6 +10,31 @@ foreach(variable PF_NAME PF_VENDOR PF_DESCRIPTION PF_BUNDLE_ID PF_VERSION PF_SUB
 	endif()
 endforeach()
 project(PlugframeAU VERSION ${PF_VERSION} LANGUAGES CXX)
+
+# PF_KIND, the kind of plugin the manifest says the bundle is: an effect where it says none. Each kind is its own AU
+# type, which hosts list under the tag.
+if(NOT PF_KIND)
+	set(PF_KIND effect)
+endif()
+if(PF_KIND STREQUAL "effect")
+	set(PF_KIND_NUMBER 0)
+	set(PF_AU_TYPE aufx)
+	set(PF_AU_TAG Effects)
+elseif(PF_KIND STREQUAL "midi-controlled-effect")
+	set(PF_KIND_NUMBER 1)
+	set(PF_AU_TYPE aumf)
+	set(PF_AU_TAG Effects)
+elseif(PF_KIND STREQUAL "instrument")
+	set(PF_KIND_NUMBER 2)
+	set(PF_AU_TYPE aumu)
+	set(PF_AU_TAG Synthesizer)
+elseif(PF_KIND STREQUAL "midi-effect")
+	set(PF_KIND_NUMBER 3)
+	set(PF_AU_TYPE aumi)
+	set(PF_AU_TAG MIDI)
+else()
+	message(FATAL_ERROR "PF_KIND is effect, midi-controlled-effect, instrument or midi-effect, not ${PF_KIND}")
+endif()
 
 set(PF_GLUE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 set(AU_SDK_DIR ${PF_GLUE_DIR}/AudioUnitSDK)
@@ -47,6 +72,7 @@ set_target_properties(PlugframeAU PROPERTIES
 )
 
 target_include_directories(PlugframeAU PRIVATE ${AU_SDK_DIR}/include ${PF_GLUE_DIR}/include)
+target_compile_definitions(PlugframeAU PRIVATE PF_KIND=${PF_KIND_NUMBER})
 
 # Hosts call only the factory the registry names; the Rust library's own entry points stay inside the bundle.
 target_link_options(PlugframeAU PRIVATE "LINKER:-exported_symbol,_PF_AUFactory")
@@ -56,6 +82,8 @@ target_link_libraries(PlugframeAU PRIVATE
 	"-framework AudioToolbox"
 	"-framework CoreFoundation"
 	"-framework CoreAudio"
+	# The MIDI packets a plugin that sends notes and MIDI gives the host.
+	"-framework CoreMIDI"
 	# What the Rust library links against (`--print native-static-libs`).
 	"-framework AppKit"
 	"-framework CoreGraphics"

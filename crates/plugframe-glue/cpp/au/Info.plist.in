@@ -25,7 +25,7 @@
 	<array>
 		<dict>
 			<key>type</key>
-			<string>aufx</string>
+			<string>@PF_AU_TYPE@</string>
 			<key>subtype</key>
 			<string>@PF_SUBTYPE@</string>
 			<key>manufacturer</key>
@@ -42,7 +42,7 @@
 			<true/>
 			<key>tags</key>
 			<array>
-				<string>Effects</string>
+				<string>@PF_AU_TAG@</string>
 			</array>
 		</dict>
 	</array>

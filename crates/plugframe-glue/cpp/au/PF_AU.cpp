@@ -1,19 +1,29 @@
-// A plugframe plugin as an AU v2 effect: one input, one output, in one of the plugin's layouts. The SDK's effect base
-// pulls the input and handles the stream formats and the class info; this hands each host call on to the Rust
-// instance, which it holds.
+// A plugframe plugin as an AU v2 unit of the kind its bundle is built as, which the build passes as PF_KIND: an effect
+// (aufx) on the SDK's effect base, a MIDI-controlled effect (aumf) on its MIDI effect base, and an instrument (aumu) and
+// a MIDI effect (aumi) on its music device base. The bases handle the stream formats and the class info; one template,
+// PF_Unit, holds what every kind does, handing each host call on to the Rust instance it holds, and the kinds add their
+// render and their MIDI input on top of it.
 //
-// - The main elements start in the plugin's default layout's channels. Each element offers the channel layout tags of
-//   the layouts it takes, and processing is set up in the layout the host set: the one its tag's channel labels are,
-//   or, where the host set none, the plugin's first of as many channels. The channels come to the plugin in
-//   plugframe's order, which a tag's need not be in.
-// - A plugin with a key input has a second input element, Sidechain, mono, stereo or one of the plugin's layouts,
-//   which each render pulls before the main input and hands the plugin as the key; an element the host feeds nothing
-//   gives no key.
-// - The parameters are the plugin's, each group of them a clump, without plugframe's host bypass: AU has its own, the bypass property, which the
-//   render passes on, so that the plugin keeps its latency while bypassed. Hosts set and schedule them through the SDK's
-//   global element, which passes each value on to plugframe at the frame of the next render it names. A parameter that
-//   changes the latency is not set in real time; set on the main thread, it makes the processor again with the new
-//   latency and tells the host, and set on another, the main thread's timer does so.
+// - An effect has one input and one output element, an instrument one output element and no input, and a MIDI effect
+//   one output element that carries no audio: its render is silence. Each main element offers the channel layout tags
+//   of the layouts its side of the plugin's pairs takes, and processing is set up in the first pair the elements match:
+//   an element matches the layout its tag's channel labels are, or, where the host set no tag, each layout of as many
+//   channels. The channels come to the plugin in plugframe's order, which a tag's need not be in. A pair of one layout
+//   in and out is processed in place, its elements' channels in one order; a pair of two, or an instrument's, has the
+//   plugin read the input apart from the output.
+// - A plugin with a key input has another input element, Sidechain, mono, stereo or one of the layouts of the plugin's
+//   pairs: an effect's second, an instrument's only. Each render pulls it before the main input and hands the plugin
+//   the key; an element the host feeds nothing gives no key.
+// - A plugin that takes notes and MIDI gets the host's MIDI events, each at its offset in the next render, and its
+//   system exclusive messages at the next render's start; an instrument also gets the notes the host starts and stops
+//   through the music device calls, a note's key its pitch rounded. A plugin that sends notes and MIDI has one MIDI
+//   output, "MIDI Out", and gives the host the events each render sent through the callback the host set, each packet
+//   at its offset in the render.
+// - The parameters are the plugin's, each group of them a clump, without plugframe's host bypass: AU has its own, the
+//   bypass property, which the render passes on, so that the plugin keeps its latency while bypassed. Hosts set and
+//   schedule them through the SDK's global element, which passes each value on to plugframe at the frame of the next
+//   render it names. A parameter that changes the latency is not set in real time; set on the main thread, it makes the
+//   processor again with the new latency and tells the host, and set on another, the main thread's timer does so.
 // - Processing is set up when the host initializes the unit, and ends when it uninitializes it; a reset clears what
 //   the processor holds.
 // - Each block goes to the plugin with the transport the host callbacks give during the render.
@@ -30,29 +40,49 @@
 // - The class info holds plugframe's state under a key of its own: AU has one state for sessions and presets alike.
 // - The editor's view comes from a view factory class the Rust side registers; a private property gives the view the
 //   unit's instance.
+// - The Rust side refuses an instance whose plugin's buses and MIDI make it another kind than the bundle's, so that
+//   the host fails to open the unit.
 
 #include <AudioToolbox/AudioFormat.h>
 #include <AudioToolbox/AudioUnitUtilities.h>
 #include <AudioUnitSDK/AUEffectBase.h>
+#include <AudioUnitSDK/AUMIDIEffectBase.h>
+#include <AudioUnitSDK/AUPlugInDispatch.h>
+#include <AudioUnitSDK/MusicDeviceBase.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreMIDI/CoreMIDI.h>
 #include <dispatch/dispatch.h>
 #include <pthread.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <condition_variable>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <type_traits>
 #include <vector>
 
 #include "plugframe.h"
 #include "plugframe_au.h"
 
+#ifndef PF_KIND
+#error "PF_KIND must be defined: the PF_KIND_* number of the kind of plugin the bundle is built as"
+#endif
+
 namespace
 {
+
+/// The kind of plugin the bundle is built as.
+constexpr uint32_t cPF_Kind = PF_KIND;
+static_assert(cPF_Kind <= PF_KIND_MIDI_EFFECT, "PF_KIND is one of the PF_KIND_* numbers");
+/// An effect, with a main input element, as against a music device.
+constexpr bool cPF_Effect = cPF_Kind == PF_KIND_EFFECT || cPF_Kind == PF_KIND_MIDI_CONTROLLED_EFFECT;
+/// A unit whose output element carries audio: all but a MIDI effect.
+constexpr bool cPF_Audio = cPF_Kind != PF_KIND_MIDI_EFFECT;
 
 constexpr UInt32 cPF_MaxChannels = PF_MAX_CHANNELS;
 /// The longest name of a factory preset, in UTF-8 bytes with its nul.
@@ -60,9 +90,12 @@ constexpr size_t cPF_PresetNameBytes = 256;
 /// An infinite tail, as AU has none: an hour.
 constexpr Float64 cPF_InfiniteTailSeconds = 3600.0;
 constexpr size_t cPF_TextCapacity = 256;
+/// The room for the MIDI packets a render sends, in 4-byte words: a block's most events, each in a packet of its own,
+/// and its most system exclusive bytes. A render that sends more is given to the host in more than one list.
+constexpr size_t cPF_PacketListWords = (4096 * 16 + 65536 + 1024) / 4;
 
-/// The input element the key comes in on, for a plugin with a key input.
-constexpr AudioUnitElement cPF_KeyElement = 1;
+/// The input element the key comes in on, for a plugin with a key input: an effect's second, an instrument's only.
+constexpr AudioUnitElement cPF_KeyElement = cPF_Effect ? 1 : 0;
 
 /// The class info's key for plugframe's state.
 CFStringRef StateKey()
@@ -70,12 +103,31 @@ CFStringRef StateKey()
 	return CFSTR("PlugframeState");
 }
 
-/// The layouts, by number: the plugin's, without an instance.
-std::vector<uint32_t> Layouts()
+/// A pair of the plugin's main input and output layouts, by number, PF_LAYOUT_NONE for none.
+struct PF_Pair
 {
-	std::vector<uint32_t> layouts(plugframe_layouts(nullptr, 0));
-	plugframe_layouts(layouts.data(), static_cast<uint32_t>(layouts.size()));
-	return layouts;
+	uint32_t input{ PF_LAYOUT_NONE };
+	uint32_t output{ PF_LAYOUT_NONE };
+};
+
+/// The plugin's pairs, without an instance, in its order.
+std::vector<PF_Pair> Pairs()
+{
+	const uint32_t count = plugframe_buses(nullptr, nullptr, 0);
+	std::vector<uint32_t> inputs(count);
+	std::vector<uint32_t> outputs(count);
+	plugframe_buses(inputs.data(), outputs.data(), count);
+	std::vector<PF_Pair> pairs;
+	for (uint32_t index = 0; index < count; index++)
+		pairs.push_back(PF_Pair{ inputs[index], outputs[index] });
+	return pairs;
+}
+
+/// Adds layout to layouts, once, unless it is none.
+void AddLayout(std::vector<uint32_t>& layouts, uint32_t layout)
+{
+	if (layout != PF_LAYOUT_NONE && std::find(layouts.begin(), layouts.end(), layout) == layouts.end())
+		layouts.push_back(layout);
 }
 
 /// The channel layout tags an AU offers for layouts.
@@ -137,6 +189,29 @@ struct PF_ElementLayout
 	}
 };
 
+/// How the host set an element: the layout its channel layout tag's labels are, where it set a tag, and its channels.
+struct PF_Element
+{
+	bool tagged{ false };
+	PF_ElementLayout tag;
+	UInt32 channels{ 0 };
+
+	/// The element as layout, and its channels' order, where it matches it: its tag's, or, where the host set none, one
+	/// of as many channels, in plugframe's order. A layout of none where it does not.
+	[[nodiscard]] PF_ElementLayout As(uint32_t layout) const
+	{
+		if (tagged)
+			return tag.layout == layout ? tag : PF_ElementLayout{};
+		PF_ElementLayout found;
+		if (layout == PF_LAYOUT_NONE || plugframe_layout_channels(layout) != channels)
+			return found;
+		found.layout = layout;
+		for (UInt32 channel = 0; channel < PF_MAX_CHANNELS; channel++)
+			found.order[channel] = channel;
+		return found;
+	}
+};
+
 /// text as a CFString the caller owns; an empty one when it is not UTF-8.
 CFStringRef String(const char* text)
 {
@@ -148,38 +223,55 @@ CFStringRef String(const char* text)
 
 AUSDK_BEGIN_NO_RT_WARNINGS
 
-class PF_AU final : public ausdk::AUEffectBase
+/// What a unit of every kind does, on the SDK's base for its kind.
+template <class Base>
+class PF_Unit : public Base
 {
 public:
-	explicit PF_AU(AudioComponentInstance unit)
-		: AUEffectBase(unit, true)
-		, mPlugin(plugframe_new("AU", PF_KIND_EFFECT))
+	template <class... BaseArguments>
+	explicit PF_Unit(AudioComponentInstance unit, BaseArguments... arguments)
+		: Base(unit, arguments...)
+		, mPlugin(plugframe_new("AU", cPF_Kind))
 		, mSidechain(plugframe_sidechain())
-		, mLayouts(Layouts())
+		, mPairs(Pairs())
 	{
 		plugframe_glue_abi_12();
-		// The host fails to open the unit, rather than stopping, when the plugin panicked as it was made.
+		// The host fails to open the unit, rather than stopping, when the plugin panicked as it was made, or is another
+		// kind of plugin than the bundle.
 		ausdk::ThrowExceptionIf(mPlugin == nullptr, kAudioUnitErr_FailedInitialization);
-		for (const uint32_t layout : mLayouts)
-		{
-			const auto channels = static_cast<SInt16>(plugframe_layout_channels(layout));
-			if (std::none_of(mChannelInfo.begin(), mChannelInfo.end(),
-			                 [channels](const AUChannelInfo& info) { return info.inChannels == channels; }))
-				mChannelInfo.push_back(AUChannelInfo{ channels, channels });
-		}
-		mTags = Tags(mLayouts);
+		mSendsMIDI = (plugframe_shape() & PF_SHAPE_MIDI_OUTPUT) != 0;
+		std::vector<uint32_t> inputs;
+		std::vector<uint32_t> outputs;
 		mKeyLayouts = { PF_LAYOUT_MONO, PF_LAYOUT_STEREO };
-		for (const uint32_t layout : mLayouts)
-			if (std::find(mKeyLayouts.begin(), mKeyLayouts.end(), layout) == mKeyLayouts.end())
-				mKeyLayouts.push_back(layout);
+		for (const PF_Pair& pair : mPairs)
+		{
+			AddLayout(inputs, pair.input);
+			AddLayout(outputs, pair.output);
+			AddLayout(mKeyLayouts, pair.input);
+			AddLayout(mKeyLayouts, pair.output);
+			// A MIDI effect's output takes any channels, its audio silence: it says none.
+			if (pair.output == PF_LAYOUT_NONE)
+				continue;
+			const AUChannelInfo info{ static_cast<SInt16>(plugframe_layout_channels(pair.input)),
+				                      static_cast<SInt16>(plugframe_layout_channels(pair.output)) };
+			if (std::none_of(mChannelInfo.begin(), mChannelInfo.end(), [&info](const AUChannelInfo& each) {
+				    return each.inChannels == info.inChannels && each.outChannels == info.outChannels;
+			    }))
+				mChannelInfo.push_back(info);
+		}
+		mInputTags = Tags(inputs);
+		mOutputTags = Tags(outputs);
 		mKeyTags = Tags(mKeyLayouts);
+		if (mSendsMIDI)
+			mPackets.assign(cPF_PacketListWords, 0);
 		const UInt32 count = plugframe_parameter_count(mPlugin);
 		mIds.reserve(count);
 		for (UInt32 index = 0; index < count; index++)
 		{
 			const PfParameterInfo info = plugframe_parameter_info(mPlugin, index);
 			mIds.push_back(info.id);
-			Globals()->SetParameter(info.id, static_cast<AudioUnitParameterValue>(plugframe_parameter_value(mPlugin, index)));
+			this->Globals()->SetParameter(info.id,
+			                              static_cast<AudioUnitParameterValue>(plugframe_parameter_value(mPlugin, index)));
 		}
 		const UInt32 presets = plugframe_preset_count(mPlugin);
 		for (UInt32 index = 0; index < presets; index++)
@@ -193,7 +285,7 @@ public:
 		OnMain(mNotices, &Notices::Start);
 	}
 
-	~PF_AU() override
+	~PF_Unit() override
 	{
 		{
 			const std::lock_guard<std::recursive_mutex> held(mNotices->lock);
@@ -206,63 +298,40 @@ public:
 		plugframe_free(mPlugin);
 	}
 
-	PF_AU(const PF_AU&) = delete;
-	PF_AU(PF_AU&&) = delete;
-	PF_AU& operator=(const PF_AU&) = delete;
-	PF_AU& operator=(PF_AU&&) = delete;
+	PF_Unit(const PF_Unit&) = delete;
+	PF_Unit(PF_Unit&&) = delete;
+	PF_Unit& operator=(const PF_Unit&) = delete;
+	PF_Unit& operator=(PF_Unit&&) = delete;
 
-	/// The main elements in the plugin's default layout's channels, which the base makes stereo, and the key's element,
-	/// named for the host, once the base made the main ones.
+	/// The main elements in the channels of the plugin's default pair, which the base makes stereo, and the key's
+	/// element, named for the host, once the base made the main ones.
 	void CreateExtendedElements() override
 	{
-		const auto channels = static_cast<UInt32>(plugframe_layout_channels(plugframe_layout(mPlugin)));
-		for (ausdk::AUIOElement* const element : { static_cast<ausdk::AUIOElement*>(&Input(0)),
-		                                           static_cast<ausdk::AUIOElement*>(&Output(0)) })
-		{
-			AudioStreamBasicDescription format = element->GetStreamFormat();
+		const auto setChannels = [](ausdk::AUIOElement& element, UInt32 channels) {
+			AudioStreamBasicDescription format = element.GetStreamFormat();
 			format.mChannelsPerFrame = channels;
-			element->SetStreamFormat(format);
-		}
+			element.SetStreamFormat(format);
+		};
+		if constexpr (cPF_Effect)
+			setChannels(this->Input(0), plugframe_layout_channels(plugframe_input_layout(mPlugin)));
+		if constexpr (cPF_Audio)
+			setChannels(this->Output(0), plugframe_layout_channels(plugframe_layout(mPlugin)));
 		if (!mSidechain)
 			return;
-		SetNumberOfElements(kAudioUnitScope_Input, cPF_KeyElement + 1);
-		Input(cPF_KeyElement).SetName(CFSTR("Sidechain"));
+		if constexpr (cPF_Effect)
+			this->SetNumberOfElements(kAudioUnitScope_Input, cPF_KeyElement + 1);
+		this->Input(cPF_KeyElement).SetName(CFSTR("Sidechain"));
 	}
 
 	OSStatus Initialize() override
 	{
-		const OSStatus result = AUEffectBase::Initialize();
+		const OSStatus result = Base::Initialize();
 		if (result != noErr)
 			return result;
 		if (!SetUp())
 			return kAudioUnitErr_FormatNotSupported;
 		TellSetUpLatency(*this, mNotices->latencyToTell);
 		return noErr;
-	}
-
-	/// Sets processing up in the elements' layouts, holding the work lock; whether the plugin took them.
-	bool SetUp()
-	{
-		const std::lock_guard<std::recursive_mutex> work(mNotices->work);
-		// The input and the output have one layout, their channels in one order: a buffer processed in place is the same
-		// channel on both sides.
-		mLayout = LayoutOf(kAudioUnitScope_Input, 0, mLayouts);
-		mKeyLayout = mSidechain ? LayoutOf(kAudioUnitScope_Input, cPF_KeyElement, mKeyLayouts) : PF_ElementLayout{};
-		if (mLayout.layout == PF_LAYOUT_NONE || !mLayout.Same(LayoutOf(kAudioUnitScope_Output, 0, mLayouts)) ||
-		    (mSidechain && mKeyLayout.layout == PF_LAYOUT_NONE) ||
-		    !plugframe_prepare(mPlugin, GetSampleRate(), mLayout.layout, mLayout.layout, mKeyLayout.layout,
-		                       GetMaxFramesPerSlice()))
-			return false;
-		mChannels = plugframe_layout_channels(mLayout.layout);
-		const UInt32 keyChannels = plugframe_layout_channels(mKeyLayout.layout);
-		mKeyLayoutChannels = keyChannels;
-		for (UInt32 channel = 0; channel < keyChannels; channel++)
-			mKeyCopy[channel].assign(GetMaxFramesPerSlice(), 0.0F);
-		// The key's copies in plugframe's order.
-		for (UInt32 channel = 0; channel < keyChannels; channel++)
-			mKey[channel] = mKeyCopy[mKeyLayout.order[channel]].data();
-		mPrepared = true;
-		return true;
 	}
 
 	void Cleanup() override
@@ -272,13 +341,13 @@ public:
 			plugframe_stop(mPlugin);
 			mPrepared = false;
 		}
-		AUEffectBase::Cleanup();
+		Base::Cleanup();
 	}
 
 	/// The host's next render does not follow on from the last: the processor forgets what it holds.
 	OSStatus Reset(AudioUnitScope inScope, AudioUnitElement inElement) override
 	{
-		const OSStatus result = AUEffectBase::Reset(inScope, inElement);
+		const OSStatus result = Base::Reset(inScope, inElement);
 		const std::lock_guard<std::recursive_mutex> work(mNotices->work);
 		plugframe_reset(mPlugin);
 		return result;
@@ -290,24 +359,24 @@ public:
 		AudioUnitPropertyID inID, AudioUnitPropertyListenerProc inProc, void* inProcRefCon) override
 	{
 		const std::lock_guard<std::recursive_mutex> work(mNotices->work);
-		return AUEffectBase::AddPropertyListener(inID, inProc, inProcRefCon);
+		return Base::AddPropertyListener(inID, inProc, inProcRefCon);
 	}
 
 	OSStatus RemovePropertyListener(AudioUnitPropertyID inID, AudioUnitPropertyListenerProc inProc, void* inProcRefCon,
 	                                bool refConSpecified) override
 	{
 		std::unique_lock<std::recursive_mutex> work(mNotices->work);
-		const OSStatus result = AUEffectBase::RemovePropertyListener(inID, inProc, inProcRefCon, refConSpecified);
+		const OSStatus result = Base::RemovePropertyListener(inID, inProc, inProcRefCon, refConSpecified);
 		if (pthread_main_np() == 0)
 			mNotices->called.wait(work, [&] {
-				const Notices::Call& call = mNotices->call;
+				const typename Notices::Call& call = mNotices->call;
 				return !call.on || call.id != inID || call.proc != inProc ||
 				       (refConSpecified && call.refCon != inProcRefCon);
 			});
 		return result;
 	}
 
-	/// The channels of each of the plugin's layouts, as many in as out.
+	/// The channels of each of the plugin's pairs: none in for an instrument; nothing for a MIDI effect.
 	UInt32 SupportedNumChannels(const AUChannelInfo** outInfo) override
 	{
 		if (outInfo)
@@ -315,19 +384,27 @@ public:
 		return static_cast<UInt32>(mChannelInfo.size());
 	}
 
-	/// The tags of the layouts each element takes: the main ones the plugin's, the key's mono, stereo and the plugin's.
+	/// The tags of the layouts each element takes: the main ones those of their side of the plugin's pairs, the key's
+	/// mono, stereo and those of the pairs.
 	std::vector<AudioChannelLayoutTag> GetChannelLayoutTags(AudioUnitScope inScope, AudioUnitElement inElement) override
 	{
 		if (mSidechain && inScope == kAudioUnitScope_Input && inElement == cPF_KeyElement)
 			return mKeyTags;
-		if ((inScope == kAudioUnitScope_Input || inScope == kAudioUnitScope_Output) && inElement == 0)
-			return mTags;
-		return AUEffectBase::GetChannelLayoutTags(inScope, inElement);
+		if (cPF_Effect && inScope == kAudioUnitScope_Input && inElement == 0)
+			return mInputTags;
+		if (cPF_Audio && inScope == kAudioUnitScope_Output && inElement == 0)
+			return mOutputTags;
+		return Base::GetChannelLayoutTags(inScope, inElement);
+	}
+
+	bool StreamFormatWritable(AudioUnitScope /*scope*/, AudioUnitElement /*element*/) override
+	{
+		return !this->IsInitialized();
 	}
 
 	Float64 GetLatency() AUSDK_RTSAFE override
 	{
-		return static_cast<Float64>(plugframe_latency(mPlugin)) / GetSampleRate();
+		return static_cast<Float64>(plugframe_latency(mPlugin)) / SampleRate();
 	}
 
 	bool SupportsTail() AUSDK_RTSAFE override { return true; }
@@ -335,14 +412,14 @@ public:
 	Float64 GetTailTime() AUSDK_RTSAFE override
 	{
 		const int64_t tail = plugframe_tail(mPlugin);
-		return tail < 0 ? cPF_InfiniteTailSeconds : static_cast<Float64>(tail) / GetSampleRate();
+		return tail < 0 ? cPF_InfiniteTailSeconds : static_cast<Float64>(tail) / SampleRate();
 	}
 
 	OSStatus GetParameterList(AudioUnitScope inScope, AudioUnitParameterID* outParameterList,
 	                          UInt32& outNumParameters) override
 	{
 		if (inScope != kAudioUnitScope_Global)
-			return AUEffectBase::GetParameterList(inScope, outParameterList, outNumParameters);
+			return Base::GetParameterList(inScope, outParameterList, outNumParameters);
 		outNumParameters = static_cast<UInt32>(mIds.size());
 		if (outParameterList)
 			std::copy(mIds.begin(), mIds.end(), outParameterList);
@@ -358,10 +435,10 @@ public:
 		const PfParameterInfo info = plugframe_parameter_info(mPlugin, static_cast<uint32_t>(index));
 		std::array<char, cPF_TextCapacity> text{};
 		plugframe_parameter_label(mPlugin, static_cast<uint32_t>(index), PF_LABEL_NAME, text.data(), text.size());
-		FillInParameterName(outParameterInfo, String(text.data()), true);
+		ausdk::AUBase::FillInParameterName(outParameterInfo, String(text.data()), true);
 		const uint32_t group = plugframe_parameter_group(mPlugin, static_cast<uint32_t>(index));
 		if (group != 0)
-			HasClump(outParameterInfo, group);
+			ausdk::AUBase::HasClump(outParameterInfo, group);
 		outParameterInfo.flags |= kAudioUnitParameterFlag_IsReadable | kAudioUnitParameterFlag_IsWritable;
 		if (!info.choice && !info.toggle)
 			outParameterInfo.flags |= kAudioUnitParameterFlag_ValuesHaveStrings;
@@ -420,7 +497,7 @@ public:
 	OSStatus SetParameter(AudioUnitParameterID inID, AudioUnitScope inScope, AudioUnitElement inElement,
 	                      AudioUnitParameterValue inValue, UInt32 inBufferOffsetInFrames) override
 	{
-		const OSStatus result = AUEffectBase::SetParameter(inID, inScope, inElement, inValue, inBufferOffsetInFrames);
+		const OSStatus result = Base::SetParameter(inID, inScope, inElement, inValue, inBufferOffsetInFrames);
 		const int index = IndexOf(inScope, inID);
 		if (result == noErr && index >= 0 &&
 		    plugframe_set_parameter_at(mPlugin, static_cast<uint32_t>(index), inValue, inBufferOffsetInFrames))
@@ -489,6 +566,7 @@ public:
 			switch (inID)
 			{
 				case kAudioUnitProperty_OfflineRender:
+				case kAudioUnitProperty_BypassEffect:
 					outDataSize = sizeof(UInt32);
 					outWritable = true;
 					return noErr;
@@ -508,10 +586,22 @@ public:
 					outDataSize = sizeof(AudioUnitParameterValueFromString);
 					outWritable = false;
 					return noErr;
+				case kAudioUnitProperty_MIDIOutputCallbackInfo:
+					if (!mSendsMIDI)
+						return kAudioUnitErr_InvalidProperty;
+					outDataSize = sizeof(CFArrayRef);
+					outWritable = false;
+					return noErr;
+				case kAudioUnitProperty_MIDIOutputCallback:
+					if (!mSendsMIDI)
+						return kAudioUnitErr_InvalidProperty;
+					outDataSize = sizeof(AUMIDIOutputCallbackStruct);
+					outWritable = true;
+					return noErr;
 				default: break;
 			}
 		}
-		return AUEffectBase::GetPropertyInfo(inID, inScope, inElement, outDataSize, outWritable);
+		return Base::GetPropertyInfo(inID, inScope, inElement, outDataSize, outWritable);
 	}
 
 	OSStatus GetProperty(AudioUnitPropertyID inID, AudioUnitScope inScope, AudioUnitElement inElement,
@@ -525,6 +615,12 @@ public:
 				{
 					const UInt32 offline = mOffline ? 1 : 0;
 					std::memcpy(outData, &offline, sizeof(offline));
+					return noErr;
+				}
+				case kAudioUnitProperty_BypassEffect:
+				{
+					const UInt32 bypassed = mBypassed.load(std::memory_order_relaxed) ? 1 : 0;
+					std::memcpy(outData, &bypassed, sizeof(bypassed));
 					return noErr;
 				}
 				case kAudioUnitProperty_CocoaUI:
@@ -574,10 +670,23 @@ public:
 					std::memcpy(outData, &asked, sizeof(asked));
 					return noErr;
 				}
+				case kAudioUnitProperty_MIDIOutputCallbackInfo:
+				{
+					if (!mSendsMIDI)
+						return kAudioUnitErr_InvalidProperty;
+					// The host releases the names.
+					CFStringRef name = CFSTR("MIDI Out");
+					CFArrayRef const names =
+						CFArrayCreate(nullptr, reinterpret_cast<const void**>(&name), 1, &kCFTypeArrayCallBacks);
+					if (!names)
+						return kAudio_MemFullError;
+					std::memcpy(outData, &names, sizeof(names));
+					return noErr;
+				}
 				default: break;
 			}
 		}
-		return AUEffectBase::GetProperty(inID, inScope, inElement, outData);
+		return Base::GetProperty(inID, inScope, inElement, outData);
 	}
 
 	OSStatus SetProperty(AudioUnitPropertyID inID, AudioUnitScope inScope, AudioUnitElement inElement,
@@ -593,25 +702,36 @@ public:
 			plugframe_set_offline(mPlugin, mOffline);
 			return noErr;
 		}
-		// The bypass is set here rather than by the base class, which resets the unit as the bypass ends: plugframe's
-		// processor runs while bypassed, so that it is ready, with its audio, when the bypass ends. The editor bypasses
-		// the unit through this property too: the host's listeners hear of it.
+		// The bypass is set here rather than by the effect base, which resets the unit as the bypass ends and which a
+		// music device does not have: plugframe's processor runs while bypassed, so that it is ready, with its audio,
+		// when the bypass ends. The editor bypasses the unit through this property too: the host's listeners hear of it.
 		if (inScope == kAudioUnitScope_Global && inID == kAudioUnitProperty_BypassEffect)
 		{
 			if (inDataSize < sizeof(UInt32))
 				return kAudioUnitErr_InvalidPropertyValue;
 			UInt32 bypassed = 0;
 			std::memcpy(&bypassed, inData, sizeof(bypassed));
-			SetBypassEffect(bypassed != 0);
-			PropertyChanged(kAudioUnitProperty_BypassEffect, kAudioUnitScope_Global, 0);
+			mBypassed.store(bypassed != 0, std::memory_order_relaxed);
+			this->PropertyChanged(kAudioUnitProperty_BypassEffect, kAudioUnitScope_Global, 0);
 			return noErr;
 		}
-		return AUEffectBase::SetProperty(inID, inScope, inElement, inData, inDataSize);
+		if (inScope == kAudioUnitScope_Global && inID == kAudioUnitProperty_MIDIOutputCallback && mSendsMIDI)
+		{
+			if (inDataSize < sizeof(AUMIDIOutputCallbackStruct))
+				return kAudioUnitErr_InvalidPropertyValue;
+			AUMIDIOutputCallbackStruct callback{};
+			std::memcpy(&callback, inData, sizeof(callback));
+			// The render reads the callback after its user data.
+			mMIDIOutputUserData.store(callback.userData, std::memory_order_relaxed);
+			mMIDIOutput.store(callback.midiOutputCallback, std::memory_order_release);
+			return noErr;
+		}
+		return Base::SetProperty(inID, inScope, inElement, inData, inDataSize);
 	}
 
 	OSStatus SaveState(CFPropertyListRef* outData) override
 	{
-		const OSStatus result = AUEffectBase::SaveState(outData);
+		const OSStatus result = Base::SaveState(outData);
 		if (result != noErr)
 			return result;
 		const PfBytes bytes = plugframe_save(mPlugin, false);
@@ -638,7 +758,7 @@ public:
 		if (!*classInfo)
 			return kAudio_MemFullError;
 		CFDictionaryRemoveValue(*classInfo, CFSTR(kAUPresetDataKey));
-		const OSStatus result = AUEffectBase::RestoreState(*classInfo);
+		const OSStatus result = Base::RestoreState(*classInfo);
 		if (result != noErr)
 			return result;
 		const auto* const state =
@@ -678,7 +798,7 @@ public:
 		    !plugframe_apply_preset(mPlugin, static_cast<uint32_t>(index)))
 			return kAudioUnitErr_InvalidPropertyValue;
 		TakeValues(true);
-		SetAFactoryPresetAsCurrent(mPresets[static_cast<size_t>(index)]);
+		this->SetAFactoryPresetAsCurrent(mPresets[static_cast<size_t>(index)]);
 		return noErr;
 	}
 
@@ -686,89 +806,181 @@ public:
 	bool ValidFormat(AudioUnitScope inScope, AudioUnitElement inElement,
 	                 const AudioStreamBasicDescription& inNewFormat) override
 	{
-		if (inScope == kAudioUnitScope_Input && inElement == cPF_KeyElement &&
+		if (mSidechain && inScope == kAudioUnitScope_Input && inElement == cPF_KeyElement &&
 		    std::none_of(mKeyLayouts.begin(), mKeyLayouts.end(), [&inNewFormat](uint32_t layout) {
 			    return plugframe_layout_channels(layout) == inNewFormat.mChannelsPerFrame;
 		    }))
 			return false;
-		return AUEffectBase::ValidFormat(inScope, inElement, inNewFormat);
-	}
-
-	/// Pulls the key, where the host feeds the key's element, and copies it before the base pulls the main input and
-	/// processes: a host may render the main input into the buffers it gave the key.
-	OSStatus Render(AudioUnitRenderActionFlags& ioActionFlags, const AudioTimeStamp& inTimeStamp,
-	                UInt32 nFrames) AUSDK_RTSAFE override
-	{
-		mKeyChannels = 0;
-		if (mSidechain)
-		{
-			ausdk::AUInputElement& key = Input(cPF_KeyElement);
-			// The key's flags are its own: a silent key says nothing of the output.
-			AudioUnitRenderActionFlags flags = 0;
-			if (key.IsActive() && key.PullInput(flags, inTimeStamp, cPF_KeyElement, nFrames) == noErr)
-			{
-				const AudioBufferList& buffers = key.GetBufferList();
-				const UInt32 channels = mKeyLayoutChannels;
-				if (buffers.mNumberBuffers == channels)
-				{
-					// Copied in the element's order; mKey has them in plugframe's.
-					for (UInt32 channel = 0; channel < channels; channel++)
-						std::memcpy(mKeyCopy[channel].data(), buffers.mBuffers[channel].mData, nFrames * sizeof(float));
-					mKeyChannels = channels;
-				}
-			}
-		}
-		return AUEffectBase::Render(ioActionFlags, inTimeStamp, nFrames);
-	}
-
-	OSStatus ProcessBufferLists(AudioUnitRenderActionFlags& /*ioActionFlags*/, const AudioBufferList& inBuffer,
-	                            AudioBufferList& outBuffer, UInt32 inFramesToProcess) AUSDK_RTSAFE override
-	{
-		const UInt32 channels = mChannels;
-		if (inBuffer.mNumberBuffers != channels || outBuffer.mNumberBuffers != channels)
-			return kAudioUnitErr_FormatNotSupported;
-		plugframe_set_bypass(mPlugin, IsBypassEffect());
-		// In plugframe's order: the element's channel each of the layout's is.
-		std::array<const float*, cPF_MaxChannels> inputs{};
-		std::array<float*, cPF_MaxChannels> outputs{};
-		for (UInt32 channel = 0; channel < channels; channel++)
-		{
-			const uint32_t theirs = mLayout.order[channel];
-			inputs[channel] = static_cast<const float*>(inBuffer.mBuffers[theirs].mData);
-			outputs[channel] = static_cast<float*>(outBuffer.mBuffers[theirs].mData);
-		}
-		plugframe_process(mPlugin, inputs.data(), channels, outputs.data(), channels, inFramesToProcess,
-		                  mKeyChannels > 0 ? mKey.data() : nullptr, mKeyChannels, Transport());
-		return noErr;
+		return Base::ValidFormat(inScope, inElement, inNewFormat);
 	}
 
 protected:
-	/// plugframe bypasses itself, keeping the latency.
-	bool ShouldBypassEffect() AUSDK_RTSAFE override { return false; }
+	/// The sample rate of the output's format, which every kind has.
+	Float64 SampleRate() AUSDK_RTSAFE { return this->Output(0).GetStreamFormat().mSampleRate; }
+
+	/// Pulls the key, where the host feeds the key's element, and copies it, before the main input is pulled and the
+	/// block processed: a host may render the main input into the buffers it gave the key. Notes the render's time
+	/// stamp, for the MIDI the block sends.
+	void BeginRender(const AudioTimeStamp& inTimeStamp, UInt32 nFrames) AUSDK_RTSAFE
+	{
+		mTimeStamp = inTimeStamp;
+		mKeyChannels = 0;
+		if (!mSidechain)
+			return;
+		ausdk::AUInputElement& key = this->Input(cPF_KeyElement);
+		// The key's flags are its own: a silent key says nothing of the output.
+		AudioUnitRenderActionFlags flags = 0;
+		if (key.IsActive() && key.PullInput(flags, inTimeStamp, cPF_KeyElement, nFrames) == noErr)
+		{
+			const AudioBufferList& buffers = key.GetBufferList();
+			const UInt32 channels = mKeyLayoutChannels;
+			if (buffers.mNumberBuffers == channels)
+			{
+				// Copied in the element's order; mKey has them in plugframe's.
+				for (UInt32 channel = 0; channel < channels; channel++)
+					std::memcpy(mKeyCopy[channel].data(), buffers.mBuffers[channel].mData, nFrames * sizeof(float));
+				mKeyChannels = channels;
+			}
+		}
+	}
+
+	/// Processes a block of frames frames: the inputs, of input channels, in plugframe's order, and the outputs, of
+	/// output channels, in place; then gives the host the MIDI the block sent.
+	void Process(const float* const* inputs, UInt32 inputChannels, float* const* outputs, UInt32 outputChannels,
+	             UInt32 frames) AUSDK_RTSAFE
+	{
+		plugframe_set_bypass(mPlugin, mBypassed.load(std::memory_order_relaxed));
+		plugframe_process(mPlugin, inputs, inputChannels, outputs, outputChannels, frames,
+		                  mKeyChannels > 0 ? mKey.data() : nullptr, mKeyChannels, Transport());
+		if (mSendsMIDI)
+			SendMIDI();
+	}
+
+	/// Puts a MIDI event a block sent at the end of a list, the list given to the host first when it is full; on the
+	/// render thread.
+	static void SendEvent(void* context, uint32_t offset, const uint8_t* data, size_t len) noexcept
+	{
+		auto& unit = *static_cast<PF_Unit*>(context);
+		auto* const list = reinterpret_cast<MIDIPacketList*>(unit.mPackets.data());
+		const ByteCount size = unit.mPackets.size() * sizeof(UInt32);
+		MIDIPacket* packet = MIDIPacketListAdd(list, size, unit.mPacket, offset, len, data);
+		if (!packet && list->numPackets > 0)
+		{
+			unit.GiveMIDI(*list);
+			unit.mPacket = MIDIPacketListInit(list);
+			packet = MIDIPacketListAdd(list, size, unit.mPacket, offset, len, data);
+		}
+		// An event larger than a packet takes is left out.
+		if (packet)
+			unit.mPacket = packet;
+	}
+
+	/// Gives the host the MIDI events the block sent, through the callback it set, if any; on the render thread.
+	void SendMIDI() AUSDK_RTSAFE
+	{
+		if (!mMIDIOutput.load(std::memory_order_acquire))
+			return;
+		auto* const list = reinterpret_cast<MIDIPacketList*>(mPackets.data());
+		mPacket = MIDIPacketListInit(list);
+		plugframe_output_midi(mPlugin, PfMidiSender{ this, &PF_Unit::SendEvent });
+		if (list->numPackets > 0)
+			GiveMIDI(*list);
+	}
+
+	/// Calls the host's MIDI output callback with list, the time stamp the render's, each packet's the frame it comes at.
+	void GiveMIDI(const MIDIPacketList& list) AUSDK_RTSAFE
+	{
+		const AUMIDIOutputCallback callback = mMIDIOutput.load(std::memory_order_acquire);
+		if (callback)
+			callback(mMIDIOutputUserData.load(std::memory_order_relaxed), &mTimeStamp, 0, &list);
+	}
+
+	PfPlugin* const mPlugin;
+	/// The plugin takes a key input, on the key's element.
+	const bool mSidechain;
+	/// The plugin's pairs of main input and output layouts.
+	const std::vector<PF_Pair> mPairs;
+	/// The layouts the key's element takes: mono, stereo and those of the pairs.
+	std::vector<uint32_t> mKeyLayouts;
+	/// The channels of each of the plugin's pairs, and the tags of the layouts each element takes.
+	std::vector<AUChannelInfo> mChannelInfo;
+	std::vector<AudioChannelLayoutTag> mInputTags;
+	std::vector<AudioChannelLayoutTag> mOutputTags;
+	std::vector<AudioChannelLayoutTag> mKeyTags;
+	/// The layouts processing is set up in, of the input and the output, and their channels, none for none.
+	PF_ElementLayout mInputLayout;
+	PF_ElementLayout mOutputLayout;
+	UInt32 mInputChannels{ 0 };
+	UInt32 mOutputChannels{ 0 };
 
 private:
-	/// The layout the host gave the element of scope, and its channels' order: the one its channel layout tag's labels are,
-	/// or, where the host set none, the first of layouts with as many channels, in plugframe's order.
-	PF_ElementLayout LayoutOf(AudioUnitScope scope, AudioUnitElement element, const std::vector<uint32_t>& layouts)
+	/// Sets processing up in the first of the plugin's pairs the elements match, holding the work lock; whether the
+	/// plugin took it.
+	bool SetUp()
 	{
-		PF_ElementLayout found;
-		ausdk::AUIOElement& io = IOElement(scope, element);
+		const std::lock_guard<std::recursive_mutex> work(mNotices->work);
+		const PF_Element input = cPF_Effect ? ElementOf(kAudioUnitScope_Input, 0) : PF_Element{};
+		const PF_Element output = cPF_Audio ? ElementOf(kAudioUnitScope_Output, 0) : PF_Element{};
+		const PF_Pair* chosen = nullptr;
+		for (const PF_Pair& pair : mPairs)
+		{
+			const PF_ElementLayout in = input.As(pair.input);
+			const PF_ElementLayout out = output.As(pair.output);
+			if (in.layout != pair.input || out.layout != pair.output)
+				continue;
+			// A pair of one layout is processed in place: a buffer is the same channel on both sides.
+			if (pair.input != PF_LAYOUT_NONE && pair.input == pair.output && !in.Same(out))
+				continue;
+			mInputLayout = in;
+			mOutputLayout = out;
+			chosen = &pair;
+			break;
+		}
+		mKeyLayout = PF_ElementLayout{};
+		if (mSidechain)
+		{
+			const PF_Element key = ElementOf(kAudioUnitScope_Input, cPF_KeyElement);
+			for (const uint32_t layout : mKeyLayouts)
+			{
+				mKeyLayout = key.As(layout);
+				if (mKeyLayout.layout != PF_LAYOUT_NONE)
+					break;
+			}
+		}
+		if (!chosen || (mSidechain && mKeyLayout.layout == PF_LAYOUT_NONE) ||
+		    !plugframe_prepare(mPlugin, SampleRate(), chosen->input, chosen->output, mKeyLayout.layout,
+		                       this->GetMaxFramesPerSlice()))
+			return false;
+		mInputChannels = plugframe_layout_channels(chosen->input);
+		mOutputChannels = plugframe_layout_channels(chosen->output);
+		// An input of another layout than the output's is read apart from it, and has buffers of its own.
+		if constexpr (cPF_Effect)
+			if (chosen->input != chosen->output)
+				this->SetProcessesInPlace(false);
+		const UInt32 keyChannels = plugframe_layout_channels(mKeyLayout.layout);
+		mKeyLayoutChannels = keyChannels;
+		for (UInt32 channel = 0; channel < keyChannels; channel++)
+			mKeyCopy[channel].assign(this->GetMaxFramesPerSlice(), 0.0F);
+		// The key's copies in plugframe's order.
+		for (UInt32 channel = 0; channel < keyChannels; channel++)
+			mKey[channel] = mKeyCopy[mKeyLayout.order[channel]].data();
+		mPrepared = true;
+		return true;
+	}
+
+	/// How the host set the element of scope.
+	PF_Element ElementOf(AudioUnitScope scope, AudioUnitElement element)
+	{
+		PF_Element found;
+		ausdk::AUIOElement& io = this->IOElement(scope, element);
+		found.channels = io.GetStreamFormat().mChannelsPerFrame;
 		if (io.ChannelLayout().IsValid())
 		{
 			const std::vector<uint32_t> labels = Labels(io.ChannelLayout().Tag());
-			found.layout =
-				plugframe_au_layout(labels.data(), static_cast<uint32_t>(labels.size()), found.order.data());
-			return found;
+			found.tagged = true;
+			found.tag.layout =
+				plugframe_au_layout(labels.data(), static_cast<uint32_t>(labels.size()), found.tag.order.data());
 		}
-		const UInt32 channels = io.GetStreamFormat().mChannelsPerFrame;
-		for (const uint32_t layout : layouts)
-			if (plugframe_layout_channels(layout) == channels)
-			{
-				found.layout = layout;
-				break;
-			}
-		for (UInt32 channel = 0; channel < PF_MAX_CHANNELS; channel++)
-			found.order[channel] = channel;
 		return found;
 	}
 
@@ -778,11 +990,11 @@ private:
 	{
 		for (size_t index = 0; index < mIds.size(); index++)
 		{
-			Globals()->SetParameter(mIds[index], static_cast<AudioUnitParameterValue>(
-			                                         plugframe_parameter_value(mPlugin, static_cast<uint32_t>(index))));
+			this->Globals()->SetParameter(mIds[index], static_cast<AudioUnitParameterValue>(plugframe_parameter_value(
+														   mPlugin, static_cast<uint32_t>(index))));
 			if (notify)
 			{
-				const AudioUnitParameter parameter{ GetComponentInstance(), mIds[index], kAudioUnitScope_Global, 0 };
+				const AudioUnitParameter parameter{ this->GetComponentInstance(), mIds[index], kAudioUnitScope_Global, 0 };
 				AUParameterListenerNotify(nullptr, nullptr, &parameter);
 			}
 		}
@@ -804,7 +1016,7 @@ private:
 	void CheckLatency()
 	{
 		if (UpdateLatency())
-			PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
+			this->PropertyChanged(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
 	}
 
 	/// The latency the parameters give, made the processor's, holding the work lock; whether it changed. An AU host
@@ -821,6 +1033,8 @@ private:
 	}
 
 	struct Notices;
+	using PropertyListener = ausdk::AUBase::PropertyListener;
+	using PropertyListeners = ausdk::AUBase::PropertyListeners;
 
 	/// On the main thread, at each tick of the timer, unless a call that holds the work lock is under way: tells the host
 	/// what the plugin told, and what changed off the main thread, the latency and the tail. The plugin's work and the
@@ -847,9 +1061,9 @@ private:
 				changed[count++] = kAudioUnitProperty_ClassInfo;
 			if (count == 0)
 				return;
-			listeners = GetPropertyListeners();
+			listeners = this->GetPropertyListeners();
 		}
-		const AudioComponentInstance unit = GetComponentInstance();
+		const AudioComponentInstance unit = this->GetComponentInstance();
 		for (size_t index = 0; index < count; index++)
 			for (const PropertyListener& listener : listeners)
 			{
@@ -859,12 +1073,13 @@ private:
 					const std::lock_guard<std::recursive_mutex> work(notices.work);
 					if (!Listens(listener))
 						continue;
-					notices.call = Notices::Call{ true, listener.propertyID, listener.listenerProc, listener.listenerRefCon };
+					notices.call =
+						typename Notices::Call{ true, listener.propertyID, listener.listenerProc, listener.listenerRefCon };
 				}
 				listener.listenerProc(listener.listenerRefCon, unit, changed[index], kAudioUnitScope_Global, 0);
 				{
 					const std::lock_guard<std::recursive_mutex> work(notices.work);
-					notices.call = Notices::Call{};
+					notices.call = typename Notices::Call{};
 				}
 				notices.called.notify_all();
 				if (notices.owner != this)
@@ -876,7 +1091,7 @@ private:
 	bool Listens(const PropertyListener& listener)
 	{
 		const std::lock_guard<std::recursive_mutex> work(mNotices->work);
-		const PropertyListeners& now = GetPropertyListeners();
+		const PropertyListeners& now = this->GetPropertyListeners();
 		return std::any_of(now.begin(), now.end(), [&](const PropertyListener& kept) {
 			return kept.propertyID == listener.propertyID && kept.listenerProc == listener.listenerProc &&
 			       kept.listenerRefCon == listener.listenerRefCon;
@@ -902,7 +1117,7 @@ private:
 		Call call;
 		/// Told as a call of the timer's ends.
 		std::condition_variable_any called;
-		PF_AU* owner{ nullptr };
+		PF_Unit* owner{ nullptr };
 		PfTimer* timer{ nullptr };
 		/// Set where processing was set up off the main thread, for the timer to tell the host its latency.
 		std::atomic<bool> latencyToTell{ false };
@@ -969,7 +1184,7 @@ private:
 	PfTransport Transport()
 	{
 		PfTransport transport{};
-		const HostCallbackInfo& callbacks = GetHostCallbackInfo();
+		const HostCallbackInfo& callbacks = this->GetHostCallbackInfo();
 		if (callbacks.beatAndTempoProc)
 		{
 			Float64 beat = 0.0;
@@ -1029,19 +1244,7 @@ private:
 		return transport;
 	}
 
-	PfPlugin* const mPlugin;
-	/// The plugin takes a key input, on the key's element.
-	const bool mSidechain;
-	/// The layouts the main elements take, the plugin's, and the key's: mono, stereo and the plugin's.
-	const std::vector<uint32_t> mLayouts;
-	std::vector<uint32_t> mKeyLayouts;
-	/// The channels of each of the plugin's layouts, as many in as out, and the tags of the layouts each element takes.
-	std::vector<AUChannelInfo> mChannelInfo;
-	std::vector<AudioChannelLayoutTag> mTags;
-	std::vector<AudioChannelLayoutTag> mKeyTags;
-	/// The layout processing is set up in, of the input and the output, and its channels; the key's layout.
-	PF_ElementLayout mLayout;
-	UInt32 mChannels{ 0 };
+	/// The key's layout, and its channels.
 	PF_ElementLayout mKeyLayout;
 	UInt32 mKeyLayoutChannels{ 0 };
 	/// The key as the host gave it in this render, in its element's order, held in buffers of the slice's most frames.
@@ -1056,6 +1259,18 @@ private:
 	std::vector<AUPreset> mPresets;
 	/// The host renders offline.
 	bool mOffline{ false };
+	/// The host bypasses the unit.
+	std::atomic<bool> mBypassed{ false };
+	/// The plugin sends notes and MIDI: the unit has a MIDI output.
+	bool mSendsMIDI{ false };
+	/// The callback the host takes the MIDI output by, and what it is called with; none until the host sets one.
+	std::atomic<AUMIDIOutputCallback> mMIDIOutput{ nullptr };
+	std::atomic<void*> mMIDIOutputUserData{ nullptr };
+	/// The packets the render sends the host, made before rendering, and the last packet in them.
+	std::vector<UInt32> mPackets;
+	MIDIPacket* mPacket{ nullptr };
+	/// The time stamp of the render under way.
+	AudioTimeStamp mTimeStamp{};
 	/// Cleared where a parameter that changes the latency was set off the main thread, for the timer to check it.
 	std::atomic<bool> mLatencyChecked{ true };
 	/// Processing is set up, from a set-up the plugin took to the cleanup; under the work lock.
@@ -1063,6 +1278,165 @@ private:
 	std::shared_ptr<Notices> mNotices{ std::make_shared<Notices>() };
 };
 
+/// An effect, on the SDK's effect base or MIDI effect base, which pulls the input and processes it into the output: in
+/// place for a pair of one layout, and apart for a pair of two.
+template <class Base>
+class PF_Effect : public PF_Unit<Base>
+{
+public:
+	explicit PF_Effect(AudioComponentInstance unit)
+		: PF_Unit<Base>(unit, true)
+	{
+	}
+
+	OSStatus Render(AudioUnitRenderActionFlags& ioActionFlags, const AudioTimeStamp& inTimeStamp,
+	                UInt32 nFrames) AUSDK_RTSAFE override
+	{
+		this->BeginRender(inTimeStamp, nFrames);
+		return Base::Render(ioActionFlags, inTimeStamp, nFrames);
+	}
+
+	OSStatus ProcessBufferLists(AudioUnitRenderActionFlags& /*ioActionFlags*/, const AudioBufferList& inBuffer,
+	                            AudioBufferList& outBuffer, UInt32 inFramesToProcess) AUSDK_RTSAFE override
+	{
+		const UInt32 inputChannels = this->mInputChannels;
+		const UInt32 outputChannels = this->mOutputChannels;
+		if (inBuffer.mNumberBuffers != inputChannels || outBuffer.mNumberBuffers != outputChannels)
+			return kAudioUnitErr_FormatNotSupported;
+		// In plugframe's order: the element's channel each of the layout's is.
+		std::array<const float*, cPF_MaxChannels> inputs{};
+		std::array<float*, cPF_MaxChannels> outputs{};
+		for (UInt32 channel = 0; channel < inputChannels; channel++)
+			inputs[channel] = static_cast<const float*>(inBuffer.mBuffers[this->mInputLayout.order[channel]].mData);
+		for (UInt32 channel = 0; channel < outputChannels; channel++)
+			outputs[channel] = static_cast<float*>(outBuffer.mBuffers[this->mOutputLayout.order[channel]].mData);
+		this->Process(inputs.data(), inputChannels, outputs.data(), outputChannels, inFramesToProcess);
+		return noErr;
+	}
+
+protected:
+	/// plugframe bypasses itself, keeping the latency.
+	bool ShouldBypassEffect() AUSDK_RTSAFE override { return false; }
+};
+
+/// An instrument or a MIDI effect, on the SDK's music device base, which renders its output without an input: an
+/// instrument's audio, a MIDI effect's silence.
+template <class Base>
+class PF_Device : public PF_Unit<Base>
+{
+public:
+	explicit PF_Device(AudioComponentInstance unit)
+		: PF_Unit<Base>(unit, plugframe_sidechain() ? 1U : 0U, 1U)
+	{
+	}
+
+	OSStatus Render(AudioUnitRenderActionFlags& ioActionFlags, const AudioTimeStamp& inTimeStamp,
+	                UInt32 nFrames) AUSDK_RTSAFE override
+	{
+		this->BeginRender(inTimeStamp, nFrames);
+		AudioBufferList& buffers = AUSDK_UnwrapOrReturnError(this->Output(0).GetBufferListOrError());
+		if constexpr (!cPF_Audio)
+		{
+			for (UInt32 buffer = 0; buffer < buffers.mNumberBuffers; buffer++)
+				std::memset(buffers.mBuffers[buffer].mData, 0, buffers.mBuffers[buffer].mDataByteSize);
+			ioActionFlags |= kAudioUnitRenderAction_OutputIsSilence;
+			this->Process(nullptr, 0, nullptr, 0, nFrames);
+			return noErr;
+		}
+		const UInt32 channels = this->mOutputChannels;
+		if (buffers.mNumberBuffers != channels)
+			return kAudioUnitErr_FormatNotSupported;
+		std::array<float*, cPF_MaxChannels> outputs{};
+		for (UInt32 channel = 0; channel < channels; channel++)
+			outputs[channel] = static_cast<float*>(buffers.mBuffers[this->mOutputLayout.order[channel]].mData);
+		this->Process(nullptr, 0, outputs.data(), channels, nFrames);
+		return noErr;
+	}
+};
+
+/// A unit that takes notes and MIDI, on a base with the SDK's MIDI dispatch: each channel message goes to the plugin at
+/// its offset in the next render, and each system exclusive message at its start. Other system messages are not the
+/// plugin's.
+template <class Unit>
+class PF_MIDIInput : public Unit
+{
+public:
+	using Unit::Unit;
+
+	/// A note the host starts through the music device call, on the channel of its group: its key the pitch rounded,
+	/// which the note's id is, and its velocity at least 1, so that it starts.
+	OSStatus StartNote(MusicDeviceInstrumentID /*inInstrument*/, MusicDeviceGroupID inGroupID,
+	                   NoteInstanceID* outNoteInstanceID, UInt32 inOffsetSampleFrame,
+	                   const MusicDeviceNoteParams& inParams) AUSDK_RTSAFE override
+	{
+		if (!this->IsInitialized())
+			return kAudioUnitErr_Uninitialized;
+		const auto key = static_cast<UInt8>(std::clamp(std::lround(inParams.mPitch), 0L, 127L));
+		const auto velocity = static_cast<UInt8>(std::clamp(std::lround(inParams.mVelocity), 1L, 127L));
+		if (outNoteInstanceID)
+			*outNoteInstanceID = key;
+		const std::array<uint8_t, 3> bytes{ static_cast<uint8_t>(0x90U | (inGroupID & 0x0FU)), key, velocity };
+		plugframe_push_midi(this->mPlugin, inOffsetSampleFrame, bytes.data(), bytes.size());
+		return noErr;
+	}
+
+	/// The note StartNote gave the id of ends.
+	OSStatus StopNote(MusicDeviceGroupID inGroupID, NoteInstanceID inNoteInstanceID,
+	                  UInt32 inOffsetSampleFrame) AUSDK_RTSAFE override
+	{
+		if (!this->IsInitialized())
+			return kAudioUnitErr_Uninitialized;
+		const std::array<uint8_t, 3> bytes{ static_cast<uint8_t>(0x80U | (inGroupID & 0x0FU)),
+			                                static_cast<uint8_t>(inNoteInstanceID & 0x7FU), 0 };
+		plugframe_push_midi(this->mPlugin, inOffsetSampleFrame, bytes.data(), bytes.size());
+		return noErr;
+	}
+
+protected:
+	OSStatus HandleMIDIEvent(UInt8 inStatus, UInt8 inChannel, UInt8 inData1, UInt8 inData2,
+	                         UInt32 inStartFrame) AUSDK_RTSAFE override
+	{
+		if (!this->IsInitialized())
+			return kAudioUnitErr_Uninitialized;
+		if (inStatus < 0x80U || inStatus >= 0xF0U)
+			return noErr;
+		const std::array<uint8_t, 3> bytes{ static_cast<uint8_t>(inStatus | (inChannel & 0x0FU)),
+			                                static_cast<uint8_t>(inData1 & 0x7FU), static_cast<uint8_t>(inData2 & 0x7FU) };
+		// A program change and a channel pressure have one data byte.
+		const size_t length = inStatus == 0xC0U || inStatus == 0xD0U ? 2 : 3;
+		plugframe_push_midi(this->mPlugin, inStartFrame, bytes.data(), length);
+		return noErr;
+	}
+
+	OSStatus HandleSysEx(const UInt8* inData, UInt32 inLength) AUSDK_RTSAFE override
+	{
+		if (inData && inLength > 0)
+			plugframe_push_midi(this->mPlugin, 0, inData, inLength);
+		return noErr;
+	}
+};
+
+/// The unit of the kind the bundle is built as.
+using PF_Kind = std::conditional_t<
+	cPF_Kind == PF_KIND_EFFECT, PF_Effect<ausdk::AUEffectBase>,
+	std::conditional_t<cPF_Kind == PF_KIND_MIDI_CONTROLLED_EFFECT, PF_MIDIInput<PF_Effect<ausdk::AUMIDIEffectBase>>,
+	                   PF_MIDIInput<PF_Device<ausdk::MusicDeviceBase>>>>;
+
+/// The class the factory the registry names makes.
+class PF_AU final : public PF_Kind
+{
+public:
+	using PF_Kind::PF_Kind;
+};
+
+/// The factory for the kind's calls: an instrument's take the music device calls, and the other kinds that take MIDI
+/// the MIDI calls.
+template <class Implementor>
+using PF_Factory = std::conditional_t<
+	cPF_Kind == PF_KIND_EFFECT, ausdk::AUBaseFactory<Implementor>,
+	std::conditional_t<cPF_Kind == PF_KIND_INSTRUMENT, ausdk::AUMusicDeviceFactory<Implementor>,
+	                   ausdk::AUMIDIEffectFactory<Implementor>>>;
+
 AUSDK_END_NO_RT_WARNINGS
 
-AUSDK_COMPONENT_ENTRY(ausdk::AUBaseFactory, PF_AU)
+AUSDK_COMPONENT_ENTRY(PF_Factory, PF_AU)
