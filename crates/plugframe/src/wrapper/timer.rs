@@ -143,7 +143,7 @@ mod platform {
         thread: ThreadId,
     }
 
-    extern "C" fn fired(_timer: *mut c_void, info: *const c_void) {
+    extern "C" fn fired(timer: *mut c_void, info: *const c_void) {
         let info = info.cast::<Ticking>();
         // SAFETY: `info` is the `Rc<Ticking>` the timer holds until it is invalidated, which only this thread does
         // while it fires; the firing holds its own count of it, so that a drop within the callback frees it after.
@@ -151,11 +151,19 @@ mod platform {
             Rc::increment_strong_count(info);
             Rc::from_raw(info)
         };
-        ticking.fire();
+        if ticking.fire() {
+            // Dropped on another thread, which left the timer to this one, where its `Ticking` may be freed.
+            // SAFETY: the timer is the one firing, which the run loop holds as it fires; this releases what `start`
+            // held of it, which the drop left.
+            unsafe {
+                CFRunLoopTimerInvalidate(timer);
+                CFRelease(timer);
+            }
+        }
     }
 
     /// CoreFoundation calls it as the timer is invalidated: the timer's count of the `Ticking` goes, on its own thread,
-    /// or is left where another thread let the timer go, as an `Rc` is its thread's.
+    /// or is left where the timer is invalidated on another, as an `Rc` is its thread's.
     extern "C" fn release(info: *const c_void) {
         let info = info.cast::<Ticking>();
         // SAFETY: `info` is the `Rc<Ticking>` the timer holds, alive until this, called once, lets it go.
@@ -209,10 +217,13 @@ mod platform {
     impl Drop for Timer {
         fn drop(&mut self) {
             if std::thread::current().id() != self.thread {
+                // Invalidated here, the timer would let its `Ticking` go on a thread that cannot free it: its next
+                // firing, on its own thread, invalidates it instead.
                 Ticking::stop(&self.stopped);
+                return;
             }
-            // SAFETY: the timer was made by `start`, and this releases what `start` held of it: invalidated, on any
-            // thread, it fires no more and lets its `Ticking` go.
+            // SAFETY: the timer was made by `start`, and this releases what `start` held of it: invalidated on its
+            // thread, it fires no more and frees its `Ticking`.
             unsafe {
                 CFRunLoopTimerInvalidate(self.timer);
                 CFRelease(self.timer);
@@ -478,9 +489,17 @@ mod tests {
 
     #[cfg(any(target_os = "macos", windows))]
     #[test]
-    fn a_timer_dropped_on_another_thread_stops() {
+    fn a_timer_dropped_on_another_thread_stops_and_frees_its_callback() {
         let ticks = Rc::new(Cell::new(0));
-        let timer = MainTimer::start(Duration::from_millis(1), counting(&ticks));
+        let held = Rc::new(());
+        let callback = Rc::downgrade(&held);
+        let timer = MainTimer::start(Duration::from_millis(1), {
+            let ticks = Rc::clone(&ticks);
+            Box::new(move || {
+                let _held = &held;
+                ticks.set(ticks.get() + 1);
+            })
+        });
         run_until(|| ticks.get() >= 1);
         let moved = timer.map(Moved);
         std::thread::spawn(move || drop(moved.map(|moved| moved.0)))
@@ -491,5 +510,10 @@ mod tests {
         let after = ticks.get();
         run_for(0.05);
         assert_eq!(ticks.get(), after);
+        run_until(|| callback.upgrade().is_none());
+        assert!(
+            callback.upgrade().is_none(),
+            "the callback is freed on its thread"
+        );
     }
 }

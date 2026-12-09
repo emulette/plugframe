@@ -33,6 +33,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`, macOS: a change egui makes to a texture is copied into it by the GPU once the frames still drawing with it are done; the CPU wrote it at once, under up to two frames in flight, so text could show garbled for a frame after egui's font atlas changed.
 - `plugframe-ui`, macOS: a panic while the input method talks to an editor's view, as it composes, is logged and the call answered as with no composition, rather than unwinding into AppKit and taking the host down.
 
+### Fixed
+
+- macOS: a VST3 or AAX instance that the host frees on a thread other than its main one, as a VST3 host's last release without `terminate` may, is freed with all it holds; the timer that tells the host of its notices kept it until the host quit.
+
 ## [0.2.1] - 2026-12-09
 
 ### Added
