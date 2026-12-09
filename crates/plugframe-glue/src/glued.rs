@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use plugframe::wrapper::{AudioSlot, Instance, Processing, Restored};
+use plugframe::wrapper::{AudioSlot, Instance, Notices, Processing, Restored};
 use plugframe::{
     Analysis, Editor, EditorContext, HostEdits, Layout, Parameters, Plugin, Preset, ProcessMode,
     Role, StateKind, Tail, Transport,
@@ -61,6 +61,19 @@ pub trait Glued {
     fn changes_latency(&self, index: usize) -> bool;
     /// How long the plugin goes on sounding after its input falls silent, for the processing set up.
     fn tail(&self) -> Tail;
+    /// The tail offline processing set up at `sample_rate` in `layout` would have, before it is; none by default.
+    fn tail_before_set_up(&self, _sample_rate: f64, _layout: Layout) -> Tail {
+        Tail::None
+    }
+    /// On the host's main thread: notes the tail now as the one the host is told of; whether it changed. Never by
+    /// default.
+    fn update_tail(&self) -> bool {
+        false
+    }
+    /// On the host's main thread: the notices the plugin gave since the last time; none by default.
+    fn take_notices(&self) -> Notices {
+        Notices::default()
+    }
     /// The instance's state for `kind`.
     fn save(&self, kind: StateKind) -> Vec<u8>;
     /// Takes back a saved state: what it changed.
@@ -225,6 +238,18 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn tail(&self) -> Tail {
         self.instance.tail()
+    }
+
+    fn tail_before_set_up(&self, sample_rate: f64, layout: Layout) -> Tail {
+        self.instance.tail_before_set_up(sample_rate, layout)
+    }
+
+    fn update_tail(&self) -> bool {
+        self.instance.update_tail()
+    }
+
+    fn take_notices(&self) -> Notices {
+        self.instance.take_notices()
     }
 
     fn save(&self, kind: StateKind) -> Vec<u8> {

@@ -1,7 +1,8 @@
-// The analysis AudioSuite plugin's offline processing: Pro Tools hands each clip it analyses, clip by clip, to the
-// analysis callbacks, which give it to the plugin's analysis. Pro Tools tells a clip's channels and not its stem: the
-// clip is in the plugin's first layout of as many channels, which come in that layout's stem's order. A render processes
-// each clip from a fresh start, aligned with it.
+// An AudioSuite plugin's offline processing, the processing one's and the analysis one's: Pro Tools hands each clip the
+// analysis plugin analyses, clip by clip, to the analysis callbacks, which give it to the plugin's analysis. Pro Tools
+// tells a clip's channels and not its stem: the clip is in the plugin's first layout of as many channels, which come in
+// that layout's stem's order. A render processes each clip from a fresh start, aligned with it, and goes on past its
+// end for the plugin's tail, over silence.
 
 #pragma once
 
@@ -23,6 +24,12 @@ public:
 	AAX_Result PreRender(int32_t inAudioInCount, int32_t iAudioOutCount, int32_t iWindowSize) AAX_OVERRIDE;
 	AAX_Result RenderAudio(const float* const inAudioIns[], int32_t inAudioInCount, float* const iAudioOuts[],
 	                       int32_t iAudioOutCount, int32_t* ioWindowSize) AAX_OVERRIDE;
+
+protected:
+	/// The rendered clip ends the plugin's tail after the selection's end: the render reads ahead by the latency, which
+	/// the tail does not count. An infinite tail does not lengthen it.
+	AAX_Result TranslateOutputBounds(int64_t iSrcStart, int64_t iSrcEnd, int64_t& oDstStart,
+	                                 int64_t& oDstEnd) AAX_OVERRIDE;
 
 private:
 	/// The Rust instance the data model holds, or null before it has one.

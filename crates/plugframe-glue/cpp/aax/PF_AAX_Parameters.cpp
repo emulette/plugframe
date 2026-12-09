@@ -1,5 +1,6 @@
 #include "PF_AAX_Parameters.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -25,6 +26,8 @@ namespace
 constexpr size_t cPF_TextBytes = 256;
 /// The most frames a block is taken to have; longer ones are processed in parts.
 constexpr uint32_t cPF_MaxFrames = 4096;
+/// The most steps a parameter has for a control surface, as plugframe's surface steps: AAX takes no more.
+constexpr uint64_t cPF_MostSurfaceSteps = 2048;
 /// The ticks Pro Tools counts a quarter note in, for positions and for the ticks within a beat alike; the 960 it
 /// displays are a thousand of them each.
 constexpr double cPF_TicksPerQuarter = 960000.0;
@@ -202,7 +205,9 @@ AAX_IParameter* MakeParameter(const PfPlugin* plugin, uint32_t index, AAX_CParam
 			id, AAX_CString(name.data()), static_cast<int32_t>(info.default_value),
 			AAX_CLinearTaperDelegate<int32_t, 1>(static_cast<int32_t>(info.min), static_cast<int32_t>(info.max)),
 			PF_DisplayDelegate<int32_t>(plugin, index), info.automatable);
-		parameter->SetNumberOfSteps(info.steps + 1);
+		// A stepped parameter of more steps keeps its whole values; a control surface's step moves over more than one.
+		parameter->SetNumberOfSteps(
+			static_cast<uint32_t>(std::min<uint64_t>(uint64_t{ info.surface_steps } + 1, cPF_MostSurfaceSteps)));
 		parameter->SetType(AAX_eParameterType_Discrete);
 	}
 	else
@@ -235,7 +240,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	, mGainReductionMeter(plugframe_gain_reduction_meter())
 	, mSidechain(plugframe_sidechain())
 {
-	plugframe_glue_abi_10();
+	plugframe_glue_abi_11();
 	// A plugin that panicked as it was made fails in EffectInit, which the host stops at.
 	if (!mPlugin)
 		return;
@@ -252,7 +257,31 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 
 PF_AAX_Parameters::~PF_AAX_Parameters()
 {
+	// Pro Tools makes and destroys the data model on its main thread, the timer's.
+	plugframe_timer_stop(mNotices);
 	plugframe_free(mPlugin);
+}
+
+void PF_AAX_Parameters::Tick(void* context)
+{
+	static_cast<PF_AAX_Parameters*>(context)->TellNotices();
+}
+
+void PF_AAX_Parameters::TellNotices()
+{
+	const uint32_t notices = plugframe_take_notices(mPlugin);
+	if ((notices & PF_NOTICE_STATE) != 0)
+		mStateChanges.fetch_add(1, std::memory_order_relaxed);
+	if ((notices & PF_NOTICE_LATENCY) != 0 && !mRendersClips && plugframe_update_latency(mPlugin))
+		RequestLatency();
+}
+
+AAX_Result PF_AAX_Parameters::GetNumberOfChanges(int32_t* oNumChanges) const
+{
+	const AAX_Result result = AAX_CMonolithicParameters::GetNumberOfChanges(oNumChanges);
+	if (result == AAX_SUCCESS && oNumChanges)
+		*oNumChanges += mStateChanges.load(std::memory_order_relaxed);
+	return result;
 }
 
 int PF_AAX_Parameters::IndexOf(AAX_CParamID id) const
@@ -292,11 +321,15 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	// the host processor, which sets the processing up for each clip.
 	// The plugin's edits outside its editor reach the parameters just added, as the editor's do; it gets their context
 	// once it knows its role.
+	// The host calls the data model on its main thread, where the timer that takes the plugin's notices runs: the
+	// latency's, which TimerWakeup's thread is not for, and the state's, which the count of changes gives.
+	mNotices = plugframe_timer_start(this, &PF_AAX_Parameters::Tick);
 	AAX_CString effect;
 	if (Controller()->GetEffectID(&effect) == AAX_SUCCESS && effect == AAX_CString(cPF_AnalysisEffectID))
 	{
 		plugframe_set_role(mPlugin, PF_ROLE_AUDIOSUITE);
 		mAnalysis = true;
+		mRendersClips = true;
 		plugframe_host_connected(mPlugin);
 		PushValues();
 		return AAX_SUCCESS;
@@ -319,7 +352,8 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	if (!plugframe_prepare(mPlugin, sampleRate, layout, mSidechain ? PF_LAYOUT_MONO : PF_LAYOUT_NONE, cPF_MaxFrames))
 		return AAX_ERROR_INVALID_ARGUMENT;
 	PushValues();
-	RequestLatency();
+	if (!mRendersClips)
+		RequestLatency();
 	return AAX_SUCCESS;
 }
 
@@ -348,9 +382,9 @@ AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParam
 	if (AAX::IsParameterIDEqual(iParameterID, cDefaultMasterBypassID))
 		return result;
 	const int index = IndexOf(iParameterID);
-	// A change of the latency reaches the processing once the host has taken it. The analysis AudioSuite plugin tells
-	// the host no latency: it aligns each clip it renders by itself, at the latency it has as the clip starts.
-	if (index >= 0 && plugframe_set_normalized(mPlugin, static_cast<uint32_t>(index), iValue, !mAnalysis))
+	// A change of the latency reaches the processing once the host has taken it. An AudioSuite plugin tells the host no
+	// latency: it aligns each clip it renders by itself, at the latency it has as the clip starts.
+	if (index >= 0 && plugframe_set_normalized(mPlugin, static_cast<uint32_t>(index), iValue, !mRendersClips))
 		RequestLatency();
 	return result;
 }
@@ -362,8 +396,8 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	const bool passStarts = inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
 	                        inNotificationDataSize == sizeof(int32_t) &&
 	                        *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_StartPass;
-	// The analysis AudioSuite plugin's instance sets its processing up afresh as each clip's render starts.
-	if (!mAnalysis && (inNotificationType == AAX_eNotificationEvent_SignalLatencyChanged || passStarts))
+	// An AudioSuite plugin's instance sets its processing up afresh as each clip's render starts.
+	if (!mRendersClips && (inNotificationType == AAX_eNotificationEvent_SignalLatencyChanged || passStarts))
 		plugframe_restart(mPlugin);
 	// A run of an analysis AudioSuite plugin is a pass group: every analysis and render pass of one Analyze, Render or
 	// preview, the group ending after the last of them. A processing AudioSuite plugin's pass groups are no runs.
@@ -465,6 +499,18 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		if (index && *index > 0)
 			key = &ioRenderInfo->mAudioInputs[*index];
 	}
+	// The host processor renders the clips, the processing its own: what reaches the algorithm too passes as it is.
+	if (mRendersClips.load(std::memory_order_acquire))
+	{
+		for (uint32_t channel = 0; channel < mChannels; channel++)
+		{
+			const float* const input = ioRenderInfo->mAudioInputs[mOrder[channel]];
+			float* const output = ioRenderInfo->mAudioOutputs[mOrder[channel]];
+			if (input != output)
+				std::memmove(output, input, sizeof(float) * static_cast<size_t>(*ioRenderInfo->mNumSamples));
+		}
+		return;
+	}
 	// The stem's channels in plugframe's order.
 	std::array<const float*, PF_MAX_CHANNELS> inputs{};
 	std::array<float*, PF_MAX_CHANNELS> outputs{};
@@ -550,7 +596,7 @@ AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInCh
 		return AAX_ERROR_INCORRECT_CHUNK_SIZE;
 	// The state's values, as plugframe took them, are the host's too, though the plugin did not take back its own part.
 	PushValues();
-	if (!mAnalysis && plugframe_update_latency(mPlugin))
+	if (!mRendersClips && plugframe_update_latency(mPlugin))
 		RequestLatency();
 	return restored == PF_RESTORED_ALL ? AAX_SUCCESS : AAX_ERROR_INCORRECT_CHUNK_SIZE;
 }
@@ -569,6 +615,14 @@ AAX_Result PF_AAX_Parameters::CompareActiveChunk(const AAX_SPlugInChunk* iChunkP
 	}
 	*oIsEqual = plugframe_matches_as_preset(mPlugin, reinterpret_cast<const uint8_t*>(iChunkP->fData),
 	                                        static_cast<size_t>(iChunkP->fSize));
+	return AAX_SUCCESS;
+}
+
+AAX_Result PF_AAX_Parameters::SetCustomData(AAX_CTypeID iDataBlockID, uint32_t inDataSize, const void* iData)
+{
+	if (iDataBlockID != cPF_HostRendersDataID)
+		return AAX_CMonolithicParameters::SetCustomData(iDataBlockID, inDataSize, iData);
+	mRendersClips.store(true, std::memory_order_release);
 	return AAX_SUCCESS;
 }
 

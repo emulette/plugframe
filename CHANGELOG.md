@@ -13,6 +13,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `plugframe-glue`'s C ABI between its C++ glue and its Rust library is version 11.
 - The docs of `Plugin::latency`, `Plugin::processor`, `Plugin::tail`, `Tail` and `Plugin::save` say how a latency the plugin's own state changes reaches the host, that a tail does not count the latency, and when to tell the host the state changed.
 
 ### Fixed
@@ -22,6 +23,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - CLAP: a change of a parameter that changes the latency, from the editor or the host's automation, asks the host to restart the plugin only while it is active and the latency changed, not on every move of the control.
 - VST3: output channels without an input, as when the host turns the main input off or gives fewer input channels than output ones, are silence; they held whatever the host left in its buffers.
 - VST3: a stepped parameter of more steps than an `i32` holds gives the host one step short of `i32::MAX`, which the host can count one past, where its step count wrapped negative.
+- AU: what the plugin tells the host reaches it on the main thread: a changed latency (`kAudioUnitProperty_Latency`, the processor made again there), a changed tail (`kAudioUnitProperty_TailTime`, which the host was never told) and a changed state (a `kAudioUnitProperty_ClassInfo` notification, which marks the project changed).
+- AU: a parameter that changes the latency, set on the render thread, as `AudioUnitScheduleParameters` does, or on another thread off the main one, and a state or preset taken back off the main thread, no longer make the processor again and call the host's listeners there: the change is noted, and the main thread makes the processor and tells the host. A host that never runs its main thread's run loop learns of such a change only as it initializes the unit again.
+- AU: a NULL `kAudioUnitProperty_ClassInfo` is refused as an invalid value; it crashed.
+- AU: a continuous parameter's values have their text, as VST3, CLAP and AAX hosts show it, in hosts' generic views and automation (`kAudioUnitParameterFlag_ValuesHaveStrings`, `kAudioUnitProperty_ParameterStringFromValue` and `ParameterValueFromString`); hosts showed the number alone.
+- AAX: a processing AudioSuite render goes on past the selection's end for the plugin's tail, over silence, as an analysis plugin's render does too; the tail was cut at the clip's end. The render, through the host processor, aligns the clip by the latency itself. An AudioSuite instance processes as before until the host processor renders a clip.
+- AAX: a stepped parameter of more than 2,048 steps gives Pro Tools 2,048, which the AAX Validator takes; the parameter keeps its whole values.
+- AAX: an AudioSuite render refuses input and output channel counts other than its layout's, where it read past the outputs it was given.
+- AAX: a changed state lights Pro Tools' Compare, through its count of changes, and a changed latency the plugin tells reaches Pro Tools on its main thread.
 - Asking an instance for its tail on the audio thread, as AU and VST3 hosts do, no longer waits while the main thread changes the processing set-up: it gives the tail last found.
 
 ## [0.2.0] - 2026-12-08

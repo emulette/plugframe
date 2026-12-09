@@ -332,7 +332,8 @@ pub unsafe extern "C" fn plugframe_parameter_value(plugin: *const PfPlugin, inde
 
 /// Sets the parameter to the plain `value` from frame `frame` of the next block on, as a host's automation within a
 /// block does: at once at frame 0, or while no block is being processed. A parameter that changes the latency changes
-/// at once; whether that changed the latency, which the glue then tells its host. On any thread; it allocates nothing.
+/// at once; whether it is one, after which the glue checks the latency on its host's main thread, with
+/// `plugframe_update_latency`. On any thread, the audio thread too; it neither waits nor allocates.
 ///
 /// # Safety
 ///
@@ -353,7 +354,7 @@ pub unsafe extern "C" fn plugframe_set_parameter_at(
         };
         if parameter.changes_latency() {
             parameters.set_plain(index as usize, value);
-            return glued.update_latency();
+            return true;
         }
         glued.change_at(index as usize, frame as usize, parameter.normalized(value));
         false

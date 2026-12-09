@@ -85,10 +85,29 @@ AAX_Result PF_AAX_HostProcessor::PreRender(int32_t inAudioInCount, int32_t /*iAu
 	const AAX_Result result = Controller()->GetSampleRate(&sampleRate);
 	if (result != AAX_SUCCESS)
 		return result;
+	// From the first clip the host renders through it, the instance leaves the processing to the host processor.
+	if (AAX_IEffectParameters* const parameters = GetEffectParameters())
+		parameters->SetCustomData(cPF_HostRendersDataID, 0, nullptr);
 	// Each clip, and each loop of a preview, from a fresh processor, in blocks as long as the host's windows.
 	if (!plugframe_render_begin(plugin, sampleRate, ClipLayout(plugin, inAudioInCount),
 	                            static_cast<uint32_t>(iWindowSize > 0 ? iWindowSize : 1)))
 		return AAX_ERROR_INVALID_ARGUMENT;
+	return AAX_SUCCESS;
+}
+
+AAX_Result PF_AAX_HostProcessor::TranslateOutputBounds(int64_t iSrcStart, int64_t iSrcEnd, int64_t& oDstStart,
+                                                       int64_t& oDstEnd)
+{
+	oDstStart = iSrcStart;
+	oDstEnd = iSrcEnd;
+	const PfPlugin* const plugin = Plugin();
+	AAX_CSampleRate sampleRate = 0;
+	// Asked before processing is set up for the clip: the tail is the one it would have in the plugin's layout now.
+	if (!plugin || Controller()->GetSampleRate(&sampleRate) != AAX_SUCCESS)
+		return AAX_SUCCESS;
+	const int64_t tail = plugframe_tail_at(plugin, sampleRate, plugframe_layout(plugin));
+	if (tail > 0)
+		oDstEnd = iSrcEnd + tail;
 	return AAX_SUCCESS;
 }
 
@@ -111,7 +130,11 @@ uint32_t PF_AAX_HostProcessor::Read(void* context, int64_t location, uint32_t fr
 AAX_Result PF_AAX_HostProcessor::RenderAudio(const float* const inAudioIns[], int32_t inAudioInCount,
                                              float* const iAudioOuts[], int32_t iAudioOutCount, int32_t* ioWindowSize)
 {
-	const int32_t channels = inAudioInCount < iAudioOutCount ? inAudioInCount : iAudioOutCount;
+	// The outputs are taken in the order of the inputs' layout: as many of each, which the render checks is the
+	// layout's.
+	if (inAudioInCount != iAudioOutCount || inAudioInCount < 0 || inAudioInCount > static_cast<int32_t>(PF_MAX_CHANNELS))
+		return AAX_ERROR_INVALID_ARGUMENT;
+	const int32_t channels = inAudioInCount;
 	const PfPlugin* const plugin = Plugin();
 	if (!plugin)
 		return AAX_ERROR_NULL_OBJECT;
@@ -121,7 +144,9 @@ AAX_Result PF_AAX_HostProcessor::RenderAudio(const float* const inAudioIns[], in
 	std::array<float*, PF_MAX_CHANNELS> outputs{};
 	for (int32_t channel = 0; channel < channels; channel++)
 		outputs[static_cast<size_t>(channel)] = iAudioOuts[mOrder[static_cast<size_t>(channel)]];
-	plugframe_render(plugin, PfClipReader{ this, &PF_AAX_HostProcessor::Read }, outputs.data(),
-	                 static_cast<uint32_t>(channels), GetLocation(), static_cast<uint32_t>(*ioWindowSize));
+	// Past the selection the reader gives silence, not the handle's audio, for the tail.
+	if (!plugframe_render(plugin, PfClipReader{ this, &PF_AAX_HostProcessor::Read }, outputs.data(),
+	                      static_cast<uint32_t>(channels), GetLocation(), static_cast<uint32_t>(*ioWindowSize)))
+		return AAX_ERROR_INVALID_ARGUMENT;
 	return AAX_SUCCESS;
 }

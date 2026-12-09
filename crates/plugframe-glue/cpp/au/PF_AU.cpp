@@ -12,11 +12,17 @@
 // - The parameters are the plugin's, each group of them a clump, without plugframe's host bypass: AU has its own, the bypass property, which the
 //   render passes on, so that the plugin keeps its latency while bypassed. Hosts set and schedule them through the SDK's
 //   global element, which passes each value on to plugframe at the frame of the next render it names. A parameter that
-//   changes the latency is not set in real time; setting it makes the processor again with the new latency and tells
-//   the host.
+//   changes the latency is not set in real time; set on the main thread, it makes the processor again with the new
+//   latency and tells the host, and set on another, the main thread's timer does so.
 // - Processing is set up when the host initializes the unit, and ends when it uninitializes it; a reset clears what
 //   the processor holds.
 // - Each block goes to the plugin with the transport the host callbacks give during the render.
+// - What the plugin tells the host, its latency, its tail and a changed state, reaches the host from a timer on the main
+//   thread, where the host's listeners expect to be called: a parameter that changes the latency, set from another
+//   thread, is noted there, and the processor is made again on the main thread. A host that never runs the main
+//   thread's run loop learns of none of them. The timer's work holds the unit's mutex, which the SDK takes for the
+//   host's calls other than the render's, and waits for none: a tick that finds the host in a call skips.
+// - Continuous parameters have their values as plugframe's text, without the unit, which the host shows beside it.
 // - Offline rendering comes as a property the SDK does not handle.
 // - The class info holds plugframe's state under a key of its own: AU has one state for sessions and presets alike.
 // - The editor's view comes from a view factory class the Rust side registers; a private property gives the view the
@@ -26,11 +32,16 @@
 #include <AudioToolbox/AudioUnitUtilities.h>
 #include <AudioUnitSDK/AUEffectBase.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
+#include <pthread.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <vector>
 
 #include "plugframe.h"
@@ -130,7 +141,7 @@ public:
 		, mSidechain(plugframe_sidechain())
 		, mLayouts(Layouts())
 	{
-		plugframe_glue_abi_10();
+		plugframe_glue_abi_11();
 		// The host fails to open the unit, rather than stopping, when the plugin panicked as it was made.
 		ausdk::ThrowExceptionIf(mPlugin == nullptr, kAudioUnitErr_FailedInitialization);
 		for (const uint32_t layout : mLayouts)
@@ -162,10 +173,19 @@ public:
 			mPresets.push_back(AUPreset{ static_cast<SInt32>(index),
 			                             CFStringCreateWithCString(nullptr, name.data(), kCFStringEncodingUTF8) });
 		}
+		SetMutex(&mNotices->mutex);
+		mNotices->owner = this;
+		OnMain(mNotices, &Notices::Start);
 	}
 
 	~PF_AU() override
 	{
+		{
+			const std::lock_guard<std::recursive_mutex> held(mNotices->lock);
+			mNotices->owner = nullptr;
+		}
+		SetMutex(nullptr);
+		OnMain(mNotices, &Notices::Stop);
 		for (const AUPreset& preset : mPresets)
 			if (preset.presetName)
 				CFRelease(preset.presetName);
@@ -290,6 +310,8 @@ public:
 		if (group != 0)
 			HasClump(outParameterInfo, group);
 		outParameterInfo.flags |= kAudioUnitParameterFlag_IsReadable | kAudioUnitParameterFlag_IsWritable;
+		if (!info.choice && !info.toggle)
+			outParameterInfo.flags |= kAudioUnitParameterFlag_ValuesHaveStrings;
 		if (!info.automatable)
 			outParameterInfo.flags |= kAudioUnitParameterFlag_NonRealTime;
 		if (info.logarithmic)
@@ -349,7 +371,9 @@ public:
 		const int index = IndexOf(inScope, inID);
 		if (result == noErr && index >= 0 &&
 		    plugframe_set_parameter_at(mPlugin, static_cast<uint32_t>(index), inValue, inBufferOffsetInFrames))
-			LatencyChanged();
+		{
+			LatencyMayChange();
+		}
 		return result;
 	}
 
@@ -423,6 +447,14 @@ public:
 					outDataSize = sizeof(mPlugin);
 					outWritable = false;
 					return noErr;
+				case kAudioUnitProperty_ParameterStringFromValue:
+					outDataSize = sizeof(AudioUnitParameterStringFromValue);
+					outWritable = false;
+					return noErr;
+				case kAudioUnitProperty_ParameterValueFromString:
+					outDataSize = sizeof(AudioUnitParameterValueFromString);
+					outWritable = false;
+					return noErr;
 				default: break;
 			}
 		}
@@ -456,6 +488,39 @@ public:
 				case PLUGFRAME_AU_PROPERTY_PLUGIN:
 					std::memcpy(outData, &mPlugin, sizeof(mPlugin));
 					return noErr;
+				case kAudioUnitProperty_ParameterStringFromValue:
+				{
+					AudioUnitParameterStringFromValue asked{};
+					std::memcpy(&asked, outData, sizeof(asked));
+					const int index = IndexOf(inScope, asked.inParamID);
+					if (index < 0)
+						return kAudioUnitErr_InvalidParameter;
+					const double value = asked.inValue ? static_cast<double>(*asked.inValue)
+					                                   : plugframe_parameter_value(mPlugin, static_cast<uint32_t>(index));
+					std::array<char, cPF_TextCapacity> text{};
+					if (!plugframe_parameter_text(mPlugin, static_cast<uint32_t>(index), value, text.data(), text.size()))
+						return kAudioUnitErr_InvalidPropertyValue;
+					asked.outString = String(text.data());
+					std::memcpy(outData, &asked, sizeof(asked));
+					return noErr;
+				}
+				case kAudioUnitProperty_ParameterValueFromString:
+				{
+					AudioUnitParameterValueFromString asked{};
+					std::memcpy(&asked, outData, sizeof(asked));
+					const int index = IndexOf(inScope, asked.inParamID);
+					if (index < 0)
+						return kAudioUnitErr_InvalidParameter;
+					std::array<char, cPF_TextCapacity> text{};
+					double value = 0.0;
+					if (!asked.inString ||
+					    !CFStringGetCString(asked.inString, text.data(), static_cast<CFIndex>(text.size()), kCFStringEncodingUTF8) ||
+					    !plugframe_parameter_parse(mPlugin, static_cast<uint32_t>(index), text.data(), &value))
+						return kAudioUnitErr_InvalidPropertyValue;
+					asked.outValue = static_cast<AudioUnitParameterValue>(value);
+					std::memcpy(outData, &asked, sizeof(asked));
+					return noErr;
+				}
 				default: break;
 			}
 		}
@@ -510,7 +575,7 @@ public:
 
 	OSStatus RestoreState(CFPropertyListRef plist) override
 	{
-		if (CFGetTypeID(plist) != CFDictionaryGetTypeID())
+		if (!plist || CFGetTypeID(plist) != CFDictionaryGetTypeID())
 			return kAudioUnitErr_InvalidPropertyValue;
 		// The base class reads the parameters' values from the class info's data without checking its length, so broken
 		// data is read past its end. plugframe's state holds the values, so the base class is given the class info
@@ -655,7 +720,7 @@ private:
 	}
 
 	/// Gives the element the parameters' values as plugframe holds them, after a state or a preset set them, telling the
-	/// host's listeners of each when notify, and checks the latency.
+	/// host's listeners of each when notify, and has the latency checked.
 	void TakeValues(bool notify)
 	{
 		for (size_t index = 0; index < mIds.size(); index++)
@@ -668,8 +733,108 @@ private:
 				AUParameterListenerNotify(nullptr, nullptr, &parameter);
 			}
 		}
+		LatencyMayChange();
+	}
+
+	/// Checks the latency at once on the main thread. Making the processor again allocates and waits, and the host's
+	/// listeners run where they are told: off the main thread, the render's above all, the change is only noted, for
+	/// the timer.
+	void LatencyMayChange()
+	{
+		if (pthread_main_np() != 0)
+			CheckLatency();
+		else
+			mLatencyChecked.store(false, std::memory_order_release);
+	}
+
+	/// The latency the parameters give, made the processor's and told the host where it changed; on the main thread.
+	void CheckLatency()
+	{
 		if (plugframe_update_latency(mPlugin))
 			LatencyChanged();
+	}
+
+	struct Notices;
+
+	/// On the main thread, at each tick of the timer, unless the host is in a call: tells the host what the plugin told,
+	/// and what changed off the main thread, the latency and the tail. A listener the host calls may dispose of the unit:
+	/// after each call to the host, the unit goes on only while notices still names it its owner.
+	void TellNotices(Notices& notices)
+	{
+		const std::unique_lock<ausdk::AUMutex> entered(notices.mutex, std::try_to_lock);
+		if (!entered.owns_lock())
+			return;
+		const uint32_t taken = plugframe_take_notices(mPlugin);
+		const bool noted = !mLatencyChecked.exchange(true, std::memory_order_acq_rel);
+		if ((taken & PF_NOTICE_LATENCY) != 0 || noted)
+		{
+			CheckLatency();
+			if (notices.owner != this)
+				return;
+		}
+		if (plugframe_update_tail(mPlugin))
+		{
+			PropertyChanged(kAudioUnitProperty_TailTime, kAudioUnitScope_Global, 0);
+			if (notices.owner != this)
+				return;
+		}
+		if ((taken & PF_NOTICE_STATE) != 0)
+			PropertyChanged(kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0);
+	}
+
+	/// The timer that tells the host the plugin's notices, shared with the main thread's work on it: the host may make and
+	/// dispose of the unit on another thread, and the timer is started and stopped on the main one. The unit is gone once
+	/// owner is null. It holds the unit's mutex too, which outlives a unit disposed of while the timer's work holds it.
+	struct Notices : std::enable_shared_from_this<Notices>
+	{
+		std::recursive_mutex lock;
+		ausdk::AUMutex mutex;
+		PF_AU* owner{ nullptr };
+		PfTimer* timer{ nullptr };
+
+		static void Start(Notices& notices)
+		{
+			const std::lock_guard<std::recursive_mutex> held(notices.lock);
+			if (notices.owner && !notices.timer)
+				notices.timer = plugframe_timer_start(&notices, &Notices::Tick);
+		}
+
+		static void Stop(Notices& notices)
+		{
+			const std::lock_guard<std::recursive_mutex> held(notices.lock);
+			plugframe_timer_stop(notices.timer);
+			notices.timer = nullptr;
+		}
+
+		static void Tick(void* context)
+		{
+			auto& notices = *static_cast<Notices*>(context);
+			// Kept while the unit the tick tells of may be disposed of within it.
+			const std::shared_ptr<Notices> kept = notices.shared_from_this();
+			const std::lock_guard<std::recursive_mutex> held(notices.lock);
+			if (notices.owner)
+				notices.owner->TellNotices(notices);
+		}
+	};
+
+	/// Runs work on notices on the main thread: at once on it, otherwise as the main queue gets to it, notices kept until
+	/// then.
+	static void OnMain(const std::shared_ptr<Notices>& notices, void (*work)(Notices&))
+	{
+		if (pthread_main_np() != 0)
+		{
+			work(*notices);
+			return;
+		}
+		struct Queued
+		{
+			std::shared_ptr<Notices> notices;
+			void (*work)(Notices&);
+		};
+		dispatch_async_f(dispatch_get_main_queue(), new Queued{ notices, work }, [](void* context) {
+			const std::unique_ptr<Queued> queued(static_cast<Queued*>(context));
+			queued->work(*queued->notices);
+		});
 	}
 
 	/// The parameters give a new latency. An AU host does not prepare the unit again for it, as a VST3 host does: it
@@ -786,6 +951,9 @@ private:
 	std::vector<AUPreset> mPresets;
 	/// The host renders offline.
 	bool mOffline{ false };
+	/// Cleared where a parameter that changes the latency was set off the main thread, for the timer to check it.
+	std::atomic<bool> mLatencyChecked{ true };
+	std::shared_ptr<Notices> mNotices{ std::make_shared<Notices>() };
 };
 
 AUSDK_END_NO_RT_WARNINGS

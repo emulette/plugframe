@@ -8,9 +8,10 @@ use std::rc::Rc;
 use std::slice;
 use std::sync::atomic::AtomicU32;
 
-use plugframe::wrapper::{MAX_CHANNELS, Restored};
+use plugframe::wrapper::{MAX_CHANNELS, MainTimer, NOTICE_PERIOD, Restored};
 use plugframe::{
-    Editor, FrameRate, Role, StateKind, Tail, TimeSignature, Timecode, Transport, logging, panics,
+    Editor, FrameRate, Notice, Role, StateKind, Tail, TimeSignature, Timecode, Transport, logging,
+    panics,
 };
 
 use super::layout::{self, PF_LAYOUT_NONE};
@@ -19,7 +20,7 @@ use crate::glued::{Glue, Glued};
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
 #[unsafe(no_mangle)]
-pub extern "C" fn plugframe_glue_abi_10() {}
+pub extern "C" fn plugframe_glue_abi_11() {}
 
 /// One instance, as the glue holds it, with the glue's edit callbacks for its editor.
 pub struct PfPlugin {
@@ -493,12 +494,17 @@ pub unsafe extern "C" fn plugframe_latency(plugin: *const PfPlugin) -> u32 {
 pub unsafe extern "C" fn plugframe_tail(plugin: *const PfPlugin) -> i64 {
     panics::caught(0, || {
         // SAFETY: the caller passes a live instance.
-        match unsafe { glued(plugin) }.tail() {
-            Tail::None => 0,
-            Tail::Samples(samples) => i64::from(samples),
-            Tail::Infinite => -1,
-        }
+        tail_samples(unsafe { glued(plugin) }.tail())
     })
+}
+
+/// `tail` in samples, -1 for an infinite one.
+fn tail_samples(tail: Tail) -> i64 {
+    match tail {
+        Tail::None => 0,
+        Tail::Samples(samples) => i64::from(samples),
+        Tail::Infinite => -1,
+    }
 }
 
 /// The state to save: a preset's if `preset`, otherwise the project's.
@@ -597,6 +603,111 @@ pub unsafe extern "C" fn plugframe_matches_as_preset(
     })
 }
 
+/// The tail in samples processing set up at `sample_rate` in `layout` would have, before it is, as an AudioSuite host
+/// asks; -1 for an infinite one, 0 for no layout.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_tail_at(
+    plugin: *const PfPlugin,
+    sample_rate: f64,
+    layout: u32,
+) -> i64 {
+    panics::caught(0, || {
+        let Some(layout) = layout::layout(layout) else {
+            return 0;
+        };
+        // SAFETY: the caller passes a live instance.
+        tail_samples(unsafe { glued(plugin) }.tail_before_set_up(sample_rate, layout))
+    })
+}
+
+/// On the host's main thread: notes the tail now as the one the host is told of; whether it changed, which the glue
+/// tells its host.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_update_tail(plugin: *const PfPlugin) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.update_tail()
+    })
+}
+
+/// What `plugframe_take_notices` gives: the plugin's latency, its tail, or its state beside its parameters changed.
+pub const PF_NOTICE_LATENCY: u32 = 1;
+pub const PF_NOTICE_TAIL: u32 = 2;
+pub const PF_NOTICE_STATE: u32 = 4;
+
+/// On the host's main thread: the notices the plugin gave since the last call, each once, as `PF_NOTICE_*` bits; none
+/// are left. The glue tells its host of them, the latency through `plugframe_update_latency`.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_take_notices(plugin: *const PfPlugin) -> u32 {
+    panics::caught(0, || {
+        // SAFETY: the caller passes a live instance.
+        let notices = unsafe { glued(plugin) }.take_notices();
+        notices.iter().fold(0, |bits, notice| {
+            bits | match notice {
+                Notice::Latency => PF_NOTICE_LATENCY,
+                Notice::Tail => PF_NOTICE_TAIL,
+                Notice::State => PF_NOTICE_STATE,
+                _ => 0,
+            }
+        })
+    })
+}
+
+/// A timer on the host's main thread, from `plugframe_timer_start` to `plugframe_timer_stop`.
+pub struct PfTimer {
+    _timer: MainTimer,
+}
+
+/// Calls `tick` with `context` every few tens of milliseconds on this thread, the host's main thread, as it runs its
+/// run loop or dispatches its messages, until `plugframe_timer_stop` on this thread; a tick that comes within a tick is
+/// skipped. Null where the system makes no timer, or `tick` is null.
+///
+/// # Safety
+///
+/// `tick` may be called with `context` on this thread until `plugframe_timer_stop` is called on it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_timer_start(
+    context: *mut c_void,
+    tick: Option<extern "C" fn(*mut c_void)>,
+) -> *mut PfTimer {
+    panics::caught(ptr::null_mut(), || {
+        let Some(tick) = tick else {
+            return ptr::null_mut();
+        };
+        MainTimer::start(NOTICE_PERIOD, Box::new(move || tick(context)))
+            .map_or(ptr::null_mut(), |timer| {
+                Box::into_raw(Box::new(PfTimer { _timer: timer }))
+            })
+    })
+}
+
+/// Stops the timer: its tick is not called again. Null stops nothing.
+///
+/// # Safety
+///
+/// `timer` comes from `plugframe_timer_start` on this thread, and nothing uses it after this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_timer_stop(timer: *mut PfTimer) {
+    panics::caught((), || {
+        if !timer.is_null() {
+            // SAFETY: the caller hands back the timer `plugframe_timer_start` made, once.
+            drop(unsafe { Box::from_raw(timer) });
+        }
+    });
+}
+
 /// Notes the latency the parameters give now; whether it changed.
 ///
 /// # Safety
@@ -623,6 +734,7 @@ pub(crate) mod tests {
     use plugframe::{Block, Parameter, Parameters, Plugin, PluginError, Processor, Setup};
 
     use super::*;
+    use crate::abi::parameters::{plugframe_parameter_value, plugframe_set_parameter_at};
 
     /// The test plugin's latency, longer than the blocks Pro Tools processes AudioSuite clips in.
     pub(crate) const LATENCY: usize = 2_048;
@@ -985,6 +1097,167 @@ pub(crate) mod tests {
                 PF_LAYOUT_NONE,
                 512
             ));
+            plugframe_free(plugin);
+        }
+    }
+
+    /// The notifier the last `Ringing` was given.
+    static RINGING: std::sync::Mutex<Option<plugframe::HostNotifier>> = std::sync::Mutex::new(None);
+
+    /// A tail of a second at whatever sample rate; it keeps its notifier in `RINGING`.
+    struct Ringing;
+
+    impl Plugin for Ringing {
+        const NAME: &'static str = "Ringing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        type Processor = Delaying;
+
+        fn new() -> Self {
+            Ringing
+        }
+
+        fn set_host_notifier(&self, notifier: plugframe::HostNotifier) {
+            if let Ok(mut kept) = RINGING.lock() {
+                *kept = Some(notifier);
+            }
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Delaying, PluginError> {
+            Ok(Delaying)
+        }
+
+        /// A second offline, and half one in real time.
+        fn tail(&self, setup: &Setup, _parameters: &Parameters) -> plugframe::Tail {
+            let second = setup.sample_rate as u32;
+            plugframe::Tail::Samples(if setup.mode == plugframe::ProcessMode::Offline {
+                second
+            } else {
+                second / 2
+            })
+        }
+    }
+
+    /// A plugin whose Look parameter sets its latency, 10 samples a step, beside a Gain that does not.
+    struct Looking;
+
+    const LOOKING_PARAMETERS: [Parameter; 2] = [
+        Parameter::new(
+            "look",
+            "Look",
+            plugframe::Range::Steps { min: 0, max: 3 },
+            0.0,
+        )
+        .with_automation(plugframe::Automation::ChangesLatency),
+        Parameter::new(
+            "gain",
+            "Gain",
+            plugframe::Range::Linear { min: 0.0, max: 1.0 },
+            1.0,
+        ),
+    ];
+
+    impl Plugin for Looking {
+        const NAME: &'static str = "Looking";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LOOKING_PARAMETERS;
+        type Processor = Delaying;
+
+        fn new() -> Self {
+            Looking
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Delaying, PluginError> {
+            Ok(Delaying)
+        }
+
+        fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
+            parameters.plain(0_usize) as u32 * 10
+        }
+    }
+
+    #[test]
+    fn a_latency_parameter_set_at_a_frame_changes_the_latency_only_as_the_glue_checks_it() {
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
+        unsafe {
+            let plugin = new::<Looking>(c"test".as_ptr());
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                mono(),
+                PF_LAYOUT_NONE,
+                64
+            ));
+            assert_eq!(plugframe_latency(plugin), 0);
+            assert!(!plugframe_set_parameter_at(plugin, 1, 0.5, 3), "the gain");
+            assert!(plugframe_set_parameter_at(plugin, 0, 2.0, 3), "the look");
+            // The value is the parameter's at once; the latency, on the main thread as the glue checks it.
+            assert_eq!(plugframe_parameter_value(plugin, 0), 2.0);
+            assert_eq!(plugframe_latency(plugin), 0);
+            assert!(plugframe_update_latency(plugin));
+            assert_eq!(plugframe_latency(plugin), 20);
+            assert!(!plugframe_update_latency(plugin));
+            plugframe_free(plugin);
+        }
+    }
+
+    #[test]
+    fn the_glue_takes_the_notices_and_the_tail_before_processing_is_set_up() {
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
+        unsafe {
+            let plugin = new::<Ringing>(c"test".as_ptr());
+            assert_eq!(plugframe_tail_at(plugin, 44_100.0, mono()), 44_100);
+            assert_eq!(plugframe_tail_at(plugin, 44_100.0, PF_LAYOUT_NONE), 0);
+            let surround = layout::number(plugframe::Layout::Surround51);
+            assert_eq!(
+                plugframe_tail_at(plugin, 44_100.0, surround),
+                0,
+                "a layout the plugin does not take"
+            );
+            assert_eq!(plugframe_tail(plugin), 0, "processing is not set up");
+            assert!(!plugframe_update_tail(plugin));
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                mono(),
+                PF_LAYOUT_NONE,
+                64
+            ));
+            assert!(plugframe_update_tail(plugin));
+            assert!(!plugframe_update_tail(plugin));
+            assert_eq!(plugframe_tail(plugin), 24_000, "set up in real time");
+            assert_eq!(
+                plugframe_tail_at(plugin, 44_100.0, mono()),
+                44_100,
+                "an AudioSuite host renders offline"
+            );
+
+            assert_eq!(plugframe_take_notices(plugin), 0);
+            let notifier = RINGING
+                .lock()
+                .ok()
+                .and_then(|kept| kept.clone())
+                .expect(crate::errors::TEST_NOTIFIER_GIVEN);
+            for notice in [Notice::State, Notice::Latency, Notice::State] {
+                notifier.notify(notice);
+            }
+            assert_eq!(
+                plugframe_take_notices(plugin),
+                PF_NOTICE_LATENCY | PF_NOTICE_STATE
+            );
+            assert_eq!(plugframe_take_notices(plugin), 0);
+            notifier.notify(Notice::Tail);
+            assert_eq!(plugframe_take_notices(plugin), PF_NOTICE_TAIL);
             plugframe_free(plugin);
         }
     }

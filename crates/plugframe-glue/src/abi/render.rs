@@ -64,7 +64,8 @@ pub unsafe extern "C" fn plugframe_render_begin(
 
 /// Renders the window of `frames` frames at `location` of the clip, in frames from its start, into `outputs`: the
 /// processor's output for them, read from `reader` as far ahead as its latency; the clip's first frames, as many, go to
-/// the processor before the first window's. Past the clip's end the processor is given silence.
+/// the processor before the first window's. Past the clip's end the processor is given silence. Whether it rendered:
+/// not for `channels` other than the layout's `plugframe_render_begin` set up, which writes nothing.
 ///
 /// # Safety
 ///
@@ -78,14 +79,17 @@ pub unsafe extern "C" fn plugframe_render(
     channels: u32,
     location: i64,
     frames: u32,
-) {
-    panics::caught((), || {
-        let channels = (channels as usize).min(MAX_CHANNELS);
-        if outputs.is_null() || frames == 0 {
-            return;
-        }
+) -> bool {
+    panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
         let (instance, glued) = unsafe { (&*plugin, glued(plugin)) };
+        let channels = channels as usize;
+        if channels != glued.layout().channels() {
+            return false;
+        }
+        if outputs.is_null() || frames == 0 {
+            return true;
+        }
         let latency = i64::from(glued.latency());
         let mut pointers = [ptr::null_mut(); MAX_CHANNELS];
         for (channel, pointer) in pointers.iter_mut().enumerate().take(channels) {
@@ -114,7 +118,8 @@ pub unsafe extern "C" fn plugframe_render(
         }
         // SAFETY: each output holds `frames` writable samples.
         unsafe { window(glued, reader, pointers, location + latency, frames as usize) };
-    });
+        true
+    })
 }
 
 /// Reads `frames` frames of the clip from `location` into `outputs`, silence past what the reader gave, and processes
@@ -197,14 +202,14 @@ mod tests {
                     WINDOW as u32
                 ));
                 for location in (0..CLIP).step_by(WINDOW) {
-                    plugframe_render(
+                    assert!(plugframe_render(
                         plugin,
                         reader,
                         [window.as_mut_ptr()].as_ptr(),
                         1,
                         location as i64,
                         WINDOW as u32,
-                    );
+                    ));
                     rendered.extend_from_slice(&window);
                 }
             }
@@ -216,5 +221,46 @@ mod tests {
         const { assert!(LATENCY > WINDOW) };
         assert_eq!(rendered[..CLIP], clip[..]);
         assert!(rendered[CLIP..].iter().all(|&sample| sample == 0.0));
+    }
+
+    #[test]
+    fn a_render_of_other_channels_than_the_layout_s_is_refused() {
+        let reader = PfClipReader {
+            context: ptr::null_mut(),
+            read,
+        };
+        let mut left = [7.0f32; WINDOW];
+        let mut right = [7.0f32; WINDOW];
+        // SAFETY: as above; the outputs hold a window each.
+        unsafe {
+            let plugin = new::<Delayed>(c"test".as_ptr());
+            assert!(plugframe_render_begin(
+                plugin,
+                48_000.0,
+                plugframe_layout_of(plugin, 1),
+                WINDOW as u32
+            ));
+            assert!(!plugframe_render(
+                plugin,
+                reader,
+                [left.as_mut_ptr(), right.as_mut_ptr()].as_ptr(),
+                2,
+                0,
+                WINDOW as u32,
+            ));
+            assert!(!plugframe_render(
+                plugin,
+                reader,
+                [].as_ptr(),
+                0,
+                0,
+                WINDOW as u32
+            ));
+            plugframe_free(plugin);
+        }
+        assert!(
+            left.iter().chain(&right).all(|&sample| sample == 7.0),
+            "nothing written"
+        );
     }
 }

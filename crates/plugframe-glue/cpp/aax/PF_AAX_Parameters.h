@@ -54,6 +54,10 @@ public:
 	AAX_Result CompareActiveChunk(const AAX_SPlugInChunk* iChunkP, AAX_CBoolean* oIsEqual) const AAX_OVERRIDE;
 	AAX_Result GetCustomData(AAX_CTypeID iDataBlockID, uint32_t inDataSize, void* oData,
 	                         uint32_t* oDataWritten) const AAX_OVERRIDE;
+	AAX_Result SetCustomData(AAX_CTypeID iDataBlockID, uint32_t inDataSize, const void* iData) AAX_OVERRIDE;
+	/// The host's count of changes, with one more for each time the plugin said its state changed beside its
+	/// parameters: Pro Tools polls it, and compares the state with the preset's as it changes.
+	AAX_Result GetNumberOfChanges(int32_t* oNumChanges) const AAX_OVERRIDE;
 
 private:
 	/// The editor's edits, which go to the host as a control surface's do.
@@ -69,6 +73,9 @@ private:
 	void PushValues();
 	/// Asks the host for the latency the parameters give, if it is not the one it has.
 	void RequestLatency();
+	/// On the main thread, at each tick of the timer: tells the host what the plugin told.
+	void TellNotices();
+	static void Tick(void* context);
 
 	PfPlugin* mPlugin;
 	/// Each parameter's id, by index.
@@ -89,4 +96,13 @@ private:
 	bool mAnalysis = false;
 	/// The host said the next chunk of plugframe's it sets comes from a .tfx preset.
 	bool mPresetOpened = false;
+	/// The instance renders clips through the host processor, which sets the processing up for each and aligns it by
+	/// the latency itself, so that the host is told none: the analysis AudioSuite plugin's from the start, and a
+	/// processing AudioSuite plugin's from the first clip its host processor renders. Until then a processing
+	/// AudioSuite plugin's instance processes as an insert's, as a host that renders through the algorithm has it do.
+	std::atomic<bool> mRendersClips{ false };
+	/// The timer on the main thread that takes the plugin's notices; null where the system made none.
+	PfTimer* mNotices = nullptr;
+	/// How many times the plugin said its state changed beside its parameters.
+	std::atomic<int32_t> mStateChanges{ 0 };
 };

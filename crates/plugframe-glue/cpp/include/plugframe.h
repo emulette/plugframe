@@ -106,7 +106,7 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_10();
+void plugframe_glue_abi_11();
 
 /// Each speaker layout, by its number, its channels in plugframe's order: mono (M), stereo (L R), LCR (L R C), quad (L R
 /// Ls Rs), 5.0 (L R C Ls Rs), 5.1 (L R C LFE Ls Rs), 7.0 (L R C Ls Rs Lss Rss), 7.1 (L R C LFE Ls Rs Lss Rss), 5.1.2 (L
@@ -175,8 +175,9 @@ bool plugframe_parameter_text(const PfPlugin* plugin, uint32_t index, double val
 bool plugframe_parameter_parse(const PfPlugin* plugin, uint32_t index, const char* text, double* value);
 double plugframe_parameter_value(const PfPlugin* plugin, uint32_t index);
 /// Sets the plain value from frame frame of the next block on, as a host's automation within a block does: at once at
-/// frame 0, or while no block is being processed. A parameter that changes the latency changes at once; whether that
-/// changed the latency. On any thread, allocating nothing.
+/// frame 0, or while no block is being processed. A parameter that changes the latency changes at once; whether it is
+/// one, after which the glue checks the latency on its host's main thread, with plugframe_update_latency. On any
+/// thread, the audio thread too, neither waiting nor allocating.
 bool plugframe_set_parameter_at(const PfPlugin* plugin, uint32_t index, double value, uint32_t frame);
 double plugframe_parameter_normalized(const PfPlugin* plugin, uint32_t index);
 /// A plain value's normalized value along the parameter's taper, and back.
@@ -227,8 +228,30 @@ float plugframe_gain_reduction(const PfPlugin* plugin);
 uint32_t plugframe_latency(const PfPlugin* plugin);
 /// Notes the latency the parameters give now; whether it changed.
 bool plugframe_update_latency(const PfPlugin* plugin);
-/// The tail in samples; -1 for an infinite one.
+/// The tail in samples at the processing set up; -1 for an infinite one. It never waits.
 int64_t plugframe_tail(const PfPlugin* plugin);
+/// The tail in samples processing set up at sample_rate in layout would have, before it is, as an AudioSuite host asks;
+/// -1 for an infinite one, 0 for no layout.
+int64_t plugframe_tail_at(const PfPlugin* plugin, double sample_rate, uint32_t layout);
+/// On the host's main thread: notes the tail now as the one the host is told of; whether it changed, which the glue
+/// tells its host.
+bool plugframe_update_tail(const PfPlugin* plugin);
+
+/// What plugframe_take_notices gives: the plugin's latency, its tail, or its state beside its parameters changed.
+const uint32_t PF_NOTICE_LATENCY = 1;
+const uint32_t PF_NOTICE_TAIL = 2;
+const uint32_t PF_NOTICE_STATE = 4;
+/// On the host's main thread: the notices the plugin gave since the last call, each once, as PF_NOTICE_* bits. The glue
+/// tells its host of them, the latency through plugframe_update_latency.
+uint32_t plugframe_take_notices(const PfPlugin* plugin);
+
+struct PfTimer;
+/// Calls tick with context every few tens of milliseconds on this thread, the host's main thread, as it runs its run
+/// loop or dispatches its messages, until plugframe_timer_stop on this thread; a tick within a tick is skipped. Null
+/// where the system makes no timer.
+PfTimer* plugframe_timer_start(void* context, void (*tick)(void* context));
+/// Stops the timer: tick is not called again. Null stops nothing.
+void plugframe_timer_stop(PfTimer* timer);
 
 PfBytes plugframe_save(const PfPlugin* plugin, bool preset);
 void plugframe_bytes_free(PfBytes bytes);
@@ -264,9 +287,10 @@ struct PfClipReader {
 /// clip, plugframe_render_begin with its layout, which sets processing up afresh as plugframe_prepare does and returns
 /// whether the plugin can run so; then plugframe_render for each window of the clip, at its location in frames from the
 /// clip's start, which writes the processor's output for it, aligned: the processor reads ahead of the window by its
-/// latency. The reader and the outputs have the channels in plugframe's order.
+/// latency. The reader and the outputs have the channels in plugframe's order. plugframe_render returns whether it
+/// rendered: not for channels other than the layout's, which it writes nothing to.
 bool plugframe_render_begin(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t max_frames);
-void plugframe_render(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels,
+bool plugframe_render(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels,
                       int64_t location, uint32_t frames);
 
 /// The size the plugin's editor opens at; zero for a plugin without one.

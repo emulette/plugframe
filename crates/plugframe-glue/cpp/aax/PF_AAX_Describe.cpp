@@ -1,7 +1,8 @@
 // The plugin as Pro Tools discovers it: a version for each of its layouts, of that layout's stem in and out, with the
 // ids the manifest gives the layout, processing in the data model (the SDK's monolithic parameters) with the transport,
 // and asked to process over silence too, where a tail or a delay still sounds; for a plugin with a processing
-// AudioSuite plugin, each version runs offline as AudioSuite too, with the same processing. A plugin with an analysis
+// AudioSuite plugin, each version runs offline as AudioSuite too, with the same processing, through the host processor,
+// which renders each clip aligned and on for its tail. A plugin with an analysis
 // has an analysis AudioSuite plugin in its place, an effect of its own, which hands the clips selected to it through
 // the host processor and renders them through the processing. Each window is the
 // plugin's editor. A plugin that shows its gain reduction has Pro Tools' gain
@@ -181,6 +182,14 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 	if (!properties)
 		return AAX_ERROR_NULL_OBJECT;
 	err = properties->AddProperty(AAX_eProperty_ObservesTransportState, true);
+#if PF_AAX_HAS_AUDIOSUITE
+	// AudioSuite renders through the host processor, which reads ahead by the latency and lengthens the clip by the
+	// tail: Pro Tools compensates no host processor's latency, nor renders past the selection by itself. The algorithm,
+	// which the versions' AudioSuite ids name too, processes as an insert's until the host processor renders a clip,
+	// and lets the audio pass from then on, so that the clip is processed once however the host combines the two.
+	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_HostProcessor::Create), kAAX_ProcPtrID_Create_HostProcessor);
+	err = properties->AddProperty(AAX_eProperty_UsesRandomAccess, true);
+#endif
 	if (plugframe_sidechain())
 		err = properties->AddProperty(AAX_eProperty_SupportsSideChainInput, true);
 	err = effect->SetProperties(properties);
