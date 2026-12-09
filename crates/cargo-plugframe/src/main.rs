@@ -22,8 +22,13 @@
 //!   `target/bundles/<name>.aaxplugin`. Its ids, vendor and category come from `[package.metadata.plugframe.aax]`, with
 //!   each of the plugin's layouts' insert ids, and their `audiosuite` ids for a processing AudioSuite plugin, in its
 //!   `layouts` table, `analysis` for an analysis AudioSuite plugin, which renders too as the plugin's one AudioSuite
-//!   plugin, and optional `short-names`, `effect-id` and `analysis-effect-id`. Check
-//!   it with Avid's AAX Validator and Pro Tools Developer; cargo-plugframe does not run them.
+//!   plugin, `multi-mono = false` for a plugin Pro Tools is not to offer in multi-mono, and optional `short-names`,
+//!   `effect-id` and `analysis-effect-id`. Check it with Avid's AAX Validator and Pro Tools Developer;
+//!   cargo-plugframe does not run them.
+//!
+//! `au` and `aax` build the plugin as the kind `[package.metadata.plugframe] kind` names: `effect`, where it names
+//! none, `midi-controlled-effect`, `instrument` or `midi-effect`, which must be the kind the plugin's buses and MIDI
+//! make it, as a bundle of another kind does not load.
 //!
 //! `--features` and `--locked` reach the package's build as cargo takes them. Without `-p`, the package is the
 //! workspace's one plugin package. Signing for distribution and notarization are the
