@@ -37,6 +37,8 @@ pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 
 /// How many notes sound at once at most.
 pub const VOICES: usize = 8;
+/// MIDI's "all sound off", the controller by which a host silences a channel at once, as its panic does.
+const ALL_SOUND_OFF: u8 = 120;
 /// MIDI's "all notes off", the controller by which a host ends the notes of a channel.
 const ALL_NOTES_OFF: u8 = 123;
 /// How long a note takes to rise to its level.
@@ -152,12 +154,23 @@ pub struct MyInstrumentProcessor {
 }
 
 impl MyInstrumentProcessor {
-    /// Plays what `message` says: notes, and MIDI's "all notes off". Pitch bend, the other controllers and each note's
-    /// expressions are yours to add.
+    /// Plays what `message` says: notes, and MIDI's "all sound off" and "all notes off". Pitch bend, the other
+    /// controllers and each note's expressions are yours to add.
     fn take(&mut self, message: Message<'_>) {
         match message {
             Message::NoteOn(note) => self.start(note),
             Message::NoteOff(note) => self.stop(note),
+            Message::ControlChange {
+                channel,
+                controller: ALL_SOUND_OFF,
+                ..
+            } => {
+                for voice in &mut self.voices {
+                    if voice.note.is_some_and(|note| note.channel == channel) {
+                        *voice = Voice::default();
+                    }
+                }
+            }
             Message::ControlChange {
                 channel,
                 controller: ALL_NOTES_OFF,
@@ -316,6 +329,24 @@ mod tests {
         );
         sounds(&host, FRAMES, &[]);
         assert!(!sounds(&host, FRAMES, &[]), "the release of 50 ms is over");
+        Ok(())
+    }
+
+    #[test]
+    fn all_sound_off_silences_the_channel_at_once() -> Result<(), PluginError> {
+        let host = TestHost::<MyInstrument>::new();
+        host.activate(48_000.0, FRAMES, ProcessMode::Realtime)?;
+        assert!(sounds(
+            &host,
+            FRAMES,
+            &[Event::new(0, Message::NoteOn(Note::new(0, 60, 1.0)))]
+        ));
+        let silence = Message::ControlChange {
+            channel: 0,
+            controller: super::ALL_SOUND_OFF,
+            value: 0.0,
+        };
+        assert!(!sounds(&host, FRAMES, &[Event::new(0, silence)]));
         Ok(())
     }
 }

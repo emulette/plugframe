@@ -89,9 +89,10 @@ not allocate, lock, block or log. What it holds between blocks, the voices, live
 `Plugin::processor` on the host's main thread, where allocating is allowed. A note on takes a free voice, or else the
 voice of the oldest note in its release, or else of the oldest held, going on from its phase and level to soften the
 change; a note off releases the notes it names, by the host's id or else by key and channel. The events left after the
-last frame are taken too, as a host may end a note in a block of no frames. The template takes notes and MIDI's "all
-notes off" (controller 123) alone; pitch bend, the other controllers, "all sound off" (120) among them, and each note's
-expressions come as the other kinds of `Message`, which [the synth](../examples/synth/README.md) plays.
+last frame are taken too, as a host may end a note in a block of no frames. The template takes notes, MIDI's "all sound
+off" (controller 120), which silences a channel at once as a host's panic does, and "all notes off" (123) alone; pitch
+bend, the other controllers and each note's expressions come as the other kinds of `Message`, which
+[the synth](../examples/synth/README.md) plays.
 `Plugin::tail` tells the host how long the release goes on after the last note ends.
 
 ## 5. Build each format
