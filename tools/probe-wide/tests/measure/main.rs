@@ -6,9 +6,6 @@
 //! bundles and test alike, it measures the probe without them, its baseline. Its own runner, which gives the plugins a
 //! home folder of their own.
 
-// plugframe checks the wide probe's parameters as `TestHost` builds it here too, past what the lint allows.
-#![allow(long_running_const_eval)]
-
 mod errors;
 
 use std::io::Write;

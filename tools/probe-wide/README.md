@@ -16,9 +16,9 @@ cargo plugframe au -p plugframe-probe-wide         # macOS: plugframe Probe Wide
 cargo plugframe aax -p plugframe-probe-wide        # with AAX_SDK_DIR: plugframe Probe Wide.aaxplugin
 ```
 
-plugframe checks a plugin's parameters as it builds, each pair of ids against each other; past about 300 parameters
-that takes the compiler longer than its `long_running_const_eval` lint allows, so the probe, and its test that builds
-it in `TestHost`, allow the lint. It builds in about 11 s where the MIDI probe builds in 1.3 s.
+plugframe checks a plugin's parameters and presets as it builds, in steps that grow with how many there are, within
+what the compiler's `long_running_const_eval` lint allows: the probe builds without allowing it, and the crate alone in
+about as long as the MIDI probe's, 1.7 s each in a debug build without incremental compilation.
 
 ## Measurements
 

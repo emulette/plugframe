@@ -5,10 +5,6 @@
 //! frame of its end; Off, the audio passes as it came. Its Output sets the level, from the frame it changes at. Its 24
 //! bands of 20 parameters each, an equalizer's with dynamics, as many as a full EQ, change nothing of the sound.
 
-// plugframe checks the parameters as the plugin builds, every pair of their ids, which past about 300 parameters takes
-// the compiler longer than the lint allows.
-#![allow(long_running_const_eval)]
-
 use plugframe::{
     Block, Buses, Layout, Message, Param, Parameter, Parameters, Plugin, PluginError, Processor,
     Range, Setup,
