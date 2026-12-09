@@ -1,8 +1,9 @@
 //! The factory presets as CLAP hosts see them: a preset-discovery factory beside the plugin factory, whose one provider
 //! lists the presets inside the plugin, each by its name as its load key, which stays the preset's as presets are added
-//! or reordered, and the preset-load extension, which loads
-//! one by that key on the main thread, as the editor's choice does, and asks the host to read the values again. A
-//! plugin without factory presets has no preset-discovery factory.
+//! or reordered, and the preset-load extension, which loads one by that key on the main thread, as the editor's choice
+//! does, and asks the host to read the values again. A host with its own preset-load extension is told the preset
+//! loaded, or why it did not: no preset at that location has that key, or the plugin refused its state. A plugin
+//! without factory presets has no preset-discovery factory.
 
 use std::ffi::{CStr, CString};
 use std::marker::PhantomData;
@@ -161,23 +162,39 @@ fn preset_index(presets: &[Preset], load_key: Option<&CStr>) -> Option<usize> {
 }
 
 impl<P: ClapPlugin> PluginPresetLoadImpl for MainThread<'_, P> {
+    /// Loads the preset, and tells a host with the preset-load extension that it did, or why it did not.
     fn load_from_location(
         &self,
         location: Location,
         load_key: Option<&CStr>,
     ) -> Result<(), PluginError> {
+        let loaded = self.load_preset(location, load_key);
+        if let Some(preset_load) = self.host.get_extension::<HostPresetLoad>() {
+            match loaded {
+                Ok(()) => preset_load.loaded(&self.host, location, load_key),
+                Err(message) => {
+                    let message = CString::new(message).ok();
+                    preset_load.on_error(&self.host, location, load_key, 0, message.as_deref());
+                }
+            }
+        }
+        loaded.map_err(PluginError::Message)
+    }
+}
+
+impl<P: ClapPlugin> MainThread<'_, P> {
+    /// Loads the factory preset at `location` that `load_key` names; why not where there is none or the plugin refuses
+    /// its state.
+    fn load_preset(&self, location: Location, load_key: Option<&CStr>) -> Result<(), &'static str> {
         let index = match location {
             Location::Plugin => preset_index(P::PRESETS, load_key),
             Location::File { .. } => None,
         }
-        .ok_or(PluginError::Message(errors::PRESET_UNKNOWN))?;
+        .ok_or(errors::PRESET_UNKNOWN)?;
         if !self.shared.instance.apply_preset(index) {
-            return Err(PluginError::Message(errors::PRESET_STATE_REFUSED));
+            return Err(errors::PRESET_STATE_REFUSED);
         }
         self.values_changed();
-        if let Some(preset_load) = self.host.get_extension::<HostPresetLoad>() {
-            preset_load.loaded(&self.host, location, load_key);
-        }
         Ok(())
     }
 }
@@ -234,5 +251,166 @@ mod tests {
             );
             assert_eq!(parameters.plain(0usize), 0.25);
         });
+    }
+
+    mod host {
+        use std::ffi::{c_char, c_void};
+        use std::ptr::NonNull;
+        use std::sync::Mutex;
+
+        use clack_plugin::entry::DefaultPluginFactory as _;
+        use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
+        use clap_sys::ext::preset_load::{CLAP_EXT_PRESET_LOAD, clap_host_preset_load};
+        use clap_sys::factory::preset_discovery::{
+            CLAP_PRESET_DISCOVERY_LOCATION_FILE, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN,
+            clap_preset_discovery_location_kind,
+        };
+        use clap_sys::host::clap_host;
+        use clap_sys::version::CLAP_VERSION;
+
+        use super::*;
+        use crate::errors::TEST_PANICS;
+        use crate::testing::Remote;
+
+        /// What the host was told of a load: its location's kind and path, its load key, and the error's code and
+        /// message, or `None` for a preset loaded.
+        type Told = (u32, String, String, Option<(i32, String)>);
+
+        static TOLD: Mutex<Vec<Told>> = Mutex::new(Vec::new());
+
+        /// `text`, a nul-terminated string or null, as a `String`.
+        ///
+        /// # Safety
+        ///
+        /// `text` is null or a nul-terminated string.
+        unsafe fn owned(text: *const c_char) -> String {
+            if text.is_null() {
+                return String::new();
+            }
+            // SAFETY: as the caller ensures.
+            unsafe { CStr::from_ptr(text) }
+                .to_string_lossy()
+                .into_owned()
+        }
+
+        /// # Safety
+        ///
+        /// `location`, `load_key` and `message` are null or nul-terminated strings, as CLAP gives them.
+        unsafe extern "C" fn on_error(
+            _host: *const clap_host,
+            kind: clap_preset_discovery_location_kind,
+            location: *const c_char,
+            load_key: *const c_char,
+            os_error: i32,
+            message: *const c_char,
+        ) {
+            // SAFETY: clack passes nul-terminated strings or null.
+            let told = unsafe {
+                (
+                    kind,
+                    owned(location),
+                    owned(load_key),
+                    Some((os_error, owned(message))),
+                )
+            };
+            TOLD.lock().expect(TEST_PANICS).push(told);
+        }
+
+        /// # Safety
+        ///
+        /// `location` and `load_key` are null or nul-terminated strings, as CLAP gives them.
+        unsafe extern "C" fn loaded(
+            _host: *const clap_host,
+            kind: clap_preset_discovery_location_kind,
+            location: *const c_char,
+            load_key: *const c_char,
+        ) {
+            // SAFETY: clack passes nul-terminated strings or null.
+            let told = unsafe { (kind, owned(location), owned(load_key), None) };
+            TOLD.lock().expect(TEST_PANICS).push(told);
+        }
+
+        static HOST_PRESET_LOAD: clap_host_preset_load = clap_host_preset_load {
+            on_error: Some(on_error),
+            loaded: Some(loaded),
+        };
+
+        /// The host's preset-load extension, and no other.
+        ///
+        /// # Safety
+        ///
+        /// `id` is a nul-terminated string, as CLAP gives an extension's id.
+        unsafe extern "C" fn extension(
+            _host: *const clap_host,
+            id: *const c_char,
+        ) -> *const c_void {
+            // SAFETY: clack passes an extension's nul-terminated id.
+            if unsafe { CStr::from_ptr(id) } == CLAP_EXT_PRESET_LOAD {
+                std::ptr::from_ref(&HOST_PRESET_LOAD).cast()
+            } else {
+                std::ptr::null()
+            }
+        }
+
+        extern "C" fn request(_host: *const clap_host) {}
+
+        static HOST: clap_host = clap_host {
+            clap_version: CLAP_VERSION,
+            host_data: std::ptr::null_mut(),
+            name: c"test".as_ptr(),
+            vendor: c"plugframe".as_ptr(),
+            url: c"".as_ptr(),
+            version: c"0".as_ptr(),
+            get_extension: Some(extension),
+            request_restart: Some(request),
+            request_process: Some(request),
+            request_callback: Some(request),
+        };
+
+        #[test]
+        fn the_host_is_told_why_a_preset_was_not_loaded() {
+            let raw = NonNull::from(&HOST);
+            // SAFETY: the host is a static, valid for the test.
+            let shared = Clap::<Remote>::new_shared(unsafe { HostSharedHandle::from_raw(raw) })
+                .expect(TEST_PANICS);
+            // SAFETY: as above.
+            let main_thread = Clap::<Remote>::new_main_thread(
+                unsafe { HostMainThreadHandle::from_raw(raw) },
+                &shared,
+            )
+            .expect(TEST_PANICS);
+            for (location, load_key, loads) in [
+                (Location::Plugin, c"Newer", false),
+                (Location::Plugin, c"Older", false),
+                (Location::File { path: c"Plain" }, c"Plain", false),
+                (Location::Plugin, c"Plain", true),
+            ] {
+                assert_eq!(
+                    main_thread
+                        .load_from_location(location, Some(load_key))
+                        .is_ok(),
+                    loads
+                );
+            }
+            let told = |kind, location: &str, load_key: &str, error: Option<&str>| {
+                let error = error.map(|message| (0, message.to_owned()));
+                (kind, location.to_owned(), load_key.to_owned(), error)
+            };
+            let plugin = CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN;
+            assert_eq!(
+                *TOLD.lock().expect(TEST_PANICS),
+                [
+                    told(plugin, "", "Newer", Some(errors::PRESET_STATE_REFUSED)),
+                    told(plugin, "", "Older", Some(errors::PRESET_UNKNOWN)),
+                    told(
+                        CLAP_PRESET_DISCOVERY_LOCATION_FILE,
+                        "Plain",
+                        "Plain",
+                        Some(errors::PRESET_UNKNOWN)
+                    ),
+                    told(plugin, "", "Plain", None),
+                ]
+            );
+        }
     }
 }
