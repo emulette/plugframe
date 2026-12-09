@@ -210,7 +210,8 @@ impl EditorContext {
     /// come with it: the plugin's `check_state` is asked of them first, and a refusal leaves the parameters and the
     /// plugin as they are and tells the host nothing; after the values, the plugin's `restore` takes them back
     /// (`StateKind::Preset`), and a failure there leaves the values set. Both are logged. A parameter whose value the
-    /// plugin's `restore` changes is told the host as an edit of its own too.
+    /// plugin's `restore` changes is told the host as an edit of its own too: one the host or the plugin's
+    /// `ParameterEdits` change on another thread while `restore` runs is told so as well.
     pub fn apply_preset(&self, preset: &Preset) {
         let mut set = None;
         let mut set_values = || {

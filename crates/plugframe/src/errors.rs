@@ -5,6 +5,7 @@ pub(crate) const PREPARED_LOCK: &str = "no thread panicked while holding the pro
 pub(crate) const PROCESSING_NOT_SET_UP: &str = "processing was not set up before it was activated";
 pub(crate) const STATE_NOT_RESTORED: &str = "the state was not restored";
 pub(crate) const EDITS_HELD: &str = "the instance holds its edits until it is dropped";
+pub(crate) const EDITS_HELD_PAST_DROP: &str = "a call of the plugin's ParameterEdits held the instance's edits a second after the instance began to be dropped: the call frees them as it returns, on its own thread";
 pub(crate) const STATE_REFUSED: &str = "the plugin refused the state, which was not restored";
 pub(crate) const PRESET_REFUSED: &str =
     "the plugin refused the factory preset's state, and the preset was not applied";

@@ -116,14 +116,15 @@ impl<P: Plugin> Instance<P> {
     /// On the host's main thread, where the format adapter takes the notices (`take_notices`), as its timer fires or
     /// the host calls it back after `wake_on_notice`'s wake: tells `host`, the `HostEdits` the adapter gives the
     /// instance's editor, what the plugin's `ParameterEdits` did since the last time. For each parameter changed it
-    /// calls `begin`, `perform` with the value the parameter has now, and `end`, in that order, leaving out a begin or
+    /// calls `begin`, `perform` with the value the handles last set, and `end`, in that order, leaving out a begin or
     /// an end an editor's gesture on the parameter makes, or that a gesture still open waits for; the parameters hold
-    /// the values already. `host` must reach the host without an open editor, and must not drop the instance. A format
-    /// that cannot tell the host yet does not call it: the edits wait, and the values set meanwhile reach the host as
-    /// the last of them.
+    /// the values already. `host` must reach the host without an open editor, and must not drop the instance: a format
+    /// whose host may destroy the instance from within a call `host` makes, as an AU listener may, gathers the edits
+    /// here and tells them after, checking before each that the instance lives. A format that cannot tell the host yet
+    /// does not call it: the edits wait, and the values set meanwhile reach the host as the last of them.
     ///
-    /// Dropping the instance waits for a `ParameterEdits` call on another thread to end, so that what the edits share
-    /// is freed on the thread that drops it.
+    /// Dropping the instance waits for a `ParameterEdits` call on another thread to end, a second at most, so that what
+    /// the edits share is freed on the thread that drops it.
     pub fn take_edits(&self, host: &dyn HostEdits) {
         self.edits.tell(host);
     }

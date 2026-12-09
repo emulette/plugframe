@@ -4,8 +4,9 @@ use std::cell::RefCell;
 use std::fmt;
 use std::ops::Deref;
 use std::rc::Rc;
-use std::sync::atomic::{self, AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 use crate::editor::HostEdits;
 use crate::errors;
@@ -33,10 +34,11 @@ use crate::parameters::Parameters;
 ///   gesture's begin and end.
 /// - AAX: as the instance's timer fires, as a touch, a value and a release of the parameter.
 ///
-/// For each parameter whose value was set or whose gesture began or ended since the last time, the
-/// host is told a begin, unless it knows of a gesture on the parameter already, the value the parameter has then, if
-/// one was set, and an end, once the gesture ended. Values set between two such times reach the host as the last of
-/// them, never lost. A value set outside a gesture (`begin` to `end`) reaches the host as an edit of its own, between a
+/// For each parameter whose value was set or whose gesture began or ended since the last time, the host is told a
+/// begin, unless it knows of a gesture on the parameter already, the value the handles last set, if they set one, and an
+/// end, once the gesture ended. Values set between two such times reach the host as the last of them, never lost; the
+/// parameter takes that value again as the host is told it, over a value the host set meanwhile, as a host's echo of a
+/// value it was told before. A value the host sets itself is never told as the handles'. A value set outside a gesture (`begin` to `end`) reaches the host as an edit of its own, between a
 /// begin and an end. A gesture begun and ended between two such times, no value set in it, is not told; one still open
 /// at such a time is told its begin then, whether or not a value was set, and its end once it ends. Gestures begun and
 /// ended between two such times may reach the host as one.
@@ -53,10 +55,19 @@ use crate::parameters::Parameters;
 /// Set no values in `Plugin::set_parameter_edits` or `Plugin::initial_values`: a host would record them as the user's
 /// edits as it makes the instance. `initial_values` sets the parameters themselves.
 ///
-/// After the instance is gone, calls do nothing. A handle made with `default` reaches no instance, for tests.
+/// A gesture the host was told the begin of and not yet the end is told no end if the instance is destroyed first, nor
+/// if a VST3 host terminates the instance or gives it another component handler meanwhile.
+///
+/// After the instance is gone, calls do nothing. The instance frees what it shares with the handles as it is dropped,
+/// waiting out a call that holds it; a call that holds it more than a second after that frees it on its own thread as it
+/// returns. Dropping the last handle after the instance is gone frees a small allocation on that thread. A handle made
+/// with `default` reaches no instance, for tests.
 #[derive(Clone, Default)]
 pub struct ParameterEdits {
     shared: Weak<Shared>,
+    /// The instance's notifier, woken once a call let go of what it shares with the instance, so that a host that
+    /// holds up the wake as it destroys the instance never holds up the instance's drop too.
+    notifier: HostNotifier,
 }
 
 impl fmt::Debug for ParameterEdits {
@@ -73,51 +84,54 @@ impl ParameterEdits {
     pub(crate) fn of(owner: &Owner) -> Self {
         Self {
             shared: owner.downgrade(),
+            notifier: owner.notifier.clone(),
+        }
+    }
+
+    /// Runs `edit` on what the instance shares, while it lives, then, that let go of, wakes the adapter if `edit` noted
+    /// something for the host.
+    fn with(&self, edit: impl FnOnce(&Shared) -> bool) {
+        if self.shared.upgrade().is_some_and(|shared| edit(&shared)) {
+            self.notifier.notify_edits();
         }
     }
 
     /// Starts a change of the parameter at `index`, an index or a `Param`, as a drag does, or goes on with the one open;
     /// end it with `end`.
     pub fn begin(&self, index: impl Into<usize>) {
-        if let Some(shared) = self.shared.upgrade() {
-            shared.begin(index.into());
-        }
+        self.with(|shared| shared.begin(index.into()));
     }
 
     /// Sets the parameter at `index`, an index or a `Param`, to `normalized`, clamped from 0 to 1, a stepped one to its
     /// nearest step, as `Parameters::set_normalized` takes it; the host is told if that changed its value.
     pub fn set(&self, index: impl Into<usize>, normalized: f64) {
-        if let Some(shared) = self.shared.upgrade() {
-            shared.set(index.into(), normalized);
-        }
+        self.with(|shared| shared.set(index.into(), normalized));
     }
 
     /// Sets the parameter `param` to `value`, as `set` does.
     pub fn set_value<T: Value>(&self, param: Param<T>, value: T) {
-        if let Some(shared) = self.shared.upgrade()
-            && let Some(parameter) = shared.parameters.info(param)
-        {
-            shared.set(param.into(), parameter.normalized(value.to_plain()));
-        }
+        self.with(|shared| {
+            shared.parameters.info(param).is_some_and(|parameter| {
+                shared.set(param.into(), parameter.normalized(value.to_plain()))
+            })
+        });
     }
 
     /// Ends the change of the parameter at `index` that a `begin` of any clone started. An end without a begin does
     /// nothing.
     pub fn end(&self, index: impl Into<usize>) {
-        if let Some(shared) = self.shared.upgrade() {
-            shared.end(index.into());
-        }
+        self.with(|shared| shared.end(index.into()));
     }
 
     /// Sets the parameter at `index` to `normalized` as one edit of its own, as a click does: `begin`, `set`, then
     /// `end`.
     pub fn edit(&self, index: impl Into<usize>, normalized: f64) {
-        if let Some(shared) = self.shared.upgrade() {
+        self.with(|shared| {
             let index = index.into();
-            shared.begin(index);
-            shared.set(index, normalized);
-            shared.end(index);
-        }
+            let began = shared.begin(index);
+            let set = shared.set(index, normalized);
+            shared.end(index) || began || set
+        });
     }
 }
 
@@ -133,15 +147,16 @@ struct Slot {
     pending: AtomicU8,
     /// Whether the handles' gesture is open, from any thread.
     open: AtomicBool,
-    /// How many times the handles set the value, wrapping, from any thread: counted before each value is stored, so
-    /// that a value read is never newer than the count read after it.
+    /// The value the handles last set, as `f64` bits, as the parameters took it, from any thread.
+    last: AtomicU64,
+    /// How many times the handles set a value, wrapping, from any thread: counted after each value is stored, so that
+    /// `last`, read after the count, is never older than the set counted.
     sets: AtomicU32,
     /// The editors' gestures begun and not yet ended, on the main thread.
     editor: AtomicU32,
     /// Whether the host was told a begin of the handles' that it has not been told the end of, on the main thread.
     told: AtomicBool,
-    /// The value the host was last told, as `f64` bits, and `sets` as it was read then, on the main thread.
-    told_value: AtomicU64,
+    /// `sets` as the host was last told the value, on the main thread.
     told_sets: AtomicU32,
 }
 
@@ -164,59 +179,67 @@ impl Shared {
         }
     }
 
-    /// Notes `pending` in a parameter's `slot` and wakes the adapter.
-    fn note(&self, slot: &Slot, pending: u8) {
+    /// Notes `pending` in a parameter's `slot`, for the adapter, which the caller then wakes.
+    fn note(slot: &Slot, pending: u8) {
         // Before the notifier's bit, which the main thread clears before it reads the slots: a slot noted is either
         // read there or left for the next time the bit wakes it.
         slot.pending.fetch_or(pending, Ordering::Release);
-        self.notifier.notify_edits();
     }
 
-    fn begin(&self, index: usize) {
-        if let Some(slot) = self.slots.get(index) {
-            slot.open.store(true, Ordering::Relaxed);
-            self.note(slot, GESTURE);
-        }
-    }
-
-    fn set(&self, index: usize, normalized: f64) {
-        if let Some(slot) = self.slots.get(index) {
-            slot.sets.fetch_add(1, Ordering::Relaxed);
-            // With the fence in `fresh`: the main thread that reads the value stored next reads this count too.
-            atomic::fence(Ordering::Release);
-            if self.parameters.set_normalized(index, normalized) {
-                self.note(slot, VALUE);
-            }
-        }
-    }
-
-    fn end(&self, index: usize) {
-        if let Some(slot) = self.slots.get(index)
-            && slot.open.swap(false, Ordering::Relaxed)
-        {
-            self.note(slot, GESTURE);
-        }
-    }
-
-    /// On the main thread: whether the value `normalized`, just read, is other than the host was last told, or was set
-    /// again since; noted as told if it is. A value noted again after the host was told it, as one set while the last
-    /// telling read the parameters, is not told twice.
-    fn fresh(slot: &Slot, normalized: f64) -> bool {
-        atomic::fence(Ordering::Acquire);
-        let sets = slot.sets.load(Ordering::Relaxed);
-        let bits = normalized.to_bits();
-        if sets == slot.told_sets.load(Ordering::Relaxed)
-            && bits == slot.told_value.load(Ordering::Relaxed)
-        {
+    /// Whether it noted something for the host, as `set` and `end` say too.
+    fn begin(&self, index: usize) -> bool {
+        let Some(slot) = self.slots.get(index) else {
             return false;
-        }
-        slot.told_sets.store(sets, Ordering::Relaxed);
-        slot.told_value.store(bits, Ordering::Relaxed);
+        };
+        slot.open.store(true, Ordering::Relaxed);
+        Self::note(slot, GESTURE);
         true
     }
 
+    fn set(&self, index: usize, normalized: f64) -> bool {
+        let (Some(slot), Some(parameter)) = (self.slots.get(index), self.parameters.info(index))
+        else {
+            return false;
+        };
+        if !self.parameters.set_normalized(index, normalized) {
+            return false;
+        }
+        let stored = parameter.normalized(parameter.plain(normalized));
+        slot.last.store(stored.to_bits(), Ordering::Relaxed);
+        // After the value: the main thread that reads this count reads the value with it.
+        slot.sets.fetch_add(1, Ordering::Release);
+        Self::note(slot, VALUE);
+        true
+    }
+
+    fn end(&self, index: usize) -> bool {
+        let Some(slot) = self.slots.get(index) else {
+            return false;
+        };
+        if !slot.open.swap(false, Ordering::Relaxed) {
+            return false;
+        }
+        Self::note(slot, GESTURE);
+        true
+    }
+
+    /// On the main thread: the value the handles last set, if they set one since the host was last told, which it is
+    /// then noted as. The parameter takes it again: a host's echo of a value it was told before, as a VST3 host's
+    /// automation or Pro Tools' update gives back, may have overwritten it since, and the handles' value is the newer.
+    /// The count alone says whether a value is new: a host's own value is never told as the handles'.
+    fn fresh(&self, index: usize, slot: &Slot) -> Option<f64> {
+        let sets = slot.sets.load(Ordering::Acquire);
+        if sets == slot.told_sets.load(Ordering::Relaxed) {
+            return None;
+        }
+        slot.told_sets.store(sets, Ordering::Relaxed);
+        let last = f64::from_bits(slot.last.load(Ordering::Relaxed));
+        self.parameters.set_normalized(index, last);
+        Some(last)
+    }
+
     /// On the main thread: tells `host` what the handles did since the last time, parameter by parameter: a begin, for
-    /// a change while the host knows of no gesture on the parameter, the value the parameter has now, if one was set,
+    /// a change while the host knows of no gesture on the parameter, the value the handles last set, if they set one,
     /// and an end, once the handles' gesture ended, unless an editor's holds the parameter.
     pub(crate) fn tell(&self, host: &dyn HostEdits) {
         if !self.notifier.take_edits() {
@@ -228,15 +251,18 @@ impl Shared {
                 continue;
             }
             let open = slot.open.load(Ordering::Relaxed);
-            let normalized = self.parameters.normalized(index);
-            let value = pending & VALUE != 0 && Self::fresh(slot, normalized);
+            let value = if pending & VALUE == 0 {
+                None
+            } else {
+                self.fresh(index, slot)
+            };
             let holding = slot.editor.load(Ordering::Relaxed) > 0;
             let mut told = slot.told.load(Ordering::Relaxed);
-            if !told && !holding && (value || open) {
+            if !told && !holding && (value.is_some() || open) {
                 host.begin(index);
                 told = true;
             }
-            if value {
+            if let Some(normalized) = value {
                 host.perform(index, normalized);
             }
             if told && !open {
@@ -296,22 +322,37 @@ impl Deref for Owner {
     }
 }
 
-impl Drop for Owner {
-    /// Frees what the edits share on the thread that drops the instance, its main thread: a handle's call on another
-    /// thread, as an audio thread, holds it for that call alone, which this waits out, so that the call never frees it.
-    fn drop(&mut self) {
+impl Owner {
+    /// Frees what the edits share on this thread, once no handle's call holds it, waiting `patience` at most: a call
+    /// that holds it longer frees it on its own thread as it returns.
+    fn release(&mut self, patience: Duration) {
         let Some(mut shared) = self.0.take() else {
             return;
         };
+        let deadline = Instant::now() + patience;
         loop {
             match Arc::try_unwrap(shared) {
                 Ok(_) => return,
+                Err(held) if Instant::now() >= deadline => {
+                    log::warn!("{}", errors::EDITS_HELD_PAST_DROP);
+                    drop(held);
+                    return;
+                }
                 Err(held) => {
                     shared = held;
                     std::thread::yield_now();
                 }
             }
         }
+    }
+}
+
+impl Drop for Owner {
+    /// Frees what the edits share on the thread that drops the instance, its main thread: a handle's call on another
+    /// thread, as an audio thread, holds it for that call alone, which this waits out, so that the call does not free
+    /// it; a call held up longer than a second, as by a thread the system no longer runs, frees it instead.
+    fn drop(&mut self) {
+        self.release(Duration::from_secs(1));
     }
 }
 
@@ -514,7 +555,8 @@ mod tests {
         edits.edit(0usize, 0.5);
         let _ = told(&shared);
         // As a set that stored its value while the last telling read it notes it after.
-        shared.note(&shared.slots[0], VALUE);
+        Shared::note(&shared.slots[0], VALUE);
+        shared.notifier.notify_edits();
         assert!(told(&shared).is_empty());
         // The host set another value, and the handle sets the one it was told again: it is told.
         shared.parameters.set_normalized(0usize, 0.0);
@@ -527,6 +569,87 @@ mod tests {
                 HostEdit::End(0)
             ]
         );
+    }
+
+    #[test]
+    fn a_host_s_echo_of_a_value_told_before_loses_no_newer_one() {
+        let shared = owner();
+        let edits = ParameterEdits::of(&shared);
+        edits.edit(0usize, 0.25);
+        let _ = told(&shared);
+        edits.edit(0usize, 0.5);
+        // The host gives back the value it was told before, over the newer one.
+        shared.parameters.set_normalized(0usize, 0.25);
+        assert_eq!(
+            told(&shared),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.5),
+                HostEdit::End(0)
+            ]
+        );
+        assert_eq!(shared.parameters.normalized(0usize), 0.5);
+    }
+
+    #[test]
+    fn a_host_s_value_is_never_told_as_the_handles() {
+        let shared = owner();
+        let edits = ParameterEdits::of(&shared);
+        edits.begin(0usize);
+        // A set that stored and counted its value, read by the telling below before it noted it.
+        let slot = &shared.slots[0];
+        shared.parameters.set_normalized(0usize, 0.5);
+        slot.last.store(0.5f64.to_bits(), Ordering::Relaxed);
+        slot.sets.fetch_add(1, Ordering::Release);
+        assert_eq!(
+            told(&shared),
+            [HostEdit::Begin(0)],
+            "only the gesture was noted"
+        );
+        Shared::note(slot, VALUE);
+        shared.notifier.notify_edits();
+        assert_eq!(told(&shared), [HostEdit::Perform(0, 0.5)]);
+        // The host's automation lands, and the set notes its value late again.
+        shared.parameters.set_normalized(0usize, 0.75);
+        Shared::note(slot, VALUE);
+        shared.notifier.notify_edits();
+        assert!(told(&shared).is_empty());
+        assert_eq!(shared.parameters.normalized(0usize), 0.75);
+    }
+
+    #[test]
+    fn the_adapter_is_woken_once_the_call_let_go_of_the_instance_s_edits() {
+        use std::sync::atomic::AtomicUsize;
+
+        let notifier = HostNotifier::default();
+        let owner = Owner::new(Shared::new(
+            Arc::new(Parameters::new(&LIST)),
+            notifier.clone(),
+        ));
+        let held_at_wake = Arc::new(AtomicUsize::new(usize::MAX));
+        notifier.wake_with(Box::new({
+            let shared = owner.downgrade();
+            let held_at_wake = Arc::clone(&held_at_wake);
+            move || held_at_wake.store(shared.strong_count(), Ordering::Relaxed)
+        }));
+        ParameterEdits::of(&owner).edit(0usize, 0.5);
+        assert_eq!(
+            held_at_wake.load(Ordering::Relaxed),
+            1,
+            "the owner's hold alone"
+        );
+    }
+
+    #[test]
+    fn a_call_that_holds_the_edits_past_the_wait_frees_them() {
+        let mut owner = owner();
+        let held = owner.downgrade().upgrade().expect(errors::TEST_PANICS);
+        owner.release(Duration::from_millis(1));
+        assert_eq!(Arc::strong_count(&held), 1);
+        let freed = Arc::downgrade(&held);
+        drop(held);
+        assert!(freed.upgrade().is_none());
+        drop(owner);
     }
 
     #[test]
