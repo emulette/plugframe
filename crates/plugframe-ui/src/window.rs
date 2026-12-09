@@ -47,7 +47,7 @@ use egui::{
 use keyboard_types::{Key, KeyState, KeyboardEvent, NamedKey};
 use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits, panics};
 
-use crate::drawing::{Drawing, Pass};
+use crate::drawing::{Drawing, Drawn, Framed, Pass};
 use crate::edges;
 use crate::errors;
 use crate::frame::{After, Asked, AskedPopup, AskedWindow, Frame, PopupsClosed};
@@ -405,8 +405,6 @@ struct EditorWindow<S> {
     redraw_at: Cell<Option<Instant>>,
     /// Before when no frame is drawn, after frames that failed: other requests to draw wait for it too.
     retry_at: Cell<Option<Instant>>,
-    /// Why the renderer failed the frame being drawn, which is reported once what the frame asked for is done.
-    render_failed: Cell<Option<HandlerError>>,
     /// Input since the last frame; on Windows the window's input method gives it its composition too.
     input: Rc<RefCell<RawInput>>,
     /// The files dragged over the window, which each frame's input holds until the drag ends.
@@ -507,7 +505,6 @@ impl<S: 'static> EditorWindow<S> {
             shown: RefCell::new(Vec::new()),
             redraw_at: Cell::new(None),
             retry_at: Cell::new(None),
-            render_failed: Cell::new(None),
             input,
             hovered: RefCell::new(Vec::new()),
             pointer: Cell::new(None),
@@ -526,7 +523,9 @@ impl<S: 'static> EditorWindow<S> {
             composer,
         };
         // The view is in its window already, and shows with this frame.
-        editor_window.frame(Presenting::Always)?;
+        if let Framed::Failed(failed) = editor_window.frame(Presenting::Always) {
+            return Err(failed);
+        }
         Ok(editor_window)
     }
 
@@ -538,7 +537,8 @@ impl<S: 'static> EditorWindow<S> {
 
     /// Draws a frame as `frame` does. One that fails is skipped, the first of a run logged, and the timer draws the
     /// next after `retry_after`: the window library closes a window whose drawing fails, and the renderer may draw
-    /// again, as on a device made anew.
+    /// again, as on a device made anew. A frame that drew nothing, as while the window is hidden, leaves the run as it
+    /// is.
     fn logged_frame(&self, presenting: Presenting) {
         if let Some(at) = self.retry_at.get()
             && Instant::now() < at
@@ -547,11 +547,12 @@ impl<S: 'static> EditorWindow<S> {
             return;
         }
         match self.frame(presenting) {
-            Ok(()) => {
+            Framed::Drawn => {
                 self.failures.set(0);
                 self.retry_at.set(None);
             }
-            Err(error) => {
+            Framed::Missed | Framed::Skipped => {}
+            Framed::Failed(error) => {
                 let failures = self.failures.get().saturating_add(1);
                 self.failures.set(failures);
                 if failures == 1 {
@@ -598,8 +599,8 @@ impl<S: 'static> EditorWindow<S> {
     /// drawn, draws none and has the window draw one once that frame is done. A frame asked for within the frame, as
     /// for the size its resize brought, is drawn after it, presented, once: a frame that asks for a size the host
     /// refuses, as REAPER refuses a CLAP editor's, may ask again within it, and that frame is drawn in the next pass.
-    fn frame(&self, presenting: Presenting) -> Result<(), HandlerError> {
-        let drawn = self.drawing.frame(
+    fn frame(&self, presenting: Presenting) -> Framed<HandlerError> {
+        let framed = self.drawing.frame(
             |pass| {
                 self.draw(match pass {
                     Pass::Asked => presenting,
@@ -607,29 +608,27 @@ impl<S: 'static> EditorWindow<S> {
                 })
             },
             |asked| self.follow(asked),
-        )?;
-        if let Some(failed) = self.render_failed.take() {
-            return Err(failed);
-        }
-        if !drawn {
+        );
+        if matches!(framed, Framed::Missed) {
             self.window.request_redraw();
         }
-        Ok(())
+        framed
     }
 
     /// Lays out and draws one frame, presents it as `presenting` says, and asks the window for the size and the zoom it
-    /// asked for; what else it asked for, which `follow` does, it gives. Nothing while it is not to be presented.
-    fn draw(&self, presenting: Presenting) -> Result<Option<Asked<S>>, HandlerError> {
+    /// asked for; what else it asked for, which `follow` does, it gives, with whether the renderer drew it. Nothing while
+    /// it is not to be presented.
+    fn draw(&self, presenting: Presenting) -> Option<Drawn<Asked<S>, HandlerError>> {
         if presenting == Presenting::WhenSeen && !view::window_shows(&self.window) {
             // The timer draws the frame once the window shows again.
             self.redraw_at.set(Some(Instant::now()));
-            return Ok(None);
+            return None;
         }
         if self.content.borrow().state.is_none() {
             // What runs after a frame has the state, as a menu's choice that opened a dialog: the timer draws the frame
             // once it is done.
             self.redraw_at.set(Some(Instant::now()));
-            return Ok(None);
+            return None;
         }
         // Once its window is on the screen, a window beside the editor goes over the window that opened it, and beside
         // it on the screen.
@@ -813,14 +812,12 @@ impl<S: 'static> EditorWindow<S> {
             log::warn!("{}: {error}", errors::CURSOR_NOT_SHOWN);
         }
         // A frame the renderer fails still does what it asked for, as a menu a click opened: the click is spent.
-        if let Err(failed) = self.renderer.borrow_mut().render(
+        let rendered = self.renderer.borrow_mut().render(
             size,
             &self.egui,
             output,
             presenting == Presenting::Always,
-        ) {
-            self.render_failed.set(Some(failed));
-        }
+        );
         self.redraw_at.set(None);
         match repaint {
             Some(Duration::ZERO) => self.window.request_redraw(),
@@ -854,15 +851,12 @@ impl<S: 'static> EditorWindow<S> {
                 log::error!("{}: {error}", errors::EDITOR_NOT_RESIZED);
             }
         }
-        Ok(Some(asked))
+        Some(Drawn { asked, rendered })
     }
 
     /// Does what a frame drawn asked for besides its size and zoom: runs what it runs after the frame, notes new limits
     /// for the host, and closes and opens the windows beside it.
-    fn follow(&self, asked: Option<Asked<S>>) {
-        let Some(asked) = asked else {
-            return;
-        };
+    fn follow(&self, asked: Asked<S>) {
         // The popups stay open while a menu or a dialog opened from one of them, or from the window that opened them,
         // waits for the user: on Windows the timer runs meanwhile, and the menu's window is not theirs.
         let group = self.popup_group().map(|(group, _)| group);
