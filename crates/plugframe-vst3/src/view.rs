@@ -19,7 +19,6 @@ use vst3::Steinberg::IPlugViewContentScaleSupport;
 use vst3::Steinberg::IPlugViewContentScaleSupport_::ScaleFactor;
 #[cfg(windows)]
 use vst3::Steinberg::IPlugViewContentScaleSupportTrait;
-use vst3::Steinberg::Vst::IComponentHandlerTrait;
 #[cfg(windows)]
 use vst3::Steinberg::kPlatformTypeHWND;
 #[cfg(target_os = "macos")]
@@ -336,40 +335,17 @@ struct ViewHost<P: Vst3Plugin> {
     frame: Rc<Frame>,
 }
 
-impl<P: Vst3Plugin> ViewHost<P> {
-    /// The numeric id of the parameter at `index`.
-    fn id(&self, index: usize) -> Option<u32> {
-        self.shared
-            .instance
-            .parameters
-            .info(index)
-            .map(|parameter| parameter.numeric_id())
-    }
-}
-
 impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
     fn begin(&self, index: usize) {
-        if let (Some(id), Some(handler)) = (self.id(index), self.shared.handler()) {
-            // SAFETY: the host's handler is alive while it is held, and is called on the UI thread.
-            unsafe { handler.beginEdit(id) };
-        }
+        self.shared.begin_edit(index);
     }
 
     fn perform(&self, index: usize, normalized: f64) {
-        if let (Some(id), Some(handler)) = (self.id(index), self.shared.handler()) {
-            // SAFETY: as in `begin`.
-            unsafe { handler.performEdit(id, normalized) };
-        }
-        if self.shared.instance.changes_latency(index) {
-            self.shared.latency_may_have_changed();
-        }
+        self.shared.perform_edit(index, normalized);
     }
 
     fn end(&self, index: usize) {
-        if let (Some(id), Some(handler)) = (self.id(index), self.shared.handler()) {
-            // SAFETY: as in `begin`.
-            unsafe { handler.endEdit(id) };
-        }
+        self.shared.end_edit(index);
     }
 
     fn resize(&self, width: f64, height: f64) -> bool {

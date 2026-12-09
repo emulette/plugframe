@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use plugframe::panics;
 use plugframe::wrapper::{AudioSlot, Instance, MainTimer, NOTICE_PERIOD, Restored, Shape};
-use plugframe::{Layout, Notice, Plugin, Preset};
+use plugframe::{HostEdits, Layout, Notice, Plugin, Preset};
 use vst3::Steinberg::Vst::RestartFlags_::{kLatencyChanged, kParamValuesChanged};
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
@@ -211,7 +211,12 @@ impl<P: Vst3Plugin> Shared<P> {
     /// change parameter's value back, as it syncs its values, leaves the parameters as the user or a restored state left
     /// them.
     pub(crate) fn choose_program(&self, index: usize) {
-        if self.program() == Some(index) || !self.instance.apply_preset(index) {
+        if self.program() == Some(index) {
+            return;
+        }
+        if !self.instance.apply_preset(index) {
+            // The host moved the program change parameter itself: it reads back the program still chosen.
+            self.restart(kParamValuesChanged);
             return;
         }
         self.program.store(index, Ordering::Relaxed);
@@ -228,7 +233,7 @@ impl<P: Vst3Plugin> Shared<P> {
     pub(crate) fn preset_applied(&self, preset: &Preset) {
         let Some(index) = P::PRESETS
             .iter()
-            .position(|factory| factory.name == preset.name)
+            .position(|factory| factory.name == preset.name && factory.values == preset.values)
         else {
             return;
         };
@@ -245,16 +250,14 @@ impl<P: Vst3Plugin> Shared<P> {
             .compare_exchange(NO_PROGRAM, 0, Ordering::Relaxed, Ordering::Relaxed);
     }
 
-    /// On the host's UI thread: tells the host the plugin's notices, once it gave its handler, which takes them; before,
-    /// they wait. A new latency the host takes as it sets processing up again; a tail it reads again itself.
+    /// On the host's UI thread: tells the host the plugin's notices, and the edits it made through its
+    /// `ParameterEdits`, once it gave its handler, which takes them; before, they wait. A new latency the host takes as
+    /// it sets processing up again; a tail it reads again itself.
     pub(crate) fn tell_notices(&self) {
         let Some(handler) = self.handler() else {
             return;
         };
         let notices = self.instance.take_notices();
-        if notices.is_empty() {
-            return;
-        }
         if notices.contains(Notice::Latency) && self.instance.update_latency() {
             // SAFETY: the host's handler is alive while it is held, and is called on the UI thread.
             unsafe { handler.restartComponent(kLatencyChanged) };
@@ -265,6 +268,7 @@ impl<P: Vst3Plugin> Shared<P> {
             // SAFETY: as above.
             unsafe { handler.setDirty(1) };
         }
+        self.instance.take_edits(&HandlerEdits(self));
     }
 
     /// On the host's UI thread, after a parameter that changes the latency changed: tells the host if it did.
@@ -272,6 +276,66 @@ impl<P: Vst3Plugin> Shared<P> {
         if self.instance.update_latency() {
             self.restart(kLatencyChanged);
         }
+    }
+
+    /// The numeric id of the parameter at `index`.
+    fn id(&self, index: usize) -> Option<u32> {
+        self.instance
+            .parameters
+            .info(index)
+            .map(|parameter| parameter.numeric_id())
+    }
+
+    /// On the host's UI thread: tells the host's handler, if it gave one, that a change of the parameter at `index`
+    /// begins.
+    pub(crate) fn begin_edit(&self, index: usize) {
+        if let (Some(id), Some(handler)) = (self.id(index), self.handler()) {
+            // SAFETY: the host's handler is alive while it is held, and is called on the UI thread.
+            unsafe { handler.beginEdit(id) };
+        }
+    }
+
+    /// On the host's UI thread: tells the host's handler, if it gave one, that the parameter at `index` is now
+    /// `normalized`, and the host the latency, if the parameter changed it.
+    pub(crate) fn perform_edit(&self, index: usize, normalized: f64) {
+        if let (Some(id), Some(handler)) = (self.id(index), self.handler()) {
+            // SAFETY: as in `begin_edit`.
+            unsafe { handler.performEdit(id, normalized) };
+        }
+        if self.instance.changes_latency(index) {
+            self.latency_may_have_changed();
+        }
+    }
+
+    /// On the host's UI thread: tells the host's handler, if it gave one, that the change of the parameter at `index`
+    /// ends.
+    pub(crate) fn end_edit(&self, index: usize) {
+        if let (Some(id), Some(handler)) = (self.id(index), self.handler()) {
+            // SAFETY: as in `begin_edit`.
+            unsafe { handler.endEdit(id) };
+        }
+    }
+}
+
+/// What the host does for the plugin's edits outside its editor, on its UI thread: its handler takes them, as it takes
+/// the editor's.
+struct HandlerEdits<'a, P: Vst3Plugin>(&'a Shared<P>);
+
+impl<P: Vst3Plugin> HostEdits for HandlerEdits<'_, P> {
+    fn begin(&self, index: usize) {
+        self.0.begin_edit(index);
+    }
+
+    fn perform(&self, index: usize, normalized: f64) {
+        self.0.perform_edit(index, normalized);
+    }
+
+    fn end(&self, index: usize) {
+        self.0.end_edit(index);
+    }
+
+    fn resize(&self, _width: f64, _height: f64) -> bool {
+        false
     }
 }
 
@@ -520,7 +584,8 @@ mod tests {
     use std::sync::atomic::{AtomicI32, AtomicU32};
 
     use plugframe::{
-        Block, HostNotifier, Parameter, Parameters, PluginError, Processor, Range, Setup, StateKind,
+        Block, HostNotifier, Parameter, ParameterEdits, Parameters, PluginError, Processor, Range,
+        Setup, StateKind,
     };
     use vst3::ComWrapper;
     use vst3::Steinberg::Vst::{IEditControllerTrait, ParamID, ParamValue};
@@ -781,5 +846,181 @@ mod tests {
         shared.tell_notices();
         assert_eq!(restarts.load(Ordering::Relaxed), 0, "told once");
         assert!(!dirty.load(Ordering::Relaxed));
+    }
+
+    /// A gain that keeps its `ParameterEdits`, with a factory preset whose bytes it refuses, as a newer version's.
+    struct Remote {
+        edits: OnceLock<ParameterEdits>,
+    }
+
+    impl Plugin for Remote {
+        const NAME: &'static str = "Remote";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &GAIN;
+        const PRESETS: &'static [Preset] = &[
+            Preset::new("Plain", &[("gain", -12.0)]),
+            Preset::new("Newer", &[("gain", 6.0)]),
+        ];
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Remote {
+                edits: OnceLock::new(),
+            }
+        }
+
+        fn set_parameter_edits(&self, edits: ParameterEdits) {
+            let _ = self.edits.set(edits);
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn check_state(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+            if bytes == b"newer" {
+                return Err(errors::TEST_PANICS.into());
+            }
+            Ok(())
+        }
+
+        fn preset_state(&self, preset: usize) -> Option<Vec<u8>> {
+            (preset == 1).then(|| b"newer".to_vec())
+        }
+    }
+
+    impl Vst3Plugin for Remote {
+        const CLASS_ID: [u32; 4] = [13, 14, 15, 16];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    /// A host's edit, as `Edits` records it.
+    #[derive(Debug, PartialEq)]
+    enum Edit {
+        Begin(ParamID),
+        Perform(ParamID, ParamValue),
+        End(ParamID),
+    }
+
+    /// A host's component handler that records the edits it is told and the flags of the restarts it is asked for.
+    struct Edits {
+        edits: Arc<Mutex<Vec<Edit>>>,
+        restarts: Arc<AtomicI32>,
+    }
+
+    impl Class for Edits {
+        type Interfaces = (IComponentHandler,);
+    }
+
+    impl Edits {
+        fn record(&self, edit: Edit) {
+            self.edits.lock().expect(errors::TEST_PANICS).push(edit);
+        }
+    }
+
+    impl IComponentHandlerTrait for Edits {
+        unsafe fn beginEdit(&self, id: ParamID) -> tresult {
+            self.record(Edit::Begin(id));
+            kResultOk
+        }
+
+        unsafe fn performEdit(&self, id: ParamID, value: ParamValue) -> tresult {
+            self.record(Edit::Perform(id, value));
+            kResultOk
+        }
+
+        unsafe fn endEdit(&self, id: ParamID) -> tresult {
+            self.record(Edit::End(id));
+            kResultOk
+        }
+
+        unsafe fn restartComponent(&self, flags: int32) -> tresult {
+            self.restarts.fetch_or(flags, Ordering::Relaxed);
+            kResultOk
+        }
+    }
+
+    /// A `Remote`, its host's handler recording what it is told.
+    fn remote() -> (Component<Remote>, Arc<Mutex<Vec<Edit>>>, Arc<AtomicI32>) {
+        let component = Component::<Remote>::new();
+        let edits = Arc::new(Mutex::new(Vec::new()));
+        let restarts = Arc::new(AtomicI32::new(0));
+        let handler = ComWrapper::new(Edits {
+            edits: Arc::clone(&edits),
+            restarts: Arc::clone(&restarts),
+        })
+        .to_com_ptr::<IComponentHandler>()
+        .expect(errors::VST3_INTERFACE);
+        // SAFETY: the component and the handler are alive for the call.
+        let connected = unsafe { component.setComponentHandler(handler.as_ptr()) };
+        assert_eq!(connected, kResultOk);
+        (component, edits, restarts)
+    }
+
+    #[test]
+    fn the_plugin_s_edits_wait_for_the_host_s_handler_and_then_reach_it() {
+        let component = Component::<Remote>::new();
+        let shared = &component.shared;
+        let plugin_edits = shared
+            .instance
+            .plugin
+            .edits
+            .get()
+            .cloned()
+            .expect(errors::TEST_PANICS);
+        plugin_edits.edit(0usize, 0.5);
+        shared.tell_notices();
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let handler = ComWrapper::new(Edits {
+            edits: Arc::clone(&recorded),
+            restarts: Arc::new(AtomicI32::new(0)),
+        })
+        .to_com_ptr::<IComponentHandler>()
+        .expect(errors::VST3_INTERFACE);
+        // SAFETY: the component and the handler are alive for the call.
+        let connected = unsafe { component.setComponentHandler(handler.as_ptr()) };
+        assert_eq!(connected, kResultOk);
+        shared.tell_notices();
+        let id = GAIN[0].numeric_id();
+        assert_eq!(
+            *recorded.lock().expect(errors::TEST_PANICS),
+            [Edit::Begin(id), Edit::Perform(id, 0.5), Edit::End(id)]
+        );
+    }
+
+    #[test]
+    fn a_program_whose_bytes_the_plugin_refuses_leaves_the_host_reading_the_one_chosen() {
+        let (component, _, restarts) = remote();
+        // SAFETY: the component is alive for each call.
+        unsafe {
+            assert_eq!(
+                component.setParamNormalized(programs::PROGRAM_ID, 0.0),
+                kResultOk
+            );
+            restarts.store(0, Ordering::Relaxed);
+            assert_eq!(
+                component.setParamNormalized(programs::PROGRAM_ID, 1.0),
+                kResultOk
+            );
+            assert_eq!(restarts.load(Ordering::Relaxed), kParamValuesChanged);
+            assert_eq!(component.getParamNormalized(programs::PROGRAM_ID), 0.0);
+        }
+        assert_eq!(component.shared.instance.parameters.plain(0usize), -12.0);
+    }
+
+    #[test]
+    fn the_editor_s_preset_is_the_factory_one_of_its_name_only_with_its_values() {
+        let (component, _, _) = remote();
+        component
+            .shared
+            .preset_applied(&Preset::new("Newer", &[("gain", 3.0)]));
+        assert_eq!(component.shared.program(), None);
+        component.shared.preset_applied(&Remote::PRESETS[1]);
+        assert_eq!(component.shared.program(), Some(1));
     }
 }
