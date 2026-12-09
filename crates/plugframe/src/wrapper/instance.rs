@@ -985,6 +985,7 @@ mod tests {
         assert!(instance.apply_preset(0));
         assert_eq!(instance.parameters.plain(WIDE - 1), 0.0);
     }
+
     #[test]
     fn by_default_a_state_matches_while_the_plugin_saves_the_same() {
         let instance = Instance::<Lookahead>::new();

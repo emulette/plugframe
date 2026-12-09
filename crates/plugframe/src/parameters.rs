@@ -463,6 +463,7 @@ mod tests {
             [None, Some(2.0), Some(5.0), Some(2.0), Some(1.0), None]
         );
     }
+
     #[test]
     fn a_value_set_again_is_no_change() {
         let parameters = Parameters::new(&LIST);

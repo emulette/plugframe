@@ -109,10 +109,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     const VERSION: &'static str;
     /// The parameters, in the order hosts list them. plugframe adds the host bypass after them.
     ///
-    /// The plugin's build checks them: two whose ids hash the same, or a range that cannot map its values, stop it. The
-    /// compiler limits the steps a check takes (its `long_running_const_eval` lint), and builds of 8,192 parameters of
-    /// 14-byte ids were measured within it. More than 16,384 are compared pairwise, which takes far longer: such a
-    /// plugin builds only with the lint allowed.
+    /// The plugin's build checks them: two whose ids hash the same, one whose id hashes as the host bypass's, or a range
+    /// that cannot map its values, stop it. The compiler limits the steps a check takes (its `long_running_const_eval`
+    /// lint), and builds of 8,192 parameters of 14-byte ids were measured within it. More than 16,384 are compared
+    /// pairwise, which takes far longer: such a plugin builds only with the lint allowed.
     const PARAMETERS: &'static [Parameter];
     /// The layouts the main input and output take, the same in and out: mono and stereo by default. A host that does
     /// not choose one gets stereo where they have it, or else the first. A plugin that lists none, or one twice, does
