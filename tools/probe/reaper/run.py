@@ -184,9 +184,10 @@ def configure(work: Path) -> Path:
             shutil.copytree(source, plugins / bundle, symlinks=True)
         else:
             shutil.copy(source, plugins / bundle)
-    licence = USER_RESOURCES / "reaper-reginfo2.ini"
-    if licence.exists():
-        shutil.copy(licence, work / licence.name)
+    # REAPER 7 keeps the licence in reaper-license.rk; earlier versions, in reaper-reginfo2.ini.
+    for licence in (USER_RESOURCES / "reaper-license.rk", USER_RESOURCES / "reaper-reginfo2.ini"):
+        if licence.exists():
+            shutil.copy(licence, work / licence.name)
     devices_lines, device_sections = devices()
     lines = [
         "[REAPER]",
