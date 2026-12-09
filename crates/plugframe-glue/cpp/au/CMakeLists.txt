@@ -11,11 +11,9 @@ foreach(variable PF_NAME PF_VENDOR PF_DESCRIPTION PF_BUNDLE_ID PF_VERSION PF_SUB
 endforeach()
 project(PlugframeAU VERSION ${PF_VERSION} LANGUAGES CXX)
 
-# PF_KIND, the kind of plugin the manifest says the bundle is: an effect where it says none. Each kind is its own AU
-# type, which hosts list under the tag.
-if(NOT PF_KIND)
-	set(PF_KIND effect)
-endif()
+# PF_KIND, the kind of plugin the manifest says the bundle is, which cargo-plugframe passes for every kind. Each kind is
+# its own AU type, which hosts list under the tag.
+pf_require_from_cargo_plugframe(PF_KIND)
 if(PF_KIND STREQUAL "effect")
 	set(PF_KIND_NUMBER 0)
 	set(PF_AU_TYPE aufx)

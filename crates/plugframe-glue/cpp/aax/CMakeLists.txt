@@ -16,19 +16,13 @@ if("${PF_AAX_LAYOUTS_C}" STREQUAL "" OR "${PF_AAX_HAS_AUDIOSUITE}" STREQUAL "")
 endif()
 project(PlugframeAAX VERSION ${PF_VERSION} LANGUAGES C CXX)
 
-# PF_KIND, the kind of plugin the manifest says the bundle is: an effect where it says none.
-if(NOT PF_KIND)
-	set(PF_KIND effect)
-endif()
+# PF_KIND, the kind of plugin the manifest says the bundle is, and PF_AAX_MULTI_MONO, 0 for a plugin Pro Tools is not to
+# offer in multi-mono and 1 for one it is, which cargo-plugframe passes for every plugin.
+pf_require_from_cargo_plugframe(PF_KIND PF_AAX_MULTI_MONO)
 set(PF_KINDS effect midi-controlled-effect instrument midi-effect)
 list(FIND PF_KINDS "${PF_KIND}" PF_KIND_NUMBER)
 if(PF_KIND_NUMBER LESS 0)
 	message(FATAL_ERROR "PF_KIND is effect, midi-controlled-effect, instrument or midi-effect, not ${PF_KIND}")
-endif()
-
-# PF_AAX_MULTI_MONO, 0 for a plugin Pro Tools is not to offer in multi-mono; 1 where it is not set.
-if("${PF_AAX_MULTI_MONO}" STREQUAL "")
-	set(PF_AAX_MULTI_MONO 1)
 endif()
 
 set(PF_GLUE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
