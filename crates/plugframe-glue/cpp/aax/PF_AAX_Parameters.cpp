@@ -18,6 +18,7 @@
 #include "AAX_TransportTypes.h"
 #include "AAX_UtilsNative.h"
 #include "AAX_CString.h"
+#include "AAX_IMIDINode.h"
 #include "PF_AAX_Config.h"
 #include "PF_AAX_Ids.h"
 
@@ -30,6 +31,10 @@ constexpr size_t cPF_TextBytes = 256;
 constexpr uint32_t cPF_MaxFrames = 4096;
 /// The most steps a parameter has for a control surface, as plugframe's surface steps: AAX takes no more.
 constexpr uint64_t cPF_MostSurfaceSteps = 2048;
+/// The longest system exclusive message the host's MIDI gives the plugin, as a block holds at most.
+constexpr size_t cPF_MaxSysEx = 65536;
+/// The bytes of a MIDI packet.
+constexpr size_t cPF_PacketBytes = 4;
 /// The ticks Pro Tools counts a quarter note in, for positions and for the ticks within a beat alike; the 960 it
 /// displays are a thousand of them each.
 constexpr double cPF_TicksPerQuarter = 960000.0;
@@ -246,15 +251,20 @@ AAX_CEffectParameters* AAX_CALLBACK PF_AAX_Parameters::Create()
 }
 
 PF_AAX_Parameters::PF_AAX_Parameters()
-	: mPlugin(plugframe_new("AAX", PF_KIND_EFFECT))
+	: mPlugin(plugframe_new("AAX", cPF_Kind))
 	, mChannels(1)
 	, mGainReductionMeter(plugframe_gain_reduction_meter())
 	, mSidechain(plugframe_sidechain())
+	, mTakesMIDI((plugframe_shape() & PF_SHAPE_MIDI_INPUT) != 0)
+	, mSendsMIDI((plugframe_shape() & PF_SHAPE_MIDI_OUTPUT) != 0)
 {
 	plugframe_glue_abi_12();
-	// A plugin that panicked as it was made fails in EffectInit, which the host stops at.
+	// A plugin that panicked as it was made, or that is another kind than the bundle, fails in EffectInit, which the
+	// host stops at.
 	if (!mPlugin)
 		return;
+	if (mTakesMIDI)
+		mSysEx.resize(cPF_MaxSysEx);
 	plugframe_set_edits(mPlugin, PfEdits{ this, &PF_AAX_Parameters::Begin, &PF_AAX_Parameters::Perform,
 	                                      &PF_AAX_Parameters::End });
 	const uint32_t count = plugframe_parameter_count(mPlugin);
@@ -365,10 +375,14 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	result = Controller()->GetSampleRate(&sampleRate);
 	if (result != AAX_SUCCESS)
 		return result;
-	// The stem's layout, one of the plugin's as it is described; Pro Tools gives a key in mono.
+	// The output stem's layout, one of the plugin's as it is described, which an effect's input has too, an instrument
+	// having none; a MIDI effect's audio passes through in it. Pro Tools gives a key in mono.
 	const uint32_t layout = plugframe_aax_layout(static_cast<uint32_t>(stemFormat), mOrder.data());
 	mChannels = plugframe_layout_channels(layout);
-	if (!plugframe_prepare(mPlugin, sampleRate, layout, layout, mSidechain ? PF_LAYOUT_MONO : PF_LAYOUT_NONE,
+	const uint32_t input = cPF_Effect ? layout : PF_LAYOUT_NONE;
+	const uint32_t output = cPF_Kind == PF_KIND_MIDI_EFFECT ? PF_LAYOUT_NONE : layout;
+	if (layout == PF_LAYOUT_NONE ||
+	    !plugframe_prepare(mPlugin, sampleRate, input, output, mSidechain ? PF_LAYOUT_MONO : PF_LAYOUT_NONE,
 	                       cPF_MaxFrames))
 		return AAX_ERROR_INVALID_ARGUMENT;
 	PushValues();
@@ -519,31 +533,106 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		if (index && *index > 0)
 			key = &ioRenderInfo->mAudioInputs[*index];
 	}
-	// The host processor renders the clips, the processing its own: what reaches the algorithm too passes as it is.
-	if (mRendersClips.load(std::memory_order_acquire))
+	const auto frames = static_cast<uint32_t>(*ioRenderInfo->mNumSamples);
+	if (mTakesMIDI && ioRenderInfo->mInputNode)
+		ReceiveMIDI(*ioRenderInfo->mInputNode);
+	// The host processor renders the clips, the processing its own: what reaches the algorithm too passes as it is. A
+	// MIDI effect's audio passes as it is too.
+	const bool renders = mRendersClips.load(std::memory_order_acquire);
+	if (renders || cPF_Kind == PF_KIND_MIDI_EFFECT)
 	{
 		for (uint32_t channel = 0; channel < mChannels; channel++)
 		{
 			const float* const input = ioRenderInfo->mAudioInputs[mOrder[channel]];
 			float* const output = ioRenderInfo->mAudioOutputs[mOrder[channel]];
 			if (input != output)
-				std::memmove(output, input, sizeof(float) * static_cast<size_t>(*ioRenderInfo->mNumSamples));
+				std::memmove(output, input, sizeof(float) * static_cast<size_t>(frames));
 		}
-		return;
 	}
-	// The stem's channels in plugframe's order.
+	if (renders)
+		return;
+	// The stem's channels in plugframe's order: an instrument has no input stem, and a MIDI effect's audio is not the
+	// plugin's.
+	const uint32_t inputChannels = cPF_Effect ? mChannels : 0;
+	const uint32_t outputChannels = cPF_Kind == PF_KIND_MIDI_EFFECT ? 0 : mChannels;
 	std::array<const float*, PF_MAX_CHANNELS> inputs{};
 	std::array<float*, PF_MAX_CHANNELS> outputs{};
-	for (uint32_t channel = 0; channel < mChannels; channel++)
-	{
+	for (uint32_t channel = 0; channel < inputChannels; channel++)
 		inputs[channel] = ioRenderInfo->mAudioInputs[mOrder[channel]];
+	for (uint32_t channel = 0; channel < outputChannels; channel++)
 		outputs[channel] = ioRenderInfo->mAudioOutputs[mOrder[channel]];
+	plugframe_process(mPlugin, inputChannels > 0 ? inputs.data() : nullptr, inputChannels,
+	                  outputChannels > 0 ? outputs.data() : nullptr, outputChannels, frames, key, key ? 1 : 0,
+	                  transport);
+	if (mSendsMIDI)
+	{
+		AAX_IMIDINode* const node = reinterpret_cast<PF_SRenderInfo*>(ioRenderInfo)->mMIDIOutput;
+		if (node)
+			plugframe_output_midi(mPlugin, PfMidiSender{ node, &PF_AAX_Parameters::PostMIDI });
 	}
-	plugframe_process(mPlugin, inputs.data(), mChannels, outputs.data(), mChannels,
-	                  static_cast<uint32_t>(*ioRenderInfo->mNumSamples), key, key ? 1 : 0, transport);
 	// The gain reduction meter takes one value a buffer, from 0 for none toward 1, as 1 less the gain.
 	if (mGainReductionMeter)
 		*ioRenderInfo->mMeters[0] = 1.0f - std::pow(10.0f, -plugframe_gain_reduction(mPlugin) / 20.0f);
+}
+
+void PF_AAX_Parameters::ReceiveMIDI(AAX_IMIDINode& input)
+{
+	const AAX_CMidiStream* const stream = input.GetNodeBuffer();
+	if (!stream || !stream->mBuffer)
+		return;
+	for (uint32_t index = 0; index < stream->mBufferSize; index++)
+	{
+		const AAX_CMidiPacket& packet = stream->mBuffer[index];
+		const size_t length = std::min<size_t>(packet.mLength, cPF_PacketBytes);
+		if (length == 0)
+			continue;
+		const uint8_t status = packet.mData[0];
+		// A system exclusive message comes in packets of four bytes from 0xF0 to 0xF7, which real-time messages may
+		// come between; it reaches the plugin whole, at its last packet's time. Another message ends one that never
+		// ended.
+		if (status == 0xF0)
+		{
+			mInSysEx = true;
+			mSysExLength = 0;
+		}
+		else if (status >= 0xF8)
+			continue;
+		else if (!mInSysEx || (status >= 0x80 && status != 0xF7))
+		{
+			mInSysEx = false;
+			plugframe_push_midi(mPlugin, packet.mTimestamp, packet.mData, length);
+			continue;
+		}
+		for (size_t byte = 0; byte < length && mInSysEx; byte++)
+		{
+			if (mSysExLength == mSysEx.size())
+			{
+				// Longer than a block holds: dropped whole.
+				mInSysEx = false;
+				break;
+			}
+			mSysEx[mSysExLength++] = packet.mData[byte];
+			if (packet.mData[byte] == 0xF7)
+			{
+				mInSysEx = false;
+				plugframe_push_midi(mPlugin, packet.mTimestamp, mSysEx.data(), mSysExLength);
+			}
+		}
+	}
+}
+
+void PF_AAX_Parameters::PostMIDI(void* context, uint32_t offset, const uint8_t* data, size_t len)
+{
+	auto* const node = static_cast<AAX_IMIDINode*>(context);
+	for (size_t start = 0; start < len; start += cPF_PacketBytes)
+	{
+		AAX_CMidiPacket packet{};
+		packet.mTimestamp = offset;
+		packet.mLength = static_cast<uint32_t>(std::min(cPF_PacketBytes, len - start));
+		std::memcpy(packet.mData, data + start, packet.mLength);
+		packet.mIsImmediate = false;
+		node->PostMIDIPacket(&packet);
+	}
 }
 
 void PF_AAX_Parameters::Begin(void* context, uint32_t index)

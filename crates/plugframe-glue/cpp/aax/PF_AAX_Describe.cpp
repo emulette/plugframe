@@ -1,13 +1,15 @@
 // The plugin as Pro Tools discovers it: a version for each of its layouts, of that layout's stem in and out, with the
-// ids the manifest gives the layout, processing in the data model (the SDK's monolithic parameters) with the transport,
-// and left to Pro Tools' Dynamic Plug-In Processing as any effect is; for a plugin with a processing
-// AudioSuite plugin, each version runs offline as AudioSuite too, with the same processing, through the host processor,
-// which renders each clip aligned and on for its tail. A plugin with an analysis
-// has an analysis AudioSuite plugin in its place, an effect of its own, which hands the clips selected to it through
-// the host processor and renders them through the processing. Each window is the
-// plugin's editor. A plugin that shows its gain reduction has Pro Tools' gain
-// reduction meter, in its mixer and inserts. A plugin with a key input has Pro Tools' side-chain input, a mono key, on
-// the track and in AudioSuite.
+// ids the manifest gives the layout; an instrument's versions have no input stem, and a MIDI effect, which passes its
+// audio through, has a version for each layout the manifest names. Each version processes in the data model (the
+// SDK's monolithic parameters) with the transport, and is left to Pro Tools' Dynamic Plug-In Processing as any effect
+// is. A plugin that takes notes and MIDI takes them on a MIDI input of its own, and one that sends them sends them on a
+// MIDI output; neither runs in multi-mono, whose instances Pro Tools need not connect to one port. For a plugin with a
+// processing AudioSuite plugin, each version runs offline as AudioSuite too, with the same processing, through the host
+// processor, which renders each clip aligned and on for its tail. A plugin with an analysis has an analysis AudioSuite
+// plugin in its place, an effect of its own, which hands the clips selected to it through the host processor and
+// renders them through the processing. Each window is the plugin's editor. A plugin that shows its gain reduction has
+// Pro Tools' gain reduction meter, in its mixer and inserts. A plugin with a key input has Pro Tools' side-chain input,
+// a mono key, on the track and in AudioSuite.
 
 #include <algorithm>
 #include <iterator>
@@ -43,11 +45,15 @@ const PF_AAX_LayoutIDs* IDsOf(uint32_t layout)
 	return ids == std::end(cPF_LayoutIDs) ? nullptr : ids;
 }
 
-/// One component, for stemFormat in and out. It registers the render context as the SDK's monolithic parameters lay
-/// it out, with the transport node.
+/// One component, for stemFormat out, and in for an effect and a MIDI effect. It registers the render context as the
+/// SDK's monolithic parameters lay it out, with the transport node, and the MIDI nodes of a plugin that takes or sends
+/// notes and MIDI.
 AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemFormat stemFormat, AAX_CTypeID plugInID,
                              AAX_CTypeID audioSuiteID)
 {
+	const uint32_t shape = plugframe_shape();
+	const bool takesMIDI = (shape & PF_SHAPE_MIDI_INPUT) != 0;
+	const bool sendsMIDI = (shape & PF_SHAPE_MIDI_OUTPUT) != 0;
 	AAX_CheckedResult err;
 	AAX_IComponentDescriptor* const component = ioDescriptor->NewComponentDescriptor();
 	if (!component)
@@ -56,8 +62,12 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 	// The context fields the monolithic render call expects; the ones plugframe does not use hold placeholders.
 	err = component->AddPrivateData(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mGlobalNode), sizeof(float),
 	                                AAX_ePrivateDataOptions_DefaultOptions);
-	err = component->AddPrivateData(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mInputNode), sizeof(float),
-	                                AAX_ePrivateDataOptions_DefaultOptions);
+	if (takesMIDI)
+		err = component->AddMIDINode(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mInputNode),
+		                             AAX_eMIDINodeType_LocalInput, cPF_Name, 0xffff);
+	else
+		err = component->AddPrivateData(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mInputNode), sizeof(float),
+		                                AAX_ePrivateDataOptions_DefaultOptions);
 	err = component->AddMIDINode(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mTransportNode),
 	                             AAX_eMIDINodeType_Transport, "Transport", 0xffff);
 	for (int32_t index = 0; index < kMaxAdditionalMIDINodes; index++)
@@ -80,17 +90,28 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 	err = component->AddPrivateData(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mPrivateData),
 	                                sizeof(AAX_SInstrumentPrivateData), AAX_ePrivateDataOptions_DefaultOptions);
 	err = component->AddDataInPort(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mCurrentStateNum), sizeof(uint64_t));
+	// The fields after the SDK's context, each registered up to the last the plugin uses.
 	if (plugframe_sidechain())
 		err = component->AddSideChainIn(AAX_FIELD_INDEX(PF_SRenderInfo, mSideChainP));
+	else if (sendsMIDI)
+		err = component->AddPrivateData(AAX_FIELD_INDEX(PF_SRenderInfo, mSideChainP), sizeof(float),
+		                                AAX_ePrivateDataOptions_DefaultOptions);
+	if (sendsMIDI)
+		err = component->AddMIDINode(AAX_FIELD_INDEX(PF_SRenderInfo, mMIDIOutput), AAX_eMIDINodeType_LocalOutput,
+		                             cPF_Name, 0xffff);
 
 	AAX_IPropertyMap* const properties = component->NewPropertyMap();
 	if (!properties)
 		return AAX_ERROR_NULL_OBJECT;
-	err = properties->AddProperty(AAX_eProperty_InputStemFormat, static_cast<int32_t>(stemFormat));
+	// An instrument has no input stem; its context still has the audio inputs, of none.
+	const AAX_EStemFormat inputStemFormat = cPF_Kind == PF_KIND_INSTRUMENT ? AAX_eStemFormat_None : stemFormat;
+	err = properties->AddProperty(AAX_eProperty_InputStemFormat, static_cast<int32_t>(inputStemFormat));
 	err = properties->AddProperty(AAX_eProperty_OutputStemFormat, static_cast<int32_t>(stemFormat));
 	err = properties->AddProperty(AAX_eProperty_CanBypass, true);
 	err = properties->AddProperty(AAX_eProperty_Constraint_Location, AAX_eConstraintLocationMask_DataModel);
 	err = properties->AddProperty(AAX_eProperty_UsesTransport, true);
+	if (takesMIDI || sendsMIDI)
+		err = properties->AddProperty(AAX_eProperty_Constraint_MultiMonoSupport, false);
 	// No AAX_eProperty_Constraint_AlwaysProcess: Pro Tools stops a chain once its output has been silent a while, and
 	// Track Commit splits its render into clips there; one plugin that always processes keeps its whole chain going,
 	// and the render in one clip. The chain's output, a delay or a tail still sounding included, keeps it processing
@@ -166,8 +187,13 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 	err = effect->AddCategory(cPF_Category);
 	err = effect->AddResourceInfo(AAX_eResourceType_PageTable, "PF_Pages.xml");
 	// The manifest names the layouts too, as the build cannot know the plugin's: a plugin whose layouts are not the
-	// manifest's is not described.
-	const std::vector<uint32_t> layouts = Layouts();
+	// manifest's is not described. A MIDI effect has none of its own: its audio passes through in the manifest's.
+	std::vector<uint32_t> layouts;
+	if (cPF_Kind == PF_KIND_MIDI_EFFECT)
+		for (const PF_AAX_LayoutIDs& ids : cPF_LayoutIDs)
+			layouts.push_back(ids.layout);
+	else
+		layouts = Layouts();
 	if (layouts.size() != std::size(cPF_LayoutIDs))
 		return AAX_ERROR_INVALID_INTERNAL_DATA;
 	for (const uint32_t layout : layouts)

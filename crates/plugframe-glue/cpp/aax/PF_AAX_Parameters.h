@@ -16,16 +16,19 @@
 #include "AAX_CMonolithicParameters.h"
 #include "plugframe.h"
 
-/// The render context: the SDK's monolithic one, and for a plugin with a key input the side-chain field after it,
-/// which points to the index of the key's channel among the audio inputs, 0 while the user routes no key. The SDK's
-/// render passes the context on as it is.
+/// The render context: the SDK's monolithic one, and after it, for a plugin with a key input the side-chain field,
+/// which points to the index of the key's channel among the audio inputs, 0 while the user routes no key, and for a
+/// plugin that sends notes and MIDI its MIDI output. The SDK's render passes the context on as it is.
 struct PF_SRenderInfo
 {
 	AAX_SInstrumentRenderInfo mBase;
 	int32_t* mSideChainP;
+	AAX_IMIDINode* mMIDIOutput;
 };
 static_assert(offsetof(PF_SRenderInfo, mSideChainP) == sizeof(AAX_SInstrumentRenderInfo),
               "the side-chain field follows the SDK's context, a field of its own");
+static_assert(offsetof(PF_SRenderInfo, mMIDIOutput) == sizeof(AAX_SInstrumentRenderInfo) + sizeof(void*),
+              "the MIDI output follows the side-chain field, a field of its own");
 
 class PF_AAX_Parameters : public AAX_CMonolithicParameters
 {
@@ -71,6 +74,10 @@ private:
 	AAX_CParamID IdOf(uint32_t index) const;
 	/// Sets each host parameter to the Rust instance's value.
 	void PushValues();
+	/// Gives the plugin the MIDI the host sent the block on input, a system exclusive message once whole.
+	void ReceiveMIDI(AAX_IMIDINode& input);
+	/// Posts the MIDI the plugin sent in the block to output, a system exclusive message in packets of four bytes.
+	static void PostMIDI(void* context, uint32_t offset, const uint8_t* data, size_t len);
 	/// Asks the host for the latency the parameters give, if it is not the one it has.
 	void RequestLatency();
 	/// On the main thread, at each tick of the timer: tells the host what the plugin told.
@@ -87,6 +94,14 @@ private:
 	bool mGainReductionMeter;
 	/// The plugin takes a key input: the render context has the side-chain field.
 	bool mSidechain;
+	/// The plugin takes notes and MIDI, on the render context's input node, and sends them, on its MIDI output.
+	bool mTakesMIDI;
+	bool mSendsMIDI;
+	/// The system exclusive message the host is sending, in packets of four bytes, made before rendering; how much of
+	/// it came, and whether one is coming.
+	std::vector<uint8_t> mSysEx;
+	size_t mSysExLength = 0;
+	bool mInSysEx = false;
 	/// plugframe's chunk as its size was last asked for, which the host then asks for.
 	mutable std::vector<uint8_t> mStateChunk;
 	/// Whether the host records, as its transport state notifications say, for the audio thread to read.

@@ -1,6 +1,6 @@
 # A plugframe plugin's AAX bundle: the C++ glue built against the developer's Avid AAX SDK and linked with the plugin's
 # Rust static library. `cargo plugframe aax` builds it, passing the plugin's names, ids and version, the SDK folder, its
-# library, and where to put the bundle.
+# library, its kind, and where to put the bundle.
 cmake_minimum_required(VERSION 3.19)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cargo-plugframe.cmake)
 foreach(variable PF_NAME PF_VENDOR PF_BUNDLE_ID PF_VERSION PF_AAX_MANUFACTURER PF_AAX_PRODUCT PF_AAX_CATEGORY
@@ -15,6 +15,16 @@ if("${PF_AAX_LAYOUTS_C}" STREQUAL "" OR "${PF_AAX_HAS_AUDIOSUITE}" STREQUAL "")
 	message(FATAL_ERROR "PF_AAX_LAYOUTS_C and PF_AAX_HAS_AUDIOSUITE must be set")
 endif()
 project(PlugframeAAX VERSION ${PF_VERSION} LANGUAGES C CXX)
+
+# PF_KIND, the kind of plugin the manifest says the bundle is: an effect where it says none.
+if(NOT PF_KIND)
+	set(PF_KIND effect)
+endif()
+set(PF_KINDS effect midi-controlled-effect instrument midi-effect)
+list(FIND PF_KINDS "${PF_KIND}" PF_KIND_NUMBER)
+if(PF_KIND_NUMBER LESS 0)
+	message(FATAL_ERROR "PF_KIND is effect, midi-controlled-effect, instrument or midi-effect, not ${PF_KIND}")
+endif()
 
 set(PF_GLUE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # PF_AAX_SHORT_NAMES_C, the shorter names as C string literals each followed by a comma, may be empty.

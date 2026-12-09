@@ -1,7 +1,8 @@
 // Writes the plugin's control surface page table, which Pro Tools reads from the bundle: one control a page, every
 // parameter in the plugin's order, then the master bypass, for each of the plugin's ids, the analysis plugin's among them. Every parameter needs a page,
 // automatable or not. CMake runs it as it builds the bundle, linked with the plugin's Rust library, which knows the
-// parameters; it fails the build when the manifest's layouts are not the plugin's, which Pro Tools would not load.
+// parameters; it fails the build when the manifest's layouts are not the plugin's, which Pro Tools would not load, and
+// when the plugin is another kind than the manifest says. A MIDI effect has no layouts: the manifest's are any.
 
 #include <algorithm>
 #include <array>
@@ -36,10 +37,12 @@ int main(int argc, char** argv)
 		std::fputs("usage: PF_AAX_PageTable <output file>\n", stderr);
 		return 2;
 	}
-	PfPlugin* const plugin = plugframe_new("AAX page table", PF_KIND_EFFECT);
+	PfPlugin* const plugin = plugframe_new("AAX page table", cPF_Kind);
 	if (!plugin)
 	{
-		std::fputs("PF_AAX_PageTable: the plugin panicked as it was made\n", stderr);
+		std::fputs("PF_AAX_PageTable: the plugin panicked as it was made, or is another kind of plugin than "
+		           "[package.metadata.plugframe] kind says, as its log says\n",
+		           stderr);
 		return 1;
 	}
 	std::vector<uint32_t> layouts(plugframe_layouts(nullptr, 0));
@@ -48,7 +51,7 @@ int main(int argc, char** argv)
 		return std::any_of(std::begin(cPF_LayoutIDs), std::end(cPF_LayoutIDs),
 		                   [layout](const PF_AAX_LayoutIDs& ids) { return ids.layout == layout; });
 	});
-	if (!named || layouts.size() != std::size(cPF_LayoutIDs))
+	if (cPF_Kind != PF_KIND_MIDI_EFFECT && (!named || layouts.size() != std::size(cPF_LayoutIDs)))
 	{
 		std::fputs("PF_AAX_PageTable: [package.metadata.plugframe.aax.layouts] does not name the plugin's LAYOUTS, each "
 		           "once: give the ids of each of them, and of no other layout\n",

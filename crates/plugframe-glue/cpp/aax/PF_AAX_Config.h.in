@@ -6,6 +6,11 @@
 #include "AAX.h"
 #include "plugframe.h"
 
+/// The kind of plugin the bundle is built as, a PF_KIND_* number.
+const uint32_t cPF_Kind = @PF_KIND_NUMBER@;
+/// The plugin is an effect, with an audio input, as against an instrument or a MIDI effect.
+const bool cPF_Effect = cPF_Kind == PF_KIND_EFFECT || cPF_Kind == PF_KIND_MIDI_CONTROLLED_EFFECT;
+
 const AAX_CTypeID cPF_ManufacturerID = '@PF_AAX_MANUFACTURER@';
 const AAX_CTypeID cPF_ProductID = '@PF_AAX_PRODUCT@';
 /// A layout's ids: its insert's, and its processing AudioSuite plugin's, the same processing offline; 0 for a plugin
@@ -16,7 +21,8 @@ struct PF_AAX_LayoutIDs
 	AAX_CTypeID insert;
 	AAX_CTypeID audioSuite;
 };
-/// The ids of each layout the manifest names, which are the plugin's LAYOUTS when it is described.
+/// The ids of each layout the manifest names, which are the layouts of the plugin's outputs when it is described, or
+/// for a MIDI effect, which has none, the layouts its audio passes through in.
 const PF_AAX_LayoutIDs cPF_LayoutIDs[] = { @PF_AAX_LAYOUTS_C@ };
 /// PF_AAX_HAS_AUDIOSUITE is 1 when the plugin has a processing AudioSuite plugin.
 #define PF_AAX_HAS_AUDIOSUITE @PF_AAX_HAS_AUDIOSUITE@
@@ -30,8 +36,9 @@ const char* const cPF_Name = "@PF_NAME_C@";
 /// Shorter names, for where the name does not fit, longest first; a null ends them.
 const char* const cPF_ShortNames[] = { @PF_AAX_SHORT_NAMES_C@ nullptr };
 const char* const cPF_Vendor = "@PF_VENDOR_C@";
-/// The category Pro Tools lists the plugin in.
-const uint32_t cPF_Category = AAX_ePlugInCategory_@PF_AAX_CATEGORY@;
+/// The category Pro Tools lists the plugin in: a MIDI effect's is the MIDI effects' too.
+const uint32_t cPF_Category =
+	AAX_ePlugInCategory_@PF_AAX_CATEGORY@ | (cPF_Kind == PF_KIND_MIDI_EFFECT ? AAX_ePlugInCategory_MIDIEffect : 0);
 /// The ids Pro Tools keeps each effect's settings by.
 const AAX_CEffectID cPF_EffectID = "@PF_EFFECT_ID_C@";
 const AAX_CEffectID cPF_AnalysisEffectID = "@PF_ANALYSIS_EFFECT_ID_C@";
