@@ -1,8 +1,9 @@
 // An AudioSuite plugin's offline processing, the processing one's and the analysis one's: Pro Tools hands each clip the
-// analysis plugin analyses, clip by clip, to the analysis callbacks, which give it to the plugin's analysis. Pro Tools
-// tells a clip's channels and not its stem: the clip is in the plugin's first layout of as many channels, which come in
-// that layout's stem's order. A render processes each clip from a fresh start, aligned with it, and goes on past its
-// end for the plugin's tail, over silence.
+// analysis plugin analyses, clip by clip, to the analysis callbacks, which give it to the plugin's analysis. A
+// processing AudioSuite plugin's clips are in its stem's layout. The analysis plugin takes clips of any of the plugin's
+// layouts, and Pro Tools tells a clip's channels and not its stem: the clip is in the plugin's first layout of as many
+// channels. The channels come in the layout's stem's order. A render processes each clip from a fresh start, aligned
+// with it, and goes on past its end for the plugin's tail, over silence.
 
 #pragma once
 
@@ -38,8 +39,13 @@ private:
 	/// processing AudioSuite plugin's clips are in its stem's layout, and the analysis plugin's, in any of the plugin's
 	/// layouts, take the longest finite one of theirs. -1 for an infinite one.
 	int64_t ClipTail(const PfPlugin* plugin, AAX_CSampleRate sampleRate) const;
-	/// The layout of a clip of count channels, and in mOrder, its channels' order; PF_LAYOUT_NONE for none.
+	/// The layout of a clip of count channels, and in mOrder, its channels' order; PF_LAYOUT_NONE for none, as for a
+	/// processing AudioSuite plugin's clip of other channels than its stem's.
 	uint32_t ClipLayout(const PfPlugin* plugin, int32_t count);
+	/// Whether this is the analysis AudioSuite plugin's host processor, rather than a processing one's.
+	bool AnalysisPlugin() const;
+	/// The layout of the plugin's input stem, and in order, its channels' order; PF_LAYOUT_NONE for none.
+	uint32_t StemLayout(uint32_t* order) const;
 	/// The clip as the Rust side reads it: the host's audio from the timeline, through the render's input buffers.
 	static uint32_t Read(void* context, int64_t location, uint32_t frames, float* const* channels);
 

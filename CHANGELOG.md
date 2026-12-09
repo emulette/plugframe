@@ -39,6 +39,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: for a plugin whose tail depends on its layout, a processing AudioSuite render goes on past the selection for the tail of its plugin's layout, and an analysis plugin's render for the longest tail of the plugin's layouts; both took the tail of the layout the clip before was in, and cut the tail short or rendered on too long.
 - `cargo plugframe au` and `cargo plugframe aax` build the plugframe-glue a package depends on behind a feature that `--features` turns on; they stopped, saying the package depends on no plugframe-glue.
 - The README's and the template's third-party notices name every licence of the egui fonts an editor carries: Hack's (MIT, and the Bitstream Vera License) and that of egui's icons, from emoji-icon-font (MIT), beside the Ubuntu Font Licence; the SIL Open Font License is Noto Emoji's, which egui's `monochrome_emoji_fonts` feature adds.
+- AAX: a processing AudioSuite plugin renders its clips in its own layout, where the plugin lists another layout of as many channels before it, as 7.1 before 5.1.2 or 7.1.2 before 5.1.4; it rendered them in that other layout, its channels mapped to the wrong speakers.
 
 ## [0.2.1] - 2026-12-09
 

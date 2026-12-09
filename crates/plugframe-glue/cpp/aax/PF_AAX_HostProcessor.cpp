@@ -28,8 +28,28 @@ const PfPlugin* PF_AAX_HostProcessor::Plugin() const
 	return plugin;
 }
 
+bool PF_AAX_HostProcessor::AnalysisPlugin() const
+{
+	AAX_CString effect;
+	return Controller()->GetEffectID(&effect) == AAX_SUCCESS && effect == AAX_CString(cPF_AnalysisEffectID);
+}
+
+uint32_t PF_AAX_HostProcessor::StemLayout(uint32_t* order) const
+{
+	AAX_EStemFormat stemFormat = AAX_eStemFormat_None;
+	if (Controller()->GetInputStemFormat(&stemFormat) != AAX_SUCCESS)
+		return PF_LAYOUT_NONE;
+	return plugframe_aax_layout(static_cast<uint32_t>(stemFormat), order);
+}
+
 uint32_t PF_AAX_HostProcessor::ClipLayout(const PfPlugin* plugin, int32_t count)
 {
+	// Two layouts may have as many channels, as 7.1 and 5.1.2 do: a processing plugin's stem tells which its clip is in.
+	if (!AnalysisPlugin())
+	{
+		const uint32_t layout = StemLayout(mOrder.data());
+		return plugframe_layout_channels(layout) == static_cast<uint32_t>(count) ? layout : PF_LAYOUT_NONE;
+	}
 	const uint32_t layout = plugframe_layout_of(plugin, static_cast<uint32_t>(count));
 	if (layout != PF_LAYOUT_NONE)
 		plugframe_aax_layout(plugframe_aax_stem(layout), mOrder.data());
@@ -115,8 +135,7 @@ AAX_Result PF_AAX_HostProcessor::TranslateOutputBounds(int64_t iSrcStart, int64_
 
 int64_t PF_AAX_HostProcessor::ClipTail(const PfPlugin* plugin, AAX_CSampleRate sampleRate) const
 {
-	AAX_CString effect;
-	if (Controller()->GetEffectID(&effect) == AAX_SUCCESS && effect == AAX_CString(cPF_AnalysisEffectID))
+	if (AnalysisPlugin())
 	{
 		std::vector<uint32_t> layouts(plugframe_layouts(nullptr, 0));
 		plugframe_layouts(layouts.data(), static_cast<uint32_t>(layouts.size()));
@@ -125,11 +144,8 @@ int64_t PF_AAX_HostProcessor::ClipTail(const PfPlugin* plugin, AAX_CSampleRate s
 			longest = std::max(longest, plugframe_tail_at(plugin, sampleRate, layout));
 		return longest;
 	}
-	AAX_EStemFormat stemFormat = AAX_eStemFormat_Mono;
-	if (Controller()->GetInputStemFormat(&stemFormat) != AAX_SUCCESS)
-		return 0;
 	std::array<uint32_t, PF_MAX_CHANNELS> order{};
-	return plugframe_tail_at(plugin, sampleRate, plugframe_aax_layout(static_cast<uint32_t>(stemFormat), order.data()));
+	return plugframe_tail_at(plugin, sampleRate, StemLayout(order.data()));
 }
 
 uint32_t PF_AAX_HostProcessor::Read(void* context, int64_t location, uint32_t frames, float* const* channels)
