@@ -157,7 +157,8 @@ struct Slot {
     editor: AtomicU32,
     /// Whether the host was told a begin of the handles' that it has not been told the end of, on the main thread.
     told: AtomicBool,
-    /// `sets` as the host was last told the value, on the main thread.
+    /// `sets` as the host was last told the value, stored on the main thread once the parameter took that value, and
+    /// read from any thread.
     told_sets: AtomicU32,
 }
 
@@ -198,15 +199,30 @@ impl Shared {
     }
 
     fn set(&self, index: usize, normalized: f64) -> bool {
+        let changed = self.parameters.set_normalized(index, normalized);
+        self.settle(index, normalized, changed)
+    }
+
+    /// What `set` does once the parameter at `index` took `normalized`, `changed` saying whether its value changed:
+    /// notes the value for the host, unless the parameter had it already and no value set before waits to be told.
+    fn settle(&self, index: usize, normalized: f64, changed: bool) -> bool {
         let (Some(slot), Some(parameter)) = (self.slots.get(index), self.parameters.info(index))
         else {
             return false;
         };
-        let changed = self.parameters.set_normalized(index, normalized);
-        // A value the parameter has already is still the last set while one set before waits to be told: the host is
-        // told this one, and the parameter takes it again, rather than the earlier one.
-        if !changed && slot.sets.load(Ordering::Acquire) == slot.told_sets.load(Ordering::Relaxed) {
-            return false;
+        if !changed {
+            // A value the parameter has already is still the last set while one set before waits to be told: the
+            // host is told this one, and the parameter takes it again, rather than the earlier one. The
+            // read-modify-write reads the latest count, so a set that returned before this call is seen as waiting.
+            // `fresh` publishes `told_sets` with release after the parameter took the earlier value; a count read
+            // equal to it with acquire orders that store before the parameter's swap below, which then finds the
+            // earlier value and reports a change, or finds this one and leaves nothing to tell.
+            let sets = slot.sets.fetch_add(0, Ordering::Acquire);
+            if sets == slot.told_sets.load(Ordering::Acquire)
+                && !self.parameters.set_normalized(index, normalized)
+            {
+                return false;
+            }
         }
         let stored = parameter.normalized(parameter.plain(normalized));
         slot.last.store(stored.to_bits(), Ordering::Relaxed);
@@ -236,9 +252,10 @@ impl Shared {
         if sets == slot.told_sets.load(Ordering::Relaxed) {
             return None;
         }
-        slot.told_sets.store(sets, Ordering::Relaxed);
         let last = f64::from_bits(slot.last.load(Ordering::Relaxed));
         self.parameters.set_normalized(index, last);
+        // After the parameter took the value: a set that reads this count sees the value in the parameter.
+        slot.told_sets.store(sets, Ordering::Release);
         Some(last)
     }
 
@@ -615,6 +632,35 @@ mod tests {
         // Nothing waiting, a value the parameter has is not told.
         edits.set(0usize, 0.25);
         assert!(told(&shared).is_empty());
+    }
+
+    #[test]
+    fn a_value_unchanged_as_the_earlier_one_is_told_is_still_the_last() {
+        let shared = owner();
+        let edits = ParameterEdits::of(&shared);
+        edits.set(0usize, 0.5);
+        shared.parameters.set_normalized(0usize, 0.25);
+        // A set of the host's value finds it unchanged, then the earlier value is told before it goes on.
+        assert!(!shared.parameters.set_normalized(0usize, 0.25));
+        assert_eq!(
+            told(&shared),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.5),
+                HostEdit::End(0)
+            ]
+        );
+        assert!(shared.settle(0, 0.25, false));
+        shared.notifier.notify_edits();
+        assert_eq!(
+            told(&shared),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.25),
+                HostEdit::End(0)
+            ]
+        );
+        assert_eq!(shared.parameters.normalized(0usize), 0.25);
     }
 
     #[test]
