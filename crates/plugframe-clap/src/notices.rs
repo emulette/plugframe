@@ -207,6 +207,7 @@ mod tests {
         // A call that saw the instance live, and has yet to read the host's `request_callback`.
         let asking = waking.ask().expect(crate::errors::TEST_PANICS);
         let other = Arc::clone(&waking);
+        // No time at all for a call within the host's `request_callback`, of which there is none.
         let closing = std::thread::spawn(move || other.close_within(Duration::ZERO));
         while waking.live.load(Ordering::SeqCst) {
             std::thread::yield_now();
@@ -215,9 +216,12 @@ mod tests {
             !closing.is_finished(),
             "the host is not released while a call may read it"
         );
-        let entered = waking.enter(asking);
-        drop(entered);
-        assert!(closing.join().expect(crate::errors::TEST_PANICS));
+        // The call reads no `request_callback`, as for a host without one, and enters nothing.
+        drop(asking);
+        assert!(
+            closing.join().expect(crate::errors::TEST_PANICS),
+            "no call is within the host's request_callback"
+        );
         assert!(waking.ask().is_none(), "the instance is gone");
     }
 }
