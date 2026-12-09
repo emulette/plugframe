@@ -9,6 +9,7 @@ use plugframe::{Editor, EditorContext, OpenEditor, ParentWindow, PluginError, Re
 use crate::frame::Frame;
 use crate::scaling::Scaling;
 use crate::standalone::{self, Standalone};
+use crate::waker::Waker;
 use crate::window;
 use crate::window::Content;
 
@@ -35,6 +36,7 @@ pub fn editor<S: 'static>(
             drawn: 0,
             resize_limits: None,
             scaling: None,
+            waker: Waker::new(),
         })),
     }
 }

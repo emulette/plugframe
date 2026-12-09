@@ -11,6 +11,7 @@ use plugframe::{EditorContext, ResizeLimits};
 use crate::menu::Item;
 use crate::platform::menu;
 use crate::scaling::{self, Scaling};
+use crate::waker::Waker;
 use crate::window::{Content, Update};
 
 /// What waits for the user, as a dialog, giving what applies its result to the editor's state.
@@ -185,6 +186,7 @@ pub struct Frame<'a, S> {
     popup: Option<AskedPopup<S>>,
     popups_closed: Option<PopupsClosed>,
     keys: bool,
+    waker: Waker,
 }
 
 /// The largest size an editor in the view `view` can have within a screen's work area `work`, its window being `outer`
@@ -238,6 +240,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             popup: None,
             popups_closed: None,
             keys: false,
+            waker: Waker::new(),
         }
     }
 
@@ -288,6 +291,11 @@ impl<'a, S: 'static> Frame<'a, S> {
         self
     }
 
+    pub(crate) fn with_waker(mut self, waker: Waker) -> Self {
+        self.waker = waker;
+        self
+    }
+
     /// The frame, `resize_refused` saying `refused`.
     pub fn with_resize_refused(mut self, refused: bool) -> Self {
         self.refused = refused;
@@ -309,6 +317,13 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// The instance: its parameters, and the edits the host is told of.
     pub fn context(&self) -> &EditorContext {
         self.context
+    }
+
+    /// What asks the editor's window for its next frame from another thread, as a decoder's that has a new picture: the
+    /// editor keeps a clone, as in its state, and hands it to that thread. The same editor's frames give wakers that wake
+    /// the same window, the one opened after the host closed one included. A detached frame's wakes nothing.
+    pub fn waker(&self) -> &Waker {
+        &self.waker
     }
 
     /// The editor's size, in logical pixels: its size in points times the zoom.

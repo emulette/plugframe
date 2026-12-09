@@ -30,6 +30,7 @@ mod resizing;
 mod scaling;
 mod standalone;
 mod textures;
+mod waker;
 pub mod widgets;
 mod window;
 
@@ -38,6 +39,7 @@ pub use egui;
 pub use frame::{AskedMenu, AskedPopup, AskedWindow, Frame, PopupsClosed};
 pub use menu::Item;
 pub use standalone::Standalone;
+pub use waker::Waker;
 /// The system's dialogs: to ask where to save or which files to open, to tell the user something failed, and to show
 /// a file or folder. Each waits for the user: open them from `Frame::after`.
 pub mod dialogs {

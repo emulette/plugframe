@@ -60,6 +60,7 @@ use crate::platform::view::ParentView;
 use crate::popups::{Group, Shown};
 use crate::resizing::{Asker, Learnt, Sizing, same};
 use crate::scaling::Scaling;
+use crate::waker::Waker;
 
 /// How often the window looks for a frame egui asked for after a delay, and for parameters the host changed.
 const CHECK: Duration = Duration::from_millis(16);
@@ -89,6 +90,8 @@ pub(crate) struct Content<S> {
     pub(crate) resize_limits: Option<ResizeLimits>,
     /// How the editor's zoom follows its size; none for one whose zoom is its own.
     pub(crate) scaling: Option<Scaling>,
+    /// Wakes the editor's open window from other threads.
+    pub(crate) waker: Waker,
 }
 
 impl<S> Content<S> {
@@ -436,6 +439,8 @@ struct EditorWindow<S> {
     _icons: Option<view::Icons>,
     /// What the window does with its input method; none if the system refused it one.
     composer: Option<Rc<typing::Composer>>,
+    /// The editor's waker, which wakes this window while it is open; none for a window beside the editor or a popup.
+    waker: Option<Waker>,
 }
 
 impl<S: 'static> EditorWindow<S> {
@@ -491,6 +496,12 @@ impl<S: 'static> EditorWindow<S> {
             view::take_edit_shortcuts(&window);
         }
         let timer = window.create_timer(CHECK)?;
+        let waker = matches!(kind, Kind::Hosted { .. } | Kind::Standalone).then(|| {
+            let waker = content.borrow().waker.clone();
+            let window_waker = window.waker();
+            waker.connect(move || window_waker.request_redraw());
+            waker
+        });
         let editor_window = Self {
             window,
             egui,
@@ -521,6 +532,7 @@ impl<S: 'static> EditorWindow<S> {
             #[cfg(windows)]
             _icons: icons,
             composer,
+            waker,
         };
         // The view is in its window already, and shows with this frame.
         if let Framed::Failed(failed) = editor_window.frame(Presenting::Always) {
@@ -710,6 +722,7 @@ impl<S: 'static> EditorWindow<S> {
             let on_screen = view::pointer_on_screen(&self.window);
             self.egui.run_ui(input, |ui| {
                 let mut frame = Frame::new(&self.context, in_view, fit, zoom)
+                    .with_waker(content.waker.clone())
                     .with_scaling_of(scaling)
                     .with_resize_refused(learnt.refused)
                     .with_dragged(learnt.dragged)
@@ -1365,8 +1378,12 @@ impl<S: 'static> EditorWindow<S> {
 }
 
 impl<S> Drop for EditorWindow<S> {
-    /// A window beside the editor, or a popup, tells the one that opened it that it closed.
+    /// The editor's window wakes no more; a window beside the editor, or a popup, tells the one that opened it that it
+    /// closed.
     fn drop(&mut self) {
+        if let Some(waker) = &self.waker {
+            waker.disconnect();
+        }
         match &self.kind {
             Kind::Beside { tracked, .. } => tracked.open.set(false),
             Kind::Popup { shown, .. } => shown.open.set(false),

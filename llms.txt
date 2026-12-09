@@ -103,6 +103,9 @@ signatures.
   the windows and popups `open_window` and `open_popup` open. `with_resize_limits` lets the user drag the editor's
   edges, `with_scaling` has the zoom follow the size, and `frame.fit_size()` is the room the screen leaves. Hosts may
   refuse or change a size: `frame.resize_refused()`, `dragged()` and `resize_adjusted()` report it in the next frame.
+- **Redraws.** The editor draws on input, when the host automates a parameter, and when `redraw_when` sees its state
+  change, which the window asks about 60 times a second; another thread, as a decoder's, keeps `frame.waker()` and
+  calls `wake()` to have the next frame drawn at once.
 - **Standalone.** `editor.run(Standalone::new(title))` opens the same editor in an app's own window, where the keys and
   dropped files go to egui.
 
