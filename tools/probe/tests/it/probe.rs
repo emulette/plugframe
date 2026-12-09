@@ -251,10 +251,40 @@ pub fn the_editor_takes_each_size_the_host_asks_at_its_aspect_ratio(format: Form
     plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
 }
 
+/// `state` with the probe's zoom `zoom` in place of its own: the four bytes before `SEEN_MARK`.
+fn at_zoom(state: &plughost::PluginState, zoom: f32) -> plughost::PluginState {
+    let mut bytes = state.to_bytes();
+    let mark = bytes
+        .windows(SEEN_MARK.len())
+        .position(|bytes| bytes == SEEN_MARK)
+        .expect(errors::STATE_READ);
+    bytes[mark - 4..mark].copy_from_slice(&zoom.to_le_bytes());
+    plughost::PluginState::from_bytes(&bytes).expect(errors::STATE_READ)
+}
+
 pub fn the_open_editor_takes_the_size_of_a_state_s_zoom(format: Format) {
-    // plughost gives an AU's view no size it asks for: the view takes the size of the window plughost opens it in.
+    // plughost asks an AU's view for no size, so the zoom comes from a state saved at 100% with another zoom in its place.
     #[cfg(target_os = "macos")]
     if matches!(format, Format::Au) {
+        let mut plugin = Hosted::new(&BUNDLE, format, None);
+        plugin
+            .chain
+            .open_editor_without_focus(0)
+            .expect(errors::EDITOR_OPENS);
+        let opened = editor_size(&mut plugin);
+        let state = plugin
+            .chain
+            .save_state(0, plughost::StatePurpose::Project)
+            .expect(errors::STATE_SAVES);
+        plugin
+            .chain
+            .restore_state(0, &at_zoom(&state, 1.5), plughost::StatePurpose::Project)
+            .expect(errors::STATE_RESTORES);
+        let zoomed = scaled(opened, 1.5);
+        eventually("the open AU view takes the state's zoom", || {
+            Some(editor_size(&mut plugin)).filter(|size| *size == zoomed)
+        });
+        plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
         return;
     }
     let mut plugin = Hosted::new(&BUNDLE, format, None);
