@@ -1259,17 +1259,15 @@ impl<S: 'static> EditorWindow<S> {
         self.raw_keys
             .borrow_mut()
             .push(input::raw_key(&event, modifiers));
-        let key = input::egui_key(&event.key, event.code);
-        if let Some(key) = key
+        let key_event = input::key_event(&event, modifiers);
+        let key = match &key_event {
+            Some(egui::Event::Key { key, .. }) => Some(*key),
+            _ => None,
+        };
+        if let Some(key_event) = key_event
             && self.key_passed(&event.key, pressed)
         {
-            self.push(egui::Event::Key {
-                key,
-                physical_key: input::physical_key(event.code),
-                pressed,
-                repeat: event.repeat,
-                modifiers,
-            });
+            self.push(key_event);
         }
         if let Key::Character(text) = &event.key
             && pressed

@@ -88,18 +88,37 @@ pub(crate) fn typed(modifiers: &Modifiers) -> Typed {
     }
 }
 
-/// The egui key for `key` at `code`: the key it types or names, as egui reads a key's text and W3C name, or else the
-/// key at its place on a US keyboard, as for a modifier, which egui knows only by its place, and for a letter of a
-/// keyboard of no Latin letters, so that a shortcut, as Ctrl-C, works from the key where C is, as egui-winit has it.
+/// The egui key for `key` at `code`, `modifiers` held: the key it types or names, as egui reads a key's text and W3C
+/// name, or else the key at its place on a US keyboard. A named key egui has no name for, as a modifier, which egui
+/// knows only by its side, is the key at its place. A character egui has no name for, as a letter of a keyboard of no
+/// Latin letters, is the key at its place only as a shortcut, so that Ctrl-C works from the key where C is, as in
+/// egui-winit; typed as text, as "ф" alone or "ą" with AltGr, which Windows gives as Ctrl and Alt, it is no egui key,
+/// so that neither a shortcut nor an editor's hotkey of a letter fires as the user types.
 /// None for a key an input method takes, nor for a dead key, which composes the next: the key at its place, as
 /// Backspace taking a syllable apart, is not what it does.
-pub(crate) fn egui_key(key: &Key, code: Code) -> Option<egui::Key> {
-    let named = match key {
-        Key::Character(text) => egui::Key::from_name(text),
-        Key::Named(NamedKey::Process | NamedKey::Dead) => return None,
-        Key::Named(named) => egui::Key::from_name(&named.to_string()),
-    };
-    named.or_else(|| physical_key(code))
+pub(crate) fn egui_key(key: &Key, code: Code, modifiers: &Modifiers) -> Option<egui::Key> {
+    match key {
+        Key::Character(text) => egui::Key::from_name(text).or_else(|| {
+            matches!(typed(modifiers), Typed::Shortcut)
+                .then(|| physical_key(code))
+                .flatten()
+        }),
+        Key::Named(NamedKey::Process | NamedKey::Dead) => None,
+        Key::Named(named) => {
+            egui::Key::from_name(&named.to_string()).or_else(|| physical_key(code))
+        }
+    }
+}
+
+/// The egui event of `event`, `modifiers` held, for the key `egui_key` says it is; none for a key egui has no key for.
+pub(crate) fn key_event(event: &KeyboardEvent, modifiers: Modifiers) -> Option<egui::Event> {
+    Some(egui::Event::Key {
+        key: egui_key(&event.key, event.code, &modifiers)?,
+        physical_key: physical_key(event.code),
+        pressed: event.state == KeyState::Down,
+        repeat: event.repeat,
+        modifiers,
+    })
 }
 
 /// The egui key at `code`'s place on the keyboard, the key there on a US keyboard, whatever the layout.
@@ -168,14 +187,43 @@ pub(crate) fn dropped_files(data: &DropData) -> Vec<DroppedFileHandle> {
 mod tests {
     use super::*;
 
-    /// The egui key for the key that types `text` at `code`.
+    /// The egui key for the key that types `text` at `code`, nothing held.
     fn typing(text: &str, code: Code) -> Option<egui::Key> {
-        egui_key(&Key::Character(text.to_owned()), code)
+        egui_key(&Key::Character(text.to_owned()), code, &Modifiers::NONE)
     }
 
-    /// The egui key for the key named `named` at `code`.
+    /// The egui key for the key named `named` at `code`, nothing held.
     fn named(named: NamedKey, code: Code) -> Option<egui::Key> {
-        egui_key(&Key::Named(named), code)
+        egui_key(&Key::Named(named), code, &Modifiers::NONE)
+    }
+
+    /// The modifiers of an edit shortcut, as the window has them: Ctrl on Windows, ⌘ on macOS.
+    fn command() -> Modifiers {
+        Modifiers {
+            ctrl: cfg!(windows),
+            mac_cmd: cfg!(target_os = "macos"),
+            command: true,
+            ..Modifiers::NONE
+        }
+    }
+
+    /// The modifiers the window has with AltGr held on Windows, Ctrl and Alt, or on macOS with Option, which types
+    /// characters as AltGr does.
+    fn alt_graph() -> Modifiers {
+        Modifiers {
+            alt: true,
+            ctrl: cfg!(windows),
+            command: cfg!(windows),
+            ..Modifiers::NONE
+        }
+    }
+
+    /// The egui event of a press of the key that types `text` at `code`, `modifiers` held.
+    fn pressing(text: &str, code: Code, modifiers: Modifiers) -> Option<egui::Event> {
+        key_event(
+            &KeyboardEvent::key_down(Key::Character(text.to_owned()), code),
+            modifiers,
+        )
     }
 
     #[test]
@@ -203,10 +251,15 @@ mod tests {
     }
 
     #[test]
-    fn a_key_egui_has_no_name_for_is_the_egui_key_at_its_place() {
+    fn a_key_egui_has_no_name_for_is_the_egui_key_at_its_place_as_a_shortcut_only() {
         // Cyrillic and Korean letters, on the key where C is.
-        assert_eq!(typing("с", Code::KeyC), Some(egui::Key::C));
-        assert_eq!(typing("ㅊ", Code::KeyC), Some(egui::Key::C));
+        let shortcut =
+            |text: &str| egui_key(&Key::Character(text.to_owned()), Code::KeyC, &command());
+        assert_eq!(shortcut("с"), Some(egui::Key::C));
+        assert_eq!(shortcut("ㅊ"), Some(egui::Key::C));
+        // Typed as text, a letter is no hotkey.
+        assert_eq!(typing("с", Code::KeyC), None);
+        assert_eq!(typing("ㅊ", Code::KeyC), None);
         // A modifier alone, which egui knows by its side.
         assert_eq!(
             named(NamedKey::Shift, Code::ShiftLeft),
@@ -225,6 +278,33 @@ mod tests {
             Some(egui::Key::AltRight)
         );
         assert_eq!(named(NamedKey::Unidentified, Code::Unidentified), None);
+    }
+
+    #[test]
+    fn a_character_typed_with_alt_graph_is_no_shortcut_and_a_shortcut_on_any_layout_is_one() {
+        // Polish AltGr-A types "ą": no Ctrl-A, which would select the field's text for the "ą" to replace.
+        assert_eq!(pressing("ą", Code::KeyA, alt_graph()), None);
+        assert_eq!(pressing("ś", Code::KeyS, alt_graph()), None);
+        // Ctrl-A, or ⌘-A, on a Russian keyboard is still the shortcut, its place given too.
+        assert_eq!(
+            pressing("ф", Code::KeyA, command()),
+            Some(egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: Some(egui::Key::A),
+                pressed: true,
+                repeat: false,
+                modifiers: command(),
+            })
+        );
+        // On AZERTY the key where Q is types A, and is A.
+        assert!(matches!(
+            pressing("a", Code::KeyQ, command()),
+            Some(egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: Some(egui::Key::Q),
+                ..
+            })
+        ));
     }
 
     #[test]

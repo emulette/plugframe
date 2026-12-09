@@ -100,7 +100,8 @@ signatures.
   composition as `egui::Event::Ime`, and text typed without one as `egui::Event::Text`; on Windows the window has no
   input method while no field is typed in, and on macOS the text an input method marks outside a field is not shown.
   egui's key events carry `physical_key`, include modifier, function and media keys, and on a keyboard of no Latin
-  letters name a letter by its place, so shortcuts as Ctrl-C work. `frame.raw_keys()` gives every key the window took
+  letters name a letter pressed with Ctrl (⌘) by its place, so shortcuts as Ctrl-C work; typed alone or with AltGr it
+  is no egui key. `frame.raw_keys()` gives every key the window took
   since the frame before as a `RawKey`: its W3C `code` (place) and `key` (what it is under the layout).
 - **Size.** The editor's sizes are logical pixels; the layout is in points at the editor's zoom, and so are the sizes of
   the windows and popups `open_window` and `open_popup` open. `with_resize_limits` lets the user drag the editor's
