@@ -133,7 +133,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
         // Before anything else: hosts send parameter changes in calls without audio too.
         self.take_changes(events.input);
         // The editor's edits at the block's start, before the processor's events.
-        self.shared.edits.send(events.output);
+        self.shared.edits.send(events.output, self.shared.host);
         // Before the outputs are written, which a host may give the key's buffers as.
         self.hold_key(&audio);
         let mut buffers: [&mut [f32]; MAX_CHANNELS] =

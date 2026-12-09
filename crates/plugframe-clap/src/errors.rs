@@ -8,7 +8,7 @@ pub(crate) const GUI_API: &str =
 pub(crate) const GUI_NONE: &str = "the plugin has no editor";
 pub(crate) const GUI_SCALE: &str = "the editor takes a scale only on Windows, a positive one";
 pub(crate) const EDITS_FULL: &str =
-    "the editor's edits came faster than the host took them; one was lost";
+    "the editor's or the plugin's edits came faster than the host took them; one was lost";
 pub(crate) const PRESET_LOCATION_REFUSED: &str = "the host refused the factory presets' location";
 pub(crate) const PRESET_REFUSED: &str = "the host refused a factory preset";
 pub(crate) const PRESET_STATE_REFUSED: &str =

@@ -148,7 +148,7 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
         take_changes(input, self.shared, |index, _, normalized| {
             parameters.set_normalized(index, normalized);
         });
-        self.shared.edits.send(output);
+        self.shared.edits.send(output, self.shared.host);
     }
 }
 
@@ -170,6 +170,6 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
 impl<P: ClapPlugin> PluginAudioProcessorParams for AudioProcessor<'_, P> {
     fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
         self.take_changes(input);
-        self.shared.edits.send(output);
+        self.shared.edits.send(output, self.shared.host);
     }
 }

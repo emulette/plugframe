@@ -5,6 +5,7 @@
 //! inactive plugin's edits arrive too.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use clack_extensions::params::HostParams;
 use clack_plugin::events::Pckn;
@@ -19,7 +20,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::errors;
 
-/// The most edits the queue holds between two calls that send them.
+/// The room for the editor's edits between two calls that send them, beside one telling of the plugin's.
 const CAPACITY: usize = 1024;
 
 /// One edit, by the parameter's numeric id.
@@ -92,15 +93,37 @@ pub(crate) struct Edits {
     producer: Mutex<Producer<Edit>>,
     /// Tried, never waited for: the audio thread does not block.
     consumer: Mutex<Consumer<Edit>>,
+    /// The most edits one telling of the plugin's queues: a begin, a value and an end for each parameter.
+    telling: usize,
+    /// A telling of the plugin's edits waited for room, which the next send makes.
+    waiting: AtomicBool,
 }
 
 impl Edits {
-    pub(crate) fn new() -> Self {
-        let (producer, consumer) = RingBuffer::new(CAPACITY);
+    /// The queue of a plugin of `count` parameters, with room for the editor's edits and for one telling of the
+    /// plugin's beside.
+    pub(crate) fn new(count: usize) -> Self {
+        let telling = count.saturating_mul(3);
+        let (producer, consumer) = RingBuffer::new(CAPACITY.saturating_add(telling));
         Self {
             producer: Mutex::new(producer),
             consumer: Mutex::new(consumer),
+            telling,
+            waiting: AtomicBool::new(false),
         }
+    }
+
+    /// On the main thread: whether the queue has room for a whole telling of the plugin's edits, so that none is split.
+    /// Where it has not, the edits wait, and the next send asks the host for the main thread's call again.
+    pub(crate) fn room_to_tell(&self) -> bool {
+        let room = self
+            .producer
+            .lock()
+            .is_ok_and(|producer| producer.slots() >= self.telling);
+        if !room {
+            self.waiting.store(true, Ordering::Release);
+        }
+        room
     }
 
     /// On the main thread: queues `edit`; whether the queue had room.
@@ -111,8 +134,9 @@ impl Edits {
         }
     }
 
-    /// Sends every edit queued to the host in `output`, as events at the start of the block. Allocates nothing.
-    pub(crate) fn send(&self, output: &mut OutputEvents) {
+    /// Sends every edit queued to the host in `output`, as events at the start of the block, and asks `host` for the
+    /// main thread's call where a telling of the plugin's edits waited for the room this makes. Allocates nothing.
+    pub(crate) fn send(&self, output: &mut OutputEvents, host: HostSharedHandle<'_>) {
         let Ok(mut consumer) = self.consumer.try_lock() else {
             return;
         };
@@ -128,6 +152,9 @@ impl Edits {
                 )),
                 Edit::End(id) => output.try_push(ParamGestureEndEvent::new(0, ClapId::new(id))),
             };
+        }
+        if self.waiting.swap(false, Ordering::AcqRel) {
+            host.request_callback();
         }
     }
 }
@@ -173,11 +200,51 @@ mod tests {
                 .expect(TEST_PANICS);
             edits.edit(0usize, 0.5);
             let mut buffer = EventBuffer::new();
-            main_thread.shared.edits.send(&mut buffer.as_output());
+            main_thread
+                .shared
+                .edits
+                .send(&mut buffer.as_output(), main_thread.shared.host);
             assert!(sent(&buffer).is_empty(), "not before the host's call");
             main_thread.on_main_thread();
-            main_thread.shared.edits.send(&mut buffer.as_output());
+            main_thread
+                .shared
+                .edits
+                .send(&mut buffer.as_output(), main_thread.shared.host);
             let id = GAIN[0].numeric_id();
+            assert_eq!(
+                sent(&buffer),
+                [("begin", id, 0.0), ("value", id, 0.5), ("end", id, 0.0)]
+            );
+        });
+    }
+
+    #[test]
+    fn the_plugin_s_edits_wait_whole_for_room_in_the_queue() {
+        with_main_thread::<Remote, _>(|main_thread| {
+            let shared = main_thread.shared;
+            let id = GAIN[0].numeric_id();
+            // The editor's edits leave room for two edits of the three a telling may queue.
+            for _ in 0..=super::CAPACITY {
+                assert!(shared.edits.push(super::Edit::Begin(id + 1)));
+            }
+            let edits = shared
+                .instance
+                .plugin
+                .edits
+                .get()
+                .cloned()
+                .expect(TEST_PANICS);
+            edits.edit(0usize, 0.5);
+            main_thread.on_main_thread();
+            let mut buffer = EventBuffer::new();
+            shared.edits.send(&mut buffer.as_output(), shared.host);
+            assert!(
+                sent(&buffer).iter().all(|&(_, sent, _)| sent == id + 1),
+                "the editor's alone"
+            );
+            main_thread.on_main_thread();
+            let mut buffer = EventBuffer::new();
+            shared.edits.send(&mut buffer.as_output(), shared.host);
             assert_eq!(
                 sent(&buffer),
                 [("begin", id, 0.0), ("value", id, 0.5), ("end", id, 0.0)]

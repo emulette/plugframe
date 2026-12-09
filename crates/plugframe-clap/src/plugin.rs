@@ -116,6 +116,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
         let waking = Waking::new(unsafe { host.with_arbitrary_lifetime() });
         let woken = Arc::clone(&waking);
         instance.wake_on_notice(Box::new(move || woken.wake()));
+        let edits = Arc::new(Edits::new(instance.parameters.count()));
         Ok(Shared {
             instance,
             host,
@@ -124,7 +125,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             active: AtomicBool::new(false),
             restart_asked: AtomicBool::new(false),
             key: KeyPort::default(),
-            edits: Arc::new(Edits::new()),
+            edits,
         })
     }
 
@@ -215,12 +216,14 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
     /// not saved.
     fn on_main_thread(&self) {
         let notices = self.shared.instance.take_notices();
-        self.shared.instance.take_edits(&Queued {
-            parameters: &self.shared.instance.parameters,
-            edits: &self.shared.edits,
-            params: self.params,
-            host: self.host.shared(),
-        });
+        if self.shared.edits.room_to_tell() {
+            self.shared.instance.take_edits(&Queued {
+                parameters: &self.shared.instance.parameters,
+                edits: &self.shared.edits,
+                params: self.params,
+                host: self.host.shared(),
+            });
+        }
         self.restart_if_latency_changed();
         if notices.contains(Notice::State)
             && let Some(state) = &self.state

@@ -519,7 +519,7 @@ mod tests {
             // SAFETY: as above.
             waking: crate::notices::Waking::new(unsafe { HostSharedHandle::from_raw(raw) }),
             key: Default::default(),
-            edits: Arc::new(crate::edits::Edits::new()),
+            edits: Arc::new(crate::edits::Edits::new(0)),
         };
         let main_thread = MainThread {
             shared: &shared,
