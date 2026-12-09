@@ -211,6 +211,10 @@ pub(crate) fn build(
                 if has_audiosuite(aax) { "1" } else { "0" },
             ))
             .arg(define("PF_AAX_CATEGORY", category))
+            .arg(define(
+                "PF_AAX_MULTI_MONO",
+                if aax.multi_mono { "1" } else { "0" },
+            ))
             .arg(define("PF_EFFECT_ID", &aax.effect_id))
             .arg(define("PF_ANALYSIS_EFFECT_ID", &aax.analysis_effect_id))
             .arg(define("PF_AAX_SHORT_NAMES_C", &c_strings(&aax.short_names)))
@@ -284,6 +288,7 @@ mod tests {
             effect_id: "dev.plugframe.test".to_owned(),
             analysis_effect_id: "dev.plugframe.test.analysis".to_owned(),
             short_names: Vec::new(),
+            multi_mono: true,
         }
     }
 

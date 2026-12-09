@@ -26,6 +26,11 @@ if(PF_KIND_NUMBER LESS 0)
 	message(FATAL_ERROR "PF_KIND is effect, midi-controlled-effect, instrument or midi-effect, not ${PF_KIND}")
 endif()
 
+# PF_AAX_MULTI_MONO, 0 for a plugin Pro Tools is not to offer in multi-mono; 1 where it is not set.
+if("${PF_AAX_MULTI_MONO}" STREQUAL "")
+	set(PF_AAX_MULTI_MONO 1)
+endif()
+
 set(PF_GLUE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # PF_AAX_SHORT_NAMES_C, the shorter names as C string literals each followed by a comma, may be empty.
 # PF_AAX_ANALYSIS, the analysis AudioSuite plugin's id, only for a plugin with an analysis.

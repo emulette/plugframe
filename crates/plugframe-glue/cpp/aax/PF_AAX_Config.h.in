@@ -24,6 +24,9 @@ struct PF_AAX_LayoutIDs
 /// The ids of each layout the manifest names, which are the layouts of the plugin's outputs when it is described, or
 /// for a MIDI effect, which has none, the layouts its audio passes through in.
 const PF_AAX_LayoutIDs cPF_LayoutIDs[] = { @PF_AAX_LAYOUTS_C@ };
+/// PF_AAX_MULTI_MONO is 0 when Pro Tools is not to offer the plugin in multi-mono, on a track of more channels than
+/// one, an instance a channel.
+#define PF_AAX_MULTI_MONO @PF_AAX_MULTI_MONO@
 /// PF_AAX_HAS_AUDIOSUITE is 1 when the plugin has a processing AudioSuite plugin.
 #define PF_AAX_HAS_AUDIOSUITE @PF_AAX_HAS_AUDIOSUITE@
 

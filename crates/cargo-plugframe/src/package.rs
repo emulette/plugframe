@@ -105,6 +105,9 @@ pub(crate) struct Aax {
     pub(crate) analysis_effect_id: String,
     /// Shorter names, for where the name does not fit, longest first.
     pub(crate) short_names: Vec<String>,
+    /// Whether Pro Tools offers the plugin in multi-mono, an instance a channel of a track of more than one; it does
+    /// unless the manifest's `multi-mono` is `false`.
+    pub(crate) multi_mono: bool,
 }
 
 /// One layout's ids, as the manifest names the layout.
@@ -128,6 +131,11 @@ pub(crate) struct Au {
     /// The vendor's name, shown before the plugin's.
     pub(crate) vendor: String,
     pub(crate) description: String,
+}
+
+/// Whether the manifest's `multi-mono` lets Pro Tools offer the plugin in multi-mono: unless it is `false`.
+fn multi_mono(value: &Value) -> bool {
+    value.as_bool().unwrap_or(true)
 }
 
 /// The workspace's plugin package named `name`, or its one plugin package.
@@ -232,6 +240,7 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
                         .unwrap_or_else(|| format!("{effect_id}.analysis")),
                     effect_id,
                     short_names: names(&aax["short-names"]).unwrap_or_default(),
+                    multi_mono: multi_mono(&aax["multi-mono"]),
                 })
             }
             _ => None,
@@ -391,6 +400,7 @@ pub(crate) mod tests {
             effect_id: "com.example.plugin".to_owned(),
             analysis_effect_id: "com.example.plugin.analysis".to_owned(),
             short_names: Vec::new(),
+            multi_mono: true,
         }
     }
 
@@ -413,6 +423,13 @@ pub(crate) mod tests {
             Kind::from_manifest(&Value::from(2)),
             Err(format!("{}: 2", errors::KIND_UNKNOWN))
         );
+    }
+
+    #[test]
+    fn a_plugin_runs_in_multi_mono_unless_the_manifest_says_false() {
+        assert!(multi_mono(&Value::Null));
+        assert!(multi_mono(&Value::from(true)));
+        assert!(!multi_mono(&Value::from(false)));
     }
 
     fn refused(package: &Package) -> String {

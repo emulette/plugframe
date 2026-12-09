@@ -49,6 +49,8 @@ In `[package.metadata.plugframe.aax]`:
   ids from release to release
 - `analysis`, required for a plugin with an analysis: its analysis AudioSuite plugin analyses and renders through the
   processing, as the plugin's one AudioSuite plugin, so the layouts then have no `audiosuite` ids
+- `multi-mono = false`, for a plugin Pro Tools is not to offer in multi-mono, an instance a channel of a track of more
+  than one; a plugin that takes or sends notes and MIDI never runs in multi-mono
 - `short-names`, `effect-id` and `analysis-effect-id`
 
 `validate-au` installs a copy of the AU in `~/Library/Audio/Plug-Ins/Components` while it runs, named

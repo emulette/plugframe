@@ -3,7 +3,8 @@
 // audio through, has a version for each layout the manifest names. Each version processes in the data model (the
 // SDK's monolithic parameters) with the transport, and is left to Pro Tools' Dynamic Plug-In Processing as any effect
 // is. A plugin that takes notes and MIDI takes them on a MIDI input of its own, and one that sends them sends them on a
-// MIDI output; neither runs in multi-mono, whose instances Pro Tools need not connect to one port. For a plugin with a
+// MIDI output; neither runs in multi-mono, whose instances Pro Tools need not connect to one port, and nor does a
+// plugin whose manifest says so. For a plugin with a
 // processing AudioSuite plugin, each version runs offline as AudioSuite too, with the same processing, through the host
 // processor, which renders each clip aligned and on for its tail. A plugin with an analysis has an analysis AudioSuite
 // plugin in its place, an effect of its own, which hands the clips selected to it through the host processor and
@@ -110,7 +111,7 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 	err = properties->AddProperty(AAX_eProperty_CanBypass, true);
 	err = properties->AddProperty(AAX_eProperty_Constraint_Location, AAX_eConstraintLocationMask_DataModel);
 	err = properties->AddProperty(AAX_eProperty_UsesTransport, true);
-	if (takesMIDI || sendsMIDI)
+	if (takesMIDI || sendsMIDI || !PF_AAX_MULTI_MONO)
 		err = properties->AddProperty(AAX_eProperty_Constraint_MultiMonoSupport, false);
 	// No AAX_eProperty_Constraint_AlwaysProcess: Pro Tools stops a chain once its output has been silent a while, and
 	// Track Commit splits its render into clips there; one plugin that always processes keeps its whole chain going,
