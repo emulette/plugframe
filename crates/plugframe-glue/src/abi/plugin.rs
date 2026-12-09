@@ -445,8 +445,10 @@ unsafe fn hold_key(glued: &dyn Glued, key: *const *const f32, channels: u32, fra
 /// are the same, and an output without an input is silence; where it has another, or there is none, as for an
 /// instrument, the plugin reads the inputs apart from the outputs, which start silent. A block of no frames is
 /// processed only for the events `plugframe_push_midi` gave it; a MIDI effect's has no channels, and null pointers.
-/// Without the outputs, or an input of the output's layout, the block is not processed, and the parameter changes it
-/// held take effect at once. Allocates nothing.
+/// Without the outputs of a plugin that has outputs, or an input of the output's layout, the block is not processed:
+/// the parameter changes it held take effect at once, and the events it held reach the plugin in a block of no frames,
+/// at its start. While the processing is being set up or reset, outputs apart from the input are silence. Allocates
+/// nothing.
 ///
 /// # Safety
 ///
@@ -476,13 +478,44 @@ pub unsafe extern "C" fn plugframe_process(
         };
         let output_channels = (output_channels as usize).min(MAX_CHANNELS);
         let frames = frames as usize;
+        let transport = Transport {
+            playing: transport.playing,
+            recording: transport.recording,
+            looping: transport.looping,
+            position: transport.has_position.then_some(transport.position),
+            tempo: (transport.tempo > 0.0).then_some(transport.tempo),
+            beats: transport.has_beats.then_some(transport.beats),
+            bar_start: transport.has_bar_start.then_some(transport.bar_start),
+            time_signature: (transport.time_signature_numerator > 0
+                && transport.time_signature_denominator > 0)
+                .then_some(TimeSignature {
+                    numerator: transport.time_signature_numerator,
+                    denominator: transport.time_signature_denominator,
+                }),
+            loop_range: transport
+                .has_loop_range
+                .then_some((transport.loop_start, transport.loop_end)),
+            timecode: (transport.timecode_frames > 0).then(|| Timecode {
+                rate: FrameRate {
+                    frames_per_second: transport.timecode_frames,
+                    pulled_down: transport.timecode_pulled_down,
+                    drop: transport.timecode_drop,
+                },
+                start: transport.timecode_start * SUBFRAMES,
+            }),
+        };
         let apart = glued.input_apart();
         let events = glued.take_events_held();
-        if (frames == 0 && !events)
-            || (outputs.is_null() && output_channels > 0)
-            || (!apart && output_channels > 0 && input_channels == 0)
-        {
-            glued.apply_changes();
+        let outputs_missing =
+            outputs.is_null() && (output_channels > 0 || glued.buses().output().is_some());
+        let input_missing = !apart && output_channels > 0 && input_channels == 0;
+        if frames == 0 || outputs_missing || input_missing {
+            if events {
+                // Events left for a later block would reach it at offsets of this one.
+                glued.process(0, &mut [], transport);
+            } else {
+                glued.apply_changes();
+            }
             return;
         }
         let output_channels = if outputs.is_null() {
@@ -518,33 +551,12 @@ pub unsafe extern "C" fn plugframe_process(
             // SAFETY: the output holds `frames` writable samples, and nothing else refers to it while the slice lives.
             *samples = unsafe { slice::from_raw_parts_mut(to, frames) };
         }
-        let transport = Transport {
-            playing: transport.playing,
-            recording: transport.recording,
-            looping: transport.looping,
-            position: transport.has_position.then_some(transport.position),
-            tempo: (transport.tempo > 0.0).then_some(transport.tempo),
-            beats: transport.has_beats.then_some(transport.beats),
-            bar_start: transport.has_bar_start.then_some(transport.bar_start),
-            time_signature: (transport.time_signature_numerator > 0
-                && transport.time_signature_denominator > 0)
-                .then_some(TimeSignature {
-                    numerator: transport.time_signature_numerator,
-                    denominator: transport.time_signature_denominator,
-                }),
-            loop_range: transport
-                .has_loop_range
-                .then_some((transport.loop_start, transport.loop_end)),
-            timecode: (transport.timecode_frames > 0).then(|| Timecode {
-                rate: FrameRate {
-                    frames_per_second: transport.timecode_frames,
-                    pulled_down: transport.timecode_pulled_down,
-                    drop: transport.timecode_drop,
-                },
-                start: transport.timecode_start * SUBFRAMES,
-            }),
-        };
-        glued.process(frames, &mut buffers[..output_channels], transport);
+        if !glued.process(frames, &mut buffers[..output_channels], transport) && apart {
+            // Outputs the host gave as they were would play whatever they held.
+            for samples in &mut buffers[..output_channels] {
+                samples.fill(0.0);
+            }
+        }
     });
 }
 
@@ -1791,6 +1803,53 @@ pub(crate) mod tests {
         for channel in [left, right] {
             assert!(channel[..10].iter().all(|&sample| sample == 0.0));
             assert!(channel[10..].iter().all(|&sample| sample == 1.0));
+        }
+    }
+
+    #[test]
+    fn an_instrument_s_outputs_are_silence_and_its_events_not_kept_for_later_where_no_block_is_processed()
+     {
+        let stereo = layout::number(plugframe::Layout::Stereo);
+        let note = [0x90, 60, 100];
+        let mut left = [7.0f32; 16];
+        let mut right = [7.0f32; 16];
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
+        // output holds 16 samples, and the message its bytes.
+        unsafe {
+            let plugin = new::<Played>(c"test".as_ptr(), PF_KIND_INSTRUMENT);
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                PF_LAYOUT_NONE,
+                stereo,
+                PF_LAYOUT_NONE,
+                16
+            ));
+            let process = |outputs: *const *mut f32| {
+                plugframe_process(
+                    plugin,
+                    ptr::null(),
+                    0,
+                    outputs,
+                    2,
+                    16,
+                    ptr::null(),
+                    0,
+                    transport(),
+                );
+            };
+            // A block without its outputs hands its note to the plugin at once, not at its offset in the next.
+            assert!(plugframe_push_midi(plugin, 10, note.as_ptr(), note.len()));
+            process(ptr::null());
+            process([left.as_mut_ptr(), right.as_mut_ptr()].as_ptr());
+            assert!(left.iter().chain(&right).all(|&sample| sample == 0.0));
+            // Without the processing, the outputs are silence rather than what the host left in them.
+            left.fill(7.0);
+            right.fill(7.0);
+            plugframe_stop(plugin);
+            process([left.as_mut_ptr(), right.as_mut_ptr()].as_ptr());
+            assert!(left.iter().chain(&right).all(|&sample| sample == 0.0));
+            plugframe_free(plugin);
         }
     }
 

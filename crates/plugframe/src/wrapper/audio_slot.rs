@@ -129,8 +129,8 @@ impl<T: Processor> AudioSlot<T> {
     }
 
     /// On the audio thread: processes a block of `frames` frames, `channels` in place, as `Bypassable::process_frames`
-    /// does, with what `hold_key`, `hold_input` and `push_event` held for it. Leaves them as they are while processing
-    /// is not active, or is being set up.
+    /// does, with what `hold_key`, `hold_input` and `push_event` held for it; whether it did. Leaves them as they are,
+    /// and gives false, while processing is not active, or is being set up.
     pub fn process_frames(
         &self,
         frames: usize,
@@ -138,11 +138,14 @@ impl<T: Processor> AudioSlot<T> {
         parameters: &Parameters,
         transport: Transport,
         mode: ProcessMode,
-    ) {
+    ) -> bool {
         if let Ok(mut slot) = self.0.try_borrow_mut()
             && let Some(active) = slot.as_mut()
         {
             active.process_frames(frames, channels, parameters, transport, mode);
+            true
+        } else {
+            false
         }
     }
 

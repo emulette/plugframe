@@ -249,8 +249,10 @@ void plugframe_set_role(const PfPlugin* plugin, uint32_t role);
 /// inputs apart, and the outputs start silent. The channels are in plugframe's order of the layouts set up. The key
 /// and the inputs may be in an output's buffer: they are held before the outputs are written. A block of no frames is
 /// processed only for the events plugframe_push_midi gave it; a MIDI effect's has no channels, and null pointers.
-/// Without the outputs, or an input of the output's layout, no block is processed: the parameter changes held for it
-/// take effect at once.
+/// Without the outputs of a plugin that has outputs, or an input of the output's layout, no block is processed: the
+/// parameter changes held for it take effect at once, and the events held for it reach the plugin in a block of no
+/// frames, at its start. While plugframe_restart or plugframe_reset runs, no block is processed either, and outputs
+/// apart from the input are silence.
 void plugframe_process(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels,
                        float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key,
                        uint32_t key_channels, PfTransport transport);

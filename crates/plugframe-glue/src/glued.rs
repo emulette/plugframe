@@ -63,8 +63,9 @@ pub trait Glued {
     /// On the audio thread, before `process`: holds the main input's channels for its block, where the input is apart
     /// from the channels processed (`input_apart`); `None` for none.
     fn hold_input(&self, input: Option<&[&[f32]]>);
-    /// On the audio thread: processes a block of `frames` frames, `channels` in place.
-    fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport);
+    /// On the audio thread: processes a block of `frames` frames, `channels` in place; whether it did, which it does not
+    /// while the processing is being set up or reset, leaving `channels` as they are.
+    fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport) -> bool;
     /// On the audio thread, after `process`: hands `send` each event the block sent that MIDI can say, in order, with
     /// its offset from the block's first frame and its bytes, a whole system exclusive message as one.
     fn output_midi(&self, send: &mut dyn FnMut(usize, &[u8]));
@@ -244,7 +245,7 @@ impl<P: Plugin> Glued for Glue<P> {
         self.audio.hold_input(input);
     }
 
-    fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport) {
+    fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport) -> bool {
         // Pro Tools says an AudioSuite clip plays from a position that does not move, which would start every block
         // over: a clip is processed without playback, and starts over only as its pass does.
         let transport = if self.audiosuite.load(Ordering::Acquire) {
@@ -258,14 +259,15 @@ impl<P: Plugin> Glued for Glue<P> {
         } else {
             transport
         };
-        self.processed.store(true, Ordering::Relaxed);
-        self.audio.process_frames(
+        let processed = self.audio.process_frames(
             frames,
             channels,
             &self.instance.parameters,
             transport,
             self.mode(),
         );
+        self.processed.store(processed, Ordering::Relaxed);
+        processed
     }
 
     fn output_midi(&self, send: &mut dyn FnMut(usize, &[u8])) {
