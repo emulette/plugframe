@@ -506,8 +506,7 @@ pub unsafe extern "C" fn plugframe_process(
         };
         let apart = glued.input_apart();
         let events = glued.take_events_held();
-        let outputs_missing =
-            outputs.is_null() && (output_channels > 0 || glued.buses().output().is_some());
+        let outputs_missing = outputs.is_null() && (output_channels > 0 || glued.has_output());
         let input_missing = !apart && output_channels > 0 && input_channels == 0;
         if frames == 0 || outputs_missing || input_missing {
             if events {

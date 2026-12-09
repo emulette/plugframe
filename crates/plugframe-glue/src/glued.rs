@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use plugframe::wrapper::{AudioSlot, Instance, Notices, Processing, Restored, to_midi};
+use plugframe::wrapper::{AudioSlot, Instance, Notices, Processing, Restored, Shape, to_midi};
 use plugframe::{
     Analysis, Buses, Editor, EditorContext, Event, HostEdits, Layout, Message, Parameters, Plugin,
     Preset, ProcessMode, Role, StateKind, Tail, Transport,
@@ -34,6 +34,9 @@ pub trait Glued {
     /// Whether the main input set up has another layout than the output, or there is none: the processor then reads it
     /// apart from the channels it processes in place. It never waits, for the audio thread asks.
     fn input_apart(&self) -> bool;
+    /// Whether the plugin has an audio output, as each of its pairs does or none does. It never waits, for the audio
+    /// thread asks.
+    fn has_output(&self) -> bool;
     /// Ends processing until it is set up again.
     fn stop(&self);
     /// Clears what the processor holds of the audio, keeping its set-up; on any thread.
@@ -388,6 +391,10 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn input_apart(&self) -> bool {
         self.apart.load(Ordering::Acquire)
+    }
+
+    fn has_output(&self) -> bool {
+        Shape::of::<P>().output
     }
 }
 
