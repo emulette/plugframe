@@ -8,7 +8,12 @@ pub(crate) const HANDLER_LOCK: &str =
 pub(crate) const NOTICES_TIMER: &str =
     "the system made no timer: the host is not told the plugin's notices";
 pub(crate) const PROGRAM_ID_SHARED: &str = "a parameter's id hashes to the numeric id of the VST3 program change parameter, plugframe.program";
+pub(crate) const MIDI_CONTROLLER_ID_SHARED: &str = "a parameter's id hashes into the ids of the VST3 MIDI controllers' parameters, from 2^31 - 2,080 up, which a plugin that takes notes and MIDI has: give the parameter another id";
 #[cfg(test)]
 pub(crate) const TEST_PANICS: &str = "the plugin is given its notifier as it is made";
 #[cfg(test)]
 pub(crate) const TEST_STATE_REFUSED: &str = "the test plugin takes back no state of its own";
+#[cfg(test)]
+pub(crate) const TEST_LOG_LOCK: &str = "no test thread panicked while holding the processor's log";
+#[cfg(test)]
+pub(crate) const TEST_CONTROLLER_MAPPED: &str = "the controller has a parameter of its own";

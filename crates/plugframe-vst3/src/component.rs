@@ -1,32 +1,38 @@
 //! The plugin class: one object that is the processor and its own edit controller, as the SDK's single component
-//! effect is, so that both read the same parameters. Its buses are one main input and output, both of one of the
-//! plugin's layouts, and for a plugin with a key input an auxiliary input bus, mono, stereo or one of the plugin's
-//! layouts, which the host turns on as the user picks a key; its component state is plugframe's, the parameters and the plugin's own, a preset's or a
-//! project's as the host's stream says.
+//! effect is, so that both read the same parameters. Its audio buses are the main input and output of one of the
+//! plugin's pairs of layouts, an instrument's output without an input and a MIDI effect's none, and for a plugin with a
+//! key input an auxiliary input bus, mono, stereo or one of the plugin's layouts, which the host turns on as the user
+//! picks a key. A plugin that takes notes and MIDI has an event input bus, and one that sends them an event output bus.
+//! Its component state is plugframe's, the parameters and the plugin's own, a preset's or a project's as the host's
+//! stream says.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::marker::PhantomData;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use plugframe::panics;
-use plugframe::wrapper::{AudioSlot, Instance, MainTimer, NOTICE_PERIOD, Restored};
+use plugframe::wrapper::{AudioSlot, Instance, MainTimer, NOTICE_PERIOD, Restored, Shape};
 use plugframe::{Layout, Notice, Plugin, Preset};
 use vst3::Steinberg::Vst::RestartFlags_::{kLatencyChanged, kParamValuesChanged};
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
     IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
-    IComponentTrait, IEditController, IProcessContextRequirements, IUnitInfo, IoMode, MediaType,
-    MediaTypes_, RoutingInfo,
+    IComponentTrait, IEditController, IMidiMapping, INoteExpressionController,
+    IProcessContextRequirements, IUnitInfo, IoMode, MediaType, MediaTypes_, RoutingInfo,
 };
 use vst3::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, kInternalError, kInvalidArgument,
     kNotImplemented, kResultFalse, kResultOk, tresult,
 };
-use vst3::{Class, ComPtr, ComRef};
+use vst3::com_scrape_types::{Guid, InterfaceList, MakeHeader, Wrapper};
+use vst3::{Class, ComPtr, ComRef, Interface};
 
 use crate::Vst3Plugin;
 use crate::enums;
 use crate::errors;
+use crate::events::Incoming;
+use crate::midi;
 use crate::programs;
 use crate::stream;
 use crate::strings;
@@ -59,15 +65,20 @@ pub(crate) struct KeyBus {
     pub(crate) active: AtomicBool,
 }
 
-/// The index of the key input's bus among the input buses.
-pub(crate) const KEY_BUS: i32 = 1;
-
 pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) shared: Arc<Shared<P>>,
     /// The audio thread's side while processing is active.
     pub(crate) audio: AudioSlot<<P as Plugin>::Processor>,
     /// The key input's bus, for a plugin with one.
     pub(crate) key: KeyBus,
+    /// Whether the main input's layout, as processing was last activated, is not the output's, as an instrument's, which
+    /// has none: the input is then apart from the output's channels.
+    pub(crate) apart: AtomicBool,
+    /// What the audio thread keeps of the host's events between process calls, for a plugin that takes notes and MIDI.
+    pub(crate) incoming: Mutex<Incoming>,
+    /// The values the host last set the MIDI controllers' parameters to, by their index in the block, as `f64` bits:
+    /// for a plugin that takes notes and MIDI, which has them.
+    pub(crate) controllers: Box<[AtomicU64]>,
     /// The editor, made as the host first asks for a view and kept while the instance lives; on the host's UI thread
     /// alone, as the SDK makes and closes views.
     pub(crate) editor: RefCell<Option<KeptEditor>>,
@@ -75,19 +86,60 @@ pub(crate) struct Component<P: Vst3Plugin> {
     notices: RefCell<Option<MainTimer>>,
 }
 
+/// Every interface the class has, those for notes and MIDI last.
+type All = (
+    IComponent,
+    IAudioProcessor,
+    IProcessContextRequirements,
+    IEditController,
+    IUnitInfo,
+    IMidiMapping,
+    INoteExpressionController,
+);
+
+/// The interfaces of `P`'s class as hosts find them: those for notes and MIDI only for a plugin that takes them, so
+/// that another is the class it would be without them.
+pub(crate) struct Interfaces<P>(PhantomData<fn() -> P>);
+
+// SAFETY: the header is `All`'s, and `query` gives `All`'s offsets within it, or none.
+unsafe impl<P: Vst3Plugin> InterfaceList for Interfaces<P> {
+    type Header = <All as InterfaceList>::Header;
+
+    fn query(iid: &Guid) -> Option<isize> {
+        if !P::MIDI_INPUT && (*iid == IMidiMapping::IID || *iid == INoteExpressionController::IID) {
+            return None;
+        }
+        All::query(iid)
+    }
+}
+
+// SAFETY: the header is `All`'s for the same class and wrapper, which `query` gives the offsets of.
+unsafe impl<P, C, W> MakeHeader<C, W> for Interfaces<P>
+where
+    P: Vst3Plugin,
+    C: Class,
+    W: Wrapper<C>,
+    All: MakeHeader<C, W>,
+{
+    const HEADER: Self::Header = <All as MakeHeader<C, W>>::HEADER;
+}
+
 impl<P: Vst3Plugin> Class for Component<P> {
-    type Interfaces = (
-        IComponent,
-        IAudioProcessor,
-        IProcessContextRequirements,
-        IEditController,
-        IUnitInfo,
-    );
+    type Interfaces = Interfaces<P>;
 }
 
 impl<P: Vst3Plugin> Component<P> {
     pub(crate) fn new() -> Self {
-        const { programs::check(P::PARAMETERS) };
+        const {
+            programs::check(P::PARAMETERS);
+            if P::MIDI_INPUT {
+                midi::check(P::PARAMETERS);
+            }
+        };
+        let controllers = (0..if P::MIDI_INPUT { midi::COUNT } else { 0 })
+            .filter_map(midi::id_at)
+            .map(|id| AtomicU64::new(midi::default_normalized(id).to_bits()))
+            .collect();
         Self {
             shared: Arc::new(Shared {
                 instance: Instance::new(),
@@ -96,6 +148,9 @@ impl<P: Vst3Plugin> Component<P> {
             }),
             audio: AudioSlot::default(),
             key: KeyBus::default(),
+            apart: AtomicBool::new(false),
+            incoming: Mutex::new(Incoming::new(P::MIDI_INPUT)),
+            controllers,
             editor: RefCell::new(None),
             notices: RefCell::new(None),
         }
@@ -200,12 +255,40 @@ impl<P: Vst3Plugin> Shared<P> {
 }
 
 impl<P: Vst3Plugin> Component<P> {
+    /// The index of the key input's bus among the audio input buses: after the main input, or first for a plugin
+    /// without one.
+    pub(crate) fn key_bus() -> i32 {
+        i32::from(Shape::of::<P>().input)
+    }
+
     /// Whether the bus `index` of `media_type` in `dir` is the key input's.
     pub(crate) fn is_key_bus(&self, media_type: MediaType, dir: BusDirection, index: i32) -> bool {
         P::SIDECHAIN
             && media_type == MediaTypes_::kAudio as MediaType
             && dir == BusDirections_::kInput as BusDirection
-            && index == KEY_BUS
+            && index == Self::key_bus()
+    }
+
+    /// Whether the bus `index` of `media_type` in `dir` is the main input's or output's: an instrument has no main
+    /// input, and a MIDI effect neither.
+    pub(crate) fn is_main_bus(media_type: MediaType, dir: BusDirection, index: i32) -> bool {
+        let shape = Shape::of::<P>();
+        let main = if dir == BusDirections_::kInput as BusDirection {
+            shape.input
+        } else {
+            shape.output
+        };
+        media_type == MediaTypes_::kAudio as MediaType && index == 0 && main
+    }
+
+    /// Whether the plugin has an event bus in `dir`: an input one for a plugin that takes notes and MIDI, an output one
+    /// for one that sends them.
+    fn has_event_bus(dir: BusDirection) -> bool {
+        if dir == BusDirections_::kInput as BusDirection {
+            P::MIDI_INPUT
+        } else {
+            P::MIDI_OUTPUT
+        }
     }
 }
 
@@ -246,12 +329,15 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
 
     unsafe fn getBusCount(&self, media_type: MediaType, dir: BusDirection) -> i32 {
         panics::caught(0, || {
-            if media_type != MediaTypes_::kAudio as MediaType {
+            let input = dir == BusDirections_::kInput as BusDirection;
+            if media_type == MediaTypes_::kEvent as MediaType {
+                i32::from(Self::has_event_bus(dir))
+            } else if media_type != MediaTypes_::kAudio as MediaType {
                 0
-            } else if P::SIDECHAIN && dir == BusDirections_::kInput as BusDirection {
-                2
+            } else if input {
+                i32::from(Shape::of::<P>().input) + i32::from(P::SIDECHAIN)
             } else {
-                1
+                i32::from(Shape::of::<P>().output)
             }
         })
     }
@@ -264,18 +350,27 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
         bus: *mut BusInfo,
     ) -> tresult {
         panics::caught(kInternalError, || {
+            let input = dir == BusDirections_::kInput as BusDirection;
             let key = self.is_key_bus(media_type, dir, index);
+            let events = media_type == MediaTypes_::kEvent as MediaType
+                && index == 0
+                && Self::has_event_bus(dir);
             let layouts = self.shared.instance.prepared().bus;
-            if media_type != MediaTypes_::kAudio as MediaType
-                || !(index == 0 || key)
-                || bus.is_null()
-            {
+            if !(Self::is_main_bus(media_type, dir, index) || key || events) || bus.is_null() {
                 return kInvalidArgument;
             }
             // SAFETY: the host passes a valid, writable `BusInfo`, checked not null above.
             let bus = unsafe { &mut *bus };
             bus.mediaType = media_type;
             bus.direction = dir;
+            if events {
+                // MIDI's channels.
+                bus.channelCount = 16;
+                strings::copy_utf16(if input { "MIDI In" } else { "MIDI Out" }, &mut bus.name);
+                bus.busType = enums::as_i32(BusTypes_::kMain);
+                bus.flags = enums::as_u32(BusInfo_::BusFlags_::kDefaultActive);
+                return kResultOk;
+            }
             if key {
                 // Off until the user picks a key.
                 bus.channelCount = layouts.key.map_or(0, Layout::channels) as i32;
@@ -284,12 +379,12 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
                 bus.flags = 0;
                 return kResultOk;
             }
-            bus.channelCount = layouts.layout.channels() as i32;
-            let name = if dir == BusDirections_::kInput as BusDirection {
-                "Input"
+            let (layout, name) = if input {
+                (layouts.buses.input(), "Input")
             } else {
-                "Output"
+                (layouts.buses.output(), "Output")
             };
+            bus.channelCount = layout.map_or(0, Layout::channels) as i32;
             strings::copy_utf16(name, &mut bus.name);
             bus.busType = enums::as_i32(BusTypes_::kMain);
             bus.flags = enums::as_u32(BusInfo_::BusFlags_::kDefaultActive);
@@ -328,8 +423,17 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
             if state == 0 {
                 return kResultOk;
             }
+            // The notes the host gave ids end with the processing they played in.
+            self.incoming
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .forget_notes();
             match self.shared.instance.activate() {
                 Ok((active, _latency)) => {
+                    // The buses stay as they are while processing is active.
+                    let buses = self.shared.instance.prepared().bus.buses;
+                    self.apart
+                        .store(buses.input() != buses.output(), Ordering::Relaxed);
                     self.audio.set(Some(active));
                     kResultOk
                 }

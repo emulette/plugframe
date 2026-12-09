@@ -1,5 +1,6 @@
 //! The plugin class as its own edit controller: the parameters, read and set by the host on its UI thread, the program
-//! change parameter that chooses a factory preset, and the editor's view, for a plugin that has an editor.
+//! change parameter that chooses a factory preset, the hidden parameters of the MIDI controllers, for a plugin that
+//! takes notes and MIDI, listed last, and the editor's view, for a plugin that has an editor.
 
 use std::cell::RefCell;
 use std::ffi::CStr;
@@ -21,6 +22,7 @@ use vst3::Steinberg::{
 
 use crate::Vst3Plugin;
 use crate::component::{Component, Handler};
+use crate::midi;
 use crate::parameters;
 use crate::programs;
 use crate::strings;
@@ -34,12 +36,22 @@ fn is_program<P: Vst3Plugin>(id: ParamID) -> bool {
     id == programs::PROGRAM_ID && !P::PRESETS.is_empty()
 }
 
+impl<P: Vst3Plugin> Component<P> {
+    /// How many parameters hosts list before the MIDI controllers': the plugin's, the bypass, and the program change
+    /// parameter, for a plugin with factory presets.
+    fn own_parameter_count(&self) -> usize {
+        let parameters = &self.shared.instance.parameters;
+        programs::parameter_index(parameters, P::PRESETS)
+            .map_or(parameters.count(), |index| index + 1)
+    }
+}
+
 /// The text the host passes, up to its nul and no further than a `String128` holds; `None` for null.
 ///
 /// # Safety
 ///
 /// `string` is null or a nul-terminated string.
-unsafe fn host_text(string: *const TChar) -> Option<String> {
+pub(crate) unsafe fn host_text(string: *const TChar) -> Option<String> {
     if string.is_null() {
         return None;
     }
@@ -74,9 +86,8 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
 
     unsafe fn getParameterCount(&self) -> i32 {
         panics::caught(0, || {
-            let parameters = &self.shared.instance.parameters;
-            programs::parameter_index(parameters, P::PRESETS)
-                .map_or(parameters.count(), |index| index + 1) as i32
+            let controllers = if P::MIDI_INPUT { midi::COUNT } else { 0 };
+            (self.own_parameter_count() + controllers) as i32
         })
     }
 
@@ -86,6 +97,15 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             let Some(info) = (unsafe { info.as_mut() }) else {
                 return kInvalidArgument;
             };
+            if P::MIDI_INPUT
+                && let Some(id) = usize::try_from(param_index)
+                    .ok()
+                    .and_then(|index| index.checked_sub(self.own_parameter_count()))
+                    .and_then(midi::id_at)
+            {
+                midi::info(id, info);
+                return kResultOk;
+            }
             let parameters = &self.shared.instance.parameters;
             let program = programs::parameter_index(parameters, P::PRESETS);
             if program.is_some() && usize::try_from(param_index).ok() == program {
@@ -117,6 +137,10 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             if is_program::<P>(id) {
                 let preset = &P::PRESETS[programs::preset_index(P::PRESETS, value_normalized)];
                 strings::copy_utf16(preset.name, string);
+                return kResultOk;
+            }
+            if Self::is_controller(id) {
+                strings::copy_utf16(&midi::text(id, value_normalized), string);
                 return kResultOk;
             }
             let parameters = &self.shared.instance.parameters;
@@ -155,6 +179,15 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
                     None => kResultFalse,
                 };
             }
+            if Self::is_controller(id) {
+                return match midi::parse(id, &text) {
+                    Some(value) => {
+                        *value_normalized = value;
+                        kResultOk
+                    }
+                    None => kResultFalse,
+                };
+            }
             let parameters = &self.shared.instance.parameters;
             let Some((_, parameter)) = parameters.by_id(id) else {
                 return kInvalidArgument;
@@ -178,6 +211,9 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             if is_program::<P>(id) {
                 return programs::preset_index(P::PRESETS, value_normalized) as f64;
             }
+            if Self::is_controller(id) {
+                return value_normalized;
+            }
             let parameters = &self.shared.instance.parameters;
             parameters
                 .by_id(id)
@@ -195,6 +231,9 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
                 };
                 return programs::normalized(P::PRESETS, index as usize);
             }
+            if Self::is_controller(id) {
+                return plain_value;
+            }
             let parameters = &self.shared.instance.parameters;
             parameters
                 .by_id(id)
@@ -211,6 +250,9 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
                     .program()
                     .map_or(0.0, |index| programs::normalized(P::PRESETS, index));
             }
+            if Self::is_controller(id) {
+                return self.controller_value(id);
+            }
             let parameters = &self.shared.instance.parameters;
             parameters
                 .index_of(id)
@@ -218,12 +260,17 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
         })
     }
 
-    /// A value of the program change parameter chooses a factory preset.
+    /// A value of the program change parameter chooses a factory preset. A MIDI controller's value is the host's to
+    /// read back alone: the processor takes the controller's changes as events.
     unsafe fn setParamNormalized(&self, id: ParamID, value: ParamValue) -> tresult {
         panics::caught(kInternalError, || {
             if is_program::<P>(id) {
                 self.shared
                     .choose_program(programs::preset_index(P::PRESETS, value));
+                return kResultOk;
+            }
+            if Self::is_controller(id) {
+                self.set_controller_value(id, value);
                 return kResultOk;
             }
             let Some(index) = self.shared.instance.parameters.index_of(id) else {

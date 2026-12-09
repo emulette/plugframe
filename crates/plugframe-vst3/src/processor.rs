@@ -1,13 +1,17 @@
 //! The plugin class as the host's audio processor: its buses, its processing set-up, latency and tail, and each process
-//! call, which takes the host's parameter changes, each at its frame, and processes the audio in place, the key input's
-//! audio held first where there is one.
+//! call, which takes the host's events and parameter changes, each at its frame, processes the audio in place, the
+//! key input's audio and an input of another layout than the output's held first where there is one, and gives the
+//! host the events the plugin sent.
 
 use std::ptr;
 use std::slice;
+use std::sync::TryLockError;
 use std::sync::atomic::Ordering;
 
-use plugframe::wrapper::{MAX_CHANNELS, Processing};
-use plugframe::{FrameRate, Layout, ProcessMode, Tail, TimeSignature, Timecode, Transport, panics};
+use plugframe::wrapper::{MAX_CHANNELS, Processing, Shape};
+use plugframe::{
+    Buses, FrameRate, Layout, ProcessMode, Tail, TimeSignature, Timecode, Transport, panics,
+};
 use vst3::ComRef;
 use vst3::Steinberg::Vst::FrameRate_::FrameRateFlags_::{kDropRate, kPullDownRate};
 use vst3::Steinberg::Vst::IProcessContextRequirements_::Flags_::{
@@ -19,17 +23,19 @@ use vst3::Steinberg::Vst::ProcessContext_::StatesAndFlags_::{
     kSmpteValid, kTempoValid, kTimeSigValid,
 };
 use vst3::Steinberg::Vst::{
-    AudioBusBuffers, BusDirection, IAudioProcessorTrait, IProcessContextRequirementsTrait,
-    MediaType, MediaTypes_, ProcessContext, ProcessData, ProcessModes_, ProcessSetup, SpeakerArr,
-    SpeakerArrangement, SymbolicSampleSizes_, kInfiniteTail,
+    AudioBusBuffers, BusDirection, BusDirections_, IAudioProcessorTrait,
+    IProcessContextRequirementsTrait, MediaType, MediaTypes_, ProcessContext, ProcessData,
+    ProcessModes_, ProcessSetup, SpeakerArr, SpeakerArrangement, SymbolicSampleSizes_,
+    kInfiniteTail,
 };
 use vst3::Steinberg::{
     TBool, kInternalError, kInvalidArgument, kResultFalse, kResultOk, kResultTrue, tresult,
 };
 
 use crate::Vst3Plugin;
-use crate::component::{Component, KEY_BUS};
+use crate::component::Component;
 use crate::enums;
+use crate::events;
 use crate::parameters;
 
 /// The processing mode a VST3 host names.
@@ -98,27 +104,109 @@ impl<P: Vst3Plugin> Component<P> {
     /// Holds the key input's audio for the process call `data` of `frames` frames: none while its bus is off or holds
     /// no channels.
     fn hold_key(&self, data: &ProcessData, frames: usize) {
-        if !P::SIDECHAIN || !self.key.active.load(Ordering::Relaxed) || data.numInputs <= KEY_BUS {
+        let index = Self::key_bus();
+        if !P::SIDECHAIN
+            || !self.key.active.load(Ordering::Relaxed)
+            || data.numInputs <= index
+            || data.inputs.is_null()
+        {
             self.audio.hold_key(None);
             return;
         }
-        // SAFETY: the host passes `numInputs` buses, more than the key's index as checked above.
-        let bus = unsafe { &*data.inputs.add(KEY_BUS as usize) };
-        // SAFETY: processing is set up in 32-bit samples only, so the buses hold `channelBuffers32`.
-        let buffers = unsafe { bus.__field0.channelBuffers32 };
-        if bus.numChannels <= 0 || buffers.is_null() {
-            self.audio.hold_key(None);
-            return;
-        }
-        let mut key: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-        let channels = (bus.numChannels as usize).min(key.len());
-        for (channel, samples) in key.iter_mut().enumerate().take(channels) {
-            // SAFETY: a 32-bit bus holds `numChannels` channel pointers, each to `numSamples` samples, which nothing
-            // writes while the slices live: they end with this call, before the outputs are written.
-            *samples = unsafe { slice::from_raw_parts(*buffers.add(channel), frames) };
-        }
-        self.audio.hold_key(Some(&key[..channels]));
+        // SAFETY: the host passes `numInputs` buses, more than the key's index as checked above, in an array checked
+        // not null.
+        let bus = unsafe { &*data.inputs.add(index as usize) };
+        with_channels(bus, frames, |key| self.audio.hold_key(key));
     }
+
+    /// Holds the main input's audio for the process call `data` of `frames` frames, where the input is apart from the
+    /// output's channels: none for a plugin without an input, and where the host gives none.
+    fn hold_input(&self, data: &ProcessData, frames: usize) {
+        if !Shape::of::<P>().input || data.numInputs < 1 || data.inputs.is_null() {
+            self.audio.hold_input(None);
+            return;
+        }
+        // SAFETY: the host passes `numInputs` buses, at least one, in an array checked not null above.
+        let bus = unsafe { &*data.inputs };
+        with_channels(bus, frames, |input| self.audio.hold_input(input));
+    }
+
+    /// Gives the processor the host's events of the process call `data`, its controllers' parameter changes among
+    /// them; how many it took. None for a plugin that takes no notes and MIDI, and while another thread processes.
+    /// Allocates nothing.
+    fn take_events(&self, data: &ProcessData) -> usize {
+        if !P::MIDI_INPUT {
+            return 0;
+        }
+        let mut incoming = match self.incoming.try_lock() {
+            Ok(incoming) => incoming,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return 0,
+        };
+        // SAFETY: the host passes valid parameter changes and events for the call, or null.
+        let (changes, events) = unsafe {
+            (
+                ComRef::from_raw(data.inputParameterChanges),
+                ComRef::from_raw(data.inputEvents),
+            )
+        };
+        incoming.take(changes, events, |event| self.audio.push_event(event))
+    }
+
+    /// Gives the host, in the process call `data`, the events the processor sent in it, for a plugin that sends notes
+    /// and MIDI.
+    fn send_events(&self, data: &ProcessData) {
+        if !P::MIDI_OUTPUT {
+            return;
+        }
+        // SAFETY: the host passes a valid event list for the call, or null.
+        let Some(list) = (unsafe { ComRef::from_raw(data.outputEvents) }) else {
+            return;
+        };
+        // The bytes of system exclusive data the host is given stay where they are, in the processor's output, until
+        // the next process call: the host reads them before it.
+        self.audio.output_events(|sent| events::send(sent, list));
+    }
+}
+
+/// Runs `hold` with the channels of the host's input bus `bus`, `frames` long each and no more than a layout's: none
+/// for a bus that holds no channels.
+fn with_channels(bus: &AudioBusBuffers, frames: usize, hold: impl FnOnce(Option<&[&[f32]]>)) {
+    // SAFETY: processing is set up in 32-bit samples only, so the buses hold `channelBuffers32`.
+    let buffers = unsafe { bus.__field0.channelBuffers32 };
+    if bus.numChannels <= 0 || buffers.is_null() {
+        hold(None);
+        return;
+    }
+    let mut held: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
+    let channels = (bus.numChannels as usize).min(held.len());
+    for (channel, samples) in held.iter_mut().enumerate().take(channels) {
+        // SAFETY: a 32-bit bus holds `numChannels` channel pointers, each to `numSamples` samples, which nothing
+        // writes while the slices live: they end with this call, before the outputs are written.
+        *samples = unsafe { slice::from_raw_parts(*buffers.add(channel), frames) };
+    }
+    hold(Some(&held[..channels]));
+}
+
+/// Puts the channels of the host's output bus `bus` in `buffers`, `frames` long each and no more than a layout's; how
+/// many.
+fn output_channels(
+    bus: &mut AudioBusBuffers,
+    frames: usize,
+    buffers: &mut [&mut [f32]; MAX_CHANNELS],
+) -> usize {
+    // SAFETY: processing is set up in 32-bit samples only, so the bus holds `channelBuffers32`.
+    let pointers = unsafe { bus.__field0.channelBuffers32 };
+    if pointers.is_null() {
+        return 0;
+    }
+    let channels = (bus.numChannels.max(0) as usize).min(MAX_CHANNELS);
+    for (channel, samples) in buffers.iter_mut().enumerate().take(channels) {
+        // SAFETY: a 32-bit bus holds `numChannels` channel pointers, each to `numSamples` writable samples, which
+        // nothing else refers to during the call.
+        *samples = unsafe { slice::from_raw_parts_mut(*pointers.add(channel), frames) };
+    }
+    channels
 }
 
 /// Fills the output channels of `bus` from `first` on with `frames` of silence.
@@ -172,11 +260,23 @@ fn arrangement(layout: Layout) -> Option<SpeakerArrangement> {
         .map(|&(_, arrangement)| arrangement)
 }
 
+/// The main buses of the arrangements `input` and `output`, `None` for a bus there is not; `None` for an arrangement
+/// that is no layout's, and for an input without an output.
+fn buses(input: Option<SpeakerArrangement>, output: Option<SpeakerArrangement>) -> Option<Buses> {
+    match (input.map(layout), output.map(layout)) {
+        (Some(Some(input)), Some(Some(output))) => Some(Buses::new(input, output)),
+        (None, Some(Some(output))) => Some(Buses::instrument(output)),
+        (None, None) => Some(Buses::NONE),
+        _ => None,
+    }
+}
+
 impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
     /// Takes each bus's arrangement it supports, as the VST3 interface asks of a plugin that cannot take them all: the
-    /// main buses', one of the plugin's layouts and the same in and out, and the key's, mono, stereo or one of the
-    /// plugin's layouts. Only when it takes every one is the answer `kResultTrue`; otherwise the host reads back what
-    /// the buses are.
+    /// main buses', one of the plugin's pairs of layouts (the same in and out for a plugin that lists its `LAYOUTS`
+    /// alone, no input for an instrument, and no audio bus at all for a MIDI effect), and the key's, mono, stereo or
+    /// one of the plugin's layouts. Only when it takes every one is the answer `kResultTrue`; otherwise the host reads
+    /// back what the buses are.
     unsafe fn setBusArrangements(
         &self,
         inputs: *mut SpeakerArrangement,
@@ -185,19 +285,25 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
         num_outs: i32,
     ) -> tresult {
         panics::caught(kInternalError, || {
-            let buses = if P::SIDECHAIN { 1..=2 } else { 1..=1 };
-            if !buses.contains(&num_ins) || num_outs != 1 || inputs.is_null() || outputs.is_null() {
+            let shape = Shape::of::<P>();
+            let main_ins = i32::from(shape.input);
+            if !(main_ins..=main_ins + i32::from(P::SIDECHAIN)).contains(&num_ins)
+                || num_outs != i32::from(shape.output)
+                || (num_ins > 0 && inputs.is_null())
+                || (num_outs > 0 && outputs.is_null())
+            {
                 return kResultFalse;
             }
-            // SAFETY: the host passes one arrangement for each bus, checked not null above.
-            let (input, output) = unsafe { (*inputs, *outputs) };
+            // SAFETY: the host passes one arrangement for each bus, the main input's first where there is one, in
+            // arrays checked not null above where there are any.
+            let input = shape.input.then(|| unsafe { *inputs });
+            // SAFETY: as above, the main output's.
+            let output = shape.output.then(|| unsafe { *outputs });
             let instance = &self.shared.instance;
-            let main = layout(input)
-                .filter(|&main| output == input && instance.set_layout(main))
-                .is_some();
-            let key = (num_ins == 2).then(|| {
-                // SAFETY: as above, the second bus's, the key's.
-                let key = unsafe { *inputs.add(1) };
+            let main = buses(input, output).is_some_and(|buses| instance.set_buses(buses));
+            let key = (num_ins > main_ins).then(|| {
+                // SAFETY: as above, the bus after the main input's, the key's.
+                let key = unsafe { *inputs.add(main_ins as usize) };
                 layout(key).is_some_and(|key| instance.set_key(key))
             });
             if main && key != Some(false) {
@@ -215,17 +321,20 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
         arr: *mut SpeakerArrangement,
     ) -> tresult {
         panics::caught(kInternalError, || {
-            let key = self.is_key_bus(MediaTypes_::kAudio as MediaType, dir, index);
-            if !(index == 0 || key) || arr.is_null() {
+            let audio = MediaTypes_::kAudio as MediaType;
+            let key = self.is_key_bus(audio, dir, index);
+            if !(Self::is_main_bus(audio, dir, index) || key) || arr.is_null() {
                 return kInvalidArgument;
             }
             let bus = self.shared.instance.prepared().bus;
             let layout = if key {
-                bus.key.unwrap_or(Layout::Stereo)
+                Some(bus.key.unwrap_or(Layout::Stereo))
+            } else if dir == BusDirections_::kInput as BusDirection {
+                bus.buses.input()
             } else {
-                bus.layout
+                bus.buses.output()
             };
-            let Some(arrangement) = arrangement(layout) else {
+            let Some(arrangement) = layout.and_then(arrangement) else {
                 return kResultFalse;
             };
             // SAFETY: the host passes a writable arrangement, checked not null above.
@@ -291,19 +400,24 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             let frames = data.numSamples.max(0) as usize;
             // SAFETY: the host passes valid parameter changes for the call, or null.
             let changes = unsafe { ComRef::from_raw(data.inputParameterChanges) };
-            // Hosts send parameter changes in calls without audio too: those take effect at once. A call that counts
-            // buses but gives no array of them has no audio either.
-            if frames == 0
-                || data.numInputs < 1
-                || data.numOutputs < 1
-                || data.inputs.is_null()
-                || data.outputs.is_null()
-            {
+            let shape = Shape::of::<P>();
+            // The main input is apart from the output's channels where its layout is not the output's.
+            let apart = self.apart.load(Ordering::Relaxed);
+            let inputs = data.numInputs >= 1 && !data.inputs.is_null();
+            let outputs = data.numOutputs >= 1 && !data.outputs.is_null();
+            // The buses a block of audio needs: the output, where there is one, and the input too where it is in the
+            // output's channels. A call that counts buses but gives no array of them has no audio.
+            let audio = (!shape.output || outputs) && (apart || !shape.input || inputs);
+            // The host's events reach the processor before its parameter changes are taken, which the controllers'
+            // are among, and the call processes them whether or not it has audio.
+            let taken = self.take_events(data);
+            // Hosts send parameter changes in calls without audio too: those take effect at once.
+            if (frames == 0 || !audio) && taken == 0 {
                 parameters::take_changes(changes, parameters, |index, _, value| {
                     parameters.set_normalized(index, value);
                 });
                 // Without an input the outputs hold whatever the host left in them: they are silence.
-                if frames > 0 && data.numOutputs >= 1 && !data.outputs.is_null() {
+                if frames > 0 && outputs {
                     // SAFETY: the host passes `numOutputs` buses, at least one, in an array checked not null.
                     silence(unsafe { &mut *data.outputs }, 0, frames);
                 }
@@ -312,43 +426,74 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             parameters::take_changes(changes, parameters, |index, frame, value| {
                 self.audio.change_at(parameters, index, frame, value);
             });
-            // The key, held before the outputs are written, which a host may give the key's buffers as.
+            // The key and an input apart, held before the outputs are written, which a host may give their buffers as.
             self.hold_key(data, frames);
-            // SAFETY: the host passes `numInputs` and `numOutputs` buses, at least one each, in arrays checked not null
-            // above.
-            let (input, output) = unsafe { (&*data.inputs, &mut *data.outputs) };
-            let channels =
-                (input.numChannels.min(output.numChannels).max(0) as usize).min(MAX_CHANNELS);
+            if apart {
+                self.hold_input(data, frames);
+            }
             let mut buffers: [&mut [f32]; MAX_CHANNELS] =
                 std::array::from_fn(|_| <&mut [f32]>::default());
-            for (channel, samples) in buffers.iter_mut().enumerate().take(channels) {
-                // SAFETY: a 32-bit bus holds `numChannels` channel pointers, each to `numSamples` samples.
-                let (from, to) = unsafe {
-                    (
-                        *input.__field0.channelBuffers32.add(channel),
-                        *output.__field0.channelBuffers32.add(channel),
-                    )
-                };
-                if from != to {
-                    // SAFETY: both point to `frames` samples; the host's input and output buffers do not overlap
-                    // unless they are the same, which is skipped.
-                    unsafe { ptr::copy_nonoverlapping(from, to, frames) };
+            let channels = if !audio || !shape.output {
+                // Events without the audio a block needs: the processor takes them in a block without channels, and
+                // the outputs, if any, are silence.
+                if outputs {
+                    // SAFETY: the host passes `numOutputs` buses, at least one, in an array checked not null.
+                    silence(unsafe { &mut *data.outputs }, 0, frames);
                 }
-                // SAFETY: the output channel holds `frames` writable samples for the call, and nothing else refers to
-                // it while the slice lives.
-                *samples = unsafe { slice::from_raw_parts_mut(to, frames) };
-            }
-            // The output channels without an input hold whatever the host left in them: they are silence.
-            silence(output, channels, frames);
-            output.silenceFlags = 0;
+                0
+            } else if apart {
+                // SAFETY: the host passes `numOutputs` buses, at least one, in an array checked not null: `audio`
+                // says so for a plugin with an output.
+                let output = unsafe { &mut *data.outputs };
+                // The processor writes its layout's channels, from silence; the host's others are silence too.
+                silence(output, 0, frames);
+                output.silenceFlags = 0;
+                output_channels(output, frames, &mut buffers)
+            } else {
+                // SAFETY: the host passes `numInputs` and `numOutputs` buses, at least one each, in arrays checked not
+                // null: `audio` says so for a plugin with an input in its output's channels.
+                let (input, output) = unsafe { (&*data.inputs, &mut *data.outputs) };
+                let channels =
+                    (input.numChannels.min(output.numChannels).max(0) as usize).min(MAX_CHANNELS);
+                for (channel, samples) in buffers.iter_mut().enumerate().take(channels) {
+                    // SAFETY: a 32-bit bus holds `numChannels` channel pointers, each to `numSamples` samples.
+                    let (from, to) = unsafe {
+                        (
+                            *input.__field0.channelBuffers32.add(channel),
+                            *output.__field0.channelBuffers32.add(channel),
+                        )
+                    };
+                    if from != to {
+                        // SAFETY: both point to `frames` samples; the host's input and output buffers do not overlap
+                        // unless they are the same, which is skipped.
+                        unsafe { ptr::copy_nonoverlapping(from, to, frames) };
+                    }
+                    // SAFETY: the output channel holds `frames` writable samples for the call, and nothing else
+                    // refers to it while the slice lives.
+                    *samples = unsafe { slice::from_raw_parts_mut(to, frames) };
+                }
+                // The output channels without an input hold whatever the host left in them: they are silence.
+                silence(output, channels, frames);
+                output.silenceFlags = 0;
+                channels
+            };
             // SAFETY: the host passes a valid process context for the call, or null.
             let context = unsafe { data.processContext.as_ref() };
-            self.audio.process(
-                &mut buffers[..channels],
-                parameters,
-                transport(context),
-                process_mode(data.processMode),
-            );
+            let (transport, mode) = (transport(context), process_mode(data.processMode));
+            if P::MIDI_INPUT || P::MIDI_OUTPUT || apart || !shape.output {
+                self.audio.process_frames(
+                    frames,
+                    &mut buffers[..channels],
+                    parameters,
+                    transport,
+                    mode,
+                );
+            } else {
+                // An effect whose channels hold its input processes as many frames as they hold.
+                self.audio
+                    .process(&mut buffers[..channels], parameters, transport, mode);
+            }
+            self.send_events(data);
             kResultOk
         })
     }
