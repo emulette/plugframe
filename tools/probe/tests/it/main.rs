@@ -102,8 +102,12 @@ const TESTS: &[Test] = &[
         probe::echo_repeats_the_output_and_tells_the_host_its_tail,
     ),
     (
-        "a_latency_the_processor_measures_reaches_the_host",
-        probe::a_latency_the_processor_measures_reaches_the_host,
+        "a_latency_the_processor_measures_is_told_to_the_host",
+        probe::a_latency_the_processor_measures_is_told_to_the_host,
+    ),
+    (
+        "a_measured_latency_the_host_takes_delays_the_output",
+        probe::a_measured_latency_the_host_takes_delays_the_output,
     ),
     (
         "a_parameter_s_text_is_plugframe_s_in_every_format",

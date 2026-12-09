@@ -14,8 +14,8 @@ use std::time::Duration;
 use plughost::{
     AudioBusConfig, AudioBusRole, AudioDirection, AudioInputRoute, AudioSource, AutomationEvent,
     BlockContext, Chain, ChainSlot, Events, FactoryPresetId, HostIdentity, Layout, ParameterChange,
-    PluginRef, PluginState, PresetDiscoveryTarget, PresetLocation, RoutedChainConfig, Scanner,
-    SpawnOptions, Transport,
+    ParameterEvent, PluginRef, PluginState, PluginTiming, PresetDiscoveryTarget, PresetLocation,
+    RoutedChainConfig, Scanner, SpawnOptions, Transport,
 };
 
 pub mod errors;
@@ -396,15 +396,9 @@ impl Plugin {
     /// prepares the plugin again when it reports a new latency, a CLAP host when it asks to be; an AU host keeps the
     /// unit running and takes the latency it reports, which the unit's processing has already.
     pub fn take_restart(&mut self) -> u32 {
-        let changes = self.chain.take_changes().expect(errors::CHANGES_READ);
-        let restart = changes
-            .changes
-            .iter()
-            .any(|change| change.timing.restart_required);
-        let latency_changed = changes
-            .changes
-            .iter()
-            .any(|change| change.timing.latency_changed);
+        let timing = self.timing();
+        let restart = timing.is_some_and(|timing| timing.restart_required);
+        let latency_changed = timing.is_some_and(|timing| timing.latency_changed);
         match self.format {
             #[cfg(target_os = "macos")]
             Format::Au if latency_changed => self.chain.reset().expect(errors::PLUGIN_RESETS),
@@ -415,6 +409,33 @@ impl Plugin {
             _ => {}
         }
         self.chain.latency()
+    }
+
+    /// Whether the plugin told the host that its latency changed, as its format tells a host. A VST3 plugin and an AU
+    /// announce it, which plughost records: this takes the records since it was last called, those of other kinds with
+    /// them. A CLAP plugin asks to be prepared again, as CLAP has an active plugin do to change its latency: the
+    /// request stands until the plugin is.
+    pub fn latency_told(&mut self) -> bool {
+        match self.format {
+            Format::Clap => self.timing().is_some_and(|timing| timing.restart_required),
+            _ => self
+                .chain
+                .take_parameter_events(0)
+                .expect(errors::EVENTS_READ)
+                .events
+                .contains(&ParameterEvent::LatencyChanged),
+        }
+    }
+
+    /// The plugin's timing as plughost last saw it, whatever was taken of its changes before; none before it saw one.
+    fn timing(&mut self) -> Option<PluginTiming> {
+        self.chain
+            .take_changes()
+            .expect(errors::CHANGES_READ)
+            .snapshot
+            .first()
+            .copied()
+            .flatten()
     }
 
     /// Plays `samples` on every channel, block by block; the first channel out.

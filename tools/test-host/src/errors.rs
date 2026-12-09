@@ -8,6 +8,7 @@ pub const PARAMETER_SETS: &str = "plughost sets the parameter";
 pub const STATE_SAVES: &str = "the plugin saves its state";
 pub const STATE_RESTORES: &str = "the plugin restores its state";
 pub const CHANGES_READ: &str = "plughost reports the plugin's changes";
+pub const EVENTS_READ: &str = "plughost reports what the plugin told it";
 pub const OUTPUT_WRITES: &str = "the test's output can be written";
 pub const EDITOR_OPENS: &str = "plughost opens and closes the plugin's editor";
 pub const EDITOR_SIZED: &str = "the open editor reports its size";

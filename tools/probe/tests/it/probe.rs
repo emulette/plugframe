@@ -100,8 +100,12 @@ pub fn the_gain_scales_the_audio(format: Format) {
 
 pub fn a_lookahead_delays_the_audio_and_tells_the_host_the_latency(format: Format) {
     let mut plugin = Hosted::new(&BUNDLE, format, None);
+    told_nothing_yet(&mut plugin);
     let lookahead = parameter(LOOKAHEAD);
     plugin.set(lookahead.numeric_id(), lookahead.normalized(2.0));
+    eventually("the host is told of the lookahead's latency", || {
+        plugin.latency_told().then_some(())
+    });
     assert_eq!(plugin.take_restart(), 256);
     let input = ramp();
     assert_close(&plugin.play(&input), &delayed(&input, 256, 1.0));
@@ -580,36 +584,43 @@ pub fn echo_repeats_the_output_and_tells_the_host_its_tail(format: Format) {
     assert_eq!(plugin.chain.tail(), plughost::Tail::Samples(repeat as u32));
 }
 
-/// Whether plughost's helper runs its main thread's events between requests for `format`, where VST3's timer and
-/// CLAP's callback tell the host what the plugin told: for an AU, whose host runs its run loop, and for no other format
-/// in the plughost these tests use.
-fn runs_main_thread_between_requests(format: Format) -> bool {
-    match format {
-        #[cfg(target_os = "macos")]
-        Format::Au => true,
-        _ => false,
-    }
+/// Takes what the host was told as it prepared the plugin, as an AU tells the latency it initializes with, so that a
+/// test sees only what it brings about; nothing of the latency is to be told then.
+fn told_nothing_yet(plugin: &mut Hosted) {
+    plugin.latency_told();
+    assert!(!plugin.latency_told(), "the host is told of no latency yet");
 }
 
-pub fn a_latency_the_processor_measures_reaches_the_host(format: Format) {
-    if !runs_main_thread_between_requests(format) {
-        return;
-    }
+/// The probe with Measure on, the host told of the latency its processor measured: Measure on, it measures as it
+/// processes, and tells the host on the audio thread; the host hears of it on its main thread, between its requests.
+/// The input played until then.
+fn measured(format: Format) -> (Hosted, Vec<f32>) {
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     let measure = parameter(MEASURE);
     plugin.set(measure.numeric_id(), 1.0);
-    assert_eq!(
-        plugin.take_restart(),
-        0,
-        "the processor has measured nothing yet"
-    );
+    told_nothing_yet(&mut plugin);
     let input = ramp();
-    // The processor measures as it processes, and tells the host on the audio thread; the host hears of it on its main
-    // thread, between its requests.
     plugin.play(&input);
-    eventually("the host takes the measured latency", || {
-        Some(plugin.take_restart()).filter(|latency| *latency == MEASURED_SAMPLES)
+    eventually("the host is told of the measured latency", || {
+        plugin.latency_told().then_some(())
     });
+    (plugin, input)
+}
+
+pub fn a_latency_the_processor_measures_is_told_to_the_host(format: Format) {
+    measured(format);
+}
+
+/// A VST3 host takes a latency it is told of by activating the plugin again, and an AU host by reading it, both of
+/// which plughost's reset does on the instance that measured it. plughost prepares a CLAP plugin again only as a new
+/// instance, which has measured nothing, where a CLAP host activates the one that asked again.
+pub fn a_measured_latency_the_host_takes_delays_the_output(format: Format) {
+    if matches!(format, Format::Clap) {
+        skip(skipped::CLAP_PREPARED_ANEW);
+    }
+    let (mut plugin, input) = measured(format);
+    plugin.chain.reset().expect(errors::PLUGIN_RESETS);
+    assert_eq!(plugin.chain.latency(), MEASURED_SAMPLES);
     assert_close(
         &plugin.play(&input),
         &delayed(&input, MEASURED_SAMPLES as usize, 1.0),
