@@ -18,4 +18,18 @@ pub(crate) const TEST_LOG_LOCK: &str = "no test thread panicked while holding th
 #[cfg(test)]
 pub(crate) const TEST_CONTROLLER_MAPPED: &str = "the controller has a parameter of its own";
 #[cfg(test)]
+pub(crate) const TEST_NEWER_STATE_REFUSED: &str =
+    "the test plugin takes no state a newer version saved";
+#[cfg(test)]
+pub(crate) const TEST_EDITS_LOCK: &str =
+    "no test thread panicked while holding the edits the host's handler recorded";
+#[cfg(test)]
+pub(crate) const TEST_PARAMETER_EDITS: &str =
+    "the plugin is given its parameter edits as it is made";
+#[cfg(test)]
+pub(crate) const TEST_EXPRESSION_TAKEN: &str =
+    "the note expression is one VST3 hosts give the plugin";
+#[cfg(test)]
+pub(crate) const TEST_EVENT_IN_RANGE: &str = "an event within MIDI's range goes to the host";
+#[cfg(test)]
 pub(crate) const TEST_ID_TEXT: &str = "a test parameter's id is hexadecimal digits, which are text";

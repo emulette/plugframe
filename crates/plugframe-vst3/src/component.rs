@@ -885,7 +885,7 @@ mod tests {
 
         fn check_state(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
             if bytes == b"newer" {
-                return Err(errors::TEST_PANICS.into());
+                return Err(errors::TEST_NEWER_STATE_REFUSED.into());
             }
             Ok(())
         }
@@ -920,7 +920,7 @@ mod tests {
 
     impl Edits {
         fn record(&self, edit: Edit) {
-            self.edits.lock().expect(errors::TEST_PANICS).push(edit);
+            self.edits.lock().expect(errors::TEST_EDITS_LOCK).push(edit);
         }
     }
 
@@ -973,7 +973,7 @@ mod tests {
             .edits
             .get()
             .cloned()
-            .expect(errors::TEST_PANICS);
+            .expect(errors::TEST_PARAMETER_EDITS);
         plugin_edits.edit(0usize, 0.5);
         shared.tell_notices();
         let recorded = Arc::new(Mutex::new(Vec::new()));
@@ -989,7 +989,7 @@ mod tests {
         shared.tell_notices();
         let id = GAIN[0].numeric_id();
         assert_eq!(
-            *recorded.lock().expect(errors::TEST_PANICS),
+            *recorded.lock().expect(errors::TEST_EDITS_LOCK),
             [Edit::Begin(id), Edit::Perform(id, 0.5), Edit::End(id)]
         );
     }

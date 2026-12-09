@@ -949,7 +949,7 @@ mod tests {
                 enums::as_u32(kNoteExpressionValueEvent),
                 Event__type0 {
                     noteExpressionValue: NoteExpressionValueEvent {
-                        typeId: tuning.expect(errors::TEST_CONTROLLER_MAPPED),
+                        typeId: tuning.expect(errors::TEST_EXPRESSION_TAKEN),
                         noteId: 3,
                         value: 0.75,
                     },
@@ -1068,7 +1068,7 @@ mod tests {
     fn a_note_s_id_is_kept_while_it_plays_and_its_tuning_follows_it() {
         let mut incoming = Incoming::new(true);
         let tuning =
-            crate::expressions::type_id(Expression::Tuning).expect(errors::TEST_CONTROLLER_MAPPED);
+            crate::expressions::type_id(Expression::Tuning).expect(errors::TEST_EXPRESSION_TAKEN);
         let expression = |offset| {
             host_event(
                 offset,
@@ -1312,9 +1312,9 @@ mod tests {
         };
         assert!(send(pressure(16, 60, 0.5)).is_none());
         assert!(send(pressure(0, 128, 0.5)).is_none());
-        let on = send(Message::NoteOn(Note::new(15, 127, 2.0))).expect(errors::VST3_INTERFACE);
-        let off = send(Message::NoteOff(Note::new(0, 0, -1.0))).expect(errors::VST3_INTERFACE);
-        let pressed = send(pressure(0, 60, 1.5)).expect(errors::VST3_INTERFACE);
+        let on = send(Message::NoteOn(Note::new(15, 127, 2.0))).expect(errors::TEST_EVENT_IN_RANGE);
+        let off = send(Message::NoteOff(Note::new(0, 0, -1.0))).expect(errors::TEST_EVENT_IN_RANGE);
+        let pressed = send(pressure(0, 60, 1.5)).expect(errors::TEST_EVENT_IN_RANGE);
         // SAFETY: each event holds the data its type says.
         let (on, off, pressed) = unsafe {
             (
