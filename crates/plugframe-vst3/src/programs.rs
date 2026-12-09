@@ -240,4 +240,99 @@ mod tests {
         }
         assert_eq!(normalized(&PRESETS[..1], 0), 0.0);
     }
+
+    /// How many parameters the wide plugin has: some thousands, more than any plugin's build checked pairwise.
+    const WIDE: usize = 2_048;
+    /// The wide parameters' ids, one after another: each four hexadecimal digits of its index.
+    const WIDE_IDS: &[u8; WIDE * 4] = &{
+        let mut ids = [0; WIDE * 4];
+        let mut at = 0;
+        while at < ids.len() {
+            ids[at] = b"0123456789abcdef"[(at / 4) >> (12 - 4 * (at % 4)) & 0xF];
+            at += 1;
+        }
+        ids
+    };
+
+    /// The id of the wide parameter at `index`.
+    const fn wide_id(index: usize) -> &'static str {
+        let (id, _) = WIDE_IDS.as_slice().split_at(4 * index).1.split_at(4);
+        match std::str::from_utf8(id) {
+            Ok(id) => id,
+            Err(_) => panic!("{}", errors::TEST_ID_TEXT),
+        }
+    }
+
+    static WIDE_PARAMETERS: [Parameter; WIDE] = {
+        let mut list = [Parameter::new("", "", Range::Toggle, 0.0); WIDE];
+        let mut index = 0;
+        while index < WIDE {
+            list[index] = Parameter::new(wide_id(index), wide_id(index), Range::Toggle, 0.0);
+            index += 1;
+        }
+        list
+    };
+
+    /// Every wide parameter on.
+    static WIDE_ON: [(&str, f64); WIDE] = {
+        let mut values = [("", 0.0); WIDE];
+        let mut index = 0;
+        while index < WIDE {
+            values[index] = (wide_id(index), 1.0);
+            index += 1;
+        }
+        values
+    };
+
+    /// Thousands of toggles, presets that set each of them and MIDI's controllers, which its build checks as any
+    /// plugin's.
+    struct Wide;
+
+    impl Plugin for Wide {
+        const NAME: &'static str = "Wide";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &WIDE_PARAMETERS;
+        const PRESETS: &'static [Preset] = &[
+            Preset::new("Default", &[]),
+            Preset::new("All On", &WIDE_ON),
+            Preset::new("All On Again", &WIDE_ON),
+        ];
+        const MIDI_INPUT: bool = true;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Wide
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+    }
+
+    impl Vst3Plugin for Wide {
+        const CLASS_ID: [u32; 4] = [1, 2, 3, 5];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    #[test]
+    fn a_plugin_of_thousands_of_parameters_builds_with_its_programs_and_controllers() {
+        let component = Component::<Wide>::new();
+        // SAFETY: the component is alive for each call.
+        unsafe {
+            // The plugin's parameters, the bypass, the program change parameter and the controllers'.
+            assert_eq!(
+                component.getParameterCount(),
+                (WIDE + 2 + crate::midi::COUNT) as i32
+            );
+            assert_eq!(component.setParamNormalized(PROGRAM_ID, 0.5), kResultOk);
+        }
+        let parameters = &component.shared.instance.parameters;
+        assert_eq!(parameters.plain(0usize), 1.0);
+        assert_eq!(parameters.plain(WIDE - 1), 1.0);
+    }
 }

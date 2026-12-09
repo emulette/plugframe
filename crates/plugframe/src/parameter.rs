@@ -105,6 +105,19 @@ const ID_MASK: u32 = 0x7FFF_FFFF;
 const FNV_OFFSET: u32 = 0x811C_9DC5;
 const FNV_PRIME: u32 = 0x0100_0193;
 
+/// The numeric id of a parameter whose id is `id`: its FNV-1a hash, below 2^31.
+pub(crate) const fn numeric_id_of(id: &str) -> u32 {
+    let bytes = id.as_bytes();
+    let mut hash = FNV_OFFSET;
+    let mut index = 0;
+    while index < bytes.len() {
+        hash ^= bytes[index] as u32;
+        hash = hash.wrapping_mul(FNV_PRIME);
+        index += 1;
+    }
+    hash & ID_MASK
+}
+
 impl Parameter {
     /// A parameter named `name`, automatable, without unit, showing one decimal.
     pub const fn new(id: &'static str, name: &'static str, range: Range, default: f64) -> Self {
@@ -171,15 +184,7 @@ impl Parameter {
 
     /// The parameter's numeric id in VST3 and CLAP: the FNV-1a hash of its id, below 2^31.
     pub const fn numeric_id(&self) -> u32 {
-        let bytes = self.id.as_bytes();
-        let mut hash = FNV_OFFSET;
-        let mut index = 0;
-        while index < bytes.len() {
-            hash ^= bytes[index] as u32;
-            hash = hash.wrapping_mul(FNV_PRIME);
-            index += 1;
-        }
-        hash & ID_MASK
+        numeric_id_of(self.id)
     }
 
     /// How many steps there are from the least value to the most: 0 for a continuous one.

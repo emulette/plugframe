@@ -4,7 +4,8 @@
 //! keeps beside a preset's values (`Plugin::preset_state`) come back to it after them.
 
 use crate::errors;
-use crate::parameter::Parameter;
+use crate::hashes::{self, Hashes};
+use crate::parameter::{self, Parameter};
 use crate::plugin::{Plugin, StateKind};
 
 /// One of the plugin's factory presets.
@@ -116,25 +117,37 @@ pub(crate) fn apply<P: Plugin>(
 /// presets, or if two presets share a name, which hosts know a preset by. Evaluated as a constant, it stops the
 /// plugin's build.
 pub(crate) const fn check(parameters: &[Parameter], presets: &[Preset]) {
+    let named_again = if presets.len() <= hashes::CAPACITY {
+        first_named_again(presets)
+    } else {
+        first_named_again_pairwise(presets)
+    };
+    // The parameters' numeric ids, sorted, to find each preset's ids by; none for more than they hold, each preset's
+    // ids then compared with every parameter's.
+    let sorted = parameters.len() <= hashes::CAPACITY;
+    let mut ids = Hashes::new();
+    if sorted && !presets.is_empty() {
+        let mut index = 0;
+        while index < parameters.len() {
+            ids.add(parameters[index].numeric_id());
+            index += 1;
+        }
+        ids.sort();
+    }
     let mut preset = 0;
     while preset < presets.len() {
-        let mut other = preset + 1;
-        while other < presets.len() {
-            if same(presets[preset].name, presets[other].name) {
-                panic!("{}", errors::PRESET_NAME_SHARED);
-            }
-            other += 1;
+        if preset == named_again {
+            panic!("{}", errors::PRESET_NAME_SHARED);
         }
         let values = presets[preset].values;
         let mut value = 0;
         while value < values.len() {
-            let mut found = false;
-            let mut index = 0;
-            while index < parameters.len() {
-                found |=
-                    parameters[index].in_presets && same(parameters[index].id, values[value].0);
-                index += 1;
-            }
+            let id = values[value].0;
+            let found = if sorted {
+                held(parameters, &ids, id)
+            } else {
+                held_scanning(parameters, id)
+            };
             if !found {
                 panic!("{}", errors::PRESET_ID_UNKNOWN);
             }
@@ -142,6 +155,79 @@ pub(crate) const fn check(parameters: &[Parameter], presets: &[Preset]) {
         }
         preset += 1;
     }
+}
+
+/// The index of the first preset of `presets`, of at most `hashes::CAPACITY`, whose name a later one has;
+/// `presets.len()` if none's is. Each name is hashed once, and the names compared only with those of their hash.
+const fn first_named_again(presets: &[Preset]) -> usize {
+    let mut names = Hashes::new();
+    let mut index = 0;
+    while index < presets.len() {
+        names.add(parameter::numeric_id_of(presets[index].name));
+        index += 1;
+    }
+    names.sort();
+    let mut first = presets.len();
+    let mut at = 0;
+    while at < names.len() {
+        // A hash's presets are sorted by their indices: those after `at` of its hash are later.
+        let mut later = at + 1;
+        while later < names.len() && names.hash(later) == names.hash(at) {
+            let (index, other) = (names.index(at), names.index(later));
+            if same(presets[index].name, presets[other].name) {
+                if index < first {
+                    first = index;
+                }
+                break;
+            }
+            later += 1;
+        }
+        at += 1;
+    }
+    first
+}
+
+/// What `first_named_again` gives, for any number of presets, each pair of them compared.
+const fn first_named_again_pairwise(presets: &[Preset]) -> usize {
+    let mut preset = 0;
+    while preset < presets.len() {
+        let mut other = preset + 1;
+        while other < presets.len() {
+            if same(presets[preset].name, presets[other].name) {
+                return preset;
+            }
+            other += 1;
+        }
+        preset += 1;
+    }
+    presets.len()
+}
+
+/// Whether a parameter of `parameters` that presets hold has the id `id`, found among `ids`, their numeric ids
+/// sorted, by its hash.
+const fn held(parameters: &[Parameter], ids: &Hashes, id: &str) -> bool {
+    let hash = parameter::numeric_id_of(id);
+    let mut at = ids.first(hash);
+    while at < ids.len() && ids.hash(at) == hash {
+        let parameter = &parameters[ids.index(at)];
+        if parameter.in_presets && same(parameter.id, id) {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// What `held` gives, for any number of parameters, each compared with `id`.
+const fn held_scanning(parameters: &[Parameter], id: &str) -> bool {
+    let mut index = 0;
+    while index < parameters.len() {
+        if parameters[index].in_presets && same(parameters[index].id, id) {
+            return true;
+        }
+        index += 1;
+    }
+    false
 }
 
 const fn same(one: &str, other: &str) -> bool {
@@ -200,6 +286,83 @@ mod tests {
     #[should_panic(expected = "names no parameter")]
     fn a_misspelt_id_fails_the_check() {
         check(&LIST, &[Preset::new("Loud", &[("gian", 6.0)])]);
+    }
+
+    #[test]
+    #[should_panic(expected = "names no parameter")]
+    fn an_id_that_hashes_as_a_parameter_s_fails_the_check() {
+        let list = [Parameter::new("liquid", "Liquid", Range::Toggle, 0.0)];
+        check(&list, &[Preset::new("Wet", &[("costarring", 1.0)])]);
+    }
+
+    #[test]
+    #[should_panic(expected = "names no parameter")]
+    fn the_id_of_a_parameter_excluded_from_presets_fails_the_check() {
+        let list = [LIST[0], LIST[1].excluded_from_presets()];
+        check(&list, &[Preset::new("Inverted", &[("phase", 1.0)])]);
+    }
+
+    #[test]
+    #[should_panic(expected = "share a name")]
+    fn a_shared_name_before_an_unknown_id_fails_the_check_for_its_name() {
+        check(
+            &LIST,
+            &[
+                Preset::new("Loud", &[("gain", 6.0)]),
+                Preset::new("Wrong", &[("gian", 6.0)]),
+                Preset::new("Loud", &[("gain", 3.0)]),
+            ],
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "names no parameter")]
+    fn an_unknown_id_before_a_shared_name_fails_the_check_for_its_id() {
+        check(
+            &LIST,
+            &[
+                Preset::new("Wrong", &[("gain", 1.0), ("gian", 6.0)]),
+                Preset::new("Loud", &[("gain", 6.0)]),
+                Preset::new("Loud", &[("gain", 3.0)]),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_first_name_given_again_is_the_same_sorted_as_compared_pairwise() {
+        let named = |names: &[&'static str]| -> Vec<Preset> {
+            names.iter().map(|&name| Preset::new(name, &[])).collect()
+        };
+        let lists = [
+            named(&[]),
+            named(&["A", "B", "C"]),
+            named(&["A", "B", "C", "B", "A"]),
+            named(&["costarring", "B", "liquid", "C"]),
+            named(&["liquid", "B", "costarring", "B", "liquid"]),
+            named(&["zinke", "altarage", "B", "altarage"]),
+        ];
+        let firsts: Vec<usize> = lists.iter().map(|list| first_named_again(list)).collect();
+        assert_eq!(firsts, [0, 3, 0, 4, 0, 1]);
+        let pairwise: Vec<usize> = lists
+            .iter()
+            .map(|list| first_named_again_pairwise(list))
+            .collect();
+        assert_eq!(pairwise, firsts);
+        let ids = [
+            Parameter::new("liquid", "Liquid", Range::Toggle, 0.0),
+            Parameter::new("altarage", "Altarage", Range::Toggle, 0.0).excluded_from_presets(),
+            Parameter::new("zinke", "Zinke", Range::Toggle, 0.0),
+            LIST[0],
+        ];
+        let mut sorted = Hashes::new();
+        for parameter in &ids {
+            sorted.add(parameter.numeric_id());
+        }
+        sorted.sort();
+        for id in ["liquid", "costarring", "altarage", "zinke", "gain", "gian"] {
+            assert_eq!(held(&ids, &sorted, id), held_scanning(&ids, id), "{id}");
+        }
+        assert!(held(&ids, &sorted, "zinke") && !held(&ids, &sorted, "altarage"));
     }
 
     #[test]

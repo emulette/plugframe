@@ -27,6 +27,7 @@ mod editor;
 mod edits;
 mod errors;
 mod event;
+mod hashes;
 mod layout;
 pub mod logging;
 mod notifier;

@@ -54,3 +54,5 @@ pub(crate) const TEST_LOG_READS: &str = "the test's log was written";
 pub(crate) const TEST_LAYOUT_REFUSED: &str = "the test plugin has no processor for the layout";
 #[cfg(test)]
 pub(crate) const TEST_LOCK: &str = "no test thread panicked while holding the lock";
+#[cfg(test)]
+pub(crate) const TEST_ID_TEXT: &str = "a test parameter's id is hexadecimal digits, which are text";

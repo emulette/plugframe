@@ -17,3 +17,5 @@ pub(crate) const TEST_STATE_REFUSED: &str = "the test plugin takes back no state
 pub(crate) const TEST_LOG_LOCK: &str = "no test thread panicked while holding the processor's log";
 #[cfg(test)]
 pub(crate) const TEST_CONTROLLER_MAPPED: &str = "the controller has a parameter of its own";
+#[cfg(test)]
+pub(crate) const TEST_ID_TEXT: &str = "a test parameter's id is hexadecimal digits, which are text";

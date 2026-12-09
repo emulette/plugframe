@@ -869,6 +869,93 @@ mod tests {
         assert!(!instance.apply_preset(2));
     }
 
+    /// How many parameters the wide plugin has: some thousands, more than any plugin's build checked pairwise.
+    const WIDE: usize = 2_048;
+    /// The wide parameters' ids, one after another: each four hexadecimal digits of its index.
+    const WIDE_IDS: &[u8; WIDE * 4] = &{
+        let mut ids = [0; WIDE * 4];
+        let mut at = 0;
+        while at < ids.len() {
+            ids[at] = b"0123456789abcdef"[(at / 4) >> (12 - 4 * (at % 4)) & 0xF];
+            at += 1;
+        }
+        ids
+    };
+
+    /// The id of the wide parameter at `index`.
+    const fn wide_id(index: usize) -> &'static str {
+        let (id, _) = WIDE_IDS.as_slice().split_at(4 * index).1.split_at(4);
+        match std::str::from_utf8(id) {
+            Ok(id) => id,
+            Err(_) => panic!("{}", errors::TEST_ID_TEXT),
+        }
+    }
+
+    static WIDE_PARAMETERS: [Parameter; WIDE] = {
+        let mut list = [Parameter::new("", "", Range::Toggle, 0.0); WIDE];
+        let mut index = 0;
+        while index < WIDE {
+            list[index] = Parameter::new(wide_id(index), wide_id(index), Range::Toggle, 0.0);
+            index += 1;
+        }
+        list
+    };
+
+    /// Every wide parameter on.
+    static WIDE_ON: [(&str, f64); WIDE] = {
+        let mut values = [("", 0.0); WIDE];
+        let mut index = 0;
+        while index < WIDE {
+            values[index] = (wide_id(index), 1.0);
+            index += 1;
+        }
+        values
+    };
+
+    /// The last wide parameter on.
+    const WIDE_LAST_ON: [(&str, f64); 1] = [(wide_id(WIDE - 1), 1.0)];
+
+    /// Thousands of toggles and presets that set each of them, which its build checks as any plugin's.
+    struct Wide;
+
+    impl Plugin for Wide {
+        const NAME: &'static str = "Wide";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &WIDE_PARAMETERS;
+        const PRESETS: &'static [Preset] = &[
+            Preset::new("Default", &[]),
+            Preset::new("All On", &WIDE_ON),
+            Preset::new("Last On", &WIDE_LAST_ON),
+            Preset::new("All On Again", &WIDE_ON),
+        ];
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Wide
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+    }
+
+    #[test]
+    fn a_plugin_of_thousands_of_parameters_builds_and_applies_its_presets() {
+        let instance = Instance::<Wide>::new();
+        assert_eq!(instance.parameters.count(), WIDE + 1);
+        assert!(instance.apply_preset(1));
+        assert_eq!(instance.parameters.plain(0usize), 1.0);
+        assert_eq!(instance.parameters.plain(WIDE - 1), 1.0);
+        assert!(instance.apply_preset(2));
+        assert_eq!(instance.parameters.plain(0usize), 0.0);
+        assert_eq!(instance.parameters.plain(WIDE - 1), 1.0);
+    }
+
     #[test]
     fn by_default_a_state_matches_while_the_plugin_saves_the_same() {
         let instance = Instance::<Lookahead>::new();

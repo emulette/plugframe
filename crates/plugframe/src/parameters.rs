@@ -6,6 +6,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::errors;
+use crate::hashes::{self, Hashes};
 use crate::param::{Param, Value};
 use crate::parameter::{Parameter, Range};
 
@@ -18,6 +19,11 @@ pub const BYPASS: Parameter =
 /// not above 0, a skewed one's factor not above 0, or a continuous one whose least is not below its most. Evaluated as
 /// a constant, it stops the plugin's build.
 pub(crate) const fn check(list: &[Parameter]) {
+    let shared = if list.len() <= hashes::CAPACITY {
+        first_shared(list)
+    } else {
+        first_shared_pairwise(list)
+    };
     let mut index = 0;
     while index < list.len() {
         let range_maps = match list[index].range {
@@ -30,19 +36,57 @@ pub(crate) const fn check(list: &[Parameter]) {
         if !range_maps {
             panic!("{}", errors::PARAMETER_RANGE_UNMAPPED);
         }
-        let id = list[index].numeric_id();
-        if id == BYPASS.numeric_id() {
+        if index == shared {
             panic!("{}", errors::PARAMETER_IDS_SHARED);
+        }
+        index += 1;
+    }
+}
+
+/// The index of the first parameter of `list`, of at most `hashes::CAPACITY`, whose numeric id is the bypass's or a
+/// later parameter's; `list.len()` if none's is. Each id is hashed once, and the numeric ids sorted.
+const fn first_shared(list: &[Parameter]) -> usize {
+    let mut ids = Hashes::new();
+    let mut index = 0;
+    while index < list.len() {
+        ids.add(list[index].numeric_id());
+        index += 1;
+    }
+    ids.sort();
+    let bypass = BYPASS.numeric_id();
+    let mut first = list.len();
+    let mut at = 0;
+    while at < ids.len() {
+        // A numeric id's parameters are sorted by their indices: each but the last has a later one.
+        let shared =
+            ids.hash(at) == bypass || (at + 1 < ids.len() && ids.hash(at + 1) == ids.hash(at));
+        if shared && ids.index(at) < first {
+            first = ids.index(at);
+        }
+        at += 1;
+    }
+    first
+}
+
+/// What `first_shared` gives, for a list of any length, each pair of parameters compared.
+const fn first_shared_pairwise(list: &[Parameter]) -> usize {
+    let bypass = BYPASS.numeric_id();
+    let mut index = 0;
+    while index < list.len() {
+        let id = list[index].numeric_id();
+        if id == bypass {
+            return index;
         }
         let mut other = index + 1;
         while other < list.len() {
             if list[other].numeric_id() == id {
-                panic!("{}", errors::PARAMETER_IDS_SHARED);
+                return index;
             }
             other += 1;
         }
         index += 1;
     }
+    list.len()
 }
 
 /// The values of the parameters `list` describes, then of the bypass.
@@ -287,6 +331,69 @@ mod tests {
     #[should_panic(expected = "share a numeric id")]
     fn the_bypass_s_id_fails_the_check() {
         check(&[Parameter::new("bypass", "Bypass", Range::Toggle, 0.0)]);
+    }
+
+    const fn toggle(id: &'static str) -> Parameter {
+        Parameter::new(id, id, Range::Toggle, 0.0)
+    }
+
+    #[test]
+    #[should_panic(expected = "share a numeric id")]
+    fn ids_that_hash_the_same_fail_the_check() {
+        assert_eq!(
+            toggle("costarring").numeric_id(),
+            toggle("liquid").numeric_id()
+        );
+        check(&[toggle("costarring"), LIST[0], toggle("liquid")]);
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot map")]
+    fn a_range_that_cannot_map_before_a_shared_id_fails_the_check_for_its_range() {
+        let unmapped = Parameter::new("steps", "Steps", Range::Steps { min: 1, max: 1 }, 1.0);
+        check(&[toggle("a"), unmapped, toggle("b"), toggle("b")]);
+    }
+
+    #[test]
+    #[should_panic(expected = "share a numeric id")]
+    fn a_shared_id_before_a_range_that_cannot_map_fails_the_check_for_its_id() {
+        let unmapped = Parameter::new("steps", "Steps", Range::Steps { min: 1, max: 1 }, 1.0);
+        check(&[toggle("a"), toggle("b"), unmapped, toggle("a")]);
+    }
+
+    #[test]
+    fn the_first_shared_id_is_the_same_sorted_as_compared_pairwise() {
+        let lists: [&[Parameter]; 6] = [
+            &[],
+            &[toggle("a"), toggle("b"), toggle("c")],
+            &[
+                toggle("a"),
+                toggle("b"),
+                toggle("c"),
+                toggle("b"),
+                toggle("a"),
+            ],
+            &[
+                toggle("a"),
+                toggle("liquid"),
+                toggle("b"),
+                toggle("costarring"),
+            ],
+            &[toggle("a"), BYPASS, toggle("b"), toggle("b")],
+            &[
+                toggle("zinke"),
+                toggle("b"),
+                toggle("b"),
+                toggle("altarage"),
+            ],
+        ];
+        let firsts: Vec<usize> = lists.iter().map(|list| first_shared(list)).collect();
+        assert_eq!(firsts, [0, 3, 0, 1, 1, 0]);
+        let pairwise: Vec<usize> = lists
+            .iter()
+            .map(|list| first_shared_pairwise(list))
+            .collect();
+        assert_eq!(pairwise, firsts);
     }
 
     #[test]
