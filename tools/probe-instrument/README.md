@@ -62,4 +62,5 @@ ends it.
 
 plughost addresses each CLAP note event by its port, channel and key, sends no choke and reads no process status, so
 only these hosts show the all-notes-off, the choke, the note off of an id alone and the sleep. plughost bypasses no AU
-instrument, so only an AU host shows the AU's Bypass.
+instrument and hears of no AU refusing a state, so only an AU host shows the AU's Bypass and that it refuses Mark's
+state.
