@@ -4,7 +4,9 @@
 //! controllers, pressure, pitch bend and program changes as MIDI's (`LegacyMIDICCOutEvent`).
 //!
 //! VST3 names a note expression's note by its id alone: the notes the host gives ids are kept, as they start, with their
-//! channel and key, which plugframe's expressions carry. An expression of a note not kept is dropped.
+//! channel and key, which plugframe's expressions carry. An expression of a note not kept is dropped. A note on's
+//! tuning follows it as the note's tuning expression, which names the note by its id too: a note without one plays
+//! untuned.
 
 use std::slice;
 
@@ -61,7 +63,7 @@ impl Incoming {
             *kept = (id, channel, key);
             return;
         }
-        if self.notes.len() == self.notes.capacity() {
+        if self.notes.len() >= KEPT_NOTES {
             if self.notes.is_empty() {
                 return;
             }
@@ -89,13 +91,16 @@ impl Incoming {
     /// controllers' parameters among `changes`, as their events, and `events`' notes, poly pressure, note expressions
     /// and system exclusive data, on the event input bus; a controller's change before an event at its frame, as it
     /// sets what the event plays with. How many `give` took. Allocates nothing.
+    ///
+    /// The controllers' events past the room of a block's events reach `give` last, which has no room left for them
+    /// either: the processor drops them, and counts them among the events it had no room for.
     pub(crate) fn take(
         &mut self,
         changes: Option<ComRef<'_, IParameterChanges>>,
         events: Option<ComRef<'_, IEventList>>,
         mut give: impl FnMut(Event<'_>) -> bool,
     ) -> usize {
-        self.take_controllers(changes);
+        let past = self.take_controllers(changes);
         let mut taken = 0;
         let mut next = 0;
         let mut push = |event: Event<'_>| taken += usize::from(give(event));
@@ -112,7 +117,7 @@ impl Incoming {
                     continue;
                 }
                 // SAFETY: the event is the host's, its data valid for the process call.
-                let Some(event) = (unsafe { self.incoming(&event) }) else {
+                let Some((event, tuning)) = (unsafe { self.incoming(&event) }) else {
                     continue;
                 };
                 while let Some(&(offset, _, message)) = self.controllers.get(next)
@@ -122,20 +127,33 @@ impl Incoming {
                     next += 1;
                 }
                 push(event);
+                if let Some(tuning) = tuning {
+                    push(tuning);
+                }
             }
         }
         for &(offset, _, message) in &self.controllers[next..] {
             push(Event::new(offset, message));
         }
+        if let Some((event, count)) = past {
+            for _ in 0..count {
+                push(event);
+            }
+        }
         taken
     }
 
     /// Holds the controllers' events of the changes among `changes` to their parameters, at their frames and in the
-    /// order of them, for `take`; as many as there is room for. Allocates nothing.
-    fn take_controllers(&mut self, changes: Option<ComRef<'_, IParameterChanges>>) {
+    /// order of them, for `take`; as many as a block has room for. Of those past it: the first, and how many. Allocates
+    /// nothing.
+    fn take_controllers(
+        &mut self,
+        changes: Option<ComRef<'_, IParameterChanges>>,
+    ) -> Option<(Event<'static>, usize)> {
         self.controllers.clear();
+        let mut past: Option<(Event<'static>, usize)> = None;
         let Some(changes) = changes else {
-            return;
+            return past;
         };
         // SAFETY: the host's parameter changes are valid for the process call.
         let count = unsafe { changes.getParameterCount() };
@@ -156,36 +174,47 @@ impl Incoming {
                 if unsafe { queue.getPoint(point, &mut offset, &mut value) } != kResultOk {
                     continue;
                 }
-                if self.controllers.len() == self.controllers.capacity() {
-                    break;
+                let Some(message) = midi::message(channel, controller, value) else {
+                    continue;
+                };
+                let offset = offset.max(0) as usize;
+                if self.controllers.len() >= MAX_BLOCK_EVENTS {
+                    match &mut past {
+                        Some((_, count)) => *count += 1,
+                        None => past = Some((Event::new(offset, message), 1)),
+                    }
+                    continue;
                 }
-                if let Some(message) = midi::message(channel, controller, value) {
-                    let order = self.controllers.len();
-                    self.controllers
-                        .push((offset.max(0) as usize, order, message));
-                }
+                let order = self.controllers.len();
+                self.controllers.push((offset, order, message));
             }
         }
         self.controllers
             .sort_unstable_by_key(|&(offset, order, _)| (offset, order));
+        past
     }
 
-    /// The event the host's `event` is for the processor, its system exclusive data borrowed from it; none for one
-    /// plugframe does not take, or of a channel, key or note out of range. Keeps the notes with ids that start, and
-    /// forgets those that end.
+    /// The event the host's `event` is for the processor, its system exclusive data borrowed from it, with the tuning
+    /// expression that follows a tuned note on with an id; none for one plugframe does not take, or of a channel, key
+    /// or note out of range. Keeps the notes with ids that start, and forgets those that end.
     ///
     /// # Safety
     ///
     /// `event` is valid as the host gives it: its type says which of its data it holds, and a system exclusive
     /// message's bytes live while the event it gives does.
-    unsafe fn incoming<'a>(&mut self, event: &'a vst3::Steinberg::Vst::Event) -> Option<Event<'a>> {
+    unsafe fn incoming<'a>(
+        &mut self,
+        event: &'a vst3::Steinberg::Vst::Event,
+    ) -> Option<(Event<'a>, Option<Event<'a>>)> {
         let offset = event.sampleOffset.max(0) as usize;
         let kind = u32::from(event.r#type);
+        let mut tuned = None;
         let message = if kind == enums::as_u32(kNoteOnEvent) {
             // SAFETY: the event's type says it is a note on.
             let NoteOnEvent {
                 channel,
                 pitch,
+                tuning,
                 velocity,
                 noteId,
                 ..
@@ -194,10 +223,18 @@ impl Incoming {
             if noteId >= 0 {
                 self.keep(noteId, channel, key);
             }
-            Message::NoteOn(with_id(
-                Note::new(channel, key, velocity.clamp(0.0, 1.0)),
-                noteId,
-            ))
+            let note = with_id(Note::new(channel, key, velocity.clamp(0.0, 1.0)), noteId);
+            // VST3 tunes a note on in cents, plugframe's tuning expression in semitones.
+            tuned = note
+                .id
+                .filter(|_| tuning != 0.0 && tuning.is_finite())
+                .map(|id| {
+                    let semitones = (tuning / 100.0).clamp(-120.0, 120.0);
+                    let expression =
+                        NoteExpression::new(channel, key, Expression::Tuning, semitones);
+                    Event::new(offset, Message::Expression(expression.with_id(id)))
+                });
+            Message::NoteOn(note)
         } else if kind == enums::as_u32(kNoteOffEvent) {
             // SAFETY: the event's type says it is a note off.
             let NoteOffEvent {
@@ -258,7 +295,7 @@ impl Incoming {
         } else {
             return None;
         };
-        Some(Event::new(offset, message))
+        Some((Event::new(offset, message), tuned))
     }
 }
 
@@ -275,6 +312,11 @@ fn with_id(note: Note, id: i32) -> Note {
         Ok(id) => note.with_id(id),
         Err(_) => note,
     }
+}
+
+/// VST3's channel and pitch of plugframe's `channel` and `key`; none out of MIDI's range.
+fn channel_pitch(channel: u8, key: u8) -> Option<(i16, i16)> {
+    (channel < 16 && key < 128).then(|| (i16::from(channel), i16::from(key)))
 }
 
 /// VST3's note id of plugframe's `id`: -1 for none, and for one past VST3's.
@@ -295,45 +337,55 @@ pub(crate) fn send(events: Events<'_>, list: ComRef<'_, IEventList>) {
     }
 }
 
-/// The host's event `event` is; none for one VST3 cannot say.
+/// The host's event `event` is, its velocity or pressure within 0 to 1; none for one VST3 cannot say, or of a channel
+/// or key out of MIDI's range.
 fn outgoing(event: Event<'_>) -> Option<vst3::Steinberg::Vst::Event> {
     let (kind, data) = match event.message {
-        Message::NoteOn(note) => (
-            kNoteOnEvent,
-            Event__type0 {
-                noteOn: NoteOnEvent {
-                    channel: i16::from(note.channel),
-                    pitch: i16::from(note.key),
-                    tuning: 0.0,
-                    velocity: note.velocity,
-                    length: 0,
-                    noteId: note_id(note.id),
+        Message::NoteOn(note) => {
+            let (channel, pitch) = channel_pitch(note.channel, note.key)?;
+            (
+                kNoteOnEvent,
+                Event__type0 {
+                    noteOn: NoteOnEvent {
+                        channel,
+                        pitch,
+                        tuning: 0.0,
+                        velocity: note.velocity.clamp(0.0, 1.0),
+                        length: 0,
+                        noteId: note_id(note.id),
+                    },
                 },
-            },
-        ),
-        Message::NoteOff(note) => (
-            kNoteOffEvent,
-            Event__type0 {
-                noteOff: NoteOffEvent {
-                    channel: i16::from(note.channel),
-                    pitch: i16::from(note.key),
-                    velocity: note.velocity,
-                    noteId: note_id(note.id),
-                    tuning: 0.0,
+            )
+        }
+        Message::NoteOff(note) => {
+            let (channel, pitch) = channel_pitch(note.channel, note.key)?;
+            (
+                kNoteOffEvent,
+                Event__type0 {
+                    noteOff: NoteOffEvent {
+                        channel,
+                        pitch,
+                        velocity: note.velocity.clamp(0.0, 1.0),
+                        noteId: note_id(note.id),
+                        tuning: 0.0,
+                    },
                 },
-            },
-        ),
-        Message::Expression(expression) if expression.kind == Expression::Pressure => (
-            kPolyPressureEvent,
-            Event__type0 {
-                polyPressure: PolyPressureEvent {
-                    channel: i16::from(expression.channel),
-                    pitch: i16::from(expression.key),
-                    pressure: expression.value,
-                    noteId: note_id(expression.id),
+            )
+        }
+        Message::Expression(expression) if expression.kind == Expression::Pressure => {
+            let (channel, pitch) = channel_pitch(expression.channel, expression.key)?;
+            (
+                kPolyPressureEvent,
+                Event__type0 {
+                    polyPressure: PolyPressureEvent {
+                        channel,
+                        pitch,
+                        pressure: expression.value.clamp(0.0, 1.0),
+                        noteId: note_id(expression.id),
+                    },
                 },
-            },
-        ),
+            )
+        }
         Message::Expression(expression) => (
             kNoteExpressionValueEvent,
             Event__type0 {
@@ -410,13 +462,17 @@ mod tests {
     use plugframe::{
         Block, Buses, Layout, Parameter, Parameters, Plugin, PluginError, Processor, Range, Setup,
     };
+    use vst3::Steinberg::Vst::BusTypes_;
     use vst3::Steinberg::Vst::{
-        AudioBusBuffers, BusDirection, BusDirections_, BusInfo, IAudioProcessorTrait,
-        IComponentTrait, IEditControllerTrait, IMidiMapping, IMidiMappingTrait,
-        INoteExpressionController, IParamValueQueue, MediaType, MediaTypes_, ParamID, ParamValue,
+        AudioBusBuffers, BusDirection, BusDirections_, BusInfo, IAudioProcessor,
+        IAudioProcessorTrait, IComponent, IComponentTrait, IEditController, IEditControllerTrait,
+        IMidiMapping, IMidiMappingTrait, INoteExpressionController, IParamValueQueue,
+        IProcessContextRequirements, IUnitInfo, MediaType, MediaTypes_, ParamID, ParamValue,
         ParameterInfo, ProcessData, ProcessModes_, ProcessSetup, SpeakerArr, SymbolicSampleSizes_,
     };
-    use vst3::Steinberg::{int32, kInvalidArgument, kResultFalse, kResultTrue, tresult};
+    use vst3::Steinberg::{
+        FUnknown, IPluginBase, int32, kInvalidArgument, kResultFalse, kResultTrue, tresult,
+    };
     use vst3::{Class, ComPtr, ComWrapper};
 
     use super::*;
@@ -428,11 +484,12 @@ mod tests {
     /// An event as the processor got it, its system exclusive data, if any, apart.
     type Got = (usize, Result<Message<'static>, Vec<u8>>);
 
-    /// What a recording processor got: its events, and the frames of each block.
+    /// What a recording processor got: its events, and the frames of each block, and its key's first sample, if any.
     #[derive(Default)]
     struct Log {
         events: Vec<Got>,
         frames: Vec<usize>,
+        keys: Vec<Option<f32>>,
     }
 
     /// `event` borrowing nothing.
@@ -474,6 +531,8 @@ mod tests {
         fn process(&mut self, block: &mut Block<'_, '_>) {
             let mut log = self.0.lock().expect(errors::TEST_LOG_LOCK);
             log.frames.push(block.frames());
+            let key = block.key().and_then(|key| key.first()?.first().copied());
+            log.keys.push(key);
             let mut played = None;
             for event in block.events() {
                 if let Message::NoteOn(note) = event.message
@@ -556,9 +615,9 @@ mod tests {
     )];
 
     /// A plugin of a recording processor, of the pairs of buses `$buses`, taking and sending notes and MIDI as
-    /// `$input` and `$output` say.
+    /// `$input` and `$output` say, with a key input if `$sidechain` says so.
     macro_rules! recording {
-        ($name:ident, $buses:expr, $input:expr, $output:expr, $id:expr) => {
+        ($name:ident, $buses:expr, $input:expr, $output:expr, $id:expr $(, $sidechain:expr)?) => {
             struct $name(Arc<Mutex<Log>>);
 
             impl Plugin for $name {
@@ -569,6 +628,7 @@ mod tests {
                 const BUSES: &'static [Buses] = $buses;
                 const MIDI_INPUT: bool = $input;
                 const MIDI_OUTPUT: bool = $output;
+                const SIDECHAIN: bool = false $(|| $sidechain)?;
                 type Processor = Recorder;
 
                 fn new() -> Self {
@@ -598,6 +658,14 @@ mod tests {
         true,
         false,
         [24, 25, 26, 27]
+    );
+    recording!(
+        KeyedSynth,
+        &[Buses::instrument(Layout::Stereo)],
+        true,
+        false,
+        [32, 33, 34, 35],
+        true
     );
     recording!(
         Widener,
@@ -758,6 +826,39 @@ mod tests {
                 noteId: id,
             },
         }
+    }
+
+    /// A note off, of the host's id `id`, -1 for none.
+    fn note_off(pitch: i16, id: i32) -> Event__type0 {
+        Event__type0 {
+            noteOff: NoteOffEvent {
+                channel: 0,
+                pitch,
+                velocity: 0.0,
+                noteId: id,
+                tuning: 0.0,
+            },
+        }
+    }
+
+    /// The events `incoming` gives the processor of the host's `changes` and `events`, each taken while the processor
+    /// has room for fewer than `room`; and how many it took.
+    fn given(
+        incoming: &mut Incoming,
+        changes: Option<&ComPtr<IParameterChanges>>,
+        events: Option<&ComPtr<IEventList>>,
+        room: usize,
+    ) -> (Vec<Got>, usize) {
+        let mut given = Vec::new();
+        let taken = incoming.take(
+            changes.map(ComPtr::as_com_ref),
+            events.map(ComPtr::as_com_ref),
+            |event| {
+                given.push(got(event));
+                given.len() <= room
+            },
+        );
+        (given, taken)
     }
 
     /// A component of `P` processing in blocks of up to 16 frames.
@@ -923,7 +1024,271 @@ mod tests {
             );
             assert_eq!(component.setParamNormalized(modulation, 0.5), kResultOk);
             assert_eq!(component.getParamNormalized(modulation), 0.5);
+            for past in [1 << 31, u32::MAX] {
+                assert_eq!(
+                    component.setParamNormalized(past, 0.5),
+                    kInvalidArgument,
+                    "no parameter's id"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn a_note_s_id_is_kept_while_it_plays_and_its_tuning_follows_it() {
+        let mut incoming = Incoming::new(true);
+        let tuning =
+            crate::expressions::type_id(Expression::Tuning).expect(errors::TEST_CONTROLLER_MAPPED);
+        let expression = |offset| {
+            host_event(
+                offset,
+                enums::as_u32(kNoteExpressionValueEvent),
+                Event__type0 {
+                    noteExpressionValue: NoteExpressionValueEvent {
+                        typeId: tuning,
+                        noteId: 5,
+                        value: 0.5,
+                    },
+                },
+            )
+        };
+        let mut tuned = note_on(60, 1.0, 5);
+        let mut untuned = note_on(61, 1.0, -1);
+        tuned.noteOn.tuning = -50.0;
+        untuned.noteOn.tuning = 100.0;
+        let events = list(vec![
+            host_event(0, enums::as_u32(kNoteOnEvent), tuned),
+            host_event(0, enums::as_u32(kNoteOnEvent), untuned),
+            expression(1),
+            host_event(2, enums::as_u32(kNoteOffEvent), note_off(60, 5)),
+            expression(3),
+        ])
+        .to_com_ptr::<IEventList>()
+        .expect(errors::VST3_INTERFACE);
+        let (given, taken) = given(&mut incoming, None, Some(&events), usize::MAX);
+        let note = Note::new(0, 60, 1.0).with_id(5);
+        let expression = |value| {
+            Ok(Message::Expression(
+                NoteExpression::new(0, 60, Expression::Tuning, value).with_id(5),
+            ))
+        };
+        assert_eq!(
+            given,
+            [
+                (0, Ok(Message::NoteOn(note))),
+                (0, expression(-0.5)),
+                (0, Ok(Message::NoteOn(Note::new(0, 61, 1.0)))),
+                (1, expression(0.0)),
+                (2, Ok(Message::NoteOff(Note::new(0, 60, 0.0).with_id(5)))),
+            ],
+            "a note without an id plays untuned, and an ended note's expression is dropped"
+        );
+        assert_eq!(taken, 5);
+        // The most notes kept at once, and one more, which takes the place of the note kept longest.
+        for id in 0..=KEPT_NOTES as i32 {
+            incoming.keep(id, 1, (id % 128) as u8);
+        }
+        assert_eq!(incoming.note(0), None);
+        assert_eq!(incoming.note(1), Some((1, 1)));
+        assert_eq!(incoming.note(KEPT_NOTES as i32), Some((1, 0)));
+        incoming.keep(1, 2, 3);
+        assert_eq!(incoming.note(1), Some((2, 3)), "kept anew");
+        incoming.forget(1);
+        assert_eq!(incoming.note(1), None);
+    }
+
+    #[test]
+    fn controllers_past_a_block_s_room_reach_the_processor_last_which_drops_them() {
+        let mut incoming = Incoming::new(true);
+        let modulation = midi::id(0, 1).expect(errors::TEST_CONTROLLER_MAPPED);
+        let volume = midi::id(0, 7).expect(errors::TEST_CONTROLLER_MAPPED);
+        let changes = changes(vec![
+            (modulation, vec![(1, 0.0); MAX_BLOCK_EVENTS - 1]),
+            (volume, vec![(0, 1.0); 3]),
+            (modulation, vec![(0, 1.0); 2]),
+        ]);
+        let events = list(vec![host_event(
+            0,
+            enums::as_u32(kNoteOnEvent),
+            note_on(60, 1.0, -1),
+        )])
+        .to_com_ptr::<IEventList>()
+        .expect(errors::VST3_INTERFACE);
+        let (given, taken) = given(
+            &mut incoming,
+            Some(&changes),
+            Some(&events),
+            MAX_BLOCK_EVENTS,
+        );
+        assert_eq!(given.len(), MAX_BLOCK_EVENTS + 1 + 4);
+        assert_eq!(taken, MAX_BLOCK_EVENTS, "the processor's room");
+        let volume = |value| {
+            Ok(Message::ControlChange {
+                channel: 0,
+                controller: 7,
+                value,
+            })
+        };
+        assert_eq!(given[0], (0, volume(1.0)));
+        assert_eq!(given[1], (0, Ok(Message::NoteOn(Note::new(0, 60, 1.0)))));
+        assert_eq!(
+            given[MAX_BLOCK_EVENTS + 1..],
+            vec![(0, volume(1.0)); 4],
+            "the first past the room, as many times as there were"
+        );
+    }
+
+    #[test]
+    fn the_processor_s_events_out_of_midi_s_range_are_dropped_and_its_values_kept_within_it() {
+        let send = |message| outgoing(Event::new(0, message));
+        assert!(send(Message::NoteOn(Note::new(16, 60, 1.0))).is_none());
+        assert!(send(Message::NoteOff(Note::new(0, 128, 1.0))).is_none());
+        let pressure = |channel, key, value| {
+            Message::Expression(NoteExpression::new(
+                channel,
+                key,
+                Expression::Pressure,
+                value,
+            ))
+        };
+        assert!(send(pressure(16, 60, 0.5)).is_none());
+        assert!(send(pressure(0, 128, 0.5)).is_none());
+        let on = send(Message::NoteOn(Note::new(15, 127, 2.0))).expect(errors::VST3_INTERFACE);
+        let off = send(Message::NoteOff(Note::new(0, 0, -1.0))).expect(errors::VST3_INTERFACE);
+        let pressed = send(pressure(0, 60, 1.5)).expect(errors::VST3_INTERFACE);
+        // SAFETY: each event holds the data its type says.
+        let (on, off, pressed) = unsafe {
+            (
+                on.__field0.noteOn,
+                off.__field0.noteOff,
+                pressed.__field0.polyPressure,
+            )
+        };
+        assert_eq!((on.channel, on.pitch, on.velocity), (15, 127, 1.0));
+        assert_eq!(off.velocity, 0.0);
+        assert_eq!(pressed.pressure, 1.0);
+    }
+
+    #[test]
+    fn a_call_without_frames_reads_and_writes_no_audio() {
+        let component = active::<Synth>();
+        let log = Arc::clone(&component.shared.instance.plugin.0);
+        let events = list(vec![host_event(
+            0,
+            enums::as_u32(kNoteOnEvent),
+            note_on(60, 1.0, -1),
+        )])
+        .to_com_ptr::<IEventList>()
+        .expect(errors::VST3_INTERFACE);
+        // A host that gives a bus without buffers in a call of no frames, and one without the second's in another.
+        let mut none = [std::ptr::null_mut(); 2];
+        let mut output = bus(&mut none);
+        let mut data = data(0);
+        data.numOutputs = 1;
+        data.outputs = &mut output;
+        data.inputEvents = events.as_ptr();
+        // SAFETY: the data, its bus and its events live for the call.
+        assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+        let mut left = [9.0f32; 8];
+        let mut outputs = [left.as_mut_ptr(), std::ptr::null_mut()];
+        let mut output = bus(&mut outputs);
+        data.numSamples = 8;
+        data.outputs = &mut output;
+        // SAFETY: as above, and the first channel lives for the call.
+        assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+        assert_eq!(
+            left, [0.5; 8],
+            "the channels up to the first without a buffer"
+        );
+        assert_eq!(log.lock().expect(errors::TEST_LOG_LOCK).frames, [0, 8]);
+    }
+
+    #[test]
+    fn an_event_bus_the_host_turns_off_passes_no_events() {
+        let component = active::<Arpeggiator>();
+        let log = Arc::clone(&component.shared.instance.plugin.0);
+        let event = MediaTypes_::kEvent as MediaType;
+        let (input, output) = (
+            BusDirections_::kInput as BusDirection,
+            BusDirections_::kOutput as BusDirection,
+        );
+        let events = list(vec![host_event(
+            0,
+            enums::as_u32(kNoteOnEvent),
+            note_on(60, 1.0, -1),
+        )])
+        .to_com_ptr::<IEventList>()
+        .expect(errors::VST3_INTERFACE);
+        let sent = list(Vec::new());
+        let sent_list = sent
+            .to_com_ptr::<IEventList>()
+            .expect(errors::VST3_INTERFACE);
+        let mut data = data(16);
+        data.inputEvents = events.as_ptr();
+        data.outputEvents = sent_list.as_ptr();
+        // SAFETY: plain calls on the component, and the data and its event lists live for each process call.
+        unsafe {
+            assert_eq!(component.activateBus(event, input, 0, 0), kResultOk);
+            assert_eq!(component.process(&mut data), kResultOk);
+            assert!(log.lock().expect(errors::TEST_LOG_LOCK).events.is_empty());
+            assert_eq!(component.activateBus(event, input, 0, 1), kResultOk);
+            assert_eq!(component.activateBus(event, output, 0, 0), kResultOk);
+            assert_eq!(component.process(&mut data), kResultOk);
+            assert_eq!(log.lock().expect(errors::TEST_LOG_LOCK).events.len(), 1);
+            assert!(sent.0.borrow().is_empty(), "the processor sent events");
+            assert_eq!(component.activateBus(event, output, 0, 1), kResultOk);
+            assert_eq!(component.process(&mut data), kResultOk);
+            assert!(!sent.0.borrow().is_empty());
+        }
+    }
+
+    #[test]
+    fn an_instrument_s_key_input_is_its_first_input_bus() {
+        let synth = active::<KeyedSynth>();
+        let log = Arc::clone(&synth.shared.instance.plugin.0);
+        let (mut mono, mut stereo) = (SpeakerArr::kMono, SpeakerArr::kStereo);
+        let audio = MediaTypes_::kAudio as MediaType;
+        let input = BusDirections_::kInput as BusDirection;
+        // SAFETY: plain calls on the component, what they write living for each.
+        unsafe {
+            assert_eq!(synth.getBusCount(audio, input), 1);
+            // SAFETY: BusInfo is plain C data, all of it zero.
+            let mut info: BusInfo = std::mem::zeroed();
+            assert_eq!(synth.getBusInfo(audio, input, 0, &mut info), kResultOk);
+            assert_eq!(info.busType, enums::as_i32(BusTypes_::kAux));
+            assert_eq!(
+                synth.getBusInfo(audio, input, 1, &mut info),
+                kInvalidArgument
+            );
+            assert_eq!(synth.setActive(0), kResultOk);
+            assert_eq!(
+                synth.setBusArrangements(&mut mono, 1, &mut stereo, 1),
+                kResultTrue
+            );
+            assert_eq!(synth.setActive(1), kResultOk);
+            let mut arrangement = 0;
+            assert_eq!(
+                synth.getBusArrangement(input, 0, &mut arrangement),
+                kResultOk
+            );
+            assert_eq!(arrangement, SpeakerArr::kMono);
+            assert_eq!(synth.activateBus(audio, input, 0, 1), kResultOk);
+        }
+        let mut key = [0.75f32; 8];
+        let mut left = [9.0f32; 8];
+        let mut right = [9.0f32; 8];
+        let mut keys = [key.as_mut_ptr()];
+        let mut outputs = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let (mut key_bus, mut output_bus) = (bus(&mut keys), bus(&mut outputs));
+        let mut data = data(8);
+        data.numInputs = 1;
+        data.numOutputs = 1;
+        data.inputs = &mut key_bus;
+        data.outputs = &mut output_bus;
+        // SAFETY: the data, its buses and their channels live for the call.
+        assert_eq!(unsafe { synth.process(&mut data) }, kResultOk);
+        assert_eq!(log.lock().expect(errors::TEST_LOG_LOCK).keys, [Some(0.75)]);
+        assert_eq!((left, right), ([0.5; 8], [0.5; 8]), "no main input");
     }
 
     #[test]
@@ -1068,6 +1433,13 @@ mod tests {
     fn only_a_plugin_that_takes_midi_maps_controllers_and_lists_their_parameters() {
         let synth = ComWrapper::new(Component::<Synth>::new());
         let plain = ComWrapper::new(Component::<Kinds>::new());
+        assert!(plain.to_com_ptr::<FUnknown>().is_some());
+        assert!(plain.to_com_ptr::<IPluginBase>().is_some());
+        assert!(plain.to_com_ptr::<IComponent>().is_some());
+        assert!(plain.to_com_ptr::<IAudioProcessor>().is_some());
+        assert!(plain.to_com_ptr::<IProcessContextRequirements>().is_some());
+        assert!(plain.to_com_ptr::<IEditController>().is_some());
+        assert!(plain.to_com_ptr::<IUnitInfo>().is_some());
         assert!(plain.to_com_ptr::<IMidiMapping>().is_none());
         assert!(plain.to_com_ptr::<INoteExpressionController>().is_none());
         assert!(synth.to_com_ptr::<INoteExpressionController>().is_some());

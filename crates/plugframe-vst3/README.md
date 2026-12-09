@@ -20,7 +20,8 @@ Hosts get:
 - one class that is both the processor and its edit controller
 - the audio buses of the plugin's layouts: an instrument's output alone, none for a MIDI effect
 - event buses for a plugin that takes or sends notes and MIDI, its controllers, pressure and pitch bend as hidden
-  parameters (`IMidiMapping`), and its note expressions
+  parameters (`IMidiMapping`), and its note expressions; a host that ignores `kIsHidden` lists those 2,080
+  parameters with the plugin's own
 - the parameters, in a unit for each group, and the host bypass
 - the factory presets as a program list
 - the state, latency, tail, transport and the editor

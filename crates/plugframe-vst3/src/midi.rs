@@ -67,7 +67,9 @@ pub(crate) fn id(channel: i16, controller: CtrlNumber) -> Option<ParamID> {
 
 /// The channel and the controller of the parameter `id`; none for an id outside the block.
 pub(crate) fn controller(id: ParamID) -> Option<(u8, u8)> {
-    let index = id.checked_sub(FIRST_ID)?;
+    let index = id
+        .checked_sub(FIRST_ID)
+        .filter(|&index| index < COUNT as ParamID)?;
     Some(((index / CONTROLLERS) as u8, (index % CONTROLLERS) as u8))
 }
 
@@ -260,6 +262,8 @@ mod tests {
         }
         assert_eq!(id_at(COUNT), None);
         assert_eq!(controller(FIRST_ID - 1), None);
+        assert_eq!(controller(1 << 31), None);
+        assert_eq!(controller(u32::MAX), None, "no parameter's id");
     }
 
     #[test]

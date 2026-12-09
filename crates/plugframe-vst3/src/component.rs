@@ -65,12 +65,32 @@ pub(crate) struct KeyBus {
     pub(crate) active: AtomicBool,
 }
 
+/// The event buses, for a plugin with them: whether the host has each on. On until the host turns one off, as hosts
+/// that never turn buses on give events all the same.
+pub(crate) struct EventBuses {
+    /// The input's: off, the processor gets none of the host's events.
+    pub(crate) input: AtomicBool,
+    /// The output's: off, the host gets none of the events the processor sends.
+    pub(crate) output: AtomicBool,
+}
+
+impl Default for EventBuses {
+    fn default() -> Self {
+        Self {
+            input: AtomicBool::new(true),
+            output: AtomicBool::new(true),
+        }
+    }
+}
+
 pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) shared: Arc<Shared<P>>,
     /// The audio thread's side while processing is active.
     pub(crate) audio: AudioSlot<<P as Plugin>::Processor>,
     /// The key input's bus, for a plugin with one.
     pub(crate) key: KeyBus,
+    /// The event buses, for a plugin with them.
+    pub(crate) event_buses: EventBuses,
     /// Whether the main input's layout, as processing was last activated, is not the output's, as an instrument's, which
     /// has none: the input is then apart from the output's channels.
     pub(crate) apart: AtomicBool,
@@ -148,6 +168,7 @@ impl<P: Vst3Plugin> Component<P> {
             }),
             audio: AudioSlot::default(),
             key: KeyBus::default(),
+            event_buses: EventBuses::default(),
             apart: AtomicBool::new(false),
             incoming: Mutex::new(Incoming::new(P::MIDI_INPUT)),
             controllers,
@@ -401,7 +422,7 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
     }
 
     /// The host turns a bus on or off: the key input's is off until the user picks a key, and the processor gets none
-    /// while it is.
+    /// while it is; while an event bus is off, no events pass through it.
     unsafe fn activateBus(
         &self,
         media_type: MediaType,
@@ -412,6 +433,16 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
         panics::caught(kInternalError, || {
             if self.is_key_bus(media_type, dir, index) {
                 self.key.active.store(state != 0, Ordering::Relaxed);
+            } else if media_type == MediaTypes_::kEvent as MediaType
+                && index == 0
+                && Self::has_event_bus(dir)
+            {
+                let bus = if dir == BusDirections_::kInput as BusDirection {
+                    &self.event_buses.input
+                } else {
+                    &self.event_buses.output
+                };
+                bus.store(state != 0, Ordering::Relaxed);
             }
             kResultOk
         })

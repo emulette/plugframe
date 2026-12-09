@@ -101,8 +101,8 @@ fn transport(context: Option<&ProcessContext>) -> Transport {
 }
 
 impl<P: Vst3Plugin> Component<P> {
-    /// Holds the key input's audio for the process call `data` of `frames` frames: none while its bus is off or holds
-    /// no channels.
+    /// Holds the key input's audio for the process call `data` of `frames` frames: none while its bus is off, holds no
+    /// channels, or the call no frames.
     fn hold_key(&self, data: &ProcessData, frames: usize) {
         let index = Self::key_bus();
         if !P::SIDECHAIN
@@ -120,7 +120,7 @@ impl<P: Vst3Plugin> Component<P> {
     }
 
     /// Holds the main input's audio for the process call `data` of `frames` frames, where the input is apart from the
-    /// output's channels: none for a plugin without an input, and where the host gives none.
+    /// output's channels: none for a plugin without an input, where the host gives none, and for a call of no frames.
     fn hold_input(&self, data: &ProcessData, frames: usize) {
         if !Shape::of::<P>().input || data.numInputs < 1 || data.inputs.is_null() {
             self.audio.hold_input(None);
@@ -132,10 +132,10 @@ impl<P: Vst3Plugin> Component<P> {
     }
 
     /// Gives the processor the host's events of the process call `data`, its controllers' parameter changes among
-    /// them; how many it took. None for a plugin that takes no notes and MIDI, and while another thread processes.
-    /// Allocates nothing.
+    /// them; how many it took. None for a plugin that takes no notes and MIDI, while the host has its event input bus
+    /// off, and while another thread processes. Allocates nothing.
     fn take_events(&self, data: &ProcessData) -> usize {
-        if !P::MIDI_INPUT {
+        if !P::MIDI_INPUT || !self.event_buses.input.load(Ordering::Relaxed) {
             return 0;
         }
         let mut incoming = match self.incoming.try_lock() {
@@ -154,9 +154,9 @@ impl<P: Vst3Plugin> Component<P> {
     }
 
     /// Gives the host, in the process call `data`, the events the processor sent in it, for a plugin that sends notes
-    /// and MIDI.
+    /// and MIDI: none while the host has its event output bus off.
     fn send_events(&self, data: &ProcessData) {
-        if !P::MIDI_OUTPUT {
+        if !P::MIDI_OUTPUT || !self.event_buses.output.load(Ordering::Relaxed) {
             return;
         }
         // SAFETY: the host passes a valid event list for the call, or null.
@@ -169,27 +169,34 @@ impl<P: Vst3Plugin> Component<P> {
     }
 }
 
-/// Runs `hold` with the channels of the host's input bus `bus`, `frames` long each and no more than a layout's: none
-/// for a bus that holds no channels.
+/// Runs `hold` with the channels of the host's input bus `bus`, `frames` long each and no more than a layout's, up to
+/// the first the host gives no buffer for: none for a bus that holds no channels, and for a call of no frames, in
+/// which hosts may give no buffers.
 fn with_channels(bus: &AudioBusBuffers, frames: usize, hold: impl FnOnce(Option<&[&[f32]]>)) {
     // SAFETY: processing is set up in 32-bit samples only, so the buses hold `channelBuffers32`.
     let buffers = unsafe { bus.__field0.channelBuffers32 };
-    if bus.numChannels <= 0 || buffers.is_null() {
+    if frames == 0 || bus.numChannels <= 0 || buffers.is_null() {
         hold(None);
         return;
     }
     let mut held: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-    let channels = (bus.numChannels as usize).min(held.len());
-    for (channel, samples) in held.iter_mut().enumerate().take(channels) {
-        // SAFETY: a 32-bit bus holds `numChannels` channel pointers, each to `numSamples` samples, which nothing
-        // writes while the slices live: they end with this call, before the outputs are written.
-        *samples = unsafe { slice::from_raw_parts(*buffers.add(channel), frames) };
+    let mut channels = 0;
+    for (channel, samples) in held.iter_mut().enumerate().take(bus.numChannels as usize) {
+        // SAFETY: a 32-bit bus holds `numChannels` channel pointers.
+        let pointer = unsafe { *buffers.add(channel) };
+        if pointer.is_null() {
+            break;
+        }
+        // SAFETY: the channel points to `numSamples` samples, which nothing writes while the slices live: they end
+        // with this call, before the outputs are written.
+        *samples = unsafe { slice::from_raw_parts(pointer, frames) };
+        channels += 1;
     }
     hold(Some(&held[..channels]));
 }
 
-/// Puts the channels of the host's output bus `bus` in `buffers`, `frames` long each and no more than a layout's; how
-/// many.
+/// Puts the channels of the host's output bus `bus` in `buffers`, `frames` long each and no more than a layout's, up
+/// to the first the host gives no buffer for; how many.
 fn output_channels(
     bus: &mut AudioBusBuffers,
     frames: usize,
@@ -200,11 +207,20 @@ fn output_channels(
     if pointers.is_null() {
         return 0;
     }
-    let channels = (bus.numChannels.max(0) as usize).min(MAX_CHANNELS);
-    for (channel, samples) in buffers.iter_mut().enumerate().take(channels) {
-        // SAFETY: a 32-bit bus holds `numChannels` channel pointers, each to `numSamples` writable samples, which
-        // nothing else refers to during the call.
-        *samples = unsafe { slice::from_raw_parts_mut(*pointers.add(channel), frames) };
+    let mut channels = 0;
+    for (channel, samples) in buffers
+        .iter_mut()
+        .enumerate()
+        .take(bus.numChannels.max(0) as usize)
+    {
+        // SAFETY: a 32-bit bus holds `numChannels` channel pointers.
+        let pointer = unsafe { *pointers.add(channel) };
+        if pointer.is_null() {
+            break;
+        }
+        // SAFETY: the channel points to `numSamples` writable samples, which nothing else refers to during the call.
+        *samples = unsafe { slice::from_raw_parts_mut(pointer, frames) };
+        channels += 1;
     }
     channels
 }
@@ -433,10 +449,11 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             }
             let mut buffers: [&mut [f32]; MAX_CHANNELS] =
                 std::array::from_fn(|_| <&mut [f32]>::default());
-            let channels = if !audio || !shape.output {
+            // A call of no frames has no audio, and its buses may hold no buffers: none of them is read or written.
+            let channels = if frames == 0 || !audio || !shape.output {
                 // Events without the audio a block needs: the processor takes them in a block without channels, and
                 // the outputs, if any, are silence.
-                if outputs {
+                if frames > 0 && outputs {
                     // SAFETY: the host passes `numOutputs` buses, at least one, in an array checked not null.
                     silence(unsafe { &mut *data.outputs }, 0, frames);
                 }
@@ -453,16 +470,26 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                 // SAFETY: the host passes `numInputs` and `numOutputs` buses, at least one each, in arrays checked not
                 // null: `audio` says so for a plugin with an input in its output's channels.
                 let (input, output) = unsafe { (&*data.inputs, &mut *data.outputs) };
-                let channels =
-                    (input.numChannels.min(output.numChannels).max(0) as usize).min(MAX_CHANNELS);
-                for (channel, samples) in buffers.iter_mut().enumerate().take(channels) {
-                    // SAFETY: a 32-bit bus holds `numChannels` channel pointers, each to `numSamples` samples.
-                    let (from, to) = unsafe {
-                        (
-                            *input.__field0.channelBuffers32.add(channel),
-                            *output.__field0.channelBuffers32.add(channel),
-                        )
-                    };
+                // SAFETY: processing is set up in 32-bit samples only, so the buses hold `channelBuffers32`.
+                let (sources, targets) = unsafe {
+                    (
+                        input.__field0.channelBuffers32,
+                        output.__field0.channelBuffers32,
+                    )
+                };
+                let most = if sources.is_null() || targets.is_null() {
+                    0
+                } else {
+                    input.numChannels.min(output.numChannels).max(0) as usize
+                };
+                let mut channels = 0;
+                for (channel, samples) in buffers.iter_mut().enumerate().take(most) {
+                    // SAFETY: a 32-bit bus holds `numChannels` channel pointers, in an array checked not null above.
+                    let (from, to) = unsafe { (*sources.add(channel), *targets.add(channel)) };
+                    // The channels end at the first the host gives no buffer for.
+                    if from.is_null() || to.is_null() {
+                        break;
+                    }
                     if from != to {
                         // SAFETY: both point to `frames` samples; the host's input and output buffers do not overlap
                         // unless they are the same, which is skipped.
@@ -471,6 +498,7 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                     // SAFETY: the output channel holds `frames` writable samples for the call, and nothing else
                     // refers to it while the slice lives.
                     *samples = unsafe { slice::from_raw_parts_mut(to, frames) };
+                    channels += 1;
                 }
                 // The output channels without an input hold whatever the host left in them: they are silence.
                 silence(output, channels, frames);
