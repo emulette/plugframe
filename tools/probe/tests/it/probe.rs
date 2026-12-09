@@ -252,6 +252,7 @@ pub fn the_editor_takes_each_size_the_host_asks_at_its_aspect_ratio(format: Form
 }
 
 /// `state` with the probe's zoom `zoom` in place of its own: the four bytes before `SEEN_MARK`.
+#[cfg(target_os = "macos")]
 fn at_zoom(state: &plughost::PluginState, zoom: f32) -> plughost::PluginState {
     let mut bytes = state.to_bytes();
     let mark = bytes
@@ -278,12 +279,24 @@ pub fn the_open_editor_takes_the_size_of_a_state_s_zoom(format: Format) {
             .expect(errors::STATE_SAVES);
         plugin
             .chain
-            .restore_state(0, &at_zoom(&state, 1.5), plughost::StatePurpose::Project)
+            .restore_state(0, &at_zoom(&state, 1.25), plughost::StatePurpose::Project)
             .expect(errors::STATE_RESTORES);
-        let zoomed = scaled(opened, 1.5);
-        eventually("the open AU view takes the state's zoom", || {
-            Some(editor_size(&mut plugin)).filter(|size| *size == zoomed)
+        // A zoom the screen holds: the editor fits a larger size to the screen, which on a CI runner is small.
+        let zoomed = scaled(opened, 1.25);
+        let mut last = opened;
+        let took = (0..500).find_map(|_| {
+            last = editor_size(&mut plugin);
+            if last == zoomed {
+                return Some(last);
+            }
+            thread::sleep(Duration::from_millis(20));
+            None
         });
+        assert_eq!(
+            took,
+            Some(zoomed),
+            "the open AU view takes the state's zoom, from {opened:?}, last {last:?}"
+        );
         plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
         return;
     }
