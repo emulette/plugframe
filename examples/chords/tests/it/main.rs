@@ -1,6 +1,7 @@
 //! The example's VST3 and CLAP bundles, loaded by plughost as a host loads them: the chords the notes play, at their
 //! frames, the events passed on, and the example synth playing what the chords send it.
 
+mod bundles;
 mod chords;
 
 use std::process::ExitCode;

@@ -4,9 +4,12 @@
 use plugframe::Plugin;
 use plugframe_example_chords::{CHORD, Chords};
 use plugframe_test_host::plughost::{
-    BlockContext, ChainSlot, Event, EventData, Events, Layout, Note, Transport,
+    BlockContext, Event, EventData, Events, Layout, Note, Transport,
 };
-use plugframe_test_host::{BLOCK, Bundle, Format, Plugin as Hosted, SAMPLE_RATE, errors};
+use plugframe_test_host::{BLOCK, Bundle, Format, Plugin as Hosted, errors};
+use plugframe_vst3::Vst3Plugin;
+
+use crate::bundles::{instrument_chain, reference};
 
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Chords",
@@ -20,6 +23,8 @@ const SYNTH: Bundle = Bundle {
     clap_id: "dev.plugframe.example.synth",
     au_unit: "aumu:PfSy:Pfrm",
 };
+/// The synth's `Vst3Plugin::CLASS_ID`: one test binary cannot link both plugins, whose exports have the same names.
+const SYNTH_CLASS_ID: [u32; 4] = [0x5046_5359, 0x4E54_0001, 0x5E0A_C2D7, 0x41B9_8F63];
 
 /// The middle C.
 const C4: u8 = 60;
@@ -144,32 +149,20 @@ pub fn other_events_pass_on_as_they_came(format: Format) {
 /// The chords before the example synth, in one chain as a host's instrument track has a MIDI effect before its
 /// instrument: the synth plays the chord, and plughost reads what the chords sent it.
 pub fn the_chords_play_the_synth(format: Format) {
-    let mut plugin = chords(format);
-    let synth = Hosted::with_layout(&SYNTH, format, Layout::None);
-    let reference = synth.chain.references()[0].clone();
-    plugin
-        .chain
-        .insert_slot(1, &ChainSlot::new(reference))
-        .expect(errors::PLUGIN_LOADS);
-    let config = plugin
-        .chain
-        .main_bus_config(
-            SAMPLE_RATE,
-            BLOCK,
-            Layout::None,
-            &[Layout::None, Layout::Stereo],
-        )
-        .expect(errors::PLUGIN_LOADS)
-        .with_event_output_slots(vec![0]);
-    plugin
-        .chain
-        .prepare_audio(&config)
+    let (mut chain, config) = instrument_chain(
+        &[
+            reference(&BUNDLE, format, Chords::CLASS_ID),
+            reference(&SYNTH, format, SYNTH_CLASS_ID),
+        ],
+        &[Layout::None, Layout::Stereo],
+    );
+    chain
+        .prepare_audio(&config.with_event_output_slots(vec![0]))
         .expect(errors::PLUGIN_LOADS);
     let block: Events = [note_on(100, C4)].into_iter().collect();
     let (mut left, mut right) = (vec![0.0; BLOCK], vec![0.0; BLOCK]);
     let mut produced = Events::for_block();
-    plugin
-        .chain
+    chain
         .process_audio_f32(
             &BlockContext::new(BLOCK).with_transport(Transport::new(0, true)),
             &[],
@@ -179,7 +172,7 @@ pub fn the_chords_play_the_synth(format: Format) {
             &mut produced,
         )
         .expect(errors::PLUGIN_PROCESSES);
-    let sent: Vec<(usize, Sent)> = plugin.chain.slot_events()[0]
+    let sent: Vec<(usize, Sent)> = chain.slot_events()[0]
         .iter()
         .map(|event| (event.offset, Sent::of(event.data)))
         .collect();

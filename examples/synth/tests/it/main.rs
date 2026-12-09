@@ -1,6 +1,7 @@
 //! The example's VST3 and CLAP bundles, loaded by plughost as a host loads them: the notes the host plays, at their
 //! frames, velocities and pitches, their release, the pitch bend and a note's own tuning.
 
+mod bundles;
 mod synth;
 
 use std::process::ExitCode;
