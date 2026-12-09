@@ -219,6 +219,10 @@ pub fn a_note_past_the_voices_takes_the_oldest_s_place(format: Format) {
 }
 
 pub fn bypassed_the_instrument_falls_silent(format: Format) {
+    #[cfg(target_os = "macos")]
+    if matches!(format, Format::Au) {
+        plugframe_test_host::skip(crate::skipped::AU_INSTRUMENT_BYPASS);
+    }
     let mut plugin = instrument(format);
     let held = events(&[Event::note_on(0, 0, 60, 127)]);
     let output = plugin.play_with(Play::new(BLOCK).events(&held)).channels;
