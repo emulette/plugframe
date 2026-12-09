@@ -1354,13 +1354,17 @@ public:
 		return result;
 	}
 
-	OSStatus ProcessBufferLists(AudioUnitRenderActionFlags& /*ioActionFlags*/, const AudioBufferList& inBuffer,
+	/// The base pulls the input with the render's flags, so a silent input sets the output's silence flag, and while it
+	/// is set the base zeroes an output processed apart from its input, and the host takes the output for silence.
+	/// plugframe never says its output is silence: a plugin's tail and latency sound on after its input ends.
+	OSStatus ProcessBufferLists(AudioUnitRenderActionFlags& ioActionFlags, const AudioBufferList& inBuffer,
 	                            AudioBufferList& outBuffer, UInt32 inFramesToProcess) AUSDK_RTSAFE override
 	{
 		const UInt32 inputChannels = this->mInputChannels;
 		const UInt32 outputChannels = this->mOutputChannels;
 		if (inBuffer.mNumberBuffers != inputChannels || outBuffer.mNumberBuffers != outputChannels)
 			return kAudioUnitErr_FormatNotSupported;
+		ioActionFlags &= ~kAudioUnitRenderAction_OutputIsSilence;
 		// In plugframe's order: the element's channel each of the layout's is.
 		std::array<const float*, cPF_MaxChannels> inputs{};
 		std::array<float*, cPF_MaxChannels> outputs{};
