@@ -327,17 +327,17 @@ impl Deref for Owner {
 }
 
 impl Owner {
-    /// Frees what the edits share on this thread, once no handle's call holds it, waiting `patience` at most: a call
-    /// that holds it longer frees it on its own thread as it returns.
+    /// Frees what the edits share on this thread, once no handle's call holds it, waiting `patience` at most, without
+    /// end where no instant is that far: a call that holds it longer frees it on its own thread as it returns.
     fn release(&mut self, patience: Duration) {
         let Some(mut shared) = self.0.take() else {
             return;
         };
-        let deadline = Instant::now() + patience;
+        let deadline = Instant::now().checked_add(patience);
         loop {
             match Arc::try_unwrap(shared) {
                 Ok(_) => return,
-                Err(held) if Instant::now() >= deadline => {
+                Err(held) if deadline.is_some_and(|deadline| Instant::now() >= deadline) => {
                     log::warn!("{}", errors::EDITS_HELD_PAST_DROP);
                     drop(held);
                     return;
@@ -842,7 +842,10 @@ mod tests {
             drop(held);
         });
         let dropping = std::thread::spawn(move || {
+            let mut owner = owner;
             let _ = release.send(());
+            // As the instance's drop does, waiting out the call however long the system takes to run it.
+            owner.release(Duration::MAX);
             drop(owner);
             std::thread::current().id()
         });
