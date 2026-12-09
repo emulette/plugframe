@@ -23,6 +23,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `plugframe-ui`, Windows: a texture Direct3D refuses for now, as while memory is short, fails the frame and is made again from the editor's copy of it in the next; before, the copy was dropped, and a font atlas lost so left the editor showing its background alone until egui sent the whole atlas again. Only a texture Direct3D refuses for good, as one larger than the device takes, is drawn without. A patch of a texture that has neither a texture nor a copy no longer fails the frame.
+- `plugframe-ui`, macOS: a texture Metal fails to make is made again in each next frame from the image egui sent, with the patches egui sent since, until it is made; before, the editor drew without it, and dropped its patches, until egui sent the whole image again.
 
 ## [0.2.1] - 2026-12-09
 

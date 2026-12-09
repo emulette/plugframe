@@ -544,6 +544,7 @@ impl Renderer {
             &mut self.textures,
             |kept| gpu.texture(kept.width, kept.height, &kept.texels, kept.options),
             |refused| !gpu.removed() && lasting(&refused.0),
+            true,
         )
     }
 

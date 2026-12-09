@@ -31,6 +31,7 @@ use block2::RcBlock;
 use egui::epaint::{ImageDelta, Vertex};
 
 use crate::meshes::gather;
+use crate::textures::{BYTES_PER_TEXEL, Copies};
 use egui::{Context, FullOutput, TextureFilter, TextureId, TextureOptions, TextureWrapMode};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -94,7 +95,6 @@ const VERTEX_FUNCTION: &str = "vertex_main";
 const FRAGMENT_FUNCTION: &str = "fragment_main";
 const DRAWABLE_FORMAT: MTLPixelFormat = MTLPixelFormat::BGRA8Unorm;
 const TEXTURE_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA8Unorm;
-const BYTES_PER_TEXEL: usize = 4;
 
 thread_local! {
     /// The process's Metal objects, made by the first editor that opens.
@@ -182,6 +182,64 @@ impl Gpu {
         self.samplers.borrow_mut().insert(options, sampler.clone());
         Ok(sampler)
     }
+
+    /// A texture of `width` × `height` texels `texels`, 4 bytes each, rows packed, sampled as `options` say.
+    fn texture(
+        &self,
+        width: usize,
+        height: usize,
+        texels: &[u8],
+        options: TextureOptions,
+    ) -> Result<Texture, NoMetal> {
+        // SAFETY: a 2D texture descriptor of a format and size the device takes.
+        let descriptor = unsafe {
+            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                TEXTURE_FORMAT,
+                width,
+                height,
+                false,
+            )
+        };
+        let texture = self
+            .device
+            .newTextureWithDescriptor(&descriptor)
+            .ok_or(NoMetal)?;
+        write(&texture, [0, 0], width, height, texels);
+        Ok(Texture {
+            texture,
+            sampler: self.sampler(options)?,
+        })
+    }
+}
+
+/// Writes the `width` × `height` texels `texels`, 4 bytes each, rows packed, into `texture` at `at`, which the caller
+/// has checked they lie within.
+fn write(
+    texture: &ProtocolObject<dyn MTLTexture>,
+    at: [usize; 2],
+    width: usize,
+    height: usize,
+    texels: &[u8],
+) {
+    let [x, y] = at;
+    let region = MTLRegion {
+        origin: MTLOrigin { x, y, z: 0 },
+        size: MTLSize {
+            width,
+            height,
+            depth: 1,
+        },
+    };
+    let pointer = NonNull::from(texels).cast::<c_void>();
+    // SAFETY: `texels` holds `width` × `height` texels of 4 bytes, rows packed, and the region lies within the texture.
+    unsafe {
+        texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+            region,
+            0,
+            pointer,
+            width * BYTES_PER_TEXEL,
+        );
+    }
 }
 
 fn filter(filter: TextureFilter) -> MTLSamplerMinMagFilter {
@@ -200,6 +258,9 @@ pub(crate) struct Renderer {
     gpu: Rc<Gpu>,
     layer: Retained<CAMetalLayer>,
     textures: HashMap<TextureId, Texture>,
+    /// A copy of each texture whose setting failed, with the patches egui sent for it since, which each frame tries to
+    /// make it from again.
+    failed: Copies,
     /// The layer's geometry as last set: its size in physical pixels and its scale.
     geometry: Option<([u32; 2], f64)>,
     /// The frames presented and not yet shown, each holding its drawable, beside the one the screen shows. Metal counts
@@ -230,6 +291,7 @@ impl Renderer {
             gpu,
             layer,
             textures: HashMap::new(),
+            failed: Copies::default(),
             geometry: None,
             in_flight: Arc::new(AtomicUsize::new(0)),
             skipped: Arc::new(AtomicBool::new(false)),
@@ -247,8 +309,9 @@ impl Renderer {
         with_transaction: bool,
     ) -> Result<(), HandlerError> {
         // The textures delta must be emptied as it is applied, a frame that fails included: egui checks that none is
-        // left when it drops, and the textures it frees go.
-        let mut set = Ok(());
+        // left when it drops, and the textures it frees go. The textures whose setting failed are made first, so that
+        // this frame's patches reach them.
+        let mut set = self.make_failed();
         for (id, deltas) in output.textures_delta.set.drain() {
             for delta in deltas {
                 if let Err(failed) = self.set_texture(id, &delta) {
@@ -270,70 +333,57 @@ impl Renderer {
         });
         for id in output.textures_delta.free.drain() {
             self.textures.remove(&id);
+            self.failed.remove(id);
         }
         Ok(drawn?)
+    }
+
+    /// Makes each texture whose setting failed from its copy, which has the patches since. Metal gives no reason for a
+    /// texture it does not make, and one within the device's limits it rarely refuses: each is tried again in each frame
+    /// until it is made, the frames failing meanwhile.
+    fn make_failed(&mut self) -> Result<(), NoMetal> {
+        let gpu = &self.gpu;
+        self.failed.restore(
+            &mut self.textures,
+            |kept| gpu.texture(kept.width, kept.height, &kept.texels, kept.options),
+            |_| false,
+            false,
+        )
     }
 
     fn set_texture(&mut self, id: TextureId, delta: &ImageDelta) -> Result<(), NoMetal> {
         let [width, height] = delta.image.resolution();
         let egui::ImageData::Color(image) = &delta.image;
-        let origin = match delta.pos {
+        match delta.pos {
             Some([x, y]) => {
-                // A texture whose setting failed is drawn without, as that frame told; its patches go.
                 let Some(texture) = self.textures.get(&id) else {
+                    // A texture whose setting failed takes the patch in its copy, which it is made from again.
+                    self.failed.note(id, delta);
                     return Ok(());
                 };
                 if x + width > texture.texture.width() || y + height > texture.texture.height() {
                     return Err(NoMetal);
                 }
-                (x, y, &texture.texture)
+                write(&texture.texture, [x, y], width, height, image.as_raw());
             }
             None => {
-                // A texture set again that cannot be made goes, so that no patch of its new size reaches the old one.
+                // A texture set again that cannot be made goes, so that no patch of its new size reaches the old one;
+                // its copy takes them, and it is made from that in the next frames.
                 self.textures.remove(&id);
-                // SAFETY: a 2D texture descriptor of a format and size the device takes.
-                let descriptor = unsafe {
-                    MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                        TEXTURE_FORMAT,
-                        width,
-                        height,
-                        false,
-                    )
-                };
-                let texture = self
+                match self
                     .gpu
-                    .device
-                    .newTextureWithDescriptor(&descriptor)
-                    .ok_or(NoMetal)?;
-                let sampler = self.gpu.sampler(delta.options)?;
-                let texture = self
-                    .textures
-                    .entry(id)
-                    .insert_entry(Texture { texture, sampler })
-                    .into_mut();
-                (0, 0, &texture.texture)
+                    .texture(width, height, image.as_raw(), delta.options)
+                {
+                    Ok(texture) => {
+                        self.textures.insert(id, texture);
+                        self.failed.remove(id);
+                    }
+                    Err(failed) => {
+                        self.failed.note(id, delta);
+                        return Err(failed);
+                    }
+                }
             }
-        };
-        let (x, y, texture) = origin;
-        let bytes = image.as_raw();
-        let region = MTLRegion {
-            origin: MTLOrigin { x, y, z: 0 },
-            size: MTLSize {
-                width,
-                height,
-                depth: 1,
-            },
-        };
-        let pointer = NonNull::from(bytes).cast::<c_void>();
-        // SAFETY: `bytes` holds `width` × `height` texels of 4 bytes, rows packed, and the region lies within the
-        // texture: a new one is as large, and a patch was checked against the one it patches.
-        unsafe {
-            texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                region,
-                0,
-                pointer,
-                width * BYTES_PER_TEXEL,
-            );
         }
         Ok(())
     }

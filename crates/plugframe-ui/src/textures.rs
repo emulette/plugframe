@@ -75,10 +75,11 @@ impl Copies {
         self.0.remove(&id);
     }
 
-    /// Makes with `make`, into `textures`, each texture that has a copy but is not in `textures`. A texture `make`
-    /// refuses for good, as `lasting` says of its error, as an image larger than the GPU takes, loses its copy, and the
-    /// editor draws without it rather than failing each frame for it. Any other refusal, as for memory short for now,
-    /// ends the making with its error, the copy kept, for the next frame to make it again.
+    /// Makes with `make`, into `textures`, each texture that has a copy but is not in `textures`; one made keeps its copy
+    /// if `keep`, as for a device that may be lost. A texture `make` refuses for good, as `lasting` says of its error, as
+    /// an image larger than the GPU takes, loses its copy, and the editor draws without it rather than failing each frame
+    /// for it. Any other refusal, as for memory short for now, ends the making with its error, the copy kept, for the next
+    /// frame to make it again.
     ///
     /// # Errors
     ///
@@ -88,6 +89,7 @@ impl Copies {
         textures: &mut HashMap<TextureId, T>,
         mut make: impl FnMut(&Kept) -> Result<T, E>,
         lasting: impl Fn(&E) -> bool,
+        keep: bool,
     ) -> Result<(), E> {
         let missing: Vec<TextureId> = self
             .0
@@ -102,6 +104,9 @@ impl Copies {
             match make(kept) {
                 Ok(texture) => {
                     textures.insert(id, texture);
+                    if !keep {
+                        self.0.remove(&id);
+                    }
                 }
                 Err(refused) if lasting(&refused) => {
                     log::warn!("{} ({id:?}): {refused}", errors::TEXTURE_REFUSED);
@@ -193,14 +198,14 @@ mod tests {
             refusing: Cell::new(None),
         };
         assert_eq!(
-            copies.restore(&mut made, |kept| gpu.make(kept), lasting),
+            copies.restore(&mut made, |kept| gpu.make(kept), lasting, true),
             Ok(())
         );
         assert_eq!(made[&id], [1, 2]);
         copies.note(id, &delta(None, 1, 1, 3));
         made.clear();
         assert_eq!(
-            copies.restore(&mut made, |kept| gpu.make(kept), lasting),
+            copies.restore(&mut made, |kept| gpu.make(kept), lasting, true),
             Ok(())
         );
         assert_eq!(made[&id], [3], "a whole image again replaces the copy");
@@ -216,7 +221,7 @@ mod tests {
         };
         let mut made = HashMap::new();
         assert_eq!(
-            copies.restore(&mut made, |kept| gpu.make(kept), lasting),
+            copies.restore(&mut made, |kept| gpu.make(kept), lasting, true),
             Err(FOR_NOW),
             "the frame fails"
         );
@@ -225,10 +230,35 @@ mod tests {
         copies.note(id, &delta(Some([1, 0]), 1, 1, 2));
         gpu.refusing.set(None);
         assert_eq!(
-            copies.restore(&mut made, |kept| gpu.make(kept), lasting),
+            copies.restore(&mut made, |kept| gpu.make(kept), lasting, true),
             Ok(())
         );
         assert_eq!(made[&id], [1, 2]);
+    }
+
+    #[test]
+    fn a_texture_made_from_a_copy_not_kept_loses_the_copy_and_takes_patches_itself() {
+        let mut copies = Copies::default();
+        let id = TextureId::Managed(0);
+        // Its setting failed: the whole image is kept, and the patches that come before it is made go onto it.
+        copies.note(id, &delta(None, 2, 1, 1));
+        copies.note(id, &delta(Some([0, 0]), 1, 1, 2));
+        let gpu = Gpu {
+            refusing: Cell::new(Some(FOR_NOW)),
+        };
+        let mut made = HashMap::new();
+        let restore = |copies: &mut Copies, made: &mut HashMap<_, _>| {
+            copies.restore(made, |kept| gpu.make(kept), lasting, false)
+        };
+        assert_eq!(restore(&mut copies, &mut made), Err(FOR_NOW));
+        copies.note(id, &delta(Some([1, 0]), 1, 1, 3));
+        gpu.refusing.set(None);
+        assert_eq!(restore(&mut copies, &mut made), Ok(()));
+        assert_eq!(made[&id], [2, 3], "the whole image with every patch since");
+        assert!(!copies.0.contains_key(&id));
+        // A patch after it is made finds no copy, and is the texture's.
+        copies.note(id, &delta(Some([0, 0]), 1, 1, 4));
+        assert!(!copies.0.contains_key(&id));
     }
 
     #[test]
@@ -248,7 +278,7 @@ mod tests {
                 gpu.make(kept)
             }
         };
-        assert_eq!(copies.restore(&mut made, make, lasting), Ok(()));
+        assert_eq!(copies.restore(&mut made, make, lasting, true), Ok(()));
         assert!(!copies.0.contains_key(&refused));
         assert_eq!(made.get(&other), Some(&vec![2]));
         assert!(!made.contains_key(&refused), "drawn without");

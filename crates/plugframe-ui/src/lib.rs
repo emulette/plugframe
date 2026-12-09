@@ -29,7 +29,6 @@ mod popups;
 mod resizing;
 mod scaling;
 mod standalone;
-#[cfg(windows)]
 mod textures;
 pub mod widgets;
 mod window;
