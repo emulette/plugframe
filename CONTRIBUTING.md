@@ -29,9 +29,9 @@ time each is needed.
 ## Checking a change
 
 The verify scripts run what CI's verify job runs: they install plughost's command, build the probe's, the examples' and
-the template's bundles, run the format validators and `plughost check` on them, the probe's with the states its 0.1.0
-saved, then every test, rustfmt, Clippy, rustdoc and cargo-deny, stopping at the first failure and at a warning of
-`plughost check`.
+the templates' bundles, on macOS their Audio Units too, run the format validators and `plughost check` on them, the
+probe's with the states its 0.1.0 saved, then every test, rustfmt, Clippy, rustdoc and cargo-deny, stopping at the
+first failure and at a warning of `plughost check`.
 
 ```sh
 scripts/verify-macos.sh                              # macOS

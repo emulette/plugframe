@@ -1,9 +1,9 @@
 #!/bin/sh
 # macOS counterpart of verify-windows.ps1: installs plughost's command, which checks the bundles and is the helper the
 # bundle tests load them with, builds the probe's bundles (the AU and, given the AAX SDK, the AAX among them) and the
-# examples' and the template's VST3 and CLAP bundles, runs the format validators and `plughost check` on them, then
-# every test, formatting, Clippy, documentation and dependency check. Stops at the first failure, and at a warning of
-# `plughost check`.
+# examples' and the templates' VST3, CLAP and AU bundles, runs the format validators and `plughost check` on them,
+# builds the editor without egui's fonts, then every test, formatting, Clippy, documentation and dependency check. Stops
+# at the first failure, and at a warning of `plughost check`.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -35,11 +35,13 @@ if [ -n "${AAX_SDK_DIR:-}" ]; then
     run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-analysis
     run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-ducker
     run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-lookahead
+    run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-synth
+    run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-chords
 else
     echo "AAX_SDK_DIR is unset: skipping the AAX builds"
 fi
-# The examples and the template, each package and its bundles' name: their VST3 and CLAP bundles, validated and
-# checked, which their own tests load.
+# The examples and the templates, each package and its bundles' name: their VST3 and CLAP bundles, validated and
+# checked, which their own tests load, and their AU, of the kind each manifest names, validated and checked.
 for example in \
     "plugframe-example-gain:plugframe Gain" \
     "plugframe-example-meter:plugframe Meter" \
@@ -48,14 +50,27 @@ for example in \
     "plugframe-example-ducker:plugframe Ducker" \
     "plugframe-example-presets:plugframe Presets" \
     "plugframe-example-window:plugframe Window" \
-    "plugframe-template:My Effect"; do
+    "plugframe-example-synth:plugframe Synth" \
+    "plugframe-template:My Effect" \
+    "plugframe-template-instrument:My Instrument"; do
     package=${example%%:*}
     name=${example#*:}
     run cargo run --locked --package cargo-plugframe -- bundle --package "$package"
     run cargo run --locked --package cargo-plugframe -- validate --package "$package"
     check "target/bundles/$name.vst3"
     check "target/bundles/$name.clap"
+    run cargo run --locked --package cargo-plugframe -- au --package "$package"
+    run cargo run --locked --package cargo-plugframe -- validate-au --package "$package"
+    check "target/bundles/$name.component"
 done
+# The MIDI effect, which has no audio for `plughost check` to process: its bundles and its AU, a MIDI processor,
+# validated; its own tests load its VST3 and CLAP bundles with the synth's.
+run cargo run --locked --package cargo-plugframe -- bundle --package plugframe-example-chords
+run cargo run --locked --package cargo-plugframe -- validate --package plugframe-example-chords
+run cargo run --locked --package cargo-plugframe -- au --package plugframe-example-chords
+run cargo run --locked --package cargo-plugframe -- validate-au --package plugframe-example-chords
+# The editor without egui's fonts, as a plugin that sets its own builds it.
+run cargo clippy --package plugframe-ui --no-default-features --all-targets --locked -- -D warnings
 run cargo test --workspace --locked
 run cargo fmt --all -- --check
 run cargo clippy --workspace --all-targets --locked -- -D warnings

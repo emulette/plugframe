@@ -1,8 +1,8 @@
 #requires -Version 7.0
 # Windows counterpart of verify-macos.sh: installs plughost's command, which checks the bundles and is the
 # helper the bundle tests load them with, builds the probe's bundles (and, given the AAX SDK, its AAX) and the
-# examples' and the template's VST3 and CLAP bundles, runs the format validators and `plughost check` on them, then
-# every test, formatting, Clippy, documentation and dependency check.
+# examples' and the templates' VST3 and CLAP bundles, runs the format validators and `plughost check` on them, builds
+# the editor without egui's fonts, then every test, formatting, Clippy, documentation and dependency check.
 # Stops at the first failure, and at a warning of `plughost check`.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -38,10 +38,12 @@ try {
         Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-analysis')
         Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-ducker')
         Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-lookahead')
+        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-synth')
+        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-chords')
     } else {
         Write-Output 'AAX_SDK_DIR is unset: skipping the AAX builds'
     }
-    # The examples and the template, each package and its bundles' name: their VST3 and CLAP bundles, validated and
+    # The examples and the templates, each package and its bundles' name: their VST3 and CLAP bundles, validated and
     # checked, which their own tests load.
     $examples = @(
         @('plugframe-example-gain', 'plugframe Gain'),
@@ -51,7 +53,9 @@ try {
         @('plugframe-example-ducker', 'plugframe Ducker'),
         @('plugframe-example-presets', 'plugframe Presets'),
         @('plugframe-example-window', 'plugframe Window'),
-        @('plugframe-template', 'My Effect')
+        @('plugframe-example-synth', 'plugframe Synth'),
+        @('plugframe-template', 'My Effect'),
+        @('plugframe-template-instrument', 'My Instrument')
     )
     foreach ($example in $examples) {
         $package, $name = $example
@@ -60,6 +64,12 @@ try {
         Invoke-Check @("target/bundles/$name.vst3")
         Invoke-Check @("target/bundles/$name.clap")
     }
+    # The MIDI effect, which has no audio for `plughost check` to process: its bundles, validated, which its own tests
+    # load with the synth's.
+    Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', 'plugframe-example-chords')
+    Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'validate', '--package', 'plugframe-example-chords')
+    # The editor without egui's fonts, as a plugin that sets its own builds it.
+    Invoke-Step 'cargo' @('clippy', '--package', 'plugframe-ui', '--no-default-features', '--all-targets', '--locked', '--', '-D', 'warnings')
     Invoke-Step 'cargo' @('test', '--workspace', '--locked')
     Invoke-Step 'cargo' @('fmt', '--all', '--', '--check')
     Invoke-Step 'cargo' @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
