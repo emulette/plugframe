@@ -23,8 +23,9 @@ use baseview::{HandlerError, WindowContext, WindowSize};
 use egui::epaint::{ImageDelta, Vertex};
 
 use crate::meshes::gather;
+use crate::textures::{self, Copies};
 use egui::{Context, FullOutput, TextureFilter, TextureId, TextureOptions, TextureWrapMode};
-use windows::Win32::Foundation::{E_POINTER, HMODULE, HWND, RECT};
+use windows::Win32::Foundation::{E_INVALIDARG, E_POINTER, HMODULE, HWND, RECT};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
@@ -106,7 +107,7 @@ const VERTEX_TARGET: PCSTR = s!("vs_4_0");
 const FRAGMENT_TARGET: PCSTR = s!("ps_4_0");
 const BACK_BUFFER_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 const TEXTURE_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
-const BYTES_PER_TEXEL: u32 = 4;
+const BYTES_PER_TEXEL: u32 = textures::BYTES_PER_TEXEL as u32;
 /// Two buffers, the fewest a flip swap chain takes: one shown while the other is drawn.
 const BUFFERS: u32 = 2;
 
@@ -280,6 +281,56 @@ impl Gpu {
         self.samplers.borrow_mut().insert(options, sampler.clone());
         Ok(sampler)
     }
+
+    /// A texture of `width` × `height` texels `texels`, 4 bytes each, rows packed, sampled as `options` say.
+    fn texture(
+        &self,
+        width: usize,
+        height: usize,
+        texels: &[u8],
+        options: TextureOptions,
+    ) -> Result<Texture, NoDirect3D> {
+        let (width, height) = (width as u32, height as u32);
+        let row_bytes = width * BYTES_PER_TEXEL;
+        let description = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: TEXTURE_FORMAT,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            ..D3D11_TEXTURE2D_DESC::default()
+        };
+        let data = D3D11_SUBRESOURCE_DATA {
+            pSysMem: texels.as_ptr().cast(),
+            SysMemPitch: row_bytes,
+            SysMemSlicePitch: 0,
+        };
+        let mut texture = None;
+        // SAFETY: `texels` holds `width` × `height` texels of 4 bytes, rows packed, and the descriptions
+        // outlive the call.
+        unsafe {
+            self.device
+                .CreateTexture2D(&description, Some(&data), Some(&mut texture))?;
+        }
+        let texture = made(texture)?;
+        let mut view = None;
+        // SAFETY: the texture is alive, made to be read by shaders.
+        unsafe {
+            self.device
+                .CreateShaderResourceView(&texture, None, Some(&mut view))?;
+        }
+        Ok(Texture {
+            texture,
+            view: made(view)?,
+            sampler: self.sampler(options)?,
+        })
+    }
 }
 
 /// What a call that succeeded gave back; a failure if it gave nothing, which a successful call does not do.
@@ -327,6 +378,12 @@ fn element(semantic: PCSTR, format: DXGI_FORMAT, offset: u32) -> D3D11_INPUT_ELE
     }
 }
 
+/// Whether Direct3D's refusal of a texture is for good, as of a size or a description the device does not take, which
+/// asking again cannot change; not one for now, as for memory short.
+fn lasting(refused: &Error) -> bool {
+    refused.code() == E_INVALIDARG
+}
+
 fn filter(minification: TextureFilter, magnification: TextureFilter) -> D3D11_FILTER {
     match (minification, magnification) {
         (TextureFilter::Nearest, TextureFilter::Nearest) => D3D11_FILTER_MIN_MAG_MIP_POINT,
@@ -342,35 +399,6 @@ struct Texture {
     sampler: ID3D11SamplerState,
 }
 
-/// A copy of a texture as egui set and patched it, to make it again on a new device.
-struct Kept {
-    width: usize,
-    height: usize,
-    /// Its texels, 4 bytes each, rows packed.
-    texels: Vec<u8>,
-    options: TextureOptions,
-}
-
-impl Kept {
-    /// Writes the `width` × `height` texels `texels` over the copy's at `at`, as far as the copy reaches.
-    fn patch(&mut self, at: [usize; 2], width: usize, height: usize, texels: &[u8]) {
-        let texel = BYTES_PER_TEXEL as usize;
-        let [x, y] = at;
-        let columns = width.min(self.width.saturating_sub(x));
-        for row in 0..height.min(self.height.saturating_sub(y)) {
-            let from = row * width * texel;
-            let to = ((y + row) * self.width + x) * texel;
-            let (Some(source), Some(target)) = (
-                texels.get(from..from + columns * texel),
-                self.texels.get_mut(to..to + columns * texel),
-            ) else {
-                return;
-            };
-            target.copy_from_slice(source);
-        }
-    }
-}
-
 pub(crate) struct Renderer {
     gpu: Rc<Gpu>,
     /// The editor's window.
@@ -381,7 +409,8 @@ pub(crate) struct Renderer {
     size: [u32; 2],
     target: Option<ID3D11RenderTargetView>,
     textures: HashMap<TextureId, Texture>,
-    kept: HashMap<TextureId, Kept>,
+    /// A copy of each texture, to make it again from on a new device, or where making it failed.
+    kept: Copies,
 }
 
 /// A swap chain of `size` pixels for the window `hwnd`, drawn with `gpu`.
@@ -428,7 +457,7 @@ impl Renderer {
             size,
             target: None,
             textures: HashMap::new(),
-            kept: HashMap::new(),
+            kept: Copies::default(),
         })
     }
 
@@ -451,7 +480,7 @@ impl Renderer {
             .flat_map(|(id, deltas)| deltas.into_iter().map(move |delta| (id, delta)))
             .collect();
         for (id, delta) in &deltas {
-            self.keep(*id, delta);
+            self.kept.note(*id, delta);
         }
         let pixels_per_point = egui.pixels_per_point();
         let primitives = egui.tessellate(output.shapes, pixels_per_point);
@@ -479,37 +508,13 @@ impl Renderer {
         }
         for id in output.textures_delta.free.drain() {
             self.textures.remove(&id);
-            self.kept.remove(&id);
+            self.kept.remove(id);
         }
         if drawn.is_err() && self.gpu.removed() {
             // The frame is lost with the device; the next is drawn on the new one.
             self.make_again()?;
         }
         Ok(drawn?)
-    }
-
-    /// Notes `delta` in the copy of texture `id`.
-    fn keep(&mut self, id: TextureId, delta: &ImageDelta) {
-        let [width, height] = delta.image.resolution();
-        let egui::ImageData::Color(image) = &delta.image;
-        match delta.pos {
-            Some(at) => {
-                if let Some(kept) = self.kept.get_mut(&id) {
-                    kept.patch(at, width, height, image.as_raw());
-                }
-            }
-            None => {
-                self.kept.insert(
-                    id,
-                    Kept {
-                        width,
-                        height,
-                        texels: image.as_raw().to_vec(),
-                        options: delta.options,
-                    },
-                );
-            }
-        }
     }
 
     /// Draws with a new device, the one the system took away let go: the swap chain made again on it, and the textures
@@ -530,35 +535,16 @@ impl Renderer {
         Ok(())
     }
 
-    /// Makes each texture kept but not on the device from its copy. One a device still there refuses, as an image
-    /// larger than it takes, is let go, and the editor draws without it rather than failing every frame for it.
+    /// Makes each texture kept but not on the device from its copy. One a device still there refuses for good, as an
+    /// image larger than it takes, is let go, and the editor draws without it rather than failing every frame for it;
+    /// one it refuses for now, as while memory is short, fails the frame and is made in the next.
     fn restore_missing(&mut self) -> Result<(), NoDirect3D> {
-        let missing: Vec<TextureId> = self
-            .kept
-            .keys()
-            .filter(|id| !self.textures.contains_key(id))
-            .copied()
-            .collect();
-        for id in missing {
-            if let Err(refused) = self.restore(id) {
-                if self.gpu.removed() {
-                    return Err(refused);
-                }
-                log::warn!("{} ({id:?}): {refused}", super::errors::TEXTURE_REFUSED);
-                self.kept.remove(&id);
-            }
-        }
-        Ok(())
-    }
-
-    /// Makes texture `id` from its copy, if one is kept.
-    fn restore(&mut self, id: TextureId) -> Result<(), NoDirect3D> {
-        let Some(kept) = self.kept.get(&id) else {
-            return Err(NoDirect3D(Error::from(E_POINTER)));
-        };
-        let texture = self.texture(kept.width, kept.height, &kept.texels, kept.options)?;
-        self.textures.insert(id, texture);
-        Ok(())
+        let gpu = &self.gpu;
+        self.kept.restore(
+            &mut self.textures,
+            |kept| gpu.texture(kept.width, kept.height, &kept.texels, kept.options),
+            |refused| !gpu.removed() && lasting(&refused.0),
+        )
     }
 
     /// The swap chain, which only a device made again lacks, for a moment.
@@ -578,8 +564,8 @@ impl Renderer {
         match delta.pos {
             Some([x, y]) => {
                 let Some(texture) = self.textures.get(&id) else {
-                    // Its copy has the patch already.
-                    return self.restore(id);
+                    // Its copy, if it has one, has the patch already, and `restore_missing` makes it from that.
+                    return Ok(());
                 };
                 let region = D3D11_BOX {
                     left: x as u32,
@@ -604,63 +590,11 @@ impl Renderer {
             }
             None => {
                 let texture =
-                    self.texture(width as usize, height as usize, pixels, delta.options)?;
+                    gpu.texture(width as usize, height as usize, pixels, delta.options)?;
                 self.textures.insert(id, texture);
             }
         }
         Ok(())
-    }
-
-    /// A texture of `width` × `height` texels `texels`, 4 bytes each, rows packed, sampled as `options` say.
-    fn texture(
-        &self,
-        width: usize,
-        height: usize,
-        texels: &[u8],
-        options: TextureOptions,
-    ) -> Result<Texture, NoDirect3D> {
-        let gpu = &self.gpu;
-        let (width, height) = (width as u32, height as u32);
-        let row_bytes = width * BYTES_PER_TEXEL;
-        let description = D3D11_TEXTURE2D_DESC {
-            Width: width,
-            Height: height,
-            MipLevels: 1,
-            ArraySize: 1,
-            Format: TEXTURE_FORMAT,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-            ..D3D11_TEXTURE2D_DESC::default()
-        };
-        let data = D3D11_SUBRESOURCE_DATA {
-            pSysMem: texels.as_ptr().cast(),
-            SysMemPitch: row_bytes,
-            SysMemSlicePitch: 0,
-        };
-        let mut texture = None;
-        // SAFETY: `texels` holds `width` × `height` texels of 4 bytes, rows packed, and the descriptions
-        // outlive the call.
-        unsafe {
-            gpu.device
-                .CreateTexture2D(&description, Some(&data), Some(&mut texture))?;
-        }
-        let texture = made(texture)?;
-        let mut view = None;
-        // SAFETY: the texture is alive, made to be read by shaders.
-        unsafe {
-            gpu.device
-                .CreateShaderResourceView(&texture, None, Some(&mut view))?;
-        }
-        let texture = Texture {
-            texture,
-            view: made(view)?,
-            sampler: gpu.sampler(options)?,
-        };
-        Ok(texture)
     }
 
     /// Draws `primitives` into the next back buffer and presents it.
@@ -805,22 +739,15 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::Foundation::E_OUTOFMEMORY;
+    use windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED;
+
     use super::*;
 
     #[test]
-    fn a_kept_copy_takes_each_patch_as_far_as_it_reaches() {
-        let texel = BYTES_PER_TEXEL as usize;
-        let mut kept = Kept {
-            width: 3,
-            height: 2,
-            texels: vec![0; 3 * 2 * texel],
-            options: TextureOptions::default(),
-        };
-        // A 2 × 2 patch from the second column lies all within.
-        kept.patch([1, 0], 2, 2, &[1; 2 * 2 * 4]);
-        // A patch past the right edge reaches only as far as the copy.
-        kept.patch([2, 1], 2, 1, &[2; 2 * 4]);
-        let texels: Vec<u8> = kept.texels.chunks(texel).map(|texel| texel[0]).collect();
-        assert_eq!(texels, [0, 1, 1, 0, 1, 2]);
+    fn a_texture_refused_for_memory_is_made_again_and_one_refused_its_description_is_not() {
+        assert!(!lasting(&Error::from(E_OUTOFMEMORY)));
+        assert!(!lasting(&Error::from(DXGI_ERROR_DEVICE_REMOVED)));
+        assert!(lasting(&Error::from(E_INVALIDARG)));
     }
 }
