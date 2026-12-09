@@ -1,4 +1,7 @@
-//! The reasons the glue's `expect`s give.
+//! The glue's log messages, and the reasons its `expect`s give.
+
+pub(crate) const TIMER_STARTED_ELSEWHERE: &str = "the plugin's main-thread timer was started on a thread other than the first timer's, taken for the host's main thread: the plugin's notices, as a changed latency or state, may not reach the host";
+pub(crate) const TIMER_STOPPED_ELSEWHERE: &str = "the plugin's main-thread timer was stopped on a thread other than its own, as the host freed an instance there: a notice its own thread was telling may reach the freed instance";
 
 #[cfg(target_os = "macos")]
 pub(crate) const AU_VIEW_CLASS_NAME: &str = "the AU view classes' names have no nul byte";
@@ -13,3 +16,5 @@ pub(crate) const TEST_STATE_REFUSED: &str = "the test plugin takes back no state
 pub(crate) const TEST_PANICKED: &str = "the test plugin panics as it is made";
 #[cfg(test)]
 pub(crate) const TEST_NOTIFIER_GIVEN: &str = "the instance gave the plugin its notifier";
+#[cfg(test)]
+pub(crate) const TEST_THREAD_ENDS: &str = "the test's thread ends without a panic";

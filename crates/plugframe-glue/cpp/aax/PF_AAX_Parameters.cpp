@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <cstring>
+#include <thread>
 #include <utility>
 
 #include "AAX_CBinaryDisplayDelegate.h"
@@ -227,6 +229,15 @@ AAX_IParameter* MakeParameter(const PfPlugin* plugin, uint32_t index, AAX_CParam
 	return parameter;
 }
 
+/// Whether this is the thread the first data model's timer was made on, taken for the host's main thread, where the
+/// timers fire: the SDK does not say which thread makes and destroys a data model, which Pro Tools does on its main
+/// thread. The Rust side logs a timer started or stopped elsewhere.
+[[maybe_unused]] bool OnTimerThread()
+{
+	static const std::thread::id timerThread = std::this_thread::get_id();
+	return std::this_thread::get_id() == timerThread;
+}
+
 } // namespace
 
 AAX_CEffectParameters* AAX_CALLBACK PF_AAX_Parameters::Create()
@@ -257,7 +268,9 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 
 PF_AAX_Parameters::~PF_AAX_Parameters()
 {
-	// Pro Tools makes and destroys the data model on its main thread, the timer's.
+	// Pro Tools makes and destroys the data model on its main thread, the timer's: stopped elsewhere, the timer may
+	// still be telling the notices of the instance freed below.
+	assert(!mNotices || OnTimerThread());
 	plugframe_timer_stop(mNotices);
 	plugframe_free(mPlugin);
 }
@@ -322,7 +335,9 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	// The plugin's edits outside its editor reach the parameters just added, as the editor's do; it gets their context
 	// once it knows its role.
 	// The host calls the data model on its main thread, where the timer that takes the plugin's notices runs: the
-	// latency's, which TimerWakeup's thread is not for, and the state's, which the count of changes gives.
+	// latency's, which TimerWakeup's thread is not for, and the state's, which the count of changes gives. A timer made
+	// on another thread may never fire.
+	assert(OnTimerThread());
 	mNotices = plugframe_timer_start(this, &PF_AAX_Parameters::Tick);
 	AAX_CString effect;
 	if (Controller()->GetEffectID(&effect) == AAX_SUCCESS && effect == AAX_CString(cPF_AnalysisEffectID))

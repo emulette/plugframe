@@ -6,7 +6,9 @@ use std::mem::offset_of;
 use std::ptr;
 use std::rc::Rc;
 use std::slice;
-use std::sync::atomic::AtomicU32;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::thread::ThreadId;
 
 use plugframe::wrapper::{MAX_CHANNELS, MainTimer, NOTICE_PERIOD, Restored};
 use plugframe::{
@@ -15,6 +17,7 @@ use plugframe::{
 };
 
 use super::layout::{self, PF_LAYOUT_NONE};
+use crate::errors;
 use crate::glued::{Glue, Glued};
 
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
@@ -668,11 +671,35 @@ pub unsafe extern "C" fn plugframe_take_notices(plugin: *const PfPlugin) -> u32 
 /// A timer on the host's main thread, from `plugframe_timer_start` to `plugframe_timer_stop`.
 pub struct PfTimer {
     _timer: MainTimer,
+    /// The thread it was made on, which it fires on.
+    thread: ThreadId,
+}
+
+/// The thread the first timer was made on, taken for the host's main thread, which a format may not name: AAX does
+/// not say which thread makes and destroys its data model.
+static TIMER_THREAD: OnceLock<ThreadId> = OnceLock::new();
+/// A timer was made off the first timer's thread, and the host was told so in the log.
+static STARTED_ELSEWHERE: AtomicBool = AtomicBool::new(false);
+/// A timer was stopped off its own thread, and the host was told so in the log.
+static STOPPED_ELSEWHERE: AtomicBool = AtomicBool::new(false);
+
+/// Whether this thread is not `first`'s, setting `first` to it where none was.
+fn elsewhere(first: &OnceLock<ThreadId>) -> bool {
+    let current = std::thread::current().id();
+    *first.get_or_init(|| current) != current
+}
+
+/// Logs `message` the first time `logged` is set, once in the process's life.
+fn log_once(logged: &AtomicBool, message: &str) {
+    if !logged.swap(true, Ordering::Relaxed) {
+        log::warn!("{message}");
+    }
 }
 
 /// Calls `tick` with `context` every few tens of milliseconds on this thread, the host's main thread, as it runs its
 /// run loop or dispatches its messages, until `plugframe_timer_stop` on this thread; a tick that comes within a tick is
-/// skipped. Null where the system makes no timer, or `tick` is null.
+/// skipped. Null where the system makes no timer, or `tick` is null. The first timer made on a thread other than the
+/// first timer's, taken for the host's main thread, is logged.
 ///
 /// # Safety
 ///
@@ -686,14 +713,23 @@ pub unsafe extern "C" fn plugframe_timer_start(
         let Some(tick) = tick else {
             return ptr::null_mut();
         };
-        MainTimer::start(NOTICE_PERIOD, Box::new(move || tick(context)))
-            .map_or(ptr::null_mut(), |timer| {
-                Box::into_raw(Box::new(PfTimer { _timer: timer }))
-            })
+        if elsewhere(&TIMER_THREAD) {
+            log_once(&STARTED_ELSEWHERE, errors::TIMER_STARTED_ELSEWHERE);
+        }
+        MainTimer::start(NOTICE_PERIOD, Box::new(move || tick(context))).map_or(
+            ptr::null_mut(),
+            |timer| {
+                Box::into_raw(Box::new(PfTimer {
+                    _timer: timer,
+                    thread: std::thread::current().id(),
+                }))
+            },
+        )
     })
 }
 
-/// Stops the timer: its tick is not called again. Null stops nothing.
+/// Stops the timer: its tick is not called again. Null stops nothing. The first timer stopped on a thread other than
+/// its own is logged.
 ///
 /// # Safety
 ///
@@ -703,7 +739,11 @@ pub unsafe extern "C" fn plugframe_timer_stop(timer: *mut PfTimer) {
     panics::caught((), || {
         if !timer.is_null() {
             // SAFETY: the caller hands back the timer `plugframe_timer_start` made, once.
-            drop(unsafe { Box::from_raw(timer) });
+            let timer = unsafe { Box::from_raw(timer) };
+            if timer.thread != std::thread::current().id() {
+                log_once(&STOPPED_ELSEWHERE, errors::TIMER_STOPPED_ELSEWHERE);
+            }
+            drop(timer);
         }
     });
 }
@@ -1260,5 +1300,19 @@ pub(crate) mod tests {
             assert_eq!(plugframe_take_notices(plugin), PF_NOTICE_TAIL);
             plugframe_free(plugin);
         }
+    }
+
+    #[test]
+    fn a_thread_other_than_the_first_timers_is_elsewhere() {
+        let first = OnceLock::new();
+        assert!(!elsewhere(&first), "the first timer's thread is the first");
+        assert!(!elsewhere(&first));
+        let other = std::thread::scope(|scope| {
+            scope
+                .spawn(|| elsewhere(&first))
+                .join()
+                .expect(crate::errors::TEST_THREAD_ENDS)
+        });
+        assert!(other);
     }
 }
