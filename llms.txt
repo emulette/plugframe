@@ -12,7 +12,7 @@ signatures.
 
 - `cargo install --locked cargo-plugframe --version 0.2.1` installs `cargo plugframe`.
 - [Start guide](https://raw.githubusercontent.com/emulette/plugframe/v0.2.1/template/README.md): copy `template/`, make its names, ids and codes yours, then build.
-- [Instrument start guide](https://raw.githubusercontent.com/emulette/plugframe/v0.2.1/template-instrument/README.md): the same from `template-instrument/`, for an instrument.
+- [Instrument start guide](https://raw.githubusercontent.com/emulette/plugframe/v0.2.2/template-instrument/README.md): the same from `template-instrument/`, for an instrument.
 - A plugin crate has `[lib] crate-type = ["lib", "cdylib", "staticlib"]`, `[package.metadata.plugframe]` with `name`
   and `bundle-id`, and ends with `plugframe_vst3::export!(T); plugframe_clap::export!(T); plugframe_glue::export!(T);`.
 - Build with `cargo plugframe bundle --release` (and `au`, `aax`). Inside plugframe's own repository, add
@@ -34,8 +34,8 @@ signatures.
 - [presets](https://raw.githubusercontent.com/emulette/plugframe/v0.2.1/examples/presets/README.md): factory presets, the user's default, user presets and A/B
 - [analysis](https://raw.githubusercontent.com/emulette/plugframe/v0.2.1/examples/analysis/README.md): an analysis AudioSuite plugin
 - [window](https://raw.githubusercontent.com/emulette/plugframe/v0.2.1/examples/window/README.md): the editor in an app window of its own
-- [synth](https://raw.githubusercontent.com/emulette/plugframe/v0.2.1/examples/synth/README.md): an instrument: voices, notes at their frames, velocity, pitch bend, note expressions, the tail
-- [chords](https://raw.githubusercontent.com/emulette/plugframe/v0.2.1/examples/chords/README.md): a MIDI effect without audio, which sends a chord for each note and ends what it started
+- [synth](https://raw.githubusercontent.com/emulette/plugframe/v0.2.2/examples/synth/README.md): an instrument: voices, notes at their frames, velocity, pitch bend, note expressions, the tail
+- [chords](https://raw.githubusercontent.com/emulette/plugframe/v0.2.2/examples/chords/README.md): a MIDI effect without audio, which sends a chord for each note and ends what it started
 
 ## Shape of a plugin
 

@@ -49,7 +49,7 @@ Each format takes the kinds its own way:
 |---|---|---|---|---|
 | VST3 | An output bus alone | Event buses, no audio bus | An event input beside the audio | Notes, poly pressure, six note expressions and system exclusive data as VST3's events; controllers, channel pressure and pitch bend through the 2,080 hidden parameters VST3 maps MIDI to; out, controllers as `LegacyMIDICCOutEvent` |
 | CLAP | An output port alone | Note ports, no audio port | A note input beside the audio | CLAP's note events and MIDI, its note expressions, the voices for a host that shows them |
-| Audio Unit v2 | A music device (`aumu`) | A MIDI processor (`aumi`), its audio output silent | A music effect (`aumf`) | MIDI 1.0 at its frames, and one MIDI output |
+| Audio Unit v2 | A music device (`aumu`) | A MIDI processor (`aumi`), its audio output silent | A music effect (`aumf`) | MIDI 1.0 at its frames, system exclusive data at the render's start, and one MIDI output |
 | AAX | An instrument, without an input stem | A MIDI effect, the track's audio passing through | An effect with a MIDI input | MIDI 1.0 on a MIDI input and output of the plugin's own |
 
 What the formats and hosts leave out:
@@ -101,7 +101,7 @@ load on the machine that built them.
 To start a plugin of your own, copy `template/` out of the clone and follow its
 [start guide](https://github.com/emulette/plugframe/blob/v0.2.1/template/README.md). It walks you through making the names, ids and codes yours, building every
 format, and where each DAW looks for the bundles. For an instrument, copy `template-instrument/` and follow
-[its guide](https://github.com/emulette/plugframe/blob/v0.2.1/template-instrument/README.md).
+[its guide](https://github.com/emulette/plugframe/blob/v0.2.2/template-instrument/README.md).
 
 You need Rust 1.99 or newer. The Audio Unit, the AAX plugin and the validators also need CMake and Git, plus Xcode on
 macOS or Visual Studio's C++ tools on Windows. AAX also needs the AAX SDK from [Avid](https://developer.avid.com/aax/),
@@ -241,8 +241,8 @@ Each example has a how-to beside its code.
 | [presets](https://github.com/emulette/plugframe/blob/v0.2.1/examples/presets/README.md) | A saturator with factory presets, the user's default, user presets and A/B |
 | [analysis](https://github.com/emulette/plugframe/blob/v0.2.1/examples/analysis/README.md) | An analysis AudioSuite plugin that measures the clips selected in Pro Tools |
 | [window](https://github.com/emulette/plugframe/blob/v0.2.1/examples/window/README.md) | The plugin's editor in an app window of its own |
-| [synth](https://github.com/emulette/plugframe/blob/v0.2.1/examples/synth/README.md) | An instrument: voices, notes at their frames, velocity, pitch bend and note expressions |
-| [chords](https://github.com/emulette/plugframe/blob/v0.2.1/examples/chords/README.md) | A MIDI effect without audio, which plays a chord for each note and sends it on |
+| [synth](https://github.com/emulette/plugframe/blob/v0.2.2/examples/synth/README.md) | An instrument: voices, notes at their frames, velocity, pitch bend and note expressions |
+| [chords](https://github.com/emulette/plugframe/blob/v0.2.2/examples/chords/README.md) | A MIDI effect without audio, which plays a chord for each note and sends it on |
 
 ## Crates
 
