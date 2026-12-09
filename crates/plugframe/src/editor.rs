@@ -215,9 +215,10 @@ impl EditorContext {
     pub fn apply_preset(&self, preset: &Preset) {
         let mut set = None;
         let mut set_values = || {
+            let values = self.parameters.values_by_index(preset.values);
             for (index, parameter) in self.parameters.in_presets() {
                 self.begin(index);
-                self.set_plain(index, preset.value(parameter));
+                self.set_plain(index, values[index].unwrap_or(parameter.default));
                 self.end(index);
             }
             set = Some(self.parameters.snapshot());
@@ -259,8 +260,10 @@ impl EditorContext {
     /// Sets the parameters presets hold to `settings`, those it does not name to their defaults, each change an edit of
     /// its own, as the user's; a parameter already at its value is left alone.
     pub fn apply_settings(&self, settings: &Settings) {
+        let values = self.parameters.values_by_index(&settings.values);
         for (index, parameter) in self.parameters.in_presets() {
-            let value = parameter.plain(parameter.normalized(settings.value(parameter)));
+            let value = values[index].unwrap_or(parameter.default);
+            let value = parameter.plain(parameter.normalized(value));
             if value != self.parameters.plain(index) {
                 self.begin(index);
                 self.set_plain(index, value);

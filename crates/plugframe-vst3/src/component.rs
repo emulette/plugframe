@@ -151,8 +151,9 @@ impl<P: Vst3Plugin> Class for Component<P> {
 
 impl<P: Vst3Plugin> Component<P> {
     pub(crate) fn new() -> Self {
+        // Each check a constant of its own, which the compiler gives as many steps as it allows one.
+        const { programs::check(P::PARAMETERS) };
         const {
-            programs::check(P::PARAMETERS);
             if P::MIDI_INPUT {
                 midi::check(P::PARAMETERS);
             }

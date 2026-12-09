@@ -115,43 +115,33 @@ pub(crate) fn apply<P: Plugin>(
 
 /// Panics if a preset of `presets` names an id none of `parameters` has, as a misspelt one, or one excluded from
 /// presets, or if two presets share a name, which hosts know a preset by. Evaluated as a constant, it stops the
-/// plugin's build.
-pub(crate) const fn check(parameters: &[Parameter], presets: &[Preset]) {
+/// plugin's build. `ids` are `Hashes::ids(parameters)`.
+pub(crate) const fn check(parameters: &[Parameter], ids: &Hashes, presets: &[Preset]) {
     let named_again = if presets.len() <= hashes::CAPACITY {
         first_named_again(presets)
     } else {
         first_named_again_pairwise(presets)
     };
-    // The parameters' numeric ids, sorted, to find each preset's ids by; none for more than they hold, each preset's
-    // ids then compared with every parameter's.
-    let sorted = parameters.len() <= hashes::CAPACITY;
-    let mut ids = Hashes::new();
-    if sorted && !presets.is_empty() {
-        let mut index = 0;
-        while index < parameters.len() {
-            ids.add(parameters[index].numeric_id());
-            index += 1;
-        }
-        ids.sort();
-    }
+    let count = parameters.len();
     let mut preset = 0;
     while preset < presets.len() {
         if preset == named_again {
             panic!("{}", errors::PRESET_NAME_SHARED);
         }
-        let values = presets[preset].values;
-        let mut value = 0;
-        while value < values.len() {
-            let id = values[value].0;
-            let found = if sorted {
-                held(parameters, &ids, id)
+        // A preset lists its values in the parameters' order, as a rule: each id is compared with the parameter after
+        // the last one found before it is looked up, which takes the compiler fewer of the steps it limits.
+        let mut next = 0;
+        let mut values = presets[preset].values;
+        while let [(id, _), rest @ ..] = values {
+            next = if next < count && parameters[next].in_presets && same(parameters[next].id, id) {
+                next + 1
             } else {
-                held_scanning(parameters, id)
+                match held(parameters, ids, id) {
+                    Some(index) => index + 1,
+                    None => panic!("{}", errors::PRESET_ID_UNKNOWN),
+                }
             };
-            if !found {
-                panic!("{}", errors::PRESET_ID_UNKNOWN);
-            }
-            value += 1;
+            values = rest;
         }
         preset += 1;
     }
@@ -203,44 +193,84 @@ const fn first_named_again_pairwise(presets: &[Preset]) -> usize {
     presets.len()
 }
 
-/// Whether a parameter of `parameters` that presets hold has the id `id`, found among `ids`, their numeric ids
-/// sorted, by its hash.
-const fn held(parameters: &[Parameter], ids: &Hashes, id: &str) -> bool {
+/// The index of a parameter of `parameters` that presets hold whose id is `id`, found by its hash among `ids`,
+/// `Hashes::ids(parameters)`, or each parameter compared with it where they are more than those hold; none if no
+/// parameter's is.
+const fn held(parameters: &[Parameter], ids: &Hashes, id: &str) -> Option<usize> {
+    if parameters.len() > hashes::CAPACITY {
+        return held_scanning(parameters, id);
+    }
     let hash = parameter::numeric_id_of(id);
     let mut at = ids.first(hash);
     while at < ids.len() && ids.hash(at) == hash {
-        let parameter = &parameters[ids.index(at)];
-        if parameter.in_presets && same(parameter.id, id) {
-            return true;
+        let index = ids.index(at);
+        if parameters[index].in_presets && same(parameters[index].id, id) {
+            return Some(index);
         }
         at += 1;
     }
-    false
+    None
 }
 
-/// What `held` gives, for any number of parameters, each compared with `id`.
-const fn held_scanning(parameters: &[Parameter], id: &str) -> bool {
+/// What `held` gives, each parameter compared with `id`.
+const fn held_scanning(parameters: &[Parameter], id: &str) -> Option<usize> {
     let mut index = 0;
     while index < parameters.len() {
         if parameters[index].in_presets && same(parameters[index].id, id) {
-            return true;
+            return Some(index);
         }
         index += 1;
     }
-    false
+    None
 }
 
+/// Whether `one` and `other` are the same text, as a `const fn` compares them.
 const fn same(one: &str, other: &str) -> bool {
-    let (one, other) = (one.as_bytes(), other.as_bytes());
-    if one.len() != other.len() {
+    let (whole, other_whole) = (one.as_bytes(), other.as_bytes());
+    if whole.len() != other_whole.len() {
         return false;
     }
-    let mut index = 0;
-    while index < one.len() {
-        if one[index] != other[index] {
+    // Eight bytes a step, which takes the compiler fewer of the steps it limits as a plugin's build compares every id
+    // its presets name.
+    let (mut one, mut other) = (whole, other_whole);
+    while let (
+        [a0, a1, a2, a3, a4, a5, a6, a7, one_rest @ ..],
+        [b0, b1, b2, b3, b4, b5, b6, b7, other_rest @ ..],
+    ) = (one, other)
+    {
+        if (*a0 ^ *b0)
+            | (*a1 ^ *b1)
+            | (*a2 ^ *b2)
+            | (*a3 ^ *b3)
+            | (*a4 ^ *b4)
+            | (*a5 ^ *b5)
+            | (*a6 ^ *b6)
+            | (*a7 ^ *b7)
+            != 0
+        {
             return false;
         }
-        index += 1;
+        (one, other) = (one_rest, other_rest);
+    }
+    // The last eight bytes of a text of eight or more, some or all of them compared already.
+    if let ([.., a0, a1, a2, a3, a4, a5, a6, a7], [.., b0, b1, b2, b3, b4, b5, b6, b7]) =
+        (whole, other_whole)
+    {
+        return (*a0 ^ *b0)
+            | (*a1 ^ *b1)
+            | (*a2 ^ *b2)
+            | (*a3 ^ *b3)
+            | (*a4 ^ *b4)
+            | (*a5 ^ *b5)
+            | (*a6 ^ *b6)
+            | (*a7 ^ *b7)
+            == 0;
+    }
+    while let ([a, one_rest @ ..], [b, other_rest @ ..]) = (one, other) {
+        if *a != *b {
+            return false;
+        }
+        (one, other) = (one_rest, other_rest);
     }
     true
 }
@@ -249,6 +279,24 @@ const fn same(one: &str, other: &str) -> bool {
 mod tests {
     use super::*;
     use crate::parameter::Range;
+
+    fn checked(parameters: &[Parameter], presets: &[Preset]) {
+        check(parameters, &Hashes::ids(parameters), presets);
+    }
+
+    #[test]
+    fn texts_are_the_same_only_byte_for_byte() {
+        let text = "abcdefghijklmnopqrstu";
+        for length in 0..=text.len() {
+            let one = &text[..length];
+            assert!(same(one, one), "{one}");
+            assert!(!same(one, &text[..length.saturating_sub(1)]) || length == 0);
+            for at in 0..length {
+                let other = format!("{}_{}", &one[..at], &one[at + 1..]);
+                assert!(!same(one, &other), "{one} {other}");
+            }
+        }
+    }
 
     const LIST: [Parameter; 2] = [
         Parameter::new(
@@ -266,7 +314,7 @@ mod tests {
     #[test]
     fn a_preset_gives_its_values_and_the_defaults_of_the_rest() {
         let preset = Preset::new("Quiet", &[("gain", -12.0)]);
-        check(&LIST, &[preset]);
+        checked(&LIST, &[preset]);
         assert_eq!(preset.value(&LIST[0]), -12.0);
         assert_eq!(preset.value(&LIST[1]), 0.0);
     }
@@ -285,27 +333,27 @@ mod tests {
     #[test]
     #[should_panic(expected = "names no parameter")]
     fn a_misspelt_id_fails_the_check() {
-        check(&LIST, &[Preset::new("Loud", &[("gian", 6.0)])]);
+        checked(&LIST, &[Preset::new("Loud", &[("gian", 6.0)])]);
     }
 
     #[test]
     #[should_panic(expected = "names no parameter")]
     fn an_id_that_hashes_as_a_parameter_s_fails_the_check() {
         let list = [Parameter::new("liquid", "Liquid", Range::Toggle, 0.0)];
-        check(&list, &[Preset::new("Wet", &[("costarring", 1.0)])]);
+        checked(&list, &[Preset::new("Wet", &[("costarring", 1.0)])]);
     }
 
     #[test]
     #[should_panic(expected = "names no parameter")]
     fn the_id_of_a_parameter_excluded_from_presets_fails_the_check() {
         let list = [LIST[0], LIST[1].excluded_from_presets()];
-        check(&list, &[Preset::new("Inverted", &[("phase", 1.0)])]);
+        checked(&list, &[Preset::new("Inverted", &[("phase", 1.0)])]);
     }
 
     #[test]
     #[should_panic(expected = "share a name")]
     fn a_shared_name_before_an_unknown_id_fails_the_check_for_its_name() {
-        check(
+        checked(
             &LIST,
             &[
                 Preset::new("Loud", &[("gain", 6.0)]),
@@ -318,7 +366,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "names no parameter")]
     fn an_unknown_id_before_a_shared_name_fails_the_check_for_its_id() {
-        check(
+        checked(
             &LIST,
             &[
                 Preset::new("Wrong", &[("gain", 1.0), ("gian", 6.0)]),
@@ -354,21 +402,18 @@ mod tests {
             Parameter::new("zinke", "Zinke", Range::Toggle, 0.0),
             LIST[0],
         ];
-        let mut sorted = Hashes::new();
-        for parameter in &ids {
-            sorted.add(parameter.numeric_id());
-        }
-        sorted.sort();
+        let sorted = Hashes::ids(&ids);
         for id in ["liquid", "costarring", "altarage", "zinke", "gain", "gian"] {
             assert_eq!(held(&ids, &sorted, id), held_scanning(&ids, id), "{id}");
         }
-        assert!(held(&ids, &sorted, "zinke") && !held(&ids, &sorted, "altarage"));
+        assert_eq!(held(&ids, &sorted, "zinke"), Some(2));
+        assert_eq!(held(&ids, &sorted, "altarage"), None);
     }
 
     #[test]
     #[should_panic(expected = "share a name")]
     fn presets_of_one_name_fail_the_check() {
-        check(
+        checked(
             &LIST,
             &[
                 Preset::new("Loud", &[("gain", 6.0)]),

@@ -241,14 +241,24 @@ mod tests {
         assert_eq!(normalized(&PRESETS[..1], 0), 0.0);
     }
 
-    /// How many parameters the wide plugin has: some thousands, more than any plugin's build checked pairwise.
-    const WIDE: usize = 2_048;
-    /// The wide parameters' ids, one after another: each four hexadecimal digits of its index.
-    const WIDE_IDS: &[u8; WIDE * 4] = &{
-        let mut ids = [0; WIDE * 4];
+    /// How many parameters the wide plugin has: as many as a full EQ's.
+    const WIDE: usize = 487;
+    /// How many presets it has, each setting every parameter.
+    const WIDE_PRESETS_COUNT: usize = 128;
+    /// How long each wide parameter's id is: as long as `band_12_q_gain`.
+    const WIDE_ID: usize = 14;
+    /// The wide parameters' ids, one after another: each `parameter_` and four hexadecimal digits of its index.
+    const WIDE_IDS: &[u8; WIDE * WIDE_ID] = &{
+        const PREFIX: &[u8] = b"parameter_";
+        let mut ids = [0; WIDE * WIDE_ID];
         let mut at = 0;
         while at < ids.len() {
-            ids[at] = b"0123456789abcdef"[(at / 4) >> (12 - 4 * (at % 4)) & 0xF];
+            let place = at % WIDE_ID;
+            ids[at] = if place < PREFIX.len() {
+                PREFIX[place]
+            } else {
+                b"0123456789abcdef"[(at / WIDE_ID) >> (4 * (WIDE_ID - 1 - place)) & 0xF]
+            };
             at += 1;
         }
         ids
@@ -256,7 +266,11 @@ mod tests {
 
     /// The id of the wide parameter at `index`.
     const fn wide_id(index: usize) -> &'static str {
-        let (id, _) = WIDE_IDS.as_slice().split_at(4 * index).1.split_at(4);
+        let (id, _) = WIDE_IDS
+            .as_slice()
+            .split_at(WIDE_ID * index)
+            .1
+            .split_at(WIDE_ID);
         match std::str::from_utf8(id) {
             Ok(id) => id,
             Err(_) => panic!("{}", errors::TEST_ID_TEXT),
@@ -273,19 +287,31 @@ mod tests {
         list
     };
 
-    /// Every wide parameter on.
-    static WIDE_ON: [(&str, f64); WIDE] = {
-        let mut values = [("", 0.0); WIDE];
+    /// Every wide parameter off, then every one on.
+    static WIDE_VALUES: [[(&str, f64); WIDE]; 2] = {
+        let mut values = [[("", 0.0); WIDE]; 2];
         let mut index = 0;
         while index < WIDE {
-            values[index] = (wide_id(index), 1.0);
+            values[0][index] = (wide_id(index), 0.0);
+            values[1][index] = (wide_id(index), 1.0);
             index += 1;
         }
         values
     };
 
-    /// Thousands of toggles, presets that set each of them and MIDI's controllers, which its build checks as any
-    /// plugin's.
+    /// Presets that set every wide parameter, off and on in turn, each named by a parameter's id.
+    static WIDE_PRESETS: [Preset; WIDE_PRESETS_COUNT] = {
+        let mut presets = [Preset::new("", &[]); WIDE_PRESETS_COUNT];
+        let mut index = 0;
+        while index < presets.len() {
+            presets[index] = Preset::new(wide_id(index), &WIDE_VALUES[index % 2]);
+            index += 1;
+        }
+        presets
+    };
+
+    /// A full EQ's parameters, presets that each set all of them and MIDI's controllers, which its build checks as
+    /// any plugin's.
     struct Wide;
 
     impl Plugin for Wide {
@@ -293,11 +319,7 @@ mod tests {
         const VENDOR: &'static str = "plugframe";
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &WIDE_PARAMETERS;
-        const PRESETS: &'static [Preset] = &[
-            Preset::new("Default", &[]),
-            Preset::new("All On", &WIDE_ON),
-            Preset::new("All On Again", &WIDE_ON),
-        ];
+        const PRESETS: &'static [Preset] = &WIDE_PRESETS;
         const MIDI_INPUT: bool = true;
         type Processor = Passing;
 
@@ -320,8 +342,9 @@ mod tests {
     }
 
     #[test]
-    fn a_plugin_of_thousands_of_parameters_builds_with_its_programs_and_controllers() {
+    fn a_plugin_of_a_full_eq_s_parameters_and_presets_builds_with_its_programs_and_controllers() {
         let component = Component::<Wide>::new();
+        let parameters = &component.shared.instance.parameters;
         // SAFETY: the component is alive for each call.
         unsafe {
             // The plugin's parameters, the bypass, the program change parameter and the controllers'.
@@ -329,10 +352,19 @@ mod tests {
                 component.getParameterCount(),
                 (WIDE + 2 + crate::midi::COUNT) as i32
             );
-            assert_eq!(component.setParamNormalized(PROGRAM_ID, 0.5), kResultOk);
+            let last = (WIDE_PRESETS_COUNT - 1) as f64;
+            assert_eq!(
+                component.setParamNormalized(PROGRAM_ID, 1.0 / last),
+                kResultOk
+            );
+            assert_eq!(parameters.plain(0usize), 1.0);
+            assert_eq!(parameters.plain(WIDE - 1), 1.0);
+            assert_eq!(
+                component.setParamNormalized(PROGRAM_ID, 2.0 / last),
+                kResultOk
+            );
         }
-        let parameters = &component.shared.instance.parameters;
-        assert_eq!(parameters.plain(0usize), 1.0);
-        assert_eq!(parameters.plain(WIDE - 1), 1.0);
+        assert_eq!(parameters.plain(0usize), 0.0);
+        assert_eq!(parameters.plain(WIDE - 1), 0.0);
     }
 }

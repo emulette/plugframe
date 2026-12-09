@@ -10,6 +10,7 @@ use crate::bypass::{Bypassable, ResetRequest};
 use crate::editor::{EditorContext, HostEdits};
 use crate::edits::{self, ParameterEdits};
 use crate::errors;
+use crate::hashes::Hashes;
 use crate::layout::{self, Buses, Layout};
 use crate::notifier::{HostNotifier, Notices};
 use crate::parameters::{self, Parameters};
@@ -59,6 +60,9 @@ impl<P: Plugin> Default for Instance<P> {
 }
 
 impl<P: Plugin> Instance<P> {
+    /// The plugin's parameters' numeric ids, sorted once for the checks its build makes.
+    const IDS: Hashes = Hashes::ids(P::PARAMETERS);
+
     /// A new instance, in the layout a host that chooses none gets, its parameters where the plugin's `initial_values` sets them, the plugin given its `HostNotifier` and its `ParameterEdits` before. A plugin two of whose parameters hosts could not tell
     /// apart does not build.
     pub fn new() -> Self {
@@ -69,12 +73,11 @@ impl<P: Plugin> Instance<P> {
 
     /// A new instance as `new` makes it, its parameters at their defaults, without the plugin's `initial_values`.
     pub(crate) fn at_defaults() -> Self {
-        const {
-            parameters::check(P::PARAMETERS);
-            layout::check(P::LAYOUTS);
-            layout::check_buses(P::BUSES, P::MIDI_INPUT, P::MIDI_OUTPUT, P::SIDECHAIN);
-            preset::check(P::PARAMETERS, P::PRESETS);
-        };
+        // Each check a constant of its own, which the compiler gives as many steps as it allows one.
+        const { parameters::check(P::PARAMETERS, &Self::IDS) };
+        const { layout::check(P::LAYOUTS) };
+        const { layout::check_buses(P::BUSES, P::MIDI_INPUT, P::MIDI_OUTPUT, P::SIDECHAIN) };
+        const { preset::check(P::PARAMETERS, &Self::IDS, P::PRESETS) };
         let parameters = Arc::new(Parameters::new(P::PARAMETERS));
         let notifier = HostNotifier::default();
         let instance = Self {
@@ -403,8 +406,10 @@ impl<P: Plugin> Instance<P> {
             return false;
         };
         let applied = preset::apply(&*self.plugin, self.plugin.preset_state(index), || {
+            let values = self.parameters.values_by_index(preset.values);
             for (index, parameter) in self.parameters.in_presets() {
-                self.parameters.set_plain(index, preset.value(parameter));
+                self.parameters
+                    .set_plain(index, values[index].unwrap_or(parameter.default));
             }
         });
         if applied {
@@ -869,14 +874,24 @@ mod tests {
         assert!(!instance.apply_preset(2));
     }
 
-    /// How many parameters the wide plugin has: some thousands, more than any plugin's build checked pairwise.
+    /// How many parameters the wide plugin has.
     const WIDE: usize = 2_048;
-    /// The wide parameters' ids, one after another: each four hexadecimal digits of its index.
-    const WIDE_IDS: &[u8; WIDE * 4] = &{
-        let mut ids = [0; WIDE * 4];
+    /// How many of its presets set every parameter.
+    const WIDE_FULL: usize = 32;
+    /// How long each wide parameter's id is: as long as `band_12_q_gain`.
+    const WIDE_ID: usize = 14;
+    /// The wide parameters' ids, one after another: each `parameter_` and four hexadecimal digits of its index.
+    const WIDE_IDS: &[u8; WIDE * WIDE_ID] = &{
+        const PREFIX: &[u8] = b"parameter_";
+        let mut ids = [0; WIDE * WIDE_ID];
         let mut at = 0;
         while at < ids.len() {
-            ids[at] = b"0123456789abcdef"[(at / 4) >> (12 - 4 * (at % 4)) & 0xF];
+            let place = at % WIDE_ID;
+            ids[at] = if place < PREFIX.len() {
+                PREFIX[place]
+            } else {
+                b"0123456789abcdef"[(at / WIDE_ID) >> (4 * (WIDE_ID - 1 - place)) & 0xF]
+            };
             at += 1;
         }
         ids
@@ -884,7 +899,11 @@ mod tests {
 
     /// The id of the wide parameter at `index`.
     const fn wide_id(index: usize) -> &'static str {
-        let (id, _) = WIDE_IDS.as_slice().split_at(4 * index).1.split_at(4);
+        let (id, _) = WIDE_IDS
+            .as_slice()
+            .split_at(WIDE_ID * index)
+            .1
+            .split_at(WIDE_ID);
         match std::str::from_utf8(id) {
             Ok(id) => id,
             Err(_) => panic!("{}", errors::TEST_ID_TEXT),
@@ -915,7 +934,21 @@ mod tests {
     /// The last wide parameter on.
     const WIDE_LAST_ON: [(&str, f64); 1] = [(wide_id(WIDE - 1), 1.0)];
 
-    /// Thousands of toggles and presets that set each of them, which its build checks as any plugin's.
+    /// The wide plugin's presets: its defaults, the last parameter on, then `WIDE_FULL` of every parameter on, each
+    /// named by a parameter's id.
+    static WIDE_PRESETS: [Preset; 2 + WIDE_FULL] = {
+        let mut presets = [Preset::new("Default", &[]); 2 + WIDE_FULL];
+        presets[1] = Preset::new("Last On", &WIDE_LAST_ON);
+        let mut index = 2;
+        while index < presets.len() {
+            presets[index] = Preset::new(wide_id(index), &WIDE_ON);
+            index += 1;
+        }
+        presets
+    };
+
+    /// Thousands of toggles of ids as long as a plugin's, and presets that set each of them, which its build checks as
+    /// any plugin's.
     struct Wide;
 
     impl Plugin for Wide {
@@ -923,12 +956,7 @@ mod tests {
         const VENDOR: &'static str = "plugframe";
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &WIDE_PARAMETERS;
-        const PRESETS: &'static [Preset] = &[
-            Preset::new("Default", &[]),
-            Preset::new("All On", &WIDE_ON),
-            Preset::new("Last On", &WIDE_LAST_ON),
-            Preset::new("All On Again", &WIDE_ON),
-        ];
+        const PRESETS: &'static [Preset] = &WIDE_PRESETS;
         type Processor = Passing;
 
         fn new() -> Self {
@@ -948,14 +976,15 @@ mod tests {
     fn a_plugin_of_thousands_of_parameters_builds_and_applies_its_presets() {
         let instance = Instance::<Wide>::new();
         assert_eq!(instance.parameters.count(), WIDE + 1);
-        assert!(instance.apply_preset(1));
+        assert!(instance.apply_preset(WIDE_FULL + 1));
         assert_eq!(instance.parameters.plain(0usize), 1.0);
         assert_eq!(instance.parameters.plain(WIDE - 1), 1.0);
-        assert!(instance.apply_preset(2));
+        assert!(instance.apply_preset(1));
         assert_eq!(instance.parameters.plain(0usize), 0.0);
         assert_eq!(instance.parameters.plain(WIDE - 1), 1.0);
+        assert!(instance.apply_preset(0));
+        assert_eq!(instance.parameters.plain(WIDE - 1), 0.0);
     }
-
     #[test]
     fn by_default_a_state_matches_while_the_plugin_saves_the_same() {
         let instance = Instance::<Lookahead>::new();

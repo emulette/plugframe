@@ -107,13 +107,13 @@ const FNV_PRIME: u32 = 0x0100_0193;
 
 /// The numeric id of a parameter whose id is `id`: its FNV-1a hash, below 2^31.
 pub(crate) const fn numeric_id_of(id: &str) -> u32 {
-    let bytes = id.as_bytes();
+    // A plugin's build hashes every id, and the compiler limits the steps it takes: a slice pattern and a product
+    // widened to 64 bits, which cannot overflow, take fewer than indexing and `wrapping_mul`, for the same hash.
+    let mut bytes = id.as_bytes();
     let mut hash = FNV_OFFSET;
-    let mut index = 0;
-    while index < bytes.len() {
-        hash ^= bytes[index] as u32;
-        hash = hash.wrapping_mul(FNV_PRIME);
-        index += 1;
+    while let [byte, rest @ ..] = bytes {
+        hash = ((hash ^ *byte as u32) as u64 * FNV_PRIME as u64) as u32;
+        bytes = rest;
     }
     hash & ID_MASK
 }
@@ -368,6 +368,21 @@ fn decimal_text(plain: f64, decimals: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_numeric_id_is_the_fnv_1a_hash_of_the_id_below_2_31() {
+        let ids = ["", "bypass", "plugframe.program", "band_12_frequency", "ü"];
+        let hashes = [
+            0x011C_9DC5,
+            0x5DCB_1CAD,
+            0x0163_A9A8,
+            0x603C_6C0D,
+            0x119D_D44A,
+        ];
+        for (id, hash) in ids.into_iter().zip(hashes) {
+            assert_eq!(numeric_id_of(id), hash, "{id}");
+        }
+    }
 
     #[test]
     fn a_plain_value_of_any_taper_comes_back_to_the_bit() {

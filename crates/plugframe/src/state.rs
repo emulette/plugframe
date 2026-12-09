@@ -132,25 +132,18 @@ pub fn decompress(bytes: &[u8], limit: usize) -> Result<Vec<u8>, StateError> {
 
 /// Whether `apply` would leave `parameters` as they are.
 pub fn matches(saved: &Saved, parameters: &Parameters, kind: StateKind) -> bool {
+    let values = parameters.values_by_index(&saved.values);
     kept(parameters, kind).all(|(index, parameter)| {
-        let value = saved
-            .values
-            .iter()
-            .find(|(id, _)| id == parameter.id)
-            .map_or(parameter.default, |(_, value)| *value);
+        let value = values[index].unwrap_or(parameter.default);
         parameter.plain(parameter.normalized(value)) == parameters.plain(index)
     })
 }
 
 /// Sets `parameters` to the values in `saved`, a state of `kind`, those it does not name to their defaults.
 pub fn apply(saved: &Saved, parameters: &Parameters, kind: StateKind) {
+    let values = parameters.values_by_index(&saved.values);
     for (index, parameter) in kept(parameters, kind) {
-        let value = saved
-            .values
-            .iter()
-            .find(|(id, _)| id == parameter.id)
-            .map_or(parameter.default, |(_, value)| *value);
-        parameters.set_plain(index, value);
+        parameters.set_plain(index, values[index].unwrap_or(parameter.default));
     }
 }
 

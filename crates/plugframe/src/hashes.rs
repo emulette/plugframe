@@ -3,8 +3,11 @@
 //! rather than with its square: comparing every pair of a few hundred parameters' ids takes the compiler longer than
 //! its `long_running_const_eval` lint allows.
 
+use crate::parameter::Parameter;
+
 /// The most items `Hashes` holds, more parameters or presets than any plugin has. A check compares the items of a
-/// longer list pairwise, as slowly as that is.
+/// longer list pairwise instead, which takes the compiler longer than its `long_running_const_eval` lint allows: such a
+/// plugin builds only with the lint allowed, slowly.
 pub(crate) const CAPACITY: usize = 16_384;
 
 /// Up to `CAPACITY` hashes, each with the index of its item: in the order they were added until `sort` sorts them.
@@ -21,6 +24,20 @@ impl Hashes {
             keys: [0; CAPACITY],
             len: 0,
         }
+    }
+
+    /// The numeric ids of the parameters of `list`, sorted; none for a list of more than `CAPACITY`.
+    pub(crate) const fn ids(list: &[Parameter]) -> Self {
+        let mut ids = Self::new();
+        if list.len() <= CAPACITY {
+            let mut index = 0;
+            while index < list.len() {
+                ids.add(list[index].numeric_id());
+                index += 1;
+            }
+            ids.sort();
+        }
+        ids
     }
 
     /// Adds `hash` as that of the item whose index is the count of the hashes added before.
@@ -60,10 +77,11 @@ impl Hashes {
 
     /// Where the first hash not below `hash` is, once sorted; `len` if all are below.
     pub(crate) const fn first(&self, hash: u32) -> usize {
+        let key = (hash as u64) << 32;
         let (mut low, mut high) = (0, self.len);
         while low < high {
-            let middle = low + (high - low) / 2;
-            if self.hash(middle) < hash {
+            let middle = (low + high) / 2;
+            if self.keys[middle] < key {
                 low = middle + 1;
             } else {
                 high = middle;

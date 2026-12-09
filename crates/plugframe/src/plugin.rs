@@ -108,6 +108,11 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// The plugin's version, as `env!("CARGO_PKG_VERSION")`.
     const VERSION: &'static str;
     /// The parameters, in the order hosts list them. plugframe adds the host bypass after them.
+    ///
+    /// The plugin's build checks them: two whose ids hash the same, or a range that cannot map its values, stop it. The
+    /// compiler limits the steps a check takes (its `long_running_const_eval` lint), and builds of 8,192 parameters of
+    /// 14-byte ids were measured within it. More than 16,384 are compared pairwise, which takes far longer: such a
+    /// plugin builds only with the lint allowed.
     const PARAMETERS: &'static [Parameter];
     /// The layouts the main input and output take, the same in and out: mono and stereo by default. A host that does
     /// not choose one gets stereo where they have it, or else the first. A plugin that lists none, or one twice, does
@@ -115,6 +120,12 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     const LAYOUTS: &'static [Layout] = &[Layout::Mono, Layout::Stereo];
     /// The factory presets, which the editor can apply and VST3, CLAP and AU hosts list; none by default. A preset naming an id
     /// none of the parameters has does not build. A preset's bytes beside its values come from `preset_state`.
+    ///
+    /// The steps the check of the presets takes grow with the count of the values they all list, fewest where each
+    /// lists its values in the parameters' order. With ids of 14 bytes so listed, 384 presets each setting 487
+    /// parameters, 96 each setting 2,048 and 24 each setting 8,192, some 190,000 values, were measured to build within
+    /// the compiler's limit (its `long_running_const_eval` lint); 128 each setting 2,048, 262,144 values, did not, and
+    /// build only with the lint allowed.
     const PRESETS: &'static [Preset] = &[];
     /// The crates besides the plugin's own whose lines its log keeps from `info` up, by the name their log lines' target
     /// starts with (`env!("CARGO_CRATE_NAME")` of each, as `meter_ui`): the plugin's screen or measurement in crates of

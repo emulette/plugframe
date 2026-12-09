@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::errors;
 use crate::hashes::{self, Hashes};
 use crate::param::{Param, Value};
-use crate::parameter::{Parameter, Range};
+use crate::parameter::{self, Parameter, Range};
 
 /// The host bypass: on, the output is the input delayed by the plugin's latency.
 pub const BYPASS: Parameter =
@@ -17,10 +17,10 @@ pub const BYPASS: Parameter =
 /// Panics if two of the parameters `list` describes and the bypass have one numeric id (the same id, or ids whose
 /// hashes are the same), which hosts could not tell apart, or if a range cannot map its values: a logarithmic one
 /// not above 0, a skewed one's factor not above 0, or a continuous one whose least is not below its most. Evaluated as
-/// a constant, it stops the plugin's build.
-pub(crate) const fn check(list: &[Parameter]) {
+/// a constant, it stops the plugin's build. `ids` are `Hashes::ids(list)`.
+pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
     let shared = if list.len() <= hashes::CAPACITY {
-        first_shared(list)
+        first_shared(ids)
     } else {
         first_shared_pairwise(list)
     };
@@ -43,18 +43,11 @@ pub(crate) const fn check(list: &[Parameter]) {
     }
 }
 
-/// The index of the first parameter of `list`, of at most `hashes::CAPACITY`, whose numeric id is the bypass's or a
-/// later parameter's; `list.len()` if none's is. Each id is hashed once, and the numeric ids sorted.
-const fn first_shared(list: &[Parameter]) -> usize {
-    let mut ids = Hashes::new();
-    let mut index = 0;
-    while index < list.len() {
-        ids.add(list[index].numeric_id());
-        index += 1;
-    }
-    ids.sort();
+/// The index of the first parameter of those whose numeric ids `ids` holds, sorted, whose numeric id is the bypass's or
+/// a later parameter's; their count if none's is.
+const fn first_shared(ids: &Hashes) -> usize {
     let bypass = BYPASS.numeric_id();
-    let mut first = list.len();
+    let mut first = ids.len();
     let mut at = 0;
     while at < ids.len() {
         // A numeric id's parameters are sorted by their indices: each but the last has a later one.
@@ -92,8 +85,9 @@ const fn first_shared_pairwise(list: &[Parameter]) -> usize {
 /// The values of the parameters `list` describes, then of the bypass.
 pub struct Parameters {
     list: &'static [Parameter],
-    /// Each parameter's numeric id, by index, so that the audio thread finds a host's change without hashing.
-    ids: Box<[u32]>,
+    /// Each parameter's numeric id with its index, sorted, so that the audio thread finds a host's change without
+    /// hashing, in a time that grows with the logarithm of the parameters' count.
+    ids: Box<[(u32, usize)]>,
     values: Box<[AtomicU64]>,
     /// The groups the parameters are in, each once, in the order of the first parameter in each.
     groups: Box<[&'static str]>,
@@ -103,9 +97,14 @@ impl Parameters {
     /// Every parameter at its default.
     pub fn new(list: &'static [Parameter]) -> Self {
         let all = || list.iter().chain([&BYPASS]);
+        let mut ids: Box<[(u32, usize)]> = all()
+            .enumerate()
+            .map(|(index, parameter)| (parameter.numeric_id(), index))
+            .collect();
+        ids.sort_unstable();
         Self {
             list,
-            ids: all().map(Parameter::numeric_id).collect(),
+            ids,
             values: all()
                 .map(|parameter| AtomicU64::new(parameter.default_normalized().to_bits()))
                 .collect(),
@@ -172,9 +171,18 @@ impl Parameters {
             .filter(|(_, parameter)| parameter.in_presets)
     }
 
-    /// The index of the parameter whose numeric id is `id`. Allocates nothing.
+    /// The index of the parameter whose numeric id is `id`, the first if more than one's is. Allocates nothing.
     pub fn index_of(&self, id: u32) -> Option<usize> {
-        self.ids.iter().position(|&own| own == id)
+        self.of_numeric_id(id).next()
+    }
+
+    /// The indices of the parameters whose numeric id is `id`, in order.
+    fn of_numeric_id(&self, id: u32) -> impl Iterator<Item = usize> {
+        let first = self.ids.partition_point(|&(own, _)| own < id);
+        self.ids[first..]
+            .iter()
+            .take_while(move |&&(own, _)| own == id)
+            .map(|&(_, index)| index)
     }
 
     /// The parameter whose numeric id is `id`, with its index. Allocates nothing.
@@ -183,9 +191,28 @@ impl Parameters {
         Some((index, self.list.get(index).unwrap_or(&BYPASS)))
     }
 
-    /// The index of the parameter whose id is `id`.
+    /// The index of the parameter whose id is `id`, the first if more than one's is.
     pub fn index_of_id(&self, id: &str) -> Option<usize> {
-        (0..self.count()).find(|&index| self.info(index).is_some_and(|p| p.id == id))
+        self.of_id(id).next()
+    }
+
+    /// The indices of the parameters whose id is `id`, in order.
+    fn of_id<'a>(&'a self, id: &'a str) -> impl Iterator<Item = usize> + 'a {
+        self.of_numeric_id(parameter::numeric_id_of(id))
+            .filter(move |&index| self.info(index).is_some_and(|parameter| parameter.id == id))
+    }
+
+    /// The plain value `values` gives each parameter, by index: the first of its id, as `Preset::value` takes it, or
+    /// none. Each value is found in a time that grows with the logarithm of the parameters' count. Allocates.
+    pub(crate) fn values_by_index<S: AsRef<str>>(&self, values: &[(S, f64)]) -> Vec<Option<f64>> {
+        let mut by_index = vec![None; self.count()];
+        // The last first, so that the first of an id given twice is the one kept.
+        for (id, value) in values.iter().rev() {
+            for index in self.of_id(id.as_ref()) {
+                by_index[index] = Some(*value);
+            }
+        }
+        by_index
     }
 
     /// The groups the parameters are in, each once, in the order of the first parameter in each.
@@ -264,6 +291,10 @@ impl Parameters {
 mod tests {
     use super::*;
 
+    fn checked(list: &[Parameter]) {
+        check(list, &Hashes::ids(list));
+    }
+
     const LIST: [Parameter; 1] = [Parameter::new(
         "mix",
         "Mix",
@@ -310,13 +341,13 @@ mod tests {
     #[test]
     #[should_panic(expected = "share a numeric id")]
     fn an_id_given_twice_fails_the_check() {
-        check(&[LIST[0], LIST[0]]);
+        checked(&[LIST[0], LIST[0]]);
     }
 
     #[test]
     #[should_panic(expected = "cannot map")]
     fn a_logarithmic_range_from_0_fails_the_check() {
-        check(&[Parameter::new(
+        checked(&[Parameter::new(
             "frequency",
             "Frequency",
             Range::Logarithmic {
@@ -330,7 +361,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "share a numeric id")]
     fn the_bypass_s_id_fails_the_check() {
-        check(&[Parameter::new("bypass", "Bypass", Range::Toggle, 0.0)]);
+        checked(&[Parameter::new("bypass", "Bypass", Range::Toggle, 0.0)]);
     }
 
     const fn toggle(id: &'static str) -> Parameter {
@@ -344,21 +375,21 @@ mod tests {
             toggle("costarring").numeric_id(),
             toggle("liquid").numeric_id()
         );
-        check(&[toggle("costarring"), LIST[0], toggle("liquid")]);
+        checked(&[toggle("costarring"), LIST[0], toggle("liquid")]);
     }
 
     #[test]
     #[should_panic(expected = "cannot map")]
     fn a_range_that_cannot_map_before_a_shared_id_fails_the_check_for_its_range() {
         let unmapped = Parameter::new("steps", "Steps", Range::Steps { min: 1, max: 1 }, 1.0);
-        check(&[toggle("a"), unmapped, toggle("b"), toggle("b")]);
+        checked(&[toggle("a"), unmapped, toggle("b"), toggle("b")]);
     }
 
     #[test]
     #[should_panic(expected = "share a numeric id")]
     fn a_shared_id_before_a_range_that_cannot_map_fails_the_check_for_its_id() {
         let unmapped = Parameter::new("steps", "Steps", Range::Steps { min: 1, max: 1 }, 1.0);
-        check(&[toggle("a"), toggle("b"), unmapped, toggle("a")]);
+        checked(&[toggle("a"), toggle("b"), unmapped, toggle("a")]);
     }
 
     #[test]
@@ -387,7 +418,10 @@ mod tests {
                 toggle("altarage"),
             ],
         ];
-        let firsts: Vec<usize> = lists.iter().map(|list| first_shared(list)).collect();
+        let firsts: Vec<usize> = lists
+            .iter()
+            .map(|list| first_shared(&Hashes::ids(list)))
+            .collect();
         assert_eq!(firsts, [0, 3, 0, 1, 1, 0]);
         let pairwise: Vec<usize> = lists
             .iter()
@@ -396,6 +430,39 @@ mod tests {
         assert_eq!(pairwise, firsts);
     }
 
+    #[test]
+    fn parameters_are_found_by_id_and_values_by_index_as_their_first_of_each_id() {
+        const LISTED: [Parameter; 5] = [
+            toggle("zinke"),
+            toggle("b"),
+            toggle("altarage"),
+            toggle("b"),
+            toggle("a"),
+        ];
+        let parameters = Parameters::new(&LISTED);
+        assert_eq!(parameters.index_of(toggle("b").numeric_id()), Some(1));
+        assert_eq!(
+            parameters.index_of(toggle("altarage").numeric_id()),
+            Some(0)
+        );
+        assert_eq!(parameters.index_of(BYPASS.numeric_id()), Some(5));
+        assert_eq!(parameters.index_of(toggle("c").numeric_id()), None);
+        assert_eq!(parameters.index_of_id("altarage"), Some(2));
+        assert_eq!(parameters.index_of_id("b"), Some(1));
+        assert_eq!(parameters.index_of_id("bypass"), Some(5));
+        assert_eq!(parameters.index_of_id("c"), None);
+        let values = [
+            ("a", 1.0),
+            ("b", 2.0),
+            ("liquid", 3.0),
+            ("a", 4.0),
+            ("altarage", 5.0),
+        ];
+        assert_eq!(
+            parameters.values_by_index(&values),
+            [None, Some(2.0), Some(5.0), Some(2.0), Some(1.0), None]
+        );
+    }
     #[test]
     fn a_value_set_again_is_no_change() {
         let parameters = Parameters::new(&LIST);
