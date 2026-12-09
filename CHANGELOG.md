@@ -31,6 +31,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`, macOS: a texture Metal fails to make is made again in each next frame from the image egui sent, with the patches egui sent since, until it is made; before, the editor drew without it, and dropped its patches, until egui sent the whole image again.
 - `plugframe-ui`: an editor frame that fails to draw is logged, and waited after, as that frame's own. Before, a frame drawn while a menu or dialog the frame opened waited for the user took the failure as its own and the frame that failed counted as drawn, a failure was left over for the next frame after the editor's update panicked, and the frames skipped while the editor was hidden or a dialog had its state cleared the wait before the next try, so the first failure of the same run was logged again.
 - `plugframe-ui`, macOS: a change egui makes to a texture is copied into it by the GPU once the frames still drawing with it are done; the CPU wrote it at once, under up to two frames in flight, so text could show garbled for a frame after egui's font atlas changed.
+- `plugframe-ui`, macOS: a panic while the input method talks to an editor's view, as it composes, is logged and the call answered as with no composition, rather than unwinding into AppKit and taking the host down.
 
 ## [0.2.1] - 2026-12-09
 

@@ -26,6 +26,7 @@ use objc2_app_kit::{NSApplication, NSEventType, NSView};
 use objc2_foundation::{
     NSArray, NSAttributedString, NSPoint, NSRange, NSRect, NSSize, NSString, NSUInteger,
 };
+use plugframe::panics;
 use raw_window_handle::HasWindowHandle;
 
 use super::view::with_view;
@@ -321,22 +322,26 @@ impl Composition {
 
 /// The view's `insertText:replacementRange:`.
 extern "C-unwind" fn insert_text(view: &NSView, _: Sel, text: &AnyObject, _: NSRange) {
-    if let Some(composer) = composer_of(view)
-        && let Some(text) = string_of(text)
-    {
-        let events = composer
-            .composition
-            .borrow_mut()
-            .inserted(text, KEY.get().is_some());
-        composer.give(events);
-    }
+    panics::caught((), || {
+        if let Some(composer) = composer_of(view)
+            && let Some(text) = string_of(text)
+        {
+            let events = composer
+                .composition
+                .borrow_mut()
+                .inserted(text, KEY.get().is_some());
+            composer.give(events);
+        }
+    })
 }
 
 /// The view's `doCommandBySelector:`: a key that types nothing, as Return or an arrow, reaches egui as a key.
 extern "C-unwind" fn do_command(_: &NSView, _: Sel, _: Sel) {
-    if KEY.get().is_some() {
-        KEY.set(Some(true));
-    }
+    panics::caught((), || {
+        if KEY.get().is_some() {
+            KEY.set(Some(true));
+        }
+    })
 }
 
 /// The view's `setMarkedText:selectedRange:replacementRange:`.
@@ -347,20 +352,24 @@ extern "C-unwind" fn set_marked_text(
     _: NSRange,
     _: NSRange,
 ) {
-    if let Some(composer) = composer_of(view)
-        && let Some(text) = string_of(text)
-    {
-        let events = composer.composition.borrow_mut().marked(text);
-        composer.give(events);
-    }
+    panics::caught((), || {
+        if let Some(composer) = composer_of(view)
+            && let Some(text) = string_of(text)
+        {
+            let events = composer.composition.borrow_mut().marked(text);
+            composer.give(events);
+        }
+    })
 }
 
 /// The view's `unmarkText`.
 extern "C-unwind" fn unmark_text(view: &NSView, _: Sel) {
-    if let Some(composer) = composer_of(view) {
-        let events = composer.composition.borrow_mut().unmarked();
-        composer.give(events);
-    }
+    panics::caught((), || {
+        if let Some(composer) = composer_of(view) {
+            let events = composer.composition.borrow_mut().unmarked();
+            composer.give(events);
+        }
+    })
 }
 
 /// The view's `selectedRange`.
@@ -370,18 +379,22 @@ extern "C-unwind" fn nowhere(_: &NSView, _: Sel) -> NSRange {
 
 /// The view's `markedRange`: the text being composed, as the whole of the view's text.
 extern "C-unwind" fn marked_range(view: &NSView, _: Sel) -> NSRange {
-    composer_of(view)
-        .map(|composer| composer.composition.borrow().marked.encode_utf16().count())
-        .filter(|&length| length > 0)
-        .map_or(NOWHERE, |length| NSRange {
-            location: 0,
-            length: length as NSUInteger,
-        })
+    panics::caught(NOWHERE, || {
+        composer_of(view)
+            .map(|composer| composer.composition.borrow().marked.encode_utf16().count())
+            .filter(|&length| length > 0)
+            .map_or(NOWHERE, |length| NSRange {
+                location: 0,
+                length: length as NSUInteger,
+            })
+    })
 }
 
 /// The view's `hasMarkedText`.
 extern "C-unwind" fn has_marked_text(view: &NSView, _: Sel) -> Bool {
-    Bool::new(composer_of(view).is_some_and(|composer| composer.composing()))
+    panics::caught(Bool::NO, || {
+        Bool::new(composer_of(view).is_some_and(|composer| composer.composing()))
+    })
 }
 
 /// The view's `attributedSubstringForProposedRange:actualRange:`: the view keeps no text to give.
@@ -391,24 +404,28 @@ extern "C-unwind" fn substring(_: &NSView, _: Sel, _: NSRange, _: *mut NSRange) 
 
 /// The view's `validAttributesForMarkedText`: none.
 extern "C-unwind" fn marked_text_attributes(_: &NSView, _: Sel) -> *mut NSArray {
-    Retained::autorelease_return(NSArray::new())
+    panics::caught(std::ptr::null_mut(), || {
+        Retained::autorelease_return(NSArray::new())
+    })
 }
 
 /// The view's `firstRectForCharacterRange:actualRange:`: the field's cursor on the screen, which the input method shows
 /// its candidates by.
 extern "C-unwind" fn first_rect(view: &NSView, _: Sel, _: NSRange, _: *mut NSRange) -> NSRect {
-    let Some(cursor) = composer_of(view).and_then(|composer| composer.cursor.get()) else {
-        return NSRect::ZERO;
-    };
-    let Some(own) = view.window() else {
-        return NSRect::ZERO;
-    };
-    // The view is flipped: its origin is at the top left, as egui's.
-    let in_view = NSRect::new(
-        NSPoint::new(f64::from(cursor.min.x), f64::from(cursor.min.y)),
-        NSSize::new(f64::from(cursor.width()), f64::from(cursor.height())),
-    );
-    own.convertRectToScreen(view.convertRect_toView(in_view, None))
+    panics::caught(NSRect::ZERO, || {
+        let Some(cursor) = composer_of(view).and_then(|composer| composer.cursor.get()) else {
+            return NSRect::ZERO;
+        };
+        let Some(own) = view.window() else {
+            return NSRect::ZERO;
+        };
+        // The view is flipped: its origin is at the top left, as egui's.
+        let in_view = NSRect::new(
+            NSPoint::new(f64::from(cursor.min.x), f64::from(cursor.min.y)),
+            NSSize::new(f64::from(cursor.width()), f64::from(cursor.height())),
+        );
+        own.convertRectToScreen(view.convertRect_toView(in_view, None))
+    })
 }
 
 /// The view's `characterIndexForPoint:`.

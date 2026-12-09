@@ -434,7 +434,8 @@ struct EditorWindow<S> {
     /// The editor's resize limits changed since the host was last told, which the timer tells it: a frame may run while
     /// the host opens the editor, and a host that asks for the limits again at once must not find it busy.
     limits_untold: Cell<bool>,
-    /// Keeps the timer running while the window lives.
+    /// baseview's handle to the window's timer, which can stop it sooner; the timer runs without it, until the window is
+    /// destroyed, which stops it.
     _timer: TimerHandle,
     /// The executable's icons an app's window shows, kept while it lives.
     #[cfg(windows)]

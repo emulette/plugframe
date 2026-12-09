@@ -15,6 +15,10 @@ use super::errors;
 /// Asks in a save panel opened on `folder`, or where the system last saved without one, saying `message`, its button
 /// `prompt`, for a file named as `suggested` at first, and returns the path chosen. The panel shows no type of file, as
 /// Windows' dialog does from `_extension`.
+///
+/// # Panics
+///
+/// If called on a thread other than the main thread, where AppKit's panels and alerts live.
 pub fn save_path(
     folder: Option<&Path>,
     suggested: &str,
@@ -38,6 +42,10 @@ pub fn save_path(
 }
 
 /// Asks in an open panel, saying `message`, its button `prompt`, for one file, and returns its path.
+///
+/// # Panics
+///
+/// If called on a thread other than the main thread, where AppKit's panels and alerts live.
 pub fn open_path(message: &str, prompt: &str) -> Option<PathBuf> {
     let mtm = MainThreadMarker::new().expect(errors::PANEL_ON_MAIN_THREAD);
     let panel = NSOpenPanel::openPanel(mtm);
@@ -53,6 +61,10 @@ pub fn open_path(message: &str, prompt: &str) -> Option<PathBuf> {
 
 /// Asks in an open panel, saying `message`, its button `prompt`, for files, or for folders if `folders`, as many as
 /// wanted, and returns their paths; none when the panel is cancelled.
+///
+/// # Panics
+///
+/// If called on a thread other than the main thread, where AppKit's panels and alerts live.
 pub fn open_paths(message: &str, prompt: &str, folders: bool) -> Vec<PathBuf> {
     let mtm = MainThreadMarker::new().expect(errors::PANEL_ON_MAIN_THREAD);
     let panel = NSOpenPanel::openPanel(mtm);
@@ -95,6 +107,10 @@ pub fn show_folder(folder: &Path) {
 
 /// Tells the user `message`, with `detail` under it, and waits until they close the alert. The log takes the message
 /// only: the system's detail may name the user's files.
+///
+/// # Panics
+///
+/// If called on a thread other than the main thread, where AppKit's panels and alerts live.
 pub fn alert(message: &str, detail: &str) {
     log::warn!("{message}");
     let mtm = MainThreadMarker::new().expect(errors::PANEL_ON_MAIN_THREAD);

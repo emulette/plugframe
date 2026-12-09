@@ -111,6 +111,11 @@ pub(crate) fn take_text_input(
 /// message loop would, and joins the halves of a character, before baseview takes them. baseview gives its window the
 /// keys from its own hook, not through the window's procedure; a half joined becomes a message of no window's, which
 /// baseview, and the message loop, pass over.
+///
+/// # Safety
+///
+/// Called only by the system, as a `WH_GETMESSAGE` hook of the thread, with the arguments it gives the hook: with
+/// `HC_ACTION`, `lparam` points to the message being taken from the queue, alive and the hook's to change for the call.
 unsafe extern "system" fn translate(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && wparam.0 == PM_REMOVE.0 as usize {
         // SAFETY: with `HC_ACTION`, `lparam` points to the message being taken from the queue, which the hook may
@@ -143,6 +148,11 @@ unsafe extern "system" fn translate(code: i32, wparam: WPARAM, lparam: LPARAM) -
 }
 
 /// An editor's window's procedure: takes the input method's composition, and passes everything else on.
+///
+/// # Safety
+///
+/// Called only by the system, as the procedure of a window of this thread, with the arguments of a message to it: those
+/// of a message that carries pointers point where the message says, alive for the call.
 unsafe extern "system" fn subclassed(
     hwnd: HWND,
     message: u32,
