@@ -528,12 +528,14 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		SetTimecode(transport, frameRate, start);
 	}
 	// The key, a mono channel among the inputs, where the user routes one. An effect's main input comes first, so the
-	// key's index is past it, and 0 while none is routed; an instrument has no main input, so its key is the first.
+	// key's index is past it, and 0 while none is routed. An instrument has no main input, so its key is the only input,
+	// at 0, which is also the index while none is routed: its key is the input's buffer where the host gives one.
 	const float* const* key = nullptr;
 	if (mSidechain)
 	{
 		const int32_t* const index = reinterpret_cast<PF_SRenderInfo*>(ioRenderInfo)->mSideChainP;
-		if (index && (cPF_Effect ? *index > 0 : *index >= 0))
+		const bool routed = index && (cPF_Effect ? *index > 0 : *index == 0);
+		if (routed && ioRenderInfo->mAudioInputs && ioRenderInfo->mAudioInputs[*index])
 			key = &ioRenderInfo->mAudioInputs[*index];
 	}
 	const auto frames = static_cast<uint32_t>(*ioRenderInfo->mNumSamples);
