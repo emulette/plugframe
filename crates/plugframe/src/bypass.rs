@@ -21,7 +21,8 @@
 //! output is its input. The events waiting to pass on share the room of a block's output, past which they are dropped
 //! and counted. As the bypass switches, and after a reset, the output first ends each note it left playing; a note that
 //! does not fit ends in a later part. A block that starts over as the transport starts or jumps ends none, as a note
-//! held through a MIDI effect plays on as the user starts playback.
+//! held through a MIDI effect plays on as the user starts playback, but those whose note off was waiting to pass on:
+//! the events waiting are dropped, and those notes end at the block's first frame.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -391,6 +392,8 @@ impl<T: Processor> Bypassable<T> {
         // A block of no frames hands on events alone, and hosts may give it without their transport: it neither
         // starts over nor moves where the last block left the transport.
         let mut starts_over = frames > 0 && self.starts_over(&transport);
+        // The notes playing whose note off was waiting to pass on as the block starts over, which it ends at its start.
+        let mut ending = [0u128; CHANNELS];
         if starts_over {
             // What the delay lines hold is of audio this block does not follow on from: the bypass's output and the
             // processor's delayed input start over with the block, from silence.
@@ -399,6 +402,14 @@ impl<T: Processor> Bypassable<T> {
             }
             self.position = 0;
             if let Some(pending) = &mut self.pending {
+                for event in pending.held() {
+                    if let Message::NoteOff(note) = event.message
+                        && let Some(keys) = ending.get_mut(usize::from(note.channel))
+                        && usize::from(note.key) < KEYS
+                    {
+                        *keys |= self.notes[usize::from(note.channel)] & (1 << note.key);
+                    }
+                }
                 pending.clear();
             }
         }
@@ -410,6 +421,12 @@ impl<T: Processor> Bypassable<T> {
         }
         if let Some(output) = &mut self.output {
             output.clear();
+            for (channel, keys) in ending.iter().enumerate() {
+                for key in (0..KEYS).filter(|&key| keys & (1 << key) != 0) {
+                    let note = Note::new(channel as u8, key as u8, 0.0);
+                    output.push(Event::new(0, Message::NoteOff(note)));
+                }
+            }
         }
         self.tracked = 0;
         if let Some(events) = &mut self.events {
@@ -1328,6 +1345,17 @@ mod tests {
         frames: usize,
         events: &[Event<'_>],
     ) -> Vec<(usize, Message<'static>)> {
+        play_events_with(processor, parameters, frames, events, Transport::default())
+    }
+
+    /// Processes a block of `frames` frames without audio, with `events` and `transport`; the events it sent.
+    fn play_events_with<T: Processor>(
+        processor: &mut Bypassable<T>,
+        parameters: &Parameters,
+        frames: usize,
+        events: &[Event<'_>],
+        transport: Transport,
+    ) -> Vec<(usize, Message<'static>)> {
         for &event in events {
             assert!(processor.push_event(event));
         }
@@ -1335,7 +1363,7 @@ mod tests {
             frames,
             &mut [],
             parameters,
-            Transport::default(),
+            transport,
             ProcessMode::Realtime,
         );
         processor
@@ -1694,6 +1722,36 @@ mod tests {
             ProcessMode::Realtime,
         );
         assert!(processor.output_events().is_empty());
+    }
+
+    #[test]
+    fn a_block_that_starts_over_bypassed_ends_the_notes_whose_note_off_was_waiting() {
+        let parameters = Parameters::new(&LIST);
+        parameters.set_normalized(parameters.bypass_index(), 1.0);
+        let mut processor = echo(4, 8, true);
+        let at = |position| Transport {
+            playing: true,
+            position: Some(position),
+            ..Transport::default()
+        };
+        let sent = play_events_with(
+            &mut processor,
+            &parameters,
+            8,
+            &[note_on(0, 60), note_off(7, 60), note_on(7, 62)],
+            at(0),
+        );
+        assert_eq!(sent, [(4, Message::NoteOn(Note::new(0, 60, 1.0)))]);
+        // A loop's wrap drops the note off waiting, and the note on of a note not playing.
+        let sent = play_events_with(&mut processor, &parameters, 8, &[], at(0));
+        assert_eq!(sent, [(0, Message::NoteOff(Note::new(0, 60, 0.0)))]);
+        let sent = play_events_with(&mut processor, &parameters, 8, &[], at(8));
+        assert!(sent.is_empty(), "the note ended once");
+        processor.reset();
+        assert!(
+            play_events_with(&mut processor, &parameters, 8, &[], at(16)).is_empty(),
+            "and is no longer playing"
+        );
     }
 
     #[test]
