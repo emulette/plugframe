@@ -44,7 +44,7 @@ plugframe-glue.workspace = true
 plugframe-vst3.workspace = true
 
 [dev-dependencies]
-plugframe-probe-midi = { path = "../probe-midi" }
+plugframe-probe-midi.workspace = true
 plugframe-test-host.workspace = true
 
 # Its own runner, which gives the tests a home folder of their own before any starts a thread or a helper.

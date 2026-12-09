@@ -20,6 +20,7 @@ plugframe-glue = { path = "crates/plugframe-glue", version = "=0.2.1" }
 plugframe-ui = { path = "crates/plugframe-ui", version = "=0.2.1" }
 plugframe-clap = { path = "crates/plugframe-clap", version = "=0.2.1" }
 plugframe-vst3 = { path = "crates/plugframe-vst3", version = "=0.2.1" }
+plugframe-probe-midi = { path = "tools/probe-midi", version = "=0.2.1" }
 plugframe-test-host = { path = "tools/test-host", version = "=0.2.1" }
 
 [workspace.lints.rust]
