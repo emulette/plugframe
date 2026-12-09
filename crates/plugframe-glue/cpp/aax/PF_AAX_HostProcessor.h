@@ -34,6 +34,10 @@ protected:
 private:
 	/// The Rust instance the data model holds, or null before it has one.
 	const PfPlugin* Plugin() const;
+	/// The tail of a clip's render, asked before processing is set up for the clip, and of no channel count: a
+	/// processing AudioSuite plugin's clips are in its stem's layout, and the analysis plugin's, in any of the plugin's
+	/// layouts, take the longest finite one of theirs. -1 for an infinite one.
+	int64_t ClipTail(const PfPlugin* plugin, AAX_CSampleRate sampleRate) const;
 	/// The layout of a clip of count channels, and in mOrder, its channels' order; PF_LAYOUT_NONE for none.
 	uint32_t ClipLayout(const PfPlugin* plugin, int32_t count);
 	/// The clip as the Rust side reads it: the host's audio from the timeline, through the render's input buffers.

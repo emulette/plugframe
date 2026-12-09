@@ -1,8 +1,11 @@
 #include "PF_AAX_HostProcessor.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
+#include <vector>
 
+#include "AAX_CString.h"
 #include "AAX_IController.h"
 #include "AAX_IEffectParameters.h"
 #include "PF_AAX_Ids.h"
@@ -102,13 +105,31 @@ AAX_Result PF_AAX_HostProcessor::TranslateOutputBounds(int64_t iSrcStart, int64_
 	oDstEnd = iSrcEnd;
 	const PfPlugin* const plugin = Plugin();
 	AAX_CSampleRate sampleRate = 0;
-	// Asked before processing is set up for the clip: the tail is the one it would have in the plugin's layout now.
 	if (!plugin || Controller()->GetSampleRate(&sampleRate) != AAX_SUCCESS)
 		return AAX_SUCCESS;
-	const int64_t tail = plugframe_tail_at(plugin, sampleRate, plugframe_layout(plugin));
+	const int64_t tail = ClipTail(plugin, sampleRate);
 	if (tail > 0)
 		oDstEnd = iSrcEnd + tail;
 	return AAX_SUCCESS;
+}
+
+int64_t PF_AAX_HostProcessor::ClipTail(const PfPlugin* plugin, AAX_CSampleRate sampleRate) const
+{
+	AAX_CString effect;
+	if (Controller()->GetEffectID(&effect) == AAX_SUCCESS && effect == AAX_CString(cPF_AnalysisEffectID))
+	{
+		std::vector<uint32_t> layouts(plugframe_layouts(nullptr, 0));
+		plugframe_layouts(layouts.data(), static_cast<uint32_t>(layouts.size()));
+		int64_t longest = 0;
+		for (const uint32_t layout : layouts)
+			longest = std::max(longest, plugframe_tail_at(plugin, sampleRate, layout));
+		return longest;
+	}
+	AAX_EStemFormat stemFormat = AAX_eStemFormat_Mono;
+	if (Controller()->GetInputStemFormat(&stemFormat) != AAX_SUCCESS)
+		return 0;
+	std::array<uint32_t, PF_MAX_CHANNELS> order{};
+	return plugframe_tail_at(plugin, sampleRate, plugframe_aax_layout(static_cast<uint32_t>(stemFormat), order.data()));
 }
 
 uint32_t PF_AAX_HostProcessor::Read(void* context, int64_t location, uint32_t frames, float* const* channels)
