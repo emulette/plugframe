@@ -267,7 +267,7 @@ pub fn the_factory_presets_are_listed_and_set_their_values_then_their_state(form
     let mut plugin = Hosted::with_buses(&BUNDLE, format, Layout::None, Layout::Stereo);
     let presets = plugin.factory_presets();
     let names: Vec<&str> = presets.iter().map(|preset| preset.name.as_str()).collect();
-    assert_eq!(names, ["Soft", "Refused"]);
+    assert_eq!(names, ["Soft"]);
     plugin.choose(&presets[0]);
     assert_value(&mut plugin, GAIN, -18.0);
     assert_value(&mut plugin, SHAPE, SHAPE_LEVEL as f64);
@@ -278,21 +278,6 @@ pub fn the_factory_presets_are_listed_and_set_their_values_then_their_state(form
         (actual - expected).abs() < 1e-6,
         "{actual} is not {expected}"
     );
-}
-
-pub fn a_factory_preset_the_plugin_refuses_changes_nothing(format: Format) {
-    let mut plugin = instrument(format);
-    let presets = plugin.factory_presets();
-    let before = middle_c(&mut plugin);
-    // Refused's state is marked: the plugin refuses it before its values are set. A VST3 host chooses a program
-    // through a parameter, which tells it of no failure.
-    let took = plugin.try_choose(&presets[1]);
-    if !matches!(format, Format::Vst3) {
-        assert!(!took);
-    }
-    assert_value(&mut plugin, GAIN, 0.0);
-    assert_value(&mut plugin, SHAPE, SHAPE_LEVEL as f64);
-    assert_eq!(middle_c(&mut plugin), before);
 }
 
 pub fn a_state_saved_marked_is_refused_and_changes_nothing(format: Format) {

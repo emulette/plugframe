@@ -6,8 +6,8 @@ Shape plays each note as a sine at the note's pitch, or as a level that tells a 
 velocity times `(key + tuning + 1) / 128`. Each note's volume and tuning expressions shape it, and its Gain all of it,
 from the frame each comes at. It takes a key, mono or stereo, which its Key set to Listen adds to the output. Its state
 holds a level that multiplies the output. Its factory preset Soft plays levels at -18 dB and halves the level through
-the bytes it keeps beside its values; Refused keeps a marked state, which the probe refuses, as it refuses any state
-saved while its Mark is on, before a parameter is set; Mark is not automatable. Two MIDI controllers stand for what
+the bytes it keeps beside its values. The probe refuses a state saved while its Mark is on, before a parameter is
+set; Mark is not automatable. Two MIDI controllers stand for what
 changes an instrument outside its editor, each turned on by a change to 64 or more from less: controller 85, Remote,
 sets the Gain to -3 dB as an edit the host is told of, a begin, a value and an end, and controller 86, Quiet, sets the
 state's level to a quarter and tells the host the state changed. They are controllers, not parameters, so that a host
@@ -37,10 +37,8 @@ Every host:
 - Key: route a track to the probe's sidechain and set Key to Listen: the track's audio plays through the probe's
   output, beside its notes.
 - Bypass: bypassed while notes are held, the probe falls silent, without a click.
-- Presets: the host's preset menu lists Soft and Refused; Soft plays levels at -18 dB and at half the level, quieter
-  than the gain alone makes it.
-- Refused: choosing Refused from the host's preset menu changes nothing: the gain, the shape and the level stay as
-  they were.
+- Presets: the host's preset menu lists Soft, which plays levels at -18 dB and at half the level, quieter than the
+  gain alone makes it.
 - Remote: controller 85 sent to 127 from a MIDI track or a controller, the Gain moves to -3 dB, and the host records
   it as an edit: in its undo history, in the automation lane with the track in Touch or Latch.
 - Quiet: controller 86 sent to 127, the output falls to a quarter, and the host marks the project as changed and not

@@ -47,10 +47,6 @@ const TESTS: &[Test] = &[
         instrument::the_factory_presets_are_listed_and_set_their_values_then_their_state,
     ),
     (
-        "a_factory_preset_the_plugin_refuses_changes_nothing",
-        instrument::a_factory_preset_the_plugin_refuses_changes_nothing,
-    ),
-    (
         "a_state_saved_marked_is_refused_and_changes_nothing",
         instrument::a_state_saved_marked_is_refused_and_changes_nothing,
     ),

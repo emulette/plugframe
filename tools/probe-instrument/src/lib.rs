@@ -5,7 +5,7 @@
 //! and its Gain all of it, from the frame a change comes at. It takes a key, which its Key set to Listen adds to the
 //! output, a mono key to every channel. Its state holds a level, which multiplies the output: the factory preset Soft
 //! halves it, through the bytes the preset keeps beside its values. A state saved while Mark is on is marked: the
-//! plugin refuses to take it back, before any of its parameters is set, and the factory preset Refused is one such.
+//! plugin refuses to take it back, before any of its parameters is set.
 //!
 //! Two controllers stand for what changes an instrument outside its editor, as a remote control or the plugin's own
 //! work: turned on, `REMOTE_CONTROLLER` sets the Gain to `REMOTE_GAIN` as an edit the host is told of
@@ -69,11 +69,11 @@ pub const QUIET_LEVEL: f32 = 0.25;
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 
-/// The factory presets: Soft, playing levels, whose state halves the level, and Refused, whose state is marked.
-pub const PRESETS: [Preset; 2] = [
-    Preset::new("Soft", &[("shape", SHAPE_LEVEL as f64), ("gain", -18.0)]),
-    Preset::new("Refused", &[("gain", -6.0)]),
-];
+/// The factory preset Soft, playing levels, whose state halves the level.
+pub const PRESETS: [Preset; 1] = [Preset::new(
+    "Soft",
+    &[("shape", SHAPE_LEVEL as f64), ("gain", -18.0)],
+)];
 /// The level Soft's state holds.
 pub const SOFT_LEVEL: f32 = 0.5;
 
@@ -198,11 +198,7 @@ impl Plugin for ProbeInstrument {
     }
 
     fn preset_state(&self, preset: usize) -> Option<Vec<u8>> {
-        match preset {
-            0 => Some(state_bytes(SOFT_LEVEL, false)),
-            1 => Some(state_bytes(1.0, true)),
-            _ => None,
-        }
+        (preset == 0).then(|| state_bytes(SOFT_LEVEL, false))
     }
 }
 
