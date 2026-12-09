@@ -212,10 +212,11 @@ fn spawn(bundles: &[&Bundle], format: Format, state: Option<PluginState>) -> Cha
 /// The configuration of `chain` through each slot's main buses, its main input of `input` and each slot's main output
 /// of the layout in `outputs`, `Layout::None` for none, as `Chain::main_bus_config` makes it: the chain's events reach
 /// the first slot's first event input and each slot's first event output the next slot's first event input. The events
-/// of every slot but the last reach the test too. With `key`, the first slot's first auxiliary input is turned on with
-/// its layout, fed by the chain's input after the main one, as a host turns it on when the user picks a key.
+/// of every slot but the last reach the test too. With `key`, the first slot's key input is turned on with its
+/// layout, fed by the chain's input after the main one, as a host turns it on when the user picks a key.
 fn configured(
     chain: &mut Chain,
+    format: Format,
     input: Layout,
     outputs: &[Layout],
     key: Option<Layout>,
@@ -227,18 +228,26 @@ fn configured(
         config = config.with_event_output_slots((0..outputs.len() - 1).collect());
     }
     if let Some(key) = key {
-        let aux = chain
+        // A plugin's key is an auxiliary input, but an AU instrument has no main input: its key comes in on its only
+        // input element, element 0, which plughost reports as the main input, as an effect's element 0 is. An AU host
+        // feeds an instrument's side chain into that element, as Logic's Side Chain menu does.
+        let role = match format {
+            #[cfg(target_os = "macos")]
+            Format::Au if input == Layout::None => AudioBusRole::Main,
+            #[cfg(target_os = "macos")]
+            Format::Au => AudioBusRole::Auxiliary,
+            Format::Vst3 | Format::Clap => AudioBusRole::Auxiliary,
+        };
+        let input = chain
             .audio_buses(0)
             .expect(errors::PLUGIN_LOADS)
             .into_iter()
-            .find(|bus| {
-                bus.direction == AudioDirection::Input && bus.role == AudioBusRole::Auxiliary
-            })
+            .find(|bus| bus.direction == AudioDirection::Input && bus.role == role)
             .expect(errors::KEY_BUS);
         let bus = config.inputs.len();
         config.inputs.push(key);
         config.slots[0].inputs.push(AudioInputRoute::new(
-            AudioBusConfig::new(aux.id, key, true),
+            AudioBusConfig::new(input.id, key, true),
             AudioSource::External { bus },
         ));
     }
@@ -246,10 +255,10 @@ fn configured(
 }
 
 /// A new instance of `bundle` in `format` in a chain of its own, and the chain's configuration: main buses of `main`,
-/// and its first auxiliary input turned on with `key`'s layout, as a host turns it on when the user picks a key.
+/// and its key input turned on with `key`'s layout, as a host turns it on when the user picks a key.
 fn keyed(bundle: &Bundle, format: Format, main: Layout, key: Layout) -> (Chain, RoutedChainConfig) {
     let mut chain = spawn(&[bundle], format, None);
-    let config = configured(&mut chain, main, &[main], Some(key));
+    let config = configured(&mut chain, format, main, &[main], Some(key));
     (chain, config)
 }
 
@@ -423,7 +432,8 @@ impl Plugin {
     }
 
     /// A new instance of `bundle` in `format` as `with_buses` makes it, with a key of `key`'s layout, which `Play::key`
-    /// plays into its first auxiliary input, turned on as a host turns it on when the user picks a key.
+    /// plays into its key input, turned on as a host turns it on when the user picks a key: its first auxiliary input, or
+    /// an AU instrument's input element 0.
     ///
     /// # Panics
     ///
@@ -459,7 +469,7 @@ impl Plugin {
         key: Option<Layout>,
     ) -> Self {
         let mut chain = spawn(bundles, format, state);
-        let config = configured(&mut chain, input, outputs, key);
+        let config = configured(&mut chain, format, input, outputs, key);
         chain.prepare_audio(&config).expect(errors::PLUGIN_LOADS);
         Self {
             chain,
