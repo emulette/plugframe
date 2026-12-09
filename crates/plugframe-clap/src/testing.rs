@@ -2,7 +2,7 @@
 //! host's events back, a host that offers nothing, and the plugin's parts and process calls as such a host makes them.
 
 use std::ptr::NonNull;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use clack_plugin::entry::DefaultPluginFactory as _;
 use clack_plugin::events::io::EventBuffer;
@@ -15,7 +15,8 @@ use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::host::clap_host;
 use clap_sys::version::CLAP_VERSION;
 use plugframe::{
-    Block, Buses, Layout, Message, Parameter, Parameters, PluginError, Processor, Range, Setup,
+    Block, Buses, Layout, Message, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
+    Preset, Processor, Range, Setup, StateKind,
 };
 
 use crate::ClapPlugin;
@@ -102,6 +103,58 @@ impl Processor for Recording {
     }
 
     fn reset(&mut self) {}
+}
+
+/// A gain that keeps its `ParameterEdits`, with two factory presets, the second's bytes refused, as a newer version's.
+pub(crate) struct Remote {
+    pub(crate) edits: OnceLock<ParameterEdits>,
+}
+
+impl Plugin for Remote {
+    const NAME: &'static str = "Remote";
+    const VENDOR: &'static str = "plugframe";
+    const VERSION: &'static str = "0";
+    const PARAMETERS: &'static [Parameter] = &GAIN;
+    const PRESETS: &'static [Preset] = &[
+        Preset::new("Plain", &[("gain", 0.25)]),
+        Preset::new("Newer", &[("gain", 0.75)]),
+    ];
+    type Processor = Recording;
+
+    fn new() -> Self {
+        Remote {
+            edits: OnceLock::new(),
+        }
+    }
+
+    fn set_parameter_edits(&self, edits: ParameterEdits) {
+        let _ = self.edits.set(edits);
+    }
+
+    fn processor(
+        &self,
+        _setup: &Setup,
+        _parameters: &Parameters,
+    ) -> Result<Recording, PluginError> {
+        Ok(Recording(Arc::default()))
+    }
+
+    fn check_state(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+        if bytes == b"newer" {
+            return Err(TEST_PANICS.into());
+        }
+        Ok(())
+    }
+
+    fn preset_state(&self, preset: usize) -> Option<Vec<u8>> {
+        (preset == 1).then(|| b"newer".to_vec())
+    }
+}
+
+impl ClapPlugin for Remote {
+    const ID: &'static str = "dev.plugframe.test.remote";
+    const DESCRIPTION: &'static str = "";
+    const FEATURES: &'static [&'static std::ffi::CStr] = &[];
 }
 
 /// `message`, which holds no system exclusive data, as one that lasts.

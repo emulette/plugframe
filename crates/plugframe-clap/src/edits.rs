@@ -1,16 +1,23 @@
-//! The editor's edits on their way to the host. A CLAP plugin tells the host of an edit with events it sends from a
-//! process or flush call; the editor queues them on the main thread in a lock-free queue, and whichever call comes next
-//! sends them, never waiting for the queue. The host is asked for a flush after each edit, so that an inactive plugin's edits arrive too.
+//! The editor's edits, and the plugin's own through its `ParameterEdits`, on their way to the host. A CLAP plugin tells
+//! the host of an edit with events it sends from a process or flush call; the main thread queues them in a lock-free
+//! queue, the editor's as it makes them and the plugin's as the host calls the plugin back there, and whichever call
+//! comes next sends them, never waiting for the queue. The host is asked for a flush after each edit, so that an
+//! inactive plugin's edits arrive too.
 
 use std::sync::Mutex;
 
+use clack_extensions::params::HostParams;
 use clack_plugin::events::Pckn;
 use clack_plugin::events::event_types::{
     ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent,
 };
 use clack_plugin::events::io::OutputEvents;
+use clack_plugin::host::HostSharedHandle;
 use clack_plugin::utils::ClapId;
+use plugframe::{HostEdits, Parameters};
 use rtrb::{Consumer, Producer, RingBuffer};
+
+use crate::errors;
 
 /// The most edits the queue holds between two calls that send them.
 const CAPACITY: usize = 1024;
@@ -22,6 +29,61 @@ pub(crate) enum Edit {
     /// The parameter's new plain value.
     Value(u32, f64),
     End(u32),
+}
+
+/// What tells the host of edits, on its main thread, through the queue: the editor's, and the plugin's own.
+pub(crate) struct Queued<'a> {
+    pub(crate) parameters: &'a Parameters,
+    pub(crate) edits: &'a Edits,
+    /// The host's params extension, asked for a flush after each edit.
+    pub(crate) params: Option<HostParams>,
+    pub(crate) host: HostSharedHandle<'a>,
+}
+
+impl Queued<'_> {
+    /// Queues `edit` and asks the host to take it.
+    fn send(&self, edit: Edit) {
+        if !self.edits.push(edit) {
+            log::warn!("{}", errors::EDITS_FULL);
+        }
+        if let Some(params) = &self.params {
+            params.request_flush(&self.host);
+        }
+    }
+}
+
+impl HostEdits for Queued<'_> {
+    fn begin(&self, index: usize) {
+        if let Some(parameter) = self.parameters.info(index) {
+            self.send(Edit::Begin(parameter.numeric_id()));
+        }
+    }
+
+    /// CLAP hosts take plain values.
+    fn perform(&self, index: usize, normalized: f64) {
+        let Some(parameter) = self.parameters.info(index) else {
+            return;
+        };
+        self.send(Edit::Value(
+            parameter.numeric_id(),
+            parameter.plain(normalized),
+        ));
+        // The main thread's call sees whether the plugin is active and its latency changed, before it asks to be
+        // restarted.
+        if parameter.changes_latency() {
+            self.host.request_callback();
+        }
+    }
+
+    fn end(&self, index: usize) {
+        if let Some(parameter) = self.parameters.info(index) {
+            self.send(Edit::End(parameter.numeric_id()));
+        }
+    }
+
+    fn resize(&self, _width: f64, _height: f64) -> bool {
+        false
+    }
 }
 
 /// Both ends of the queue.
@@ -67,5 +129,59 @@ impl Edits {
                 Edit::End(id) => output.try_push(ParamGestureEndEvent::new(0, ClapId::new(id))),
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clack_plugin::events::UnknownEvent;
+    use clack_plugin::events::io::EventBuffer;
+    use clack_plugin::events::spaces::CoreEventSpace;
+    use clack_plugin::plugin::PluginMainThread;
+
+    use crate::errors::TEST_PANICS;
+    use crate::testing::{GAIN, Remote, with_main_thread};
+
+    /// The edits sent, as their kind, their parameter's id and a value.
+    fn sent(buffer: &EventBuffer) -> Vec<(&'static str, u32, f64)> {
+        buffer
+            .iter()
+            .filter_map(UnknownEvent::as_core_event)
+            .filter_map(|event| match event {
+                CoreEventSpace::ParamGestureBegin(begin) => {
+                    Some(("begin", begin.param_id()?.get(), 0.0))
+                }
+                CoreEventSpace::ParamValue(value) => {
+                    Some(("value", value.param_id()?.get(), value.value()))
+                }
+                CoreEventSpace::ParamGestureEnd(end) => Some(("end", end.param_id()?.get(), 0.0)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_plugin_s_edits_are_queued_as_the_host_calls_it_back_without_an_editor() {
+        with_main_thread::<Remote, _>(|main_thread| {
+            let edits = main_thread
+                .shared
+                .instance
+                .plugin
+                .edits
+                .get()
+                .cloned()
+                .expect(TEST_PANICS);
+            edits.edit(0usize, 0.5);
+            let mut buffer = EventBuffer::new();
+            main_thread.shared.edits.send(&mut buffer.as_output());
+            assert!(sent(&buffer).is_empty(), "not before the host's call");
+            main_thread.on_main_thread();
+            main_thread.shared.edits.send(&mut buffer.as_output());
+            let id = GAIN[0].numeric_id();
+            assert_eq!(
+                sent(&buffer),
+                [("begin", id, 0.0), ("value", id, 0.5), ("end", id, 0.0)]
+            );
+        });
     }
 }

@@ -171,7 +171,9 @@ impl<P: ClapPlugin> PluginPresetLoadImpl for MainThread<'_, P> {
             Location::File { .. } => None,
         }
         .ok_or(PluginError::Message(errors::PRESET_UNKNOWN))?;
-        self.shared.instance.apply_preset(index);
+        if !self.shared.instance.apply_preset(index) {
+            return Err(PluginError::Message(errors::PRESET_STATE_REFUSED));
+        }
         self.values_changed();
         if let Some(preset_load) = self.host.get_extension::<HostPresetLoad>() {
             preset_load.loaded(&self.host, location, load_key);
@@ -211,5 +213,26 @@ mod tests {
         assert_eq!(preset_index(&PRESETS, Some(c"1")), None);
         assert_eq!(preset_index(&PRESETS, Some(c"loud")), None);
         assert_eq!(preset_index(&PRESETS, None), None);
+    }
+
+    #[test]
+    fn a_preset_whose_bytes_the_plugin_refuses_is_not_loaded() {
+        use crate::testing::{Remote, with_main_thread};
+
+        with_main_thread::<Remote, _>(|main_thread| {
+            let parameters = &main_thread.shared.instance.parameters;
+            assert!(
+                main_thread
+                    .load_from_location(Location::Plugin, Some(c"Newer"))
+                    .is_err()
+            );
+            assert_eq!(parameters.plain(0usize), 0.0);
+            assert!(
+                main_thread
+                    .load_from_location(Location::Plugin, Some(c"Plain"))
+                    .is_ok()
+            );
+            assert_eq!(parameters.plain(0usize), 0.25);
+        });
     }
 }

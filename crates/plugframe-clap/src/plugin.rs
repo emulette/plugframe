@@ -33,7 +33,7 @@ use plugframe::wrapper::{Instance, Kind, Shape};
 use plugframe::{Layout, Notice, ProcessMode, logging};
 
 use crate::ClapPlugin;
-use crate::edits::Edits;
+use crate::edits::{Edits, Queued};
 use crate::gui::Gui;
 use crate::notices::Waking;
 use crate::ports;
@@ -209,11 +209,18 @@ pub struct MainThread<'a, P: ClapPlugin> {
 }
 
 impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P> {
-    /// The host's call on its main thread, which a notice of the plugin's or a change of a parameter that changes the
-    /// latency asked for: an active plugin whose latency changed asks to be restarted, and the host marks a changed
-    /// state as not saved.
+    /// The host's call on its main thread, which a notice of the plugin's, an edit through its `ParameterEdits` or a
+    /// change of a parameter that changes the latency asked for: the plugin's edits are queued for the host, as the
+    /// editor's are, an active plugin whose latency changed asks to be restarted, and the host marks a changed state as
+    /// not saved.
     fn on_main_thread(&self) {
         let notices = self.shared.instance.take_notices();
+        self.shared.instance.take_edits(&Queued {
+            parameters: &self.shared.instance.parameters,
+            edits: &self.shared.edits,
+            params: self.params,
+            host: self.host.shared(),
+        });
         self.restart_if_latency_changed();
         if notices.contains(Notice::State)
             && let Some(state) = &self.state

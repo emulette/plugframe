@@ -22,7 +22,7 @@ use clack_plugin::plugin::PluginError;
 use plugframe::{Editor, HostEdits, OpenEditor, Parameters, ParentWindow, ResizeLimits};
 
 use crate::ClapPlugin;
-use crate::edits::{Edit, Edits};
+use crate::edits::{Edits, Queued};
 use crate::errors;
 use crate::plugin::MainThread;
 
@@ -253,44 +253,28 @@ struct GuiHost {
 }
 
 impl GuiHost {
-    /// Queues `edit` and asks the host to take it.
-    fn send(&self, edit: Edit) {
-        if !self.edits.push(edit) {
-            log::warn!("{}", errors::EDITS_FULL);
-        }
-        if let Some(params) = &self.params {
-            params.request_flush(&self.host);
+    /// What queues the editor's edits for the host.
+    fn queued(&self) -> Queued<'_> {
+        Queued {
+            parameters: &self.parameters,
+            edits: &self.edits,
+            params: self.params,
+            host: self.host,
         }
     }
 }
 
 impl HostEdits for GuiHost {
     fn begin(&self, index: usize) {
-        if let Some(parameter) = self.parameters.info(index) {
-            self.send(Edit::Begin(parameter.numeric_id()));
-        }
+        self.queued().begin(index);
     }
 
-    /// CLAP hosts take plain values.
     fn perform(&self, index: usize, normalized: f64) {
-        let Some(parameter) = self.parameters.info(index) else {
-            return;
-        };
-        self.send(Edit::Value(
-            parameter.numeric_id(),
-            parameter.plain(normalized),
-        ));
-        // The main thread's call sees whether the plugin is active and its latency changed, before it asks to be
-        // restarted.
-        if parameter.changes_latency() {
-            self.host.request_callback();
-        }
+        self.queued().perform(index, normalized);
     }
 
     fn end(&self, index: usize) {
-        if let Some(parameter) = self.parameters.info(index) {
-            self.send(Edit::End(parameter.numeric_id()));
-        }
+        self.queued().end(index);
     }
 
     fn resize(&self, width: f64, height: f64) -> bool {
