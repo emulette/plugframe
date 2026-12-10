@@ -1,11 +1,8 @@
 //! The MIDI effect probe before the instrument probe in a chain: what the MIDI effect sends, which the test reads from
 //! its slot, plays the instrument.
 
-use plugframe::Plugin;
-use plugframe_probe_midi::{ProbeMidi, TRANSPOSE};
-
 use plugframe_test_host::plughost::{Event, Layout};
-use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted};
+use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, errors};
 
 use crate::instrument::{self, assert_levels, events, level, levels};
 
@@ -27,15 +24,29 @@ fn chain(format: Format) -> Hosted {
     plugin
 }
 
-/// Sets the MIDI effect's `index`th parameter to `normalized`.
-fn set_midi(plugin: &mut Hosted, index: usize, normalized: f64) {
-    plugin.set(ProbeMidi::PARAMETERS[index].numeric_id(), normalized);
+/// Transposes the MIDI effect's notes by `semitones`. The test reads its Transpose from the bundle instead of linking
+/// the MIDI probe's crate, whose plugin entry points would clash with the instrument's in the test's executable.
+fn transpose(plugin: &mut Hosted, semitones: i32) {
+    let (info, _) = plugin
+        .chain
+        .parameters(0)
+        .expect(errors::PLUGIN_LOADS)
+        .into_iter()
+        .find(|(info, _)| info.title == "Transpose")
+        .expect(errors::PARAMETER_LISTED);
+    let normalized = plugin
+        .chain
+        .parameter_from_text(0, info.id, &semitones.to_string())
+        .expect(errors::PARAMETER_TEXT);
+    plugin
+        .chain
+        .set_parameter(0, info.id, normalized)
+        .expect(errors::PARAMETER_SETS);
 }
 
 pub fn a_midi_effect_s_notes_play_the_instrument_after_it(format: Format) {
     let mut plugin = chain(format);
-    let transpose = &ProbeMidi::PARAMETERS[TRANSPOSE.index()];
-    set_midi(&mut plugin, TRANSPOSE.index(), transpose.normalized(12.0));
+    transpose(&mut plugin, 12);
     let played = events(&[
         Event::note_on(10, 0, 60, 127),
         Event::note_off(600, 0, 60, 0),
