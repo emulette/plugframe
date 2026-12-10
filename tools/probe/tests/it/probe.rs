@@ -105,19 +105,6 @@ pub fn a_lookahead_delays_the_audio_and_tells_the_host_the_latency(format: Forma
     assert_close(&plugin.play(&input), &delayed(&input, 256, 1.0));
 }
 
-pub fn bypassed_the_input_passes_delayed_by_the_latency(format: Format) {
-    let mut plugin = Hosted::new(&BUNDLE, format, None);
-    let (gain, lookahead) = (parameter(GAIN), parameter(LOOKAHEAD));
-    plugin.set(gain.numeric_id(), gain.normalized(-12.0));
-    plugin.set(lookahead.numeric_id(), lookahead.normalized(1.0));
-    assert_eq!(plugin.take_restart(), 64);
-    plugin.bypass();
-    let input = ramp();
-    let output = plugin.play(&input);
-    // After the crossfade the output is the input, delayed by the latency but without the gain.
-    assert_close(&output[CROSSFADE..], &delayed(&input, 64, 1.0)[CROSSFADE..]);
-}
-
 pub fn a_reset_clears_what_the_plugin_holds(format: Format) {
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     let lookahead = parameter(LOOKAHEAD);

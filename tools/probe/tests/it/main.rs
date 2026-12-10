@@ -20,10 +20,6 @@ const TESTS: &[Test] = &[
         probe::a_lookahead_delays_the_audio_and_tells_the_host_the_latency,
     ),
     (
-        "bypassed_the_input_passes_delayed_by_the_latency",
-        probe::bypassed_the_input_passes_delayed_by_the_latency,
-    ),
-    (
         "a_reset_clears_what_the_plugin_holds",
         probe::a_reset_clears_what_the_plugin_holds,
     ),

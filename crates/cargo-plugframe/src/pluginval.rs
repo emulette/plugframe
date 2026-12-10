@@ -32,9 +32,13 @@ const EXECUTABLE: &str = "pluginval.exe";
 
 /// Runs pluginval on the plugin at `plugin`; an error unless every test passes.
 pub(crate) fn validate(package: &Package, plugin: &Path) -> Result<(), String> {
-    let pluginval = fetch(package)?;
+    let mut pluginval = Command::new(fetch(package)?);
+    // macOS's App Nap throttles pluginval while none of its windows is in front, as in CI or behind a terminal, and its
+    // editor tests then take several times as long. These arguments turn App Nap off for this process alone.
+    #[cfg(target_os = "macos")]
+    pluginval.args(["-NSAppSleepDisabled", "YES"]);
     command::run(
-        Command::new(pluginval)
+        pluginval
             .args(["--strictness-level", STRICTNESS, "--validate"])
             .arg(plugin),
         errors::PLUGINVAL_FAILED,

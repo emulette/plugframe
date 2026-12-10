@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `cargo plugframe validate` and `validate-au` run pluginval on macOS with App Nap off, so that its editor tests no longer take several times as long while none of its windows is in front, as in CI or behind a terminal.
+
 ## [0.2.1] - 2026-12-09
 
 ### Added

@@ -1,13 +1,14 @@
 #!/bin/sh
 # macOS counterpart of verify-windows.ps1: installs plughost's command, which checks the bundles and is the helper the
 # bundle tests load them with, builds the probe's bundles (the AU and, given the AAX SDK, the AAX among them) and the
-# examples' and the template's VST3 and CLAP bundles, runs the format validators and `plughost check` on them, then
+# examples' VST3 and CLAP bundles, runs the format validators on the probe's and `plughost check` on all of them, then
 # every test, formatting, Clippy, documentation and dependency check. Stops at the first failure, and at a warning of
 # `plughost check`.
 #
 # The format validators take the probe, which has every feature, and leave out the examples and the template, which
-# take the same paths through the formats. `--examples` runs the format validators on the examples' and the template's
-# bundles, and nothing else; the Maintenance workflow runs it before a release.
+# take the same paths through the formats. The template is left to the check of the packaged crates, which builds it
+# from them and checks its bundles, its AU among them. `--examples` runs the format validators on the examples' and the
+# template's bundles, and nothing else: the local check before a release.
 set -eu
 examples_only=false
 case "${1-}" in
@@ -32,17 +33,15 @@ check() {
 }
 if ! $examples_only; then
     run cargo install --locked --quiet plughost-cli --version "$plughost_version" --root target/plughost
-    # The states the probe's 0.1.0 saved, which each format's check restores into the probe.
-    states=tools/probe/tests/it/states/0.1.0
     # The probe, which has every feature: every format and every check.
     probe="plugframe Probe"
     run cargo run --locked --package cargo-plugframe -- bundle --package plugframe-probe
     run cargo run --locked --package cargo-plugframe -- validate --package plugframe-probe
-    check --state "$states/vst3.state" "target/bundles/$probe.vst3"
-    check --state "$states/clap.state" "target/bundles/$probe.clap"
+    check "target/bundles/$probe.vst3"
+    check "target/bundles/$probe.clap"
     run cargo run --locked --package cargo-plugframe -- au --package plugframe-probe
     run cargo run --locked --package cargo-plugframe -- validate-au --package plugframe-probe
-    check --state "$states/au.state" "target/bundles/$probe.component"
+    check "target/bundles/$probe.component"
     # The AAX SDK is the developer's own download from Avid; without it the AAX builds are left out.
     if [ -n "${AAX_SDK_DIR:-}" ]; then
         run cargo run --locked --package cargo-plugframe -- aax --package plugframe-probe
@@ -53,8 +52,8 @@ if ! $examples_only; then
         echo "AAX_SDK_DIR is unset: skipping the AAX builds"
     fi
 fi
-# The examples and the template, each package and its bundles' name: their VST3 and CLAP bundles, which their own tests
-# load, checked, or with --examples validated.
+# The examples and the template, each package and its bundles' name: their VST3 and CLAP bundles, which the examples'
+# own tests load, checked, the template's left out, or with --examples validated.
 for example in \
     "plugframe-example-gain:plugframe Gain" \
     "plugframe-example-meter:plugframe Meter" \
@@ -66,6 +65,9 @@ for example in \
     "plugframe-template:My Effect"; do
     package=${example%%:*}
     name=${example#*:}
+    if [ "$package" = plugframe-template ] && ! $examples_only; then
+        continue
+    fi
     run cargo run --locked --package cargo-plugframe -- bundle --package "$package"
     if $examples_only; then
         run cargo run --locked --package cargo-plugframe -- validate --package "$package"

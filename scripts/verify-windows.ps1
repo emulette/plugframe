@@ -1,13 +1,11 @@
 #requires -Version 7.0
-# Windows counterpart of verify-macos.sh: installs plughost's command, which checks the bundles and is the
-# helper the bundle tests load them with, builds the probe's bundles (and, given the AAX SDK, its AAX) and the
-# examples' and the template's VST3 and CLAP bundles, runs the format validators and `plughost check` on them, then
-# every test, formatting, Clippy, documentation and dependency check.
-# Stops at the first failure, and at a warning of `plughost check`.
+# Windows counterpart of verify-macos.sh: installs plughost's command, the helper the bundle tests load the bundles
+# with, builds the probe's bundles (and, given the AAX SDK, its AAX) and the examples' VST3 and CLAP bundles, which the
+# tests load, then every test and Clippy check. The format validators, `plughost check`, formatting, documentation and
+# the dependency check are the macOS script's alone. Stops at the first failure.
 #
-# The format validators take the probe, which has every feature, and leave out the examples and the template, which
-# take the same paths through the formats. -Examples runs the format validators on the examples' and the template's
-# bundles, and nothing else; the Maintenance workflow runs it before a release.
+# -Examples runs the format validators on the probe's, the examples' and the template's bundles, and nothing else: the
+# local check before a release.
 param([switch]$Examples)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -21,65 +19,44 @@ function Invoke-Step {
 
 Push-Location $root
 try {
-    # The plughost the bundle tests use; its helpers must be of the same version.
-    $plughostVersion = '0.3.0'
-    $plughost = Join-Path $root 'target/plughost/bin/plughost.exe'
-    function Invoke-Check {
-        param([string[]]$Arguments)
-        Invoke-Step 'python' (@('scripts/plughost_check.py', $plughost) + $Arguments)
-    }
-    if (-not $Examples) {
-        Invoke-Step 'cargo' @('install', '--locked', '--quiet', 'plughost-cli', '--version', $plughostVersion, '--root', 'target/plughost')
-        # The states the probe's 0.1.0 saved, which each format's check restores into the probe.
-        $states = 'tools/probe/tests/it/states/0.1.0'
-        # The probe, which has every feature: every format and every check.
-        $probe = 'plugframe Probe'
-        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', 'plugframe-probe')
-        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'validate', '--package', 'plugframe-probe')
-        Invoke-Check @('--state', "$states/vst3.state", "target/bundles/$probe.vst3")
-        Invoke-Check @('--state', "$states/clap.state", "target/bundles/$probe.clap")
-        # The AAX SDK is the developer's own download from Avid; without it the AAX builds are left out.
-        if ($env:AAX_SDK_DIR) {
-            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-probe')
-            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-analysis')
-            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-ducker')
-            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-lookahead')
-        } else {
-            Write-Output 'AAX_SDK_DIR is unset: skipping the AAX builds'
-        }
-    }
-    # The examples and the template, each package and its bundles' name: their VST3 and CLAP bundles, which their own
-    # tests load, checked, or with -Examples validated.
-    $bundles = @(
-        @('plugframe-example-gain', 'plugframe Gain'),
-        @('plugframe-example-meter', 'plugframe Meter'),
-        @('plugframe-example-lookahead', 'plugframe Lookahead'),
-        @('plugframe-example-analysis', 'plugframe Clips'),
-        @('plugframe-example-ducker', 'plugframe Ducker'),
-        @('plugframe-example-presets', 'plugframe Presets'),
-        @('plugframe-example-window', 'plugframe Window'),
-        @('plugframe-template', 'My Effect')
+    # The packages whose bundles the tests load, or with -Examples are validated, the template's only then.
+    $packages = @(
+        'plugframe-probe',
+        'plugframe-example-gain',
+        'plugframe-example-meter',
+        'plugframe-example-lookahead',
+        'plugframe-example-analysis',
+        'plugframe-example-ducker',
+        'plugframe-example-presets',
+        'plugframe-example-window',
+        'plugframe-template'
     )
-    foreach ($example in $bundles) {
-        $package, $name = $example
-        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package)
-        if ($Examples) {
-            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'validate', '--package', $package)
-        } else {
-            Invoke-Check @("target/bundles/$name.vst3")
-            Invoke-Check @("target/bundles/$name.clap")
-        }
-    }
     if ($Examples) {
+        foreach ($package in $packages) {
+            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package)
+            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'validate', '--package', $package)
+        }
         exit 0
     }
+    # The plughost the bundle tests use; its helpers must be of the same version.
+    $plughostVersion = '0.3.0'
+    Invoke-Step 'cargo' @('install', '--locked', '--quiet', 'plughost-cli', '--version', $plughostVersion, '--root', 'target/plughost')
+    foreach ($package in $packages) {
+        if ($package -ne 'plugframe-template') {
+            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package)
+        }
+    }
+    # The AAX SDK is the developer's own download from Avid; without it the AAX builds are left out.
+    if ($env:AAX_SDK_DIR) {
+        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-probe')
+        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-analysis')
+        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-ducker')
+        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-lookahead')
+    } else {
+        Write-Output 'AAX_SDK_DIR is unset: skipping the AAX builds'
+    }
     Invoke-Step 'cargo' @('test', '--workspace', '--locked')
-    Invoke-Step 'cargo' @('fmt', '--all', '--', '--check')
     Invoke-Step 'cargo' @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
-    $env:RUSTDOCFLAGS = '-D warnings'
-    Invoke-Step 'cargo' @('doc', '--workspace', '--no-deps', '--locked')
-    Remove-Item Env:RUSTDOCFLAGS
-    Invoke-Step 'cargo' @('deny', '--locked', '--all-features', 'check', 'licenses', 'bans', 'sources')
 }
 finally {
     Pop-Location
