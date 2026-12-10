@@ -46,7 +46,7 @@
 // - Offline rendering comes as a property the SDK does not handle.
 // - The class info holds plugframe's state under a key of its own: AU has one state for sessions and presets alike.
 // - The editor's view comes from a view factory class the Rust side registers; a private property gives the view the
-//   unit's instance.
+//   unit's instance. A plugin without an editor has no Cocoa UI property, so that its host shows its own view.
 // - The Rust side refuses an instance whose plugin's buses and MIDI make it another kind than the bundle's, so that
 //   the host fails to open the unit.
 
@@ -607,6 +607,9 @@ public:
 					outWritable = true;
 					return noErr;
 				case kAudioUnitProperty_CocoaUI:
+					// A host that finds the property opens a view, which a plugin without an editor leaves empty.
+					if (!plugframe_has_editor(mPlugin))
+						return kAudioUnitErr_InvalidProperty;
 					outDataSize = sizeof(AudioUnitCocoaViewInfo);
 					outWritable = false;
 					return noErr;
@@ -661,6 +664,8 @@ public:
 				}
 				case kAudioUnitProperty_CocoaUI:
 				{
+					if (!plugframe_has_editor(mPlugin))
+						return kAudioUnitErr_InvalidProperty;
 					const PfCocoaView view = plugframe_au_cocoa_view();
 					if (!view.bundle || !view.class_name)
 						return kAudioUnitErr_InvalidProperty;

@@ -346,6 +346,8 @@ bool plugframe_render_begin(const PfPlugin* plugin, double sample_rate, uint32_t
 bool plugframe_render(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels,
                       int64_t location, uint32_t frames);
 
+/// Whether the plugin has an editor, which it makes the first time; on the host's main thread.
+bool plugframe_has_editor(const PfPlugin* plugin);
 /// The size the plugin's editor opens at; zero for a plugin without one.
 PfSize plugframe_editor_size(const PfPlugin* plugin);
 /// Opens the editor in parent, an NSView on macOS, an HWND on Windows; null for a plugin without one or one that did not

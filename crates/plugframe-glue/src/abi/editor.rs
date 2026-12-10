@@ -47,6 +47,19 @@ pub struct PfEditor {
     pub(crate) _open: Box<dyn OpenEditor>,
 }
 
+/// Whether the plugin has an editor, which it makes the first time; on the host's main thread.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_has_editor(plugin: *const PfPlugin) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { &*plugin }.with_editor(|_| ()).is_some()
+    })
+}
+
 /// The size the plugin's editor opens at; zero for a plugin without one.
 ///
 /// # Safety
