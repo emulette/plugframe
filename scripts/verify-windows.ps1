@@ -50,7 +50,7 @@ try {
     }
     # The examples and the template, each package and its bundles' name: their VST3 and CLAP bundles, which their own
     # tests load, checked, or with -Examples validated.
-    $examples = @(
+    $bundles = @(
         @('plugframe-example-gain', 'plugframe Gain'),
         @('plugframe-example-meter', 'plugframe Meter'),
         @('plugframe-example-lookahead', 'plugframe Lookahead'),
@@ -60,7 +60,7 @@ try {
         @('plugframe-example-window', 'plugframe Window'),
         @('plugframe-template', 'My Effect')
     )
-    foreach ($example in $examples) {
+    foreach ($example in $bundles) {
         $package, $name = $example
         Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package)
         if ($Examples) {
