@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -25,10 +24,8 @@ jobs:
         include:
           - os: macos-15
             verify: scripts/verify-macos.sh
-            python: python3
           - os: windows-2022
             verify: pwsh -NoProfile -File scripts/verify-windows.ps1
-            python: python
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -38,11 +35,44 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The verify script installs plughost's command, which the bundle tests load the bundles with, and on macOS
+      # cargo-plugframe builds or downloads each format validator, into the target folder the first time each is needed,
+      # outside what rust-cache keeps. Each key is the files that pin the tool's version: the verify scripts and the
+      # toolchain, which cargo installs plughost's command again for when it changes, and the module of cargo-plugframe
+      # that fetches each validator.
+      - name: Cache plughost's command
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/plughost
+          key: plughost-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'scripts/verify-macos.sh', 'scripts/verify-windows.ps1') }}
+      - name: Cache the VST3 validator
+        if: runner.os == 'macOS'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/vst3sdk/build/bin/Release/validator
+          key: vst3-validator-${{ runner.os }}-${{ hashFiles('crates/cargo-plugframe/src/vst3_validator.rs') }}
+      - name: Cache clap-validator
+        if: runner.os == 'macOS'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/clap-validator/*/build/release/clap-validator
+          key: clap-validator-${{ runner.os }}-${{ hashFiles('crates/cargo-plugframe/src/clap_validator.rs') }}
+      - name: Cache pluginval
+        if: runner.os == 'macOS'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/pluginval
+          key: pluginval-${{ runner.os }}-${{ hashFiles('crates/cargo-plugframe/src/pluginval.rs') }}
+      # Formatting and the dependency checks run on macOS alone; cargo-deny checks both platforms' dependencies.
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        if: runner.os == 'macOS'
         with:
           tool: cargo-deny@0.20.2
           fallback: none
+      # A new advisory is news about a dependency, not about the commit, so it is reported without failing the run.
+      - name: Check the dependencies against the advisory database
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: cargo deny --locked --all-features check advisories
       - name: Test, lint, document, check dependencies
         run: ${{ matrix.verify }}
-      - name: Build a plugin from the packaged crates alone
-        run: ${{ matrix.python }} release-tests/package-consumer/run.py

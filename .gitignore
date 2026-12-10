@@ -12,8 +12,4 @@ _netrc
 *.pem
 *.pfx
 
-# cargo-fuzz output; the checked-in seeds live in fuzz/seeds.
-/fuzz/artifacts/
-/fuzz/corpus/
-/fuzz/coverage/
 __pycache__/

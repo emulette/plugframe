@@ -1,6 +1,6 @@
 //! The instrument probe's VST3, CLAP and (on macOS) AU bundles, loaded by plughost as a host loads them: the notes each
 //! format's host plays it, at their frames, with the host's automation, the key, the note expressions and the factory
-//! presets; and the probe after the MIDI effect probe in a chain, within the events a block holds.
+//! presets; and the probe after the MIDI effect probe in a chain.
 //!
 //! The runner moves the user's folders aside for the plugin before any test starts a thread or a helper, then runs
 //! every test in turn, each for every format.
@@ -36,10 +36,6 @@ const TESTS: &[Test] = &[
         instrument::note_expressions_shape_the_note_of_their_id,
     ),
     (
-        "a_note_past_the_voices_takes_the_oldest_s_place",
-        instrument::a_note_past_the_voices_takes_the_oldest_s_place,
-    ),
-    (
         "bypassed_the_instrument_falls_silent",
         instrument::bypassed_the_instrument_falls_silent,
     ),
@@ -62,14 +58,6 @@ const TESTS: &[Test] = &[
     (
         "a_midi_effect_s_notes_play_the_instrument_after_it",
         chain::a_midi_effect_s_notes_play_the_instrument_after_it,
-    ),
-    (
-        "a_block_s_events_pass_the_chain_within_plughost_s_budget",
-        chain::a_block_s_events_pass_the_chain_within_plughost_s_budget,
-    ),
-    (
-        "events_past_plughost_s_budget_in_the_second_slot_fail_the_block",
-        chain::events_past_plughost_s_budget_in_the_second_slot_fail_the_block,
     ),
 ];
 

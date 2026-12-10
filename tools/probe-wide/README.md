@@ -34,28 +34,8 @@ PROBE_WIDE_BANDS=0 cargo test --release -p plugframe-probe-wide --test measure
 ```
 
 The test refuses bundles of other bands than its own build's. It measures in each format through plughost, and in
-plugframe's `TestHost`, in its own process: each time once to warm up, then 9 times, and prints the least and the
-median. `plughost check`'s time is that of the command, once to warm up, then 5 times. Windows 11, release bundles; the
-least, then the median. Two runs of the measurements minutes apart differed by up to a fifth.
-
-| | VST3, 487 | VST3, 7 | CLAP, 487 | CLAP, 7 | AU |
-| --- | --- | --- | --- | --- | --- |
-| Found (a VST3 scan) | 52, 54 ms | 49, 51 ms | 0.1 ms | 0.1 ms | not measured (no macOS) |
-| Found, loaded and prepared | 101, 104 ms | 99, 104 ms | 49, 52 ms | 42, 43 ms | not measured |
-| Parameters listed | 2,568 in 1.1, 1.2 ms | 2,088 in 0.9, 1.0 ms | 488 in 0.2, 0.2 ms | 8 in 0.0 ms | not measured |
-| State as plughost writes it | 9,063 bytes | 291 bytes | 9,043 bytes | 271 bytes | not measured |
-| State restored | 4.3, 4.9 ms | 3.3, 3.6 ms | 1.0, 1.1 ms | 0.3, 0.4 ms | not measured |
-| A block of 512 frames | 45, 47 µs | 45, 46 µs | 48, 50 µs | 36, 38 µs | not measured |
-| A block of 512 frames, each parameter changed once in it | 248, 255 µs | 48, 52 µs | 168, 176 µs | 39, 45 µs | not measured |
-| `plughost check` | 1,017, 1,055 ms | 843, 934 ms | 873, 890 ms | 798, 834 ms | not measured |
-
-Saving the state takes 0.1 ms or less in each. VST3 hides 130 parameters a channel that map the host's controllers,
-pressure and pitch bend (`IMidiMapping`), 2,080 in all, for every plugin that takes MIDI, with or without its bands. A
-block's cost grows with the changes the host gives in it, not with the parameters the plugin has: the bands, unchanged,
-cost a block no more than the run to run spread. In `TestHost`, which processes in this process without a host's
-work, a block of 512 frames takes 10.8, 11.3 µs with the bands and 10.2, 10.5 µs without: the values plugframe copies
-for each block cost no more than that spread either. Split 32 times, the most a block is split (`MAX_SPLITS`), by
-changes at its first frames, it takes 15.6, 16.6 µs and 12.7, 12.9 µs.
+plugframe's `TestHost`, and prints the least and the median of its runs. The bands cost a block no more than the spread
+from run to run: a block's cost grows with the changes the host gives in it, not with the parameters the plugin has.
 
 AAX: the build's page table gives each parameter, the bypass among them, a page of its own, 488 pages, which Pro
 Tools' control surfaces page through. The AAX Validator is not available here: the AAX plugin was built, not validated

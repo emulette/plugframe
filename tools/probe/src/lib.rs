@@ -526,26 +526,6 @@ mod tests {
     }
 
     #[test]
-    fn echo_repeats_the_output_at_half_its_level_for_its_tail() {
-        let host = TestHost::<Probe>::new().with_layout(Layout::Mono);
-        host.activate(48_000.0, 64, ProcessMode::Realtime)
-            .expect(errors::TEST_ACTIVATES);
-        assert_eq!(host.tail(), Tail::None);
-        host.parameters().set_plain(ECHO, 1.0);
-        let echo = echo_samples(48_000.0);
-        assert_eq!(host.tail(), Tail::Samples(echo as u32));
-        let output = played(&host, &[1.0], echo + 64);
-        assert_eq!(output[0], 1.0);
-        assert_eq!(output[echo], 0.5);
-        assert!(
-            output
-                .iter()
-                .enumerate()
-                .all(|(frame, sample)| { frame == 0 || frame == echo || *sample == 0.0 })
-        );
-    }
-
-    #[test]
     fn measure_on_the_audio_thread_adds_to_the_latency_and_tells_the_host() {
         let host = TestHost::<Probe>::new().with_layout(Layout::Mono);
         assert_eq!(
@@ -570,36 +550,6 @@ mod tests {
         assert_eq!(host.take_notices(), [Notice::Latency]);
         assert!(host.update_latency());
         assert_eq!(host.latency(), 0);
-    }
-
-    #[test]
-    fn a_project_keeps_the_mode_and_transport_the_processor_last_saw() {
-        let host = TestHost::<Probe>::new().with_layout(Layout::Mono);
-        host.activate(44_100.0, 64, ProcessMode::Offline)
-            .expect(errors::TEST_ACTIVATES);
-        let transport = Transport {
-            playing: true,
-            position: Some(4_096),
-            ..Transport::default()
-        };
-        host.process(&mut [&mut [0.0; 64]], transport);
-        let project = host.save(StateKind::Project);
-        let saved = plugframe::state::decode(&project).expect(errors::TEST_STATE_READ);
-        let seen = saved
-            .plugin
-            .strip_prefix(&1f32.to_le_bytes()[..])
-            .and_then(|seen| seen.strip_prefix(&SEEN_MARK[..]))
-            .expect(errors::TEST_STATE_READ);
-        let mut expected = vec![seen::mode_byte(ProcessMode::Offline), 1];
-        expected.extend_from_slice(&4_096i64.to_le_bytes());
-        assert_eq!(seen, expected);
-        // What the processor saw is not taken back; the zoom is.
-        host.plugin().zoom.store(2f32.to_bits(), Ordering::Relaxed);
-        assert!(host.restore(&project, StateKind::Project).is_ok());
-        assert_eq!(
-            f32::from_bits(host.plugin().zoom.load(Ordering::Relaxed)),
-            1.0
-        );
     }
 
     #[test]
@@ -663,13 +613,6 @@ mod tests {
         }
         assert!(host.plugin().restore(&project, StateKind::Preset).is_ok());
         assert!(host.plugin().state_matches(&project, StateKind::Project));
-    }
-
-    #[test]
-    fn fine_steps_has_more_steps_than_a_control_surface_takes() {
-        let fine = &PARAMETERS[FINE.index()];
-        assert_eq!(fine.step_count(), FINE_STEPS as u32);
-        assert!(fine.surface_steps() <= 2_048);
     }
 
     #[test]

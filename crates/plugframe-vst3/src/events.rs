@@ -1934,8 +1934,8 @@ mod tests {
                     (midi::FIRST_ID + 1, vec![(middle, 0.5)]),
                 ]);
                 let given = list(vec![
-                    host_event(0, kNoteOnEvent, note_on(60, 1.0, 1)),
-                    host_event(last, kNoteOffEvent, note_off(60, 1)),
+                    host_event(0, enums::as_u32(kNoteOnEvent), note_on(60, 1.0, 1)),
+                    host_event(last, enums::as_u32(kNoteOffEvent), note_off(60, 1)),
                 ])
                 .to_com_ptr::<IEventList>()
                 .expect(errors::VST3_INTERFACE);

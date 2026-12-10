@@ -9,8 +9,6 @@ readme.workspace = true
 repository.workspace = true
 keywords = ["audio", "plugin", "vst3", "clap", "aax"]
 categories = ["multimedia::audio"]
-# The fuzz seeds' test reads the repository's fuzz/seeds, which the package does not carry.
-exclude = ["tests/seeds.rs"]
 
 # plugframe builds for macOS on Apple Silicon and Windows x64 alone.
 [package.metadata.docs.rs]

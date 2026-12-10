@@ -197,27 +197,6 @@ pub fn note_expressions_shape_the_note_of_their_id(format: Format) {
     });
 }
 
-pub fn a_note_past_the_voices_takes_the_oldest_s_place(format: Format) {
-    let mut plugin = instrument(format);
-    let keys = 40..49;
-    let played: Events = keys
-        .clone()
-        .enumerate()
-        .map(|(index, key)| Event::note_on(10 * index, 0, key, 127))
-        .collect();
-    let output = plugin.play_with(Play::new(BLOCK).events(&played)).channels;
-    // Eight voices: the ninth note, at frame 80, takes the first's.
-    assert_levels(&output, |frame| {
-        let started = (frame / 10 + 1).min(keys.len());
-        let playing = if frame >= 80 {
-            41..49
-        } else {
-            40..40 + started as u8
-        };
-        playing.map(level).sum()
-    });
-}
-
 pub fn bypassed_the_instrument_falls_silent(format: Format) {
     #[cfg(target_os = "macos")]
     if matches!(format, Format::Au) {

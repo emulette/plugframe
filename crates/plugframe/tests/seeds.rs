@@ -1,20 +1,20 @@
-//! The fuzz seeds (`fuzz/seeds`), the inputs of each kind that parse, read as the fuzz targets read them: every state
-//! seed decodes, every settings seed reads back as itself from the text it writes,
-//! and each seed parses to what it holds. A seed kept from a failure the fuzzing found is checked here from then on.
+//! The parser seeds (`tests/fixtures/seeds`), inputs of each kind that parse: every state seed decodes, every settings
+//! seed reads back as itself from the text it writes, and each seed parses to what it holds. A seed kept from a failure
+//! is checked here from then on.
 
 use std::fs;
 use std::path::PathBuf;
 
 use plugframe::{Settings, state};
 
-const SEEDS_READ: &str = "the fuzz seeds are in the repository's fuzz/seeds";
+const SEEDS_READ: &str = "the parser seeds are in tests/fixtures/seeds";
 const SEED_DECODES: &str = "a state seed decodes";
-const SEED_KEPT: &str = "the seed the test names is among the fuzz seeds";
+const SEED_KEPT: &str = "the seed the test names is among the parser seeds";
 
-/// Each seed of the fuzz target `target`, by file name, with its bytes, in the order of their names.
+/// Each seed of the parser `target`, by file name, with its bytes, in the order of their names.
 fn seeds(target: &str) -> Vec<(String, Vec<u8>)> {
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fuzz/seeds")
+        .join("tests/fixtures/seeds")
         .join(target);
     let mut seeds: Vec<(String, Vec<u8>)> = fs::read_dir(folder)
         .expect(SEEDS_READ)

@@ -1,16 +1,17 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directories:
-      - /
-      # The template's CI, which each plugin made from it copies.
-      - /template/.github/workflows
+    directory: /
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    groups:
+      github-actions:
+        patterns: ["*"]
 
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    groups:
+      cargo:
+        patterns: ["*"]
