@@ -1,0 +1,79 @@
+name: Sanitizers
+
+# Nightly, and on demand: the crates' tests under AddressSanitizer and ThreadSanitizer, and each fuzz target for a
+# bounded time. Both take nightly Rust, an input we do not control, so they run on a schedule rather than on each push.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sanitizers
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  tests:
+    name: Tests with the ${{ matrix.sanitizer }} sanitizer
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, thread]
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      RUSTUP_TOOLCHAIN: nightly
+      SANITIZER: ${{ matrix.sanitizer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install nightly with the standard library's source
+        run: rustup toolchain install nightly --profile minimal --component rust-src
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.sanitizer }}
+      # The crates' unit and integration tests; doc tests are left out, as rustdoc takes flags of its own. `--target`
+      # keeps the sanitizer off build scripts and procedural macros, which run on the host. ThreadSanitizer takes a
+      # standard library built with it (`-Zbuild-std`): it reports the synchronization of one built without as races.
+      - name: Test the crates
+        run: |
+          build_std=
+          if [ "$SANITIZER" = thread ]; then
+            build_std=-Zbuild-std
+          fi
+          RUSTFLAGS="-Zsanitizer=$SANITIZER" cargo test $build_std --locked --lib --tests --bins \
+            --target aarch64-apple-darwin
+
+  fuzz:
+    name: Parser fuzzing with AddressSanitizer, ten minutes a target
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install nightly and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --version 0.13.2 --locked
+      - name: Fuzz each parser for ten minutes
+        working-directory: fuzz
+        run: |
+          for target in state settings; do
+            mkdir -p "corpus/$target"
+            cargo +nightly fuzz run "$target" "corpus/$target" "seeds/$target" -- \
+              -max_total_time=600 -max_len=65536 -rss_limit_mb=2048
+          done
+      - name: Preserve failing fuzz inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: parser-fuzz-failures
+          path: fuzz/artifacts
+          if-no-files-found: ignore
