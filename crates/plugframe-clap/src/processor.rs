@@ -203,7 +203,9 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
                 taken += 1;
             }
         }
-        let frames = buffers[..taken].first().map_or(0, |channel| channel.len());
+        let frames = buffers[..taken]
+            .first()
+            .map_or(frames, |channel| channel.len());
         self.run(frames, &mut buffers[..taken], process, events);
         Ok(true)
     }
