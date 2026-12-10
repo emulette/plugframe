@@ -824,7 +824,9 @@ public:
 		TakeValues(false);
 		if (result != noErr)
 			return result;
-		return restored == PF_RESTORED_ALL ? noErr : kAudioUnitErr_InvalidPropertyValue;
+		if (restored != PF_RESTORED_ALL)
+			return kAudioUnitErr_InvalidPropertyValue;
+		return noErr;
 	}
 
 	/// The plugin's factory presets, for the host's preset menu; none is no property.
