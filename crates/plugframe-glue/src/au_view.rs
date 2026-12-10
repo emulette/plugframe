@@ -365,7 +365,9 @@ impl HostEdits for UnitHost {
 
     fn perform(&self, index: usize, normalized: f64) {
         if index == self.parameters.bypass_index() {
-            let bypassed = u32::from(self.parameters.bypassed());
+            // The value told, not the parameter's: a render sets the parameter to the unit's bypass property until
+            // this sets it.
+            let bypassed = u32::from(normalized >= 0.5);
             // SAFETY: the unit outlives its view, and lives at each edit `plugframe_au_take_edits` tells; the property
             // takes the `UInt32` given, of its size.
             unsafe {
