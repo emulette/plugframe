@@ -360,8 +360,7 @@ impl Processor for InstrumentProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
         self.marked
             .store(u32::from(block.value(MARK)), Ordering::Relaxed);
-        let gain = 10f32.powf(block.value(GAIN) as f32 / 20.0)
-            * f32::from_bits(self.level.load(Ordering::Relaxed));
+        let gain = 10f32.powf(block.value(GAIN) as f32 / 20.0);
         let level = block.value(SHAPE) == SHAPE_LEVEL;
         let key = block
             .key()
@@ -375,7 +374,9 @@ impl Processor for InstrumentProcessor {
             while let Some(event) = events.next_if(|event| event.offset <= frame) {
                 self.take(event.message);
             }
-            let sample = gain * self.next(level);
+            // The quiet controller changes the level at its frame.
+            let sample =
+                gain * f32::from_bits(self.level.load(Ordering::Relaxed)) * self.next(level);
             for (index, channel) in channels.iter_mut().enumerate() {
                 let keyed = key
                     .get(index.min(key.len().saturating_sub(1)))

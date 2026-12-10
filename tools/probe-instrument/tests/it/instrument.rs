@@ -372,13 +372,24 @@ pub fn a_setting_changed_outside_the_editor_marks_the_state_changed(format: Form
         !before.contains(&ParameterEvent::Dirty { dirty: true }),
         "{before:?}"
     );
-    // The processor sets the state's level and tells the host at the change that turns the quiet controller on.
-    let turned_on = events(&[Event::control_change(0, 0, QUIET_CONTROLLER, 127)]);
-    plugin.play_with(Play::new(BLOCK).events(&turned_on));
+    // The processor sets the state's level and tells the host at the change that turns the quiet controller on: the
+    // output falls from that frame.
+    let turned_on = events(&[
+        Event::note_on(0, 0, 60, 127),
+        Event::control_change(100, 0, QUIET_CONTROLLER, 127),
+        Event::note_off(BLOCK - 1, 0, 60, 0),
+    ]);
+    let output = plugin.play_with(Play::new(BLOCK).events(&turned_on));
+    let edited = level(60) * gain(REMOTE_GAIN);
+    assert_levels(&output.channels, |frame| match frame {
+        0..100 => edited,
+        _ if frame < BLOCK - 1 => edited * QUIET_LEVEL,
+        _ => 0.0,
+    });
     told(&mut plugin, |events| {
         events.contains(&ParameterEvent::Dirty { dirty: true })
     });
-    let expected = level(60) * gain(REMOTE_GAIN) * QUIET_LEVEL;
+    let expected = edited * QUIET_LEVEL;
     let actual = middle_c(&mut plugin);
     assert!(
         (actual - expected).abs() < 1e-6,
