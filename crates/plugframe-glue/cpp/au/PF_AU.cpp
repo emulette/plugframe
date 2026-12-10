@@ -24,8 +24,8 @@
 //   block of no frames; an instrument also gets the notes the host starts and stops through the music device calls, a
 //   note's key its pitch rounded. The unit takes no MIDI 2.0 event lists, so that hosts send it MIDI 1.0 through the
 //   MIDI event and system exclusive calls. A plugin that sends notes and MIDI has one MIDI output, "MIDI Out", and
-//   gives the host the events each render sent through the callback the host set, each packet at its offset in the
-//   render.
+//   gives the host the events each render sent through the callback the host set, each in packets of its own of 256
+//   bytes at most, at its offset in the render.
 // - The parameters are the plugin's, each group of them a clump, without plugframe's host bypass: AU has its own, the
 //   bypass property, which the render passes on, so that the plugin keeps its latency while bypassed. Hosts set and
 //   schedule them through the SDK's global element, which passes each value on to plugframe at the frame of the next
@@ -98,9 +98,12 @@ constexpr size_t cPF_PresetNameBytes = 256;
 /// An infinite tail, as AU has none: an hour.
 constexpr Float64 cPF_InfiniteTailSeconds = 3600.0;
 constexpr size_t cPF_TextCapacity = 256;
-/// The room for the MIDI packets a render sends, in 4-byte words: a block's most events, each in a packet of its own,
-/// and its most system exclusive bytes. A render that sends more is given to the host in more than one list.
-constexpr size_t cPF_PacketListWords = (4096 * 16 + 65536 + 1024) / 4;
+/// The most bytes of a MIDI packet the unit sends: Logic Pro reads no more of one.
+constexpr size_t cPF_PacketBytes = 256;
+/// The room for the MIDI packets a render sends, in 4-byte words: the list's count, a block's most events, each in a
+/// packet of its own, and its most system exclusive bytes, with a packet's header for each part of them. A render that
+/// sends more is given to the host in more than one list.
+constexpr size_t cPF_PacketListWords = (4 + 4096 * 16 + 65536 + 65536 / cPF_PacketBytes * 16) / 4;
 
 /// The input element the key comes in on, for a plugin with a key input: an effect's second, an instrument's only.
 constexpr AudioUnitElement cPF_KeyElement = cPF_Effect ? 1 : 0;
@@ -923,26 +926,32 @@ protected:
 			Process(nullptr, 0, nullptr, 0, 0);
 	}
 
-	/// Puts a MIDI event a block sent at the end of a list, the list given to the host first when it is full; on the
-	/// render thread.
+	/// Puts a MIDI event a block sent at the end of the list, in packets of its own of cPF_PacketBytes at most: a host
+	/// may read each packet as one message, and Logic Pro reads no more of a packet. On the render thread.
 	static void SendEvent(void* context, uint32_t offset, const uint8_t* data, size_t len) noexcept
 	{
-		// A packet's length is 16-bit: a longer message is left out.
-		if (len > UINT16_MAX)
-			return;
 		auto& unit = *static_cast<PF_Unit*>(context);
-		auto* const list = reinterpret_cast<MIDIPacketList*>(unit.mPackets.data());
-		const ByteCount size = unit.mPackets.size() * sizeof(UInt32);
-		MIDIPacket* packet = MIDIPacketListAdd(list, size, unit.mPacket, offset, len, data);
-		if (!packet && list->numPackets > 0)
+		for (size_t sent = 0; sent < len; sent += cPF_PacketBytes)
+			unit.AddPacket(offset, data + sent, std::min(len - sent, cPF_PacketBytes));
+	}
+
+	/// Puts a packet of len bytes at the end of the list, the list given to the host first when it is full; on the
+	/// render thread. MIDIPacketListAdd would join it to the last packet of its time stamp.
+	void AddPacket(uint32_t offset, const uint8_t* data, size_t len) AUSDK_RTSAFE
+	{
+		auto* const list = reinterpret_cast<MIDIPacketList*>(mPackets.data());
+		const auto* const end = reinterpret_cast<const Byte*>(mPackets.data() + mPackets.size());
+		MIDIPacket* packet = list->numPackets == 0 ? &list->packet[0] : MIDIPacketNext(mPacket);
+		if (reinterpret_cast<const Byte*>(packet) + offsetof(MIDIPacket, data) + len > end)
 		{
-			unit.GiveMIDI(*list);
-			unit.mPacket = MIDIPacketListInit(list);
-			packet = MIDIPacketListAdd(list, size, unit.mPacket, offset, len, data);
+			GiveMIDI(*list);
+			packet = MIDIPacketListInit(list);
 		}
-		// An event larger than the list takes is left out.
-		if (packet)
-			unit.mPacket = packet;
+		packet->timeStamp = offset;
+		packet->length = static_cast<UInt16>(len);
+		std::memcpy(packet->data, data, len);
+		list->numPackets++;
+		mPacket = packet;
 	}
 
 	/// Gives the host the MIDI events the block sent, through the callback it set, if any; on the render thread.
