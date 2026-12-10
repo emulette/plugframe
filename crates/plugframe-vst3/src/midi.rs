@@ -9,7 +9,8 @@
 //! A change is an event only where its value is not the one the controller last gave the plugin, its default after a
 //! reset: hosts put a point holding the value before each change at the frame before it, which is no event. A parameter
 //! change cannot say that a controller was sent again at its value, as a pedal pressed again, and the plugin gets it
-//! once. The value the host reads back is the one last given the plugin, or the one it set itself since.
+//! once. A channel mode message, 120 to 127, as All Notes Off, is a command whose value is mostly 0, and each of its
+//! points is an event. The value the host reads back is the one last given the plugin, or the one it set itself since.
 
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
@@ -89,6 +90,12 @@ pub(crate) fn index(id: ParamID) -> Option<usize> {
 /// The controller's parameter at `index` of the block, its id, as hosts list it after the plugin's own.
 pub(crate) fn id_at(index: usize) -> Option<ParamID> {
     (index < COUNT).then(|| FIRST_ID + index as ParamID)
+}
+
+/// Whether `controller` is a channel mode message, 120 to 127, as All Sound Off and All Notes Off: a command, which a
+/// host sends at the value it sent before.
+pub(crate) fn is_mode(controller: u8) -> bool {
+    (120..=127).contains(&controller)
 }
 
 /// Whether `controller` is a channel's pressure.

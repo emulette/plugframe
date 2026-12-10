@@ -199,7 +199,9 @@ impl Incoming {
                     continue;
                 };
                 if let Some(last) = self.values.get_mut(index) {
-                    if midi::message(channel, controller, *last) == Some(message) {
+                    if !midi::is_mode(controller)
+                        && midi::message(channel, controller, *last) == Some(message)
+                    {
                         continue;
                     }
                     *last = value;
@@ -1239,6 +1241,18 @@ mod tests {
             [cc(0, 64, 1.0)],
             "the plugin, reset, gets the value again"
         );
+        let notes_off = midi::id(0, 123).expect(errors::TEST_CONTROLLER_MAPPED);
+        let sound_off = midi::id(0, 120).expect(errors::TEST_CONTROLLER_MAPPED);
+        for _ in 0..2 {
+            assert_eq!(
+                call(
+                    &mut incoming,
+                    vec![(notes_off, vec![(1, 0.0)]), (sound_off, vec![(2, 0.0)])]
+                ),
+                [cc(1, 123, 0.0), cc(2, 120, 0.0)],
+                "a channel mode message is an event at its value each time"
+            );
+        }
     }
 
     #[test]
