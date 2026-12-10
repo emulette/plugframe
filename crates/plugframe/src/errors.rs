@@ -35,6 +35,10 @@ pub(crate) const SIDECHAIN_WITHOUT_AUDIO: &str =
     "a plugin without audio (Buses::NONE) has a key input (SIDECHAIN): it has no audio to key";
 pub(crate) const BUSES_REFUSED: &str = "the plugin does not take the pair of buses, not one of its BUSES, or of its LAYOUTS where it lists none";
 pub(crate) const EVENTS_OVERFLOW: &str = "a block's events do not fit in its room: at most MAX_BLOCK_EVENTS events and MAX_BLOCK_SYSEX bytes of system exclusive data";
+pub(crate) const RENDER_BLOCKS: &str =
+    "the blocks to render in are none, or one of them has no frames";
+pub(crate) const RENDER_LENGTHS: &str =
+    "a channel to render, or of its key, is not as long as the first channel";
 pub(crate) const LAYOUT_REFUSED: &str =
     "the plugin does not take the layout, not one of its LAYOUTS";
 pub(crate) const KEY_LAYOUT_REFUSED: &str = "the plugin does not take the key layout: it has no key input, or the layout is neither mono, stereo nor one of its LAYOUTS, or of its BUSES' inputs and outputs where it lists them";
@@ -52,6 +56,8 @@ pub(crate) const TEST_LOG_OPENS: &str = "the test's log folder can be made";
 pub(crate) const TEST_LOG_READS: &str = "the test's log was written";
 #[cfg(test)]
 pub(crate) const TEST_LAYOUT_REFUSED: &str = "the test plugin has no processor for the layout";
+#[cfg(test)]
+pub(crate) const TEST_INPUT_SOUNDS: &str = "the test's input is not silent";
 #[cfg(test)]
 pub(crate) const TEST_LOCK: &str = "no test thread panicked while holding the lock";
 #[cfg(test)]

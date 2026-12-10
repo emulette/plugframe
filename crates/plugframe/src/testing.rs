@@ -1,6 +1,9 @@
 //! A host for a plugin's tests, without a format: the instance as a format's adapter holds it, set up and processed
 //! block by block as a host does, its editor's context and its state, so that a plugin's tests need no format; and a
-//! host that records what the instance tells it, for an editor's tests.
+//! host that records what the instance tells it, for an editor's tests. A whole signal processed as a host's blocks
+//! of chosen lengths, with its automation at chosen frames (`TestHost::render`), and numbers read from what came out,
+//! how two outputs differ (`compare`), how one settles (`settling`) and how late it follows its input
+//! (`measured_latency`), let a test measure what a plugin gives; whether the numbers pass is the test's to say.
 //!
 //! ```
 //! # use plugframe::{Block, Parameter, Parameters, Plugin, PluginError, Processor, Setup};
@@ -54,9 +57,15 @@ use crate::notifier::Notice;
 use crate::parameters::Parameters;
 use crate::plugin::{Plugin, PluginError, ProcessMode, Processor, Role, StateKind, Tail};
 use crate::preset::Preset;
+mod measure;
+
 #[doc(inline)]
 pub use crate::wrapper::Restored;
 use crate::wrapper::{Active, Instance, MAX_CHANNELS, Processing};
+pub use measure::{
+    BLOCK_LENGTHS, Change, Difference, Latency, SAMPLE_RATES, Settling, compare, measured_latency,
+    settling,
+};
 
 /// What a block processed in spans holds for each: the key's channels, `None` for none, and the main input.
 struct Held<'a> {

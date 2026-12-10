@@ -99,8 +99,13 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   for its crate and the crates in `Plugin::LOG_CRATES`.
 - **Testing.** [`testing::TestHost`](https://docs.rs/plugframe/0.2.1/plugframe/testing/index.html) holds an instance
   as a host does (state round trips, presets, latency, the notices it was given); `testing::RecordingHost` and `Frame::detached` run an
-  editor's update without a window and record what it asked the host for. `audit` counts audio-thread allocations in
-  a test binary.
+  editor's update without a window and record what it asked the host for. `TestHost::render` processes a whole
+  signal in blocks of chosen lengths (`testing::BLOCK_LENGTHS`) with `testing::Change`s at chosen frames;
+  `testing::compare` gives how two outputs differ (bit for bit: how many samples, by at most how much, the first),
+  `testing::settling` the non-finite and subnormal samples of an output and the frame it falls silent from, and
+  `testing::measured_latency` the delay at which an output is most like its input. They give numbers, not verdicts.
+  `testing::SAMPLE_RATES` lists the common rates; `activate` again sets an instance up at another. `audit` counts
+  audio-thread allocations in a test binary.
 
 ## Editors
 
