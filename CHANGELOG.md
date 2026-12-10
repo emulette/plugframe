@@ -29,6 +29,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - Examples: `synth`, an instrument of 16 voices that plays notes at their frames, by velocity, with pitch bend, each note's volume, pan and tuning expressions, and a release the host's tail covers; and `chords`, a MIDI effect without audio that sends a chord for each note, ends the chord it started whatever the chord is set to by then, and passes other events on. Their READMEs walk through each.
 - `template-instrument`, a template to start an instrument from, a sine on 8 voices, with its own start guide and CI workflow, as `template` is for an effect.
 - `Bypassable::process_span` processes a host block in spans of up to `Bypassable::max_frames` frames, each holding its own key and input (`hold_key`, `hold_input`) from the host's buffers before its output is written, so that a block longer than the most the host announced keeps its key and its input to its end; the block's parameter changes and events, given once before its first span, take effect at their frames, and its output's events are the whole block's.
+- `Smoothed::one_pole`, a value that moves toward each target as a one-pole low-pass filter does, keeping e^(−1 / (τ · sample rate)) of what is left each sample for a time constant τ, and settling once within 10^-5 of its target; and `Smoothed::multiplicative`, whose ramps multiply by the same ratio each sample, so that a cutoff or a Q moves evenly in octaves and a gain evenly in decibels, a ramp from or to 0 or below being linear. Both allocate nothing, as `Smoothed::new` does.
 
 ### Changed
 
