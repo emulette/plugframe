@@ -7,6 +7,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-10
+
 ### Added
 
 - Notes and MIDI as a block holds them: `Event`, `Message`, `Note`, `NoteExpression` and `Expression`, and `EventBuffer`, room for a block's events made before processing, which gives them in order and never allocates after: at most `MAX_BLOCK_EVENTS` events and `MAX_BLOCK_SYSEX` bytes of system exclusive data, past which an event is dropped and counted. `Events` reads them.
@@ -360,7 +362,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/emulette/plugframe/releases/tag/v0.2.2
 [0.2.1]: https://github.com/emulette/plugframe/releases/tag/v0.2.1
 [0.2.0]: https://github.com/emulette/plugframe/releases/tag/v0.2.0
 [0.1.10]: https://github.com/emulette/plugframe/releases/tag/v0.1.10

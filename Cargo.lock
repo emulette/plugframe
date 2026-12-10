@@ -172,7 +172,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-plugframe"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde_json",
  "sha2",
@@ -1156,7 +1156,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plugframe"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "atomic_refcell",
  "jiff 1.1.0",
@@ -1167,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-clap"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "clack-extensions",
  "clack-plugin",
@@ -1179,7 +1179,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-example-analysis"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "plugframe",
  "plugframe-clap",
@@ -1190,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-example-chords"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "plugframe",
  "plugframe-clap",
@@ -1202,7 +1202,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-example-ducker"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "plugframe",
  "plugframe-clap",
@@ -1214,7 +1214,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-example-gain"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "plugframe",
  "plugframe-clap",
@@ -1226,7 +1226,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-example-lookahead"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "plugframe",
  "plugframe-clap",
@@ -1238,7 +1238,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-example-meter"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "plugframe",
  "plugframe-clap",
@@ -1249,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-example-presets"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "plugframe",
  "plugframe-clap",
@@ -1261,7 +1261,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-example-synth"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "plugframe",
  "plugframe-clap",
@@ -1273,7 +1273,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-example-window"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "log",
  "plugframe",
@@ -1285,7 +1285,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-glue"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "log",
  "objc2",
@@ -1296,7 +1296,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-probe"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "log",
  "plugframe",
@@ -1310,7 +1310,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-probe-instrument"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "plugframe",
  "plugframe-clap",
@@ -1321,7 +1321,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-probe-midi"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "plugframe",
  "plugframe-clap",
@@ -1332,7 +1332,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-probe-wide"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "plugframe",
  "plugframe-clap",
@@ -1365,14 +1365,14 @@ dependencies = [
 
 [[package]]
 name = "plugframe-test-host"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "plughost",
 ]
 
 [[package]]
 name = "plugframe-ui"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "baseview",
  "block2",
@@ -1392,7 +1392,7 @@ dependencies = [
 
 [[package]]
 name = "plugframe-vst3"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "log",
  "plugframe",

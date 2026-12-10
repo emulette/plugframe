@@ -1,6 +1,6 @@
 # plugframe-clap
 
-Exports a [plugframe](https://github.com/emulette/plugframe/blob/v0.2.1/README.md) plugin as CLAP, on [clack](https://github.com/prokopyl/clack)
+Exports a [plugframe](https://github.com/emulette/plugframe/blob/v0.2.2/README.md) plugin as CLAP, on [clack](https://github.com/prokopyl/clack)
 (MIT OR Apache-2.0).
 
 A plugin implements `plugframe::Plugin` and this crate's `ClapPlugin` (its id, description and features), and exports
@@ -24,7 +24,7 @@ Hosts get:
 
 `cargo plugframe bundle` builds the `.clap`.
 
-[plugframe](https://github.com/emulette/plugframe/blob/v0.2.1/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.2.1/template/README.md) · [API docs](https://docs.rs/plugframe-clap/0.2.1/plugframe_clap/)
+[plugframe](https://github.com/emulette/plugframe/blob/v0.2.2/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.2.2/template/README.md) · [API docs](https://docs.rs/plugframe-clap/0.2.2/plugframe_clap/)
 
-Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.2.1/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.2.1/LICENSE-MIT),
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.2.2/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.2.2/LICENSE-MIT),
 at your option.
