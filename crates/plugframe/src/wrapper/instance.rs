@@ -75,7 +75,12 @@ impl<P: Plugin> Instance<P> {
     pub(crate) fn at_defaults() -> Self {
         // Each check a constant of its own, which the compiler gives as many steps as it allows one.
         const { parameters::check(P::PARAMETERS, &Self::IDS) };
-        const { layout::check(P::LAYOUTS) };
+        // A plugin that lists `BUSES` has its `LAYOUTS` not read.
+        const {
+            if P::BUSES.is_empty() {
+                layout::check(P::LAYOUTS);
+            }
+        };
         const { layout::check_buses(P::BUSES, P::MIDI_INPUT, P::MIDI_OUTPUT, P::SIDECHAIN) };
         const { preset::check(P::PARAMETERS, &Self::IDS, P::PRESETS) };
         let parameters = Arc::new(Parameters::new(P::PARAMETERS));
