@@ -13,7 +13,7 @@ cargo +nightly fuzz run settings corpus/settings seeds/settings -- -max_total_ti
 
 | Target | Production boundary and oracle |
 |---|---|
-| `state` | `state::decode` takes any bytes without panicking; `state::decompress` never gives more than its limit |
+| `state` | `state::decode` takes any bytes without panicking, and what it decodes, encoded again, decodes to the same state; `state::decompress` never gives more than its limit |
 | `settings` | `Settings::from_text` reads any text; what it read writes back as text that reads as the same settings |
 
 The seeds in `seeds/` are inputs of each kind that parse; cargo-fuzz keeps what it finds in `corpus/` and failures in
