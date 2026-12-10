@@ -47,10 +47,30 @@ jobs:
             exit 1
           fi
 
-  core:
-    name: macOS and Windows verification
+  # CI and Maintenance ran on this commit with the inputs a run here would have, so the release requires that they
+  # passed instead of repeating them.
+  verified:
+    name: Require CI and Maintenance to have passed on the tagged commit
     needs: release-ref
-    uses: ./.github/workflows/ci.yml
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Find a successful CI run and a successful Maintenance run of the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          for workflow in ci.yml maintenance.yml; do
+            passed="$(gh api "repos/$REPOSITORY/actions/workflows/$workflow/runs?head_sha=$COMMIT&status=success&per_page=1" \
+              --jq .total_count)"
+            if [ "$passed" -eq 0 ]; then
+              printf '::error::%s has not passed on %s; run this workflow again once it has\n' "$workflow" "$COMMIT"
+              exit 1
+            fi
+          done
 
   # The environment is where a required reviewer belongs: an upload cannot be undone. crates.io trusts this workflow
   # in this environment to publish each crate, so no registry credential is stored in the repository.
@@ -61,7 +81,7 @@ jobs:
   # macOS and Windows.
   publish-crates-io:
     name: Publish the crates to crates.io
-    needs: core
+    needs: verified
     runs-on: macos-15
     timeout-minutes: 45
     environment: crates-io
@@ -137,3 +157,51 @@ jobs:
             --title "$RELEASE_TAG" \
             --notes-file release-notes.md \
             --verify-tag
+
+  # cargo resolves the release only once crates.io's index serves it, a moment after the upload.
+  crates-io-serves:
+    name: Wait for crates.io's index to serve the release
+    needs: publish-crates-io
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Wait for each crate's version in the index
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          for crate in plugframe plugframe-vst3 plugframe-clap cargo-plugframe plugframe-glue plugframe-ui; do
+            until curl --fail --silent --show-error \
+              --header 'User-Agent: plugframe-release (https://github.com/emulette/plugframe)' \
+              "https://index.crates.io/${crate:0:2}/${crate:2:2}/$crate" |
+              jq --exit-status --arg version "$version" 'select(.vers == $version)' >/dev/null; do
+              printf '%s %s is not in the index yet\n' "$crate" "$version"
+              sleep 15
+            done
+          done
+
+  # A project of its own made from the template, on the crates just published, through the template's CI steps: the
+  # bundles, the validators, plughost check and, on macOS, the Audio Unit.
+  published-template:
+    name: The template on the published crates on ${{ matrix.os }}
+    needs: crates-io-serves
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            python: python3
+          - os: windows-2022
+            python: python
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the latest stable toolchain, as the template's CI does
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Build and check the template on the published crates
+        run: ${{ matrix.python }} release-tests/package-consumer/run.py --published

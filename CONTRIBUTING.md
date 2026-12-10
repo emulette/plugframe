@@ -29,9 +29,10 @@ time each is needed.
 ## Checking a change
 
 The verify scripts run what CI's verify job runs: they install plughost's command, build the probe's, the examples' and
-the template's bundles, run the format validators and `plughost check` on them, the probe's with the states its 0.1.0
-saved, then every test, rustfmt, Clippy, rustdoc and cargo-deny, stopping at the first failure and at a warning of
-`plughost check`.
+the template's bundles, run the format validators on the probe's and `plughost check` on all of them, the probe's with
+the states its 0.1.0 saved, then every test, rustfmt, Clippy, rustdoc and cargo-deny, stopping at the first failure and
+at a warning of `plughost check`. With `--examples` (`-Examples` on Windows) they run the format validators on the
+examples' and the template's bundles instead, as the Maintenance workflow does before a release.
 
 ```sh
 scripts/verify-macos.sh                              # macOS
@@ -109,9 +110,10 @@ AI tools are welcome. The person who submits the contribution is its author and 
 ## Releases
 
 The maintainer cuts releases. The workspace version and every place that names it move together, the `Unreleased`
-changelog section becomes a dated `## [X.Y.Z] - YYYY-MM-DD` heading, and the Maintenance workflow runs against fresh
-dependencies and advisories. Pushing the tag `vX.Y.Z` runs the Release workflow, which verifies the tagged revision,
-publishes the crates to crates.io and creates the GitHub release from the changelog section.
+changelog section becomes a dated `## [X.Y.Z] - YYYY-MM-DD` heading, and CI and the Maintenance workflow pass on the
+commit to be tagged. Pushing the tag `vX.Y.Z` runs the Release workflow, which requires those two runs to have passed
+on the tagged commit, publishes the crates to crates.io, creates the GitHub release from the changelog section and
+checks the template on the published crates.
 
 ## License
 

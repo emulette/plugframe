@@ -1,7 +1,9 @@
 name: Maintenance
 
 # Manual only. Fresh dependencies, the latest stable Rust and the advisory database are inputs we
-# do not control, so a push tier would redden unchanged commits. Dispatch it before tagging a release.
+# do not control, so a push tier would redden unchanged commits. The examples' and the template's
+# format validation is too slow for every push and checks paths the probe's already takes. Dispatch
+# it on the commit to be tagged: the Release workflow publishes only a commit it passed.
 on:
   workflow_dispatch:
 
@@ -31,33 +33,53 @@ jobs:
       - name: Check the workspace against today's advisories
         run: cargo deny --locked --all-features check advisories
 
-  stable:
-    name: Latest stable Rust on ${{ matrix.os }}
+  examples:
+    name: The examples and the template through the format validators on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-15
-            verify: scripts/verify-macos.sh
+            verify: scripts/verify-macos.sh --examples
           - os: windows-2022
-            verify: pwsh -NoProfile -File scripts/verify-windows.ps1
+            verify: pwsh -NoProfile -File scripts/verify-windows.ps1 -Examples
     runs-on: ${{ matrix.os }}
-    env:
-      RUSTUP_TOOLCHAIN: stable
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Install the latest stable toolchain
-        run: rustup toolchain install stable --profile minimal --component clippy --component rustfmt
+      - name: Install the pinned toolchain
+        run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
-        with:
-          tool: cargo-deny@0.20.2
-          fallback: none
-      - name: Test, lint, document, check dependencies
+      - name: Validate the examples' and the template's bundles
         run: ${{ matrix.verify }}
+
+  # CI already tests, formats and checks the licenses of these locked sources with the pinned
+  # toolchain. What a newer compiler changes is what compiles and what it warns about.
+  stable:
+    name: Latest stable Rust on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the latest stable toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Lint every target
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Document
+        run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
 
   dependencies:
     name: ${{ matrix.dependencies }} dependencies on ${{ matrix.os }}
@@ -87,31 +109,6 @@ jobs:
       # The crates' own tests; the bundle tests need bundles, which the CI tier builds.
       - name: Test the resolved dependencies on the minimum supported Rust version
         run: cargo test --locked
-
-  published-template:
-    name: The template on the published crates on ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            python: python3
-          - os: windows-2022
-            python: python
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Install the latest stable toolchain, as the template's CI does
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-      # A project of its own made from the template, on crates.io's current releases of this minor version, through
-      # the template's CI steps: the bundles, the validators, plughost check and, on macOS, the Audio Unit.
-      - name: Build and check the template on the published crates
-        run: ${{ matrix.python }} release-tests/package-consumer/run.py --published
 
   fuzz:
     name: Parser fuzzing with AddressSanitizer
