@@ -92,7 +92,9 @@ Message::NoteOff(note) => {
 }
 ```
 
-A note off of a note the processor did not see start passes on alone. An expression of every note of a key, as MIDI's
+A note off of a note the processor did not see start passes on alone. All notes off and all sound off, controllers 123
+and 120, pass on and forget what their channel's keys started: the instrument after the processor ends those notes
+with no note off, and a key played after them starts its chord afresh. An expression of every note of a key, as MIDI's
 poly pressure, reaches each note its chords started; one of a note's id reaches the root alone.
 
 ## 4. The bypass and a reset

@@ -108,6 +108,41 @@ fn an_expression_of_a_key_reaches_its_chord_and_one_of_an_id_its_root() -> Resul
 }
 
 #[test]
+fn all_notes_off_and_all_sound_off_end_the_chords_of_their_channel() -> Result<(), PluginError> {
+    for controller in [123, 120] {
+        let host = chords()?;
+        let all = |channel| Message::ControlChange {
+            channel,
+            controller,
+            value: 0.0,
+        };
+        process(&host, &[Event::new(0, on(60))]);
+        process(
+            &host,
+            &[Event::new(0, Message::NoteOn(Note::new(1, 60, 1.0)))],
+        );
+        process(&host, &[Event::new(0, all(0))]);
+        process(&host, &[Event::new(0, on(60))]);
+        let sent = process(&host, &[Event::new(0, off(60))]);
+        assert_eq!(
+            sent,
+            [60, 64, 67].map(|key| (0, off(key))),
+            "controller {controller}: the key played after it holds its new chord alone"
+        );
+        let sent = process(
+            &host,
+            &[Event::new(0, Message::NoteOff(Note::new(1, 60, 0.0)))],
+        );
+        assert_eq!(
+            sent,
+            [60, 64, 67].map(|key| (0, Message::NoteOff(Note::new(1, key, 0.0)))),
+            "controller {controller}: another channel's chords play on"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_note_off_of_a_note_not_started_here_passes_on_alone() -> Result<(), PluginError> {
     let host = chords()?;
     let sent = process(&host, &[Event::new(7, off(60))]);

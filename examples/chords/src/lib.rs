@@ -38,6 +38,10 @@ pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The MIDI channels and keys.
 const CHANNELS: usize = 16;
 const KEYS: usize = 128;
+/// The controllers that end every note of their channel, which the instrument after the processor ends with no note
+/// off.
+const ALL_SOUND_OFF: u8 = 120;
+const ALL_NOTES_OFF: u8 = 123;
 
 pub struct Chords;
 
@@ -172,6 +176,17 @@ impl Processor for ChordsProcessor {
                         let mut changed = change;
                         changed.key = key;
                         block.send(Event::new(offset, Message::Expression(changed)));
+                    }
+                }
+                // The notes the channel's chords started end with it, so a key played again starts a chord afresh.
+                Message::ControlChange {
+                    channel,
+                    controller: ALL_SOUND_OFF | ALL_NOTES_OFF,
+                    ..
+                } => {
+                    block.send(event);
+                    if let Some(playing) = self.playing.get_mut(usize::from(channel)) {
+                        *playing = [Held::default(); KEYS];
                     }
                 }
                 _ => {
