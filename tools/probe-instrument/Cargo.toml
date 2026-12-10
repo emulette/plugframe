@@ -50,3 +50,8 @@ plugframe-test-host.workspace = true
 [[test]]
 name = "it"
 harness = false
+
+# Its own runner, on the main thread, whose run loop the unit's timer needs.
+[[test]]
+name = "audiotoolbox"
+harness = false

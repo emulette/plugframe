@@ -42,6 +42,8 @@
 //   processing up, end or reset it and its changes to the listeners take too, and waits for none: a tick that finds one
 //   under way skips. The timer calls the host's listeners holding no lock a host's call takes, so a listener may wait
 //   for another thread that calls the unit.
+// - A changed state reaches the host as the class info and the present preset changing, which Logic Pro hears where it
+//   does not hear the class info, once no gesture of the plugin's edits is open.
 // - Continuous parameters have their values as plugframe's text, without the unit, which the host shows beside it.
 // - Offline rendering comes as a property the SDK does not handle.
 // - The class info holds plugframe's state under a key of its own: AU has one state for sessions and presets alike.
@@ -1133,7 +1135,7 @@ private:
 		plugframe_au_take_edits(mPlugin, this->GetComponentInstance(), &notices, &Notices::Alive);
 		if (notices.owner != this)
 			return;
-		std::array<AudioUnitPropertyID, 3> changed{};
+		std::array<AudioUnitPropertyID, 4> changed{};
 		size_t count = 0;
 		PropertyListeners listeners;
 		{
@@ -1148,7 +1150,16 @@ private:
 			if (plugframe_update_tail(mPlugin))
 				changed[count++] = kAudioUnitProperty_TailTime;
 			if ((taken & PF_NOTICE_STATE) != 0)
+				mStateToTell = true;
+			// Logic Pro hears of a changed state only as the present preset changing, and takes the values of a
+			// gesture under way when it does as a preset's, recording none of them: the state waits for the
+			// gestures to end.
+			if (mStateToTell && !plugframe_au_gesture_open(mPlugin))
+			{
+				mStateToTell = false;
 				changed[count++] = kAudioUnitProperty_ClassInfo;
+				changed[count++] = kAudioUnitProperty_PresentPreset;
+			}
 			if (count == 0)
 				return;
 			listeners = this->GetPropertyListeners();
@@ -1396,6 +1407,8 @@ private:
 	AudioTimeStamp mTimeStamp{};
 	/// Cleared where a parameter that changes the latency was set off the main thread, for the timer to check it.
 	std::atomic<bool> mLatencyChecked{ true };
+	/// The plugin told of a changed state that the host is yet to be told of; under the work lock.
+	bool mStateToTell{ false };
 	/// Processing is set up, from a set-up the plugin took to the cleanup; under the work lock.
 	bool mPrepared{ false };
 	std::shared_ptr<Notices> mNotices{ std::make_shared<Notices>() };

@@ -77,6 +77,10 @@ pub struct PfPlugin {
     /// The plugin's editor, made as the host first asks for it and kept while the instance lives, so that each window
     /// opens as the last was left; on the host's main thread alone.
     editor: RefCell<Option<Box<dyn Editor>>>,
+    /// How many gestures of the plugin's edits the AU glue told its host of that have not ended, the editor's and
+    /// those outside it; on the host's main thread alone.
+    #[cfg(target_os = "macos")]
+    pub(crate) gestures: Rc<Cell<u32>>,
     /// The frames of the clip an AudioSuite render is yet to give the processor ahead of its first window: as many as
     /// its latency. On the render's thread alone.
     pub(crate) unprimed: AtomicU32,
@@ -237,6 +241,8 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
             glued: Box::new(Glue::<P>::new()),
             edits: Rc::default(),
             editor: RefCell::new(None),
+            #[cfg(target_os = "macos")]
+            gestures: Rc::default(),
             unprimed: AtomicU32::new(0),
         }))
     })

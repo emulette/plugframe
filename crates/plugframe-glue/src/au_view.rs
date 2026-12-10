@@ -12,6 +12,7 @@
 //! belongs to no bundle of its own: `NSBundle` places it in the host's main bundle, and that is the bundle the unit
 //! names, so that the host's lookup of the class in it finds it.
 
+use std::cell::Cell;
 use std::ffi::{CStr, CString, c_uint, c_void};
 use std::mem::offset_of;
 use std::ptr::{self, NonNull};
@@ -222,6 +223,7 @@ extern "C-unwind" fn view_for_unit(
             unit,
             parameters: Arc::clone(glued.parameters()),
             view: Some(Weak::from_retained(&view)),
+            gestures: Rc::clone(&plugin.gestures),
         });
         let context = glued.editor_context(host);
         let open =
@@ -310,6 +312,8 @@ pub unsafe extern "C" fn plugframe_au_take_edits(
 ) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance as the call begins.
+        let gestures = Rc::clone(&unsafe { &*plugin }.gestures);
+        // SAFETY: as above.
         unsafe {
             tell_gathered(
                 plugin,
@@ -317,11 +321,26 @@ pub unsafe extern "C" fn plugframe_au_take_edits(
                     unit,
                     parameters,
                     view: None,
+                    gestures,
                 },
                 || alive(context),
             );
         }
     });
+}
+
+/// On the host's main thread: whether a gesture of the plugin's edits, its editor's or one outside it, is open, begun
+/// and told the unit's host but not ended.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_au_gesture_open(plugin: *const PfPlugin) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { &*plugin }.gestures.get() > 0
+    })
 }
 
 /// What the unit's host does for the plugin's edits: the unit takes them as a host's, and, for an open editor, the view
@@ -331,6 +350,8 @@ struct UnitHost {
     parameters: Arc<Parameters>,
     /// The open editor's view; none for the edits made outside the editor.
     view: Option<Weak<NSView>>,
+    /// The instance's gestures told and not ended.
+    gestures: Rc<Cell<u32>>,
 }
 
 impl UnitHost {
@@ -360,6 +381,7 @@ impl UnitHost {
 
 impl HostEdits for UnitHost {
     fn begin(&self, index: usize) {
+        self.gestures.set(self.gestures.get().saturating_add(1));
         self.gesture(index, BEGIN_GESTURE);
     }
 
@@ -403,6 +425,7 @@ impl HostEdits for UnitHost {
     }
 
     fn end(&self, index: usize) {
+        self.gestures.set(self.gestures.get().saturating_sub(1));
         self.gesture(index, END_GESTURE);
     }
 
