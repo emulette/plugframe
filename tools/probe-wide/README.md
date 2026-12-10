@@ -61,8 +61,9 @@ Every host:
 
 Pro Tools (AAX): a stereo insert taking MIDI from an instrument or MIDI track; a mono insert has no mono-to-stereo form.
 
-Logic Pro (AU): an `aumf` on an audio track, its MIDI from the plugin's MIDI input in the track's header (Side Chain
-menu's MIDI source); the parameter list shows every band.
+Logic Pro (AU): an `aumf` in a software instrument track's instrument slot (AU MIDI-controlled Effects), its notes the
+track's and the audio it processes from the Side Chain menu; on an audio track's inserts it gets no notes. The
+parameter list shows every band.
 
 REAPER (VST3 and CLAP): on a track whose MIDI comes from a send; the CLAP probe on a mono track keeps a stereo output
 when REAPER asks for a mono input alone.

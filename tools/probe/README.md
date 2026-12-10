@@ -56,8 +56,8 @@ Every host:
   on a stereo track; Logic: the Side Chain menu; Pro Tools: the key input, mono) and set Key to Listen: the output is
   that track, delayed by the lookahead, and the panel shows "Key: mono" or "Key: stereo"; with no key routed Listen is
   silent, and the panel shows "Key: none" where the host gives no key (VST3 hosts that turn the bus off, Pro Tools) or
-  the key's layout where it gives silence (a CLAP host that keeps the port on, Logic, which keeps the Side Chain element
-  connected).
+  the key's layout where it gives silence (a CLAP host that keeps the port on). Logic, with the Side Chain menu at
+  None, gives the track's own input as the key: Listen plays the track, and the panel shows its layout.
 - Layouts: on a track of each surround layout the host offers, the panel shows the layout and its speakers, and Solo set
   to each of them leaves only that speaker sounding, on the host's meter for it: REAPER's VST3 on 6-, 8- and
   12-channel tracks (5.1, 7.1 and 7.1.4; its CLAP stays stereo); Logic's AU in quad, 5.1, 7.1 and the Atmos formats up
@@ -142,13 +142,12 @@ Pro Tools (AAX, Pro Tools Developer):
 
 Logic Pro (AU):
 
-- Groups: the parameter list shows the gain under Level and the lookahead under Timing.
+- Groups: the automation menu lists the gain under Level; the lookahead, which is not automatable, is not in it.
 - The preset menu lists Quiet and Look ahead, and choosing one sets the parameters.
 - The panel's beats and bar follow the playhead.
 - Value text: the generic view shows the gain as "-6.0 dB" and the frequency in Hz, the unit once.
 - Tail: with Echo on, the sound a bounce renders (Bounce in Place, Include Audio Tail) ends 50 ms later; the file is as
   long either way.
-- Dirty: type in the Name field only; the project is marked changed. Changing the zoom alone does not mark it.
 - A lookahead changed during playback breaks the null until playback starts again: Logic compensates a new latency
   only then, though the probe has it at once (its log shows the processing set up with it).
 
