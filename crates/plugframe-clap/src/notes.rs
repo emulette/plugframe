@@ -265,11 +265,22 @@ impl Held {
         self.keys = [0; 16];
     }
 
-    /// Notes that the processor took `message`: a note on holds its key, a note off lets it go.
+    /// Notes that the processor took `message`: a note on holds its key, a note off lets it go, and All Sound Off or
+    /// All Notes Off, controller 120 or 123, every key of its channel.
     fn took(&mut self, message: &Message<'_>) {
         let (note, on) = match *message {
             Message::NoteOn(note) => (note, true),
             Message::NoteOff(note) => (note, false),
+            Message::ControlChange {
+                channel,
+                controller: 120 | 123,
+                ..
+            } => {
+                if let Some(keys) = self.keys.get_mut(usize::from(channel)) {
+                    *keys = 0;
+                }
+                return;
+            }
             _ => return,
         };
         if note.channel >= 16 || note.key >= 128 {
@@ -593,6 +604,30 @@ mod tests {
         assert!(held.any());
         held.clear();
         assert!(!held.any());
+    }
+
+    #[test]
+    fn all_sound_off_and_all_notes_off_end_the_notes_held_on_their_channel() {
+        for controller in [120, 123] {
+            let mut input = EventBuffer::new();
+            input.push(&MidiEvent::new(0, NOTE_PORT, [0x90, 60, 127]));
+            input.push(&NoteOnEvent::new(0, pckn(0, 62, 3), 1.0));
+            input.push(&MidiEvent::new(0, NOTE_PORT, [0x91, 64, 127]));
+            input.push(&MidiEvent::new(1, NOTE_PORT, [0xB0, controller, 0]));
+            let mut held = Held::new();
+            receive(&input.as_input(), &mut held, |_| true);
+            assert!(
+                held.any(),
+                "controller {controller}: channel 1's note is held"
+            );
+            let mut input = EventBuffer::new();
+            input.push(&MidiEvent::new(0, NOTE_PORT, [0x81, 64, 0]));
+            receive(&input.as_input(), &mut held, |_| true);
+            assert!(
+                !held.any(),
+                "controller {controller}: channel 0's notes ended with it"
+            );
+        }
     }
 
     /// All Sound Off on `channel` at frame `offset`.
