@@ -32,6 +32,11 @@ mod strings;
 mod units;
 mod view;
 
+/// Counts the allocations of the tests' process calls, which the events' tests find none of.
+#[cfg(test)]
+#[global_allocator]
+static ALLOCATOR: plugframe::audit::CountingAllocator = plugframe::audit::CountingAllocator;
+
 pub use entry::{bundle_entry, bundle_exit, plugin_factory};
 
 /// What VST3 hosts know a plugin by, beside its plugframe description.

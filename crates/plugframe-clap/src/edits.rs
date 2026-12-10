@@ -105,9 +105,13 @@ impl Edits {
     pub(crate) fn new(count: usize) -> Self {
         let telling = count.saturating_mul(3);
         let (producer, consumer) = RingBuffer::new(CAPACITY.saturating_add(telling));
+        let consumer = Mutex::new(consumer);
+        // A std mutex makes its lock on its first use, which allocates where it is a pthread mutex, as on macOS: made
+        // here, it is not made on the audio thread, in its first `send`.
+        drop(consumer.lock());
         Self {
             producer: Mutex::new(producer),
-            consumer: Mutex::new(consumer),
+            consumer,
             telling,
             waiting: AtomicBool::new(false),
         }

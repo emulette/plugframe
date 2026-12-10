@@ -16,6 +16,8 @@
 
 use std::ffi::CStr;
 
+#[cfg(test)]
+mod audit;
 mod edits;
 mod errors;
 mod gui;
@@ -29,6 +31,11 @@ mod processor;
 mod state;
 #[cfg(test)]
 mod testing;
+
+/// Counts the allocations of the tests' process calls, which `audit`'s tests find none of.
+#[cfg(test)]
+#[global_allocator]
+static ALLOCATOR: plugframe::audit::CountingAllocator = plugframe::audit::CountingAllocator;
 
 pub use plugin::Clap;
 pub use presets::Entry;

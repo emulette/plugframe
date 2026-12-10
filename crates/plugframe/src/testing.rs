@@ -42,18 +42,94 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use std::ops::Range;
+
 use crate::block::Transport;
+use crate::bypass::{Bypassable, spans};
 use crate::editor::{EditorContext, HostEdits, NoHost};
 use crate::errors;
 use crate::event::{Event, EventBuffer};
 use crate::layout::{Buses, Layout};
 use crate::notifier::Notice;
 use crate::parameters::Parameters;
-use crate::plugin::{Plugin, PluginError, ProcessMode, Role, StateKind, Tail};
+use crate::plugin::{Plugin, PluginError, ProcessMode, Processor, Role, StateKind, Tail};
 use crate::preset::Preset;
 #[doc(inline)]
 pub use crate::wrapper::Restored;
 use crate::wrapper::{Active, Instance, MAX_CHANNELS, Processing};
+
+/// What a block processed in spans holds for each: the key's channels, `None` for none, and the main input.
+struct Held<'a> {
+    key: Option<&'a [&'a [f32]]>,
+    input: HeldInput<'a>,
+}
+
+/// Where a block processed in spans takes the main input from.
+enum HeldInput<'a> {
+    /// The input given apart from the channels; `None` for none.
+    Given(Option<&'a [&'a [f32]]>),
+    /// The channels' own frames, as a host that gives the input in the output's buffers does.
+    InChannels,
+}
+
+/// Processes a block of `frames` frames, `channels` in place, with `active`, as a format adapter does: in spans of up to
+/// its most frames, each holding its frames of the key and of the input `held` before its output is written.
+fn process_in_spans<T: Processor>(
+    active: &mut Bypassable<T>,
+    frames: usize,
+    channels: &mut [&mut [f32]],
+    held: &Held<'_>,
+    parameters: &Parameters,
+    transport: Transport,
+    mode: ProcessMode,
+) {
+    /// `range` of `channel`, as much of it as it has.
+    fn within(channel: &[f32], range: &Range<usize>) -> Range<usize> {
+        range.start.min(channel.len())..range.end.min(channel.len())
+    }
+    let frames = active.frames_of(frames, channels);
+    for span in spans(frames, active.max_frames()) {
+        let mut slices: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
+        let key = held.key.map(|key| {
+            for (slot, channel) in slices.iter_mut().zip(key) {
+                *slot = &channel[within(channel, &span)];
+            }
+            &slices[..key.len().min(MAX_CHANNELS)]
+        });
+        active.hold_key(key);
+        let mut slices: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
+        let input = match held.input {
+            HeldInput::Given(given) => given.map(|given| {
+                for (slot, channel) in slices.iter_mut().zip(given) {
+                    *slot = &channel[within(channel, &span)];
+                }
+                &slices[..given.len().min(MAX_CHANNELS)]
+            }),
+            HeldInput::InChannels => {
+                for (slot, channel) in slices.iter_mut().zip(channels.iter()) {
+                    *slot = &channel[within(channel, &span)];
+                }
+                Some(&slices[..channels.len().min(MAX_CHANNELS)])
+            }
+        };
+        active.hold_input(input);
+        let count = channels.len().min(MAX_CHANNELS);
+        let mut outputs: [&mut [f32]; MAX_CHANNELS] =
+            std::array::from_fn(|_| <&mut [f32]>::default());
+        for (slot, channel) in outputs.iter_mut().zip(channels.iter_mut()) {
+            let range = within(channel, &span);
+            *slot = &mut channel[range];
+        }
+        active.process_span(
+            frames,
+            span,
+            &mut outputs[..count],
+            parameters,
+            transport,
+            mode,
+        );
+    }
+}
 
 /// One instance of `P`, as a host holds it: in the layout a host that chooses none gets unless `with_layout` says
 /// otherwise, its editor's edits reaching the host `with_host` gives, or none. It processes through a shared reference,
@@ -225,13 +301,19 @@ impl<P: Plugin> TestHost<P> {
         let Some((active, mode)) = &mut *active else {
             return;
         };
-        active.hold_key(key.filter(|_| P::SIDECHAIN));
-        let mut input: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-        for (slot, channel) in input.iter_mut().zip(channels.iter()) {
-            *slot = channel;
-        }
-        active.hold_input(Some(&input[..channels.len().min(MAX_CHANNELS)]));
-        active.process(channels, &self.instance.parameters, transport, *mode);
+        let frames = channels.first().map_or(0, |channel| channel.len());
+        process_in_spans(
+            active,
+            frames,
+            channels,
+            &Held {
+                key: key.filter(|_| P::SIDECHAIN),
+                input: HeldInput::InChannels,
+            },
+            &self.instance.parameters,
+            transport,
+            *mode,
+        );
     }
 
     /// Processes a block of `frames` frames as `process` does, `channels` in place, with the main input `input`, where
@@ -259,8 +341,6 @@ impl<P: Plugin> TestHost<P> {
         let Some((active, mode)) = &mut *active else {
             return sent;
         };
-        active.hold_key(None);
-        active.hold_input(input);
         for &event in events {
             assert!(
                 active.push_event(event) || !P::MIDI_INPUT,
@@ -268,9 +348,14 @@ impl<P: Plugin> TestHost<P> {
                 errors::EVENTS_OVERFLOW
             );
         }
-        active.process_frames(
+        process_in_spans(
+            active,
             frames,
             channels,
+            &Held {
+                key: None,
+                input: HeldInput::Given(input),
+            },
             &self.instance.parameters,
             transport,
             *mode,
@@ -1449,6 +1534,25 @@ mod tests {
         assert_eq!((left, right), (input, input), "it takes no events");
         // A plain block gives the input in the output's first channel, as a host that shares their buffers.
         let (mut left, mut right) = (input, [9.0f32; 3]);
+        host.process(&mut [&mut left, &mut right], Transport::default());
+        assert_eq!((left, right), (input, input));
+    }
+
+    #[test]
+    fn a_block_longer_than_the_most_gets_its_key_and_its_input_apart_to_its_end() {
+        let host = TestHost::<Tested>::new().with_layout(Layout::Mono);
+        assert!(host.activate(48_000.0, 4, ProcessMode::Realtime).is_ok());
+        let key: Vec<f32> = (0..12).map(|frame| frame as f32).collect();
+        let mut samples = [1.0f32; 12];
+        host.process_keyed(&mut [&mut samples], Some(&[&key]), Transport::default());
+        assert_eq!(
+            samples.to_vec(),
+            key.iter().map(|key| key + 1.0).collect::<Vec<_>>()
+        );
+        let host = TestHost::<Widening>::new().with_buses(Buses::new(Layout::Mono, Layout::Stereo));
+        assert!(host.activate(48_000.0, 4, ProcessMode::Realtime).is_ok());
+        let input: [f32; 12] = std::array::from_fn(|frame| frame as f32 + 1.0);
+        let (mut left, mut right) = (input, [9.0f32; 12]);
         host.process(&mut [&mut left, &mut right], Transport::default());
         assert_eq!((left, right), (input, input));
     }

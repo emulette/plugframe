@@ -10,7 +10,7 @@ mod timer;
 
 pub use crate::event::{from_midi, to_midi};
 pub use crate::notifier::Notices;
-pub use audio_slot::AudioSlot;
+pub use audio_slot::{AudioSlot, HostBuffers, process_host};
 pub use instance::{Active, Instance, Restored};
 pub(crate) use setup::Configured;
 pub use setup::{Bus, MAX_CHANNELS, Prepared, Processing};

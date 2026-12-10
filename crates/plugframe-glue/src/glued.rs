@@ -6,7 +6,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use plugframe::wrapper::{AudioSlot, Instance, Notices, Processing, Restored, Shape, to_midi};
+use plugframe::wrapper::{
+    AudioSlot, HostBuffers, Instance, Notices, Processing, Restored, Shape, to_midi,
+};
 use plugframe::{
     Analysis, Buses, Editor, EditorContext, Event, HostEdits, Layout, Message, Parameters, Plugin,
     Preset, ProcessMode, Role, StateKind, Tail, Transport,
@@ -55,20 +57,29 @@ pub trait Glued {
     /// On the audio thread: sets the parameters as the changes held for the next block say, at once, for a call that
     /// processes no block.
     fn apply_changes(&self);
-    /// On the audio thread, before `process`: holds the key input's channels for its block, which the processor gets as
-    /// the block's key; `None` for none.
-    fn hold_key(&self, key: Option<&[&[f32]]>);
     /// On the audio thread, before `process`: gives the block the host's `event`, at its offset from the block's first
     /// frame; whether it was taken.
     fn push_event(&self, event: Event<'_>) -> bool;
     /// On the audio thread: whether `push_event` took an event since the last time, which it forgets.
     fn take_events_held(&self) -> bool;
-    /// On the audio thread, before `process`: holds the main input's channels for its block, where the input is apart
-    /// from the channels processed (`input_apart`); `None` for none.
-    fn hold_input(&self, input: Option<&[&[f32]]>);
     /// On the audio thread: processes a block of `frames` frames, `channels` in place; whether it did, which it does not
-    /// while the processing is being set up or reset, leaving `channels` as they are.
+    /// while the processing is not active, leaving `channels` as they are, or is being set up or reset, making them
+    /// silence.
     fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport) -> bool;
+    /// On the audio thread: processes a block of `frames` frames of the host's `buffers`, its key and an input apart
+    /// from the outputs (`input_apart`) among them, in spans of up to the most frames processing was set up for, as
+    /// `AudioSlot::process_host` does; whether it did, which it does not while the processing is not active, the
+    /// outputs starting as `HostBuffers` says, or is being set up or reset, making them silence.
+    ///
+    /// # Safety
+    ///
+    /// As `AudioSlot::process_host`'s.
+    unsafe fn process_host(
+        &self,
+        frames: usize,
+        buffers: HostBuffers<'_>,
+        transport: Transport,
+    ) -> bool;
     /// On the audio thread, after `process`: hands `send` each event the block sent that MIDI can say, in order, with
     /// its offset from the block's first frame and its bytes, a whole system exclusive message as one.
     fn output_midi(&self, send: &mut dyn FnMut(usize, &[u8]));
@@ -160,6 +171,23 @@ impl<P: Plugin> Glue<P> {
             ProcessMode::Realtime
         }
     }
+
+    /// The transport a block is processed with, where the host gives `transport`. Pro Tools says an AudioSuite clip
+    /// plays from a position that does not move, which would start every block over: a clip is processed without
+    /// playback, and starts over only as its pass does.
+    fn block_transport(&self, transport: Transport) -> Transport {
+        if self.audiosuite.load(Ordering::Acquire) {
+            Transport {
+                playing: false,
+                position: None,
+                beats: None,
+                bar_start: None,
+                ..transport
+            }
+        } else {
+            transport
+        }
+    }
 }
 
 impl<P: Plugin> Glued for Glue<P> {
@@ -248,31 +276,34 @@ impl<P: Plugin> Glued for Glue<P> {
         self.events_held.swap(false, Ordering::Relaxed)
     }
 
-    fn hold_input(&self, input: Option<&[&[f32]]>) {
-        self.audio.hold_input(input);
-    }
-
     fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport) -> bool {
-        // Pro Tools says an AudioSuite clip plays from a position that does not move, which would start every block
-        // over: a clip is processed without playback, and starts over only as its pass does.
-        let transport = if self.audiosuite.load(Ordering::Acquire) {
-            Transport {
-                playing: false,
-                position: None,
-                beats: None,
-                bar_start: None,
-                ..transport
-            }
-        } else {
-            transport
-        };
         let processed = self.audio.process_frames(
             frames,
             channels,
             &self.instance.parameters,
-            transport,
+            self.block_transport(transport),
             self.mode(),
         );
+        self.processed.store(processed, Ordering::Relaxed);
+        processed
+    }
+
+    unsafe fn process_host(
+        &self,
+        frames: usize,
+        buffers: HostBuffers<'_>,
+        transport: Transport,
+    ) -> bool {
+        // SAFETY: the caller passes buffers as `AudioSlot::process_host` takes them.
+        let processed = unsafe {
+            self.audio.process_host(
+                frames,
+                buffers,
+                &self.instance.parameters,
+                self.block_transport(transport),
+                self.mode(),
+            )
+        };
         self.processed.store(processed, Ordering::Relaxed);
         processed
     }
@@ -293,10 +324,6 @@ impl<P: Plugin> Glued for Glue<P> {
                 }
             }
         });
-    }
-
-    fn hold_key(&self, key: Option<&[&[f32]]>) {
-        self.audio.hold_key(key);
     }
 
     fn gain_reduction(&self) -> f32 {

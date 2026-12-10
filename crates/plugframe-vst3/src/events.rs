@@ -1465,6 +1465,62 @@ mod tests {
     }
 
     #[test]
+    fn a_block_longer_than_the_most_gets_its_key_and_its_input_given_in_its_outputs_to_its_end() {
+        // Three times the most frames processing was set up for.
+        let ramp: [f32; 48] = std::array::from_fn(|frame| frame as f32);
+        let synth = active::<KeyedSynth>();
+        let log = Arc::clone(&synth.shared.instance.plugin.0);
+        let audio = MediaTypes_::kAudio as MediaType;
+        let input = BusDirections_::kInput as BusDirection;
+        // SAFETY: a plain call on the component.
+        assert_eq!(unsafe { synth.activateBus(audio, input, 0, 1) }, kResultOk);
+        // The host gives the key in the left output's buffer.
+        let mut left = ramp;
+        let mut right = [9.0f32; 48];
+        let shared = left.as_mut_ptr();
+        let mut keys = [shared];
+        let mut outputs = [shared, right.as_mut_ptr()];
+        let (mut key_bus, mut output_bus) = (bus(&mut keys), bus(&mut outputs));
+        let mut keyed = data(48);
+        keyed.numInputs = 1;
+        keyed.numOutputs = 1;
+        keyed.inputs = &mut key_bus;
+        keyed.outputs = &mut output_bus;
+        // SAFETY: the data, its buses and their channels live for the call.
+        assert_eq!(unsafe { synth.process(&mut keyed) }, kResultOk);
+        assert_eq!(
+            log.lock().expect(errors::TEST_LOG_LOCK).keys,
+            [Some(0.0), Some(16.0), Some(32.0)]
+        );
+        // A mono input, which the host gives in the left output's buffer, widened to stereo.
+        let widener = active::<Widener>();
+        let (mut mono, mut stereo) = (SpeakerArr::kMono, SpeakerArr::kStereo);
+        // SAFETY: plain calls on the component, the arrangements living for each.
+        unsafe {
+            assert_eq!(widener.setActive(0), kResultOk);
+            assert_eq!(
+                widener.setBusArrangements(&mut mono, 1, &mut stereo, 1),
+                kResultTrue
+            );
+            assert_eq!(widener.setActive(1), kResultOk);
+        }
+        let mut left = ramp;
+        let mut right = [9.0f32; 48];
+        let shared = left.as_mut_ptr();
+        let mut inputs = [shared];
+        let mut outputs = [shared, right.as_mut_ptr()];
+        let (mut input_bus, mut output_bus) = (bus(&mut inputs), bus(&mut outputs));
+        let mut widened = data(48);
+        widened.numInputs = 1;
+        widened.numOutputs = 1;
+        widened.inputs = &mut input_bus;
+        widened.outputs = &mut output_bus;
+        // SAFETY: the data, its buses and their channels live for the call.
+        assert_eq!(unsafe { widener.process(&mut widened) }, kResultOk);
+        assert_eq!((left, right), (ramp, ramp), "the input in each channel");
+    }
+
+    #[test]
     fn a_call_without_frames_hands_on_its_events_and_without_them_sets_the_parameters() {
         let component = active::<Synth>();
         let log = Arc::clone(&component.shared.instance.plugin.0);
@@ -1719,5 +1775,225 @@ mod tests {
             ([0.25; 8], [0.25; 8]),
             "the input in each channel"
         );
+    }
+
+    /// Scales its channels by the gain, the key added in, and sends each of the host's events back, allocating nothing.
+    struct Quiet;
+
+    impl Processor for Quiet {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let gain = block.plain(0usize) as f32;
+            let key = block
+                .key()
+                .and_then(|key| key.first().copied())
+                .unwrap_or(&[]);
+            let input = block.input().first().copied().unwrap_or(&[]);
+            let frames = block.frames();
+            for channel in block.channels().iter_mut() {
+                for frame in 0..frames {
+                    let given = input.get(frame).copied().unwrap_or(channel[frame]);
+                    channel[frame] = given * gain + key.get(frame).copied().unwrap_or(0.0);
+                }
+            }
+            for event in block.events() {
+                block.send(event);
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// A plugin of `Quiet`, of the pairs of buses `$buses`, taking and sending notes and MIDI as `$midi` says, with a
+    /// key input as `$key` says.
+    macro_rules! quiet {
+        ($name:ident, $buses:expr, $midi:expr, $key:expr, $id:expr) => {
+            struct $name;
+
+            impl Plugin for $name {
+                const NAME: &'static str = stringify!($name);
+                const VENDOR: &'static str = "plugframe";
+                const VERSION: &'static str = "0";
+                const PARAMETERS: &'static [Parameter] = &GAIN;
+                const BUSES: &'static [Buses] = $buses;
+                const MIDI_INPUT: bool = $midi;
+                const MIDI_OUTPUT: bool = $midi;
+                const SIDECHAIN: bool = $key;
+                type Processor = Quiet;
+
+                fn new() -> Self {
+                    $name
+                }
+
+                fn processor(
+                    &self,
+                    _setup: &Setup,
+                    _parameters: &Parameters,
+                ) -> Result<Quiet, PluginError> {
+                    Ok(Quiet)
+                }
+            }
+
+            impl Vst3Plugin for $name {
+                const CLASS_ID: [u32; 4] = $id;
+                const SUBCATEGORIES: &'static str = "Fx";
+            }
+        };
+    }
+
+    quiet!(
+        QuietEffect,
+        &[Buses::effect(Layout::Stereo)],
+        true,
+        true,
+        [40, 41, 42, 43]
+    );
+    quiet!(
+        QuietWidener,
+        &[Buses::new(Layout::Mono, Layout::Stereo)],
+        false,
+        true,
+        [44, 45, 46, 47]
+    );
+    quiet!(
+        QuietSynth,
+        &[Buses::instrument(Layout::Stereo)],
+        true,
+        true,
+        [48, 49, 50, 51]
+    );
+    quiet!(
+        QuietArpeggiator,
+        &[Buses::NONE],
+        true,
+        false,
+        [52, 53, 54, 55]
+    );
+
+    /// The host's process context: playing from `position` at 120 beats a minute in 4/4.
+    fn playing(position: i64) -> vst3::Steinberg::Vst::ProcessContext {
+        use vst3::Steinberg::Vst::ProcessContext_::StatesAndFlags_::{
+            kPlaying, kProjectTimeMusicValid, kTempoValid, kTimeSigValid,
+        };
+        // SAFETY: ProcessContext is plain C data, all of it zero.
+        let mut context: vst3::Steinberg::Vst::ProcessContext = unsafe { std::mem::zeroed() };
+        context.state =
+            enums::as_u32(kPlaying | kTempoValid | kTimeSigValid | kProjectTimeMusicValid);
+        context.sampleRate = 48_000.0;
+        context.projectTimeSamples = position;
+        context.tempo = 120.0;
+        context.timeSigNumerator = 4;
+        context.timeSigDenominator = 4;
+        context
+    }
+
+    /// The process calls of a component of `P`, its main input apart from its output, of `layout`, where `apart`, with
+    /// the host's parameter changes, the bypass switching among them, its notes and controllers, its transport, a key
+    /// and an output event list with room for what the plugin sends; what they allocate. Each call's lists are made
+    /// before it.
+    fn calls_of<P: Vst3Plugin>(
+        apart: Option<(i32, vst3::Steinberg::Vst::SpeakerArrangement)>,
+    ) -> u64 {
+        const MOST: usize = 16;
+        let component = active::<P>();
+        let audio = MediaTypes_::kAudio as MediaType;
+        let input = BusDirections_::kInput as BusDirection;
+        // SAFETY: plain calls on the component, the arrangements living for each.
+        unsafe {
+            if let Some((inputs, mut output)) = apart {
+                let mut mono = SpeakerArr::kMono;
+                let main = if inputs > 0 {
+                    &raw mut mono
+                } else {
+                    std::ptr::null_mut()
+                };
+                assert_eq!(component.setActive(0), kResultOk);
+                assert_eq!(
+                    component.setBusArrangements(main, inputs, &mut output, 1),
+                    kResultTrue
+                );
+                assert_eq!(component.setActive(1), kResultOk);
+            }
+            if P::SIDECHAIN {
+                let key = Component::<P>::key_bus();
+                assert_eq!(component.activateBus(audio, input, key, 1), kResultOk);
+            }
+        }
+        let shape = plugframe::wrapper::Shape::of::<P>();
+        let gain = GAIN[0].numeric_id();
+        let bypass = plugframe::BYPASS.numeric_id();
+        let mut samples = vec![vec![0.25f32; MOST * 3]; 6];
+        let mut calls = 0;
+        let mut position = 0;
+        for frames in [1, 7, MOST, MOST * 3] {
+            for bypassed in [false, true, false] {
+                let last = frames as i32 - 1;
+                let middle = frames as i32 / 2;
+                let changes = changes(vec![
+                    (gain, vec![(0, 0.5), (last, 0.25)]),
+                    (bypass, vec![(middle, f64::from(u8::from(bypassed)))]),
+                    (midi::FIRST_ID + 1, vec![(middle, 0.5)]),
+                ]);
+                let given = list(vec![
+                    host_event(0, kNoteOnEvent, note_on(60, 1.0, 1)),
+                    host_event(last, kNoteOffEvent, note_off(60, 1)),
+                ])
+                .to_com_ptr::<IEventList>()
+                .expect(errors::VST3_INTERFACE);
+                let sent = ComWrapper::new(List(RefCell::new(Vec::with_capacity(1024))))
+                    .to_com_ptr::<IEventList>()
+                    .expect(errors::VST3_INTERFACE);
+                let mut context = playing(position);
+                position += frames as i64;
+                let mut channels: Vec<*mut f32> = samples
+                    .iter_mut()
+                    .map(|channel| channel.as_mut_ptr())
+                    .collect();
+                let (main, rest) = channels.split_at_mut(2);
+                let (key, output) = rest.split_at_mut(2);
+                let mut inputs = if shape.input {
+                    vec![
+                        bus(&mut main[..if apart.is_some() { 1 } else { 2 }]),
+                        bus(key),
+                    ]
+                } else {
+                    vec![bus(key)]
+                };
+                let mut outputs = [bus(output)];
+                let mut data = data(frames as i32);
+                if shape.output {
+                    data.numInputs = inputs.len() as i32;
+                    data.inputs = inputs.as_mut_ptr();
+                    data.numOutputs = 1;
+                    data.outputs = outputs.as_mut_ptr();
+                }
+                data.inputParameterChanges = changes.as_ptr();
+                data.inputEvents = given.as_ptr();
+                data.outputEvents = sent.as_ptr();
+                data.processContext = &mut context;
+                calls += plugframe::audit::allocator_calls(|| {
+                    // SAFETY: the data, its buses, lists and context, and their channels live for the call.
+                    assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+                });
+            }
+        }
+        calls
+    }
+
+    /// One test, as the count is the whole binary's while a test counts: tests counting at once would count each
+    /// other's.
+    #[test]
+    fn process_calls_allocate_nothing() {
+        assert_eq!(calls_of::<QuietEffect>(None), 0, "an effect's");
+        assert_eq!(
+            calls_of::<QuietWidener>(Some((1, SpeakerArr::kStereo))),
+            0,
+            "a widening effect's"
+        );
+        assert_eq!(
+            calls_of::<QuietSynth>(Some((0, SpeakerArr::kStereo))),
+            0,
+            "an instrument's"
+        );
+        assert_eq!(calls_of::<QuietArpeggiator>(None), 0, "a MIDI effect's");
     }
 }

@@ -3,6 +3,7 @@
 //! processes the audio in place with the host's notes and MIDI, sending the host the processor's, and a reset clears
 //! what the processor holds. A plugin without audio, a MIDI effect, is processed for as many frames as the host says.
 
+use std::ptr;
 use std::sync::atomic::Ordering;
 
 use clack_extensions::tail::{HostTail, PluginTailImpl, TailLength};
@@ -13,7 +14,7 @@ use clack_plugin::process::audio::ChannelPair;
 use clack_plugin::process::{
     Audio as ProcessAudio, Events, PluginAudioConfiguration, Process, ProcessStatus,
 };
-use plugframe::wrapper::{Active, MAX_CHANNELS, Processing};
+use plugframe::wrapper::{self, Active, HostBuffers, MAX_CHANNELS, Processing};
 use plugframe::{Setup, Tail, TimeSignature, Transport};
 
 use crate::ClapPlugin;
@@ -134,109 +135,130 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
         self.take_changes(events.input);
         // The editor's edits at the block's start, before the processor's events.
         self.shared.edits.send(events.output, self.shared.host);
-        // Before the outputs are written, which a host may give the key's buffers as.
-        self.hold_key(&audio);
-        let mut buffers: [&mut [f32]; MAX_CHANNELS] =
-            std::array::from_fn(|_| <&mut [f32]>::default());
-        let mut taken = 0;
+        let mut key = [ptr::null(); MAX_CHANNELS];
+        let keys = self.key_channels(&audio, &mut key);
+        let key = &key[..keys];
         let frames = audio.frames_count() as usize;
+        let apart = self.setup.input != Some(self.setup.layout);
         if !self.ports.output {
             // No audio, as a MIDI effect has: the block is as long as the host says.
-            self.run(frames, &mut [], process, events);
+            let buffers = HostBuffers {
+                key,
+                apart,
+                ..HostBuffers::default()
+            };
+            self.run(frames, buffers, process, events);
             return Ok(true);
         }
-        if self.setup.input != Some(self.setup.layout) {
-            // Before the outputs are written, which a host may give the input's buffers as.
-            self.hold_input(&audio);
+        let mut inputs = [ptr::null(); MAX_CHANNELS];
+        let mut outputs = [ptr::null_mut(); MAX_CHANNELS];
+        if apart {
+            let input_channels = self.input_channels(&audio, &mut inputs);
             let Some(mut port) = audio.output_port(0) else {
-                return self.skip(Ok(false), frames, process, events);
+                return self.skip(Ok(false), frames, key, process, events);
             };
             let channels = match port.channels() {
                 Ok(channels) => channels.into_f32(),
-                Err(error) => return self.skip(Err(error.into()), frames, process, events),
+                Err(error) => return self.skip(Err(error.into()), frames, key, process, events),
             };
             let Some(mut channels) = channels else {
                 let error = PluginError::Message(errors::SAMPLES_NOT_F32);
-                return self.skip(Err(error), frames, process, events);
+                return self.skip(Err(error), frames, key, process, events);
             };
-            let count = self.setup.layout.channels();
-            for (index, output) in channels.iter_mut().enumerate() {
-                match buffers.get_mut(taken) {
-                    Some(slot) if index < count => {
-                        *slot = output;
-                        taken += 1;
-                    }
-                    // A channel past the layout's has nothing of the processor's.
-                    _ => output.fill(0.0),
+            // A channel past the layout's has nothing of the processor's.
+            let count = self.setup.layout.channels().min(MAX_CHANNELS);
+            let mut taken = 0;
+            for (slot, output) in outputs.iter_mut().zip(channels.iter_mut()).take(count) {
+                *slot = output.as_mut_ptr();
+                taken += 1;
+            }
+            let buffers = HostBuffers {
+                inputs: &inputs[..input_channels],
+                outputs: &outputs[..taken],
+                key,
+                apart,
+            };
+            self.run(frames, buffers, process, events);
+            if let Some(mut port) = audio.output_port(0)
+                && let Ok(channels) = port.channels()
+                && let Some(mut channels) = channels.into_f32()
+            {
+                for output in channels.iter_mut().skip(taken) {
+                    output.fill(0.0);
                 }
             }
-            self.run(frames, &mut buffers[..taken], process, events);
             return Ok(true);
         }
         let Some(mut port) = audio.port_pair(0) else {
-            return self.skip(Ok(false), frames, process, events);
+            return self.skip(Ok(false), frames, key, process, events);
         };
         let channels = match port.channels() {
             Ok(channels) => channels.into_f32(),
-            Err(error) => return self.skip(Err(error.into()), frames, process, events),
+            Err(error) => return self.skip(Err(error.into()), frames, key, process, events),
         };
         let Some(channels) = channels else {
             let error = PluginError::Message(errors::SAMPLES_NOT_F32);
-            return self.skip(Err(error), frames, process, events);
+            return self.skip(Err(error), frames, key, process, events);
         };
+        let mut taken = 0;
+        let mut length = frames;
         for pair in channels {
-            let output: &mut [f32] = match pair {
-                ChannelPair::InPlace(samples) => samples,
-                ChannelPair::InputOutput(input, output) => {
-                    output.copy_from_slice(input);
-                    output
-                }
+            let (input, output): (*const f32, &mut [f32]) = match pair {
+                ChannelPair::InPlace(samples) => (samples.as_ptr(), samples),
+                ChannelPair::InputOutput(input, output) => (input.as_ptr(), output),
                 // An input without its output has nowhere to go.
                 ChannelPair::InputOnly(_) => continue,
-                ChannelPair::OutputOnly(output) => {
-                    output.fill(0.0);
-                    output
-                }
+                // An output without its input starts silent.
+                ChannelPair::OutputOnly(output) => (ptr::null(), output),
             };
-            if let Some(slot) = buffers.get_mut(taken) {
-                *slot = output;
+            if taken == 0 {
+                length = output.len();
+            }
+            if let (Some(input_slot), Some(output_slot)) =
+                (inputs.get_mut(taken), outputs.get_mut(taken))
+            {
+                *input_slot = input;
+                *output_slot = output.as_mut_ptr();
                 taken += 1;
             }
         }
-        let frames = buffers[..taken]
-            .first()
-            .map_or(frames, |channel| channel.len());
-        self.run(frames, &mut buffers[..taken], process, events);
+        let buffers = HostBuffers {
+            inputs: &inputs[..taken],
+            outputs: &outputs[..taken],
+            key,
+            apart,
+        };
+        self.run(length, buffers, process, events);
         Ok(true)
     }
 
     /// Ends a call without audio to process with `result`. A plugin that takes notes processes a block of `frames`
-    /// frames without channels, so that it hears the host's notes and MIDI, its note offs among them; another takes the
-    /// block's changes at once.
+    /// frames without channels, with the `key`, so that it hears the host's notes and MIDI, its note offs among them;
+    /// another takes the block's changes at once.
     fn skip(
         &mut self,
         result: Result<bool, PluginError>,
         frames: usize,
+        key: &[*const f32],
         process: Process,
         events: Events,
     ) -> Result<bool, PluginError> {
         if P::MIDI_INPUT {
-            self.run(frames, &mut [], process, events);
+            let buffers = HostBuffers {
+                key,
+                apart: true,
+                ..HostBuffers::default()
+            };
+            self.run(frames, buffers, process, events);
         } else {
             self.active.apply_changes(&self.shared.instance.parameters);
         }
         result
     }
 
-    /// Processes a block of `frames` frames, `channels` in place, with the host's notes and MIDI, and sends the host
-    /// the processor's after what the call already sent. Allocates nothing.
-    fn run(
-        &mut self,
-        frames: usize,
-        channels: &mut [&mut [f32]],
-        process: Process,
-        events: Events,
-    ) {
+    /// Processes a block of `frames` frames of the host's `buffers`, in place, with the host's notes and MIDI, and
+    /// sends the host the processor's after what the call already sent. Allocates nothing.
+    fn run(&mut self, frames: usize, buffers: HostBuffers<'_>, process: Process, events: Events) {
         if P::MIDI_INPUT {
             let active = &mut self.active;
             // An event past the block's room is dropped, and counted.
@@ -248,13 +270,19 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             Some(time) => self.transport(time),
             None => Transport::default(),
         };
-        self.active.process_frames(
-            frames,
-            channels,
-            &self.shared.instance.parameters,
-            transport,
-            self.shared.mode(),
-        );
+        // SAFETY: the pointers are the host's channels of the call, each of `frames` samples, the outputs' writable:
+        // clack gave them as slices, an output's apart from the others and from every input but its own, which it is
+        // in place, and the key's and an input apart's at most the same buffers as an output's.
+        unsafe {
+            wrapper::process_host(
+                &mut self.active,
+                frames,
+                buffers,
+                &self.shared.instance.parameters,
+                transport,
+                self.shared.mode(),
+            );
+        }
         if P::MIDI_OUTPUT {
             notes::send(self.active.output_events(), events.output);
         }
@@ -278,8 +306,9 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
         }
     }
 
-    /// Holds the key's audio for the call: none while its port is off, or holds no 32-bit channels.
-    fn hold_key(&mut self, audio: &ProcessAudio) {
+    /// Puts the pointers to the key's channels of the call in `key`; how many: none while its port is off, or holds no
+    /// 32-bit channels.
+    fn key_channels(&self, audio: &ProcessAudio, key: &mut [*const f32; MAX_CHANNELS]) -> usize {
         let channels = self
             .ports
             .key
@@ -287,22 +316,16 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             .and_then(|index| audio.input_port(index as usize))
             .and_then(|port| port.channels().ok())
             .and_then(|channels| channels.into_f32());
-        let Some(channels) = channels else {
-            self.active.hold_key(None);
-            return;
-        };
-        let mut key: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-        let mut taken = 0;
-        for (slot, samples) in key.iter_mut().zip(channels.iter()) {
-            *slot = samples;
-            taken += 1;
-        }
-        self.active.hold_key(Some(&key[..taken]));
+        channels.map_or(0, |channels| pointers(channels.iter(), key))
     }
 
-    /// Holds the main input's audio for the call, where its layout is not the output's: none where the plugin has no
-    /// input, or the host gives no 32-bit channels.
-    fn hold_input(&mut self, audio: &ProcessAudio) {
+    /// Puts the pointers to the main input's channels of the call in `input`, where its layout is not the output's; how
+    /// many: none where the plugin has no input, or the host gives no 32-bit channels.
+    fn input_channels(
+        &self,
+        audio: &ProcessAudio,
+        input: &mut [*const f32; MAX_CHANNELS],
+    ) -> usize {
         let channels = self
             .ports
             .input
@@ -310,17 +333,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             .flatten()
             .and_then(|port| port.channels().ok())
             .and_then(|channels| channels.into_f32());
-        let Some(channels) = channels else {
-            self.active.hold_input(None);
-            return;
-        };
-        let mut input: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-        let mut taken = 0;
-        for (slot, samples) in input.iter_mut().zip(channels.iter()) {
-            *slot = samples;
-            taken += 1;
-        }
-        self.active.hold_input(Some(&input[..taken]));
+        channels.map_or(0, |channels| pointers(channels.iter(), input))
     }
 
     /// What the host's transport event says. The timeline position is in seconds, at 2^31 steps a second, which the
@@ -359,6 +372,19 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             timecode: None,
         }
     }
+}
+
+/// Puts the pointer to each of `channels` in `pointers`, no more than a layout's; how many.
+fn pointers<'s>(
+    channels: impl Iterator<Item = &'s [f32]>,
+    pointers: &mut [*const f32; MAX_CHANNELS],
+) -> usize {
+    let mut count = 0;
+    for (slot, samples) in pointers.iter_mut().zip(channels) {
+        *slot = samples.as_ptr();
+        count += 1;
+    }
+    count
 }
 
 impl<P: ClapPlugin> PluginTailImpl for AudioProcessor<'_, P> {
@@ -570,6 +596,54 @@ mod tests {
                     .collect::<Vec<_>>(),
                 [(64, 2, &vec![ramp])]
             );
+        });
+    }
+
+    #[test]
+    fn a_block_longer_than_the_most_gets_its_key_and_its_input_apart_to_its_end() {
+        // Three times the most frames the processor was set up for.
+        let frames = 3 * 64;
+        let ramp: Vec<f32> = (0..frames).map(|frame| frame as f32).collect();
+        let spans = |parts: Vec<Part>, apart: bool| -> Vec<(usize, Vec<f32>)> {
+            parts
+                .into_iter()
+                .map(|part| {
+                    let held = if apart { part.input } else { part.key };
+                    (part.frames, held.into_iter().next().unwrap_or_default())
+                })
+                .collect()
+        };
+        let expected: Vec<(usize, Vec<f32>)> = ramp
+            .chunks(64)
+            .map(|chunk| (chunk.len(), chunk.to_vec()))
+            .collect();
+        with_processor::<Synth, _>(|processor, main_thread| {
+            let mut inputs = [vec![ramp.clone(), ramp.clone()]];
+            let mut outputs = [vec![vec![0.0; frames]; 2]];
+            let (status, _) = process(
+                processor,
+                frames as u32,
+                &mut inputs,
+                &mut outputs,
+                &EventBuffer::new(),
+            );
+            assert!(status.is_ok());
+            let parts = main_thread.shared.instance.plugin.parts();
+            assert_eq!(spans(parts, false), expected);
+        });
+        with_processor::<Widening, _>(|processor, main_thread| {
+            let mut inputs = [vec![ramp.clone()]];
+            let mut outputs = [vec![vec![0.0; frames]; 2]];
+            let (status, _) = process(
+                processor,
+                frames as u32,
+                &mut inputs,
+                &mut outputs,
+                &EventBuffer::new(),
+            );
+            assert!(status.is_ok());
+            let parts = main_thread.shared.instance.plugin.parts();
+            assert_eq!(spans(parts, true), expected);
         });
     }
 

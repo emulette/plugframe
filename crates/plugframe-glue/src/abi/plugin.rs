@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::ThreadId;
 
 use plugframe::wrapper::{
-    Kind, MAX_CHANNELS, MainTimer, NOTICE_PERIOD, Restored, Shape, from_midi,
+    HostBuffers, Kind, MAX_CHANNELS, MainTimer, NOTICE_PERIOD, Restored, Shape, from_midi,
 };
 use plugframe::{
     Buses, Editor, Event, FrameRate, Message, Notice, Role, StateKind, Tail, TimeSignature,
@@ -420,43 +420,25 @@ pub unsafe extern "C" fn plugframe_set_role(plugin: *const PfPlugin, role: u32) 
     });
 }
 
-/// Holds the key input's `channels` channels for the block, copied out before the outputs are written, which a host
-/// may give the key's buffers as: none for a null `key` or no channels. Allocates nothing.
-///
-/// # Safety
-///
-/// `key` is null or holds `channels` pointers, each to `frames` readable samples.
-unsafe fn hold_key(glued: &dyn Glued, key: *const *const f32, channels: u32, frames: usize) {
-    if key.is_null() || channels == 0 {
-        glued.hold_key(None);
-        return;
-    }
-    let mut channels_key: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-    let count = (channels as usize).min(MAX_CHANNELS);
-    for (channel, samples) in channels_key.iter_mut().enumerate().take(count) {
-        // SAFETY: the caller passes `channels` pointers, each to `frames` samples, which nothing writes while the
-        // slices live: they end with this call.
-        *samples = unsafe { slice::from_raw_parts(*key.add(channel), frames) };
-    }
-    glued.hold_key(Some(&channels_key[..count]));
-}
-
-/// Holds the key's `key_channels` channels, if any, then processes a block of `frames` frames, the outputs in place.
-/// Where the main input set up has the output's layout, each input channel is copied to its output first, unless they
-/// are the same, and an output without an input is silence; where it has another, or there is none, as for an
-/// instrument, the plugin reads the inputs apart from the outputs, which start silent. A block of no frames is
-/// processed only for the events `plugframe_push_midi` gave it; a MIDI effect's has no channels, and null pointers.
-/// Without the outputs of a plugin that has outputs, or an input of the output's layout, the block is not processed:
-/// the parameter changes it held take effect at once, and the events it held reach the plugin in a block of no frames,
-/// at its start. While the processing is being set up or reset, outputs apart from the input are silence. Allocates
-/// nothing.
+/// Processes a block of `frames` frames, the outputs in place, with the key's `key_channels` channels, if any. Where the
+/// main input set up has the output's layout, each input channel is copied to its output first, unless they are the
+/// same, and an output without an input is silence; where it has another, or there is none, as for an instrument, the
+/// plugin reads the inputs apart from the outputs, which start silent. A block longer than the most frames processing
+/// was set up for is processed in spans of up to that many, the key's and an input apart's frames of each read before
+/// the span's outputs are written, so that they may be the same buffers. A block of no frames is processed only for
+/// the events `plugframe_push_midi` gave it; a MIDI effect's has no channels, and null pointers. Without the outputs of
+/// a plugin that has outputs, or an input of the output's layout, the block is not processed: the parameter changes it
+/// held take effect at once, and the events it held reach the plugin in a block of no frames, at its start. While
+/// processing is not active, outputs apart from the input are silence; while it is being set up or reset, every
+/// output is. Allocates nothing.
 ///
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`; `inputs` is null or holds `input_channels` pointers, and
 /// `outputs` is null or holds `output_channels` pointers, each to `frames` samples, the outputs writable and not
-/// overlapping another output, nor an input other than their own; `key` is null or holds `key_channels` pointers, each
-/// to `frames` samples.
+/// overlapping another output, nor an input other than their own, unless the input is apart from the outputs, when it
+/// overlaps an output only as the same buffer; `key` is null or holds `key_channels` pointers, each to `frames`
+/// samples, overlapping an output only as the same buffer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn plugframe_process(
     plugin: *const PfPlugin,
@@ -523,61 +505,37 @@ pub unsafe extern "C" fn plugframe_process(
         } else {
             output_channels
         };
-        // SAFETY: the caller passes `key_channels` pointers to `frames` samples or a null `key`.
-        unsafe { hold_key(glued, key, key_channels, frames) };
-        if apart {
-            // SAFETY: the caller passes `input_channels` pointers to `frames` samples.
-            unsafe { hold_input(glued, inputs, input_channels, frames) };
+        let key_channels = if key.is_null() {
+            0
+        } else {
+            (key_channels as usize).min(MAX_CHANNELS)
+        };
+        let mut inputs_given = [ptr::null(); MAX_CHANNELS];
+        let mut key_given = [ptr::null(); MAX_CHANNELS];
+        let mut outputs_given = [ptr::null_mut(); MAX_CHANNELS];
+        for (channel, slot) in inputs_given.iter_mut().enumerate().take(input_channels) {
+            // SAFETY: the caller passes `input_channels` pointers.
+            *slot = unsafe { *inputs.add(channel) };
         }
-        let mut buffers: [&mut [f32]; MAX_CHANNELS] =
-            std::array::from_fn(|_| <&mut [f32]>::default());
-        for (channel, samples) in buffers.iter_mut().enumerate().take(output_channels) {
+        for (channel, slot) in key_given.iter_mut().enumerate().take(key_channels) {
+            // SAFETY: the caller passes `key_channels` pointers.
+            *slot = unsafe { *key.add(channel) };
+        }
+        for (channel, slot) in outputs_given.iter_mut().enumerate().take(output_channels) {
             // SAFETY: the caller passes `output_channels` pointers.
-            let to = unsafe { *outputs.add(channel) };
-            if !apart {
-                if channel < input_channels {
-                    // SAFETY: the caller passes `input_channels` pointers.
-                    let from = unsafe { *inputs.add(channel) };
-                    if from != to.cast_const() {
-                        // SAFETY: both point to `frames` samples; an input and its output do not overlap unless they
-                        // are the same, which is skipped.
-                        unsafe { ptr::copy_nonoverlapping(from, to, frames) };
-                    }
-                } else {
-                    // SAFETY: the output holds `frames` writable samples.
-                    unsafe { ptr::write_bytes(to, 0, frames) };
-                }
-            }
-            // SAFETY: the output holds `frames` writable samples, and nothing else refers to it while the slice lives.
-            *samples = unsafe { slice::from_raw_parts_mut(to, frames) };
+            *slot = unsafe { *outputs.add(channel) };
         }
-        if !glued.process(frames, &mut buffers[..output_channels], transport) && apart {
-            // Outputs the host gave as they were would play whatever they held.
-            for samples in &mut buffers[..output_channels] {
-                samples.fill(0.0);
-            }
-        }
+        let buffers = HostBuffers {
+            inputs: &inputs_given[..input_channels],
+            outputs: &outputs_given[..output_channels],
+            key: &key_given[..key_channels],
+            apart,
+        };
+        // SAFETY: the caller passes `frames` samples in each channel, the outputs' writable, an output overlapping no
+        // other and no input but its own, as the same buffer, and the key's and an input apart's an output only as the
+        // same buffer.
+        unsafe { glued.process_host(frames, buffers, transport) };
     });
-}
-
-/// Holds the main input's `channels` channels for the block, where it is apart from the outputs, copied out before the
-/// outputs are written, which a host may give the input's buffers as: none for no channels. Allocates nothing.
-///
-/// # Safety
-///
-/// `inputs` holds `channels` pointers, each to `frames` readable samples, or `channels` is 0.
-unsafe fn hold_input(glued: &dyn Glued, inputs: *const *const f32, channels: usize, frames: usize) {
-    if channels == 0 {
-        glued.hold_input(None);
-        return;
-    }
-    let mut input: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-    for (channel, samples) in input.iter_mut().enumerate().take(channels) {
-        // SAFETY: the caller passes `channels` pointers, each to `frames` samples, which nothing writes while the slices
-        // live: they end with this call.
-        *samples = unsafe { slice::from_raw_parts(*inputs.add(channel), frames) };
-    }
-    glued.hold_input(Some(&input[..channels]));
 }
 
 /// Gives the next block the MIDI message of `len` bytes at `data`, at `offset` frames from the block's first: a channel
@@ -1233,6 +1191,41 @@ pub(crate) mod tests {
             assert!(output.iter().all(|&sample| sample == -1.0));
             plugframe_free(plugin);
         }
+    }
+
+    #[test]
+    fn a_block_longer_than_the_most_keeps_its_key_given_in_its_output_to_its_end() {
+        let key: [f32; 12] = std::array::from_fn(|frame| frame as f32);
+        let input = [0.5f32; 12];
+        let mut output = key;
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
+        // buffer holds the block's 12 frames.
+        unsafe {
+            let plugin = new::<Keyed>(c"test".as_ptr(), PF_KIND_EFFECT);
+            // Blocks of up to 4 frames: the host's is three times as long.
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                mono(),
+                mono(),
+                mono(),
+                4
+            ));
+            let out = output.as_mut_ptr();
+            plugframe_process(
+                plugin,
+                [input.as_ptr()].as_ptr(),
+                1,
+                [out].as_ptr(),
+                1,
+                12,
+                [out.cast_const()].as_ptr(),
+                1,
+                transport(),
+            );
+            plugframe_free(plugin);
+        }
+        assert_eq!(output, key);
     }
 
     const GAIN: [Parameter; 1] = [Parameter::new(
