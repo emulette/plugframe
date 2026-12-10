@@ -50,7 +50,7 @@ Each format takes the kinds its own way:
 | VST3 | An output bus alone | Event buses, no audio bus | An event input beside the audio | Notes, poly pressure, six note expressions and system exclusive data as VST3's events; controllers, channel pressure and pitch bend through the 2,080 hidden parameters VST3 maps MIDI to; out, controllers as `LegacyMIDICCOutEvent` |
 | CLAP | An output port alone | Note ports, no audio port | A note input beside the audio | CLAP's note events and MIDI, its note expressions, the voices for a host that shows them |
 | Audio Unit v2 | A music device (`aumu`) | A MIDI processor (`aumi`), its audio output silent | A music effect (`aumf`) | MIDI 1.0 at its frames, system exclusive data at the render's start, and one MIDI output |
-| AAX | An instrument, without an input stem | A MIDI effect, the track's audio passing through | An effect with a MIDI input | MIDI 1.0 on a MIDI input and output of the plugin's own |
+| AAX | An instrument, its input stem its output's and not the plugin's | A MIDI effect, the track's audio passing through | An effect with a MIDI input | MIDI 1.0 on a MIDI input and output of the plugin's own |
 
 What the formats and hosts leave out:
 

@@ -1,6 +1,7 @@
 // The plugin as Pro Tools discovers it: a version for each of its layouts, of that layout's stem in and out, with the
-// ids the manifest gives the layout; an instrument's versions have no input stem, and a MIDI effect, which passes its
-// audio through, has a version for each layout the manifest names. Each version processes in the data model (the
+// ids the manifest gives the layout; an instrument's input stem is its output's, as Pro Tools lists no instrument
+// without one, its input given to the plugin as none, and a MIDI effect, which passes its audio through, has a version
+// for each layout the manifest names. Each version processes in the data model (the
 // SDK's monolithic parameters) with the transport, and is left to Pro Tools' Dynamic Plug-In Processing as any effect
 // is. A plugin that takes notes and MIDI takes them on a MIDI input of its own, and one that sends them sends them on a
 // MIDI output; neither runs in multi-mono, whose instances Pro Tools need not connect to one port, and nor does a
@@ -8,7 +9,8 @@
 // processing AudioSuite plugin, each version runs offline as AudioSuite too, with the same processing, through the host
 // processor, which renders each clip aligned and on for its tail. A plugin with an analysis has an analysis AudioSuite
 // plugin in its place, an effect of its own, which hands the clips selected to it through the host processor and
-// renders them through the processing. Each window is the plugin's editor. A plugin that shows its gain reduction has
+// renders them through the processing. Each window is the plugin's editor; a plugin without one has none, and asks Pro
+// Tools for its own view of the parameters. A plugin that shows its gain reduction has
 // Pro Tools' gain reduction meter, in its mixer and inserts. A plugin with a key input has Pro Tools' side-chain input,
 // a mono key, on the track and in AudioSuite.
 
@@ -30,6 +32,17 @@
 namespace
 {
 
+/// Whether the plugin has an editor, which an instance made for the asking says.
+bool HasEditor()
+{
+	PfPlugin* const plugin = plugframe_new("AAX", cPF_Kind);
+	if (!plugin)
+		return false;
+	const bool editor = plugframe_has_editor(plugin);
+	plugframe_free(plugin);
+	return editor;
+}
+
 /// The plugin's layouts, by number.
 std::vector<uint32_t> Layouts()
 {
@@ -46,11 +59,11 @@ const PF_AAX_LayoutIDs* IDsOf(uint32_t layout)
 	return ids == std::end(cPF_LayoutIDs) ? nullptr : ids;
 }
 
-/// One component, for stemFormat out, and in for an effect and a MIDI effect. It registers the render context as the
+/// One component, for stemFormat in and out; editor says whether the plugin has an editor. It registers the render context as the
 /// SDK's monolithic parameters lay it out, with the transport node, and the MIDI nodes of a plugin that takes or sends
 /// notes and MIDI.
 AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemFormat stemFormat, AAX_CTypeID plugInID,
-                             AAX_CTypeID audioSuiteID)
+                             AAX_CTypeID audioSuiteID, bool editor)
 {
 	const uint32_t shape = plugframe_shape();
 	const bool takesMIDI = (shape & PF_SHAPE_MIDI_INPUT) != 0;
@@ -104,13 +117,14 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 	AAX_IPropertyMap* const properties = component->NewPropertyMap();
 	if (!properties)
 		return AAX_ERROR_NULL_OBJECT;
-	// An instrument has no input stem; its context still has the audio inputs, of none.
-	const AAX_EStemFormat inputStemFormat = cPF_Kind == PF_KIND_INSTRUMENT ? AAX_eStemFormat_None : stemFormat;
-	err = properties->AddProperty(AAX_eProperty_InputStemFormat, static_cast<int32_t>(inputStemFormat));
+	err = properties->AddProperty(AAX_eProperty_InputStemFormat, static_cast<int32_t>(stemFormat));
 	err = properties->AddProperty(AAX_eProperty_OutputStemFormat, static_cast<int32_t>(stemFormat));
 	err = properties->AddProperty(AAX_eProperty_CanBypass, true);
 	err = properties->AddProperty(AAX_eProperty_Constraint_Location, AAX_eConstraintLocationMask_DataModel);
 	err = properties->AddProperty(AAX_eProperty_UsesTransport, true);
+	// Pro Tools makes a view of the parameters only when asked: a plugin without a GUI otherwise shows an empty window.
+	if (!editor)
+		err = properties->AddProperty(AAX_eProperty_UsesClientGUI, true);
 	if (takesMIDI || sendsMIDI || !PF_AAX_MULTI_MONO)
 		err = properties->AddProperty(AAX_eProperty_Constraint_MultiMonoSupport, false);
 	// No AAX_eProperty_Constraint_AlwaysProcess: Pro Tools stops a chain once its output has been silent a while, and
@@ -166,7 +180,8 @@ AAX_Result DescribeAnalysis(AAX_ICollection* outCollection)
 	err = effect->AddResourceInfo(AAX_eResourceType_PageTable, "PF_Pages.xml");
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_Parameters::Create), kAAX_ProcPtrID_Create_EffectParameters);
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_HostProcessor::Create), kAAX_ProcPtrID_Create_HostProcessor);
-	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_GUI::Create), kAAX_ProcPtrID_Create_EffectGUI);
+	if (HasEditor())
+		err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_GUI::Create), kAAX_ProcPtrID_Create_EffectGUI);
 	err = effect->SetProperties(properties);
 	err = outCollection->AddEffect(cPF_AnalysisEffectID, effect);
 	return err;
@@ -197,16 +212,18 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 		layouts = Layouts();
 	if (layouts.size() != std::size(cPF_LayoutIDs))
 		return AAX_ERROR_INVALID_INTERNAL_DATA;
+	const bool editor = HasEditor();
 	for (const uint32_t layout : layouts)
 	{
 		const PF_AAX_LayoutIDs* const ids = IDsOf(layout);
 		if (!ids)
 			return AAX_ERROR_INVALID_INTERNAL_DATA;
 		err = DescribeComponent(effect, static_cast<AAX_EStemFormat>(plugframe_aax_stem(layout)), ids->insert,
-		                        ids->audioSuite);
+		                        ids->audioSuite, editor);
 	}
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_Parameters::Create), kAAX_ProcPtrID_Create_EffectParameters);
-	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_GUI::Create), kAAX_ProcPtrID_Create_EffectGUI);
+	if (editor)
+		err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_GUI::Create), kAAX_ProcPtrID_Create_EffectGUI);
 	// The transport state notifications, which alone say whether Pro Tools records.
 	AAX_IPropertyMap* const properties = effect->NewPropertyMap();
 	if (!properties)

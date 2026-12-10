@@ -377,8 +377,8 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	result = Controller()->GetSampleRate(&sampleRate);
 	if (result != AAX_SUCCESS)
 		return result;
-	// The output stem's layout, one of the plugin's as it is described, which an effect's input has too, an instrument
-	// having none; a MIDI effect's audio passes through in it. Pro Tools gives a key in mono.
+	// The output stem's layout, one of the plugin's as it is described, which the input stem has too: an effect's input,
+	// where an instrument has none; a MIDI effect's audio passes through in it. Pro Tools gives a key in mono.
 	const uint32_t layout = plugframe_aax_layout(static_cast<uint32_t>(stemFormat), mOrder.data());
 	mChannels = plugframe_layout_channels(layout);
 	const uint32_t input = cPF_Effect ? layout : PF_LAYOUT_NONE;
@@ -527,14 +527,13 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		}
 		SetTimecode(transport, frameRate, start);
 	}
-	// The key, a mono channel among the inputs, where the user routes one. An effect's main input comes first, so the
-	// key's index is past it, and 0 while none is routed. An instrument has no main input, so its key is the only input,
-	// at 0, which is also the index while none is routed: its key is the input's buffer where the host gives one.
+	// The key, a mono channel among the inputs, where the user routes one. The main input comes first, an instrument's
+	// too, so the key's index is past it, and 0 while none is routed.
 	const float* const* key = nullptr;
 	if (mSidechain)
 	{
 		const int32_t* const index = reinterpret_cast<PF_SRenderInfo*>(ioRenderInfo)->mSideChainP;
-		const bool routed = index && (cPF_Effect ? *index > 0 : *index == 0);
+		const bool routed = index && *index > 0;
 		if (routed && ioRenderInfo->mAudioInputs && ioRenderInfo->mAudioInputs[*index])
 			key = &ioRenderInfo->mAudioInputs[*index];
 	}
@@ -558,8 +557,8 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 	// offsets there.
 	if (mTakesMIDI && ioRenderInfo->mInputNode)
 		ReceiveMIDI(*ioRenderInfo->mInputNode);
-	// The stem's channels in plugframe's order: an instrument has no input stem, and a MIDI effect's audio is not the
-	// plugin's.
+	// The stem's channels in plugframe's order: an instrument's input stem is not the plugin's, nor is a MIDI effect's
+	// audio.
 	const uint32_t inputChannels = cPF_Effect ? mChannels : 0;
 	const uint32_t outputChannels = cPF_Kind == PF_KIND_MIDI_EFFECT ? 0 : mChannels;
 	std::array<const float*, PF_MAX_CHANNELS> inputs{};
