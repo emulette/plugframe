@@ -164,8 +164,12 @@ pub fn every_parameter_is_listed_in_its_group(format: Format) {
     let parameters = plugin.chain.parameters(0).expect(errors::PLUGIN_LOADS);
     let (hidden, listed): (Vec<_>, Vec<_>) =
         parameters.iter().partition(|(info, _)| info.flags.hidden);
-    // The plugin's, then the bypass.
-    assert_eq!(listed.len(), ProbeWide::PARAMETERS.len() + 1);
+    // The plugin's, then the bypass, which an AU has as a property of its own rather than a parameter.
+    #[cfg(target_os = "macos")]
+    let bypass = usize::from(!matches!(format, Format::Au));
+    #[cfg(not(target_os = "macos"))]
+    let bypass = 1;
+    assert_eq!(listed.len(), ProbeWide::PARAMETERS.len() + bypass);
     for (parameter, (info, _)) in ProbeWide::PARAMETERS.iter().zip(&listed) {
         assert_eq!(info.id, u64::from(parameter.numeric_id()));
         assert_eq!(info.title, parameter.name);

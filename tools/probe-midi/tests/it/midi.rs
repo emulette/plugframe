@@ -225,15 +225,32 @@ pub fn system_exclusive_data_passes_on_whole(format: Format) {
     ];
     let played: Events = played.iter().copied().collect();
     let output = heard(&plugin.play_with(Play::new(LENGTH).events(&played)).events);
-    assert_eq!(
-        output,
-        [
-            note_on(1, 60, 100),
-            (5, short.to_vec()),
-            (300, long),
-            (700, short.to_vec())
-        ]
-    );
+    // An AU host gives system exclusive data with no frame: it comes at the start of the render it is given in.
+    #[cfg(target_os = "macos")]
+    let au = matches!(format, Format::Au);
+    #[cfg(not(target_os = "macos"))]
+    let au = false;
+    if au {
+        assert_eq!(
+            output,
+            [
+                (0, short.to_vec()),
+                (0, long),
+                note_on(1, 60, 100),
+                (BLOCK, short.to_vec())
+            ]
+        );
+    } else {
+        assert_eq!(
+            output,
+            [
+                note_on(1, 60, 100),
+                (5, short.to_vec()),
+                (300, long),
+                (700, short.to_vec())
+            ]
+        );
+    }
 }
 
 pub fn a_delay_sends_everything_later_and_tells_the_host_its_latency(format: Format) {

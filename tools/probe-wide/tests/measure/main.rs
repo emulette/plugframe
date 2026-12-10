@@ -94,10 +94,14 @@ fn in_format(format: Format) {
         .iter()
         .filter(|(info, _)| info.flags.hidden)
         .count();
-    // The plugin's, and the bypass.
+    // The plugin's, and the bypass, which an AU has as a property of its own rather than a parameter.
+    #[cfg(target_os = "macos")]
+    let bypass = usize::from(!matches!(format, Format::Au));
+    #[cfg(not(target_os = "macos"))]
+    let bypass = 1;
     assert_eq!(
         parameters.len() - hidden,
-        ProbeWide::PARAMETERS.len() + 1,
+        ProbeWide::PARAMETERS.len() + bypass,
         "{}",
         errors::BUNDLES_OF_THIS_BUILD
     );
