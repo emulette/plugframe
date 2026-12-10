@@ -12,6 +12,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      # clap-sys must be the version clack-plugin and clack-extensions depend on, or their types do not match ours.
+      - dependency-name: clap-sys
     groups:
       cargo:
         patterns: ["*"]
