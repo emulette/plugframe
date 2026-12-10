@@ -34,6 +34,10 @@ use crate::parameters::Parameters;
 ///   gesture's begin and end.
 /// - AAX: as the instance's timer fires, as a touch, a value and a release of the parameter.
 ///
+/// What a host records of the edits it is told is its own: REAPER writes a VST3 plugin's edits in the parameter's
+/// automation lane only while the plugin's own editor is open, though it takes their values and their undo either way,
+/// and a plugin without an editor of its own has none to open; it records CLAP and AU plugins' edits with or without.
+///
 /// For each parameter whose value was set or whose gesture began or ended since the last time, the host is told a
 /// begin, unless it knows of a gesture on the parameter already, the value the handles last set, if they set one, and an
 /// end, once the gesture ended. Values set between two such times reach the host as the last of them, never lost; the
