@@ -59,11 +59,12 @@ What the formats and hosts leave out:
 - VST3: the 2,080 parameters that carry a host's controllers, pressure and pitch bend are hidden and not automatable;
   a host that ignores VST3's hidden flag lists them with the plugin's own. A plugin that takes notes and MIDI does not
   build if the id of one of its own parameters falls among theirs.
-- AAX: Pro Tools takes notes, pitch bend, poly and channel pressure, bank select (controller 0) and program changes
-  from a plugin's MIDI output, and nothing else. Its MIDI plug-in menu on instrument tracks is in Pro Tools 2024.3 and
-  later. A plugin that takes or sends notes and MIDI never runs in multi-mono, and an instrument or a MIDI effect has
-  no AudioSuite plugin. The manifest describes a version for each layout the same in and out, or out alone: a pair of
-  another layout in than out, as mono in and stereo out, has no AAX version.
+- AAX: Pro Tools takes notes, pitch bend, poly and channel pressure, bank select (controller 0) and program changes from
+  a plugin's MIDI output, and nothing else. Its MIDI plug-in menu on instrument tracks is in Pro Tools 2024.3 and later.
+  A plugin that takes or sends notes and MIDI never runs in multi-mono, and an instrument or a MIDI effect has no
+  AudioSuite plugin. Pro Tools does not compensate a MIDI effect's latency: what follows it on the track plays late by
+  that much, though the plugin reports it. The manifest describes a version for each layout the same in and out, or out
+  alone: a pair of another layout in than out, as mono in and stereo out, has no AAX version.
 - Audio Unit: an instrument that takes a key input takes it on its only input element, which auval has not checked.
 
 Hosts ask for surround layouts their own way:
