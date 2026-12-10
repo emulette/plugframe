@@ -259,6 +259,16 @@ impl Shared {
         Some(last)
     }
 
+    /// On the main thread, as the editor, a state or a preset sets the parameter at `index`: a value the handles set
+    /// before, which waits to be told, is older than that one, and is neither told nor taken again. A value they set
+    /// after this is newer, and is.
+    pub(crate) fn supersede(&self, index: usize) {
+        if let Some(slot) = self.slots.get(index) {
+            let sets = slot.sets.load(Ordering::Acquire);
+            slot.told_sets.store(sets, Ordering::Release);
+        }
+    }
+
     /// On the main thread: tells `host` what the handles did since the last time, parameter by parameter: a begin, for
     /// a change while the host knows of no gesture on the parameter, the value the handles last set, if they set one,
     /// and an end, once the handles' gesture ended, unless an editor's holds the parameter.
@@ -394,6 +404,13 @@ impl EditorGestures {
             shared,
             host,
             open: RefCell::new(vec![0; count].into()),
+        }
+    }
+
+    /// The context sets the parameter at `index`: a value the handles set before is older (`Shared::supersede`).
+    pub(crate) fn supersede(&self, index: usize) {
+        if let Some(shared) = self.shared.upgrade() {
+            shared.supersede(index);
         }
     }
 
@@ -608,6 +625,32 @@ mod tests {
                 HostEdit::Perform(0, 0.5),
                 HostEdit::End(0)
             ]
+        );
+        assert_eq!(shared.parameters.normalized(0usize), 0.5);
+    }
+
+    #[test]
+    fn a_value_the_instance_sets_after_the_handle_s_is_the_last() {
+        let shared = owner();
+        let edits = ParameterEdits::of(&shared);
+        edits.edit(0usize, 0.25);
+        // The editor, a state or a preset sets the parameter before the host is told the handle's value.
+        shared.parameters.set_normalized(0usize, 0.75);
+        shared.supersede(0);
+        assert!(
+            told(&shared).is_empty(),
+            "the handle's older value is not told"
+        );
+        assert_eq!(shared.parameters.normalized(0usize), 0.75);
+        edits.set(0usize, 0.5);
+        assert_eq!(
+            told(&shared),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.5),
+                HostEdit::End(0)
+            ],
+            "one the handle sets after it is"
         );
         assert_eq!(shared.parameters.normalized(0usize), 0.5);
     }

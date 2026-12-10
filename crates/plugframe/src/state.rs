@@ -57,7 +57,7 @@ pub struct Saved {
 
 /// The indices of the parameters a state of `kind` holds: a preset's leave out the bypass and the parameters excluded
 /// from presets.
-fn kept(
+pub(crate) fn kept(
     parameters: &Parameters,
     kind: StateKind,
 ) -> impl Iterator<Item = (usize, &'static Parameter)> {

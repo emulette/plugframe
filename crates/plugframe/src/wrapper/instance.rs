@@ -381,6 +381,9 @@ impl<P: Plugin> Instance<P> {
             log::warn!("{}: {error}", errors::STATE_REFUSED);
             return Restored::Nothing(error);
         }
+        for (index, _) in state::kept(&self.parameters, kind) {
+            self.edits.supersede(index);
+        }
         state::apply(&saved, &self.parameters, kind);
         Restored::Parameters(self.plugin.restore(&saved.plugin, kind))
     }
@@ -397,6 +400,7 @@ impl<P: Plugin> Instance<P> {
         let applied = preset::apply(&*self.plugin, self.plugin.preset_state(index), || {
             let values = self.parameters.values_by_index(preset.values);
             for (index, parameter) in self.parameters.in_presets() {
+                self.edits.supersede(index);
                 self.parameters
                     .set_plain(index, values[index].unwrap_or(parameter.default));
             }
@@ -615,6 +619,28 @@ mod tests {
         assert_eq!(wakes.load(Ordering::Relaxed), 2);
         instance.take_edits(&host);
         assert_eq!(host.take(), [crate::testing::HostEdit::End(0)]);
+    }
+
+    #[test]
+    fn a_state_or_an_editor_s_value_set_after_a_handle_s_is_the_last() {
+        let instance = Instance::<Lookahead>::new();
+        let host = crate::testing::RecordingHost::default();
+        let saved = instance.save(StateKind::Project);
+        let edits = ParameterEdits::of(&instance.edits);
+        edits.edit(0usize, 1.0);
+        assert!(instance.restore(&saved, StateKind::Project).is_ok());
+        instance.take_edits(&host);
+        assert!(
+            host.take().is_empty(),
+            "the handle's older value is not told"
+        );
+        assert_eq!(instance.parameters.plain(0usize), 0.0);
+        edits.edit(0usize, 1.0);
+        let context = instance.editor_context(Rc::new(crate::editor::NoHost));
+        context.set_normalized(0usize, 0.0);
+        instance.take_edits(&host);
+        assert!(host.take().is_empty(), "nor is it after the editor's");
+        assert_eq!(instance.parameters.normalized(0usize), 0.0);
     }
 
     #[test]

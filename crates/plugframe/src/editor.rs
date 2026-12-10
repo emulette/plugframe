@@ -185,6 +185,9 @@ impl EditorContext {
     /// Sets the parameter at `index` to `normalized`, telling the host, between `begin` and `end`.
     pub fn set_normalized(&self, index: impl Into<usize>, normalized: f64) {
         let index = index.into();
+        if let Some(gestures) = &self.gestures {
+            gestures.supersede(index);
+        }
         if self.parameters.set_normalized(index, normalized) {
             self.host.perform(index, self.parameters.normalized(index));
         }
