@@ -497,7 +497,7 @@ fn timecode_text(timecode: &Timecode) -> String {
     } else {
         rate.frames_per_second().to_string()
     };
-    let drop = if rate.drop() { " drop" } else { "" };
+    let drop = if rate.drop_frame() { " drop" } else { "" };
     format!(
         "{speed}{drop} fps, start {hours:02}:{minutes:02}:{seconds:02}:{frame:02} ({frames} frames)"
     )

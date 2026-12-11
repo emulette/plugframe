@@ -11,7 +11,7 @@ use crate::plugin::ProcessMode;
 pub struct FrameRate {
     pub(crate) frames_per_second: u32,
     pub(crate) pulled_down: bool,
-    pub(crate) drop: bool,
+    pub(crate) drop_frame: bool,
 }
 
 impl FrameRate {
@@ -20,7 +20,7 @@ impl FrameRate {
         Self {
             frames_per_second,
             pulled_down: false,
-            drop: false,
+            drop_frame: false,
         }
     }
 
@@ -32,9 +32,10 @@ impl FrameRate {
         }
     }
 
-    /// The rate, counted in drop-frame timecode if `drop`, which skips frame numbers to keep in step with the clock.
-    pub const fn with_drop(self, drop: bool) -> Self {
-        Self { drop, ..self }
+    /// The rate, counted in drop-frame timecode if `drop_frame`, which skips frame numbers to keep in step with the
+    /// clock.
+    pub const fn with_drop_frame(self, drop_frame: bool) -> Self {
+        Self { drop_frame, ..self }
     }
 
     /// The whole frames a second, as 30 for 29.97.
@@ -48,8 +49,8 @@ impl FrameRate {
     }
 
     /// Whether the timecode is drop-frame, skipping frame numbers to keep in step with the clock.
-    pub const fn drop(&self) -> bool {
-        self.drop
+    pub const fn drop_frame(&self) -> bool {
+        self.drop_frame
     }
 }
 

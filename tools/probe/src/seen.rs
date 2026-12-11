@@ -162,7 +162,7 @@ impl Seen {
             self.timecode_pulled_down
                 .store(timecode.rate().pulled_down(), Ordering::Relaxed);
             self.timecode_drop
-                .store(timecode.rate().drop(), Ordering::Relaxed);
+                .store(timecode.rate().drop_frame(), Ordering::Relaxed);
             self.timecode_start
                 .store(timecode.start(), Ordering::Relaxed);
         }
@@ -191,7 +191,7 @@ impl Seen {
                 Timecode::new(
                     plugframe::FrameRate::new(frames)
                         .with_pulled_down(self.timecode_pulled_down.load(Ordering::Relaxed))
-                        .with_drop(self.timecode_drop.load(Ordering::Relaxed)),
+                        .with_drop_frame(self.timecode_drop.load(Ordering::Relaxed)),
                     self.timecode_start.load(Ordering::Relaxed),
                 )
             }))

@@ -493,7 +493,7 @@ pub unsafe extern "C" fn plugframe_process(
                 Timecode::new(
                     FrameRate::new(transport.timecode_frames)
                         .with_pulled_down(transport.timecode_pulled_down)
-                        .with_drop(transport.timecode_drop),
+                        .with_drop_frame(transport.timecode_drop),
                     transport.timecode_start * SUBFRAMES,
                 )
             }));

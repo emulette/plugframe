@@ -65,7 +65,7 @@ fn timecode(context: &ProcessContext) -> Option<Timecode> {
     Some(Timecode::new(
         FrameRate::new(frames)
             .with_pulled_down(context.frameRate.flags & enums::as_u32(kPullDownRate) != 0)
-            .with_drop(context.frameRate.flags & enums::as_u32(kDropRate) != 0),
+            .with_drop_frame(context.frameRate.flags & enums::as_u32(kDropRate) != 0),
         start,
     ))
 }
