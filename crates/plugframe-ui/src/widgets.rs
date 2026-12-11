@@ -120,12 +120,7 @@ fn along_taper(ui: &mut Ui, context: &EditorContext, index: usize) -> Response {
 
 /// The text of `normalized`'s plain value, with the unit.
 fn text(parameter: &Parameter, normalized: f64) -> String {
-    let text = parameter.text(parameter.plain(normalized));
-    if parameter.unit().is_empty() {
-        text
-    } else {
-        format!("{text} {}", parameter.unit())
-    }
+    parameter.text_with_unit(parameter.plain(normalized))
 }
 
 /// No widget, for a handle the instance has no parameter at: one made from another plugin's parameters.

@@ -30,12 +30,6 @@ pub fn host_plain(parameter: &Parameter, plain: f64) -> f64 {
     plain.clamp(min, max)
 }
 
-/// `plain`, a value of `parameter`, as a format whose host shows the unit within the text gives it, as CLAP's do: the
-/// parameter's text and its unit, a taper's top label without it.
-pub fn host_text(parameter: &Parameter, plain: f64) -> String {
-    parameter.text_with_unit(plain)
-}
-
 /// How the formats list a parameter of a range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RangeShape {

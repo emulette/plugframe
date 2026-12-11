@@ -50,7 +50,7 @@ pub enum Range {
 
 /// A taper of a plugin's own from a least to a most plain value, as `Range::Tapered` takes it: a pair of functions
 /// between the normalized value and the plain one, or segments of the control, each linear or logarithmic. Made with
-/// `new` or `segments`, and the `with_*` builders.
+/// [`Taper::new`] or [`Taper::from_segments`], and the `with_*` builders.
 ///
 /// With `with_negative_infinity`, the least value is −∞ (`f64::NEG_INFINITY`), at normalized 0: a level that falls to
 /// silence. A plain value at or below the least is −∞, as the processor reads it, and the formats that take plain
@@ -232,7 +232,7 @@ impl Taper {
         self.top_label
     }
 
-    /// Whether the taper maps its values: its least below its most, both finite, and its segments as `segments` says.
+    /// Whether the taper maps its values: its least below its most, both finite, and its segments as [`Taper::from_segments`] says.
     pub(crate) const fn maps(&self) -> bool {
         if !(self.min.is_finite() && self.max.is_finite() && self.min < self.max) {
             return false;
@@ -696,9 +696,9 @@ impl Parameter {
         }
     }
 
-    /// `plain` as `text` gives it and the unit after a space, but for a taper's top label, which names a value of its
-    /// own ("Auto", not "Auto dB").
-    pub(crate) fn text_with_unit(&self, plain: f64) -> String {
+    /// `plain` as `text` gives it and the unit after a space, as a host or a widget shows a value in one text, but for
+    /// a taper's top label, which names a value of its own ("Auto", not "Auto dB").
+    pub fn text_with_unit(&self, plain: f64) -> String {
         let text = self.text(plain);
         let top = match self.range {
             Range::Tapered(Taper {
