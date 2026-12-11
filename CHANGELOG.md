@@ -39,6 +39,7 @@ Upgrading from 0.2:
 
 - AAX: the state chunk the host asks for is the one its size was given for: a chunk of another size, as of a size asked for on another thread meanwhile, is refused rather than written past, and the cache of it is held with a lock.
 - AU: an instance the host disposes of off the main thread frees the plugin, its editor and what it shares with the editor on the main thread, without waiting for it.
+- `plugframe-ui` on Windows: popups and native menus open where the editor shows their control in a host that gives the editor a scale of its own, other than its monitor's DPI; they were placed at the window's DPI.
 
 ## [0.2.2] - 2026-12-10
 

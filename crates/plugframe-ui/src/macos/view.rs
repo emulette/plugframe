@@ -338,10 +338,12 @@ pub(crate) fn pass_key(parent: &ParentView) -> bool {
 /// `anchor`, a rectangle in logical pixels of that view, as `placing::popup` has it, or as `placing::under_popup` has
 /// it for a popup a popup opened: a window with no title bar or buttons to see that still takes the keys, in front of the
 /// opener's window and moving with it, within the visible frame of the screen the opener's window is on. Whether both
-/// are in windows on a screen.
+/// are in windows on a screen. AppKit places in points, whatever the scale the editor draws at.
 pub(crate) fn place_popup(
     window: &impl HasWindowHandle,
     opener: &impl HasWindowHandle,
+    _opener_scale: f64,
+    _own_scale: f64,
     anchor: Rect,
     size: Vec2,
     under_popup: bool,

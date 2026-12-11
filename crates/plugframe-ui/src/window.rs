@@ -156,8 +156,10 @@ pub(crate) enum Kind<S> {
         group: Weak<Group>,
         /// What the group knows of it.
         shown: Rc<Shown>,
-        /// The window that opened it, and the rectangle in its view, in logical pixels, it opens beside.
+        /// The window that opened it, the rectangle in its view, in logical pixels, it opens beside, and the scale the
+        /// editor draws at in it, from logical pixels to the window's.
         opener: PlatformHandle,
+        opener_scale: f64,
         anchor: Rect,
         /// Its size in logical pixels.
         size: Vec2,
@@ -470,13 +472,23 @@ impl<S: 'static> EditorWindow<S> {
         if let Kind::Popup {
             shown,
             opener,
+            opener_scale,
             anchor,
             size,
             depth,
             ..
         } = &kind
         {
-            if !view::place_popup(&window, opener, *anchor, *size, *depth > 0) {
+            let own_scale = window.size().scale_factor;
+            if !view::place_popup(
+                &window,
+                opener,
+                *opener_scale,
+                own_scale,
+                *anchor,
+                *size,
+                *depth > 0,
+            ) {
                 return Err(HandlerError::from(errors::PopupNotPlaced));
             }
             shown.open.set(true);
@@ -952,9 +964,12 @@ impl<S: 'static> EditorWindow<S> {
         group.close_from(depth);
         let zoom = self.egui.zoom_factor();
         let size = asked.size * zoom;
+        let opener_scale = self.window.size().scale_factor;
+        // Where Windows gives the popup no DPI of its own, it draws at the editor's scale.
         let settings = WindowSettings::new()
             .with_title(errors::TITLE)
             .with_size(logical(size))
+            .with_fallback_scale_factor(opener_scale)
             .with_resizable(false);
         let shown = Rc::new(Shown::default());
         let kind = Kind::Popup {
@@ -963,6 +978,7 @@ impl<S: 'static> EditorWindow<S> {
             group: Rc::downgrade(&group),
             shown: Rc::clone(&shown),
             opener: self.window.platform_handle(),
+            opener_scale,
             anchor: Rect::from_min_size(
                 (asked.anchor.min.to_vec2() * zoom).to_pos2(),
                 asked.anchor.size() * zoom,

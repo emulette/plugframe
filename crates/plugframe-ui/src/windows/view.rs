@@ -281,18 +281,22 @@ fn rect(rect: RECT) -> Rect {
     )
 }
 
-/// Makes the window of `window` a popup the editor's window `opener` opened, `size` logical pixels large, beside
-/// `anchor`, a rectangle in logical pixels of `opener`, as `placing::popup` has it, or as `placing::under_popup` has
-/// it for a popup a popup opened: a popup window with no frame or title bar, not on the taskbar, owned by the top-level
+/// Makes the window of `window` a popup the editor's window `opener` opened, `size` logical pixels large at `own_scale`,
+/// the scale the popup draws at, beside `anchor`, a rectangle in logical pixels of `opener` at `opener_scale`, the scale
+/// the editor draws at there, whatever the window's DPI says, as `placing::popup` has it, or as `placing::under_popup`
+/// has it for a popup a popup opened: a popup window with no frame or title bar, not on the taskbar, owned by the top-level
 /// window `opener` is in, which keeps it in front of that one, within the work area of the monitor the anchor is on.
 /// Whether both have windows.
 pub(crate) fn place_popup(
     window: &impl HasWindowHandle,
     opener: &impl HasWindowHandle,
+    opener_scale: f64,
+    own_scale: f64,
     anchor: Rect,
     size: Vec2,
     under_popup: bool,
 ) -> bool {
+    let (scale, own_scale) = (opener_scale as f32, own_scale as f32);
     let (Some(own), Some(opener)) = (hwnd(window), hwnd(opener)) else {
         return false;
     };
@@ -300,7 +304,6 @@ pub(crate) fn place_popup(
         // SAFETY: both windows are alive while their handles are; the point and the monitor's information are written
         // for the calls alone, and a top-level window's styles and owner are set by these indices.
         unsafe {
-            let scale = GetDpiForWindow(opener) as f32 / 96.0;
             let mut corner = POINT::default();
             if !ClientToScreen(opener, &mut corner).as_bool() {
                 return false;
@@ -321,9 +324,9 @@ pub(crate) fn place_popup(
             };
             let work = rect(monitor.rcWork);
             let placed = if under_popup {
-                placing::under_popup(work, anchor, size * scale, placing::MARGIN * scale)
+                placing::under_popup(work, anchor, size * own_scale, placing::MARGIN * own_scale)
             } else {
-                placing::popup(work, anchor, size * scale, placing::MARGIN * scale)
+                placing::popup(work, anchor, size * own_scale, placing::MARGIN * own_scale)
             };
             SetWindowLongPtrW(own, GWL_STYLE, (WS_POPUP | WS_CLIPSIBLINGS).0 as isize);
             SetWindowLongPtrW(own, GWL_EXSTYLE, WS_EX_TOOLWINDOW.0 as isize);
