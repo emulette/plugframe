@@ -38,17 +38,23 @@ impl Scaling {
         (steps.is_finite() && steps >= 1.0).then_some(steps / ZOOM_STEPS)
     }
 
-    /// The resize limits: the base times the least and the most zoom, in the base's proportions; `None` for a base or
-    /// a range that makes no limits, as one whose least is above its most.
+    /// The resize limits: the base times the least and the most zoom, in the base's proportions, rounded to whole
+    /// pixels, or in none where the base's sizes do not have that ratio; `None` for a base or a range that makes no
+    /// limits, as one whose least is above its most.
     pub(crate) fn limits(&self) -> Option<ResizeLimits> {
         let (least, most) = (self.base * self.least, self.base * self.most);
-        ResizeLimits::new(
+        let limits = ResizeLimits::new(
             (f64::from(least.x), f64::from(least.y)),
             (f64::from(most.x), f64::from(most.y)),
-        )?
-        .with_aspect_ratio(
-            self.base.x.round().max(1.0) as u32,
-            self.base.y.round().max(1.0) as u32,
+        )?;
+        // A base of fractional pixels rounds to a ratio its own size may not have: the limits keep no ratio then.
+        Some(
+            limits
+                .with_aspect_ratio(
+                    self.base.x.round().max(1.0) as u32,
+                    self.base.y.round().max(1.0) as u32,
+                )
+                .unwrap_or(limits),
         )
     }
 
@@ -119,6 +125,22 @@ mod tests {
             METER.limits(),
             ResizeLimits::new((200.0, 150.0), (1200.0, 900.0))
                 .and_then(|limits| limits.with_aspect_ratio(400, 300))
+        );
+    }
+
+    #[test]
+    fn a_fixed_base_of_fractional_pixels_keeps_its_limits() {
+        let fixed = Scaling {
+            base: vec2(401.3, 300.7),
+            least: 1.0,
+            most: 1.0,
+        };
+        assert_eq!(
+            fixed.limits(),
+            ResizeLimits::new(
+                (401.3f32.into(), 300.7f32.into()),
+                (401.3f32.into(), 300.7f32.into())
+            )
         );
     }
 
