@@ -253,6 +253,7 @@ mod tests {
     fn a_load_key_that_is_no_id_names_the_preset_of_that_name() {
         // plugframe 0.2 keyed a preset by its name, which a session saved then keeps.
         assert_eq!(preset_index(&PRESETS, Some(c"Loud")), Some(1));
+        assert_eq!(preset_index(&PRESETS, Some(c"LOUD")), None);
         // An id comes first, whichever preset's name the key is.
         const CROSSED: [Preset; 2] = [
             Preset::new("loud", "Quiet", &[]),
