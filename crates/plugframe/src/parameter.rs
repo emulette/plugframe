@@ -228,7 +228,7 @@ impl Taper {
     }
 
     /// The name the most value reads as; `None` for its number.
-    pub const fn top_label(&self) -> Option<&'static str> {
+    pub const fn top_label(&self) -> Option<&str> {
         self.top_label
     }
 
@@ -502,7 +502,7 @@ impl Parameter {
     }
 
     /// The group hosts list it in, as `EQ`; empty for none, at the top level.
-    pub const fn group(&self) -> &'static str {
+    pub const fn group(&self) -> &str {
         self.group
     }
 
