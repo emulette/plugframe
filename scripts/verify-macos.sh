@@ -27,7 +27,7 @@ run() {
     "$@"
 }
 # The plughost the bundle tests use; its helpers must be of the same version.
-plughost_version=0.3.1
+plughost_version=0.3.2
 plughost=target/plughost/bin/plughost
 check() {
     run python3 scripts/plughost_check.py "$plughost" "$@"

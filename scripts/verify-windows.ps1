@@ -46,7 +46,7 @@ try {
         exit 0
     }
     # The plughost the bundle tests use; its helpers must be of the same version.
-    $plughostVersion = '0.3.1'
+    $plughostVersion = '0.3.2'
     Invoke-Step 'cargo' @('install', '--locked', '--quiet', 'plughost-cli', '--version', $plughostVersion, '--root', 'target/plughost')
     foreach ($package in $packages) {
         if ($package -notlike 'plugframe-template*') {

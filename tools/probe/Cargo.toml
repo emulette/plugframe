@@ -56,7 +56,7 @@ plugframe-ui.workspace = true
 plugframe-vst3.workspace = true
 
 [dev-dependencies]
-plughost = "=0.3.1"
+plughost = "=0.3.2"
 plugframe-test-host.workspace = true
 
 # Its own runner: it moves the user's folders aside for the plugin before any test starts a thread or a helper.
