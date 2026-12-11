@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use plugframe::{Parameter, Plugin};
 use plugframe_probe::{
     ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN, LOOKAHEAD, MEASURE, MEASURED_SAMPLES,
-    Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, echo_samples,
+    Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, THRESHOLD, echo_samples,
 };
 
 use plugframe_test_host::errors;
@@ -669,6 +669,31 @@ pub fn a_parameter_of_more_steps_than_a_surface_takes_keeps_every_step(format: F
     for step in [4_095.0, f64::from(FINE_STEPS)] {
         plugin.set(fine.numeric_id(), fine.normalized(step));
         assert_eq!(plugin.value(fine.numeric_id()), Some(fine.normalized(step)));
+    }
+}
+
+pub fn a_taper_s_ends_read_as_negative_infinity_and_its_label_in_every_format(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let threshold = parameter(THRESHOLD);
+    let id = u64::from(threshold.numeric_id());
+    for (normalized, plain, text) in [(0.0, f64::NEG_INFINITY, "-inf"), (1.0, 0.0, "Auto")] {
+        let shown = plugin
+            .chain
+            .parameter_text(0, id, normalized)
+            .expect(errors::PARAMETER_TEXT);
+        // A CLAP host shows the text alone, its unit after a number but not after a label of the taper's own.
+        let expected = match format {
+            Format::Clap => threshold.text_with_unit(plain),
+            _ => text.to_owned(),
+        };
+        assert_eq!(shown, expected);
+        let read = plugin
+            .chain
+            .parameter_from_text(0, id, &shown)
+            .expect(errors::PARAMETER_TEXT);
+        assert_eq!(read, normalized, "{shown}");
+        plugin.set(threshold.numeric_id(), normalized);
+        assert_eq!(plugin.value(threshold.numeric_id()), Some(normalized));
     }
 }
 

@@ -114,6 +114,10 @@ const TESTS: &[Test] = &[
         probe::a_parameter_of_more_steps_than_a_surface_takes_keeps_every_step,
     ),
     (
+        "a_taper_s_ends_read_as_negative_infinity_and_its_label_in_every_format",
+        probe::a_taper_s_ends_read_as_negative_infinity_and_its_label_in_every_format,
+    ),
+    (
         "a_project_keeps_the_mode_and_transport_the_processor_last_saw",
         probe::a_project_keeps_the_mode_and_transport_the_processor_last_saw,
     ),

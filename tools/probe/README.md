@@ -8,10 +8,11 @@ It is a gain with a lookahead that changes the latency, in every layout plugfram
 parameter that silences every channel but the one that feeds the speaker it names; a key input that its Key parameter
 set to Listen plays in place of the input (a mono key on every channel, no key as silence); a frequency that changes
 nothing of the sound, on a logarithmic range finer than a control surface's knob steps; Fine Steps, 4,097 whole values,
-more than a control surface takes; an Echo that repeats the output 50 ms later at half its level, which is its tail; a
+more than a control surface takes; a Threshold that changes nothing of the sound either, a level along a taper of
+segments, −∞ at its least and Auto at its most; an Echo that repeats the output 50 ms later at half its level, which is its tail; a
 Measure that stands for a measurement the processor makes, adding 32 samples to the latency and telling the host so from
-the audio thread; each parameter in a group of its own but the checks, Move Gain, Measure and Fine Steps, which
-share one; factory presets, one AudioSuite plugin that both processes the
+the audio thread; each parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps and
+Threshold, which share one; factory presets, one AudioSuite plugin that both processes the
 clips and notes each clip's peak, an editor with zoom, resize limits and presets, and a panel of what the processor last
 saw: the sample rate, the latency, the bypass, the layout and the speaker each channel feeds, the key, the transport,
 the musical position, the time signature, the loop and the timecode. A project keeps the editor's zoom, which it opens
@@ -52,6 +53,8 @@ Every host:
 - Null: a copy of the track with its polarity inverted, summed with the probe's, is silent at every lookahead, and stays
   silent after the lookahead changes during playback.
 - Presets: the editor's Presets menu sets the gain or the lookahead, and the host records the change as automation.
+- Threshold: at its least the host shows -inf and automation drawn there reads back as -inf; at its most it shows
+  Auto, which CLAP hosts show without dB.
 - Key: route a track to the probe's sidechain (REAPER: the key's pins, after as many as the track has channels, 3 and 4
   on a stereo track; Logic: the Side Chain menu; Pro Tools: the key input, mono) and set Key to Listen: the output is
   that track, delayed by the lookahead, and the panel shows "Key: mono" or "Key: stereo"; with no key routed Listen is

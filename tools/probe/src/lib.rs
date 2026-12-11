@@ -1,8 +1,8 @@
 //! plugframe's probe: a plugin with every feature plugframe has, to check plugframe in hosts and in its bundle tests,
 //! not to learn from (the examples are for that). It is a gain with a lookahead: the output is the input times the
 //! gain, ramped over 10 ms as it changes, delayed by the lookahead, which is the plugin's latency. The lookahead is not
-//! automatable, and changing it tells the host the new latency. Each parameter is in a group of its own, but the checks, Move Gain, Measure and
-//! Fine Steps, share one. It has factory presets, one AudioSuite plugin that both processes the clips and notes the peak of each, and an editor that shows
+//! automatable, and changing it tells the host the new latency. Each parameter is in a group of its own, but the checks, Move Gain, Measure,
+//! Fine Steps and Threshold, share one. It has factory presets, one AudioSuite plugin that both processes the clips and notes the peak of each, and an editor that shows
 //! what the processor last saw of the host, to check a host against. It takes a key input: its Key parameter set to
 //! Listen, the output is the key, a mono key on every channel, in place of the input, and no key is silence. It takes
 //! every layout plugframe has, and its Solo parameter silences every channel but the one that feeds the speaker chosen.
@@ -11,7 +11,8 @@
 //! the host of as it changes. Its Echo repeats the output once, at half its level, which is its tail. Its Measure
 //! stands for a measurement made on the audio thread: turned on, the processor adds to the latency and tells the host
 //! so, as a plugin whose own state sets its latency does. Fine Steps has 4,096 steps over 4,097 values, more than a
-//! control surface takes. An AAX instance keeps its context outside the editor on the main thread, through which its
+//! control surface takes. Threshold, which changes nothing of the sound either, is a level along a taper of segments,
+//! −∞ at its least and Auto at its most. An AAX instance keeps its context outside the editor on the main thread, through which its
 //! analysis, as a run of clips ends, sets the gain that would bring the last clip's peak to -6 dBFS; the log says on
 //! which threads.
 mod analysis;
@@ -28,8 +29,8 @@ use seen::Seen;
 
 use plugframe::{
     Analysis, Automation, Block, Editor, EditorContext, HostNotifier, Layout, Notice, Param,
-    Parameter, Parameters, Plugin, PluginError, Preset, Processor, Range, Setup, Smoothed, Speaker,
-    StateKind, Tail,
+    Parameter, Parameters, Plugin, PluginError, Preset, Processor, Range, Segment, Setup, Smoothed,
+    Speaker, StateKind, Tail, Taper,
 };
 use plugframe_clap::ClapPlugin;
 use plugframe_clap::features;
@@ -90,7 +91,7 @@ pub(crate) fn abbreviation(speaker: Speaker) -> &'static str {
         .map_or("?", |index| SOLO_CHOICES[index + 1])
 }
 
-const PARAMETERS: [Parameter; 9] = [
+const PARAMETERS: [Parameter; 10] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -140,6 +141,24 @@ const PARAMETERS: [Parameter; 9] = [
         0.0,
     )
     .with_group("Checks"),
+    Parameter::new(
+        "threshold",
+        "Threshold",
+        Range::Tapered(
+            Taper::from_segments(&THRESHOLD_SEGMENTS)
+                .with_negative_infinity()
+                .with_top_label("Auto"),
+        ),
+        -24.0,
+    )
+    .with_unit("dB")
+    .with_group("Checks"),
+];
+/// Threshold's segments: -60 to -24 dB over the first half, -24 to -0.1 dB up to 0.9, and Auto, 0 dB, above.
+const THRESHOLD_SEGMENTS: [Segment; 3] = [
+    Segment::linear(0.5, -60.0, -24.0),
+    Segment::linear(0.9, -24.0, -0.1),
+    Segment::linear(1.0, 0.0, 0.0),
 ];
 /// Fine Steps' steps, from 0.
 pub const FINE_STEPS: i32 = 4_096;
@@ -165,6 +184,8 @@ pub const ECHO: Param<bool> = Param::new(&PARAMETERS, 6);
 pub const MEASURE: Param<bool> = Param::new(&PARAMETERS, 7);
 /// A step of `FINE_STEPS`, which changes nothing of the sound.
 pub const FINE: Param<i32> = Param::new(&PARAMETERS, 8);
+/// A level in dB that changes nothing of the sound, along a taper of segments: −∞ at its least and Auto at its most.
+pub const THRESHOLD: Param<f64> = Param::new(&PARAMETERS, 9);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
