@@ -3,14 +3,14 @@
 //! running would outlive the plugin, and its code once the host unloads it. A panic in the task ends the thread,
 //! logged by the panic hook.
 
+use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::errors;
-use crate::panics;
+use crate::{errors, panics};
 
 /// A thread running a plugin's task off the audio thread, until the worker is dropped.
 pub struct Worker {
@@ -24,12 +24,24 @@ pub struct Worker {
 impl Worker {
     /// Starts a thread named `name` that runs `task` every `busy` while it returns true, every `idle` while it returns
     /// false, until the worker is dropped.
+    ///
+    /// # Errors
+    ///
+    /// The system's error where it starts no thread, as where it has no room for another: a plugin's `processor` gives
+    /// it back to the host with `?`, which refuses to activate the instance. `io::ErrorKind::InvalidInput` for a
+    /// `name` with a nul, which a thread's name cannot hold.
     pub fn spawn(
         name: &str,
         busy: Duration,
         idle: Duration,
         mut task: impl FnMut() -> bool + Send + 'static,
-    ) -> Self {
+    ) -> io::Result<Self> {
+        if name.contains('\0') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                errors::WORKER_NAME_NUL,
+            ));
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let running = Arc::new(AtomicBool::new(true));
@@ -44,13 +56,12 @@ impl Worker {
                     thread::park_timeout(if busy_now { busy } else { idle });
                 }
                 still_running.store(false, Ordering::Release);
-            })
-            .expect(errors::WORKER_STARTS);
-        Self {
+            })?;
+        Ok(Self {
             stop,
             running,
             thread: Some(thread),
-        }
+        })
     }
 
     /// Whether the thread still runs its task, for whoever waits on it, as an offline render waiting for room in a
@@ -86,6 +97,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_name_with_a_nul_starts_no_thread() {
+        let error = Worker::spawn("a\0b", Duration::ZERO, Duration::ZERO, || false).err();
+        assert_eq!(
+            error.map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidInput)
+        );
+    }
+
+    #[test]
     fn the_task_runs_until_stopped_and_a_panic_ends_the_thread() {
         let runs = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&runs);
@@ -96,7 +116,8 @@ mod tests {
             move || {
                 counted.fetch_add(1, Ordering::Relaxed) < 3 || panic!("{}", errors::TEST_PANICS)
             },
-        );
+        )
+        .unwrap();
         let running = worker.running();
         while running.load(Ordering::Acquire) {
             thread::sleep(Duration::from_millis(1));
@@ -111,7 +132,8 @@ mod tests {
             Duration::from_secs(60),
             Duration::from_secs(60),
             || false,
-        );
+        )
+        .unwrap();
         let running = worker.running();
         drop(worker);
         assert!(!running.load(Ordering::Acquire));

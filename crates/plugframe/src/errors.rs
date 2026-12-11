@@ -1,6 +1,7 @@
 //! The error messages of the crate and the reasons its `expect`s give.
 
 pub(crate) const PANICKED: &str = "panicked";
+pub(crate) const WORKER_NAME_NUL: &str = "a worker's thread name has no nul";
 pub(crate) const PREPARED_LOCK: &str = "no thread panicked while holding the processing set-up";
 pub(crate) const PROCESSING_NOT_SET_UP: &str = "processing was not set up before it was activated";
 pub(crate) const STATE_NOT_RESTORED: &str = "the state was not restored";
@@ -19,7 +20,6 @@ pub(crate) const RING_WRITES_THROUGH: &str = "a new ring has room for every slot
 pub(crate) const RING_FITS: &str = "a block is written only when it fits";
 pub(crate) const RING_SAMPLES_FOLLOW_HEADER: &str =
     "a block's samples are written before its header";
-pub(crate) const WORKER_STARTS: &str = "the system starts a worker thread";
 pub(crate) const PARAMETER_RANGE_UNMAPPED: &str = "a parameter's range cannot map its values: a logarithmic one must be above 0, a skewed one's factor above 0, a taper's least and most finite and its segments in order, rising and ending at 1, and every least below its most";
 pub(crate) const PARAMETER_TYPE_UNFIT: &str = "a parameter handle's type does not fit the parameter's range: f64 reads a linear, logarithmic, skewed or tapered range, i32 steps, bool a toggle, usize a choice";
 pub(crate) const PRESET_ID_UNKNOWN: &str = "a factory preset names no parameter of the plugin it holds: the ids its values name are the parameters' ids, the host bypass and the parameters excluded from presets not among them";

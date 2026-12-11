@@ -15,6 +15,7 @@ Upgrading from 0.2:
 - Give each factory preset an id, which never changes: `Preset::new("warm", "Warm", &[…])` where a plugin wrote `Preset::new("Warm", &[…])`, read with `id()`, `name()` and `values()`. Two presets of one id stop the build, as two of one name do, and so does an id that is empty or holds a nul. `HostEdit::PresetApplied` holds the preset's id.
 - Make `ResizeLimits` with `ResizeLimits::new(min, max)` and `with_aspect_ratio(across, down)`, each `None` for limits no size keeps, and read them with `min()`, `max()` and `aspect_ratio()`, where code wrote or read the fields.
 - Make an editor's context, as a test or a window of the editor's own does, with `EditorContext::new(parameters, host)`, without the `ResetRequest` it took; a test of `reset_processor` uses `TestHost::editor_context`. Make a block for a test of code that takes one with `testing::BlockBuilder` where it called `Block::new`, and match `TestHost::take_back`'s `testing::TakenBack` where it matched `testing::Restored`.
+- Take `Worker::spawn`'s `io::Result` with `?` where a plugin starts its worker: `Plugin::processor` gives the error to the host as its `PluginError`, and a processor's own constructor that starts one passes it on to there.
 - Pass `None` as the new first argument of `plugframe_ui::dialogs::open_path` and `open_paths` for the folder the system chose, or the folder to open on, as `save_path` takes it.
 
 ### Changed
@@ -26,6 +27,7 @@ Upgrading from 0.2:
 - `ResizeLimits` keeps its fields private, and refuses limits no size keeps: a least above its most, below 0 or infinite, a size that is not a number, and an aspect ratio with a side of 0 or that no size within the limits has, which made `constrain` panic and a size of 0, infinite or not a number in the editor's edges and in a CLAP host's aspect ratio.
 - `plugframe-ui`: `EguiEditor::with_scaling` and `Frame::with_scaling` panic on a zoom range that is not finite and above 0 or whose least is above its most, where the editor went on with limits or a size that were not numbers. `EguiEditor::with_zoom` and `Frame::with_zoom` keep the zoom the editor has for a zoom that is not finite and above 0, as a damaged state may give, and `Frame::set_zoom` and `Frame::scale_to` ask for nothing for one.
 - `ResetRequest` and `Bypassable` are no part of plugframe's API any more, and `Block::new` and its `with_*` builders are private to plugframe, so that a block and its context may change in a 0.3 release: a test makes a block with `testing::BlockBuilder`. `testing::Restored` is now `testing::TakenBack`, of the testing module's own.
+- `Worker::spawn` returns an `io::Result`: the system's error where it starts no thread, and `InvalidInput` for a name with a nul, where it panicked.
 
 ### Added
 

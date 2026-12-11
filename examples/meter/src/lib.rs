@@ -86,7 +86,7 @@ impl Plugin for Meter {
                 busy = true;
             }
             busy
-        });
+        })?;
         Ok(MeterProcessor {
             readings,
             seconds_per_frame: (1.0 / setup.sample_rate) as f32,

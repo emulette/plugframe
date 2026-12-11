@@ -42,7 +42,8 @@ must not miss may wait for room in `ProcessMode::Offline`, which `Processor` all
 ## 2. The worker
 
 `Worker::spawn(name, busy, idle, task)` runs `task` on a thread of its own, every `busy` while it returns `true` and
-every `idle` while it returns `false`. This one empties the queue:
+every `idle` while it returns `false`. This one empties the queue; where the system starts no thread, `?` gives its
+error to the host, which does not activate the instance:
 
 ```rust
 let worker = Worker::spawn("plugframe meter", BUSY, IDLE, move || {
@@ -52,7 +53,7 @@ let worker = Worker::spawn("plugframe meter", BUSY, IDLE, move || {
         busy = true;
     }
     busy
-});
+})?;
 ```
 
 The processor owns the worker (`_worker: Worker`). plugframe makes a processor and drops it on the host's main thread,
