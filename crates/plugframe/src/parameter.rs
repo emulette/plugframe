@@ -5,6 +5,7 @@
 
 /// The plain values a parameter takes.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum Range {
     /// Any value from `min` to `max`, linearly.
     Linear {
@@ -46,6 +47,7 @@ pub enum Range {
 
 /// How hosts may automate a parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Automation {
     /// Hosts may automate the parameter.
     Automatable,

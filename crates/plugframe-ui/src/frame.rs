@@ -128,6 +128,7 @@ impl<S> AskedPopup<S> {
 
 /// Which of the open popups a frame asked to close, from the fewest to the most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum PopupsClosed {
     /// The popup the frame's window opened, and those under it: `Frame::close_child_popup`.
     Child,

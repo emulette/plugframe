@@ -6,7 +6,7 @@ use std::ffi::{CStr, c_char};
 use std::mem::offset_of;
 use std::slice;
 
-use plugframe::{Parameter, Parameters, Range, panics};
+use plugframe::{Parameter, Parameters, panics, wrapper};
 
 use super::plugin::{PfPlugin, glued};
 
@@ -93,6 +93,7 @@ pub unsafe extern "C" fn plugframe_parameter_info(
             return missing();
         };
         let (min, max) = parameter.bounds();
+        let shape = wrapper::range_shape(&parameter.range);
         PfParameterInfo {
             id: parameter.numeric_id(),
             steps: parameter.step_count(),
@@ -100,9 +101,9 @@ pub unsafe extern "C" fn plugframe_parameter_info(
             max,
             default_value: parameter.default,
             automatable: parameter.automatable(),
-            choice: matches!(parameter.range, Range::Choice(_)),
-            toggle: parameter.range == Range::Toggle,
-            logarithmic: matches!(parameter.range, Range::Logarithmic { .. }),
+            choice: shape.list,
+            toggle: shape.toggle,
+            logarithmic: shape.logarithmic,
             surface_steps: parameter.surface_steps(),
             in_presets: parameter.in_presets,
         }

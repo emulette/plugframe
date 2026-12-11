@@ -15,7 +15,7 @@ use clack_extensions::params::{
 use clack_plugin::events::io::{InputEvents, OutputEvents};
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::utils::{ClapId, Cookie};
-use plugframe::Range;
+use plugframe::wrapper;
 
 use crate::ClapPlugin;
 use crate::plugin::{MainThread, Shared};
@@ -94,7 +94,7 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
         if parameter.step_count() > 0 {
             flags |= ParamInfoFlags::IS_STEPPED;
         }
-        if matches!(parameter.range, Range::Choice(_)) {
+        if wrapper::range_shape(&parameter.range).list {
             flags |= ParamInfoFlags::IS_ENUM;
         }
         if index == parameters.bypass_index() {

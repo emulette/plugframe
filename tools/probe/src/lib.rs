@@ -297,18 +297,16 @@ impl Plugin for Probe {
     /// A project keeps the editor's zoom, then `SEEN_MARK`, the process mode and the transport the processor last saw,
     /// then the Name; a preset keeps nothing beside the parameters.
     fn save(&self, kind: StateKind) -> Vec<u8> {
-        match kind {
-            StateKind::Project => {
-                let mut bytes = self.zoom.load(Ordering::Relaxed).to_le_bytes().to_vec();
-                bytes.extend_from_slice(SEEN_MARK);
-                bytes.extend_from_slice(&self.seen.saved());
-                if let Ok(name) = self.name.lock() {
-                    bytes.extend_from_slice(name.as_bytes());
-                }
-                bytes
-            }
-            StateKind::Preset => Vec::new(),
+        if kind != StateKind::Project {
+            return Vec::new();
         }
+        let mut bytes = self.zoom.load(Ordering::Relaxed).to_le_bytes().to_vec();
+        bytes.extend_from_slice(SEEN_MARK);
+        bytes.extend_from_slice(&self.seen.saved());
+        if let Ok(name) = self.name.lock() {
+            bytes.extend_from_slice(name.as_bytes());
+        }
+        bytes
     }
 
     /// A state without a zoom, as 0.1.0's, or a preset's, even in a project's bytes as an AAX .tfx preset brings them,

@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::ThreadId;
 
 use plugframe::wrapper::{
-    HostBuffers, Kind, MAX_CHANNELS, MainTimer, NOTICE_PERIOD, Restored, Shape, from_midi,
+    self, HostBuffers, Kind, MAX_CHANNELS, MainTimer, NOTICE_PERIOD, Restored, Shape, from_midi,
 };
 use plugframe::{
     Buses, Editor, Event, FrameRate, Message, Notice, Role, StateKind, Tail, TimeSignature,
@@ -699,11 +699,7 @@ pub unsafe extern "C" fn plugframe_tail(plugin: *const PfPlugin) -> i64 {
 
 /// `tail` in samples, -1 for an infinite one.
 fn tail_samples(tail: Tail) -> i64 {
-    match tail {
-        Tail::None => 0,
-        Tail::Samples(samples) => i64::from(samples),
-        Tail::Infinite => -1,
-    }
+    wrapper::tail_samples(tail).map_or(-1, i64::from)
 }
 
 /// The state to save: a preset's if `preset`, otherwise the project's.

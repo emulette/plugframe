@@ -39,7 +39,7 @@ pub(crate) fn info(
     if index == parameters.bypass_index() {
         flags |= kIsBypass;
     }
-    if matches!(parameter.range, plugframe::Range::Choice(_)) {
+    if plugframe::wrapper::range_shape(&parameter.range).list {
         flags |= kIsList;
     }
     info.flags = flags;

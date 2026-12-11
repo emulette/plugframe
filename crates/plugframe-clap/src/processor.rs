@@ -113,7 +113,11 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         // without an audio output is always quiet while it may still have notes to send: the host must not stop
         // processing any, which would start the processor over.
         Ok(
-            if processed? && self.ports.output && self.tail != Tail::Infinite && !self.held.any() {
+            if processed?
+                && self.ports.output
+                && wrapper::tail_samples(self.tail).is_some()
+                && !self.held.any()
+            {
                 ProcessStatus::ContinueIfNotQuiet
             } else {
                 ProcessStatus::Continue
@@ -389,10 +393,9 @@ fn pointers<'s>(
 
 impl<P: ClapPlugin> PluginTailImpl for AudioProcessor<'_, P> {
     fn get(&self) -> TailLength {
-        match self.tail_now() {
-            Tail::None => TailLength::Finite(0),
-            Tail::Samples(samples) => TailLength::Finite(samples),
-            Tail::Infinite => TailLength::Infinite,
+        match wrapper::tail_samples(self.tail_now()) {
+            Some(samples) => TailLength::Finite(samples),
+            None => TailLength::Infinite,
         }
     }
 }

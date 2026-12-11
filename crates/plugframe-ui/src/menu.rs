@@ -3,6 +3,7 @@
 //! the editor the item chosen.
 
 /// One item of a menu, which gives `T` when chosen.
+#[non_exhaustive]
 pub enum Item<T> {
     /// An item to choose.
     Choice {

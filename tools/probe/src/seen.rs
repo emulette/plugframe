@@ -63,12 +63,14 @@ pub struct Seen {
     mode: AtomicU8,
 }
 
-/// `mode` as a byte: 1 for real time, 2 for prefetch, 3 for offline; 0 before a processor was made.
+/// `mode` as a byte: 1 for real time, 2 for prefetch, 3 for offline; 0 before a processor was made, and for a mode the
+/// probe does not know.
 pub fn mode_byte(mode: ProcessMode) -> u8 {
     match mode {
         ProcessMode::Realtime => 1,
         ProcessMode::Prefetch => 2,
         ProcessMode::Offline => 3,
+        _ => 0,
     }
 }
 

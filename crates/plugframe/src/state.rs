@@ -20,6 +20,7 @@ const VERSION: u16 = 1;
 
 /// A state that is not one plugframe saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StateError {
     /// Not a state plugframe saved: it does not start as one does.
     NotPlugframe,

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use plugframe::wrapper::{
-    AudioSlot, HostBuffers, Instance, Notices, Processing, Restored, Shape, to_midi,
+    self, AudioSlot, HostBuffers, Instance, Notices, Processing, Restored, Shape, to_midi,
 };
 use plugframe::{
     Analysis, Buses, Editor, EditorContext, Event, HostEdits, Layout, Message, Parameters, Plugin,
@@ -247,7 +247,7 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn set_role(&self, role: Role) {
         log::info!("the host made an instance of role {role:?}");
-        if role == Role::AudioSuite {
+        if wrapper::renders_offline(role) {
             self.audiosuite.store(true, Ordering::Release);
             self.set_offline(true);
         }

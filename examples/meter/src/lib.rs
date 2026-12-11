@@ -100,9 +100,10 @@ impl Plugin for Meter {
 
     /// The highest peak, which a project keeps: a preset is what makes the sound, and a peak does not.
     fn save(&self, kind: StateKind) -> Vec<u8> {
-        match kind {
-            StateKind::Project => self.levels.highest().to_le_bytes().to_vec(),
-            StateKind::Preset => Vec::new(),
+        if kind == StateKind::Project {
+            self.levels.highest().to_le_bytes().to_vec()
+        } else {
+            Vec::new()
         }
     }
 

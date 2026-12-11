@@ -15,6 +15,7 @@ use crate::preset::Preset;
 
 /// Whether the host processes in real time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ProcessMode {
     /// In real time, as the host plays or records.
     Realtime,
@@ -27,6 +28,7 @@ pub enum ProcessMode {
 /// What an instance is to its host: Pro Tools makes an AAX plugin's instances as inserts and as its AudioSuite plugin,
 /// which analyses the clips first for a plugin with an `Analysis`; every other host makes inserts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Role {
     /// Processing the track's audio as it plays.
     Insert,
@@ -68,6 +70,7 @@ pub struct Setup {
 /// goes on after the input's end, its latency not counted. A lookahead limiter whose output ends as its input, delayed by
 /// its latency, has none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Tail {
     /// It falls silent with its input.
     None,
@@ -79,6 +82,7 @@ pub enum Tail {
 
 /// What the host keeps a state for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StateKind {
     /// The session: everything the instance holds.
     Project,

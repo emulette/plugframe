@@ -7,6 +7,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Upgrading from 0.2:
+
+- A `match` on `Range`, `Automation`, `Role`, `ProcessMode`, `StateKind`, `Tail` or `StateError`, or on `plugframe-ui`'s `Item` or `PopupsClosed`, needs a wildcard arm: a plugin that keeps its own bytes in a project alone, as by `match kind { StateKind::Project => …, StateKind::Preset => … }`, writes `if kind == StateKind::Project { … } else { … }`, and one that names each `ProcessMode` or `Role` adds `_ =>` with what it does for a mode or a role it does not know.
+
+### Changed
+
+- `Range`, `Automation`, `Role`, `ProcessMode`, `StateKind`, `Tail` and `StateError`, and `plugframe-ui`'s `Item` and `PopupsClosed`, are `#[non_exhaustive]`, so that a later 0.3 release may add a variant.
+
 ## [0.2.2] - 2026-12-10
 
 ### Added

@@ -8,9 +8,9 @@ use std::slice;
 use std::sync::TryLockError;
 use std::sync::atomic::Ordering;
 
-use plugframe::wrapper::{HostBuffers, MAX_CHANNELS, Processing, Shape};
+use plugframe::wrapper::{self, HostBuffers, MAX_CHANNELS, Processing, Shape};
 use plugframe::{
-    Buses, FrameRate, Layout, ProcessMode, Tail, TimeSignature, Timecode, Transport, panics,
+    Buses, FrameRate, Layout, ProcessMode, TimeSignature, Timecode, Transport, panics,
 };
 use vst3::ComRef;
 use vst3::Steinberg::Vst::FrameRate_::FrameRateFlags_::{kDropRate, kPullDownRate};
@@ -462,10 +462,8 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
     }
 
     unsafe fn getTailSamples(&self) -> u32 {
-        panics::caught(0, || match self.shared.instance.tail() {
-            Tail::None => 0,
-            Tail::Samples(samples) => samples,
-            Tail::Infinite => kInfiniteTail,
+        panics::caught(0, || {
+            wrapper::tail_samples(self.shared.instance.tail()).unwrap_or(kInfiniteTail)
         })
     }
 }
