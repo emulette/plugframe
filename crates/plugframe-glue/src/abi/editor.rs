@@ -85,9 +85,9 @@ pub unsafe extern "C" fn plugframe_editor_size(plugin: *const PfPlugin) -> PfSiz
 ///
 /// # Safety
 ///
-/// `plugin` is a live instance from `plugframe_new` that outlives the editor; `parent` is an `NSView` on macOS, an
-/// `HWND` on Windows, that outlives the editor; `resizer` may be called, on the window's thread, until the editor is
-/// closed.
+/// Called on the main thread. `plugin` is a live instance from `plugframe_new` that outlives the editor; `parent` is an
+/// `NSView` on macOS, an `HWND` on Windows, that outlives the editor; `resizer` may be called, on the window's thread,
+/// until the editor is closed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn plugframe_editor_open(
     plugin: *const PfPlugin,

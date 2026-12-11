@@ -353,8 +353,8 @@ bool plugframe_render(const PfPlugin* plugin, PfClipReader reader, float* const*
 bool plugframe_has_editor(const PfPlugin* plugin);
 /// The size the plugin's editor opens at; zero for a plugin without one.
 PfSize plugframe_editor_size(const PfPlugin* plugin);
-/// Opens the editor in parent, an NSView on macOS, an HWND on Windows; null for a plugin without one or one that did not
-/// open. resizer may be called until the editor is closed.
+/// On the main thread, opens the editor in parent, an NSView on macOS, an HWND on Windows; null for a plugin without one
+/// or one that did not open. resizer may be called until the editor is closed.
 PfEditor* plugframe_editor_open(const PfPlugin* plugin, void* parent, PfResizer resizer);
 void plugframe_editor_close(PfEditor* editor);
 

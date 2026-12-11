@@ -39,15 +39,16 @@ impl Scaling {
     }
 
     /// The resize limits: the base times the least and the most zoom, in the base's proportions, rounded to whole
-    /// pixels, or in none where the base's sizes do not have that ratio; `None` for a base or a range that makes no
-    /// limits, as one whose least is above its most.
+    /// pixels, or in none where no size within them has that ratio, as a fixed zoom of a base of fractional pixels;
+    /// `None` for a base or a range that makes no limits, as one whose least is above its most.
     pub(crate) fn limits(&self) -> Option<ResizeLimits> {
         let (least, most) = (self.base * self.least, self.base * self.most);
         let limits = ResizeLimits::new(
             (f64::from(least.x), f64::from(least.y)),
             (f64::from(most.x), f64::from(most.y)),
         )?;
-        // A base of fractional pixels rounds to a ratio its own size may not have: the limits keep no ratio then.
+        // A base of fractional pixels rounds to a ratio its own size may not have: where no size within the limits has
+        // it, the limits keep no ratio.
         Some(
             limits
                 .with_aspect_ratio(
