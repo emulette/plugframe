@@ -124,43 +124,47 @@ impl Seen {
     /// Notes what `block` says of the host. Allocates nothing.
     pub fn see(&self, block: &Block<'_, '_>) {
         let transport = block.transport();
-        self.playing.store(transport.playing, Ordering::Relaxed);
-        self.recording.store(transport.recording, Ordering::Relaxed);
-        self.looping.store(transport.looping, Ordering::Relaxed);
+        self.playing.store(transport.playing(), Ordering::Relaxed);
+        self.recording
+            .store(transport.recording(), Ordering::Relaxed);
+        self.looping.store(transport.looping(), Ordering::Relaxed);
         self.bypassed.store(block.bypassed(), Ordering::Relaxed);
         self.key_channels.store(
             block.key().map_or(0, |key| key.len() as u32),
             Ordering::Relaxed,
         );
-        self.position
-            .store(transport.position.unwrap_or(NO_POSITION), Ordering::Relaxed);
-        self.tempo.store(transport.tempo);
-        self.beats.store(transport.beats);
-        self.bar_start.store(transport.bar_start);
-        let signature = transport.time_signature;
+        self.position.store(
+            transport.position().unwrap_or(NO_POSITION),
+            Ordering::Relaxed,
+        );
+        self.tempo.store(transport.tempo());
+        self.beats.store(transport.beats());
+        self.bar_start.store(transport.bar_start());
+        let signature = transport.time_signature();
         self.numerator.store(
-            signature.map_or(0, |signature| signature.numerator),
+            signature.map_or(0, |signature| signature.numerator()),
             Ordering::Relaxed,
         );
         self.denominator.store(
-            signature.map_or(0, |signature| signature.denominator),
+            signature.map_or(0, |signature| signature.denominator()),
             Ordering::Relaxed,
         );
         self.loop_start
-            .store(transport.loop_range.map(|(start, _)| start));
+            .store(transport.loop_range().map(|(start, _)| start));
         self.loop_end
-            .store(transport.loop_range.map(|(_, end)| end));
-        let timecode = transport.timecode;
+            .store(transport.loop_range().map(|(_, end)| end));
+        let timecode = transport.timecode();
         self.timecode_frames.store(
-            timecode.map_or(0, |timecode| timecode.rate.frames_per_second),
+            timecode.map_or(0, |timecode| timecode.rate().frames_per_second()),
             Ordering::Relaxed,
         );
         if let Some(timecode) = timecode {
             self.timecode_pulled_down
-                .store(timecode.rate.pulled_down, Ordering::Relaxed);
+                .store(timecode.rate().pulled_down(), Ordering::Relaxed);
             self.timecode_drop
-                .store(timecode.rate.drop, Ordering::Relaxed);
-            self.timecode_start.store(timecode.start, Ordering::Relaxed);
+                .store(timecode.rate().drop(), Ordering::Relaxed);
+            self.timecode_start
+                .store(timecode.start(), Ordering::Relaxed);
         }
     }
 
@@ -169,28 +173,28 @@ impl Seen {
         let position = self.position.load(Ordering::Relaxed);
         let numerator = self.numerator.load(Ordering::Relaxed);
         let frames = self.timecode_frames.load(Ordering::Relaxed);
-        Transport {
-            playing: self.playing.load(Ordering::Relaxed),
-            recording: self.recording.load(Ordering::Relaxed),
-            looping: self.looping.load(Ordering::Relaxed),
-            position: (position != NO_POSITION).then_some(position),
-            tempo: self.tempo.load(),
-            beats: self.beats.load(),
-            bar_start: self.bar_start.load(),
-            time_signature: (numerator > 0).then(|| TimeSignature {
-                numerator,
-                denominator: self.denominator.load(Ordering::Relaxed),
-            }),
-            loop_range: self.loop_start.load().zip(self.loop_end.load()),
-            timecode: (frames > 0).then(|| Timecode {
-                rate: plugframe::FrameRate {
-                    frames_per_second: frames,
-                    pulled_down: self.timecode_pulled_down.load(Ordering::Relaxed),
-                    drop: self.timecode_drop.load(Ordering::Relaxed),
-                },
-                start: self.timecode_start.load(Ordering::Relaxed),
-            }),
-        }
+        Transport::new()
+            .with_playing(self.playing.load(Ordering::Relaxed))
+            .with_recording(self.recording.load(Ordering::Relaxed))
+            .with_looping(self.looping.load(Ordering::Relaxed))
+            .with_position((position != NO_POSITION).then_some(position))
+            .with_tempo(self.tempo.load())
+            .with_beats(self.beats.load())
+            .with_bar_start(self.bar_start.load())
+            .with_time_signature(
+                (numerator > 0).then(|| {
+                    TimeSignature::new(numerator, self.denominator.load(Ordering::Relaxed))
+                }),
+            )
+            .with_loop_range(self.loop_start.load().zip(self.loop_end.load()))
+            .with_timecode((frames > 0).then(|| {
+                Timecode::new(
+                    plugframe::FrameRate::new(frames)
+                        .with_pulled_down(self.timecode_pulled_down.load(Ordering::Relaxed))
+                        .with_drop(self.timecode_drop.load(Ordering::Relaxed)),
+                    self.timecode_start.load(Ordering::Relaxed),
+                )
+            }))
     }
 
     /// Whether the last block was bypassed.

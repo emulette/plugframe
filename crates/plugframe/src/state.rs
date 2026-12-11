@@ -50,10 +50,30 @@ impl std::error::Error for StateError {}
 /// A decoded state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Saved {
+    pub(crate) values: Vec<(String, f64)>,
+    pub(crate) plugin: Vec<u8>,
+}
+
+impl Saved {
+    /// A state giving each parameter of `values` its plain value, by id, with the plugin's own bytes `plugin`.
+    pub const fn new(values: Vec<(String, f64)>, plugin: Vec<u8>) -> Self {
+        Self { values, plugin }
+    }
+
     /// Each parameter's id and plain value, as saved.
-    pub values: Vec<(String, f64)>,
+    pub const fn values(&self) -> &[(String, f64)] {
+        self.values.as_slice()
+    }
+
     /// What the plugin kept beside its parameters, as `Plugin::save` gave it.
-    pub plugin: Vec<u8>,
+    pub const fn plugin(&self) -> &[u8] {
+        self.plugin.as_slice()
+    }
+
+    /// Each parameter's id and plain value, and what the plugin kept beside them, taken from the state.
+    pub fn into_parts(self) -> (Vec<(String, f64)>, Vec<u8>) {
+        (self.values, self.plugin)
+    }
 }
 
 /// The indices of the parameters a state of `kind` holds: a preset's leave out the bypass and the parameters excluded

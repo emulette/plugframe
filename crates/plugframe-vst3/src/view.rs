@@ -178,7 +178,7 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
             match self
                 .editor
                 .borrow_mut()
-                .open(ParentWindow(parent), scale, context)
+                .open(ParentWindow::new(parent), scale, context)
             {
                 Ok(open) => {
                     *self.open.borrow_mut() = Some(open);

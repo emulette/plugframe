@@ -120,7 +120,7 @@ fn a_project_state_keeps_the_highest_peak() -> Result<(), PluginError> {
 fn a_preset_state_does_not() -> Result<(), PluginError> {
     let saved = measured(0.5)?;
     let preset = saved.save(StateKind::Preset);
-    assert!(state::decode(&preset)?.plugin.is_empty());
+    assert!(state::decode(&preset)?.plugin().is_empty());
     // Taking a preset back leaves the peak the instance has measured as it is.
     let other = measured(0.25)?;
     other.restore(&preset, StateKind::Preset)?;

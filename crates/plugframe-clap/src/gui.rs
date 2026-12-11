@@ -216,7 +216,7 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
             .as_mut()
             .ok_or(PluginError::Message(errors::GUI_NONE))?;
         let open = editor
-            .open(ParentWindow(parent), scale, context)
+            .open(ParentWindow::new(parent), scale, context)
             .map_err(failed)?;
         *self.gui.open.borrow_mut() = Some(open);
         Ok(())

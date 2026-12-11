@@ -191,7 +191,7 @@ pub(crate) fn open<S: 'static>(
         .with_title(errors::TITLE)
         .with_size(logical(size))
         .with_fallback_scale_factor(scale)
-        .with_parent(&ParentView(parent.0));
+        .with_parent(&ParentView(parent.handle()));
     let sizing = Rc::new(Sizing::default());
     let host = Host::new().with_callbacks(Resizer {
         context: context.clone(),
@@ -215,7 +215,7 @@ pub(crate) fn open<S: 'static>(
     Ok(Box::new(Opened {
         window,
         #[cfg(target_os = "macos")]
-        parent: ParentView(parent.0),
+        parent: ParentView(parent.handle()),
         beside,
         keys,
     }))

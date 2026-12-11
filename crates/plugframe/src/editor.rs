@@ -17,7 +17,19 @@ use crate::wrapper::Configured;
 
 /// The host's view the editor opens in: an `NSView` on macOS, an `HWND` on Windows.
 #[derive(Debug, Clone, Copy)]
-pub struct ParentWindow(pub NonNull<c_void>);
+pub struct ParentWindow(pub(crate) NonNull<c_void>);
+
+impl ParentWindow {
+    /// The view whose handle is `handle`: an `NSView` on macOS, an `HWND` on Windows.
+    pub const fn new(handle: NonNull<c_void>) -> Self {
+        Self(handle)
+    }
+
+    /// The view's handle: an `NSView` on macOS, an `HWND` on Windows.
+    pub const fn handle(&self) -> NonNull<c_void> {
+        self.0
+    }
+}
 
 /// What the host does for the editor, as its format adapter tells it. Calls come on the host's main thread.
 pub trait HostEdits {

@@ -467,32 +467,35 @@ pub unsafe extern "C" fn plugframe_process(
         };
         let output_channels = (output_channels as usize).min(MAX_CHANNELS);
         let frames = frames as usize;
-        let transport = Transport {
-            playing: transport.playing,
-            recording: transport.recording,
-            looping: transport.looping,
-            position: transport.has_position.then_some(transport.position),
-            tempo: (transport.tempo > 0.0).then_some(transport.tempo),
-            beats: transport.has_beats.then_some(transport.beats),
-            bar_start: transport.has_bar_start.then_some(transport.bar_start),
-            time_signature: (transport.time_signature_numerator > 0
-                && transport.time_signature_denominator > 0)
-                .then_some(TimeSignature {
-                    numerator: transport.time_signature_numerator,
-                    denominator: transport.time_signature_denominator,
-                }),
-            loop_range: transport
-                .has_loop_range
-                .then_some((transport.loop_start, transport.loop_end)),
-            timecode: (transport.timecode_frames > 0).then(|| Timecode {
-                rate: FrameRate {
-                    frames_per_second: transport.timecode_frames,
-                    pulled_down: transport.timecode_pulled_down,
-                    drop: transport.timecode_drop,
-                },
-                start: transport.timecode_start * SUBFRAMES,
-            }),
-        };
+        let transport = Transport::new()
+            .with_playing(transport.playing)
+            .with_recording(transport.recording)
+            .with_looping(transport.looping)
+            .with_position(transport.has_position.then_some(transport.position))
+            .with_tempo((transport.tempo > 0.0).then_some(transport.tempo))
+            .with_beats(transport.has_beats.then_some(transport.beats))
+            .with_bar_start(transport.has_bar_start.then_some(transport.bar_start))
+            .with_time_signature(
+                (transport.time_signature_numerator > 0
+                    && transport.time_signature_denominator > 0)
+                    .then_some(TimeSignature::new(
+                        transport.time_signature_numerator,
+                        transport.time_signature_denominator,
+                    )),
+            )
+            .with_loop_range(
+                transport
+                    .has_loop_range
+                    .then_some((transport.loop_start, transport.loop_end)),
+            )
+            .with_timecode((transport.timecode_frames > 0).then(|| {
+                Timecode::new(
+                    FrameRate::new(transport.timecode_frames)
+                        .with_pulled_down(transport.timecode_pulled_down)
+                        .with_drop(transport.timecode_drop),
+                    transport.timecode_start * SUBFRAMES,
+                )
+            }));
         let apart = glued.input_apart();
         let events = glued.take_events_held();
         let outputs_missing = outputs.is_null() && (output_channels > 0 || glued.has_output());

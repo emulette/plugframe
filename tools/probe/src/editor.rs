@@ -418,23 +418,23 @@ fn report(shown: &Shown) -> Vec<String> {
     });
     lines.push(format!(
         "{}, {}, {}",
-        flag(transport.playing, "playing"),
-        flag(transport.recording, "recording"),
-        flag(transport.looping, "looping")
+        flag(transport.playing(), "playing"),
+        flag(transport.recording(), "recording"),
+        flag(transport.looping(), "looping")
     ));
-    lines.push(match transport.position {
+    lines.push(match transport.position() {
         Some(position) => format!(
             "Position: sample {position} ({:.3} s)",
             position as f64 / sample_rate
         ),
         None => "Position: none".to_owned(),
     });
-    lines.push(match transport.tempo {
+    lines.push(match transport.tempo() {
         Some(tempo) => format!("Tempo: {tempo:.2} BPM"),
         None => "Tempo: none".to_owned(),
     });
     lines.push(musical_text(&transport));
-    lines.push(match transport.timecode {
+    lines.push(match transport.timecode() {
         Some(timecode) => format!("Timecode: {}", timecode_text(&timecode)),
         None => "Timecode: none".to_owned(),
     });
@@ -462,7 +462,7 @@ fn layout_text(layout: Layout) -> String {
 
 /// The position in quarter notes, the bar it is in and the time signature, and the loop's range.
 fn musical_text(transport: &Transport) -> String {
-    let at = match (transport.beats, transport.bar_start) {
+    let at = match (transport.beats(), transport.bar_start()) {
         (Some(beats), Some(bar_start)) => format!(
             "Beats: {beats:.3} (bar from {bar_start:.3}, {:.3} in)",
             beats - bar_start
@@ -471,12 +471,12 @@ fn musical_text(transport: &Transport) -> String {
         (None, _) => "Beats: none".to_owned(),
     };
     let signature = transport
-        .time_signature
+        .time_signature()
         .map_or("none".to_owned(), |signature| {
-            format!("{}/{}", signature.numerator, signature.denominator)
+            format!("{}/{}", signature.numerator(), signature.denominator())
         });
     let looped = transport
-        .loop_range
+        .loop_range()
         .map_or("none".to_owned(), |(start, end)| {
             format!("{start:.3} to {end:.3}")
         });
@@ -486,18 +486,18 @@ fn musical_text(transport: &Transport) -> String {
 /// The timecode's rate, and its start as hours, minutes, seconds and frames counted at the rate's whole frames a
 /// second: a drop-frame start counts without its dropped numbers, so it reads a little ahead of the host's.
 fn timecode_text(timecode: &Timecode) -> String {
-    let rate = timecode.rate;
-    let fps = i64::from(rate.frames_per_second);
-    let frames = timecode.start.div_euclid(80);
+    let rate = timecode.rate();
+    let fps = i64::from(rate.frames_per_second());
+    let frames = timecode.start().div_euclid(80);
     let (hours, rest) = (frames / (fps * 3600), frames % (fps * 3600));
     let (minutes, rest) = (rest / (fps * 60), rest % (fps * 60));
     let (seconds, frame) = (rest / fps, rest % fps);
-    let speed = if rate.pulled_down {
-        format!("{:.3}", rate.frames_per_second as f64 * 1000.0 / 1001.0)
+    let speed = if rate.pulled_down() {
+        format!("{:.3}", rate.frames_per_second() as f64 * 1000.0 / 1001.0)
     } else {
-        rate.frames_per_second.to_string()
+        rate.frames_per_second().to_string()
     };
-    let drop = if rate.drop { " drop" } else { "" };
+    let drop = if rate.drop() { " drop" } else { "" };
     format!(
         "{speed}{drop} fps, start {hours:02}:{minutes:02}:{seconds:02}:{frame:02} ({frames} frames)"
     )

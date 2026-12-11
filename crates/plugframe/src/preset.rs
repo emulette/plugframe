@@ -37,11 +37,34 @@ impl Preset {
 /// file.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
-    /// Each parameter's id and plain value.
-    pub values: Vec<(String, f64)>,
+    pub(crate) values: Vec<(String, f64)>,
 }
 
 impl Settings {
+    /// The settings giving each parameter of `values` its plain value, by id, in that order.
+    pub fn from_values<I, S>(values: I) -> Self
+    where
+        I: IntoIterator<Item = (S, f64)>,
+        S: Into<String>,
+    {
+        Self {
+            values: values
+                .into_iter()
+                .map(|(id, value)| (id.into(), value))
+                .collect(),
+        }
+    }
+
+    /// Each parameter's id and plain value, in the settings' order.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&str, f64)> {
+        self.values.iter().map(|(id, value)| (id.as_str(), *value))
+    }
+
+    /// Each parameter's id and plain value, in the settings' order, taken from the settings.
+    pub fn into_values(self) -> Vec<(String, f64)> {
+        self.values
+    }
+
     /// The plain value the settings give `parameter`: their own, or the parameter's default.
     pub fn value(&self, parameter: &Parameter) -> f64 {
         self.values
@@ -321,9 +344,7 @@ mod tests {
 
     #[test]
     fn settings_read_back_from_their_text_and_give_defaults_for_the_rest() {
-        let settings = Settings {
-            values: vec![("gain".to_owned(), -6.5)],
-        };
+        let settings = Settings::from_values([("gain", -6.5)]);
         let read = Settings::from_text(&format!("{}phase = oops\n\n", settings.to_text()));
         assert_eq!(read, settings);
         assert_eq!(read.value(&LIST[0]), -6.5);

@@ -177,13 +177,11 @@ impl<P: Plugin> Glue<P> {
     /// playback, and starts over only as its pass does.
     fn block_transport(&self, transport: Transport) -> Transport {
         if self.audiosuite.load(Ordering::Acquire) {
-            Transport {
-                playing: false,
-                position: None,
-                beats: None,
-                bar_start: None,
-                ..transport
-            }
+            transport
+                .with_playing(false)
+                .with_position(None)
+                .with_beats(None)
+                .with_bar_start(None)
         } else {
             transport
         }

@@ -345,36 +345,44 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
     fn transport(&self, time: &TransportEvent) -> Transport {
         let flags = time.flags;
         let beats = flags.contains(TransportFlags::HAS_BEATS_TIMELINE);
-        Transport {
-            playing: flags.contains(TransportFlags::IS_PLAYING),
-            recording: flags.contains(TransportFlags::IS_RECORDING),
-            looping: flags.contains(TransportFlags::IS_LOOP_ACTIVE),
-            position: flags
-                .contains(TransportFlags::HAS_SECONDS_TIMELINE)
-                .then(|| {
-                    (time.song_pos_seconds.to_float() * self.setup.sample_rate).round() as i64
+        // CLAP's transport has no timecode.
+        Transport::new()
+            .with_playing(flags.contains(TransportFlags::IS_PLAYING))
+            .with_recording(flags.contains(TransportFlags::IS_RECORDING))
+            .with_looping(flags.contains(TransportFlags::IS_LOOP_ACTIVE))
+            .with_position(
+                flags
+                    .contains(TransportFlags::HAS_SECONDS_TIMELINE)
+                    .then(|| {
+                        (time.song_pos_seconds.to_float() * self.setup.sample_rate).round() as i64
+                    }),
+            )
+            .with_tempo(
+                flags
+                    .contains(TransportFlags::HAS_TEMPO)
+                    .then_some(time.tempo),
+            )
+            .with_beats(beats.then(|| time.song_pos_beats.to_float()))
+            .with_bar_start(beats.then(|| time.bar_start.to_float()))
+            .with_time_signature(
+                (flags.contains(TransportFlags::HAS_TIME_SIGNATURE)
+                    && time.time_signature_numerator > 0
+                    && time.time_signature_denominator > 0)
+                    .then(|| {
+                        TimeSignature::new(
+                            u32::from(time.time_signature_numerator),
+                            u32::from(time.time_signature_denominator),
+                        )
+                    }),
+            )
+            .with_loop_range(
+                (beats && flags.contains(TransportFlags::IS_LOOP_ACTIVE)).then(|| {
+                    (
+                        time.loop_start_beats.to_float(),
+                        time.loop_end_beats.to_float(),
+                    )
                 }),
-            tempo: flags
-                .contains(TransportFlags::HAS_TEMPO)
-                .then_some(time.tempo),
-            beats: beats.then(|| time.song_pos_beats.to_float()),
-            bar_start: beats.then(|| time.bar_start.to_float()),
-            time_signature: (flags.contains(TransportFlags::HAS_TIME_SIGNATURE)
-                && time.time_signature_numerator > 0
-                && time.time_signature_denominator > 0)
-                .then(|| TimeSignature {
-                    numerator: u32::from(time.time_signature_numerator),
-                    denominator: u32::from(time.time_signature_denominator),
-                }),
-            loop_range: (beats && flags.contains(TransportFlags::IS_LOOP_ACTIVE)).then(|| {
-                (
-                    time.loop_start_beats.to_float(),
-                    time.loop_end_beats.to_float(),
-                )
-            }),
-            // CLAP's transport has no timecode.
-            timecode: None,
-        }
+            )
     }
 }
 

@@ -105,7 +105,7 @@ pub unsafe extern "C" fn plugframe_editor_open(
             resizer: Some(resizer),
         });
         let context = plugin.glued().editor_context(host);
-        match plugin.with_editor(|editor| editor.open(ParentWindow(parent), None, context)) {
+        match plugin.with_editor(|editor| editor.open(ParentWindow::new(parent), None, context)) {
             Some(Ok(open)) => Box::into_raw(Box::new(PfEditor { _open: open })),
             Some(Err(error)) => {
                 log::error!("{error}");

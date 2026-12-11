@@ -9,57 +9,239 @@ use crate::plugin::ProcessMode;
 /// A host's frame rate for timecode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameRate {
+    pub(crate) frames_per_second: u32,
+    pub(crate) pulled_down: bool,
+    pub(crate) drop: bool,
+}
+
+impl FrameRate {
+    /// A rate of `frames_per_second` whole frames a second, not pulled down, without dropped frames.
+    pub const fn new(frames_per_second: u32) -> Self {
+        Self {
+            frames_per_second,
+            pulled_down: false,
+            drop: false,
+        }
+    }
+
+    /// The rate, pulled down by 1000/1001 if `pulled_down`, as 29.97 is 30 pulled down.
+    pub const fn with_pulled_down(self, pulled_down: bool) -> Self {
+        Self {
+            pulled_down,
+            ..self
+        }
+    }
+
+    /// The rate, counted in drop-frame timecode if `drop`, which skips frame numbers to keep in step with the clock.
+    pub const fn with_drop(self, drop: bool) -> Self {
+        Self { drop, ..self }
+    }
+
     /// The whole frames a second, as 30 for 29.97.
-    pub frames_per_second: u32,
-    /// Pulled down by 1000/1001, as 29.97 is.
-    pub pulled_down: bool,
-    /// Drop-frame timecode, which skips frame numbers to keep in step with the clock.
-    pub drop: bool,
+    pub const fn frames_per_second(&self) -> u32 {
+        self.frames_per_second
+    }
+
+    /// Whether the rate is pulled down by 1000/1001, as 29.97 is.
+    pub const fn pulled_down(&self) -> bool {
+        self.pulled_down
+    }
+
+    /// Whether the timecode is drop-frame, skipping frame numbers to keep in step with the clock.
+    pub const fn drop(&self) -> bool {
+        self.drop
+    }
 }
 
 /// The host's timecode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timecode {
+    pub(crate) rate: FrameRate,
+    pub(crate) start: i64,
+}
+
+impl Timecode {
+    /// A timecode counting in `rate` whose timecode at timeline position 0 is `start`, in 1/80 frames.
+    pub const fn new(rate: FrameRate, start: i64) -> Self {
+        Self { rate, start }
+    }
+
     /// The frame rate the timecode counts in.
-    pub rate: FrameRate,
+    pub const fn rate(&self) -> FrameRate {
+        self.rate
+    }
+
     /// The timecode of timeline position 0, in 1/80 frames.
-    pub start: i64,
+    pub const fn start(&self) -> i64 {
+        self.start
+    }
 }
 
 /// A time signature: so many beats of a note value, as 6/8.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeSignature {
-    /// The beats in a bar, as the 6 of 6/8.
-    pub numerator: u32,
-    /// The note value of a beat, as the 8 of 6/8.
-    pub denominator: u32,
+    pub(crate) numerator: u32,
+    pub(crate) denominator: u32,
 }
 
-/// What the host's transport is doing, as it says. A host that says nothing leaves it stopped, with no position.
-/// Musical positions are in quarter notes, as hosts count them, whatever the time signature.
+impl TimeSignature {
+    /// `numerator` beats of the note value `denominator` a bar, as 6 and 8 for 6/8.
+    pub const fn new(numerator: u32, denominator: u32) -> Self {
+        Self {
+            numerator,
+            denominator,
+        }
+    }
+
+    /// The beats in a bar, as the 6 of 6/8.
+    pub const fn numerator(&self) -> u32 {
+        self.numerator
+    }
+
+    /// The note value of a beat, as the 8 of 6/8.
+    pub const fn denominator(&self) -> u32 {
+        self.denominator
+    }
+}
+
+/// What the host's transport is doing, as it says. A host that says nothing leaves it stopped, with no position, as
+/// `new` and `default` make it. Musical positions are in quarter notes, as hosts count them, whatever the time
+/// signature.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Transport {
-    /// The host plays.
-    pub playing: bool,
-    /// The host records. Pro Tools tells an AAX plugin from version 2021.10 on; some hosts say they are not while they
-    /// record: Logic Pro to an Audio Unit, REAPER to a CLAP plugin. False there.
-    pub recording: bool,
-    /// The host is set to loop playback.
-    pub looping: bool,
+    pub(crate) playing: bool,
+    pub(crate) recording: bool,
+    pub(crate) looping: bool,
+    pub(crate) position: Option<i64>,
+    pub(crate) tempo: Option<f64>,
+    pub(crate) beats: Option<f64>,
+    pub(crate) bar_start: Option<f64>,
+    pub(crate) time_signature: Option<TimeSignature>,
+    pub(crate) loop_range: Option<(f64, f64)>,
+    pub(crate) timecode: Option<Timecode>,
+}
+
+impl Transport {
+    /// A transport that is stopped, neither recording nor set to loop, with no position, tempo, musical position, bar
+    /// start, time signature, loop range or timecode.
+    pub const fn new() -> Self {
+        Self {
+            playing: false,
+            recording: false,
+            looping: false,
+            position: None,
+            tempo: None,
+            beats: None,
+            bar_start: None,
+            time_signature: None,
+            loop_range: None,
+            timecode: None,
+        }
+    }
+
+    /// The transport, playing if `playing`.
+    pub const fn with_playing(self, playing: bool) -> Self {
+        Self { playing, ..self }
+    }
+
+    /// The transport, recording if `recording`.
+    pub const fn with_recording(self, recording: bool) -> Self {
+        Self { recording, ..self }
+    }
+
+    /// The transport, set to loop playback if `looping`.
+    pub const fn with_looping(self, looping: bool) -> Self {
+        Self { looping, ..self }
+    }
+
+    /// The transport, the block's first frame at the timeline position `position`, in samples; at none if `None`.
+    pub const fn with_position(self, position: Option<i64>) -> Self {
+        Self { position, ..self }
+    }
+
+    /// The transport, at `tempo` beats per minute; at none if `None`.
+    pub const fn with_tempo(self, tempo: Option<f64>) -> Self {
+        Self { tempo, ..self }
+    }
+
+    /// The transport, the block's first frame at the musical position `beats`, in quarter notes; at none if `None`.
+    pub const fn with_beats(self, beats: Option<f64>) -> Self {
+        Self { beats, ..self }
+    }
+
+    /// The transport, the bar the block starts in having begun at `bar_start`, in quarter notes; at none if `None`.
+    pub const fn with_bar_start(self, bar_start: Option<f64>) -> Self {
+        Self { bar_start, ..self }
+    }
+
+    /// The transport, in `time_signature` at the block's first frame; in none if `None`.
+    pub const fn with_time_signature(self, time_signature: Option<TimeSignature>) -> Self {
+        Self {
+            time_signature,
+            ..self
+        }
+    }
+
+    /// The transport, its loop from the start to the end of `loop_range`, in quarter notes; without one if `None`.
+    pub const fn with_loop_range(self, loop_range: Option<(f64, f64)>) -> Self {
+        Self { loop_range, ..self }
+    }
+
+    /// The transport, with the host's timecode `timecode`; without one if `None`.
+    pub const fn with_timecode(self, timecode: Option<Timecode>) -> Self {
+        Self { timecode, ..self }
+    }
+
+    /// Whether the host plays.
+    pub const fn playing(&self) -> bool {
+        self.playing
+    }
+
+    /// Whether the host records. Pro Tools tells an AAX plugin from version 2021.10 on; some hosts say they are not
+    /// while they record: Logic Pro to an Audio Unit, REAPER to a CLAP plugin. False there.
+    pub const fn recording(&self) -> bool {
+        self.recording
+    }
+
+    /// Whether the host is set to loop playback.
+    pub const fn looping(&self) -> bool {
+        self.looping
+    }
+
     /// The timeline position of the block's first frame, in samples.
-    pub position: Option<i64>,
+    pub const fn position(&self) -> Option<i64> {
+        self.position
+    }
+
     /// Beats per minute.
-    pub tempo: Option<f64>,
+    pub const fn tempo(&self) -> Option<f64> {
+        self.tempo
+    }
+
     /// The musical position of the block's first frame, in quarter notes.
-    pub beats: Option<f64>,
+    pub const fn beats(&self) -> Option<f64> {
+        self.beats
+    }
+
     /// Where the bar the block starts in began, in quarter notes.
-    pub bar_start: Option<f64>,
+    pub const fn bar_start(&self) -> Option<f64> {
+        self.bar_start
+    }
+
     /// The time signature at the block's first frame.
-    pub time_signature: Option<TimeSignature>,
+    pub const fn time_signature(&self) -> Option<TimeSignature> {
+        self.time_signature
+    }
+
     /// The loop's start and end, in quarter notes, when the host is set to loop.
-    pub loop_range: Option<(f64, f64)>,
-    /// VST3 and AAX hosts give their timecode; CLAP and AU have none.
-    pub timecode: Option<Timecode>,
+    pub const fn loop_range(&self) -> Option<(f64, f64)> {
+        self.loop_range
+    }
+
+    /// The host's timecode: VST3 and AAX hosts give theirs; CLAP and AU have none.
+    pub const fn timecode(&self) -> Option<Timecode> {
+        self.timecode
+    }
 }
 
 /// One block of audio: the host's, or a part of it, split where the block is longer than the processor was set up for

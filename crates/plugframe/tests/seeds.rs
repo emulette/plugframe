@@ -53,17 +53,17 @@ fn every_state_seed_decodes() {
 fn a_project_s_state_seed_holds_its_parameters_and_the_plugin_s_own_bytes() {
     let saved = state::decode(&seed("state", "project.bin")).expect(SEED_DECODES);
     assert_eq!(
-        saved.values,
+        saved.values(),
         [("gain".to_owned(), -6.0), ("bypass".to_owned(), 0.0)]
     );
-    assert_eq!(saved.plugin, b"own");
+    assert_eq!(saved.plugin(), b"own");
 }
 
 #[test]
 fn every_settings_seed_reads_back_from_the_text_it_writes() {
     for (name, bytes) in seeds("settings") {
         let settings = Settings::from_text(&String::from_utf8_lossy(&bytes));
-        assert!(!settings.values.is_empty(), "{name}");
+        assert_ne!(settings.iter().len(), 0, "{name}");
         assert_eq!(Settings::from_text(&settings.to_text()), settings, "{name}");
     }
 }
@@ -72,11 +72,7 @@ fn every_settings_seed_reads_back_from_the_text_it_writes() {
 fn a_preset_s_settings_seed_holds_each_line_s_value() {
     let settings = Settings::from_text(&String::from_utf8_lossy(&seed("settings", "preset.txt")));
     assert_eq!(
-        settings.values,
-        [
-            ("gain".to_owned(), -6.0),
-            ("lookahead".to_owned(), 1.0),
-            ("tone".to_owned(), 1000.5)
-        ]
+        settings.iter().collect::<Vec<_>>(),
+        [("gain", -6.0), ("lookahead", 1.0), ("tone", 1000.5)]
     );
 }

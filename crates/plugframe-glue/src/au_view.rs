@@ -226,15 +226,16 @@ extern "C-unwind" fn view_for_unit(
             gestures: Rc::clone(&plugin.gestures),
         });
         let context = glued.editor_context(host);
-        let open =
-            match plugin.with_editor(|editor| editor.open(ParentWindow(parent), None, context)) {
-                Some(Ok(open)) => open,
-                Some(Err(error)) => {
-                    log::error!("{error}");
-                    return ptr::null_mut();
-                }
-                None => return ptr::null_mut(),
-            };
+        let open = match plugin
+            .with_editor(|editor| editor.open(ParentWindow::new(parent), None, context))
+        {
+            Some(Ok(open)) => open,
+            Some(Err(error)) => {
+                log::error!("{error}");
+                return ptr::null_mut();
+            }
+            None => return ptr::null_mut(),
+        };
         let editor = Box::into_raw(Box::new(PfEditor { _open: open }));
         // SAFETY: the view is of the class with the editor's instance variable, a pointer, and nothing else holds it yet.
         unsafe { *editor_slot(&view) = editor.cast() };

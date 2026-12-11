@@ -36,13 +36,7 @@ fn a_new_instance_starts_from_the_users_default() {
     }
 
     // A file that names the drive and the tone, and the view setting, which presets leave out.
-    let saved = Settings {
-        values: vec![
-            ("drive".to_owned(), 20.0),
-            ("tone".to_owned(), 1_000.0),
-            ("curve".to_owned(), 1.0),
-        ],
-    };
+    let saved = Settings::from_values([("drive", 20.0), ("tone", 1_000.0), ("curve", 1.0)]);
     save_default(&saved).expect(errors::TEST_DEFAULT_SAVES);
 
     let started = TestHost::<Saturator>::new();

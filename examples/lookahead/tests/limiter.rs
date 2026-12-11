@@ -28,11 +28,9 @@ fn limiter() -> Result<TestHost<Lookahead>, PluginError> {
 
 /// The transport while playing, `position` samples in.
 fn playing(position: i64) -> Transport {
-    Transport {
-        playing: true,
-        position: Some(position),
-        ..Transport::default()
-    }
+    Transport::new()
+        .with_playing(true)
+        .with_position(Some(position))
 }
 
 /// Plays `input` as one block at `position` on both channels; the left channel out.

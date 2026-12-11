@@ -62,14 +62,12 @@ fn timecode(context: &ProcessContext) -> Option<Timecode> {
     } else {
         0
     };
-    Some(Timecode {
-        rate: FrameRate {
-            frames_per_second: frames,
-            pulled_down: context.frameRate.flags & enums::as_u32(kPullDownRate) != 0,
-            drop: context.frameRate.flags & enums::as_u32(kDropRate) != 0,
-        },
+    Some(Timecode::new(
+        FrameRate::new(frames)
+            .with_pulled_down(context.frameRate.flags & enums::as_u32(kPullDownRate) != 0)
+            .with_drop(context.frameRate.flags & enums::as_u32(kDropRate) != 0),
         start,
-    })
+    ))
 }
 
 /// What the process context says of the transport.
@@ -79,25 +77,26 @@ fn transport(context: Option<&ProcessContext>) -> Transport {
     };
     let state = context.state;
     let on = |flag| state & enums::as_u32(flag) != 0;
-    Transport {
-        playing: on(kPlaying),
-        recording: on(kRecording),
-        looping: on(kCycleActive),
-        position: Some(context.projectTimeSamples),
-        tempo: on(kTempoValid).then_some(context.tempo),
-        beats: on(kProjectTimeMusicValid).then_some(context.projectTimeMusic),
-        bar_start: on(kBarPositionValid).then_some(context.barPositionMusic),
-        time_signature: (on(kTimeSigValid)
-            && context.timeSigNumerator > 0
-            && context.timeSigDenominator > 0)
-            .then_some(TimeSignature {
-                numerator: context.timeSigNumerator as u32,
-                denominator: context.timeSigDenominator as u32,
-            }),
-        loop_range: (on(kCycleActive) && on(kCycleValid))
-            .then_some((context.cycleStartMusic, context.cycleEndMusic)),
-        timecode: timecode(context),
-    }
+    Transport::new()
+        .with_playing(on(kPlaying))
+        .with_recording(on(kRecording))
+        .with_looping(on(kCycleActive))
+        .with_position(Some(context.projectTimeSamples))
+        .with_tempo(on(kTempoValid).then_some(context.tempo))
+        .with_beats(on(kProjectTimeMusicValid).then_some(context.projectTimeMusic))
+        .with_bar_start(on(kBarPositionValid).then_some(context.barPositionMusic))
+        .with_time_signature(
+            (on(kTimeSigValid) && context.timeSigNumerator > 0 && context.timeSigDenominator > 0)
+                .then_some(TimeSignature::new(
+                    context.timeSigNumerator as u32,
+                    context.timeSigDenominator as u32,
+                )),
+        )
+        .with_loop_range(
+            (on(kCycleActive) && on(kCycleValid))
+                .then_some((context.cycleStartMusic, context.cycleEndMusic)),
+        )
+        .with_timecode(timecode(context))
 }
 
 impl<P: Vst3Plugin> Component<P> {
