@@ -59,6 +59,8 @@ struct PfParameterInfo {
 	uint32_t id;
 	/// How many steps from the least value to the most: 0 for a continuous one.
 	uint32_t steps;
+	/// The least and the most plain value, both finite. A taper with -inf gives its least for -inf, and a value at or
+	/// below the least reads back as -inf.
 	double min;
 	double max;
 	double default_value;

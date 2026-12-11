@@ -109,15 +109,14 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
             module: parameter.group().as_bytes(),
             min_value: min,
             max_value: max,
-            default_value: parameter.default(),
+            default_value: wrapper::host_plain(parameter, parameter.default()),
         });
     }
 
     fn get_value(&self, param_id: ClapId) -> Option<f64> {
         let parameters = &self.shared.instance.parameters;
-        parameters
-            .index_of(param_id.get())
-            .map(|index| parameters.plain(index))
+        let (index, parameter) = parameters.by_id(param_id.get())?;
+        Some(wrapper::host_plain(parameter, parameters.plain(index)))
     }
 
     fn value_to_text(
@@ -128,17 +127,14 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
     ) -> fmt::Result {
         let parameters = &self.shared.instance.parameters;
         let (_, parameter) = parameters.by_id(param_id.get()).ok_or(fmt::Error)?;
-        writer.write_str(&parameter.text(value))?;
-        if !parameter.unit().is_empty() {
-            write!(writer, " {}", parameter.unit())?;
-        }
-        Ok(())
+        writer.write_str(&parameter.text_with_unit(value))
     }
 
     fn text_to_value(&self, param_id: ClapId, text: &CStr) -> Option<f64> {
         let parameters = &self.shared.instance.parameters;
         let (_, parameter) = parameters.by_id(param_id.get())?;
-        parameter.parse(text.to_str().ok()?)
+        let plain = parameter.parse(text.to_str().ok()?)?;
+        Some(wrapper::host_plain(parameter, plain))
     }
 
     /// Changes the host sends while the plugin is inactive: the next activation takes the latency they give. The

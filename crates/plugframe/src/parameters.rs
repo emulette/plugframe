@@ -16,8 +16,9 @@ pub const BYPASS: Parameter =
 
 /// Panics if two of the parameters `list` describes and the bypass have one numeric id (the same id, or ids whose
 /// hashes are the same), which hosts could not tell apart, or if a range cannot map its values: a logarithmic one
-/// not above 0, a skewed one's factor not above 0, or a continuous one whose least is not below its most. Evaluated as
-/// a constant, it stops the plugin's build. `ids` are `Hashes::ids(list)`.
+/// not above 0, a skewed one's factor not above 0, a continuous one whose least is not below its most, a taper whose
+/// least or most is not finite, or one of segments not in order, not rising or not ending at 1. Evaluated as a
+/// constant, it stops the plugin's build. `ids` are `Hashes::ids(list)`.
 pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
     let shared = if list.len() <= hashes::CAPACITY {
         first_shared(ids)
@@ -32,6 +33,7 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
             Range::Skewed { min, max, factor } => min < max && factor > 0.0,
             Range::Steps { min, max } => min < max,
             Range::Toggle | Range::Choice(_) => true,
+            Range::Tapered(taper) => taper.maps(),
         };
         if !range_maps {
             panic!("{}", errors::PARAMETER_RANGE_UNMAPPED);
@@ -471,5 +473,56 @@ mod tests {
         assert!(!parameters.set_plain(0usize, 50.0));
         assert!(parameters.set_plain(0usize, 150.0));
         assert_eq!(parameters.plain(0usize), 100.0);
+    }
+
+    #[test]
+    fn tapers_that_map_their_values_pass_the_check() {
+        use crate::parameter::{Segment, Taper};
+        const SEGMENTS: [Segment; 2] = [
+            Segment::linear(0.5, 0.0, 1.0),
+            Segment::linear(1.0, 2.0, 2.0),
+        ];
+        checked(&[Parameter::new(
+            "a",
+            "A",
+            Range::Tapered(Taper::from_segments(&SEGMENTS)),
+            0.0,
+        )]);
+        let functions = Taper::new(0.0, 1.0, |n| n, |p| p).with_negative_infinity();
+        checked(&[Parameter::new("b", "B", Range::Tapered(functions), 0.0)]);
+    }
+
+    #[test]
+    fn tapers_that_cannot_map_their_values_fail_the_check() {
+        use crate::parameter::{Segment, Taper};
+        let unchecked = |taper: Taper| {
+            std::panic::catch_unwind(|| {
+                checked(&[Parameter::new("t", "T", Range::Tapered(taper), 0.0)])
+            })
+            .is_err()
+        };
+        const SHORT: [Segment; 1] = [Segment::linear(0.9, 0.0, 1.0)];
+        const FALLING: [Segment; 1] = [Segment::linear(1.0, 1.0, 0.0)];
+        const BACKWARDS: [Segment; 2] = [
+            Segment::linear(0.5, 0.0, 1.0),
+            Segment::linear(1.0, 0.5, 2.0),
+        ];
+        const OUT_OF_ORDER: [Segment; 2] = [
+            Segment::linear(0.5, 0.0, 1.0),
+            Segment::linear(0.5, 1.0, 2.0),
+        ];
+        const LOGARITHMIC_AT_0: [Segment; 1] = [Segment::logarithmic(1.0, 0.0, 1.0)];
+        for segments in [
+            &SHORT[..],
+            &FALLING,
+            &BACKWARDS,
+            &OUT_OF_ORDER,
+            &LOGARITHMIC_AT_0,
+            &[],
+        ] {
+            assert!(unchecked(Taper::from_segments(segments)), "{segments:?}");
+        }
+        assert!(unchecked(Taper::new(1.0, 1.0, |n| n, |p| p)));
+        assert!(unchecked(Taper::new(f64::NEG_INFINITY, 1.0, |n| n, |p| p)));
     }
 }

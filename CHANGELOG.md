@@ -29,6 +29,7 @@ Upgrading from 0.2:
 
 ### Added
 
+- `Range::Tapered`, a range along a taper of the plugin's own: a `Taper` of a pair of functions between the normalized and the plain value, or of `Segment`s of the control, each linear or logarithmic, as a level whose scale changes along its fader. `with_negative_infinity` puts −∞ at normalized 0, as a level falling to silence: the processor reads `f64::NEG_INFINITY`, it reads as `-inf`, and VST3, CLAP, AU and AAX hosts are given the taper's least, which they give back as −∞. `with_top_label` names the most value, as "Auto" or "Brickwall" at a control's end. `Settings` keeps a value of −∞, and `Smoothed` jumps to and from a target that is not finite rather than ramping to NaN. `Parameter::text_with_unit` gives a value as CLAP hosts show it, a top label without the unit.
 - `plugframe-ui`: `dialogs::open_path` and `dialogs::open_paths` open on the folder they are given, as `save_path` does.
 - `testing::BlockBuilder`, which makes a block for a test of code of a processor that takes one.
 

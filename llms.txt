@@ -71,6 +71,9 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   below 2^31. Ids must stay the same across versions; two parameters sharing a numeric id, or the id `bypass`, fail the
   build. A block gives the values as it starts, held apart: a change on another thread is the next block's.
   `Parameter::surface_steps` is at most 2,048, a stepped parameter of more steps keeping its whole values.
+  `Range::Tapered` takes a `Taper` of the plugin's functions or `Segment`s; with `with_negative_infinity` its least is
+  −∞ at normalized 0, which the processor reads as `f64::NEG_INFINITY` and the formats that take plain values give
+  their hosts as the taper's least.
 - **Automation.** A change at a frame within a host's block splits the block there, at most 32 times; each part starts
   with the values at its start. AAX applies a change at the start of its buffer. A parameter with
   `Automation::ChangesLatency` is not automatable, and the host is told the new latency when it changes.

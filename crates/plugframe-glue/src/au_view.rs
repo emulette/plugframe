@@ -26,7 +26,7 @@ use objc2::runtime::{
 use objc2::{ClassType, MainThreadMarker, msg_send, sel};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSBundle, NSPoint, NSRect, NSSize, NSString};
-use plugframe::{HostEdits, Parameters, ParentWindow, panics};
+use plugframe::{HostEdits, Parameters, ParentWindow, panics, wrapper};
 
 use crate::abi::{PfEditor, PfPlugin, tell_gathered};
 use crate::errors;
@@ -409,7 +409,7 @@ impl HostEdits for UnitHost {
         else {
             return;
         };
-        let plain = info.plain(normalized) as f32;
+        let plain = wrapper::host_plain(info, info.plain(normalized)) as f32;
         // SAFETY: the unit outlives its view, and lives at each edit `plugframe_au_take_edits` tells; the parameter is
         // valid for the calls.
         unsafe {

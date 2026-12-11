@@ -29,9 +29,10 @@ pub enum Kind {
 impl Kind {
     const fn of(range: &Range) -> Self {
         match range {
-            Range::Linear { .. } | Range::Logarithmic { .. } | Range::Skewed { .. } => {
-                Kind::Continuous
-            }
+            Range::Linear { .. }
+            | Range::Logarithmic { .. }
+            | Range::Skewed { .. }
+            | Range::Tapered(_) => Kind::Continuous,
             Range::Steps { .. } => Kind::Steps,
             Range::Toggle => Kind::Toggle,
             Range::Choice(_) => Kind::Choice,
@@ -39,8 +40,8 @@ impl Kind {
     }
 }
 
-/// A parameter's value as the plugin reads it: `f64` for a linear, logarithmic or skewed range, `i32` for whole-number
-/// steps, `bool` for a toggle, `usize` for a choice's index.
+/// A parameter's value as the plugin reads it: `f64` for a linear, logarithmic, skewed or tapered range, `i32` for
+/// whole-number steps, `bool` for a toggle, `usize` for a choice's index.
 pub trait Value: sealed::Sealed + Copy {
     #[doc(hidden)]
     const KIND: Kind;

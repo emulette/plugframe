@@ -101,14 +101,15 @@ impl Settings {
             .collect()
     }
 
-    /// The settings of `text` as `to_text` writes it; a line that is not `<id> = <number>` is left out.
+    /// The settings of `text` as `to_text` writes it, `-inf` for −∞; a line that is not `<id> = <number>` is left out.
     pub fn from_text(text: &str) -> Self {
         let values = text
             .lines()
             .filter_map(|line| {
                 let (id, value) = line.split_once('=')?;
                 let value: f64 = value.trim().parse().ok()?;
-                value.is_finite().then(|| (id.trim().to_owned(), value))
+                (value.is_finite() || value == f64::NEG_INFINITY)
+                    .then(|| (id.trim().to_owned(), value))
             })
             .collect();
         Self { values }
@@ -412,6 +413,13 @@ mod tests {
         assert_eq!(read, settings);
         assert_eq!(read.value(&LIST[0]), -6.5);
         assert_eq!(read.value(&LIST[1]), 0.0);
+        let silent = Settings::from_values([("gain", f64::NEG_INFINITY)]);
+        assert_eq!(silent.to_text(), "gain = -inf\n");
+        assert_eq!(Settings::from_text(&silent.to_text()), silent);
+        assert_eq!(
+            Settings::from_text("gain = inf\ngain = NaN\n"),
+            Settings::default()
+        );
     }
 
     #[test]

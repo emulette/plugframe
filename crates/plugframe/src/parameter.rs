@@ -43,6 +43,285 @@ pub enum Range {
     Toggle,
     /// One of the choices, by index, shown by its label.
     Choice(&'static [&'static str]),
+    /// Any value along a taper of the plugin's own: functions or segments of their own scales, −∞ at the least, and a
+    /// value of its own name at the most.
+    Tapered(Taper),
+}
+
+/// A taper of a plugin's own from a least to a most plain value, as `Range::Tapered` takes it: a pair of functions
+/// between the normalized value and the plain one, or segments of the control, each linear or logarithmic. Made with
+/// `new` or `segments`, and the `with_*` builders.
+///
+/// With `with_negative_infinity`, the least value is −∞ (`f64::NEG_INFINITY`), at normalized 0: a level that falls to
+/// silence. A plain value at or below the least is −∞, as the processor reads it, and the formats that take plain
+/// values give their hosts the least for it. With `with_top_label`, the most value reads as a name of its own, as
+/// "Auto" or "Brickwall" at a control's end.
+///
+/// Two tapers of functions are equal where their functions are at the same addresses, as copies of one taper are; two
+/// made apart from the same functions may not be.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Taper {
+    min: f64,
+    max: f64,
+    map: Map,
+    negative_infinity: bool,
+    top_label: Option<&'static str>,
+}
+
+/// How a taper maps the normalized value to the plain one. Two maps of functions are the same where their functions
+/// are at the same addresses: one function may have more than one, so that copies of one taper are equal, and tapers
+/// made apart may not be.
+#[derive(Debug, Clone, Copy)]
+enum Map {
+    /// The plugin's functions: the plain value of a normalized one, and the normalized value of a plain one.
+    Functions {
+        plain: fn(f64) -> f64,
+        normalized: fn(f64) -> f64,
+    },
+    /// Segments of the control, in order.
+    Segments(&'static [Segment]),
+}
+
+impl PartialEq for Map {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Map::Functions { plain, normalized },
+                Map::Functions {
+                    plain: other_plain,
+                    normalized: other_normalized,
+                },
+            ) => {
+                std::ptr::fn_addr_eq(*plain, *other_plain)
+                    && std::ptr::fn_addr_eq(*normalized, *other_normalized)
+            }
+            (Map::Segments(segments), Map::Segments(others)) => segments == others,
+            _ => false,
+        }
+    }
+}
+
+/// A segment of a taper's control: from where the last ended (0 for the first) to the normalized value `until`, the
+/// plain values from `from` to `to`, linearly or evenly in ratio, or the one value `from` where `to` is the same, as a
+/// discrete value at the control's end. Made with `linear` or `logarithmic`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Segment {
+    until: f64,
+    from: f64,
+    to: f64,
+    logarithmic: bool,
+}
+
+impl Segment {
+    /// A segment ending at the normalized value `until`, its plain values from `from` to `to`, linearly.
+    pub const fn linear(until: f64, from: f64, to: f64) -> Self {
+        Self {
+            until,
+            from,
+            to,
+            logarithmic: false,
+        }
+    }
+
+    /// A segment ending at the normalized value `until`, its plain values from `from` to `to`, both above 0, evenly
+    /// in ratio, as a frequency's.
+    pub const fn logarithmic(until: f64, from: f64, to: f64) -> Self {
+        Self {
+            until,
+            from,
+            to,
+            logarithmic: true,
+        }
+    }
+
+    /// The plain value `along` the segment, from 0 at its start to 1 at its end; its ends exactly at 0 and 1.
+    fn plain(&self, along: f64) -> f64 {
+        if along <= 0.0 {
+            self.from
+        } else if along >= 1.0 {
+            self.to
+        } else if self.logarithmic {
+            self.from * (self.to / self.from).powf(along)
+        } else {
+            self.from + along * (self.to - self.from)
+        }
+    }
+
+    /// How far along the segment `plain` is, from 0 at its start to 1 at its end; its end, for a segment of one value.
+    fn along(&self, plain: f64) -> f64 {
+        if self.from == self.to {
+            1.0
+        } else if self.logarithmic {
+            (plain / self.from).ln() / (self.to / self.from).ln()
+        } else {
+            (plain - self.from) / (self.to - self.from)
+        }
+    }
+}
+
+impl Taper {
+    /// A taper from `min` to `max`, both finite and `min` below `max`, as the plugin's build checks, the plain value
+    /// of a normalized one `plain(normalized)` and the normalized value of a plain one `normalized(plain)`, each the
+    /// other's inverse and rising with its argument. The plain values are kept from `min` to `max`, and the normalized
+    /// ones from 0 to 1, whatever the functions give.
+    pub const fn new(
+        min: f64,
+        max: f64,
+        plain: fn(f64) -> f64,
+        normalized: fn(f64) -> f64,
+    ) -> Self {
+        Self {
+            min,
+            max,
+            map: Map::Functions { plain, normalized },
+            negative_infinity: false,
+            top_label: None,
+        }
+    }
+
+    /// A taper of `segments`, in order, from the first's start to the last's end. Each ends past the last, the last at
+    /// 1, and starts at or above where the last ended; its values rise or hold one value, and a logarithmic one's are
+    /// above 0. A value between two segments, where the second starts above where the first ended, is taken as the
+    /// first's end. The plugin's build checks this.
+    pub const fn from_segments(segments: &'static [Segment]) -> Self {
+        let (min, max) = match segments {
+            [first, .., last] => (first.from, last.to),
+            [only] => (only.from, only.to),
+            [] => (0.0, 0.0),
+        };
+        Self {
+            min,
+            max,
+            map: Map::Segments(segments),
+            negative_infinity: false,
+            top_label: None,
+        }
+    }
+
+    /// The taper, its least value −∞. A processor that smooths the value smooths its gain, or another value of finite
+    /// numbers: a ramp to or from −∞ has no values between, and `Smoothed` jumps to and from it at once.
+    pub const fn with_negative_infinity(mut self) -> Self {
+        self.negative_infinity = true;
+        self
+    }
+
+    /// The taper, its most value reading as `label`. CLAP hosts show it without the unit (`Parameter::text_with_unit`);
+    /// VST3, AU and AAX hosts show the unit beside it, as beside every value.
+    pub const fn with_top_label(mut self, label: &'static str) -> Self {
+        self.top_label = Some(label);
+        self
+    }
+
+    /// The least plain value the formats give their hosts, −∞'s with `with_negative_infinity`.
+    pub const fn min(&self) -> f64 {
+        self.min
+    }
+
+    /// The most plain value.
+    pub const fn max(&self) -> f64 {
+        self.max
+    }
+
+    /// Whether the least value is −∞.
+    pub const fn has_negative_infinity(&self) -> bool {
+        self.negative_infinity
+    }
+
+    /// The name the most value reads as; `None` for its number.
+    pub const fn top_label(&self) -> Option<&'static str> {
+        self.top_label
+    }
+
+    /// Whether the taper maps its values: its least below its most, both finite, and its segments as `segments` says.
+    pub(crate) const fn maps(&self) -> bool {
+        if !(self.min.is_finite() && self.max.is_finite() && self.min < self.max) {
+            return false;
+        }
+        let Map::Segments(segments) = self.map else {
+            return true;
+        };
+        let (mut start, mut reached) = (0.0, self.min);
+        let mut index = 0;
+        while index < segments.len() {
+            let segment = &segments[index];
+            let rises =
+                segment.from.is_finite() && segment.to.is_finite() && segment.from <= segment.to;
+            let positive = !segment.logarithmic || segment.from > 0.0;
+            if !(rises && positive && segment.until > start && segment.from >= reached) {
+                return false;
+            }
+            (start, reached) = (segment.until, segment.to);
+            index += 1;
+        }
+        start == 1.0
+    }
+
+    /// Whether `plain` is −∞ on the taper: at or below the least of one that has it, compared in `f32` too, as AU and
+    /// AAX hosts keep values, so that a least they give back reads as −∞ though `f32` does not hold it exactly.
+    fn at_negative_infinity(&self, plain: f64) -> bool {
+        self.negative_infinity && (plain <= self.min || plain as f32 <= self.min as f32)
+    }
+
+    /// The plain value of `normalized`, from 0 to 1.
+    fn plain(&self, normalized: f64) -> f64 {
+        let plain = match self.map {
+            Map::Functions { plain, .. } => plain(normalized),
+            Map::Segments(segments) => {
+                let mut start = 0.0;
+                let mut plain = self.max;
+                for segment in segments {
+                    if normalized <= segment.until {
+                        plain = segment.plain((normalized - start) / (segment.until - start));
+                        break;
+                    }
+                    start = segment.until;
+                }
+                plain
+            }
+        };
+        let plain = if plain.is_nan() {
+            self.min
+        } else {
+            plain.clamp(self.min, self.max)
+        };
+        if (normalized <= 0.0 && self.negative_infinity) || self.at_negative_infinity(plain) {
+            f64::NEG_INFINITY
+        } else {
+            plain
+        }
+    }
+
+    /// The normalized value of `plain`, from the least to the most.
+    fn normalized(&self, plain: f64) -> f64 {
+        let normalized = match self.map {
+            Map::Functions { normalized, .. } => normalized(plain),
+            Map::Segments(segments) => {
+                let mut start = 0.0;
+                let mut normalized = 1.0;
+                for segment in segments {
+                    if plain < segment.from {
+                        normalized = start;
+                        break;
+                    }
+                    if plain == segment.to {
+                        normalized = segment.until;
+                        break;
+                    }
+                    if plain < segment.to {
+                        normalized = start + segment.along(plain) * (segment.until - start);
+                        break;
+                    }
+                    start = segment.until;
+                }
+                normalized
+            }
+        };
+        if normalized.is_nan() {
+            0.0
+        } else {
+            normalized.clamp(0.0, 1.0)
+        }
+    }
 }
 
 /// How hosts may automate a parameter.
@@ -90,6 +369,10 @@ const SURFACE_DECIMALS: usize = 4;
 const ROUND_TRIP_STEPS: usize = 16;
 const ON: &str = "On";
 const OFF: &str = "Off";
+/// −∞ as plugframe writes it, and as it reads it besides `NEGATIVE_INFINITY_SIGN`.
+const NEGATIVE_INFINITY: &str = "-inf";
+const NEGATIVE_INFINITY_SIGN: &str = "-∞";
+const MINUS_SIGN: char = '−';
 /// The numeric ids hosts give their own parameters start at 2^31 in VST3; a plugin's stay below.
 const ID_MASK: u32 = 0x7FFF_FFFF;
 const FNV_OFFSET: u32 = 0x811C_9DC5;
@@ -231,7 +514,10 @@ impl Parameter {
     /// How many steps there are from the least value to the most: 0 for a continuous one.
     pub fn step_count(&self) -> u32 {
         match self.range {
-            Range::Linear { .. } | Range::Logarithmic { .. } | Range::Skewed { .. } => 0,
+            Range::Linear { .. }
+            | Range::Logarithmic { .. }
+            | Range::Skewed { .. }
+            | Range::Tapered(_) => 0,
             Range::Steps { min, max } => max.abs_diff(min),
             Range::Toggle => 1,
             Range::Choice(labels) => labels.len().saturating_sub(1) as u32,
@@ -245,7 +531,8 @@ impl Parameter {
         match self.range {
             Range::Linear { min, max }
             | Range::Logarithmic { min, max }
-            | Range::Skewed { min, max, .. } => {
+            | Range::Skewed { min, max, .. }
+            | Range::Tapered(Taper { min, max, .. }) => {
                 let steps = (max - min) * 10f64.powi(self.decimals.min(SURFACE_DECIMALS) as i32);
                 steps.round().clamp(1.0, f64::from(SURFACE_STEPS)) as u32
             }
@@ -253,18 +540,21 @@ impl Parameter {
         }
     }
 
-    /// The least and the most plain value.
+    /// The least and the most plain value, as the formats give them to their hosts: a taper's least below which its
+    /// values are −∞, for one that has it.
     pub fn bounds(&self) -> (f64, f64) {
         match self.range {
             Range::Linear { min, max }
             | Range::Logarithmic { min, max }
-            | Range::Skewed { min, max, .. } => (min, max),
+            | Range::Skewed { min, max, .. }
+            | Range::Tapered(Taper { min, max, .. }) => (min, max),
             Range::Steps { min, max } => (f64::from(min), f64::from(max)),
             Range::Toggle | Range::Choice(_) => (0.0, f64::from(self.step_count())),
         }
     }
 
-    /// The plain value of `normalized`, which is clamped from 0 to 1; a stepped parameter's is its nearest step.
+    /// The plain value of `normalized`, which is clamped from 0 to 1; a stepped parameter's is its nearest step, and
+    /// `f64::NEG_INFINITY` at 0, or at or below the least, of a taper that has −∞.
     pub fn plain(&self, normalized: f64) -> f64 {
         let normalized = if normalized.is_nan() {
             0.0
@@ -276,25 +566,32 @@ impl Parameter {
             Range::Logarithmic { .. } => min * (max / min).powf(normalized),
             Range::Skewed { factor, .. } => min + (max - min) * normalized.powf(factor.recip()),
             Range::Linear { .. } => min + normalized * (max - min),
+            Range::Tapered(taper) => taper.plain(normalized),
             Range::Steps { .. } | Range::Toggle | Range::Choice(_) => {
                 (min + normalized * (max - min)).round()
             }
         }
     }
 
-    /// The normalized value of `plain`, which is clamped to the range; a stepped parameter's is its nearest step's. A
-    /// plain value `plain` gave comes back as itself, to the bit, so that a state saved, taken back and saved again is
-    /// the same.
+    /// The normalized value of `plain`, which is clamped to the range; a stepped parameter's is its nearest step's, and
+    /// −∞'s, or a value at or below the least of a taper that has it, 0. A plain value `plain` gave comes back as
+    /// itself, to the bit, so that a state saved, taken back and saved again is the same.
     pub fn normalized(&self, plain: f64) -> f64 {
         let (min, max) = self.bounds();
         if max <= min || plain.is_nan() {
             return 0.0;
         }
+        if let Range::Tapered(taper) = self.range
+            && taper.at_negative_infinity(plain)
+        {
+            return 0.0;
+        }
         let plain = match self.range {
             Range::Steps { .. } | Range::Toggle | Range::Choice(_) => plain.clamp(min, max).round(),
-            Range::Linear { .. } | Range::Logarithmic { .. } | Range::Skewed { .. } => {
-                plain.clamp(min, max)
-            }
+            Range::Linear { .. }
+            | Range::Logarithmic { .. }
+            | Range::Skewed { .. }
+            | Range::Tapered(_) => plain.clamp(min, max),
         };
         let normalized = self.mapped(plain, min, max);
         // A taper's power or logarithm can land a few units in the last place off the value whose plain value this
@@ -322,6 +619,7 @@ impl Parameter {
             Range::Logarithmic { .. } => (plain / min).ln() / (max / min).ln(),
             Range::Skewed { factor, .. } => ((plain - min) / (max - min)).powf(factor),
             Range::Linear { .. } => (plain - min) / (max - min),
+            Range::Tapered(taper) => taper.normalized(plain),
             Range::Steps { .. } | Range::Toggle | Range::Choice(_) => {
                 (plain.round() - min) / (max - min)
             }
@@ -334,8 +632,8 @@ impl Parameter {
     }
 
     /// `plain` as hosts show it, without the unit: the plugin's own text, or a continuous value to its decimals, a
-    /// step's number, `On` or `Off`, or the choice's label; plugframe's number for a value that rounds to 0 has no
-    /// sign.
+    /// step's number, `On` or `Off`, the choice's label, a taper's `-inf` or its top label; plugframe's number for a
+    /// value that rounds to 0 has no sign.
     pub fn text(&self, plain: f64) -> String {
         let plain = self.plain(self.normalized(plain));
         if let Some(format) = self.format {
@@ -345,6 +643,11 @@ impl Parameter {
             Range::Linear { .. } | Range::Logarithmic { .. } | Range::Skewed { .. } => {
                 decimal_text(plain, self.decimals)
             }
+            Range::Tapered(taper) => match taper.top_label {
+                _ if plain == f64::NEG_INFINITY => NEGATIVE_INFINITY.to_owned(),
+                Some(label) if plain >= taper.max => label.to_owned(),
+                _ => decimal_text(plain, self.decimals),
+            },
             Range::Steps { .. } => decimal_text(plain, 0),
             Range::Toggle if plain >= 0.5 => ON.to_owned(),
             Range::Toggle => OFF.to_owned(),
@@ -355,7 +658,7 @@ impl Parameter {
     }
 
     /// The plain value of `text` as a user types it, with or without the unit, read by the plugin's own parse or
-    /// plugframe's; `None` if it is not one.
+    /// plugframe's, which reads a taper's `-inf` or `-∞` and its top label too; `None` if it is not one.
     pub fn parse(&self, text: &str) -> Option<f64> {
         let text = text.trim();
         let number = text.strip_suffix(self.unit).unwrap_or(text).trim();
@@ -365,9 +668,18 @@ impl Parameter {
                 .map(|plain| self.plain(self.normalized(plain)));
         }
         match self.range {
+            Range::Tapered(taper) if taper.negative_infinity && reads_negative_infinity(number) => {
+                Some(f64::NEG_INFINITY)
+            }
+            Range::Tapered(Taper {
+                top_label: Some(label),
+                max,
+                ..
+            }) if number.eq_ignore_ascii_case(label) => Some(max),
             Range::Linear { .. }
             | Range::Logarithmic { .. }
             | Range::Skewed { .. }
+            | Range::Tapered(_)
             | Range::Steps { .. } => {
                 let plain: f64 = number.parse().ok()?;
                 plain
@@ -384,6 +696,25 @@ impl Parameter {
         }
     }
 
+    /// `plain` as a host that shows the unit within the text shows it, as CLAP's do: `text` and the unit after a
+    /// space, but for a taper's top label, which names a value of its own ("Auto", not "Auto dB").
+    pub fn text_with_unit(&self, plain: f64) -> String {
+        let text = self.text(plain);
+        let top = match self.range {
+            Range::Tapered(Taper {
+                top_label: Some(_),
+                max,
+                ..
+            }) => self.format.is_none() && self.plain(self.normalized(plain)) >= max,
+            _ => false,
+        };
+        if top || self.unit.is_empty() {
+            text
+        } else {
+            format!("{text} {}", self.unit)
+        }
+    }
+
     /// Whether hosts may automate the parameter.
     pub fn automatable(&self) -> bool {
         self.automation == Automation::Automatable
@@ -393,6 +724,13 @@ impl Parameter {
     pub fn changes_latency(&self) -> bool {
         self.automation == Automation::ChangesLatency
     }
+}
+
+/// Whether `text` is −∞ as a user types it: `-inf`, `-infinity` or `-∞`, with an ASCII hyphen or a minus sign, in any
+/// case.
+fn reads_negative_infinity(text: &str) -> bool {
+    let text = text.replacen(MINUS_SIGN, "-", 1);
+    text == NEGATIVE_INFINITY_SIGN || text.parse::<f64>() == Ok(f64::NEG_INFINITY)
 }
 
 /// `plain` to `decimals` decimals, a value that rounds to 0 without the minus sign Rust's formatting keeps from a value
@@ -612,5 +950,251 @@ mod tests {
         // Parsed values are clamped to the range.
         assert_eq!(level.parse("+20"), Some(2.0));
         assert_eq!(level.parse("loud"), None);
+    }
+
+    /// An output level as a mixer's fader reads it: from -24 dB at 0.2 to +12 dB at 1 linearly in decibels, and below
+    /// 0.2 an amplitude going as the square of the position, to silence at 0.
+    fn level_db(position: f64) -> f64 {
+        if position >= 0.2 {
+            -24.0 + (position - 0.2) / 0.8 * 36.0
+        } else {
+            -24.0 + 40.0 * (position / 0.2).log10()
+        }
+    }
+
+    fn level_position(db: f64) -> f64 {
+        if db >= -24.0 {
+            0.2 + (db + 24.0) / 36.0 * 0.8
+        } else {
+            0.2 * 10f64.powf((db + 24.0) / 40.0)
+        }
+    }
+
+    const LEVEL: Parameter = Parameter::new(
+        "level",
+        "Level",
+        Range::Tapered(Taper::new(-100.0, 12.0, level_db, level_position).with_negative_infinity()),
+        0.0,
+    )
+    .with_decimals(1)
+    .with_unit("dB");
+
+    const THRESHOLD_SEGMENTS: [Segment; 3] = [
+        Segment::logarithmic(0.3, 1.0, 10.0),
+        Segment::linear(0.9, 10.0, 59.9),
+        Segment::linear(1.0, 60.0, 60.0),
+    ];
+    const THRESHOLD: Parameter = Parameter::new(
+        "threshold",
+        "Threshold",
+        Range::Tapered(Taper::from_segments(&THRESHOLD_SEGMENTS).with_top_label("Auto")),
+        10.0,
+    )
+    .with_unit("ms");
+
+    #[test]
+    fn segments_give_their_ends_exactly() {
+        const SEGMENTS: [Segment; 2] = [
+            Segment::linear(0.998_333_333_333_333_3, -48.0, -0.1),
+            Segment::linear(1.0, 0.0, 0.0),
+        ];
+        let taper = Taper::from_segments(&SEGMENTS);
+        assert_eq!(taper.plain(0.0), -48.0);
+        assert_eq!(taper.plain(SEGMENTS[0].until), -0.1);
+        assert_eq!(taper.normalized(-0.1), SEGMENTS[0].until);
+        assert_eq!(taper.normalized(-48.0), 0.0);
+        assert_eq!(taper.plain(1.0), 0.0);
+        const LOGARITHMIC: [Segment; 1] = [Segment::logarithmic(1.0, 20.0, 20_000.0)];
+        let taper = Taper::from_segments(&LOGARITHMIC);
+        assert_eq!(taper.plain(1.0), 20_000.0);
+        assert_eq!(taper.normalized(20_000.0), 1.0);
+    }
+
+    #[test]
+    fn a_least_given_back_in_f32_reads_as_negative_infinity() {
+        fn db(position: f64) -> f64 {
+            -100.1 + position * 112.1
+        }
+        fn position(db: f64) -> f64 {
+            (db + 100.1) / 112.1
+        }
+        let level = Parameter::new(
+            "level",
+            "Level",
+            Range::Tapered(Taper::new(-100.1, 12.0, db, position).with_negative_infinity()),
+            0.0,
+        );
+        let least = level.bounds().0;
+        assert_ne!(f64::from(least as f32), least);
+        assert_eq!(
+            level.plain(level.normalized(f64::from(least as f32))),
+            f64::NEG_INFINITY
+        );
+        assert_eq!(level.text(f64::from(least as f32)), "-inf");
+        assert!(level.plain(level.normalized(-100.0)).is_finite());
+    }
+
+    #[test]
+    fn a_taper_of_functions_reads_each_position_as_its_functions_do() {
+        for step in 1..=1_000 {
+            let position = f64::from(step) / 1_000.0;
+            let expected = level_db(position);
+            let plain = LEVEL.plain(position);
+            if expected <= -100.0 {
+                assert_eq!(plain, f64::NEG_INFINITY, "{position}");
+            } else {
+                assert!(
+                    (plain - expected).abs() < 1e-9,
+                    "{position}: {plain} {expected}"
+                );
+                assert_eq!(LEVEL.plain(LEVEL.normalized(plain)), plain, "{position}");
+            }
+        }
+        assert!((LEVEL.normalized(-24.0) - 0.2).abs() < 1e-12);
+        assert!((LEVEL.normalized(LEVEL.default()) - level_position(0.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn negative_infinity_is_at_0_and_comes_back() {
+        assert_eq!(LEVEL.plain(0.0), f64::NEG_INFINITY);
+        assert_eq!(LEVEL.normalized(f64::NEG_INFINITY), 0.0);
+        assert_eq!(LEVEL.normalized(-100.0), 0.0);
+        assert_eq!(LEVEL.normalized(-500.0), 0.0);
+        assert_eq!(
+            LEVEL.plain(LEVEL.normalized(f64::NEG_INFINITY)),
+            f64::NEG_INFINITY
+        );
+        assert_eq!(LEVEL.bounds(), (-100.0, 12.0));
+        assert_eq!(LEVEL.text(f64::NEG_INFINITY), "-inf");
+        assert_eq!(LEVEL.text(-100.0), "-inf");
+        assert_eq!(LEVEL.text(-6.0), "-6.0");
+        for text in [
+            "-inf",
+            "-INF",
+            "-∞",
+            "−∞",
+            "-infinity",
+            "−inf",
+            "-inf dB",
+            "-200",
+            "-200 dB",
+        ] {
+            assert_eq!(LEVEL.parse(text), Some(f64::NEG_INFINITY), "{text}");
+        }
+        assert_eq!(LEVEL.parse("inf"), None);
+        assert_eq!(LEVEL.text_with_unit(f64::NEG_INFINITY), "-inf dB");
+        assert_eq!(LEVEL.text_with_unit(-6.0), "-6.0 dB");
+        assert!(
+            LEVEL
+                .parse("-6")
+                .is_some_and(|plain| (plain + 6.0).abs() < 1e-9)
+        );
+        assert_eq!(LEVEL.surface_steps(), 1_120);
+        assert_eq!(LEVEL.step_count(), 0);
+    }
+
+    #[test]
+    fn segments_meet_at_their_bounds_and_the_end_reads_as_its_label() {
+        let at = |normalized: f64| THRESHOLD.plain(normalized);
+        assert_eq!(at(0.0), 1.0);
+        assert!((at(0.3) - 10.0).abs() < 1e-12);
+        assert!((at(0.15) - 10f64.sqrt()).abs() < 1e-12);
+        assert!((at(0.9) - 59.9).abs() < 1e-12);
+        assert_eq!(at(0.95), 60.0);
+        assert_eq!(at(1.0), 60.0);
+        for plain in [1.0, 10.0, 30.0, 59.9, 60.0] {
+            let back = at(THRESHOLD.normalized(plain));
+            assert!((back - plain).abs() < 1e-9, "{plain}: {back}");
+            assert_eq!(at(THRESHOLD.normalized(back)), back, "{plain}");
+        }
+        assert!((THRESHOLD.normalized(10.0) - 0.3).abs() < 1e-12);
+        assert_eq!(THRESHOLD.normalized(60.0), 1.0);
+        // Between the last continuous value and the end's, a value is the continuous one's.
+        assert!((at(THRESHOLD.normalized(59.95)) - 59.9).abs() < 1e-12);
+        assert_eq!(THRESHOLD.text(60.0), "Auto");
+        assert_eq!(THRESHOLD.text_with_unit(60.0), "Auto");
+        assert_eq!(THRESHOLD.text_with_unit(30.0), "30.0 ms");
+        assert_eq!(THRESHOLD.parse("auto"), Some(60.0));
+        assert_eq!(THRESHOLD.parse("Auto ms"), Some(60.0));
+        assert_eq!(THRESHOLD.text(30.0), "30.0");
+        assert_eq!(THRESHOLD.bounds(), (1.0, 60.0));
+        assert_eq!(THRESHOLD.normalized(f64::NEG_INFINITY), 0.0);
+    }
+
+    /// A filter's slope: 0 to 96 dB/oct over 0 to 0.9 in three straight runs, 96 to 0.9005, and a brickwall, read as
+    /// 100, above.
+    fn slope(position: f64) -> f64 {
+        const POINTS: [(f64, f64); 4] = [(0.0, 0.0), (0.6, 36.0), (0.7, 48.0), (0.9, 96.0)];
+        if position > 0.9005 {
+            return 100.0;
+        }
+        let mut lower = POINTS[0];
+        for upper in POINTS {
+            if position <= upper.0 && upper.0 > lower.0 {
+                return lower.1 + (position - lower.0) / (upper.0 - lower.0) * (upper.1 - lower.1);
+            }
+            lower = upper;
+        }
+        96.0
+    }
+
+    fn slope_position(per_octave: f64) -> f64 {
+        const POINTS: [(f64, f64); 4] = [(0.0, 0.0), (0.6, 36.0), (0.7, 48.0), (0.9, 96.0)];
+        if per_octave > 96.0 {
+            return 1.0;
+        }
+        let mut lower = POINTS[0];
+        for upper in POINTS {
+            if per_octave <= upper.1 && upper.1 > lower.1 {
+                return lower.0
+                    + (per_octave - lower.1) / (upper.1 - lower.1) * (upper.0 - lower.0);
+            }
+            lower = upper;
+        }
+        0.0
+    }
+
+    #[test]
+    fn a_taper_of_functions_keeps_a_discrete_end_and_its_label() {
+        let parameter = Parameter::new(
+            "slope",
+            "Slope",
+            Range::Tapered(
+                Taper::new(0.0, 100.0, slope, slope_position).with_top_label("Brickwall"),
+            ),
+            12.0,
+        );
+        for (position, per_octave) in [
+            (0.0, 0.0),
+            (0.6, 36.0),
+            (0.7, 48.0),
+            (0.9, 96.0),
+            (0.9004, 96.0),
+        ] {
+            assert!(
+                (parameter.plain(position) - per_octave).abs() < 1e-9,
+                "{position}"
+            );
+        }
+        assert_eq!(parameter.plain(0.9006), 100.0);
+        assert_eq!(parameter.normalized(100.0), 1.0);
+        assert_eq!(parameter.text(parameter.plain(0.95)), "Brickwall");
+        assert_eq!(parameter.parse("brickwall"), Some(100.0));
+        assert_eq!(parameter.text(parameter.plain(0.6)), "36.0");
+        for step in 0..=900 {
+            let plain = parameter.plain(f64::from(step) / 1_000.0);
+            assert_eq!(
+                parameter.plain(parameter.normalized(plain)),
+                plain,
+                "{step}"
+            );
+        }
+    }
+
+    #[test]
+    fn copies_of_a_taper_are_equal() {
+        let copy = LEVEL;
+        assert_eq!(copy.range(), LEVEL.range());
+        assert_ne!(THRESHOLD.range(), LEVEL.range());
     }
 }

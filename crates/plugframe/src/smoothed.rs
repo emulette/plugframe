@@ -78,12 +78,18 @@ impl Smoothed {
         }
     }
 
-    /// Moves from where the value is now toward `target`; a target it has already does nothing.
+    /// Moves from where the value is now toward `target`; a target it has already does nothing. A value jumps at once
+    /// to a target that is not finite, as −∞ dB, and from one, which no ramp passes through.
     pub fn set_target(&mut self, target: f32) {
         if target == self.target {
             return;
         }
         self.target = target;
+        if !target.is_finite() || !self.current.is_finite() {
+            self.current = target;
+            self.left = 0;
+            return;
+        }
         match self.kind {
             Kind::OnePole { .. } => self.left = 1,
             Kind::Multiplicative if self.current > 0.0 && target > 0.0 => {
@@ -138,6 +144,24 @@ impl Smoothed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_value_jumps_to_and_from_infinity() {
+        for mut value in [
+            Smoothed::new(0.0, 0.004, 1_000.0),
+            Smoothed::one_pole(0.0, 0.004, 1_000.0),
+            Smoothed::multiplicative(1.0, 0.004, 1_000.0),
+        ] {
+            value.set_target(f32::NEG_INFINITY);
+            assert!(value.settled());
+            assert_eq!(value.advance(), f32::NEG_INFINITY);
+            value.set_target(-6.0);
+            assert_eq!(value.advance(), -6.0);
+            value.set_target(-12.0);
+            assert!(!value.settled());
+            assert!(value.advance().is_finite());
+        }
+    }
 
     #[test]
     fn a_ramp_reaches_its_target_in_its_length() {

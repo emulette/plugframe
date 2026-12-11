@@ -99,7 +99,7 @@ pub unsafe extern "C" fn plugframe_parameter_info(
             steps: parameter.step_count(),
             min,
             max,
-            default_value: parameter.default(),
+            default_value: wrapper::host_plain(parameter, parameter.default()),
             automatable: parameter.automatable(),
             choice: shape.list,
             toggle: shape.toggle,
@@ -311,7 +311,7 @@ pub unsafe extern "C" fn plugframe_parameter_parse(
         match parameter.parse(&text) {
             Some(plain) => {
                 // SAFETY: the caller passes a writable value, checked not null above.
-                unsafe { *value = plain };
+                unsafe { *value = wrapper::host_plain(parameter, plain) };
                 true
             }
             None => false,
@@ -328,7 +328,11 @@ pub unsafe extern "C" fn plugframe_parameter_parse(
 pub unsafe extern "C" fn plugframe_parameter_value(plugin: *const PfPlugin, index: u32) -> f64 {
     panics::caught(0.0, || {
         // SAFETY: the caller passes a live instance.
-        unsafe { glued(plugin) }.parameters().plain(index as usize)
+        let parameters = unsafe { glued(plugin) }.parameters();
+        let index = index as usize;
+        parameters.info(index).map_or(0.0, |parameter| {
+            wrapper::host_plain(parameter, parameters.plain(index))
+        })
     })
 }
 
@@ -438,7 +442,9 @@ pub unsafe extern "C" fn plugframe_parameter_to_plain(
     panics::caught(0.0, || {
         // SAFETY: the caller passes a live instance.
         let parameters = unsafe { glued(plugin) }.parameters();
-        plugin_parameter(parameters, index).map_or(0.0, |parameter| parameter.plain(value))
+        plugin_parameter(parameters, index).map_or(0.0, |parameter| {
+            wrapper::host_plain(parameter, parameter.plain(value))
+        })
     })
 }
 

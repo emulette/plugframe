@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::slice;
 use std::sync::Arc;
 
-use plugframe::panics;
+use plugframe::{panics, wrapper};
 use vst3::ComRef;
 use vst3::Steinberg::Vst::{
     IComponentHandler, IEditControllerTrait, ParamID, ParamValue, ParameterInfo, String128, TChar,
@@ -215,9 +215,9 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
                 return value_normalized;
             }
             let parameters = &self.shared.instance.parameters;
-            parameters
-                .by_id(id)
-                .map_or(0.0, |(_, parameter)| parameter.plain(value_normalized))
+            parameters.by_id(id).map_or(0.0, |(_, parameter)| {
+                wrapper::host_plain(parameter, parameter.plain(value_normalized))
+            })
         })
     }
 

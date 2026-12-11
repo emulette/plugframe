@@ -20,8 +20,8 @@ pub(crate) const RING_FITS: &str = "a block is written only when it fits";
 pub(crate) const RING_SAMPLES_FOLLOW_HEADER: &str =
     "a block's samples are written before its header";
 pub(crate) const WORKER_STARTS: &str = "the system starts a worker thread";
-pub(crate) const PARAMETER_RANGE_UNMAPPED: &str = "a parameter's range cannot map its values: a logarithmic one must be above 0, a skewed one's factor above 0, and every least below its most";
-pub(crate) const PARAMETER_TYPE_UNFIT: &str = "a parameter handle's type does not fit the parameter's range: f64 reads a linear, logarithmic or skewed range, i32 steps, bool a toggle, usize a choice";
+pub(crate) const PARAMETER_RANGE_UNMAPPED: &str = "a parameter's range cannot map its values: a logarithmic one must be above 0, a skewed one's factor above 0, a taper's least and most finite and its segments in order, rising and ending at 1, and every least below its most";
+pub(crate) const PARAMETER_TYPE_UNFIT: &str = "a parameter handle's type does not fit the parameter's range: f64 reads a linear, logarithmic, skewed or tapered range, i32 steps, bool a toggle, usize a choice";
 pub(crate) const PRESET_ID_UNKNOWN: &str = "a factory preset names no parameter of the plugin it holds: the ids its values name are the parameters' ids, the host bypass and the parameters excluded from presets not among them";
 pub(crate) const PRESET_ID_SHARED: &str =
     "two factory presets share an id, which hosts know a preset by: give one another id";

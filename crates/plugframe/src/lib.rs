@@ -59,7 +59,7 @@ pub use event::{
 pub use layout::{Buses, Layout, Speaker};
 pub use notifier::{HostNotifier, Notice};
 pub use param::{Param, Value};
-pub use parameter::{Automation, Parameter, Range};
+pub use parameter::{Automation, Parameter, Range, Segment, Taper};
 pub use parameters::{BYPASS, Parameters};
 pub use plugin::{Plugin, PluginError, ProcessMode, Processor, Role, Setup, StateKind, Tail};
 pub use preset::{Preset, Settings};

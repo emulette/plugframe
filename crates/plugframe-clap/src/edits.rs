@@ -15,7 +15,7 @@ use clack_plugin::events::event_types::{
 use clack_plugin::events::io::OutputEvents;
 use clack_plugin::host::HostSharedHandle;
 use clack_plugin::utils::ClapId;
-use plugframe::{HostEdits, Parameters};
+use plugframe::{HostEdits, Parameters, wrapper};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::errors;
@@ -67,7 +67,7 @@ impl HostEdits for Queued<'_> {
         };
         self.send(Edit::Value(
             parameter.numeric_id(),
-            parameter.plain(normalized),
+            wrapper::host_plain(parameter, parameter.plain(normalized)),
         ));
         // The main thread's call sees whether the plugin is active and its latency changed, before it asks to be
         // restarted.

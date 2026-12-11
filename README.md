@@ -198,8 +198,9 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
 - **egui editors.** The editor is [egui](https://github.com/emilk/egui) itself, drawn with Metal on macOS and
   Direct3D 11 on Windows: widgets bound to parameters, resizing, zoom, system menus and file dialogs. Text fields take
   input methods such as Korean. The same editor also opens in an app window of its own.
-- **Parameters.** Typed handles (`Param<f64>`, `Param<bool>`, …) with linear, logarithmic and stepped ranges, choices,
-  units and groups. In VST3, CLAP and AU an automation change inside a block takes effect where it happens.
+- **Parameters.** Typed handles (`Param<f64>`, `Param<bool>`, …) with linear, logarithmic and stepped ranges, tapers
+  of the plugin's own with −∞ and a named end, choices, units and groups. In VST3, CLAP and AU an automation change
+  inside a block takes effect where it happens.
 - **Bypass, latency and tail.** Every plugin gets a host bypass that stays in time with its latency, and every format
   hears about its latency and tail, AudioSuite's render included. A plugin whose own state changes its latency, its
   tail or its settings tells the host from any thread, and the session shows unsaved changes.
