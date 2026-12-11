@@ -247,7 +247,8 @@ impl Transport {
 /// One block of audio: the host's, or a part of it, split where the block is longer than the processor was set up for
 /// or where the host changes a parameter within it, so that the values the block gives hold for all its frames. For a
 /// processor the format adapters run, they are the values as the block starts, held apart: a host or the editor
-/// changing a parameter meanwhile changes the next block's.
+/// changing a parameter meanwhile changes the next block's. plugframe makes it; a test makes one with
+/// `testing::BlockBuilder`.
 pub struct Block<'a, 'b> {
     channels: &'a mut [&'b mut [f32]],
     delayed_input: &'a [&'a [f32]],
@@ -266,7 +267,7 @@ pub struct Block<'a, 'b> {
 impl<'a, 'b> Block<'a, 'b> {
     /// A block of `channels`, all as long, with each channel's input delayed by the latency in `delayed_input`, and
     /// the parameters' values in `parameters`; `starts_over` when it does not follow on from the last block.
-    pub fn new(
+    pub(crate) fn new(
         channels: &'a mut [&'b mut [f32]],
         delayed_input: &'a [&'a [f32]],
         parameters: &'a Parameters,
@@ -292,33 +293,33 @@ impl<'a, 'b> Block<'a, 'b> {
     }
 
     /// The block, its key input's channels `key`, each as long as the block's; `None` while there is no key.
-    pub fn with_key(mut self, key: Option<&'a [&'a [f32]]>) -> Self {
+    pub(crate) fn with_key(mut self, key: Option<&'a [&'a [f32]]>) -> Self {
         self.key = key;
         self
     }
 
     /// The block, `frames` long, whatever its channels: a block without channels, as a MIDI effect's, has its length
     /// from this alone.
-    pub fn with_frames(mut self, frames: usize) -> Self {
+    pub(crate) fn with_frames(mut self, frames: usize) -> Self {
         self.frames = Some(frames);
         self
     }
 
     /// The block, its main input's channels `input`, each as long as the block, where the input's layout is not the
     /// output's.
-    pub fn with_input(mut self, input: &'a [&'a [f32]]) -> Self {
+    pub(crate) fn with_input(mut self, input: &'a [&'a [f32]]) -> Self {
         self.input = input;
         self
     }
 
     /// The block, the events the host gives in it `events`, their offsets from its first frame.
-    pub fn with_events(mut self, events: Events<'a>) -> Self {
+    pub(crate) fn with_events(mut self, events: Events<'a>) -> Self {
         self.events = events;
         self
     }
 
     /// The block, the events the processor sends (`send`) going to `output`.
-    pub fn with_output(mut self, output: &'a mut EventBuffer) -> Self {
+    pub(crate) fn with_output(mut self, output: &'a mut EventBuffer) -> Self {
         self.output = Output::Buffer {
             buffer: output,
             base: 0,

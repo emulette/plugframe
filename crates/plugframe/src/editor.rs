@@ -82,22 +82,24 @@ pub struct EditorContext {
 }
 
 impl EditorContext {
-    /// The context of an editor of `parameters`, whose processor takes `reset_request`, as a test or a window of the
-    /// editor's own makes it: it knows no processing set-up or latency. An instance's, which knows them, is the one a
-    /// host gives the editor, and in a test `TestHost::editor_context`.
-    pub fn new(
-        parameters: Arc<Parameters>,
-        host: Rc<dyn HostEdits>,
-        reset_request: ResetRequest,
-    ) -> Self {
+    /// The context of an editor of `parameters`, telling `host` of its edits, as a test or a window of the editor's own
+    /// makes it: it knows no processing set-up or latency, and its `reset_processor` reaches no processor. An
+    /// instance's, which knows them, is the one a host gives the editor, and in a test `TestHost::editor_context`.
+    pub fn new(parameters: Arc<Parameters>, host: Rc<dyn HostEdits>) -> Self {
         Self {
             parameters,
             host,
-            reset_request,
+            reset_request: ResetRequest::default(),
             configured: None,
             gestures: None,
             plugin: None,
         }
+    }
+
+    /// The context, asking for the processor's resets through `reset_request`.
+    pub(crate) fn with_reset_request(mut self, reset_request: ResetRequest) -> Self {
+        self.reset_request = reset_request;
+        self
     }
 
     /// The context, reading the processing set-up and latency in `configured`.
@@ -463,7 +465,6 @@ mod tests {
         let context = EditorContext::new(
             Arc::new(Parameters::new(&LIST)),
             Rc::clone(&host) as Rc<dyn HostEdits>,
-            ResetRequest::default(),
         );
         context.apply_preset(&Preset::new("inverted", "Inverted", &[("phase", 1.0)]));
         assert_eq!(
@@ -505,7 +506,6 @@ mod tests {
         let context = EditorContext::new(
             Arc::new(Parameters::new(&LIST)),
             Rc::clone(&host) as Rc<dyn HostEdits>,
-            ResetRequest::default(),
         );
         context.set_plain(0usize, -6.0);
         let a = context.settings();

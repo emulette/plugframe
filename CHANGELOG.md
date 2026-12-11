@@ -14,6 +14,7 @@ Upgrading from 0.2:
 - Read a `Parameter` with the accessor of each property's name, `parameter.name()` where code read `parameter.name`; make it with `new` and its `with_*` builders as before. `name`, `short_name` and `unit` give a `&str` borrowed from the parameter, and `Parameters::info`, `Parameters::by_id` and `EditorContext::parameter` a `&Parameter` borrowed from the parameters, where each gave a `'static` one: keep the `Parameter` itself, which is `Copy`, or the id, which `id()` still gives as `&'static str`, where code kept the borrow.
 - Give each factory preset an id, which never changes: `Preset::new("warm", "Warm", &[…])` where a plugin wrote `Preset::new("Warm", &[…])`, read with `id()`, `name()` and `values()`. Two presets of one id stop the build, as two of one name do, and so does an id that is empty or holds a nul. `HostEdit::PresetApplied` holds the preset's id.
 - Make `ResizeLimits` with `ResizeLimits::new(min, max)` and `with_aspect_ratio(across, down)`, each `None` for limits no size keeps, and read them with `min()`, `max()` and `aspect_ratio()`, where code wrote or read the fields.
+- Make an editor's context, as a test or a window of the editor's own does, with `EditorContext::new(parameters, host)`, without the `ResetRequest` it took; a test of `reset_processor` uses `TestHost::editor_context`. Make a block for a test of code that takes one with `testing::BlockBuilder` where it called `Block::new`, and match `TestHost::take_back`'s `testing::TakenBack` where it matched `testing::Restored`.
 
 ### Changed
 
@@ -23,6 +24,11 @@ Upgrading from 0.2:
 - A factory preset has an id, which hosts know it by in place of its name, so that a preset renamed or translated is the same preset: a CLAP host's load key is the id, a preset the editor applies is found among the factory presets by its id, and `RecordingHost` records the id. A CLAP load key that is no preset's id is taken as a name, as plugframe 0.2 keyed a preset, so that a session saved with 0.2 opens the same preset.
 - `ResizeLimits` keeps its fields private, and refuses limits no size keeps: a least above its most, below 0 or infinite, a size that is not a number, and an aspect ratio with a side of 0 or that no size within the limits has, which made `constrain` panic and a size of 0, infinite or not a number in the editor's edges and in a CLAP host's aspect ratio.
 - `plugframe-ui`: `EguiEditor::with_scaling` and `Frame::with_scaling` panic on a zoom range that is not finite and above 0 or whose least is above its most, where the editor went on with limits or a size that were not numbers. `EguiEditor::with_zoom` and `Frame::with_zoom` keep the zoom the editor has for a zoom that is not finite and above 0, as a damaged state may give, and `Frame::set_zoom` and `Frame::scale_to` ask for nothing for one.
+- `ResetRequest` and `Bypassable` are no part of plugframe's API any more, and `Block::new` and its `with_*` builders are private to plugframe, so that a block and its context may change in a 0.3 release: a test makes a block with `testing::BlockBuilder`. `testing::Restored` is now `testing::TakenBack`, of the testing module's own.
+
+### Added
+
+- `testing::BlockBuilder`, which makes a block for a test of code of a processor that takes one.
 
 ## [0.2.2] - 2026-12-10
 

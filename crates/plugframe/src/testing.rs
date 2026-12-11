@@ -47,11 +47,11 @@ use std::sync::Arc;
 
 use std::ops::Range;
 
-use crate::block::Transport;
+use crate::block::{Block, Transport};
 use crate::bypass::{Bypassable, spans};
 use crate::editor::{EditorContext, HostEdits, NoHost};
 use crate::errors;
-use crate::event::{Event, EventBuffer};
+use crate::event::{Event, EventBuffer, Events};
 use crate::layout::{Buses, Layout};
 use crate::notifier::Notice;
 use crate::parameters::Parameters;
@@ -59,9 +59,7 @@ use crate::plugin::{Plugin, PluginError, ProcessMode, Processor, Role, StateKind
 use crate::preset::Preset;
 mod measure;
 
-#[doc(inline)]
-pub use crate::wrapper::Restored;
-use crate::wrapper::{Active, Instance, MAX_CHANNELS, Processing};
+use crate::wrapper::{Active, Instance, MAX_CHANNELS, Processing, Restored};
 pub use measure::{
     BLOCK_LENGTHS, Change, Difference, Latency, SAMPLE_RATES, Settling, compare, measured_latency,
     settling,
@@ -473,8 +471,11 @@ impl<P: Plugin> TestHost<P> {
     /// Takes back a state `save` gave, as `restore` does; what changed: nothing, for bytes that are not a state
     /// plugframe saved or that the plugin's `check_state` refuses, or the parameters, with what the plugin's `restore`
     /// gave.
-    pub fn take_back(&self, bytes: &[u8], kind: StateKind) -> Restored {
-        self.instance.take_back(bytes, kind)
+    pub fn take_back(&self, bytes: &[u8], kind: StateKind) -> TakenBack {
+        match self.instance.take_back(bytes, kind) {
+            Restored::Nothing(error) => TakenBack::Nothing(error),
+            Restored::Parameters(restored) => TakenBack::Parameters(restored),
+        }
     }
 
     /// Whether taking back the state `bytes` would leave the parameters and the plugin's settings as they are; false for
@@ -507,6 +508,143 @@ pub enum HostEdit {
     Resize(f64, f64),
     /// The editor set the parameters to the factory preset of this id.
     PresetApplied(&'static str),
+}
+
+/// What taking back a saved state changed, as `TestHost::take_back` gives it.
+#[derive(Debug)]
+#[must_use]
+#[non_exhaustive]
+pub enum TakenBack {
+    /// Not a state plugframe saved, or one the plugin's `check_state` refused, with its error: nothing changed.
+    Nothing(PluginError),
+    /// The parameters took the state's values, and the plugin's `restore` gave this.
+    Parameters(Result<(), PluginError>),
+}
+
+/// Makes a `Block` for a test, to hand to code of its processor that takes one, as a plugin's own helpers do: `Block`
+/// itself is made only by plugframe. The block's channels, as long as each other, and the parameters it reads are given; the
+/// rest starts as a host's plain block has it: no delayed input, no key, input or events, the transport stopped,
+/// processed in real time, neither bypassed nor starting over, and no room for events the processor sends, as for a
+/// plugin that sends none.
+pub struct BlockBuilder<'a, 'b> {
+    channels: &'a mut [&'b mut [f32]],
+    parameters: &'a Parameters,
+    delayed_input: &'a [&'a [f32]],
+    key: Option<&'a [&'a [f32]]>,
+    frames: Option<usize>,
+    input: &'a [&'a [f32]],
+    events: Events<'a>,
+    output: Option<&'a mut EventBuffer>,
+    transport: Transport,
+    mode: ProcessMode,
+    bypassed: bool,
+    starts_over: bool,
+}
+
+impl<'a, 'b> BlockBuilder<'a, 'b> {
+    /// A block of `channels`, all as long, reading the parameters' values in `parameters`.
+    pub fn new(channels: &'a mut [&'b mut [f32]], parameters: &'a Parameters) -> Self {
+        Self {
+            channels,
+            parameters,
+            delayed_input: &[],
+            key: None,
+            frames: None,
+            input: &[],
+            events: Events::empty(),
+            output: None,
+            transport: Transport::new(),
+            mode: ProcessMode::Realtime,
+            bypassed: false,
+            starts_over: false,
+        }
+    }
+
+    /// The block, each channel's input delayed by the latency in `delayed_input`, as `Block::delayed_input` gives it.
+    pub fn with_delayed_input(mut self, delayed_input: &'a [&'a [f32]]) -> Self {
+        self.delayed_input = delayed_input;
+        self
+    }
+
+    /// The block, its key input's channels `key`, each as long as the block's; `None` while there is no key.
+    pub fn with_key(mut self, key: Option<&'a [&'a [f32]]>) -> Self {
+        self.key = key;
+        self
+    }
+
+    /// The block, `frames` long, whatever its channels: a block without channels, as a MIDI effect's, has its length
+    /// from this alone.
+    pub fn with_frames(mut self, frames: usize) -> Self {
+        self.frames = Some(frames);
+        self
+    }
+
+    /// The block, its main input's channels `input`, each as long as the block, where the input's layout is not the
+    /// output's.
+    pub fn with_input(mut self, input: &'a [&'a [f32]]) -> Self {
+        self.input = input;
+        self
+    }
+
+    /// The block, the events the host gives in it `events`, their offsets from its first frame.
+    pub fn with_events(mut self, events: Events<'a>) -> Self {
+        self.events = events;
+        self
+    }
+
+    /// The block, the events the processor sends (`Block::send`) going to `output`.
+    pub fn with_output(mut self, output: &'a mut EventBuffer) -> Self {
+        self.output = Some(output);
+        self
+    }
+
+    /// The block, with the host's transport `transport`.
+    pub fn with_transport(mut self, transport: Transport) -> Self {
+        self.transport = transport;
+        self
+    }
+
+    /// The block, processed in `mode`.
+    pub fn with_mode(mut self, mode: ProcessMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// The block, bypassed by the host if `bypassed`.
+    pub fn with_bypassed(mut self, bypassed: bool) -> Self {
+        self.bypassed = bypassed;
+        self
+    }
+
+    /// The block, not following on from the last if `starts_over`.
+    pub fn with_starts_over(mut self, starts_over: bool) -> Self {
+        self.starts_over = starts_over;
+        self
+    }
+
+    /// The block.
+    pub fn build(self) -> Block<'a, 'b> {
+        let block = Block::new(
+            self.channels,
+            self.delayed_input,
+            self.parameters,
+            self.transport,
+            self.mode,
+            self.bypassed,
+            self.starts_over,
+        )
+        .with_key(self.key)
+        .with_input(self.input)
+        .with_events(self.events);
+        let block = match self.frames {
+            Some(frames) => block.with_frames(frames),
+            None => block,
+        };
+        match self.output {
+            Some(output) => block.with_output(output),
+            None => block,
+        }
+    }
 }
 
 /// A host that records each edit, size request and applied preset an editor's context tells it of, and each edit of
@@ -634,6 +772,109 @@ mod tests {
                 .expect(crate::errors::TEST_LOCK)
                 .push(role);
         }
+    }
+
+    static RESETS: AtomicU32 = AtomicU32::new(0);
+
+    /// Counts its resets in `RESETS`.
+    struct Counting;
+
+    impl Processor for Counting {
+        fn process(&mut self, _block: &mut Block<'_, '_>) {}
+
+        fn reset(&mut self) {
+            RESETS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    struct Resetting;
+
+    impl Plugin for Resetting {
+        const NAME: &'static str = "Resetting";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        type Processor = Counting;
+
+        fn new() -> Self {
+            Resetting
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Counting, PluginError> {
+            Ok(Counting)
+        }
+    }
+
+    #[test]
+    fn the_instance_s_editor_context_resets_its_processor_and_one_of_its_own_does_not() {
+        let host = TestHost::<Resetting>::new();
+        host.activate(48_000.0, 64, ProcessMode::Realtime).unwrap();
+        let mut left = [0.0f32; 64];
+        let mut process = || host.process(&mut [&mut left], Transport::default());
+        process();
+        let before = RESETS.load(Ordering::Relaxed);
+        EditorContext::new(Arc::clone(host.parameters()), Rc::new(NoHost)).reset_processor();
+        process();
+        assert_eq!(RESETS.load(Ordering::Relaxed), before);
+        host.editor_context().reset_processor();
+        process();
+        assert_eq!(RESETS.load(Ordering::Relaxed), before + 1);
+        process();
+        assert_eq!(RESETS.load(Ordering::Relaxed), before + 1);
+    }
+
+    #[test]
+    fn a_built_block_is_as_its_builder_says_and_otherwise_a_plain_one() {
+        let parameters = Parameters::new(&PARAMETERS);
+        let mut left = [0.5f32; 4];
+        let mut channels = [left.as_mut_slice()];
+        let mut block = BlockBuilder::new(&mut channels, &parameters).build();
+        assert_eq!(block.frames(), 4);
+        assert!(!block.send(Event::new(0, Message::NoteOff(Note::new(0, 60, 0.0)))));
+        assert_eq!(
+            (block.key(), block.input().len(), block.events().len()),
+            (None, 0, 0)
+        );
+        assert_eq!(block.delayed_input(0), &[] as &[f32]);
+        assert_eq!(*block.transport(), Transport::new());
+        assert_eq!(block.mode(), ProcessMode::Realtime);
+        assert!(!block.bypassed() && !block.starts_over());
+
+        let key = [0.25f32; 4];
+        let delayed = [0.1f32; 4];
+        let (keys, delays) = ([key.as_slice()], [delayed.as_slice()]);
+        let mut given = EventBuffer::new();
+        given.push(Event::new(1, Message::NoteOn(Note::new(0, 60, 1.0))));
+        let mut output = EventBuffer::new();
+        let mut block = BlockBuilder::new(&mut channels, &parameters)
+            .with_delayed_input(&delays)
+            .with_key(Some(&keys))
+            .with_input(&keys)
+            .with_events(given.events())
+            .with_output(&mut output)
+            .with_transport(Transport::new().with_playing(true))
+            .with_mode(ProcessMode::Offline)
+            .with_bypassed(true)
+            .with_starts_over(true)
+            .build();
+        assert_eq!(block.key().map(|key| key[0][0]), Some(0.25));
+        assert_eq!((block.input().len(), block.events().len()), (1, 1));
+        assert_eq!(block.delayed_input(0), &delayed);
+        assert!(block.transport().playing());
+        assert_eq!(block.mode(), ProcessMode::Offline);
+        assert!(block.bypassed() && block.starts_over());
+        assert!(block.send(Event::new(2, Message::NoteOff(Note::new(0, 60, 0.0)))));
+        assert_eq!(output.events().len(), 1);
+
+        let mut nothing: [&mut [f32]; 0] = [];
+        let block = BlockBuilder::new(&mut nothing, &parameters)
+            .with_frames(16)
+            .build();
+        assert_eq!(block.frames(), 16);
     }
 
     #[test]
@@ -784,12 +1025,12 @@ mod tests {
         // The parameters take the state's values, though the plugin refuses its own part.
         assert!(matches!(
             host.take_back(&saved, StateKind::Project),
-            Restored::Parameters(Err(_))
+            TakenBack::Parameters(Err(_))
         ));
         assert_eq!(host.parameters().value(GAIN), 0.5);
         assert!(matches!(
             host.take_back(b"not a state", StateKind::Project),
-            Restored::Nothing(_)
+            TakenBack::Nothing(_)
         ));
         assert!(!host.state_matches(b"not a state", StateKind::Project));
     }
@@ -1078,7 +1319,7 @@ mod tests {
         assert!(host.restore(&newer, StateKind::Project).is_err());
         assert!(matches!(
             host.take_back(&newer, StateKind::Preset),
-            Restored::Nothing(_)
+            TakenBack::Nothing(_)
         ));
         assert_eq!(host.parameters().value(GAIN), 1.0);
         assert!(restored(&host).is_empty());

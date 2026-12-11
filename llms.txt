@@ -106,7 +106,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   `testing::settling` the non-finite and subnormal samples of an output and the frame it falls silent from, and
   `testing::measured_latency` the delay at which an output is most like its input. They give numbers, not verdicts.
   `testing::SAMPLE_RATES` lists the common rates; `activate` again sets an instance up at another. `audit` counts
-  audio-thread allocations in a test binary.
+  audio-thread allocations in a test binary. `testing::BlockBuilder` makes a `Block` for a test of a processor's own
+  helpers.
 
 ## Editors
 

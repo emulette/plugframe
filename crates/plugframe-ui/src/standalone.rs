@@ -9,7 +9,7 @@ use std::sync::Arc;
 use baseview::WindowSettings;
 use baseview::host::Host;
 use egui::Vec2;
-use plugframe::{EditorContext, NoHost, Parameters, PluginError, ResetRequest};
+use plugframe::{EditorContext, NoHost, Parameters, PluginError};
 
 use crate::window::{self, Besides, Content, Kind};
 
@@ -69,7 +69,7 @@ pub(crate) fn run<S: 'static>(
     let parameters = standalone
         .parameters
         .unwrap_or_else(|| Arc::new(Parameters::new(&[])));
-    let context = EditorContext::new(parameters, Rc::new(NoHost), ResetRequest::default());
+    let context = EditorContext::new(parameters, Rc::new(NoHost));
     let opened = window::create(
         settings,
         Host::default(),

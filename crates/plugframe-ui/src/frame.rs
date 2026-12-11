@@ -784,16 +784,12 @@ mod tests {
     use std::sync::Arc;
 
     use egui::{Context, RawInput, pos2, vec2};
-    use plugframe::{NoHost, Parameters, ResetRequest};
+    use plugframe::{NoHost, Parameters};
 
     use super::*;
 
     fn context() -> EditorContext {
-        EditorContext::new(
-            Arc::new(Parameters::new(&[])),
-            Rc::new(NoHost),
-            ResetRequest::default(),
-        )
+        EditorContext::new(Arc::new(Parameters::new(&[])), Rc::new(NoHost))
     }
 
     /// Runs `update` once with `frame` in an egui context of its own, with `state`.

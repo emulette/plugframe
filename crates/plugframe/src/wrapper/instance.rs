@@ -342,13 +342,10 @@ impl<P: Plugin> Instance<P> {
     /// its factory presets come with the bytes the plugin gives them.
     pub fn editor_context(&self, host: Rc<dyn HostEdits>) -> EditorContext {
         let plugin: Weak<dyn FactoryPresets> = Arc::downgrade(&self.plugin) as Weak<P>;
-        EditorContext::new(
-            Arc::clone(&self.parameters),
-            host,
-            self.reset_request.clone(),
-        )
-        .with_configured(Arc::clone(&self.configured))
-        .with_instance(self.edits.downgrade(), plugin)
+        EditorContext::new(Arc::clone(&self.parameters), host)
+            .with_reset_request(self.reset_request.clone())
+            .with_configured(Arc::clone(&self.configured))
+            .with_instance(self.edits.downgrade(), plugin)
     }
 
     /// The state to save for `kind`.
@@ -682,7 +679,6 @@ mod tests {
         let own = EditorContext::new(
             Arc::clone(&instance.parameters),
             Rc::new(crate::editor::NoHost),
-            ResetRequest::default(),
         );
         assert_eq!((own.setup(), own.latency()), (None, None));
     }

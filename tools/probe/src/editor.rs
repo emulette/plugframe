@@ -507,7 +507,7 @@ fn timecode_text(timecode: &Timecode) -> String {
 mod tests {
     use std::rc::Rc;
 
-    use plugframe::{EditorContext, NoHost, Parameters, ResetRequest};
+    use plugframe::{EditorContext, NoHost, Parameters};
     use plugframe_ui::egui::{Context, RawInput};
 
     use super::*;
@@ -526,7 +526,6 @@ mod tests {
         let context = EditorContext::new(
             Arc::new(Parameters::new(&crate::PARAMETERS)),
             Rc::new(NoHost),
-            ResetRequest::default(),
         );
         let frame = || {
             Frame::detached(&context, POINTS)
@@ -560,7 +559,6 @@ mod tests {
         let context = EditorContext::new(
             Arc::new(Parameters::new(&crate::PARAMETERS)),
             Rc::new(NoHost),
-            ResetRequest::default(),
         );
         let frame = |zoom: f32| {
             Frame::detached(&context, POINTS * zoom)
