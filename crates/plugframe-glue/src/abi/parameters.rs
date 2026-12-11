@@ -411,8 +411,23 @@ pub unsafe extern "C" fn plugframe_parameter_normalized(
     })
 }
 
-/// Sets the parameter to the normalized `value` at once; whether that changed the latency, which the glue then tells its
-/// host. On any thread; it allocates nothing, and checks the latency only off the audio thread, when `check_latency`.
+/// Pro Tools' step of a normalized value, which it keeps as a whole number up to 2³² − 1.
+const PRO_TOOLS_STEP: f64 = 1.0 / 4_294_967_295.0;
+
+/// The normalized value an AAX host's `given` stands for, the parameter's being `current`. Pro Tools gives a value back
+/// in its nearest step, and the most a step below 1: a value within a step and a half of the parameter's is that value
+/// given back, and any other is taken as `f32` holds it, as a JUCE plugin takes it, which is 1 for Pro Tools' most.
+fn from_aax_host(given: f64, current: f64) -> f64 {
+    if (given - current).abs() <= 1.5 * PRO_TOOLS_STEP {
+        current
+    } else {
+        f64::from(given as f32)
+    }
+}
+
+/// Sets the parameter to the normalized `value`, as an AAX host gives it (`from_aax_host`), at once; whether that
+/// changed the latency, which the glue then tells its host. On any thread; it allocates nothing, and checks the latency
+/// only off the audio thread, when `check_latency`.
 ///
 /// # Safety
 ///
@@ -431,7 +446,8 @@ pub unsafe extern "C" fn plugframe_set_normalized(
         if plugin_parameter(parameters, index).is_none() {
             return false;
         }
-        parameters.set_normalized(index as usize, value);
+        let current = parameters.normalized(index as usize);
+        parameters.set_normalized(index as usize, from_aax_host(value, current));
         check_latency && glued.changes_latency(index as usize) && glued.update_latency()
     })
 }
@@ -454,7 +470,8 @@ pub unsafe extern "C" fn plugframe_parameter_to_normalized(
     })
 }
 
-/// The plain value of the parameter's normalized `value`, along its taper; 0 past the last parameter.
+/// The plain value of the parameter's normalized `value`, as an AAX host gives it (`from_aax_host`), along its taper;
+/// 0 past the last parameter.
 ///
 /// # Safety
 ///
@@ -469,7 +486,8 @@ pub unsafe extern "C" fn plugframe_parameter_to_plain(
         // SAFETY: the caller passes a live instance.
         let parameters = unsafe { glued(plugin) }.parameters();
         plugin_parameter(parameters, index).map_or(0.0, |parameter| {
-            wrapper::host_plain(parameter, parameter.plain(value))
+            let normalized = from_aax_host(value, parameters.normalized(index as usize));
+            wrapper::host_plain(parameter, parameter.plain(normalized))
         })
     })
 }
@@ -504,19 +522,31 @@ mod tests {
         Segment::linear(1.0, 0.0, 0.0),
     ];
 
-    const LEVELS: &[Parameter] = &[Parameter::new(
-        "level",
-        "Level",
-        Range::Tapered(
-            Taper::from_segments(&LEVEL_SEGMENTS)
-                .with_negative_infinity()
-                .with_top_label("Auto"),
-        ),
-        -24.0,
-    )
-    .with_unit("dB")];
+    const LEVELS: &[Parameter] = &[
+        Parameter::new(
+            "level",
+            "Level",
+            Range::Tapered(
+                Taper::from_segments(&LEVEL_SEGMENTS)
+                    .with_negative_infinity()
+                    .with_top_label("Auto"),
+            ),
+            -24.0,
+        )
+        .with_unit("dB"),
+        Parameter::new(
+            "gain",
+            "Gain",
+            Range::Linear {
+                min: -24.0,
+                max: 12.0,
+            },
+            0.0,
+        )
+        .with_unit("dB"),
+    ];
 
-    /// A level along a taper, −∞ at its least and Auto at its most.
+    /// A level along a taper, −∞ at its least and Auto at its most, and a gain.
     struct Leveled;
 
     impl Plugin for Leveled {
@@ -575,6 +605,52 @@ mod tests {
                 short.as_mut_ptr(),
                 short.len()
             ));
+            plugframe_free(plugin);
+        }
+    }
+
+    /// `normalized` in Pro Tools' nearest step, as it gives a value back.
+    fn in_pro_tools_steps(normalized: f64) -> f64 {
+        (normalized / PRO_TOOLS_STEP).round() * PRO_TOOLS_STEP
+    }
+
+    #[test]
+    fn pro_tools_most_is_the_most_and_its_other_values_are_taken_as_f32_holds_them() {
+        // SAFETY: the format is a nul-terminated string, and the instance is freed once, after its last use.
+        unsafe {
+            let plugin = new::<Leveled>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(!plugin.is_null());
+            // The most, as Pro Tools gives it back: 0x3fefffffffe00000.
+            let most = 1.0 - PRO_TOOLS_STEP;
+            assert_eq!(most.to_bits(), 0x3fef_ffff_ffe0_0000);
+            plugframe_set_normalized(plugin, 1, most, false);
+            assert_eq!(plugframe_parameter_value(plugin, 1), 12.0);
+            plugframe_set_normalized(plugin, 1, in_pro_tools_steps(0.5), false);
+            assert_eq!(plugframe_parameter_value(plugin, 1), -6.0);
+            // The value Pro Tools shows for a step it holds near the most, of a parameter elsewhere.
+            assert_eq!(
+                plugframe_parameter_to_plain(plugin, 1, 1.0 - 64.0 * PRO_TOOLS_STEP),
+                12.0
+            );
+            plugframe_free(plugin);
+        }
+    }
+
+    #[test]
+    fn a_value_pro_tools_gives_back_a_step_off_is_the_parameter_s_own() {
+        // SAFETY: the format is a nul-terminated string, and the instance is freed once, after its last use.
+        unsafe {
+            let plugin = new::<Leveled>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(!plugin.is_null());
+            // The default, 0 dB at 2/3, which `f32` does not hold.
+            let default = plugframe_parameter_normalized(plugin, 1);
+            assert_ne!(f64::from(default as f32), default);
+            plugframe_set_normalized(plugin, 1, in_pro_tools_steps(default), false);
+            assert_eq!(plugframe_parameter_value(plugin, 1), 0.0);
+            assert_eq!(
+                plugframe_parameter_to_plain(plugin, 1, in_pro_tools_steps(default)),
+                0.0
+            );
             plugframe_free(plugin);
         }
     }

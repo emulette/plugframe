@@ -212,8 +212,10 @@ double plugframe_parameter_normalized(const PfPlugin* plugin, uint32_t index);
 /// A plain value's normalized value along the parameter's taper, and back.
 double plugframe_parameter_to_normalized(const PfPlugin* plugin, uint32_t index, double value);
 double plugframe_parameter_to_plain(const PfPlugin* plugin, uint32_t index, double value);
-/// Sets the normalized value at once; whether that changed the latency, checked only when check_latency, off the audio
-/// thread.
+/// Sets the normalized value an AAX host gives at once; whether that changed the latency, checked only when
+/// check_latency, off the audio thread. Pro Tools gives a value back in steps of 1/(2³² − 1), its most a step below 1: a
+/// value within a step and a half of the parameter's is that value, and any other is taken as float holds it, as is the
+/// value plugframe_parameter_to_plain is given.
 bool plugframe_set_normalized(const PfPlugin* plugin, uint32_t index, double value, bool check_latency);
 /// Sets the host bypass, on any thread: AAX sets it on the audio thread, with the buffer it applies to.
 void plugframe_set_bypass(const PfPlugin* plugin, bool bypassed);

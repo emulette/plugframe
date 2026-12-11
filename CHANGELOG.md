@@ -47,6 +47,7 @@ Upgrading from 0.2:
 ### Fixed
 
 - AAX: the state chunk the host asks for is the one its size was given for: a chunk of another size, as of a size asked for on another thread meanwhile, is refused rather than written past, and the cache of it is held with a lock.
+- AAX: Pro Tools' most is the parameter's most. Pro Tools keeps a normalized value in steps of 1/(2³² − 1) and gives the most back a step below 1, so a plugin read 11.999999992 for a gain whose most is 12 and missed a value it tells apart only at the most, as ∞:1 at a ratio's end. A value the host gives within a step and a half of the parameter's is taken as that value given back, and any other as `f32` holds it, as a JUCE plugin takes it, in what the plugin reads and what Pro Tools shows alike.
 - AU: an instance the host disposes of off the main thread frees the plugin, its editor and what it shares with the editor on the main thread, without waiting for it.
 - `plugframe-ui` on Windows: `dialogs::save_path` given a folder the dialog refuses opens where it would without one, where it returned `None` without asking.
 - `plugframe-ui` on Windows: popups and native menus open where the editor shows their control in a host that gives the editor a scale of its own, other than its monitor's DPI; they were placed at the window's DPI.
