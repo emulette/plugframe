@@ -54,7 +54,7 @@ Every host:
   silent after the lookahead changes during playback.
 - Presets: the editor's Presets menu sets the gain or the lookahead, and the host records the change as automation.
 - Threshold: at its least the host shows -inf and automation drawn there reads back as -inf; at its most it shows
-  Auto, which CLAP hosts show without dB.
+  Auto, which CLAP and AAX hosts show without dB.
 - Key: route a track to the probe's sidechain (REAPER: the key's pins, after as many as the track has channels, 3 and 4
   on a stereo track; Logic: the Side Chain menu; Pro Tools: the key input, mono) and set Key to Listen: the output is
   that track, delayed by the lookahead, and the panel shows "Key: mono" or "Key: stereo"; with no key routed Listen is

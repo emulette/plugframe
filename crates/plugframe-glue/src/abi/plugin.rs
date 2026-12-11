@@ -25,7 +25,7 @@ use crate::glued::{Glue, Glued};
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
 #[unsafe(no_mangle)]
-pub extern "C" fn plugframe_glue_abi_12() {}
+pub extern "C" fn plugframe_glue_abi_13() {}
 
 /// The kind of plugin a bundle is built as, from its manifest's `kind`, which `plugframe_new` takes: an effect.
 pub const PF_KIND_EFFECT: u32 = 0;

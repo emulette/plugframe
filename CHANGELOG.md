@@ -30,6 +30,7 @@ Upgrading from 0.2:
 - `Worker::spawn` returns an `io::Result`: the system's error where it starts no thread, and `InvalidInput` for a name with a nul, where it panicked.
 - `ParentWindow::new` is `unsafe`: an editor opens in the handle as a live view, which safe code could not promise.
 - `FrameRate`'s drop-frame flag is read with `drop_frame()` and set with `with_drop_frame`.
+- `plugframe-glue`'s C ABI between its C++ glue and its Rust library is version 13: `plugframe_parameter_text_with_unit` is new, the text AAX hosts show.
 - The templates' CI and start guides install plughost-cli 0.3.2, whose `check` adds its determinism and block automation items.
 
 ### Removed
@@ -39,7 +40,7 @@ Upgrading from 0.2:
 
 ### Added
 
-- `Range::Tapered`, a range along a taper of the plugin's own: a `Taper` of a pair of functions between the normalized and the plain value, or of `Segment`s of the control, each linear or logarithmic, as a level whose scale changes along its fader. `with_negative_infinity` puts −∞ at normalized 0, as a level falling to silence: the processor reads `f64::NEG_INFINITY`, its text is `-inf`, `parse` takes `-inf` and `-∞`, and VST3, CLAP, AU and AAX hosts are given the taper's least, which they give back as −∞, in `f32` as AU and AAX hosts keep it too, as they give back the most. `with_top_label` names the most value, as "Auto" or "Brickwall" at a control's end, which CLAP hosts and `plugframe-ui`'s widgets show without the unit, as `Parameter::text_with_unit` gives it. `Settings` keeps a value of −∞, and `Smoothed` jumps to and from a target that is not finite rather than ramping to NaN.
+- `Range::Tapered`, a range along a taper of the plugin's own: a `Taper` of a pair of functions between the normalized and the plain value, or of `Segment`s of the control, each linear or logarithmic, as a level whose scale changes along its fader. `with_negative_infinity` puts −∞ at normalized 0, as a level falling to silence: the processor reads `f64::NEG_INFINITY`, its text is `-inf`, `parse` takes `-inf` and `-∞`, and VST3, CLAP, AU and AAX hosts are given the taper's least, which they give back as −∞, in `f32` as AU and AAX hosts keep it too, as they give back the most. `with_top_label` names the most value, as "Auto" or "Brickwall" at a control's end, which CLAP and AAX hosts and `plugframe-ui`'s widgets show without the unit, as `Parameter::text_with_unit` gives it. `Settings` keeps a value of −∞, and `Smoothed` jumps to and from a target that is not finite rather than ramping to NaN.
 - `plugframe-ui`: `dialogs::open_path` and `dialogs::open_paths` open on the folder they are given, as `save_path` does.
 - `testing::BlockBuilder`, which makes a block for a test of code of a processor that takes one.
 

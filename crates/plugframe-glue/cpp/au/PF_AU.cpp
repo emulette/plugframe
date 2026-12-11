@@ -258,7 +258,7 @@ public:
 		, mSidechain(plugframe_sidechain())
 		, mPairs(Pairs())
 	{
-		plugframe_glue_abi_12();
+		plugframe_glue_abi_13();
 		// The host fails to open the unit, rather than stopping, when the plugin panicked as it was made, or is another
 		// kind of plugin than the bundle.
 		ausdk::ThrowExceptionIf(mPlugin == nullptr, kAudioUnitErr_FailedInitialization);

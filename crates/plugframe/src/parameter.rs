@@ -205,8 +205,8 @@ impl Taper {
         self
     }
 
-    /// The taper, its most value reading as `label`. CLAP hosts show it without the unit; VST3, AU and AAX hosts show
-    /// the unit beside it, as beside every value.
+    /// The taper, its most value reading as `label`. CLAP and AAX hosts show it without the unit; VST3 and AU hosts
+    /// show the unit beside it, as beside every value.
     pub const fn with_top_label(mut self, label: &'static str) -> Self {
         self.top_label = Some(label);
         self

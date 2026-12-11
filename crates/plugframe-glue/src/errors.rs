@@ -21,4 +21,6 @@ pub(crate) const TEST_PANICKED: &str = "the test plugin panics as it is made";
 #[cfg(test)]
 pub(crate) const TEST_NOTIFIER_GIVEN: &str = "the instance gave the plugin its notifier";
 #[cfg(test)]
+pub(crate) const TEST_TEXT_UTF8: &str = "the glue writes a parameter's text as UTF-8";
+#[cfg(test)]
 pub(crate) const TEST_THREAD_ENDS: &str = "the test's thread ends without a panic";

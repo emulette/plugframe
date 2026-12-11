@@ -108,7 +108,7 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_12();
+void plugframe_glue_abi_13();
 
 /// The kind of plugin a bundle is built as, which plugframe_new takes: an effect, an effect that takes notes and MIDI,
 /// an instrument, and a MIDI effect.
@@ -197,6 +197,10 @@ bool plugframe_preset_name(const PfPlugin* plugin, uint32_t index, char* buffer,
 bool plugframe_apply_preset(const PfPlugin* plugin, uint32_t index);
 /// Writes the plain value as text, without the unit, nul-terminated; whether it fit.
 bool plugframe_parameter_text(const PfPlugin* plugin, uint32_t index, double value, char* buffer, size_t capacity);
+/// Writes the plain value as text with the unit after a space, but a taper's top label alone, nul-terminated; whether it
+/// fit: the text for a host that shows no unit of its own.
+bool plugframe_parameter_text_with_unit(const PfPlugin* plugin, uint32_t index, double value, char* buffer,
+                                        size_t capacity);
 bool plugframe_parameter_parse(const PfPlugin* plugin, uint32_t index, const char* text, double* value);
 double plugframe_parameter_value(const PfPlugin* plugin, uint32_t index);
 /// Sets the plain value from frame frame of the next block on, as a host's automation within a block does: at once at

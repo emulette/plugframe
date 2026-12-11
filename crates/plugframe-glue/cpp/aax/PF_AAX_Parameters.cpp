@@ -121,15 +121,9 @@ public:
 	bool ValueToString(T value, AAX_CString* valueString) const AAX_OVERRIDE
 	{
 		std::array<char, cPF_TextBytes> text{};
-		if (!plugframe_parameter_text(mPlugin, mIndex, static_cast<double>(value), text.data(), text.size()))
+		if (!plugframe_parameter_text_with_unit(mPlugin, mIndex, static_cast<double>(value), text.data(), text.size()))
 			return false;
 		*valueString = AAX_CString(text.data());
-		std::array<char, cPF_TextBytes> unit{};
-		if (plugframe_parameter_label(mPlugin, mIndex, PF_LABEL_UNIT, unit.data(), unit.size()) && unit[0] != 0)
-		{
-			*valueString += AAX_CString(" ");
-			*valueString += AAX_CString(unit.data());
-		}
 		return true;
 	}
 
@@ -258,7 +252,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	, mTakesMIDI((plugframe_shape() & PF_SHAPE_MIDI_INPUT) != 0)
 	, mSendsMIDI((plugframe_shape() & PF_SHAPE_MIDI_OUTPUT) != 0)
 {
-	plugframe_glue_abi_12();
+	plugframe_glue_abi_13();
 	// A plugin that panicked as it was made, or that is another kind than the bundle, fails in EffectInit, which the
 	// host stops at.
 	if (!mPlugin)

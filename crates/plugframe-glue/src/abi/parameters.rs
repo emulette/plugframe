@@ -285,6 +285,32 @@ pub unsafe extern "C" fn plugframe_parameter_text(
     })
 }
 
+/// Writes the parameter's plain `value` as text with its unit after a space, but a taper's top label alone, into
+/// `buffer`, `capacity` bytes, nul-terminated; whether it fit: the text a host that shows no unit of its own shows, as
+/// an AAX host does.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `buffer` holds `capacity` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_parameter_text_with_unit(
+    plugin: *const PfPlugin,
+    index: u32,
+    value: f64,
+    buffer: *mut c_char,
+    capacity: usize,
+) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        let parameters = unsafe { glued(plugin) }.parameters();
+        let Some(parameter) = plugin_parameter(parameters, index) else {
+            return false;
+        };
+        // SAFETY: the caller passes `capacity` writable bytes.
+        unsafe { write(&parameter.text_with_unit(value), buffer, capacity) }
+    })
+}
+
 /// The plain value of `text` typed for the parameter, with or without its unit, into `value`; whether it is one.
 ///
 /// # Safety
@@ -462,4 +488,94 @@ unsafe fn write(text: &str, buffer: *mut c_char, capacity: usize) -> bool {
     out[..text.len()].copy_from_slice(text.as_bytes());
     out[text.len()] = 0;
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use plugframe::{Plugin, PluginError, Range, Segment, Setup, Taper};
+
+    use super::*;
+    use crate::abi::plugin::tests::Delaying;
+    use crate::abi::plugin::{PF_KIND_EFFECT, new, plugframe_free};
+
+    const LEVEL_SEGMENTS: [Segment; 3] = [
+        Segment::linear(0.5, -60.0, -24.0),
+        Segment::linear(0.9, -24.0, -0.1),
+        Segment::linear(1.0, 0.0, 0.0),
+    ];
+
+    const LEVELS: &[Parameter] = &[Parameter::new(
+        "level",
+        "Level",
+        Range::Tapered(
+            Taper::from_segments(&LEVEL_SEGMENTS)
+                .with_negative_infinity()
+                .with_top_label("Auto"),
+        ),
+        -24.0,
+    )
+    .with_unit("dB")];
+
+    /// A level along a taper, −∞ at its least and Auto at its most.
+    struct Leveled;
+
+    impl Plugin for Leveled {
+        const NAME: &'static str = "Leveled";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = LEVELS;
+        type Processor = Delaying;
+
+        fn new() -> Self {
+            Leveled
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Delaying, PluginError> {
+            Ok(Delaying)
+        }
+    }
+
+    /// The level's text with its unit at plain `value`, as the glue writes it.
+    fn text_with_unit(plugin: *const PfPlugin, value: f64) -> String {
+        let mut buffer = [0 as c_char; 64];
+        // SAFETY: the test passes a live instance, and `buffer` holds its length in writable bytes.
+        let written = unsafe {
+            plugframe_parameter_text_with_unit(plugin, 0, value, buffer.as_mut_ptr(), buffer.len())
+        };
+        assert!(written, "{value}");
+        // SAFETY: the glue wrote a nul-terminated string into `buffer`.
+        let text = unsafe { CStr::from_ptr(buffer.as_ptr()) };
+        text.to_str()
+            .expect(crate::errors::TEST_TEXT_UTF8)
+            .to_owned()
+    }
+
+    #[test]
+    fn the_text_with_its_unit_is_the_parameter_s_and_too_long_a_text_is_not_written() {
+        // SAFETY: the format is a nul-terminated string, and the instance is freed once, after its last use.
+        unsafe {
+            let plugin = new::<Leveled>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(!plugin.is_null());
+            for value in [-60.0, -24.0, -0.1, 0.0] {
+                assert_eq!(
+                    text_with_unit(plugin, value),
+                    LEVELS[0].text_with_unit(value)
+                );
+            }
+            assert_eq!(text_with_unit(plugin, 0.0), "Auto");
+            let mut short = [0 as c_char; 4];
+            assert!(!plugframe_parameter_text_with_unit(
+                plugin,
+                0,
+                -24.0,
+                short.as_mut_ptr(),
+                short.len()
+            ));
+            plugframe_free(plugin);
+        }
+    }
 }
