@@ -711,11 +711,9 @@ impl Parameter {
     pub fn text_with_unit(&self, plain: f64) -> String {
         let text = self.text(plain);
         let top = match self.range {
-            Range::Tapered(Taper {
-                top_label: Some(_),
-                max,
-                ..
-            }) => self.format.is_none() && self.plain(self.normalized(plain)) >= max,
+            Range::Tapered(taper) if taper.top_label.is_some() => {
+                self.format.is_none() && taper.at_most(self.plain(self.normalized(plain)))
+            }
             _ => false,
         };
         if top || self.unit.is_empty() {
@@ -1040,6 +1038,27 @@ mod tests {
         // A value only near the most, as a host that keeps `f64` gives, is its own.
         let near = 0.7 - 1e-12;
         assert_eq!(parameter.plain(parameter.normalized(near)), 0.6);
+    }
+
+    #[test]
+    fn a_top_label_has_no_unit_where_the_taper_gives_its_most_as_f32_holds_it() {
+        let parameter = Parameter::new(
+            "amount",
+            "Amount",
+            Range::Tapered(
+                Taper::new(
+                    0.0,
+                    0.7,
+                    |normalized| normalized * f64::from(0.7f32),
+                    |plain| plain / f64::from(0.7f32),
+                )
+                .with_top_label("Auto"),
+            ),
+            0.0,
+        )
+        .with_unit("dB");
+        assert_eq!(parameter.text(0.7), "Auto");
+        assert_eq!(parameter.text_with_unit(0.7), "Auto");
     }
 
     #[test]
