@@ -20,6 +20,8 @@ type AudioComponent = *mut c_void;
 type CfStringRef = *const c_void;
 type Factory = unsafe extern "C" fn(*const ComponentDescription) -> *mut c_void;
 type Listener = unsafe extern "C" fn(*mut c_void, AudioUnit, u32, u32, u32);
+type Observer =
+    unsafe extern "C" fn(*const c_void, *mut c_void, CfStringRef, *const c_void, *const c_void);
 
 #[repr(C)]
 struct ComponentDescription {
@@ -100,6 +102,44 @@ unsafe extern "C" {
         text: *const c_char,
         encoding: u32,
     ) -> CfStringRef;
+    fn CFNotificationCenterGetLocalCenter() -> *const c_void;
+    fn CFNotificationCenterAddObserver(
+        center: *const c_void,
+        observer: *const c_void,
+        callback: Observer,
+        name: CfStringRef,
+        object: *const c_void,
+        suspension: isize,
+    );
+    fn CFNotificationCenterRemoveObserver(
+        center: *const c_void,
+        observer: *const c_void,
+        name: CfStringRef,
+        object: *const c_void,
+    );
+}
+
+/// The notification the probe posts as an instance drops, on the thread that drops it.
+const DROPPED: &std::ffi::CStr = c"plugframe Probe dropped";
+/// `CFNotificationSuspensionBehaviorDeliverImmediately`.
+const DELIVER_IMMEDIATELY: isize = 4;
+
+/// Whether each instance the observer was told of dropped on the main thread.
+static DROPS: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+/// Notes on which thread an instance dropped: this one, which posted the notification.
+unsafe extern "C" fn note_drop(
+    _center: *const c_void,
+    _observer: *mut c_void,
+    _name: CfStringRef,
+    _object: *const c_void,
+    _user_info: *const c_void,
+) {
+    // SAFETY: a plain query of the calling thread.
+    let on_main = unsafe { pthread_main_np() } != 0;
+    if let Ok(mut drops) = DROPS.lock() {
+        drops.push(on_main);
+    }
 }
 
 unsafe extern "C" {
@@ -440,6 +480,54 @@ fn a_listener_the_timer_tells_of_the_tail_may_wait_for_a_thread_that_reads_it(
     assert_eq!(answers(), [true]);
 }
 
+fn a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread(
+    component: AudioComponent,
+) {
+    let observer = c"a_unit_disposed_of_on_another_thread"
+        .as_ptr()
+        .cast::<c_void>();
+    // SAFETY: the name is nul-terminated; the observer is removed below, and the string lives for the process.
+    unsafe {
+        let name = CFStringCreateWithCString(std::ptr::null(), DROPPED.as_ptr(), UTF8);
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetLocalCenter(),
+            observer,
+            note_drop,
+            name,
+            std::ptr::null(),
+            DELIVER_IMMEDIATELY,
+        );
+    }
+    let sent = Sent(open(component));
+    // As a host that disposes of its units off its main thread.
+    thread::spawn(move || {
+        let sent = sent;
+        // SAFETY: the unit is alive and disposed of once, here.
+        unsafe { AudioComponentInstanceDispose(sent.0) }
+    })
+    .join()
+    .expect(errors::UNIT_DISPOSES);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let drops = loop {
+        let drops = DROPS.lock().map(|drops| drops.clone()).unwrap_or_default();
+        if !drops.is_empty() || Instant::now() >= deadline {
+            break drops;
+        }
+        // SAFETY: on the main thread, whose run loop this is.
+        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 0) };
+    };
+    // SAFETY: the observer was added above.
+    unsafe {
+        CFNotificationCenterRemoveObserver(
+            CFNotificationCenterGetLocalCenter(),
+            observer,
+            std::ptr::null(),
+            std::ptr::null(),
+        );
+    }
+    assert_eq!(drops, [true]);
+}
+
 type Test = (&'static str, fn(AudioComponent));
 
 const TESTS: &[Test] = &[
@@ -462,6 +550,10 @@ const TESTS: &[Test] = &[
     (
         "a_listener_the_timer_tells_of_the_tail_may_wait_for_a_thread_that_reads_it",
         a_listener_the_timer_tells_of_the_tail_may_wait_for_a_thread_that_reads_it,
+    ),
+    (
+        "a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread",
+        a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread,
     ),
 ];
 

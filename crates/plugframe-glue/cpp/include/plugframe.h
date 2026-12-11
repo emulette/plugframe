@@ -173,7 +173,8 @@ uint32_t plugframe_aax_layout(uint32_t stem, uint32_t* order);
 /// format names the format in the log: "AU" or "AAX"; kind is the kind of plugin the bundle was built as (PF_KIND_*).
 /// Null when the plugin panicked as it was made, and, logged, when its buses and MIDI make it another kind.
 PfPlugin* plugframe_new(const char* format, uint32_t kind);
-/// Null frees nothing.
+/// An instance whose editor opened is freed on the main thread, where the editor and what it shares with the instance
+/// live. Null frees nothing.
 void plugframe_free(PfPlugin* plugin);
 /// Whether the plugin shows the host its gain reduction, without an instance: as the AAX plugin is described.
 bool plugframe_gain_reduction_meter();

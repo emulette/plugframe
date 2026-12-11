@@ -483,6 +483,57 @@ impl Processor for GainProcessor {
 impl Drop for Probe {
     fn drop(&mut self) {
         analysis::drop_context(self.id);
+        #[cfg(target_os = "macos")]
+        dropped::tell();
+    }
+}
+
+/// The notification an instance posts as it drops, which observers take on the thread that dropped it: the AU test,
+/// which cannot reach the statics of the bundle it loads, sees by it where the bundle drops its instances.
+#[cfg(target_os = "macos")]
+mod dropped {
+    use std::ffi::{c_char, c_void};
+
+    /// The notification's name.
+    const NAME: &std::ffi::CStr = c"plugframe Probe dropped";
+
+    const UTF8: u32 = 0x0800_0100;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFNotificationCenterGetLocalCenter() -> *const c_void;
+        fn CFNotificationCenterPostNotification(
+            center: *const c_void,
+            name: *const c_void,
+            object: *const c_void,
+            user_info: *const c_void,
+            deliver_immediately: u8,
+        );
+        fn CFStringCreateWithCString(
+            allocator: *const c_void,
+            text: *const c_char,
+            encoding: u32,
+        ) -> *const c_void;
+        fn CFRelease(object: *const c_void);
+    }
+
+    /// Posts the notification to the process's local center, which tells its observers on this thread.
+    pub fn tell() {
+        // SAFETY: the name is nul-terminated, and the string made of it is released once, after the post.
+        unsafe {
+            let name = CFStringCreateWithCString(std::ptr::null(), NAME.as_ptr(), UTF8);
+            if name.is_null() {
+                return;
+            }
+            CFNotificationCenterPostNotification(
+                CFNotificationCenterGetLocalCenter(),
+                name,
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            );
+            CFRelease(name);
+        }
     }
 }
 

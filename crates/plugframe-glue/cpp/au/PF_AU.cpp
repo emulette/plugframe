@@ -330,7 +330,7 @@ public:
 		for (const AUPreset& preset : mPresets)
 			if (preset.presetName)
 				CFRelease(preset.presetName);
-		plugframe_free(mPlugin);
+		FreeOnMain(mPlugin);
 	}
 
 	PF_Unit(const PF_Unit&) = delete;
@@ -1269,6 +1269,20 @@ private:
 			const std::unique_ptr<Queued> queued(static_cast<Queued*>(context));
 			queued->work(*queued->notices);
 		});
+	}
+
+	/// Frees plugin on the main thread, where its editor and what the editor shares with it live: at once on it,
+	/// otherwise as the main queue gets to it, after the work queued before it. The disposing thread does not wait for
+	/// the free.
+	static void FreeOnMain(PfPlugin* plugin)
+	{
+		if (pthread_main_np() != 0)
+		{
+			plugframe_free(plugin);
+			return;
+		}
+		dispatch_async_f(dispatch_get_main_queue(), plugin,
+		                 [](void* context) { plugframe_free(static_cast<PfPlugin*>(context)); });
 	}
 
 	/// The index of the parameter with id, in the global scope; -1 for none.

@@ -252,7 +252,8 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
 ///
 /// # Safety
 ///
-/// `plugin` comes from `plugframe_new`, and nothing uses it after this call.
+/// `plugin` comes from `plugframe_new`, and nothing uses it after this call. An instance whose editor opened is freed
+/// on the main thread, where the editor and what it shares with the instance live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn plugframe_free(plugin: *mut PfPlugin) {
     if plugin.is_null() {
