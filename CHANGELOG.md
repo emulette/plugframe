@@ -15,6 +15,7 @@ Upgrading from 0.2:
 - Give each factory preset an id, which never changes: `Preset::new("warm", "Warm", &[…])` where a plugin wrote `Preset::new("Warm", &[…])`, read with `id()`, `name()` and `values()`. Two presets of one id stop the build, as two of one name do, and so does an id that is empty or holds a nul. `HostEdit::PresetApplied` holds the preset's id.
 - Make `ResizeLimits` with `ResizeLimits::new(min, max)` and `with_aspect_ratio(across, down)`, each `None` for limits no size keeps, and read them with `min()`, `max()` and `aspect_ratio()`, where code wrote or read the fields.
 - Make an editor's context, as a test or a window of the editor's own does, with `EditorContext::new(parameters, host)`, without the `ResetRequest` it took; a test of `reset_processor` uses `TestHost::editor_context`. Make a block for a test of code that takes one with `testing::BlockBuilder` where it called `Block::new`, and match `TestHost::take_back`'s `testing::TakenBack` where it matched `testing::Restored`.
+- Pass `None` as the new first argument of `plugframe_ui::dialogs::open_path` and `open_paths` for the folder the system chose, or the folder to open on, as `save_path` takes it.
 
 ### Changed
 
@@ -28,6 +29,7 @@ Upgrading from 0.2:
 
 ### Added
 
+- `plugframe-ui`: `dialogs::open_path` and `dialogs::open_paths` open on the folder they are given, as `save_path` does.
 - `testing::BlockBuilder`, which makes a block for a test of code of a processor that takes one.
 
 ## [0.2.2] - 2026-12-10

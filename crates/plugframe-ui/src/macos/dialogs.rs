@@ -41,14 +41,18 @@ pub fn save_path(
     Some(PathBuf::from(panel.URL()?.path()?.to_string()))
 }
 
-/// Asks in an open panel, saying `message`, its button `prompt`, for one file, and returns its path.
+/// Asks in an open panel opened on `folder`, or where the system last opened without one, saying `message`, its
+/// button `prompt`, for one file, and returns its path.
 ///
 /// # Panics
 ///
 /// If called on a thread other than the main thread, where AppKit's panels and alerts live.
-pub fn open_path(message: &str, prompt: &str) -> Option<PathBuf> {
+pub fn open_path(folder: Option<&Path>, message: &str, prompt: &str) -> Option<PathBuf> {
     let mtm = MainThreadMarker::new().expect(errors::PANEL_ON_MAIN_THREAD);
     let panel = NSOpenPanel::openPanel(mtm);
+    if let Some(folder) = folder {
+        panel.setDirectoryURL(Some(&file_url(folder)));
+    }
     panel.setCanChooseDirectories(false);
     panel.setAllowsMultipleSelection(false);
     panel.setMessage(Some(&NSString::from_str(message)));
@@ -59,15 +63,24 @@ pub fn open_path(message: &str, prompt: &str) -> Option<PathBuf> {
     Some(PathBuf::from(panel.URL()?.path()?.to_string()))
 }
 
-/// Asks in an open panel, saying `message`, its button `prompt`, for files, or for folders if `folders`, as many as
-/// wanted, and returns their paths; none when the panel is cancelled.
+/// Asks in an open panel opened on `folder`, or where the system last opened without one, saying `message`, its
+/// button `prompt`, for files, or for folders if `folders`, as many as wanted, and returns their paths; none when the
+/// panel is cancelled.
 ///
 /// # Panics
 ///
 /// If called on a thread other than the main thread, where AppKit's panels and alerts live.
-pub fn open_paths(message: &str, prompt: &str, folders: bool) -> Vec<PathBuf> {
+pub fn open_paths(
+    folder: Option<&Path>,
+    message: &str,
+    prompt: &str,
+    folders: bool,
+) -> Vec<PathBuf> {
     let mtm = MainThreadMarker::new().expect(errors::PANEL_ON_MAIN_THREAD);
     let panel = NSOpenPanel::openPanel(mtm);
+    if let Some(folder) = folder {
+        panel.setDirectoryURL(Some(&file_url(folder)));
+    }
     panel.setCanChooseDirectories(folders);
     panel.setCanChooseFiles(!folders);
     panel.setAllowsMultipleSelection(true);

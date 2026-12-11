@@ -71,14 +71,7 @@ pub fn save_path(
     unsafe {
         let dialog: IFileSaveDialog =
             CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        if let Some(folder) = folder
-            && let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(
-                &HSTRING::from(folder.as_os_str()),
-                None,
-            )
-        {
-            dialog.SetFolder(&item).ok()?;
-        }
+        open_on(&dialog, folder);
         dialog
             .SetFileTypes(&[COMDLG_FILTERSPEC {
                 pszName: PCWSTR(type_name.as_ptr()),
@@ -116,13 +109,15 @@ fn type_name(extension: &str) -> Option<String> {
     (found != 0 && length > 0).then(|| String::from_utf16_lossy(&info.szTypeName[..length]))
 }
 
-/// Asks in an open dialog, titled `message`, its button `prompt`, for one file, and returns its path.
-pub fn open_path(message: &str, prompt: &str) -> Option<PathBuf> {
+/// Asks in an open dialog opened on `folder`, or where the system last opened without one, titled `message`, its
+/// button `prompt`, for one file, and returns its path.
+pub fn open_path(folder: Option<&Path>, message: &str, prompt: &str) -> Option<PathBuf> {
     let _com = Com::new();
-    // SAFETY: the dialog is a COM object used on this thread while COM is initialised.
+    // SAFETY: the dialog and the item are COM objects used on this thread while COM is initialised.
     unsafe {
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        open_on(&dialog, folder);
         dialog
             .SetOptions(dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST)
             .ok()?;
@@ -130,9 +125,15 @@ pub fn open_path(message: &str, prompt: &str) -> Option<PathBuf> {
     }
 }
 
-/// Asks in an open dialog, titled `message`, its button `prompt`, for files, or for folders if `folders`, as many as
-/// wanted, and returns their paths; none when the dialog is cancelled.
-pub fn open_paths(message: &str, prompt: &str, folders: bool) -> Vec<PathBuf> {
+/// Asks in an open dialog opened on `folder`, or where the system last opened without one, titled `message`, its
+/// button `prompt`, for files, or for folders if `folders`, as many as wanted, and returns their paths; none when the
+/// dialog is cancelled.
+pub fn open_paths(
+    folder: Option<&Path>,
+    message: &str,
+    prompt: &str,
+    folders: bool,
+) -> Vec<PathBuf> {
     let _com = Com::new();
     // SAFETY: the dialog and the items are COM objects used on this thread while COM is initialised, and the strings
     // outlive the calls, which copy them.
@@ -140,6 +141,7 @@ pub fn open_paths(message: &str, prompt: &str, folders: bool) -> Vec<PathBuf> {
         || -> Option<Vec<PathBuf>> {
             let dialog: IFileOpenDialog =
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            open_on(&dialog, folder);
             let kind = if folders {
                 FOS_PICKFOLDERS
             } else {
@@ -169,6 +171,27 @@ pub fn open_paths(message: &str, prompt: &str, folders: bool) -> Vec<PathBuf> {
         }()
     };
     chosen.unwrap_or_default()
+}
+
+/// Opens `dialog` on `folder`, if there is one the system can name; `None` when the dialog refuses it.
+///
+/// # Safety
+///
+/// COM is initialised on this thread, as the dialog was made on it.
+unsafe fn open_on(dialog: &IFileDialog, folder: Option<&Path>) {
+    let Some(folder) = folder else {
+        return;
+    };
+    // SAFETY: the caller made the dialog on this thread, and the string outlives the call, which copies it.
+    unsafe {
+        if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(
+            &HSTRING::from(folder.as_os_str()),
+            None,
+        ) {
+            // A folder the dialog refuses leaves it where it would open without one.
+            let _ = dialog.SetFolder(&item);
+        }
+    }
 }
 
 /// Shows `dialog`, titled `message`, its button `prompt`, modal to the host's active window, and returns the path of
