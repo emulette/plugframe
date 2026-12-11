@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -103,8 +104,10 @@ private:
 	std::vector<uint8_t> mSysEx;
 	size_t mSysExLength = 0;
 	bool mInSysEx = false;
-	/// plugframe's chunk as its size was last asked for, which the host then asks for.
+	/// plugframe's chunk as its size was last asked for, which the host then asks for in a chunk of that size; held
+	/// with its lock, as the host may ask on more than one thread.
 	mutable std::vector<uint8_t> mStateChunk;
+	mutable std::mutex mStateChunkLock;
 	/// Whether the host records, as its transport state notifications say, for the audio thread to read.
 	std::atomic<bool> mRecording{ false };
 	/// The instance is the analysis AudioSuite plugin's, whose runs end in its analysis, and whose host processor sets

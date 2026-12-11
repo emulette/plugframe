@@ -35,6 +35,10 @@ Upgrading from 0.2:
 - `plugframe-ui`: `dialogs::open_path` and `dialogs::open_paths` open on the folder they are given, as `save_path` does.
 - `testing::BlockBuilder`, which makes a block for a test of code of a processor that takes one.
 
+### Fixed
+
+- AAX: the state chunk the host asks for is the one its size was given for: a chunk of another size, as of a size asked for on another thread meanwhile, is refused rather than written past, and the cache of it is held with a lock.
+
 ## [0.2.2] - 2026-12-10
 
 ### Added

@@ -679,7 +679,10 @@ AAX_Result PF_AAX_Parameters::GetChunkSize(AAX_CTypeID iChunkID, uint32_t* oSize
 {
 	if (iChunkID != cPF_StateChunkID)
 		return AAX_CMonolithicParameters::GetChunkSize(iChunkID, oSize);
+	if (oSize == nullptr)
+		return AAX_ERROR_NULL_ARGUMENT;
 	const PfBytes bytes = plugframe_save(mPlugin, false);
+	const std::lock_guard<std::mutex> held(mStateChunkLock);
 	mStateChunk.assign(bytes.data, bytes.data + bytes.len);
 	plugframe_bytes_free(bytes);
 	*oSize = static_cast<uint32_t>(mStateChunk.size());
@@ -690,7 +693,16 @@ AAX_Result PF_AAX_Parameters::GetChunk(AAX_CTypeID iChunkID, AAX_SPlugInChunk* o
 {
 	if (iChunkID != cPF_StateChunkID)
 		return AAX_CMonolithicParameters::GetChunk(iChunkID, oChunk);
-	oChunk->fSize = static_cast<int32_t>(mStateChunk.size());
+	if (oChunk == nullptr)
+		return AAX_ERROR_NULL_ARGUMENT;
+	const std::lock_guard<std::mutex> held(mStateChunkLock);
+	// A host that gives the size it made the chunk, as Pro Tools gives the last GetChunkSize's, gives another
+	// GetChunkSize's chunk where it differs: this one may not fit in it. The plugin sets the size where the host gives
+	// none.
+	const int32_t size = static_cast<int32_t>(mStateChunk.size());
+	if (oChunk->fSize != 0 && oChunk->fSize != size)
+		return AAX_ERROR_INCORRECT_CHUNK_SIZE;
+	oChunk->fSize = size;
 	oChunk->fVersion = cPF_ChunkVersion;
 	oChunk->fChunkID = iChunkID;
 	std::memcpy(oChunk->fData, mStateChunk.data(), mStateChunk.size());
