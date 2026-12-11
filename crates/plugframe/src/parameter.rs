@@ -205,8 +205,8 @@ impl Taper {
         self
     }
 
-    /// The taper, its most value reading as `label`. CLAP hosts show it without the unit (`Parameter::text_with_unit`);
-    /// VST3, AU and AAX hosts show the unit beside it, as beside every value.
+    /// The taper, its most value reading as `label`. CLAP hosts show it without the unit; VST3, AU and AAX hosts show
+    /// the unit beside it, as beside every value.
     pub const fn with_top_label(mut self, label: &'static str) -> Self {
         self.top_label = Some(label);
         self
@@ -696,9 +696,9 @@ impl Parameter {
         }
     }
 
-    /// `plain` as a host that shows the unit within the text shows it, as CLAP's do: `text` and the unit after a
-    /// space, but for a taper's top label, which names a value of its own ("Auto", not "Auto dB").
-    pub fn text_with_unit(&self, plain: f64) -> String {
+    /// `plain` as `text` gives it and the unit after a space, but for a taper's top label, which names a value of its
+    /// own ("Auto", not "Auto dB").
+    pub(crate) fn text_with_unit(&self, plain: f64) -> String {
         let text = self.text(plain);
         let top = match self.range {
             Range::Tapered(Taper {

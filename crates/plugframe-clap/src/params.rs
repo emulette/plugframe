@@ -127,7 +127,7 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
     ) -> fmt::Result {
         let parameters = &self.shared.instance.parameters;
         let (_, parameter) = parameters.by_id(param_id.get()).ok_or(fmt::Error)?;
-        writer.write_str(&parameter.text_with_unit(value))
+        writer.write_str(&wrapper::host_text(parameter, value))
     }
 
     fn text_to_value(&self, param_id: ClapId, text: &CStr) -> Option<f64> {
