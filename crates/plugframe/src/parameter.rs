@@ -262,6 +262,12 @@ impl Taper {
         self.negative_infinity && (plain <= self.min || plain as f32 <= self.min as f32)
     }
 
+    /// Whether `plain` is the most, compared in `f32` too, so that a most AU and AAX hosts give back reads as the most
+    /// though `f32` does not hold it exactly.
+    fn at_most(&self, plain: f64) -> bool {
+        plain >= self.max || plain as f32 >= self.max as f32
+    }
+
     /// The plain value of `normalized`, from 0 to 1.
     fn plain(&self, normalized: f64) -> f64 {
         let plain = match self.map {
@@ -293,6 +299,9 @@ impl Taper {
 
     /// The normalized value of `plain`, from the least to the most.
     fn normalized(&self, plain: f64) -> f64 {
+        if self.at_most(plain) {
+            return 1.0;
+        }
         let normalized = match self.map {
             Map::Functions { normalized, .. } => normalized(plain),
             Map::Segments(segments) => {
@@ -645,7 +654,7 @@ impl Parameter {
             }
             Range::Tapered(taper) => match taper.top_label {
                 _ if plain == f64::NEG_INFINITY => NEGATIVE_INFINITY.to_owned(),
-                Some(label) if plain >= taper.max => label.to_owned(),
+                Some(label) if taper.at_most(plain) => label.to_owned(),
                 _ => decimal_text(plain, self.decimals),
             },
             Range::Steps { .. } => decimal_text(plain, 0),
@@ -1008,6 +1017,25 @@ mod tests {
         let taper = Taper::from_segments(&LOGARITHMIC);
         assert_eq!(taper.plain(1.0), 20_000.0);
         assert_eq!(taper.normalized(20_000.0), 1.0);
+    }
+
+    #[test]
+    fn a_most_given_back_in_f32_reads_as_the_most_and_its_label() {
+        const SEGMENTS: [Segment; 2] = [
+            Segment::linear(0.9, 0.0, 0.6),
+            Segment::linear(1.0, 0.7, 0.7),
+        ];
+        let parameter = Parameter::new(
+            "amount",
+            "Amount",
+            Range::Tapered(Taper::from_segments(&SEGMENTS).with_top_label("Auto")),
+            0.0,
+        );
+        let most = f64::from(0.7f32);
+        assert!(most < 0.7);
+        assert_eq!(parameter.normalized(most), 1.0);
+        assert_eq!(parameter.plain(parameter.normalized(most)), 0.7);
+        assert_eq!(parameter.text(most), "Auto");
     }
 
     #[test]
