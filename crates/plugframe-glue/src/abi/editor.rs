@@ -105,7 +105,9 @@ pub unsafe extern "C" fn plugframe_editor_open(
             resizer: Some(resizer),
         });
         let context = plugin.glued().editor_context(host);
-        match plugin.with_editor(|editor| editor.open(ParentWindow::new(parent), None, context)) {
+        // SAFETY: the caller passes the host's view, alive until it closes the editor, on the main thread.
+        let parent = unsafe { ParentWindow::new(parent) };
+        match plugin.with_editor(|editor| editor.open(parent, None, context)) {
             Some(Ok(open)) => Box::into_raw(Box::new(PfEditor { _open: open })),
             Some(Err(error)) => {
                 log::error!("{error}");

@@ -175,11 +175,10 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
             });
             let context = self.shared.instance.editor_context(host);
             let scale = self.frame.scale.get();
-            match self
-                .editor
-                .borrow_mut()
-                .open(ParentWindow::new(parent), scale, context)
-            {
+            // SAFETY: the host's view of the platform type checked above, alive until it calls `removed`, which closes
+            // the editor first, on the main thread, where the host attaches it.
+            let parent = unsafe { ParentWindow::new(parent) };
+            match self.editor.borrow_mut().open(parent, scale, context) {
                 Ok(open) => {
                     *self.open.borrow_mut() = Some(open);
                     kResultOk

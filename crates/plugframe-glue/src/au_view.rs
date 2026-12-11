@@ -226,9 +226,9 @@ extern "C-unwind" fn view_for_unit(
             gestures: Rc::clone(&plugin.gestures),
         });
         let context = glued.editor_context(host);
-        let open = match plugin
-            .with_editor(|editor| editor.open(ParentWindow::new(parent), None, context))
-        {
+        // SAFETY: the NSView made above, on the main thread, which holds the editor and closes it as it goes.
+        let parent = unsafe { ParentWindow::new(parent) };
+        let open = match plugin.with_editor(|editor| editor.open(parent, None, context)) {
             Some(Ok(open)) => open,
             Some(Err(error)) => {
                 log::error!("{error}");

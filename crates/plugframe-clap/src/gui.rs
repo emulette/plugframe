@@ -215,9 +215,10 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
         let editor = editor
             .as_mut()
             .ok_or(PluginError::Message(errors::GUI_NONE))?;
-        let open = editor
-            .open(ParentWindow::new(parent), scale, context)
-            .map_err(failed)?;
+        // SAFETY: the host's window of the API it was asked for, which it keeps until it destroys the editor, closing
+        // it, on the main thread, where the host sets the parent.
+        let parent = unsafe { ParentWindow::new(parent) };
+        let open = editor.open(parent, scale, context).map_err(failed)?;
         *self.gui.open.borrow_mut() = Some(open);
         Ok(())
     }

@@ -21,7 +21,12 @@ pub struct ParentWindow(pub(crate) NonNull<c_void>);
 
 impl ParentWindow {
     /// The view whose handle is `handle`: an `NSView` on macOS, an `HWND` on Windows.
-    pub const fn new(handle: NonNull<c_void>) -> Self {
+    ///
+    /// # Safety
+    ///
+    /// `handle` is a live `NSView` on macOS, or `HWND` on Windows, that outlives the editor opened in it, used on the
+    /// main thread: `Editor::open` hands it to the system as one.
+    pub const unsafe fn new(handle: NonNull<c_void>) -> Self {
         Self(handle)
     }
 
