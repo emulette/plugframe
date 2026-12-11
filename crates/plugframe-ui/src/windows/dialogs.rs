@@ -173,7 +173,7 @@ pub fn open_paths(
     chosen.unwrap_or_default()
 }
 
-/// Opens `dialog` on `folder`, if there is one the system can name; `None` when the dialog refuses it.
+/// Opens `dialog` on `folder`, if there is one the system can name and the dialog takes.
 ///
 /// # Safety
 ///

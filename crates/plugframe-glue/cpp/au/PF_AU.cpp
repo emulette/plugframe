@@ -1273,7 +1273,7 @@ private:
 
 	/// Frees plugin on the main thread, where its editor and what the editor shares with it live: at once on it,
 	/// otherwise as the main queue gets to it, after the work queued before it. The disposing thread does not wait for
-	/// the free.
+	/// the free. A host whose main thread does not run the main queue keeps the instance until it does.
 	static void FreeOnMain(PfPlugin* plugin)
 	{
 		if (pthread_main_np() != 0)
