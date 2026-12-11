@@ -29,9 +29,9 @@ fn a_new_instance_starts_from_the_users_default() {
     for (index, parameter) in Saturator::PARAMETERS.iter().enumerate() {
         let plain = declared.parameters().plain(index);
         assert!(
-            close(plain, parameter.default),
+            close(plain, parameter.default()),
             "without a file {} starts at {plain}",
-            parameter.id
+            parameter.id()
         );
     }
 
@@ -46,10 +46,10 @@ fn a_new_instance_starts_from_the_users_default() {
     let mix = &Saturator::PARAMETERS[MIX.index()];
     let output = &Saturator::PARAMETERS[OUTPUT.index()];
     assert!(
-        close(parameters.value(MIX), mix.default),
+        close(parameters.value(MIX), mix.default()),
         "a setting the file does not name starts at its default"
     );
-    assert!(close(parameters.value(OUTPUT), output.default));
+    assert!(close(parameters.value(OUTPUT), output.default()));
     assert!(
         !parameters.value(CURVE),
         "the view setting is not the default's"

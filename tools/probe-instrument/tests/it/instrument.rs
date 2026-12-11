@@ -240,7 +240,7 @@ fn assert_value<T: plugframe::Value>(plugin: &mut Hosted, param: Param<T>, plain
     assert!(
         (value - expected).abs() < 1e-6,
         "{}: {value} is not {expected}",
-        parameter(param).id
+        parameter(param).id()
     );
 }
 

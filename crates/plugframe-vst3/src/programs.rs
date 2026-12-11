@@ -42,8 +42,8 @@ pub(crate) fn parameter_index(parameters: &Parameters, presets: &[Preset]) -> Op
 /// Fills `info` with the program change parameter of `presets`.
 pub(crate) fn parameter_info(presets: &[Preset], info: &mut ParameterInfo) {
     info.id = PROGRAM_ID;
-    strings::copy_utf16(PROGRAM.name, &mut info.title);
-    strings::copy_utf16(PROGRAM.short_name, &mut info.shortTitle);
+    strings::copy_utf16(PROGRAM.name(), &mut info.title);
+    strings::copy_utf16(PROGRAM.short_name(), &mut info.shortTitle);
     strings::copy_utf16("", &mut info.units);
     info.stepCount = last(presets) as i32;
     info.defaultNormalizedValue = 0.0;
@@ -120,8 +120,8 @@ mod tests {
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &GAIN;
         const PRESETS: &'static [Preset] = &[
-            Preset::new("Quiet", &[("gain", -12.0)]),
-            Preset::new("Loud", &[("gain", 6.0)]),
+            Preset::new("quiet", "Quiet", &[("gain", -12.0)]),
+            Preset::new("loud", "Loud", &[("gain", 6.0)]),
         ];
         type Processor = Passing;
 
@@ -224,9 +224,9 @@ mod tests {
     }
 
     const PRESETS: [Preset; 3] = [
-        Preset::new("Quiet", &[]),
-        Preset::new("Loud", &[]),
-        Preset::new("Wide", &[]),
+        Preset::new("quiet", "Quiet", &[]),
+        Preset::new("loud", "Loud", &[]),
+        Preset::new("wide", "Wide", &[]),
     ];
 
     #[test]
@@ -301,10 +301,10 @@ mod tests {
 
     /// Presets that set every wide parameter, off and on in turn, each named by a parameter's id.
     static WIDE_PRESETS: [Preset; WIDE_PRESETS_COUNT] = {
-        let mut presets = [Preset::new("", &[]); WIDE_PRESETS_COUNT];
+        let mut presets = [Preset::new("", "", &[]); WIDE_PRESETS_COUNT];
         let mut index = 0;
         while index < presets.len() {
-            presets[index] = Preset::new(wide_id(index), &WIDE_VALUES[index % 2]);
+            presets[index] = Preset::new(wide_id(index), wide_id(index), &WIDE_VALUES[index % 2]);
             index += 1;
         }
         presets

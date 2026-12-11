@@ -121,8 +121,8 @@ impl Plugin for Remote {
     const VERSION: &'static str = "0";
     const PARAMETERS: &'static [Parameter] = &GAIN;
     const PRESETS: &'static [Preset] = &[
-        Preset::new("Plain", &[("gain", 0.25)]),
-        Preset::new("Newer", &[("gain", 0.75)]),
+        Preset::new("plain", "Plain", &[("gain", 0.25)]),
+        Preset::new("newer", "Newer", &[("gain", 0.75)]),
     ];
     type Processor = Recording;
 

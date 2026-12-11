@@ -22,9 +22,12 @@ pub(crate) const RING_SAMPLES_FOLLOW_HEADER: &str =
 pub(crate) const WORKER_STARTS: &str = "the system starts a worker thread";
 pub(crate) const PARAMETER_RANGE_UNMAPPED: &str = "a parameter's range cannot map its values: a logarithmic one must be above 0, a skewed one's factor above 0, and every least below its most";
 pub(crate) const PARAMETER_TYPE_UNFIT: &str = "a parameter handle's type does not fit the parameter's range: f64 reads a linear, logarithmic or skewed range, i32 steps, bool a toggle, usize a choice";
-pub(crate) const PRESET_ID_UNKNOWN: &str = "a factory preset names no parameter of the plugin it holds: its ids are the parameters' ids, the host bypass and the parameters excluded from presets not among them";
+pub(crate) const PRESET_ID_UNKNOWN: &str = "a factory preset names no parameter of the plugin it holds: the ids its values name are the parameters' ids, the host bypass and the parameters excluded from presets not among them";
+pub(crate) const PRESET_ID_SHARED: &str =
+    "two factory presets share an id, which hosts know a preset by: give one another id";
+pub(crate) const PRESET_ID_UNUSABLE: &str = "a factory preset's id is empty or holds a nul, which ends the text a host reads: give it one of letters and dashes";
 pub(crate) const PRESET_NAME_SHARED: &str =
-    "two factory presets share a name, which hosts know a preset by: give one another name";
+    "two factory presets share a name, which the user knows a preset by: give one another name";
 pub(crate) const PARAMETER_IDS_SHARED: &str = "two parameters, the host bypass among them, share a numeric id: their ids are the same, or hash the same; give one another id";
 pub(crate) const LAYOUTS_NONE: &str = "a plugin takes no layout: its LAYOUTS lists at least one";
 pub(crate) const LAYOUTS_REPEATED: &str = "a plugin's LAYOUTS lists a layout twice: list each once";

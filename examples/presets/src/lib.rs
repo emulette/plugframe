@@ -80,8 +80,9 @@ pub const CURVE: Param<bool> = Param::new(&PARAMETERS, 4);
 /// The factory presets, by parameter id and plain value; a parameter a preset does not name takes its default. The
 /// editor's menu offers them, and VST3, CLAP and AU hosts list them.
 pub const FACTORY_PRESETS: [Preset; 4] = [
-    Preset::new("Subtle", &[("drive", 3.0), ("mix", 50.0)]),
+    Preset::new("subtle", "Subtle", &[("drive", 3.0), ("mix", 50.0)]),
     Preset::new(
+        "warm",
         "Warm",
         &[
             ("drive", 9.0),
@@ -91,10 +92,12 @@ pub const FACTORY_PRESETS: [Preset; 4] = [
         ],
     ),
     Preset::new(
+        "crunch",
         "Crunch",
         &[("drive", 24.0), ("tone", 6_000.0), ("output", -9.0)],
     ),
     Preset::new(
+        "parallel-grit",
         "Parallel grit",
         &[
             ("drive", 30.0),
@@ -139,7 +142,7 @@ impl Plugin for Saturator {
         for (index, parameter) in PARAMETERS
             .iter()
             .enumerate()
-            .filter(|(_, parameter)| parameter.in_presets)
+            .filter(|(_, parameter)| parameter.in_presets())
         {
             parameters.set_plain(index, settings.value(parameter));
         }

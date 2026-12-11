@@ -71,6 +71,7 @@ pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 
 /// The factory preset Soft, playing levels, whose state halves the level.
 pub const PRESETS: [Preset; 1] = [Preset::new(
+    "soft",
     "Soft",
     &[("shape", SHAPE_LEVEL as f64), ("gain", -18.0)],
 )];

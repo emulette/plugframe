@@ -866,8 +866,8 @@ mod tests {
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
         const PRESETS: &'static [Preset] = &[
-            Preset::new("Ahead", &[("lookahead", 1.0)]),
-            Preset::new("Default", &[]),
+            Preset::new("ahead", "Ahead", &[("lookahead", 1.0)]),
+            Preset::new("default", "Default", &[]),
         ];
         type Processor = Passing;
 
@@ -957,11 +957,11 @@ mod tests {
     /// The wide plugin's presets: its defaults, the last parameter on, then `WIDE_FULL` of every parameter on, each
     /// named by a parameter's id.
     static WIDE_PRESETS: [Preset; 2 + WIDE_FULL] = {
-        let mut presets = [Preset::new("Default", &[]); 2 + WIDE_FULL];
-        presets[1] = Preset::new("Last On", &WIDE_LAST_ON);
+        let mut presets = [Preset::new("default", "Default", &[]); 2 + WIDE_FULL];
+        presets[1] = Preset::new("last-on", "Last On", &WIDE_LAST_ON);
         let mut index = 2;
         while index < presets.len() {
-            presets[index] = Preset::new(wide_id(index), &WIDE_ON);
+            presets[index] = Preset::new(wide_id(index), wide_id(index), &WIDE_ON);
             index += 1;
         }
         presets

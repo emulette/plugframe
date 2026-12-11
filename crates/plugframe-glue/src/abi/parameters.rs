@@ -93,19 +93,19 @@ pub unsafe extern "C" fn plugframe_parameter_info(
             return missing();
         };
         let (min, max) = parameter.bounds();
-        let shape = wrapper::range_shape(&parameter.range);
+        let shape = wrapper::range_shape(&parameter.range());
         PfParameterInfo {
             id: parameter.numeric_id(),
             steps: parameter.step_count(),
             min,
             max,
-            default_value: parameter.default,
+            default_value: parameter.default(),
             automatable: parameter.automatable(),
             choice: shape.list,
             toggle: shape.toggle,
             logarithmic: shape.logarithmic,
             surface_steps: parameter.surface_steps(),
-            in_presets: parameter.in_presets,
+            in_presets: parameter.in_presets(),
         }
     })
 }
@@ -128,7 +128,7 @@ fn missing() -> PfParameterInfo {
 }
 
 /// The plugin's parameter at `index`, not the bypass.
-fn plugin_parameter(parameters: &Parameters, index: u32) -> Option<&'static Parameter> {
+fn plugin_parameter(parameters: &Parameters, index: u32) -> Option<&Parameter> {
     let index = index as usize;
     (index < parameters.bypass_index())
         .then(|| parameters.info(index))
@@ -156,10 +156,10 @@ pub unsafe extern "C" fn plugframe_parameter_label(
             return false;
         };
         let text = match kind {
-            PF_LABEL_UNIT => parameter.unit,
-            PF_LABEL_ID => parameter.id,
-            PF_LABEL_SHORT_NAME => parameter.short_name,
-            _ => parameter.name,
+            PF_LABEL_UNIT => parameter.unit(),
+            PF_LABEL_ID => parameter.id(),
+            PF_LABEL_SHORT_NAME => parameter.short_name(),
+            _ => parameter.name(),
         };
         // SAFETY: the caller passes `capacity` writable bytes.
         unsafe { write(text, buffer, capacity) }
@@ -241,7 +241,7 @@ pub unsafe extern "C" fn plugframe_preset_name(
             return false;
         };
         // SAFETY: the caller passes `capacity` writable bytes.
-        unsafe { write(preset.name, buffer, capacity) }
+        unsafe { write(preset.name(), buffer, capacity) }
     })
 }
 

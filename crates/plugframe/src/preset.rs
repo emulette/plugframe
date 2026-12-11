@@ -1,26 +1,46 @@
-//! A factory preset: a name and the plain values it gives the plugin's parameters by id, those it does not name at
-//! their defaults; parameters excluded from presets stay as they are. The host bypass is no part of one. The editor
-//! applies one as the user's edits; VST3, CLAP and AU hosts list the plugin's in their preset menus. Bytes the plugin
-//! keeps beside a preset's values (`Plugin::preset_state`) come back to it after them.
+//! A factory preset: an id that never changes, a name, and the plain values it gives the plugin's parameters by
+//! parameter id, those it does not name at their defaults; parameters excluded from presets stay as they are. The host
+//! bypass is no part of one. The editor applies one as the user's edits; VST3, CLAP and AU hosts list the plugin's in
+//! their preset menus. Bytes the plugin keeps beside a preset's values (`Plugin::preset_state`) come back to it after
+//! them.
 
 use crate::errors;
 use crate::hashes::{self, Hashes};
 use crate::parameter::{self, Parameter};
 use crate::plugin::{Plugin, StateKind};
 
-/// One of the plugin's factory presets.
+/// One of the plugin's factory presets. Made with `new`, and read with the accessor of each property's name.
 #[derive(Debug, Clone, Copy)]
 pub struct Preset {
-    /// The name hosts and the editor show.
-    pub name: &'static str,
-    /// Each parameter's id and plain value.
-    pub values: &'static [(&'static str, f64)],
+    pub(crate) id: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) values: &'static [(&'static str, f64)],
 }
 
 impl Preset {
-    /// A preset named `name` giving each parameter of `values` its plain value, by id.
-    pub const fn new(name: &'static str, values: &'static [(&'static str, f64)]) -> Self {
-        Self { name, values }
+    /// A preset whose id is `id`, named `name`, giving each parameter of `values` its plain value, by id.
+    pub const fn new(
+        id: &'static str,
+        name: &'static str,
+        values: &'static [(&'static str, f64)],
+    ) -> Self {
+        Self { id, name, values }
+    }
+
+    /// The id hosts know the preset by, which never changes, whatever its name: a CLAP host's load key, and what a
+    /// session that chose the preset keeps. No two of a plugin's presets share one.
+    pub const fn id(&self) -> &'static str {
+        self.id
+    }
+
+    /// The name hosts and the editor show, which may change between versions, as it is translated or corrected.
+    pub const fn name(&self) -> &str {
+        self.name
+    }
+
+    /// Each parameter's id and plain value.
+    pub const fn values(&self) -> &'static [(&'static str, f64)] {
+        self.values
     }
 
     /// The plain value the preset gives `parameter`: its own, or the parameter's default.
@@ -106,7 +126,7 @@ impl<P: Plugin> FactoryPresets for P {
     fn apply_factory(&self, preset: &Preset, set_values: &mut dyn FnMut()) -> bool {
         let bytes = P::PRESETS
             .iter()
-            .position(|factory| factory.name == preset.name && factory.values == preset.values)
+            .position(|factory| factory.id == preset.id && factory.values == preset.values)
             .and_then(|index| self.preset_state(index));
         apply(self, bytes, set_values)
     }
@@ -136,18 +156,31 @@ pub(crate) fn apply<P: Plugin>(
     true
 }
 
-/// Panics if a preset of `presets` names an id none of `parameters` has, as a misspelt one, or one excluded from
-/// presets, or if two presets share a name, which hosts know a preset by. Evaluated as a constant, it stops the
-/// plugin's build. `ids` are `Hashes::ids(parameters)`.
+/// Panics if a preset of `presets` names a parameter id none of `parameters` has, as a misspelt one, or one excluded
+/// from presets, if a preset's id is empty or holds a nul, or if two presets share an id, which hosts know a preset by,
+/// or a name, which the user knows it by.
+/// Evaluated as a constant, it stops the plugin's build. `ids` are `Hashes::ids(parameters)`.
 pub(crate) const fn check(parameters: &[Parameter], ids: &Hashes, presets: &[Preset]) {
-    let named_again = if presets.len() <= hashes::CAPACITY {
-        first_named_again(presets)
+    let (identified_again, named_again) = if presets.len() <= hashes::CAPACITY {
+        (
+            first_given_again(presets, Key::Id),
+            first_given_again(presets, Key::Name),
+        )
     } else {
-        first_named_again_pairwise(presets)
+        (
+            first_given_again_pairwise(presets, Key::Id),
+            first_given_again_pairwise(presets, Key::Name),
+        )
     };
     let count = parameters.len();
     let mut preset = 0;
     while preset < presets.len() {
+        if !usable_id(presets[preset].id) {
+            panic!("{}", errors::PRESET_ID_UNUSABLE);
+        }
+        if preset == identified_again {
+            panic!("{}", errors::PRESET_ID_SHARED);
+        }
         if preset == named_again {
             panic!("{}", errors::PRESET_NAME_SHARED);
         }
@@ -170,24 +203,54 @@ pub(crate) const fn check(parameters: &[Parameter], ids: &Hashes, presets: &[Pre
     }
 }
 
-/// The index of the first preset of `presets`, of at most `hashes::CAPACITY`, whose name a later one has;
-/// `presets.len()` if none's is. Each name is hashed once, and the names compared only with those of their hash.
-const fn first_named_again(presets: &[Preset]) -> usize {
-    let mut names = Hashes::new();
+/// Whether `id` can be a preset's: not empty, and without a nul, which ends the text a host reads.
+const fn usable_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
     let mut index = 0;
-    while index < presets.len() {
-        names.add(parameter::numeric_id_of(presets[index].name));
+    while index < bytes.len() {
+        if bytes[index] == 0 {
+            return false;
+        }
         index += 1;
     }
-    names.sort();
+    !bytes.is_empty()
+}
+
+/// What a preset is told apart from the others by.
+#[derive(Clone, Copy)]
+enum Key {
+    Id,
+    Name,
+}
+
+impl Key {
+    /// `preset`'s text of this key.
+    const fn of(self, preset: &Preset) -> &'static str {
+        match self {
+            Key::Id => preset.id,
+            Key::Name => preset.name,
+        }
+    }
+}
+
+/// The index of the first preset of `presets`, of at most `hashes::CAPACITY`, whose `key` a later one has;
+/// `presets.len()` if none's is. Each text is hashed once, and the texts compared only with those of their hash.
+const fn first_given_again(presets: &[Preset], key: Key) -> usize {
+    let mut keys = Hashes::new();
+    let mut index = 0;
+    while index < presets.len() {
+        keys.add(parameter::numeric_id_of(key.of(&presets[index])));
+        index += 1;
+    }
+    keys.sort();
     let mut first = presets.len();
     let mut at = 0;
-    while at < names.len() {
+    while at < keys.len() {
         // A hash's presets are sorted by their indices: those after `at` of its hash are later.
         let mut later = at + 1;
-        while later < names.len() && names.hash(later) == names.hash(at) {
-            let (index, other) = (names.index(at), names.index(later));
-            if same(presets[index].name, presets[other].name) {
+        while later < keys.len() && keys.hash(later) == keys.hash(at) {
+            let (index, other) = (keys.index(at), keys.index(later));
+            if same(key.of(&presets[index]), key.of(&presets[other])) {
                 if index < first {
                     first = index;
                 }
@@ -200,13 +263,13 @@ const fn first_named_again(presets: &[Preset]) -> usize {
     first
 }
 
-/// What `first_named_again` gives, for any number of presets, each pair of them compared.
-const fn first_named_again_pairwise(presets: &[Preset]) -> usize {
+/// What `first_given_again` gives, for any number of presets, each pair of them compared.
+const fn first_given_again_pairwise(presets: &[Preset], key: Key) -> usize {
     let mut preset = 0;
     while preset < presets.len() {
         let mut other = preset + 1;
         while other < presets.len() {
-            if same(presets[preset].name, presets[other].name) {
+            if same(key.of(&presets[preset]), key.of(&presets[other])) {
                 return preset;
             }
             other += 1;
@@ -336,7 +399,7 @@ mod tests {
 
     #[test]
     fn a_preset_gives_its_values_and_the_defaults_of_the_rest() {
-        let preset = Preset::new("Quiet", &[("gain", -12.0)]);
+        let preset = Preset::new("quiet", "Quiet", &[("gain", -12.0)]);
         checked(&LIST, &[preset]);
         assert_eq!(preset.value(&LIST[0]), -12.0);
         assert_eq!(preset.value(&LIST[1]), 0.0);
@@ -354,21 +417,24 @@ mod tests {
     #[test]
     #[should_panic(expected = "names no parameter")]
     fn a_misspelt_id_fails_the_check() {
-        checked(&LIST, &[Preset::new("Loud", &[("gian", 6.0)])]);
+        checked(&LIST, &[Preset::new("loud", "Loud", &[("gian", 6.0)])]);
     }
 
     #[test]
     #[should_panic(expected = "names no parameter")]
     fn an_id_that_hashes_as_a_parameter_s_fails_the_check() {
         let list = [Parameter::new("liquid", "Liquid", Range::Toggle, 0.0)];
-        checked(&list, &[Preset::new("Wet", &[("costarring", 1.0)])]);
+        checked(&list, &[Preset::new("wet", "Wet", &[("costarring", 1.0)])]);
     }
 
     #[test]
     #[should_panic(expected = "names no parameter")]
     fn the_id_of_a_parameter_excluded_from_presets_fails_the_check() {
         let list = [LIST[0], LIST[1].excluded_from_presets()];
-        checked(&list, &[Preset::new("Inverted", &[("phase", 1.0)])]);
+        checked(
+            &list,
+            &[Preset::new("inverted", "Inverted", &[("phase", 1.0)])],
+        );
     }
 
     #[test]
@@ -377,9 +443,9 @@ mod tests {
         checked(
             &LIST,
             &[
-                Preset::new("Loud", &[("gain", 6.0)]),
-                Preset::new("Wrong", &[("gian", 6.0)]),
-                Preset::new("Loud", &[("gain", 3.0)]),
+                Preset::new("loud", "Loud", &[("gain", 6.0)]),
+                Preset::new("wrong", "Wrong", &[("gian", 6.0)]),
+                Preset::new("loud-again", "Loud", &[("gain", 3.0)]),
             ],
         );
     }
@@ -390,9 +456,9 @@ mod tests {
         checked(
             &LIST,
             &[
-                Preset::new("Wrong", &[("gain", 1.0), ("gian", 6.0)]),
-                Preset::new("Loud", &[("gain", 6.0)]),
-                Preset::new("Loud", &[("gain", 3.0)]),
+                Preset::new("wrong", "Wrong", &[("gain", 1.0), ("gian", 6.0)]),
+                Preset::new("loud", "Loud", &[("gain", 6.0)]),
+                Preset::new("loud-again", "Loud", &[("gain", 3.0)]),
             ],
         );
     }
@@ -400,7 +466,10 @@ mod tests {
     #[test]
     fn the_first_name_given_again_is_the_same_sorted_as_compared_pairwise() {
         let named = |names: &[&'static str]| -> Vec<Preset> {
-            names.iter().map(|&name| Preset::new(name, &[])).collect()
+            names
+                .iter()
+                .map(|&name| Preset::new(name, name, &[]))
+                .collect()
         };
         let lists = [
             named(&[]),
@@ -410,11 +479,14 @@ mod tests {
             named(&["liquid", "B", "costarring", "B", "liquid"]),
             named(&["zinke", "altarage", "B", "altarage"]),
         ];
-        let firsts: Vec<usize> = lists.iter().map(|list| first_named_again(list)).collect();
+        let firsts: Vec<usize> = lists
+            .iter()
+            .map(|list| first_given_again(list, Key::Name))
+            .collect();
         assert_eq!(firsts, [0, 3, 0, 4, 0, 1]);
         let pairwise: Vec<usize> = lists
             .iter()
-            .map(|list| first_named_again_pairwise(list))
+            .map(|list| first_given_again_pairwise(list, Key::Name))
             .collect();
         assert_eq!(pairwise, firsts);
         let ids = [
@@ -432,13 +504,49 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "share an id")]
+    fn presets_of_one_id_fail_the_check() {
+        checked(
+            &LIST,
+            &[
+                Preset::new("loud", "Loud", &[("gain", 6.0)]),
+                Preset::new("loud", "Louder", &[("gain", 9.0)]),
+            ],
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "empty or holds a nul")]
+    fn a_preset_of_no_id_fails_the_check() {
+        checked(&LIST, &[Preset::new("", "Loud", &[("gain", 6.0)])]);
+    }
+
+    #[test]
+    #[should_panic(expected = "empty or holds a nul")]
+    fn a_preset_whose_id_holds_a_nul_fails_the_check() {
+        checked(&LIST, &[Preset::new("lo\0ud", "Loud", &[("gain", 6.0)])]);
+    }
+
+    #[test]
+    fn the_first_id_given_again_is_the_same_sorted_as_compared_pairwise() {
+        let presets = [
+            Preset::new("a", "One", &[]),
+            Preset::new("b", "Two", &[]),
+            Preset::new("a", "Three", &[]),
+        ];
+        assert_eq!(first_given_again(&presets, Key::Id), 0);
+        assert_eq!(first_given_again_pairwise(&presets, Key::Id), 0);
+        assert_eq!(first_given_again(&presets, Key::Name), 3);
+    }
+
+    #[test]
     #[should_panic(expected = "share a name")]
     fn presets_of_one_name_fail_the_check() {
         checked(
             &LIST,
             &[
-                Preset::new("Loud", &[("gain", 6.0)]),
-                Preset::new("Loud", &[("gain", 3.0)]),
+                Preset::new("loud", "Loud", &[("gain", 6.0)]),
+                Preset::new("loud-again", "Loud", &[("gain", 3.0)]),
             ],
         );
     }

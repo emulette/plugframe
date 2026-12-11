@@ -107,7 +107,7 @@ impl<P: Vst3Plugin> IUnitInfoTrait for Component<P> {
                 .and_then(|index| P::PRESETS.get(index));
             match preset {
                 Some(preset) if list_id == programs::LIST_ID => {
-                    strings::copy_utf16(preset.name, name);
+                    strings::copy_utf16(preset.name(), name);
                     kResultOk
                 }
                 _ => kInvalidArgument,

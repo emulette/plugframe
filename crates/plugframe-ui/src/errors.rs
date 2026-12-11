@@ -10,6 +10,7 @@ pub(crate) const EDITOR_NOT_RESIZED: &str = "the editor's window did not resize"
 pub(crate) const CURSOR_NOT_SHOWN: &str = "the editor's cursor is not shown";
 pub(crate) const TEXTURE_REFUSED: &str =
     "the GPU refused an editor texture for good, which is drawn without";
+pub(crate) const SCALING_RANGE: &str = "an editor scales within a zoom range whose least and most are finite and above 0, the least no more than the most";
 const RESIZE_REFUSED: &str = "the host refused to resize the editor";
 #[cfg(test)]
 pub(crate) const TEST_PANICS: &str = "the test panics";

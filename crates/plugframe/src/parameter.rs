@@ -59,39 +59,27 @@ pub enum Automation {
 }
 
 /// How a parameter's plain value reads as text, without its unit; the plugin's own in place of plugframe's.
-pub type Format = fn(f64) -> String;
+pub(crate) type Format = fn(f64) -> String;
 /// The plain value of text a user types, without the unit; `None` if it is not one. The plugin's own in place of
 /// plugframe's.
-pub type Parse = fn(&str) -> Option<f64>;
+pub(crate) type Parse = fn(&str) -> Option<f64>;
 
-/// A parameter of the plugin.
+/// A parameter of the plugin. Made with `new` and the `with_*` builders, and read with the accessor of each property's
+/// name, all but the plugin's own text and parse.
 #[derive(Debug, Clone, Copy)]
 pub struct Parameter {
-    /// The id sessions save the parameter by, which never changes. Its hash is the parameter's numeric id in VST3 and
-    /// CLAP.
-    pub id: &'static str,
-    /// The name hosts show.
-    pub name: &'static str,
-    /// The name where hosts have little room.
-    pub short_name: &'static str,
-    /// The unit shown after the value, as `dB`; empty for none.
-    pub unit: &'static str,
-    /// The plain values it takes.
-    pub range: Range,
-    /// The plain value a new instance starts at.
-    pub default: f64,
-    /// How hosts may automate it.
-    pub automation: Automation,
-    /// How many decimals the text of a continuous value shows.
-    pub decimals: usize,
-    /// The plugin's own text for a value, as `-inf` for a gain at its least; plugframe's when none.
-    pub format: Option<Format>,
-    /// The plugin's own reading of typed text; plugframe's when none.
-    pub parse: Option<Parse>,
-    /// Whether presets hold it: a project's state always does.
-    pub in_presets: bool,
-    /// The group hosts list it in, as `EQ`; empty for none, at the top level.
-    pub group: &'static str,
+    pub(crate) id: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) short_name: &'static str,
+    pub(crate) unit: &'static str,
+    pub(crate) range: Range,
+    pub(crate) default: f64,
+    pub(crate) automation: Automation,
+    pub(crate) decimals: usize,
+    pub(crate) format: Option<Format>,
+    pub(crate) parse: Option<Parse>,
+    pub(crate) in_presets: bool,
+    pub(crate) group: &'static str,
 }
 
 /// The most steps a continuous parameter's control surface knob takes, the most the AAX Validator accepts, and the
@@ -182,6 +170,57 @@ impl Parameter {
             parse: Some(parse),
             ..self
         }
+    }
+
+    /// The id sessions save the parameter by, which never changes. Its hash is the parameter's numeric id in VST3 and
+    /// CLAP.
+    pub const fn id(&self) -> &'static str {
+        self.id
+    }
+
+    /// The name hosts show.
+    pub const fn name(&self) -> &str {
+        self.name
+    }
+
+    /// The name where hosts have little room: the name, unless `with_short_name` gave another.
+    pub const fn short_name(&self) -> &str {
+        self.short_name
+    }
+
+    /// The unit shown after the value, as `dB`; empty for none.
+    pub const fn unit(&self) -> &str {
+        self.unit
+    }
+
+    /// The plain values it takes.
+    pub const fn range(&self) -> Range {
+        self.range
+    }
+
+    /// The plain value a new instance starts at.
+    pub const fn default(&self) -> f64 {
+        self.default
+    }
+
+    /// How hosts may automate it.
+    pub const fn automation(&self) -> Automation {
+        self.automation
+    }
+
+    /// How many decimals the text of a continuous value shows.
+    pub const fn decimals(&self) -> usize {
+        self.decimals
+    }
+
+    /// Whether presets hold it: a project's state always does.
+    pub const fn in_presets(&self) -> bool {
+        self.in_presets
+    }
+
+    /// The group hosts list it in, as `EQ`; empty for none, at the top level.
+    pub const fn group(&self) -> &'static str {
+        self.group
     }
 
     /// The parameter's numeric id in VST3 and CLAP: the FNV-1a hash of its id, below 2^31.

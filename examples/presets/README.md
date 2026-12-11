@@ -10,13 +10,15 @@ Integration test: [`tests/default.rs`](tests/default.rs).
 
 ## 1. Factory presets
 
-A factory preset is a name and the plain values it gives some parameters, by id: dB, Hz and percent, as the parameters
-read them. The parameters it does not name take their defaults, so "Subtle" also puts the tone and the output at theirs.
-An id that names no parameter, or one excluded from presets (step 4), stops the build:
+A factory preset is an id, a name and the plain values it gives some parameters, by parameter id: dB, Hz and percent, as the
+parameters read them. The preset's id is what hosts know it by, as a CLAP host's load key, so it stays the same when the
+name is translated or corrected. The parameters it does not name take their defaults, so "Subtle" also puts the tone and
+the output at theirs. A parameter id that names no parameter, or one excluded from presets (step 4), and two presets of one id or
+one name stop the build:
 
 ```rust
 pub const FACTORY_PRESETS: [Preset; 4] = [
-    Preset::new("Subtle", &[("drive", 3.0), ("mix", 50.0)]),
+    Preset::new("subtle", "Subtle", &[("drive", 3.0), ("mix", 50.0)]),
     // ...
 ];
 
@@ -44,7 +46,7 @@ parameters presets hold. A parameter the file does not name takes its default, a
 ```rust
 fn initial_values(&self, parameters: &Parameters) {
     let Some(settings) = user_default() else { return };
-    for (index, parameter) in PARAMETERS.iter().enumerate().filter(|(_, p)| p.in_presets) {
+    for (index, parameter) in PARAMETERS.iter().enumerate().filter(|(_, p)| p.in_presets()) {
         parameters.set_plain(index, settings.value(parameter));
     }
 }

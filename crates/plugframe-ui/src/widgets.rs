@@ -26,7 +26,7 @@ pub fn toggle<S: 'static>(ui: &mut Ui, frame: &Frame<'_, S>, param: Param<bool>)
         return nothing(ui);
     };
     let mut on = context.value(param);
-    let response = ui.checkbox(&mut on, parameter.name);
+    let response = ui.checkbox(&mut on, parameter.name());
     if response.changed() {
         context.edit(param, on);
     }
@@ -42,7 +42,7 @@ pub fn choice<S: 'static>(ui: &mut Ui, frame: &mut Frame<'_, S>, param: Param<us
     let current = context.value(param);
     let response = ui.button(format!(
         "{}: {}",
-        parameter.name,
+        parameter.name(),
         parameter.text(current as f64)
     ));
     if response.clicked() {
@@ -67,7 +67,7 @@ pub fn presets<S: 'static>(
     if response.clicked() {
         let items = presets
             .iter()
-            .map(|preset| Item::choice(preset.name, false, preset))
+            .map(|preset| Item::choice(preset.name(), false, preset))
             .collect();
         frame.menu(
             response.rect,
@@ -88,7 +88,7 @@ fn along_taper(ui: &mut Ui, context: &EditorContext, index: usize) -> Response {
     };
     let mut normalized = context.normalized(index);
     let mut slider = Slider::new(&mut normalized, 0.0..=1.0)
-        .text(parameter.name)
+        .text(parameter.name())
         .custom_formatter(|normalized, _| text(parameter, normalized))
         .custom_parser(|text| {
             parameter
@@ -121,10 +121,10 @@ fn along_taper(ui: &mut Ui, context: &EditorContext, index: usize) -> Response {
 /// The text of `normalized`'s plain value, with the unit.
 fn text(parameter: &Parameter, normalized: f64) -> String {
     let text = parameter.text(parameter.plain(normalized));
-    if parameter.unit.is_empty() {
+    if parameter.unit().is_empty() {
         text
     } else {
-        format!("{text} {}", parameter.unit)
+        format!("{text} {}", parameter.unit())
     }
 }
 

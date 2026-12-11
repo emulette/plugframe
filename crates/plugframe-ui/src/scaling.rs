@@ -38,18 +38,30 @@ impl Scaling {
         (steps.is_finite() && steps >= 1.0).then_some(steps / ZOOM_STEPS)
     }
 
-    /// The resize limits: the base times the least and the most zoom, in the base's proportions.
-    pub(crate) fn limits(&self) -> ResizeLimits {
+    /// The resize limits: the base times the least and the most zoom, in the base's proportions; `None` for a base or
+    /// a range that makes no limits, as one whose least is above its most.
+    pub(crate) fn limits(&self) -> Option<ResizeLimits> {
         let (least, most) = (self.base * self.least, self.base * self.most);
-        ResizeLimits {
-            min: (f64::from(least.x), f64::from(least.y)),
-            max: (f64::from(most.x), f64::from(most.y)),
-            aspect_ratio: Some((
-                self.base.x.round().max(1.0) as u32,
-                self.base.y.round().max(1.0) as u32,
-            )),
-        }
+        ResizeLimits::new(
+            (f64::from(least.x), f64::from(least.y)),
+            (f64::from(most.x), f64::from(most.y)),
+        )?
+        .with_aspect_ratio(
+            self.base.x.round().max(1.0) as u32,
+            self.base.y.round().max(1.0) as u32,
+        )
     }
+
+    /// Whether `least` to `most` is a zoom range an editor scales within: both finite and above 0, the least no more
+    /// than the most.
+    pub(crate) fn takes_range(least: f32, most: f32) -> bool {
+        least.is_finite() && most.is_finite() && least > 0.0 && least <= most
+    }
+}
+
+/// Whether `zoom` is one an editor draws at: finite and above 0.
+pub(crate) fn takes_zoom(zoom: f32) -> bool {
+    zoom.is_finite() && zoom > 0.0
 }
 
 /// `size` within `limits`, if any, then no larger than `fit`, if known, by one factor, keeping its proportions.
@@ -105,17 +117,14 @@ mod tests {
     fn the_limits_run_over_the_zoom_range_in_the_base_s_proportions() {
         assert_eq!(
             METER.limits(),
-            ResizeLimits {
-                min: (200.0, 150.0),
-                max: (1200.0, 900.0),
-                aspect_ratio: Some((400, 300)),
-            }
+            ResizeLimits::new((200.0, 150.0), (1200.0, 900.0))
+                .and_then(|limits| limits.with_aspect_ratio(400, 300))
         );
     }
 
     #[test]
     fn a_size_is_fitted_within_the_limits_and_the_screen_keeping_its_proportions() {
-        let limits = Some(METER.limits());
+        let limits = METER.limits();
         assert_eq!(fitted(vec2(800.0, 600.0), limits, None), vec2(800.0, 600.0));
         assert_eq!(
             fitted(vec2(800.0, 600.0), limits, Some(vec2(1400.0, 450.0))),

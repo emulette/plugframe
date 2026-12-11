@@ -153,7 +153,7 @@ impl EditorContext {
     }
 
     /// The parameter at `index`, an index or a `Param`; the bypass after the plugin's.
-    pub fn parameter(&self, index: impl Into<usize>) -> Option<&'static Parameter> {
+    pub fn parameter(&self, index: impl Into<usize>) -> Option<&Parameter> {
         self.parameters.info(index)
     }
 
@@ -221,7 +221,7 @@ impl EditorContext {
     /// Sets the plugin's parameters to `preset`'s values, each change an edit of its own, as the user's, and tells the
     /// host which factory preset it was.
     ///
-    /// For one of the plugin's `PRESETS`, in an instance's context, the bytes `Plugin::preset_state` gives the preset
+    /// For one of the plugin's `PRESETS`, the one of the same id and values, in an instance's context, the bytes `Plugin::preset_state` gives the preset
     /// come with it: the plugin's `check_state` is asked of them first, and a refusal leaves the parameters and the
     /// plugin as they are and tells the host nothing; after the values, the plugin's `restore` takes them back
     /// (`StateKind::Preset`), and a failure there leaves the values set. Both are logged. A parameter whose value the
@@ -308,18 +308,70 @@ impl EditorContext {
     }
 }
 
-/// How far a host may resize an editor by its window's edges, in logical pixels.
+/// How far a host may resize an editor by its window's edges, in logical pixels. Made with `new` and
+/// `with_aspect_ratio`, which refuse limits no size can keep.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResizeLimits {
-    /// The least width and height.
-    pub min: (f64, f64),
-    /// The most width and height.
-    pub max: (f64, f64),
-    /// The width to height the editor keeps, as 16 by 9; `None` for any.
-    pub aspect_ratio: Option<(u32, u32)>,
+    min: (f64, f64),
+    max: (f64, f64),
+    aspect_ratio: Option<(u32, u32)>,
 }
 
 impl ResizeLimits {
+    /// Limits from the least width and height `min` to the most `max`, of any aspect ratio; `None` where a least is
+    /// below 0, infinite or above its most, or either is not a number. A most may be infinite, for no most.
+    pub const fn new(min: (f64, f64), max: (f64, f64)) -> Option<Self> {
+        // A comparison with NaN is false, which refuses it.
+        if min.0 >= 0.0
+            && min.1 >= 0.0
+            && min.0 < f64::INFINITY
+            && min.1 < f64::INFINITY
+            && min.0 <= max.0
+            && min.1 <= max.1
+        {
+            Some(Self {
+                min,
+                max,
+                aspect_ratio: None,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// The limits, keeping a width to height of `across` by `down`, as 16 by 9; `None` where either is 0, or no size
+    /// within the limits has that ratio.
+    pub const fn with_aspect_ratio(self, across: u32, down: u32) -> Option<Self> {
+        if across == 0 || down == 0 {
+            return None;
+        }
+        let ratio = across as f64 / down as f64;
+        let widest_least = self.min.0.max(self.min.1 * ratio);
+        let narrowest_most = self.max.0.min(self.max.1 * ratio);
+        if widest_least > narrowest_most {
+            return None;
+        }
+        Some(Self {
+            aspect_ratio: Some((across, down)),
+            ..self
+        })
+    }
+
+    /// The least width and height.
+    pub const fn min(&self) -> (f64, f64) {
+        self.min
+    }
+
+    /// The most width and height.
+    pub const fn max(&self) -> (f64, f64) {
+        self.max
+    }
+
+    /// The width to height the editor keeps, as 16 by 9; `None` for any.
+    pub const fn aspect_ratio(&self) -> Option<(u32, u32)> {
+        self.aspect_ratio
+    }
+
     /// The size nearest `width` by `height` within the limits, the aspect ratio kept no larger than the size asked
     /// for unless that is below the least.
     pub fn constrain(&self, width: f64, height: f64) -> (f64, f64) {
@@ -401,11 +453,7 @@ mod tests {
     use super::*;
     use crate::testing::{HostEdit, RecordingHost};
 
-    const LIMITS: ResizeLimits = ResizeLimits {
-        min: (200.0, 100.0),
-        max: (800.0, 400.0),
-        aspect_ratio: None,
-    };
+    const LIMITS: ResizeLimits = ResizeLimits::new((200.0, 100.0), (800.0, 400.0)).unwrap();
 
     #[test]
     fn a_factory_preset_comes_as_edits_then_tells_the_host_it_was_applied() {
@@ -417,14 +465,14 @@ mod tests {
             Rc::clone(&host) as Rc<dyn HostEdits>,
             ResetRequest::default(),
         );
-        context.apply_preset(&Preset::new("Inverted", &[("phase", 1.0)]));
+        context.apply_preset(&Preset::new("inverted", "Inverted", &[("phase", 1.0)]));
         assert_eq!(
             host.take(),
             [
                 HostEdit::Begin(0),
                 HostEdit::Perform(0, 1.0),
                 HostEdit::End(0),
-                HostEdit::PresetApplied("Inverted")
+                HostEdit::PresetApplied("inverted")
             ]
         );
     }
@@ -488,11 +536,32 @@ mod tests {
     }
 
     #[test]
+    fn limits_no_size_can_keep_are_refused() {
+        assert!(ResizeLimits::new((800.0, 100.0), (200.0, 400.0)).is_none());
+        assert!(ResizeLimits::new((200.0, 500.0), (800.0, 400.0)).is_none());
+        assert!(ResizeLimits::new((f64::NAN, 100.0), (800.0, 400.0)).is_none());
+        assert!(ResizeLimits::new((200.0, 100.0), (800.0, f64::NAN)).is_none());
+        assert!(LIMITS.with_aspect_ratio(0, 1).is_none());
+        assert!(LIMITS.with_aspect_ratio(16, 0).is_none());
+        assert!(LIMITS.with_aspect_ratio(16, 1).is_none());
+        assert!(LIMITS.with_aspect_ratio(1, 8).is_none());
+        assert!(LIMITS.with_aspect_ratio(8, 1).is_some());
+        assert!(ResizeLimits::new((-1.0, 100.0), (800.0, 400.0)).is_none());
+        let infinite = (f64::INFINITY, f64::INFINITY);
+        assert!(ResizeLimits::new(infinite, infinite).is_none());
+        let unbounded = ResizeLimits::new((200.0, 100.0), (f64::INFINITY, f64::INFINITY));
+        assert_eq!(
+            unbounded.map(|limits| limits.constrain(5_000.0, 50.0)),
+            Some((5_000.0, 100.0))
+        );
+        assert_eq!(LIMITS.min(), (200.0, 100.0));
+        assert_eq!(LIMITS.max(), (800.0, 400.0));
+        assert_eq!(LIMITS.aspect_ratio(), None);
+    }
+
+    #[test]
     fn an_aspect_ratio_is_kept_within_the_size_asked_for() {
-        let limits = ResizeLimits {
-            aspect_ratio: Some((2, 1)),
-            ..LIMITS
-        };
+        let limits = LIMITS.with_aspect_ratio(2, 1).unwrap();
         assert_eq!(limits.constrain(600.0, 400.0), (600.0, 300.0));
         assert_eq!(limits.constrain(700.0, 200.0), (400.0, 200.0));
         assert_eq!(limits.constrain(50.0, 50.0), (200.0, 100.0));

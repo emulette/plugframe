@@ -84,9 +84,10 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   editor's layout, nor within `restore`). Each adapter tells its host on the main thread; notices given again before
   then are told once.
 - **State and presets.** The state is the parameters by id plus `Plugin::save`'s bytes; a restore that fails leaves the
-  parameters at the state's values and tells the host. Factory presets (`Plugin::PRESETS`) appear as VST3 programs, a
-  CLAP preset-discovery provider, AU factory presets and `EditorContext::apply_preset`. Pro Tools keeps one state for a
-  session and a .tfx preset, so `restore` gets a project's bytes as `StateKind::Preset`.
+  parameters at the state's values and tells the host. Factory presets (`Plugin::PRESETS`), each with an id that never
+  changes, a CLAP host's load key, appear as VST3 programs, a CLAP preset-discovery provider, AU factory presets and
+  `EditorContext::apply_preset`. Pro Tools keeps one state for a session and a .tfx preset, so `restore` gets a
+  project's bytes as `StateKind::Preset`.
 - **Layouts.** `Setup::layout` is the host's choice of `Plugin::LAYOUTS`, and a block's channels are its channels in
   plugframe's order (L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm Lw Rw, those the layout has), whatever the
   format's; `Layout::speakers` and `Layout::index` name them. A host that asks for none gets stereo where `LAYOUTS` has

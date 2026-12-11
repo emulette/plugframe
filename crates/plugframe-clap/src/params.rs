@@ -94,7 +94,7 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
         if parameter.step_count() > 0 {
             flags |= ParamInfoFlags::IS_STEPPED;
         }
-        if wrapper::range_shape(&parameter.range).list {
+        if wrapper::range_shape(&parameter.range()).list {
             flags |= ParamInfoFlags::IS_ENUM;
         }
         if index == parameters.bypass_index() {
@@ -105,11 +105,11 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
             id: ClapId::new(parameter.numeric_id()),
             flags,
             cookie: Cookie::empty(),
-            name: parameter.name.as_bytes(),
-            module: parameter.group.as_bytes(),
+            name: parameter.name().as_bytes(),
+            module: parameter.group().as_bytes(),
             min_value: min,
             max_value: max,
-            default_value: parameter.default,
+            default_value: parameter.default(),
         });
     }
 
@@ -129,8 +129,8 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
         let parameters = &self.shared.instance.parameters;
         let (_, parameter) = parameters.by_id(param_id.get()).ok_or(fmt::Error)?;
         writer.write_str(&parameter.text(value))?;
-        if !parameter.unit.is_empty() {
-            write!(writer, " {}", parameter.unit)?;
+        if !parameter.unit().is_empty() {
+            write!(writer, " {}", parameter.unit())?;
         }
         Ok(())
     }

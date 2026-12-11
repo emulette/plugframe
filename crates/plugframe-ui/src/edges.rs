@@ -88,7 +88,7 @@ pub(crate) fn dragged(
     paint_grip(ui, corner);
     let start = ui.data(|data| data.get_temp::<Start>(id))?;
     let mut wanted = start.size + moved?;
-    if let Some((across, down)) = limits.aspect_ratio {
+    if let Some((across, down)) = limits.aspect_ratio() {
         let ratio = across as f32 / down as f32;
         match along {
             Some(axes) if axes == vec2(1.0, 0.0) => wanted.y = wanted.x / ratio,
@@ -101,7 +101,7 @@ pub(crate) fn dragged(
     // A drag past the screen's edge would ask the host in each frame for a size it keeps off the screen, which Logic
     // Pro stalls on: the drag stops at the screen's edge, in the limits' proportions where they have them.
     let wanted = match fit.map(|fit| fit.max(start.size)) {
-        Some(room) if limits.aspect_ratio.is_some() => {
+        Some(room) if limits.aspect_ratio().is_some() => {
             wanted * (room.x / wanted.x).min(room.y / wanted.y).min(1.0)
         }
         Some(room) => wanted.min(room),
@@ -137,11 +137,7 @@ mod tests {
 
     use super::*;
 
-    const LIMITS: ResizeLimits = ResizeLimits {
-        min: (300.0, 200.0),
-        max: (900.0, 600.0),
-        aspect_ratio: None,
-    };
+    const LIMITS: ResizeLimits = ResizeLimits::new((300.0, 200.0), (900.0, 600.0)).unwrap();
 
     /// The size each frame's events drag the edges of an editor of `size` logical pixels at `zoom` to, within `limits` and
     /// the room `fit` the screen leaves, after two frames without events: egui takes the zoom in the first, and finds what
@@ -297,10 +293,7 @@ mod tests {
         let wanted = drag(&LIMITS, Some(vec2(800.0, 450.0)), size, 1.0, &frames);
         assert_eq!(wanted[1], Some(vec2(700.0, 450.0)));
         // The limits' proportions kept: both sides stop as the first reaches its edge.
-        let proportional = ResizeLimits {
-            aspect_ratio: Some((4, 3)),
-            ..LIMITS
-        };
+        let proportional = LIMITS.with_aspect_ratio(4, 3).unwrap();
         let wanted = drag(&proportional, Some(vec2(800.0, 450.0)), size, 1.0, &frames);
         assert_eq!(wanted[1], Some(vec2(600.0, 450.0)));
         // A drag that started larger than the room grows no further, and is not made smaller by it either.
@@ -329,10 +322,7 @@ mod tests {
 
     #[test]
     fn with_the_limits_proportions_an_edge_sets_its_side_and_the_other_follows() {
-        let proportional = ResizeLimits {
-            aspect_ratio: Some((4, 3)),
-            ..LIMITS
-        };
+        let proportional = LIMITS.with_aspect_ratio(4, 3).unwrap();
         let size = vec2(400.0, 300.0);
         let right = pos2(398.0, 100.0);
         let bottom = pos2(100.0, 298.0);

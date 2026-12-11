@@ -172,7 +172,7 @@ pub fn every_parameter_is_listed_in_its_group(format: Format) {
     assert_eq!(listed.len(), ProbeWide::PARAMETERS.len() + bypass);
     for (parameter, (info, _)) in ProbeWide::PARAMETERS.iter().zip(&listed) {
         assert_eq!(info.id, u64::from(parameter.numeric_id()));
-        assert_eq!(info.title, parameter.name);
+        assert_eq!(info.title, parameter.name());
     }
     let hidden_expected = match format {
         Format::Vst3 => VST3_MIDI_PARAMETERS,
@@ -192,7 +192,7 @@ pub fn every_parameter_is_listed_in_its_group(format: Format) {
             innermost.as_deref(),
             Some(format!("Band {}", band_index + 1).as_str()),
             "{}",
-            parameter.id
+            parameter.id()
         );
     }
 }
@@ -227,7 +227,7 @@ pub fn a_saved_state_brings_many_parameters_back(format: Format) {
         assert!(
             (value - distinct(index)).abs() < 1e-6,
             "{}: {value} is not {}",
-            parameter.id,
+            parameter.id(),
             distinct(index)
         );
     }

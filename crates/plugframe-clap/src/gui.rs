@@ -163,7 +163,7 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
         Some(GuiResizeHints {
             can_resize_horizontally: true,
             can_resize_vertically: true,
-            strategy: match limits.aspect_ratio {
+            strategy: match limits.aspect_ratio() {
                 Some((width, height)) => AspectRatioStrategy::Preserve { width, height },
                 None => AspectRatioStrategy::Disregard,
             },
@@ -319,16 +319,8 @@ mod tests {
     use super::*;
     use crate::plugin::Shared;
 
-    const NARROW: ResizeLimits = ResizeLimits {
-        min: (300.0, 200.0),
-        max: (1200.0, 800.0),
-        aspect_ratio: None,
-    };
-    const WIDE: ResizeLimits = ResizeLimits {
-        min: (450.0, 300.0),
-        max: (1200.0, 800.0),
-        aspect_ratio: None,
-    };
+    const NARROW: ResizeLimits = ResizeLimits::new((300.0, 200.0), (1200.0, 800.0)).unwrap();
+    const WIDE: ResizeLimits = ResizeLimits::new((450.0, 300.0), (1200.0, 800.0)).unwrap();
 
     thread_local! {
         /// The limits the editor has now, which the test changes as an editor's frame would.

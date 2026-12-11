@@ -1,9 +1,10 @@
 //! The factory presets as CLAP hosts see them: a preset-discovery factory beside the plugin factory, whose one provider
-//! lists the presets inside the plugin, each by its name as its load key, which stays the preset's as presets are added
-//! or reordered, and the preset-load extension, which loads one by that key on the main thread, as the editor's choice
-//! does, and asks the host to read the values again. A host with its own preset-load extension is told the preset
-//! loaded, or why it did not: no preset at that location has that key, or the plugin refused its state. A plugin
-//! without factory presets has no preset-discovery factory.
+//! lists the presets inside the plugin, each by its name with its id as its load key, which stays the preset's as
+//! presets are added, reordered or renamed, and the preset-load extension, which loads one by that key on the main
+//! thread, as the editor's choice does, and asks the host to read the values again. A key that is no preset's id is
+//! taken as a name, as plugframe 0.2 keyed its presets, so that a session saved then opens the same preset. A host
+//! with its own preset-load extension is told the preset loaded, or why it did not: no preset at that location has
+//! that key, or the plugin refused its state. A plugin without factory presets has no preset-discovery factory.
 
 use std::ffi::{CStr, CString};
 use std::marker::PhantomData;
@@ -133,9 +134,9 @@ impl<'a, P: ClapPlugin> ProviderImpl<'a> for Provider<P> {
         if location != Location::Plugin {
             return Ok(());
         }
-        for name in listed(P::PRESETS)? {
+        for (name, key) in listed(P::PRESETS)? {
             receiver
-                .begin_preset(Some(&name), Some(&name))
+                .begin_preset(Some(&name), Some(&key))
                 .map_err(|_| PluginError::Message(errors::PRESET_REFUSED))?
                 .add_plugin_id(UniversalPluginId::clap(&self.id))
                 .set_flags(Flags::IS_FACTORY_CONTENT);
@@ -144,21 +145,24 @@ impl<'a, P: ClapPlugin> ProviderImpl<'a> for Provider<P> {
     }
 }
 
-/// The name of each preset of `presets`, in order, as the provider lists it: its name and its load key, which no two
-/// presets share.
-fn listed(presets: &[Preset]) -> Result<Vec<CString>, PluginError> {
+/// The name and the load key, its id, of each preset of `presets`, in order, as the provider lists them; no two presets
+/// share either.
+fn listed(presets: &[Preset]) -> Result<Vec<(CString, CString)>, PluginError> {
+    let text =
+        |text: &str| CString::new(text).map_err(|_| PluginError::Message(errors::PRESET_TEXT_NUL));
     presets
         .iter()
-        .map(|preset| {
-            CString::new(preset.name).map_err(|_| PluginError::Message(errors::PRESET_TEXT_NUL))
-        })
+        .map(|preset| Ok((text(preset.name())?, text(preset.id())?)))
         .collect()
 }
 
-/// The index of the preset of `presets` that `load_key` names.
+/// The index of the preset of `presets` whose id `load_key` is, or else whose name it is.
 fn preset_index(presets: &[Preset], load_key: Option<&CStr>) -> Option<usize> {
-    let name = load_key?.to_str().ok()?;
-    presets.iter().position(|preset| preset.name == name)
+    let key = load_key?.to_str().ok()?;
+    presets
+        .iter()
+        .position(|preset| preset.id() == key)
+        .or_else(|| presets.iter().position(|preset| preset.name() == key))
 }
 
 impl<P: ClapPlugin> PluginPresetLoadImpl for MainThread<'_, P> {
@@ -203,33 +207,59 @@ impl<P: ClapPlugin> MainThread<'_, P> {
 mod tests {
     use super::*;
 
-    const PRESETS: [Preset; 2] = [Preset::new("Quiet", &[]), Preset::new("Loud", &[])];
+    const PRESETS: [Preset; 2] = [
+        Preset::new("quiet", "Quiet", &[]),
+        Preset::new("loud", "Loud", &[]),
+    ];
 
     #[test]
-    fn the_provider_lists_the_presets_by_name_in_order() {
-        let names: Vec<String> = listed(&PRESETS)
+    fn the_provider_lists_the_presets_by_name_and_id_in_order() {
+        let listed: Vec<(String, String)> = listed(&PRESETS)
             .into_iter()
             .flatten()
-            .map(|name| name.to_string_lossy().into_owned())
+            .map(|(name, key)| {
+                (
+                    name.to_string_lossy().into_owned(),
+                    key.to_string_lossy().into_owned(),
+                )
+            })
             .collect();
-        assert_eq!(names, ["Quiet", "Loud"]);
+        assert_eq!(
+            listed,
+            [
+                ("Quiet".to_owned(), "quiet".to_owned()),
+                ("Loud".to_owned(), "loud".to_owned())
+            ]
+        );
     }
 
     #[test]
-    fn a_preset_s_load_key_is_its_name_wherever_it_is_listed() {
-        for (index, name) in listed(&PRESETS).into_iter().flatten().enumerate() {
-            assert_eq!(preset_index(&PRESETS, Some(&name)), Some(index));
+    fn a_preset_s_load_key_is_its_id_wherever_it_is_listed_and_whatever_its_name() {
+        for (index, (_, key)) in listed(&PRESETS).into_iter().flatten().enumerate() {
+            assert_eq!(preset_index(&PRESETS, Some(&key)), Some(index));
         }
-        // A preset added before it leaves a kept key naming the same preset.
-        const REORDERED: [Preset; 3] = [
-            Preset::new("Wide", &[]),
-            Preset::new("Loud", &[]),
-            Preset::new("Quiet", &[]),
+        // A preset added before it, and another name, leave a kept key naming the same preset.
+        const LATER: [Preset; 3] = [
+            Preset::new("wide", "Wide", &[]),
+            Preset::new("loud", "Laut", &[]),
+            Preset::new("quiet", "Leise", &[]),
         ];
-        assert_eq!(preset_index(&REORDERED, Some(c"Loud")), Some(1));
+        assert_eq!(preset_index(&LATER, Some(c"loud")), Some(1));
         assert_eq!(preset_index(&PRESETS, Some(c"1")), None);
-        assert_eq!(preset_index(&PRESETS, Some(c"loud")), None);
         assert_eq!(preset_index(&PRESETS, None), None);
+    }
+
+    #[test]
+    fn a_load_key_that_is_no_id_names_the_preset_of_that_name() {
+        // plugframe 0.2 keyed a preset by its name, which a session saved then keeps.
+        assert_eq!(preset_index(&PRESETS, Some(c"Loud")), Some(1));
+        // An id comes first, whichever preset's name the key is.
+        const CROSSED: [Preset; 2] = [
+            Preset::new("loud", "Quiet", &[]),
+            Preset::new("Loud", "Loud", &[]),
+        ];
+        assert_eq!(preset_index(&CROSSED, Some(c"Loud")), Some(1));
+        assert_eq!(preset_index(&CROSSED, Some(c"Quiet")), Some(0));
     }
 
     #[test]
@@ -240,13 +270,13 @@ mod tests {
             let parameters = &main_thread.shared.instance.parameters;
             assert!(
                 main_thread
-                    .load_from_location(Location::Plugin, Some(c"Newer"))
+                    .load_from_location(Location::Plugin, Some(c"newer"))
                     .is_err()
             );
             assert_eq!(parameters.plain(0usize), 0.0);
             assert!(
                 main_thread
-                    .load_from_location(Location::Plugin, Some(c"Plain"))
+                    .load_from_location(Location::Plugin, Some(c"plain"))
                     .is_ok()
             );
             assert_eq!(parameters.plain(0usize), 0.25);
@@ -380,10 +410,10 @@ mod tests {
             )
             .expect(TEST_PANICS);
             for (location, load_key, loads) in [
-                (Location::Plugin, c"Newer", false),
-                (Location::Plugin, c"Older", false),
-                (Location::File { path: c"Plain" }, c"Plain", false),
-                (Location::Plugin, c"Plain", true),
+                (Location::Plugin, c"newer", false),
+                (Location::Plugin, c"older", false),
+                (Location::File { path: c"Plain" }, c"plain", false),
+                (Location::Plugin, c"plain", true),
             ] {
                 assert_eq!(
                     main_thread
@@ -400,15 +430,15 @@ mod tests {
             assert_eq!(
                 *TOLD.lock().expect(TEST_PANICS),
                 [
-                    told(plugin, "", "Newer", Some(errors::PRESET_STATE_REFUSED)),
-                    told(plugin, "", "Older", Some(errors::PRESET_UNKNOWN)),
+                    told(plugin, "", "newer", Some(errors::PRESET_STATE_REFUSED)),
+                    told(plugin, "", "older", Some(errors::PRESET_UNKNOWN)),
                     told(
                         CLAP_PRESET_DISCOVERY_LOCATION_FILE,
                         "Plain",
-                        "Plain",
+                        "plain",
                         Some(errors::PRESET_UNKNOWN)
                     ),
-                    told(plugin, "", "Plain", None),
+                    told(plugin, "", "plain", None),
                 ]
             );
         }

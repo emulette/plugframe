@@ -149,7 +149,7 @@ impl Parameters {
     }
 
     /// The parameter at `index` as hosts list them, an index or a `Param`; the bypass after the plugin's.
-    pub fn info(&self, index: impl Into<usize>) -> Option<&'static Parameter> {
+    pub fn info(&self, index: impl Into<usize>) -> Option<&Parameter> {
         let index = index.into();
         match self.list.get(index) {
             Some(parameter) => Some(parameter),
@@ -186,7 +186,7 @@ impl Parameters {
     }
 
     /// The parameter whose numeric id is `id`, with its index. Allocates nothing.
-    pub fn by_id(&self, id: u32) -> Option<(usize, &'static Parameter)> {
+    pub fn by_id(&self, id: u32) -> Option<(usize, &Parameter)> {
         let index = self.index_of(id)?;
         Some((index, self.list.get(index).unwrap_or(&BYPASS)))
     }

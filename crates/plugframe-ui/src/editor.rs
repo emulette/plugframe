@@ -6,8 +6,9 @@ use std::rc::Rc;
 use egui::{Context, Ui, Vec2};
 use plugframe::{Editor, EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits};
 
+use crate::errors;
 use crate::frame::Frame;
-use crate::scaling::Scaling;
+use crate::scaling::{self, Scaling};
 use crate::standalone::{self, Standalone};
 use crate::waker::Waker;
 use crate::window;
@@ -77,9 +78,17 @@ impl<S> EguiEditor<S> {
     /// reads the zoom with `ctx.zoom_factor()`, for the plugin to keep, and `with_zoom` opens the editor at it; a zoom
     /// the plugin takes back while the editor is open, as Pro Tools' Paste Settings has it do from the editor's own
     /// window, the update asks for with `Frame::scale_to`, and `redraw_when` notices it, as nothing else draws the
-    /// editor for a state whose parameters did not change. `least` and `most` are finite, above 0, and `least` is no
-    /// more than `most`.
+    /// editor for a state whose parameters did not change.
+    ///
+    /// # Panics
+    ///
+    /// If `least` or `most` is not finite or not above 0, or `least` is more than `most`.
     pub fn with_scaling(self, least: f32, most: f32) -> Self {
+        assert!(
+            Scaling::takes_range(least, most),
+            "{}",
+            errors::SCALING_RANGE
+        );
         {
             let mut content = self.content.borrow_mut();
             let scaling = Scaling {
@@ -88,16 +97,19 @@ impl<S> EguiEditor<S> {
                 most,
             };
             content.scaling = Some(scaling);
-            content.resize_limits = Some(scaling.limits());
+            content.resize_limits = scaling.limits();
         }
         self
     }
 
     /// Opens the editor at egui's zoom factor `zoom` (1.5 for 150%), its size the size it was made with times the zoom:
     /// the zoom a plugin kept in its state, so that the first frame draws at it and the host opens the window at its
-    /// size. The update reads the zoom it is at with `ctx.zoom_factor()`, for the plugin to keep. The zoom is finite and
-    /// above 0: a plugin checks the one its state gives as it restores it.
+    /// size. The update reads the zoom it is at with `ctx.zoom_factor()`, for the plugin to keep. A zoom that is not
+    /// finite or not above 0, as a damaged state may give, leaves the editor at the zoom it has.
     pub fn with_zoom(self, zoom: f32) -> Self {
+        if !scaling::takes_zoom(zoom) {
+            return self;
+        }
         {
             let mut content = self.content.borrow_mut();
             content.size = content.size / content.zoom * zoom;
@@ -170,11 +182,12 @@ mod tests {
         );
         assert_eq!(
             scaling.resize_limits(),
-            Some(ResizeLimits {
-                min: (200.0, 150.0),
-                max: (800.0, 600.0),
-                aspect_ratio: Some((400, 300)),
-            })
+            Some(
+                ResizeLimits::new((200.0, 150.0), (800.0, 600.0))
+                    .unwrap()
+                    .with_aspect_ratio(400, 300)
+                    .unwrap()
+            )
         );
         // Opened at a zoom the plugin kept, it opens at its base times the zoom.
         assert_eq!(scaling.with_zoom(2.0).size(), (800.0, 600.0));
@@ -182,15 +195,8 @@ mod tests {
 
     #[test]
     fn limits_set_while_running_are_the_ones_hosts_get() {
-        let made = ResizeLimits {
-            min: (450.0, 280.0),
-            max: (1800.0, 1120.0),
-            aspect_ratio: None,
-        };
-        let doubled = ResizeLimits {
-            min: (900.0, 560.0),
-            ..made
-        };
+        let made = ResizeLimits::new((450.0, 280.0), (1800.0, 1120.0)).unwrap();
+        let doubled = ResizeLimits::new((900.0, 560.0), made.max()).unwrap();
         let resizable = editor(vec2(900.0, 560.0), (), |_, _, _| {}).with_resize_limits(made);
         assert!(resizable.content.borrow_mut().take_limits(doubled));
         assert_eq!(resizable.resize_limits(), Some(doubled));

@@ -237,7 +237,7 @@ impl<P: Vst3Plugin> Shared<P> {
     pub(crate) fn preset_applied(&self, preset: &Preset) {
         let Some(index) = P::PRESETS
             .iter()
-            .position(|factory| factory.name == preset.name && factory.values == preset.values)
+            .position(|factory| factory.id() == preset.id() && factory.values() == preset.values())
         else {
             return;
         };
@@ -860,8 +860,8 @@ mod tests {
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &GAIN;
         const PRESETS: &'static [Preset] = &[
-            Preset::new("Plain", &[("gain", -12.0)]),
-            Preset::new("Newer", &[("gain", 6.0)]),
+            Preset::new("plain", "Plain", &[("gain", -12.0)]),
+            Preset::new("newer", "Newer", &[("gain", 6.0)]),
         ];
         type Processor = Passing;
 
@@ -1038,11 +1038,11 @@ mod tests {
     }
 
     #[test]
-    fn the_editor_s_preset_is_the_factory_one_of_its_name_only_with_its_values() {
+    fn the_editor_s_preset_is_the_factory_one_of_its_id_only_with_its_values() {
         let (component, _, _) = remote();
         component
             .shared
-            .preset_applied(&Preset::new("Newer", &[("gain", 3.0)]));
+            .preset_applied(&Preset::new("newer", "Newer", &[("gain", 3.0)]));
         assert_eq!(component.shared.program(), None);
         component.shared.preset_applied(&Remote::PRESETS[1]);
         assert_eq!(component.shared.program(), Some(1));

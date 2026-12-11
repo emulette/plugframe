@@ -136,7 +136,7 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             };
             if is_program::<P>(id) {
                 let preset = &P::PRESETS[programs::preset_index(P::PRESETS, value_normalized)];
-                strings::copy_utf16(preset.name, string);
+                strings::copy_utf16(preset.name(), string);
                 return kResultOk;
             }
             if Self::is_controller(id) {
@@ -170,7 +170,7 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             if is_program::<P>(id) {
                 return match P::PRESETS
                     .iter()
-                    .position(|preset| preset.name == text.trim())
+                    .position(|preset| preset.name() == text.trim())
                 {
                     Some(index) => {
                         *value_normalized = programs::normalized(P::PRESETS, index);

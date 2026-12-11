@@ -25,9 +25,9 @@ pub(crate) fn info(
     info: &mut ParameterInfo,
 ) {
     info.id = parameter.numeric_id();
-    strings::copy_utf16(parameter.name, &mut info.title);
-    strings::copy_utf16(parameter.short_name, &mut info.shortTitle);
-    strings::copy_utf16(parameter.unit, &mut info.units);
+    strings::copy_utf16(parameter.name(), &mut info.title);
+    strings::copy_utf16(parameter.short_name(), &mut info.shortTitle);
+    strings::copy_utf16(parameter.unit(), &mut info.units);
     info.stepCount = step_count(parameter);
     info.defaultNormalizedValue = parameter.default_normalized();
     info.unitId = parameters.group(index) as i32;
@@ -39,7 +39,7 @@ pub(crate) fn info(
     if index == parameters.bypass_index() {
         flags |= kIsBypass;
     }
-    if plugframe::wrapper::range_shape(&parameter.range).list {
+    if plugframe::wrapper::range_shape(&parameter.range()).list {
         flags |= kIsList;
     }
     info.flags = flags;

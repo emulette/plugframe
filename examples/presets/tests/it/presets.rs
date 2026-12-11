@@ -96,7 +96,7 @@ pub fn a_hosts_preset_holds_the_sound_and_leaves_the_view_out(format: Format) {
         assert!(
             (restored - expected).abs() < 1e-6,
             "{}: {restored} is not {expected}",
-            parameter(param).id
+            parameter(param).id()
         );
     }
     // A CLAP host says a state is a preset's, and the plugin leaves the view out of it. A VST3 host does not say, so

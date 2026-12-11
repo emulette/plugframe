@@ -169,8 +169,8 @@ pub const FINE: Param<i32> = Param::new(&PARAMETERS, 8);
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
 pub const PRESETS: [Preset; 2] = [
-    Preset::new("Quiet", &[("gain", -12.0)]),
-    Preset::new("Look ahead", &[("lookahead", 2.0)]),
+    Preset::new("quiet", "Quiet", &[("gain", -12.0)]),
+    Preset::new("look-ahead", "Look ahead", &[("lookahead", 2.0)]),
 ];
 
 /// How long after the output Echo repeats it.

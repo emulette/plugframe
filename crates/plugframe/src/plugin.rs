@@ -122,8 +122,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// not choose one gets stereo where they have it, or else the first. A plugin that lists none, or one twice, does
     /// not build. A plugin that lists `BUSES` takes those pairs instead, and its `LAYOUTS` are not read.
     const LAYOUTS: &'static [Layout] = &[Layout::Mono, Layout::Stereo];
-    /// The factory presets, which the editor can apply and VST3, CLAP and AU hosts list; none by default. A preset naming an id
-    /// none of the parameters has does not build. A preset's bytes beside its values come from `preset_state`.
+    /// The factory presets, which the editor can apply and VST3, CLAP and AU hosts list; none by default. A preset's
+    /// id, which hosts know it by, never changes. A preset naming a parameter id none of the parameters has, one whose
+    /// id is empty or holds a nul, and two presets of one id or of one name do not build. A preset's bytes beside its
+    /// values come from `preset_state`.
     ///
     /// The steps the check of the presets takes grow with the count of the values they all list, fewest where each
     /// lists its values in the parameters' order. With ids of 14 bytes so listed, 384 presets each setting 487

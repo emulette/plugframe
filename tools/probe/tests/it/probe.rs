@@ -332,7 +332,7 @@ pub fn each_parameter_is_listed_in_its_group(format: Format) {
         let innermost = details
             .groups
             .and_then(|groups| groups.last().map(|group| group.name.clone()));
-        assert_eq!(innermost.as_deref(), Some(group), "{}", parameter.id);
+        assert_eq!(innermost.as_deref(), Some(group), "{}", parameter.id());
     }
 }
 
@@ -632,16 +632,20 @@ pub fn a_parameter_s_text_is_plugframe_s_in_every_format(format: Format) {
             .parameter_text(0, id, normalized)
             .expect(errors::PARAMETER_TEXT);
         // A CLAP host shows the text alone, so CLAP's has the unit; the others' hosts show the unit beside it.
-        let expected = match (format, parameter.unit) {
+        let expected = match (format, parameter.unit()) {
             (Format::Clap, unit) if !unit.is_empty() => format!("{} {unit}", parameter.text(plain)),
             _ => parameter.text(plain),
         };
-        assert_eq!(text, expected, "{}", parameter.id);
+        assert_eq!(text, expected, "{}", parameter.id());
         let read = plugin
             .chain
             .parameter_from_text(0, id, &text)
             .expect(errors::PARAMETER_TEXT);
-        assert!((read - normalized).abs() < 1e-6, "{}: {read}", parameter.id);
+        assert!(
+            (read - normalized).abs() < 1e-6,
+            "{}: {read}",
+            parameter.id()
+        );
     }
 }
 

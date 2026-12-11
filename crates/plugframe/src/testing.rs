@@ -505,7 +505,7 @@ pub enum HostEdit {
     End(usize),
     /// The editor asked to be this wide and this high, in logical pixels.
     Resize(f64, f64),
-    /// The editor set the parameters to the factory preset of this name.
+    /// The editor set the parameters to the factory preset of this id.
     PresetApplied(&'static str),
 }
 
@@ -548,7 +548,7 @@ impl HostEdits for RecordingHost {
     }
 
     fn preset_applied(&self, preset: &Preset) {
-        self.record(HostEdit::PresetApplied(preset.name));
+        self.record(HostEdit::PresetApplied(preset.id()));
     }
 }
 
@@ -706,7 +706,11 @@ mod tests {
         assert_eq!(samples, [1.0; 4]);
     }
 
-    const PRESETS: [Preset; 1] = [Preset::new("Half", &[("gain", 0.5), ("delay", 2.0)])];
+    const PRESETS: [Preset; 1] = [Preset::new(
+        "half",
+        "Half",
+        &[("gain", 0.5), ("delay", 2.0)],
+    )];
 
     /// `Tested`'s processor, its gain starting at a quarter as a user's default preset would set it, with a factory
     /// preset, its latency the delay's, and no state of its own it takes back.
@@ -828,7 +832,7 @@ mod tests {
                 HostEdit::Begin(1),
                 HostEdit::Perform(1, 0.5),
                 HostEdit::End(1),
-                HostEdit::PresetApplied("Half"),
+                HostEdit::PresetApplied("half"),
             ]
         );
         assert!(recording.take().is_empty());
@@ -923,9 +927,9 @@ mod tests {
     }
 
     const SAMPLED: [Preset; 3] = [
-        Preset::new("Kick", &[("gain", 0.5)]),
-        Preset::new("Newer kick", &[("gain", 0.25)]),
-        Preset::new("Plain", &[("gain", 0.75)]),
+        Preset::new("kick", "Kick", &[("gain", 0.5)]),
+        Preset::new("newer-kick", "Newer kick", &[("gain", 0.25)]),
+        Preset::new("plain", "Plain", &[("gain", 0.75)]),
     ];
 
     /// Keeps bytes beside its first two factory presets' values, refuses bytes that start with "newer", as a newer
@@ -1035,7 +1039,7 @@ mod tests {
                 HostEdit::Begin(1),
                 HostEdit::Perform(1, 0.75),
                 HostEdit::End(1),
-                HostEdit::PresetApplied("Kick"),
+                HostEdit::PresetApplied("kick"),
             ],
             "the delay the bytes set is told after the preset's values"
         );
@@ -1043,9 +1047,9 @@ mod tests {
             restored(&host),
             [(b"kick".to_vec(), StateKind::Preset, 0.5)]
         );
-        // A preset of a factory preset's name and other values is not it.
+        // A preset of a factory preset's id and other values is not it.
         host.editor_context()
-            .apply_preset(&Preset::new("Kick", &[("gain", 0.25)]));
+            .apply_preset(&Preset::new("kick", "Kick", &[("gain", 0.25)]));
         assert_eq!(host.parameters().value(GAIN), 0.25);
         assert!(restored(&host).is_empty());
     }

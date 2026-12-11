@@ -1303,8 +1303,8 @@ pub(crate) mod tests {
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &GAIN;
         const PRESETS: &'static [plugframe::Preset] = &[
-            plugframe::Preset::new("Quiet", &[("gain", -12.0)]),
-            plugframe::Preset::new("Newer", &[("gain", 6.0)]),
+            plugframe::Preset::new("quiet", "Quiet", &[("gain", -12.0)]),
+            plugframe::Preset::new("newer", "Newer", &[("gain", 6.0)]),
         ];
         type Processor = Delaying;
 
