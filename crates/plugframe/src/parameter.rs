@@ -232,7 +232,8 @@ impl Taper {
         self.top_label
     }
 
-    /// Whether the taper maps its values: its least below its most, both finite, and its segments as [`Taper::from_segments`] says.
+    /// Whether the taper maps its values: its least below its most, both finite, and its segments as
+    /// [`Taper::from_segments`] says.
     pub(crate) const fn maps(&self) -> bool {
         if !(self.min.is_finite() && self.max.is_finite() && self.min < self.max) {
             return false;
@@ -256,16 +257,16 @@ impl Taper {
         start == 1.0
     }
 
-    /// Whether `plain` is −∞ on the taper: at or below the least of one that has it, compared in `f32` too, as AU and
-    /// AAX hosts keep values, so that a least they give back reads as −∞ though `f32` does not hold it exactly.
+    /// Whether `plain` is −∞ on the taper: at or below the least of one that has it, or the least as `f32` holds it,
+    /// which AU and AAX hosts, keeping values in `f32`, give back for it.
     fn at_negative_infinity(&self, plain: f64) -> bool {
-        self.negative_infinity && (plain <= self.min || plain as f32 <= self.min as f32)
+        self.negative_infinity && (plain <= self.min || plain == f64::from(self.min as f32))
     }
 
-    /// Whether `plain` is the most, compared in `f32` too, so that a most AU and AAX hosts give back reads as the most
-    /// though `f32` does not hold it exactly.
+    /// Whether `plain` is the most: at or above it, or the most as `f32` holds it, which AU and AAX hosts, keeping
+    /// values in `f32`, give back for it.
     fn at_most(&self, plain: f64) -> bool {
-        plain >= self.max || plain as f32 >= self.max as f32
+        plain >= self.max || plain == f64::from(self.max as f32)
     }
 
     /// The plain value of `normalized`, from 0 to 1.
@@ -1036,6 +1037,9 @@ mod tests {
         assert_eq!(parameter.normalized(most), 1.0);
         assert_eq!(parameter.plain(parameter.normalized(most)), 0.7);
         assert_eq!(parameter.text(most), "Auto");
+        // A value only near the most, as a host that keeps `f64` gives, is its own.
+        let near = 0.7 - 1e-12;
+        assert_eq!(parameter.plain(parameter.normalized(near)), 0.6);
     }
 
     #[test]
