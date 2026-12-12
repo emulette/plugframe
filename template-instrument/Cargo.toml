@@ -39,7 +39,7 @@ crate-type = ["lib", "cdylib", "staticlib"]
 workspace = true
 
 # In plugframe's repository the template builds against the crates beside it. A project of its own made from it depends
-# on their releases instead, from 0.2.2, the first with instruments: plugframe = "0.2.2", and so on.
+# on their releases instead: plugframe = "0.3", and so on.
 [dependencies]
 plugframe.workspace = true
 plugframe-clap.workspace = true

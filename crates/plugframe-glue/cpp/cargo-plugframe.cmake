@@ -2,8 +2,8 @@
 # reads otherwise, or lack ones it needs. The build stops, saying what to install, before it builds a wrong bundle.
 # The least cargo-plugframe whose version this glue takes. One at or past it may still be older than the glue, so the
 # values the glue needs are each required too (pf_require_from_cargo_plugframe).
-set(PF_LEAST_CARGO_PLUGFRAME 0.2.0)
-set(PF_INSTALL_CARGO_PLUGFRAME "cargo install cargo-plugframe --version ~0.2 --locked")
+set(PF_LEAST_CARGO_PLUGFRAME 0.3.0)
+set(PF_INSTALL_CARGO_PLUGFRAME "cargo install cargo-plugframe --version ~0.3 --locked")
 if(NOT PF_CARGO_PLUGFRAME_VERSION)
 	message(FATAL_ERROR
 		"this plugframe-glue needs a cargo-plugframe that tells its build its version, which the one running is too "

@@ -23,7 +23,7 @@ Install the two commands the rest of this guide uses: `cargo plugframe`, which b
 `plughost`, which loads them as a host does:
 
 ```sh
-cargo install --locked cargo-plugframe --version ~0.2
+cargo install --locked cargo-plugframe --version ~0.3
 cargo install --locked plughost-cli --version 0.3.2
 ```
 
@@ -38,7 +38,7 @@ cp -R plugframe/template-instrument my-instrument
 Inside the repository the template takes its versions from the workspace around it. Your copy has no workspace, so in
 its `Cargo.toml` give the package a name of your own, replace the `edition.workspace = true`,
 `rust-version.workspace = true` and `license.workspace = true` keys with values of your own, delete `[lints] workspace =
-true`, and replace each workspace dependency with its release, 0.2.2 or later, the first that makes instruments:
+true`, and replace each workspace dependency with its release:
 
 ```toml
 edition = "2024"
@@ -46,11 +46,11 @@ rust-version = "1.99"
 license = "MIT OR Apache-2.0"   # or your own
 
 [dependencies]
-plugframe = "0.2.2"
-plugframe-clap = "0.2.2"
-plugframe-glue = "0.2.2"
-plugframe-ui = "0.2.2"
-plugframe-vst3 = "0.2.2"
+plugframe = "0.3"
+plugframe-clap = "0.3"
+plugframe-glue = "0.3"
+plugframe-ui = "0.3"
+plugframe-vst3 = "0.3"
 ```
 
 ## 3. Make the names, ids and codes your own

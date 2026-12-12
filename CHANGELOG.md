@@ -7,8 +7,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
 Upgrading from 0.2:
 
+- Move every `plugframe` crate and `cargo-plugframe` to 0.3 together: `cargo plugframe aax` builds the C++ of the `plugframe-glue` the plugin depends on, which stops the build under a `cargo-plugframe` older than 0.3. The templates' CI and start guides install `cargo-plugframe` `~0.3`, and a project made from either template depends on `"0.3"`.
 - A `match` on `Range`, `Automation`, `Role`, `ProcessMode`, `StateKind`, `Tail` or `StateError`, or on `plugframe-ui`'s `Item` or `PopupsClosed`, needs a wildcard arm: a plugin that keeps its own bytes in a project alone, as by `match kind { StateKind::Project => …, StateKind::Preset => … }`, writes `if kind == StateKind::Project { … } else { … }`, and one that names each `ProcessMode` or `Role` adds `_ =>` with what it does for a mode or a role it does not know.
 - Make `Transport`, `TimeSignature`, `Timecode`, `FrameRate`, `Saved` and `ParentWindow` with `new` and their `with_*` builders, and read them with the accessor of each field's name: `Transport::new().with_playing(true).with_position(Some(0))` where a test wrote `Transport { playing: true, position: Some(0), ..Transport::default() }`, and `transport.tempo()` where it read `transport.tempo`; `Transport::new()` is the stopped transport `Transport::default()` gives. `TimeSignature::new(6, 8)`, `Timecode::new(rate, start)` and `FrameRate::new(30).with_pulled_down(true).with_drop_frame(true)` make the others, and `ParentWindow::new(handle)`, which is `unsafe` as the handle must be a live view the editor is opened in on the main thread, and `handle()` take the tuple field's place. `Saved::values` and `Saved::plugin` read a decoded state, and `into_parts` takes both. `Settings::from_values` makes settings of ids and values, `iter` gives each id and value and `into_values` takes them, where code read or wrote `settings.values`; their text, `to_text` and `from_text`, is as it was, with `-inf` for a value of −∞.
 - Read a `Parameter` with the accessor of each property's name, `parameter.name()` where code read `parameter.name`; make it with `new` and its `with_*` builders as before. `name`, `short_name`, `unit` and `group` give a `&str` borrowed from the parameter, and `Parameters::info`, `Parameters::by_id` and `EditorContext::parameter` a `&Parameter` borrowed from the parameters, where each gave a `'static` one: keep the `Parameter` itself, which is `Copy`, or the id, which `id()` still gives as `&'static str`, where code kept the borrow.
@@ -408,7 +411,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/emulette/plugframe/releases/tag/v0.3.0
 [0.2.2]: https://github.com/emulette/plugframe/releases/tag/v0.2.2
 [0.2.1]: https://github.com/emulette/plugframe/releases/tag/v0.2.1
 [0.2.0]: https://github.com/emulette/plugframe/releases/tag/v0.2.0
