@@ -138,8 +138,7 @@ fn up(rect: Rect) -> NSRect {
 
 /// The largest size the view of `window` can have on the screen its window is on, in logical pixels: from the window's
 /// top left corner to the right and bottom edges of the screen's visible frame, without the menu bar and the Dock, less
-/// what the window takes around the view; `None` while the view is in no window on a screen, or not yet within its
-/// window's content.
+/// what the window takes around the view; `None` while the view is in no window on a screen.
 pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
     with_view(window, |view| {
         let own = view.window()?;
@@ -151,12 +150,12 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
         let outer = Rect::from_min_size(outer.min, outer.size().min(size(screen.frame().size)));
         let content = down(own.contentRectForFrameRect(frame));
         let in_window = view.convertRect_toView(view.bounds(), None);
-        frame::fit_size(
+        Some(frame::fit_size(
             down(screen.visibleFrame()),
             outer,
             content,
             down(own.convertRectToScreen(in_window)),
-        )
+        ))
     })
     .flatten()
 }

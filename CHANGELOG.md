@@ -51,6 +51,7 @@ Upgrading from 0.2:
 - AU: an instance the host disposes of off the main thread frees the plugin, its editor and what it shares with the editor on the main thread, without waiting for it.
 - `plugframe-ui` on Windows: `dialogs::save_path` given a folder the dialog refuses opens where it would without one, where it returned `None` without asking.
 - `plugframe-ui` on Windows: popups and native menus open where the editor shows their control in a host that gives the editor a scale of its own, other than its monitor's DPI; they were placed at the window's DPI.
+- `plugframe-ui`: `Frame::fit_size` gives a size in a host window smaller than the editor, as REAPER's opens before it grows around the editor or as the user makes it, cutting the editor, where it gave `None` and a zoom asked for meanwhile was not fitted to the screen.
 
 ## [0.2.2] - 2026-12-10
 
