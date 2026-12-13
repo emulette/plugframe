@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 #[non_exhaustive]
 pub enum Notice {
     /// The latency `Plugin::latency` gives changed with the plugin's own state, not a parameter's: the host reads it
-    /// again, and processes with it once it sets processing up again.
+    /// again, and the processing takes it with a new processor (`Plugin::latency`).
     Latency,
     /// The tail `Plugin::tail` gives changed with the plugin's own state, not a parameter's. An AU host is told, and
     /// AAX reads the tail at each AudioSuite render; VST3 has no call that tells it, its host reading the tail when it

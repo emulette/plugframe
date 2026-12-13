@@ -1659,6 +1659,35 @@ mod tests {
     }
 
     #[test]
+    fn a_processor_handed_over_runs_from_the_next_call_with_the_host_s_controllers_started_over() {
+        let synth = active::<Synth>();
+        let modulation = midi::FIRST_ID + 1;
+        let changes = changes(vec![(modulation, vec![(0, 0.75)])]);
+        let mut call = data(0);
+        call.inputParameterChanges = changes.as_ptr();
+        // SAFETY: plain calls on a live component, the data and its changes living for each.
+        let (started, changed) = unsafe {
+            let started = synth.getParamNormalized(modulation);
+            assert_eq!(synth.process(&mut call), kResultOk);
+            (started, synth.getParamNormalized(modulation))
+        };
+        assert_eq!(changed, 0.75);
+        let (made, _) = synth
+            .shared
+            .instance
+            .activate()
+            .expect(errors::TEST_PROCESSOR);
+        synth.shared.audio.hand_over(made);
+        // SAFETY: plain calls on a live component, the data living for the call.
+        let after = unsafe {
+            assert_eq!(synth.process(&mut data(0)), kResultOk);
+            synth.getParamNormalized(modulation)
+        };
+        assert!(!synth.shared.audio.take_handed_over(), "the call took it");
+        assert_eq!(after, started);
+    }
+
+    #[test]
     fn only_a_plugin_that_takes_midi_maps_controllers_and_lists_their_parameters() {
         let synth = ComWrapper::new(Component::<Synth>::new());
         let plain = ComWrapper::new(Component::<Kinds>::new());

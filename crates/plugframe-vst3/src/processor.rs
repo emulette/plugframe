@@ -137,7 +137,7 @@ impl<P: Vst3Plugin> Component<P> {
             )
         };
         incoming.take(changes, events, &self.controllers, |event| {
-            self.audio.push_event(event)
+            self.shared.audio.push_event(event)
         })
     }
 
@@ -153,7 +153,9 @@ impl<P: Vst3Plugin> Component<P> {
         };
         // The bytes of system exclusive data the host is given stay where they are, in the processor's output, until
         // the next process call: the host reads them before it.
-        self.audio.output_events(|sent| events::send(sent, list));
+        self.shared
+            .audio
+            .output_events(|sent| events::send(sent, list));
     }
 }
 
@@ -356,7 +358,7 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
     unsafe fn setProcessing(&self, state: TBool) -> tresult {
         panics::caught(kInternalError, || {
             if state == 0 {
-                self.audio.reset();
+                self.shared.audio.reset();
                 self.restart_incoming();
             }
             kResultOk
@@ -370,6 +372,11 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             }
             // SAFETY: the host passes valid process data for the call, checked not null above.
             let data = unsafe { &mut *data };
+            // A processor made for a new latency takes over between calls; the notes the host gave ids and its
+            // controllers' values end with the processor they played in, as when processing starts.
+            if self.shared.audio.take_handed_over() {
+                self.restart_incoming_now();
+            }
             let parameters = &self.shared.instance.parameters;
             let frames = data.numSamples.max(0) as usize;
             // SAFETY: the host passes valid parameter changes for the call, or null.
@@ -398,7 +405,7 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                 return kResultOk;
             }
             parameters::take_changes(changes, parameters, |index, frame, value| {
-                self.audio.change_at(parameters, index, frame, value);
+                self.shared.audio.change_at(parameters, index, frame, value);
             });
             let mut key = [ptr::null_mut(); MAX_CHANNELS];
             let keys = self.key_channels(data, &mut key);
@@ -445,7 +452,8 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             // overlaps no other and no input but its own, as the same buffer, and the key's channels and an input apart
             // overlap an output only as the same buffer.
             unsafe {
-                self.audio
+                self.shared
+                    .audio
                     .process_host(block, buffers, parameters, transport, mode)
             };
             // The output channels the processor did not write hold whatever the host left in them: they are silence.

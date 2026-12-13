@@ -2,6 +2,7 @@
 //! processing, taken out when it deactivates it, and run for each block in between.
 
 use std::ops::Range;
+use std::sync::atomic::{AtomicPtr, Ordering};
 use std::{ptr, slice, thread};
 
 use atomic_refcell::AtomicRefCell;
@@ -172,21 +173,114 @@ pub unsafe fn process_host<T: Processor>(
 }
 
 /// The processor while the host processes, with its bypass, which the audio thread runs and the main thread puts in and
-/// takes out.
-pub struct AudioSlot<T: Processor>(AtomicRefCell<Option<Bypassable<T>>>);
+/// takes out, or hands over for the audio thread to take between its calls.
+pub struct AudioSlot<T: Processor> {
+    slot: AtomicRefCell<Option<Bypassable<T>>>,
+    /// The processor handed over that the audio thread has yet to take, boxed (`hand_over`); null for none.
+    next: AtomicPtr<Option<Bypassable<T>>>,
+    /// What the audio thread took the place of as it took a processor handed over, boxed, for the main thread to drop;
+    /// null for none.
+    retired: AtomicPtr<Option<Bypassable<T>>>,
+}
 
 impl<T: Processor> Default for AudioSlot<T> {
     fn default() -> Self {
-        Self(AtomicRefCell::new(None))
+        Self {
+            slot: AtomicRefCell::new(None),
+            next: AtomicPtr::new(ptr::null_mut()),
+            retired: AtomicPtr::new(ptr::null_mut()),
+        }
+    }
+}
+
+impl<T: Processor> Drop for AudioSlot<T> {
+    fn drop(&mut self) {
+        self.drop_handed_over();
+    }
+}
+
+/// Drops the boxed processor `boxed` points to, if any.
+///
+/// # Safety
+///
+/// `boxed` is null or a pointer `Box::into_raw` gave that nothing else holds.
+unsafe fn drop_boxed<T: Processor>(boxed: *mut Option<Bypassable<T>>) {
+    if !boxed.is_null() {
+        // SAFETY: the caller passes a pointer from `Box::into_raw` that nothing else holds.
+        drop(unsafe { Box::from_raw(boxed) });
     }
 }
 
 impl<T: Processor> AudioSlot<T> {
-    /// Puts `active` in, or takes it out with `None`, once a process call running now has returned. Hosts are not to
-    /// process while they set processing up, but one that does has its call finished first, rather than a crash. What
-    /// was taken out is dropped here, off the audio thread.
+    /// Puts `active` in, or takes it out with `None`, once a process call running now has returned, and drops what was
+    /// handed over. Hosts are not to process while they set processing up, but one that does has its call finished
+    /// first, rather than a crash. What was taken out is dropped here, off the audio thread.
     pub fn set(&self, active: Option<Bypassable<T>>) {
+        self.drop_handed_over();
         self.once_free(|slot| *slot = active);
+    }
+
+    /// On the main thread, while processing is active: hands `active` over for the audio thread to put in place of the
+    /// processor as its next call starts (`take_handed_over`), so that no call runs part with one and part with the
+    /// other, and the audio thread neither waits nor frees. One handed over before and not yet taken is dropped, as is
+    /// what the audio thread took the place of.
+    pub fn hand_over(&self, active: Bypassable<T>) {
+        let boxed = Box::into_raw(Box::new(Some(active)));
+        // SAFETY: what `next` held came from `Box::into_raw`, and swapping it out leaves it to this thread alone.
+        unsafe { drop_boxed(self.next.swap(boxed, Ordering::AcqRel)) };
+        self.drop_retired();
+    }
+
+    /// On the main thread: drops what the audio thread took the place of as it took a processor handed over.
+    pub fn drop_retired(&self) {
+        // SAFETY: what `retired` held came from `Box::into_raw`, and swapping it out leaves it to this thread alone.
+        unsafe { drop_boxed(self.retired.swap(ptr::null_mut(), Ordering::AcqRel)) };
+    }
+
+    /// Drops the processor handed over and not taken, and what the audio thread took the place of.
+    fn drop_handed_over(&self) {
+        // SAFETY: as in `hand_over`.
+        unsafe { drop_boxed(self.next.swap(ptr::null_mut(), Ordering::AcqRel)) };
+        self.drop_retired();
+    }
+
+    /// On the audio thread, as a call starts: puts the processor handed over (`hand_over`) in place of the one there,
+    /// which ends in its first block the notes the other's output left playing; whether it did. It leaves it waiting
+    /// while the main thread has yet to drop what the last took the place of, or holds the processor, and drops it
+    /// while processing is not active. Allocates and frees nothing.
+    pub fn take_handed_over(&self) -> bool {
+        if !self.retired.load(Ordering::Acquire).is_null()
+            || self.next.load(Ordering::Acquire).is_null()
+        {
+            return false;
+        }
+        let Ok(mut slot) = self.slot.try_borrow_mut() else {
+            return false;
+        };
+        // Taken while the slot is held: `set`, which drops what is handed over, puts its own in after.
+        let next = self.next.swap(ptr::null_mut(), Ordering::AcqRel);
+        if next.is_null() {
+            return false;
+        }
+        // SAFETY: `next` came from `Box::into_raw`, and swapping it out of `next` left it to this thread alone.
+        let taken = unsafe { &mut *next };
+        let swapped = match (slot.as_mut(), taken.as_mut()) {
+            (Some(old), Some(new)) => {
+                new.take_over(old);
+                std::mem::swap(&mut *slot, taken);
+                true
+            }
+            _ => false,
+        };
+        drop(slot);
+        self.retire(next);
+        swapped
+    }
+
+    /// Leaves the boxed processor `boxed` for the main thread to drop. `retired` is null: none but the audio thread
+    /// fills it, after finding it null.
+    fn retire(&self, boxed: *mut Option<Bypassable<T>>) {
+        self.retired.store(boxed, Ordering::Release);
     }
 
     /// Resets what is active, on any thread, once a process call running now on another has returned. Allocates
@@ -203,7 +297,7 @@ impl<T: Processor> AudioSlot<T> {
     /// thread waits for one.
     fn once_free(&self, change: impl FnOnce(&mut Option<Bypassable<T>>)) {
         loop {
-            if let Ok(mut slot) = self.0.try_borrow_mut() {
+            if let Ok(mut slot) = self.slot.try_borrow_mut() {
                 change(&mut slot);
                 return;
             }
@@ -218,7 +312,7 @@ impl<T: Processor> AudioSlot<T> {
     pub fn change_at(&self, parameters: &Parameters, index: usize, frame: usize, normalized: f64) {
         if frame == 0 {
             parameters.set_normalized(index, normalized);
-        } else if let Ok(mut slot) = self.0.try_borrow_mut()
+        } else if let Ok(mut slot) = self.slot.try_borrow_mut()
             && let Some(active) = slot.as_mut()
         {
             active.change_at(parameters, index, frame, normalized);
@@ -230,7 +324,7 @@ impl<T: Processor> AudioSlot<T> {
     /// On the audio thread: sets the parameters as the changes held for the next block say, at once, as
     /// `Bypassable::apply_changes` does, for a call that ends without processing a block. Allocates nothing.
     pub fn apply_changes(&self, parameters: &Parameters) {
-        if let Ok(mut slot) = self.0.try_borrow_mut()
+        if let Ok(mut slot) = self.slot.try_borrow_mut()
             && let Some(active) = slot.as_mut()
         {
             active.apply_changes(parameters);
@@ -241,7 +335,7 @@ impl<T: Processor> AudioSlot<T> {
     /// does, copied out of the host's buffers before the output is written; `None` for a block without a key. Nothing
     /// while processing is not active. Allocates nothing.
     pub fn hold_key(&self, key: Option<&[&[f32]]>) {
-        if let Ok(mut slot) = self.0.try_borrow_mut()
+        if let Ok(mut slot) = self.slot.try_borrow_mut()
             && let Some(active) = slot.as_mut()
         {
             active.hold_key(key);
@@ -258,7 +352,7 @@ impl<T: Processor> AudioSlot<T> {
         transport: Transport,
         mode: ProcessMode,
     ) {
-        match self.0.try_borrow_mut() {
+        match self.slot.try_borrow_mut() {
             Ok(mut slot) => {
                 if let Some(active) = slot.as_mut() {
                     active.process(channels, parameters, transport, mode);
@@ -272,7 +366,7 @@ impl<T: Processor> AudioSlot<T> {
     /// does, where the input has another layout than the output, copied out of the host's buffers before the output is
     /// written; `None` for a block without an input. Nothing while processing is not active. Allocates nothing.
     pub fn hold_input(&self, input: Option<&[&[f32]]>) {
-        if let Ok(mut slot) = self.0.try_borrow_mut()
+        if let Ok(mut slot) = self.slot.try_borrow_mut()
             && let Some(active) = slot.as_mut()
         {
             active.hold_input(input);
@@ -282,7 +376,7 @@ impl<T: Processor> AudioSlot<T> {
     /// On the audio thread: gives the next block the host's `event`, at its offset from the block's first frame, as
     /// `Bypassable::push_event` does; whether it was taken. False while processing is not active. Allocates nothing.
     pub fn push_event(&self, event: Event<'_>) -> bool {
-        if let Ok(mut slot) = self.0.try_borrow_mut()
+        if let Ok(mut slot) = self.slot.try_borrow_mut()
             && let Some(active) = slot.as_mut()
         {
             active.push_event(event)
@@ -303,7 +397,7 @@ impl<T: Processor> AudioSlot<T> {
         transport: Transport,
         mode: ProcessMode,
     ) -> bool {
-        match self.0.try_borrow_mut() {
+        match self.slot.try_borrow_mut() {
             Ok(mut slot) => match slot.as_mut() {
                 Some(active) => {
                     active.process_frames(frames, channels, parameters, transport, mode);
@@ -334,7 +428,7 @@ impl<T: Processor> AudioSlot<T> {
         transport: Transport,
         mode: ProcessMode,
     ) -> bool {
-        match self.0.try_borrow_mut() {
+        match self.slot.try_borrow_mut() {
             Ok(mut slot) => match slot.as_mut() {
                 Some(active) => {
                     // SAFETY: the caller passes buffers as `process_host` takes them.
@@ -364,7 +458,7 @@ impl<T: Processor> AudioSlot<T> {
     /// On the audio thread, after `process_frames`: `read` of the events the block sent, at their offsets from its
     /// first frame (`Bypassable::output_events`); of none while processing is not active, or is being set up.
     pub fn output_events<R>(&self, read: impl FnOnce(Events<'_>) -> R) -> R {
-        match self.0.try_borrow() {
+        match self.slot.try_borrow() {
             Ok(slot) => read(
                 slot.as_ref()
                     .map_or_else(Events::empty, Bypassable::output_events),
@@ -376,7 +470,7 @@ impl<T: Processor> AudioSlot<T> {
     /// On the audio thread, after `process`: how far the processor lowered the gain over the block, in decibels
     /// (`Bypassable::gain_reduction`); 0 while processing is not active, or is being set up.
     pub fn gain_reduction(&self) -> f32 {
-        self.0
+        self.slot
             .try_borrow()
             .ok()
             .and_then(|slot| slot.as_ref().map(Bypassable::gain_reduction))
@@ -442,7 +536,7 @@ mod tests {
             48_000.0,
             false,
         ));
-        let held = slot.0.borrow();
+        let held = slot.slot.borrow();
         let mut samples = [0.5; 8];
         slot.process(
             &mut [&mut samples],
@@ -489,6 +583,59 @@ mod tests {
             ProcessMode::Realtime,
         );
         assert_eq!(samples, [9.0; 8], "once free, the block is processed");
+    }
+
+    #[test]
+    fn a_processor_handed_over_takes_the_place_of_the_one_there_as_a_call_starts() {
+        let parameters = Parameters::new(&LIST);
+        let noting =
+            |parts: &Parts| Bypassable::new(Noting(Arc::clone(parts)), 1, 0, 0, 8, 48_000.0, false);
+        let (first, second, third) = (Parts::default(), Parts::default(), Parts::default());
+        let slot = slot(noting(&first));
+        let play = || {
+            let mut samples = [0.5; 8];
+            slot.process(
+                &mut [&mut samples],
+                &parameters,
+                Transport::default(),
+                ProcessMode::Realtime,
+            );
+        };
+        let calls = |parts: &Parts| parts.lock().expect(crate::errors::TEST_LOCK).len();
+        assert!(!slot.take_handed_over(), "none handed over");
+        slot.hand_over(noting(&second));
+        play();
+        assert_eq!(
+            (calls(&first), calls(&second)),
+            (1, 0),
+            "not until a call starts"
+        );
+        assert!(slot.take_handed_over());
+        play();
+        assert_eq!((calls(&first), calls(&second)), (1, 1));
+        // The next waits until the main thread drops the one taken the place of.
+        slot.hand_over(noting(&third));
+        slot.retire(Box::into_raw(Box::new(None)));
+        assert!(!slot.take_handed_over());
+        slot.drop_retired();
+        assert!(slot.take_handed_over());
+        play();
+        assert_eq!(calls(&third), 1);
+        // One handed over while the main thread holds the processor waits.
+        slot.drop_retired();
+        slot.hand_over(noting(&second));
+        let held = slot.slot.borrow();
+        assert!(!slot.take_handed_over());
+        drop(held);
+        assert!(slot.take_handed_over());
+        play();
+        slot.drop_retired();
+        // Setting processing up drops one handed over.
+        slot.hand_over(noting(&second));
+        slot.set(Some(noting(&first)));
+        assert!(!slot.take_handed_over());
+        play();
+        assert_eq!((calls(&first), calls(&second), calls(&third)), (2, 2, 1));
     }
 
     #[test]

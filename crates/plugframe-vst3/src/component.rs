@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use plugframe::panics;
-use plugframe::wrapper::{AudioSlot, Instance, MainTimer, NOTICE_PERIOD, Restored, Shape};
+use plugframe::wrapper::{Active, AudioSlot, Instance, MainTimer, NOTICE_PERIOD, Restored, Shape};
 use plugframe::{HostEdits, Layout, Notice, Plugin, Preset};
 use vst3::Steinberg::Vst::RestartFlags_::{kLatencyChanged, kParamValuesChanged};
 use vst3::Steinberg::Vst::{
@@ -45,9 +45,14 @@ pub(crate) struct Handler(pub(crate) ComPtr<IComponentHandler>);
 // threads only move the pointer with the component, never call it.
 unsafe impl Send for Handler {}
 
-/// What the component and its editor's view share: the instance, and the host's handler.
+/// What the component and its editor's view share: the instance, the audio thread's side of it, and the host's
+/// handler.
 pub(crate) struct Shared<P: Vst3Plugin> {
     pub(crate) instance: Instance<P>,
+    /// The audio thread's side while processing is active.
+    pub(crate) audio: AudioSlot<<P as Plugin>::Processor>,
+    /// Whether the host has processing active, between `setActive`'s calls; on its UI thread.
+    active: AtomicBool,
     handler: Mutex<Option<Handler>>,
     /// The factory preset chosen last, by the host or the editor, by index; `NO_PROGRAM` before one is chosen or a
     /// state restored.
@@ -85,8 +90,6 @@ impl Default for EventBuses {
 
 pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) shared: Arc<Shared<P>>,
-    /// The audio thread's side while processing is active.
-    pub(crate) audio: AudioSlot<<P as Plugin>::Processor>,
     /// The key input's bus, for a plugin with one.
     pub(crate) key: KeyBus,
     /// The event buses, for a plugin with them.
@@ -165,10 +168,11 @@ impl<P: Vst3Plugin> Component<P> {
         Self {
             shared: Arc::new(Shared {
                 instance: Instance::new(),
+                audio: AudioSlot::default(),
+                active: AtomicBool::new(false),
                 handler: Mutex::new(None),
                 program: AtomicUsize::new(NO_PROGRAM),
             }),
-            audio: AudioSlot::default(),
             key: KeyBus::default(),
             event_buses: EventBuses::default(),
             apart: AtomicBool::new(false),
@@ -224,7 +228,7 @@ impl<P: Vst3Plugin> Shared<P> {
             return;
         }
         self.program.store(index, Ordering::Relaxed);
-        let latency = if self.instance.update_latency() {
+        let latency = if self.update_latency() {
             kLatencyChanged
         } else {
             0
@@ -254,15 +258,17 @@ impl<P: Vst3Plugin> Shared<P> {
             .compare_exchange(NO_PROGRAM, 0, Ordering::Relaxed, Ordering::Relaxed);
     }
 
-    /// On the host's UI thread: tells the host the plugin's notices, and the edits it made through its
-    /// `ParameterEdits`, once it gave its handler, which takes them; before, they wait. A new latency the host takes as
-    /// it sets processing up again; a tail it reads again itself.
+    /// On the host's UI thread: drops the processor the audio thread took a new one's place of, and tells the host
+    /// the plugin's notices, and the edits it made through its `ParameterEdits`, once it gave its handler, which takes
+    /// them; before, they wait. A new latency reaches the processing as `update_latency` says; a tail the host reads
+    /// again itself.
     pub(crate) fn tell_notices(&self) {
+        self.audio.drop_retired();
         let Some(handler) = self.handler() else {
             return;
         };
         let notices = self.instance.take_notices();
-        if notices.contains(Notice::Latency) && self.instance.update_latency() {
+        if notices.contains(Notice::Latency) && self.update_latency() {
             // SAFETY: the host's handler is alive while it is held, and is called on the UI thread.
             unsafe { handler.restartComponent(kLatencyChanged) };
         }
@@ -277,9 +283,57 @@ impl<P: Vst3Plugin> Shared<P> {
 
     /// On the host's UI thread, after a parameter that changes the latency changed: tells the host if it did.
     pub(crate) fn latency_may_have_changed(&self) {
-        if self.instance.update_latency() {
+        if self.update_latency() {
             self.restart(kLatencyChanged);
         }
+    }
+
+    /// On the host's UI thread: notes the latency the parameters give now; whether it changed. While processing is
+    /// active a processor is made with it before the host is told, which the audio thread takes as its next call
+    /// starts, as a host may read the new latency and go on processing without setting processing up again, as REAPER
+    /// does, and would then compensate for a latency the processor does not have. One that cannot be made leaves the
+    /// processor and the latency as they are.
+    fn update_latency(&self) -> bool {
+        if !self.active.load(Ordering::Relaxed) {
+            return self.instance.update_latency();
+        }
+        if !self.instance.latency_changes() {
+            return false;
+        }
+        let told = self.instance.latency();
+        let Some(active) = self.make_processor() else {
+            return false;
+        };
+        self.audio.hand_over(active);
+        self.instance.latency() != told
+    }
+
+    /// The processor for the processing set up; none where the plugin could not make one.
+    fn make_processor(&self) -> Option<Active<P>> {
+        match self.instance.activate() {
+            Ok((active, _latency)) => Some(active),
+            Err(error) => {
+                log::error!("{error}");
+                None
+            }
+        }
+    }
+
+    /// On the host's UI thread, as it turns processing on or off: the processor made for it, or dropped, once a
+    /// process call running now has returned; whether it could be made. Without one, the audio thread processes
+    /// nothing.
+    fn set_active(&self, active: bool) -> bool {
+        self.active.store(false, Ordering::Relaxed);
+        self.audio.set(None);
+        if !active {
+            return true;
+        }
+        let Some(made) = self.make_processor() else {
+            return false;
+        };
+        self.audio.set(Some(made));
+        self.active.store(true, Ordering::Relaxed);
+        true
     }
 
     /// The numeric id of the parameter at `index`.
@@ -518,25 +572,20 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
 
     unsafe fn setActive(&self, state: TBool) -> tresult {
         panics::caught(kInternalError, || {
-            self.audio.set(None);
+            self.shared.set_active(false);
             if state == 0 {
                 return kResultOk;
             }
             // The notes the host gave ids and its controllers' values end with the processing they played in.
             self.restart_incoming();
-            match self.shared.instance.activate() {
-                Ok((active, _latency)) => {
-                    // The buses stay as they are while processing is active.
-                    let buses = self.shared.instance.prepared().bus.buses;
-                    self.apart
-                        .store(buses.input() != buses.output(), Ordering::Relaxed);
-                    self.audio.set(Some(active));
-                    kResultOk
-                }
-                Err(error) => {
-                    log::error!("{error}");
-                    kResultFalse
-                }
+            // The buses stay as they are while processing is active.
+            let buses = self.shared.instance.prepared().bus.buses;
+            self.apart
+                .store(buses.input() != buses.output(), Ordering::Relaxed);
+            if self.shared.set_active(true) {
+                kResultOk
+            } else {
+                kResultFalse
             }
         })
     }
@@ -554,7 +603,7 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
                 Restored::Parameters(plugin) => plugin,
             };
             self.shared.keep_program();
-            let latency = if self.shared.instance.update_latency() {
+            let latency = if self.shared.update_latency() {
                 kLatencyChanged
             } else {
                 0
@@ -706,10 +755,13 @@ mod tests {
         assert_eq!(restored.shared.instance.parameters.plain(0usize), 3.0);
     }
 
-    /// A delay the user sets beside its parameters, which it tells the host of.
+    /// A delay the user sets beside its parameters, which it tells the host of, counting the processors it makes and
+    /// keeping the delay it made the last with.
     struct Delaying {
         notifier: OnceLock<HostNotifier>,
         delay: AtomicU32,
+        made: AtomicU32,
+        made_with: AtomicU32,
     }
 
     impl Plugin for Delaying {
@@ -723,6 +775,8 @@ mod tests {
             Delaying {
                 notifier: OnceLock::new(),
                 delay: AtomicU32::new(0),
+                made: AtomicU32::new(0),
+                made_with: AtomicU32::new(0),
             }
         }
 
@@ -735,12 +789,23 @@ mod tests {
             _setup: &Setup,
             _parameters: &Parameters,
         ) -> Result<Passing, PluginError> {
+            self.made.fetch_add(1, Ordering::Relaxed);
+            let delay = self.delay.load(Ordering::Relaxed);
+            if delay == Self::REFUSED {
+                return Err(errors::TEST_STATE_REFUSED.into());
+            }
+            self.made_with.store(delay, Ordering::Relaxed);
             Ok(Passing)
         }
 
         fn latency(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
             self.delay.load(Ordering::Relaxed)
         }
+    }
+
+    impl Delaying {
+        /// The delay the plugin makes no processor for.
+        const REFUSED: u32 = 999;
     }
 
     impl Vst3Plugin for Delaying {
@@ -797,16 +862,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn notices_wait_for_the_host_s_handler_and_then_reach_it() {
-        let component = Component::<Delaying>::new();
-        let shared = &component.shared;
-        let notifier = shared
-            .instance
-            .plugin
-            .notifier
-            .get()
-            .expect(errors::TEST_PANICS);
+    /// Sets processing up for `component`, in real time.
+    fn set_up(component: &Component<Delaying>) {
         let mut setup = vst3::Steinberg::Vst::ProcessSetup {
             processMode: crate::enums::as_i32(vst3::Steinberg::Vst::ProcessModes_::kRealtime),
             symbolicSampleSize: crate::enums::as_i32(
@@ -817,9 +874,28 @@ mod tests {
         };
         // SAFETY: the setup lives for the call.
         let set_up = unsafe {
-            vst3::Steinberg::Vst::IAudioProcessorTrait::setupProcessing(&component, &mut setup)
+            vst3::Steinberg::Vst::IAudioProcessorTrait::setupProcessing(component, &mut setup)
         };
         assert_eq!(set_up, kResultOk);
+    }
+
+    /// A `Delaying`'s notifier.
+    fn notifier(component: &Component<Delaying>) -> &HostNotifier {
+        component
+            .shared
+            .instance
+            .plugin
+            .notifier
+            .get()
+            .expect(errors::TEST_PANICS)
+    }
+
+    #[test]
+    fn notices_wait_for_the_host_s_handler_and_then_reach_it() {
+        let component = Component::<Delaying>::new();
+        let shared = &component.shared;
+        let notifier = notifier(&component);
+        set_up(&component);
         shared.instance.plugin.delay.store(64, Ordering::Relaxed);
         notifier.notify(Notice::Latency);
         notifier.notify(Notice::State);
@@ -847,6 +923,57 @@ mod tests {
         shared.tell_notices();
         assert_eq!(restarts.load(Ordering::Relaxed), 0, "told once");
         assert!(!dirty.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_new_latency_while_processing_is_active_makes_the_processor_again_with_it() {
+        let component = Component::<Delaying>::new();
+        let shared = &component.shared;
+        let plugin = &shared.instance.plugin;
+        let restarts = Arc::new(AtomicI32::new(0));
+        let handler = ComWrapper::new(Restarts(Arc::clone(&restarts)))
+            .to_com_ptr::<IComponentHandler>()
+            .expect(errors::VST3_INTERFACE);
+        set_up(&component);
+        // SAFETY: the component and the handler are alive for each call.
+        unsafe {
+            assert_eq!(component.setComponentHandler(handler.as_ptr()), kResultOk);
+            assert_eq!(component.setActive(1), kResultOk);
+        }
+        assert_eq!(plugin.made.load(Ordering::Relaxed), 1);
+
+        plugin.delay.store(64, Ordering::Relaxed);
+        notifier(&component).notify(Notice::Latency);
+        shared.tell_notices();
+        assert_eq!(restarts.load(Ordering::Relaxed), kLatencyChanged);
+        assert_eq!(plugin.made.load(Ordering::Relaxed), 2);
+        assert_eq!(plugin.made_with.load(Ordering::Relaxed), 64);
+        // The audio thread takes it as its next call starts, once.
+        assert!(shared.audio.take_handed_over());
+        assert!(!shared.audio.take_handed_over());
+
+        // A processor the plugin cannot make leaves the one there, and the latency the host was told.
+        restarts.store(0, Ordering::Relaxed);
+        plugin.delay.store(Delaying::REFUSED, Ordering::Relaxed);
+        notifier(&component).notify(Notice::Latency);
+        shared.tell_notices();
+        assert_eq!(plugin.made.load(Ordering::Relaxed), 3);
+        assert!(!shared.audio.take_handed_over());
+        assert_eq!(restarts.load(Ordering::Relaxed), 0);
+        assert_eq!(shared.instance.latency(), 64);
+
+        // SAFETY: the component is alive for the call.
+        assert_eq!(unsafe { component.setActive(0) }, kResultOk);
+        restarts.store(0, Ordering::Relaxed);
+        plugin.delay.store(32, Ordering::Relaxed);
+        notifier(&component).notify(Notice::Latency);
+        shared.tell_notices();
+        assert_eq!(restarts.load(Ordering::Relaxed), kLatencyChanged);
+        assert_eq!(
+            plugin.made.load(Ordering::Relaxed),
+            3,
+            "none made while processing is not active"
+        );
     }
 
     /// A gain that keeps its `ParameterEdits`, with a factory preset whose bytes it refuses, as a newer version's.

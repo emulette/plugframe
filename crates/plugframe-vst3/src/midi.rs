@@ -12,8 +12,8 @@
 //! once. A channel mode message, 120 to 127, as All Notes Off, is a command whose value is mostly 0, and each of its
 //! points is an event. The value the host reads back is the one last given the plugin, or the one it set itself since.
 
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
+use std::sync::{PoisonError, TryLockError};
 
 use plugframe::{BYPASS, Message, Parameter, panics};
 use vst3::Steinberg::Vst::ControllerNumbers_::{kAfterTouch, kPitchBend};
@@ -237,6 +237,22 @@ impl<P: Vst3Plugin> Component<P> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .restart();
+        self.restart_controllers();
+    }
+
+    /// On the audio thread, as `restart_incoming` does, without waiting: what another thread holds is left as it is.
+    /// Allocates nothing.
+    pub(crate) fn restart_incoming_now(&self) {
+        match self.incoming.try_lock() {
+            Ok(mut incoming) => incoming.restart(),
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner().restart(),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        self.restart_controllers();
+    }
+
+    /// The values of the MIDI controllers' parameters the host reads back, each at its default.
+    fn restart_controllers(&self) {
         for (index, value) in self.controllers.iter().enumerate() {
             let normalized = id_at(index).map_or(0.0, default_normalized);
             value.store(normalized.to_bits(), Ordering::Relaxed);

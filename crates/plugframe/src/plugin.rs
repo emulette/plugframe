@@ -203,13 +203,16 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// instance is until then.
     fn set_role(&self, _role: Role) {}
 
-    /// The processor for `setup`, starting from `parameters`, made on the main thread before processing starts. Its
+    /// The processor for `setup`, starting from `parameters`, made on the main thread before processing starts, and
+    /// while it runs for a new latency where the format's host does not set processing up again (`latency`). Its
     /// latency is the one `latency` gives as it is made, for the same arguments, and it keeps that latency while it
     /// lives: a latency the plugin's own state changes later is the next processor's.
     ///
     /// # Errors
     ///
-    /// An `Err` when the plugin cannot process with `setup`: plugframe tells the host processing did not start.
+    /// An `Err` when the plugin cannot process with `setup`: plugframe tells the host processing did not start. For a
+    /// new latency while processing runs, a VST3 plugin keeps the processor it has, and the latency the host was told;
+    /// an AU stops processing.
     fn processor(
         &self,
         setup: &Setup,
@@ -218,9 +221,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
 
     /// How many samples the processor made with these arguments lags its input. It may depend on the plugin's own state
     /// beside `parameters`, as a setting `save` keeps or a delay a network measured: a plugin that changes that state so
-    /// that the latency changes tells the host after (`Notice::Latency` through its `HostNotifier`). A VST3 or CLAP host
-    /// processes with the new latency once it sets processing up again, which it does as it is told; for AU, plugframe
-    /// makes the next processor as the host is told. Until then the processor keeps the latency it was made with. A parameter that changes the latency (`Automation::ChangesLatency`) needs no notice.
+    /// that the latency changes tells the host after (`Notice::Latency` through its `HostNotifier`). A CLAP host
+    /// processes with the new latency once it sets processing up again, which it does as it is told; for VST3 and AU,
+    /// whose hosts may read the new latency and go on processing, plugframe makes the next processor as the host is
+    /// told. Until then the processor keeps the latency it was made with. A parameter that changes the latency (`Automation::ChangesLatency`) needs no notice.
     ///
     /// It is the latency of the set-up's mode (`Setup::mode`): a block in another mode (`Block::mode`), as a host
     /// bouncing while it plays in real time gives, does not change it.

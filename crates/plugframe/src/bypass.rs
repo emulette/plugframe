@@ -753,6 +753,16 @@ impl<T: Processor> Bypassable<T> {
         self.tracked = output.len();
     }
 
+    /// Takes the place of `old`, made for the same processing: the notes `old`'s output left playing end as this one's
+    /// first block starts. Allocates nothing.
+    pub(crate) fn take_over(&mut self, old: &mut Self) {
+        old.track_notes();
+        if old.notes.iter().any(|&keys| keys != 0) {
+            self.notes = old.notes;
+            self.release = true;
+        }
+    }
+
     /// Ends each note the output left playing, at `offset`; whether every one ended, as there was room for each.
     fn release_notes(&mut self, offset: usize) -> bool {
         self.track_notes();
@@ -1602,6 +1612,31 @@ mod tests {
                 (3, Message::NoteOn(Note::new(0, 62, 1.0))),
             ]
         );
+    }
+
+    #[test]
+    fn a_processor_that_takes_another_s_place_first_ends_the_notes_it_left_playing() {
+        let parameters = Parameters::new(&LIST);
+        let mut old = echo(0, 8, false);
+        play_events(
+            &mut old,
+            &parameters,
+            4,
+            &[note_on(0, 60), note_on(1, 61), note_off(2, 60)],
+        );
+        let mut new = echo(0, 8, false);
+        new.take_over(&mut old);
+        let sent = play_events(&mut new, &parameters, 4, &[note_on(3, 62)]);
+        assert_eq!(
+            sent,
+            [
+                (0, Message::NoteOff(Note::new(0, 61, 0.0))),
+                (3, Message::NoteOn(Note::new(0, 62, 1.0))),
+            ]
+        );
+        let mut quiet = echo(0, 8, false);
+        quiet.take_over(&mut echo(0, 8, false));
+        assert!(play_events(&mut quiet, &parameters, 4, &[]).is_empty());
     }
 
     #[test]

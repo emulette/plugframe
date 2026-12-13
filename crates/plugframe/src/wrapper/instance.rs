@@ -299,7 +299,8 @@ impl<P: Plugin> Instance<P> {
     ///
     /// # Errors
     ///
-    /// An `Err` when processing was not set up, or the plugin's `Err` from `Plugin::processor`.
+    /// An `Err` when processing was not set up, or the plugin's `Err` from `Plugin::processor`; the latency the host
+    /// was last told then stays as it was.
     pub fn activate(&self) -> Result<(Active<P>, u32), PluginError> {
         let prepared = self.prepared();
         let setup = prepared.setup().ok_or(errors::PROCESSING_NOT_SET_UP)?;
@@ -307,8 +308,8 @@ impl<P: Plugin> Instance<P> {
         // The processor and its latency from the same values: a host or the editor may change them meanwhile.
         let parameters = self.parameters.snapshot();
         let latency = self.plugin.latency(&setup, &parameters);
-        self.configured.tell_latency(latency);
         let processor = self.plugin.processor(&setup, &parameters)?;
+        self.configured.tell_latency(latency);
         let mut active = Bypassable::new(
             processor,
             buses.output().map_or(0, Layout::channels),
