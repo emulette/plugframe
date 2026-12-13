@@ -21,6 +21,13 @@ const GENERATOR: [&str; 2] = ["-G", "Xcode"];
 #[cfg(windows)]
 const GENERATOR: [&str; 2] = ["-A", "x64"];
 
+/// The macOS the validator is built for: 12.0, which Xcode builds for from Xcode 14 on. The SDK's own default, 10.13,
+/// is older than recent Xcode builds for.
+#[cfg(target_os = "macos")]
+const PLATFORM: &[&str] = &["-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0"];
+#[cfg(windows)]
+const PLATFORM: &[&str] = &[];
+
 /// Runs the validator on `bundle`; an error unless every test passes.
 pub(crate) fn validate(package: &Package, bundle: &Path) -> Result<(), String> {
     if !bundle.exists() {
@@ -79,6 +86,7 @@ fn build(package: &Package) -> Result<PathBuf, String> {
             .arg("-B")
             .arg(sdk.join("build"))
             .args(GENERATOR)
+            .args(PLATFORM)
             .args([
                 "-DSMTG_ENABLE_VSTGUI_SUPPORT=OFF",
                 "-DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF",
