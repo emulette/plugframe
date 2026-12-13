@@ -109,7 +109,7 @@ const STEMS: [Stem; 13] = [
 ];
 
 /// The AAX stem format of the layout numbered `layout`; 0 for none.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub extern "C" fn plugframe_aax_stem(layout: u32) -> u32 {
     layout::layout(layout)
         .and_then(|layout| STEMS.iter().find(|stem| stem.layout == layout))
@@ -122,7 +122,7 @@ pub extern "C" fn plugframe_aax_stem(layout: u32) -> u32 {
 /// # Safety
 ///
 /// `order` holds `PF_MAX_CHANNELS` writable indices.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_aax_layout(stem: u32, order: *mut u32) -> u32 {
     panics::caught(PF_LAYOUT_NONE, || {
         let Some((layout, channels)) = stem_layout(stem) else {

@@ -82,7 +82,7 @@ pub(crate) unsafe fn write_buses(
 }
 
 /// The channels of the layout numbered `layout`; 0 for none.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub extern "C" fn plugframe_layout_channels(layout: u32) -> u32 {
     self::layout(layout).map_or(0, |layout| layout.channels() as u32)
 }
@@ -297,7 +297,7 @@ fn au_layout(labels: &[u32]) -> Option<(Layout, [usize; MAX_CHANNELS])> {
 /// # Safety
 ///
 /// `tags` is null or holds `capacity` writable tags.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_au_tags(layout: u32, tags: *mut u32, capacity: u32) -> u32 {
     panics::caught(0, || {
         let Some(au) =
@@ -322,7 +322,7 @@ pub unsafe extern "C" fn plugframe_au_tags(layout: u32, tags: *mut u32, capacity
 /// # Safety
 ///
 /// `labels` holds `count` labels; `order` holds `PF_MAX_CHANNELS` writable indices.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_au_layout(
     labels: *const u32,
     count: u32,

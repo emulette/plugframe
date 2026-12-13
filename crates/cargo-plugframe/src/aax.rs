@@ -250,6 +250,14 @@ pub(crate) fn build(
             .args(["--config", "Release", "--parallel"]),
         errors::AAX_NOT_BUILT,
     )?;
+    #[cfg(target_os = "macos")]
+    bundle::strip_locals(
+        &bundle::binary(
+            package,
+            &bundles.join(format!("{}.aaxplugin", package.bundle_name)),
+        ),
+        build,
+    )?;
     let notice = fs::read_to_string(sdk.join("LICENSE.txt"))
         .map_err(|error| format!("{}: {error}", errors::AAX_NOTICE_NOT_COPIED))?;
     fs::create_dir_all(&resources)

@@ -99,6 +99,7 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Strin
             .args(["--config", "Release", "--parallel"]),
         errors::AU_NOT_BUILT,
     )?;
+    bundle::strip_locals(&bundle::binary(package, &bundle), build)?;
     bundle::copy_resources(package, &bundle.join("Contents").join("Resources"))?;
     command::run(
         Command::new("codesign")

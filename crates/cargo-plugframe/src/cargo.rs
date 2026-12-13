@@ -3,13 +3,22 @@
 use std::env;
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
 use crate::errors;
 use crate::package::Package;
+
+/// What the build of a VST3 or CLAP bundle sets, which plugframe-glue's build script reads to leave its C ABI out.
+const BUNDLE: &str = "PLUGFRAME_BUNDLE";
+
+/// What has rustc write the paths `remaps` names in place of the folders' only where the code names them.
+const MACRO_SCOPE: &str = "--remap-path-scope=macro";
+
+/// The separator of the flags `CARGO_ENCODED_RUSTFLAGS` holds.
+const ENCODED_SEPARATOR: &str = "\u{1f}";
 
 /// The cargo that ran cargo-plugframe, or the one on the path.
 pub(crate) fn program() -> OsString {
@@ -27,12 +36,14 @@ pub(crate) struct Build {
     pub(crate) locked: bool,
 }
 
-/// Builds the package's library as `build` says; returns the path of its dynamic library.
+/// Builds the package's library as `build` says, for a VST3 or CLAP bundle: without plugframe-glue's C ABI, which
+/// the bundle takes nothing of. Returns the path of its dynamic library.
 pub(crate) fn build_library(package: &Package, build: &Build) -> Result<PathBuf, String> {
     built(
         package,
         build,
         &format!("{DLL_PREFIX}{}{DLL_SUFFIX}", package.library),
+        true,
     )
 }
 
@@ -42,13 +53,41 @@ pub(crate) fn build_static_library(package: &Package, build: &Build) -> Result<P
     let name = format!("lib{}.a", package.library);
     #[cfg(windows)]
     let name = format!("{}.lib", package.library);
-    built(package, build, &name)
+    built(package, build, &name, false)
 }
 
-/// Builds the package's library; returns the file named `name` cargo says it built of it, wherever the build's target
-/// and profile put it. Cargo's diagnostics go to the terminal as they come.
-fn built(package: &Package, build: &Build, name: &str) -> Result<PathBuf, String> {
+/// Builds the package's library, for a VST3 or CLAP bundle as `bundle` says; returns the file named `name` cargo says
+/// it built of it, wherever the build's target and profile put it. The paths of the sources it writes in the library
+/// are of the workspace and of cargo's home folder no more (`remaps`): in a release build all of them, in a
+/// development build those its code names, as a panic's location, its debug information left for a debugger to find
+/// the sources by. Cargo's diagnostics go to the terminal as they come.
+fn built(package: &Package, build: &Build, name: &str, bundle: bool) -> Result<PathBuf, String> {
     let mut command = Command::new(program());
+    if bundle {
+        command.env(BUNDLE, "1");
+    } else {
+        command.env_remove(BUNDLE);
+    }
+    let mut flags = remaps(&package.workspace_root, cargo_home().as_deref());
+    if !build.release {
+        flags.push(MACRO_SCOPE.to_owned());
+    }
+    match with_rustflags(
+        env::var_os("CARGO_ENCODED_RUSTFLAGS"),
+        env::var_os("RUSTFLAGS"),
+        env::var_os("CARGO_BUILD_RUSTFLAGS"),
+        &flags,
+    ) {
+        Rustflags::Encoded(encoded) => {
+            command.env("CARGO_ENCODED_RUSTFLAGS", encoded);
+        }
+        Rustflags::Build(flags) => {
+            command.env("CARGO_BUILD_RUSTFLAGS", flags);
+        }
+        Rustflags::Config(config) => {
+            command.args(["--config", &config]);
+        }
+    }
     command
         .args([
             "build",
@@ -86,4 +125,171 @@ fn built(package: &Package, build: &Build, name: &str) -> Result<PathBuf, String
         .filter_map(|file| file.as_str().map(PathBuf::from))
         .find(|file| file.file_name().is_some_and(|file_name| file_name == name))
         .ok_or_else(|| format!("{}: {name}", errors::LIBRARY_NOT_BUILT))
+}
+
+/// Cargo's home folder: `CARGO_HOME`, from the current folder if it is relative, or `.cargo` in the user's home
+/// folder.
+fn cargo_home() -> Option<PathBuf> {
+    if let Some(home) = env::var_os("CARGO_HOME").filter(|home| !home.is_empty()) {
+        return std::path::absolute(home).ok();
+    }
+    let user = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    env::var_os(user)
+        .filter(|home| !home.is_empty())
+        .map(|home| PathBuf::from(home).join(".cargo"))
+}
+
+/// The flags that write the paths of the sources in cargo's home folder from `cargo` on, and those in the workspace
+/// from `.` on, in place of the folders on the machine that builds: the latter last, which rustc takes where both
+/// match.
+fn remaps(workspace: &Path, cargo_home: Option<&Path>) -> Vec<String> {
+    cargo_home
+        .map(|home| (home, "cargo"))
+        .into_iter()
+        .chain([(workspace, ".")])
+        .map(|(from, to)| format!("--remap-path-prefix={}={to}", from.to_string_lossy()))
+        .collect()
+}
+
+/// How the build is given flags of rustc's besides those the user gives.
+#[derive(Debug, PartialEq)]
+enum Rustflags {
+    /// `CARGO_ENCODED_RUSTFLAGS` as it is to be: the others, then the user's flags of it or of `RUSTFLAGS`, either of
+    /// which takes the place of every flag the configuration gives. The user's come last, so that rustc takes a remap
+    /// of the user's over the others where both match.
+    Encoded(OsString),
+    /// `CARGO_BUILD_RUSTFLAGS` as it is to be: the user's, then the others, split at spaces, which cargo puts after
+    /// the configuration's `build.rustflags`, whether it gives them as an array or as a string.
+    Build(OsString),
+    /// A `--config` that gives the others as `build.rustflags`, for flags with spaces in them: cargo puts them after
+    /// those of the configuration, and refuses a configuration that gives `build.rustflags` as a string.
+    Config(String),
+}
+
+/// How the build is given `flags` beside the user's `CARGO_ENCODED_RUSTFLAGS`, `RUSTFLAGS` and
+/// `CARGO_BUILD_RUSTFLAGS`, of which cargo reads the first it is given. A configuration that sets
+/// `target.<triple>.rustflags` takes the place of `build.rustflags`, and of the latter two's flags.
+fn with_rustflags(
+    encoded: Option<OsString>,
+    plain: Option<OsString>,
+    build: Option<OsString>,
+    flags: &[String],
+) -> Rustflags {
+    let given = match (encoded, plain) {
+        (Some(encoded), _) => encoded,
+        (None, Some(plain)) => {
+            let plain = plain.to_string_lossy().into_owned();
+            plain
+                .split(' ')
+                .filter(|flag| !flag.is_empty())
+                .collect::<Vec<_>>()
+                .join(ENCODED_SEPARATOR)
+                .into()
+        }
+        (None, None) if flags.iter().any(|flag| flag.contains(char::is_whitespace)) => {
+            let quoted: Vec<String> = flags.iter().map(|flag| toml_string(flag)).collect();
+            return Rustflags::Config(format!("build.rustflags=[{}]", quoted.join(", ")));
+        }
+        (None, None) => {
+            let mut all = build.unwrap_or_default();
+            for flag in flags {
+                if !all.is_empty() {
+                    all.push(" ");
+                }
+                all.push(flag);
+            }
+            return Rustflags::Build(all);
+        }
+    };
+    let mut all = OsString::from(flags.join(ENCODED_SEPARATOR));
+    if !given.is_empty() {
+        if !all.is_empty() {
+            all.push(ENCODED_SEPARATOR);
+        }
+        all.push(given);
+    }
+    Rustflags::Encoded(all)
+}
+
+/// `text` as a TOML basic string.
+fn toml_string(text: &str) -> String {
+    let mut quoted = String::from('"');
+    for character in text.chars() {
+        match character {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            character if character.is_control() => {
+                quoted.push_str(&format!("\\u{:04X}", u32::from(character)));
+            }
+            character => quoted.push(character),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FLAGS: [&str; 2] = ["--remap-path-prefix=/h=cargo", "--remap-path-prefix=/w=."];
+
+    fn flags() -> Vec<String> {
+        FLAGS.map(str::to_owned).to_vec()
+    }
+
+    #[test]
+    fn the_sources_paths_are_written_from_cargo_and_the_workspace_on() {
+        assert_eq!(
+            remaps(Path::new("/w"), Some(Path::new("/h"))),
+            flags(),
+            "the workspace's last, which rustc takes where both match"
+        );
+        assert_eq!(remaps(Path::new("/w"), None), ["--remap-path-prefix=/w=."]);
+    }
+
+    #[test]
+    fn the_flags_go_where_cargo_reads_them_before_the_user_s_remaps() {
+        assert_eq!(
+            with_rustflags(None, None, None, &flags()),
+            Rustflags::Build(FLAGS.join(" ").into())
+        );
+        assert_eq!(
+            with_rustflags(None, None, Some("-Cdebuginfo=1".into()), &flags()),
+            Rustflags::Build(format!("-Cdebuginfo=1 {}", FLAGS.join(" ")).into()),
+            "the user's CARGO_BUILD_RUSTFLAGS kept"
+        );
+        assert_eq!(
+            with_rustflags(None, None, None, &["--remap-path-prefix=/a b=.".to_owned()]),
+            Rustflags::Config(r#"build.rustflags=["--remap-path-prefix=/a b=."]"#.to_owned()),
+            "a flag with a space, which CARGO_BUILD_RUSTFLAGS would split"
+        );
+        let encoded = |flags: &[&str]| Rustflags::Encoded(flags.join("\u{1f}").into());
+        assert_eq!(
+            with_rustflags(None, Some(" -C  target-cpu=native ".into()), None, &flags()),
+            encoded(&[FLAGS[0], FLAGS[1], "-C", "target-cpu=native"])
+        );
+        assert_eq!(
+            with_rustflags(
+                Some("-Cdebuginfo=1\u{1f}-C\u{1f}a b".into()),
+                Some("-Cignored".into()),
+                None,
+                &flags()
+            ),
+            encoded(&[FLAGS[0], FLAGS[1], "-Cdebuginfo=1", "-C", "a b"]),
+            "the encoded flags are cargo's, the plain ones not"
+        );
+        assert_eq!(
+            with_rustflags(Some("".into()), None, None, &flags()),
+            encoded(&FLAGS)
+        );
+    }
+
+    #[test]
+    fn a_path_is_quoted_as_toml_reads_it_back() {
+        assert_eq!(
+            toml_string(r#"--remap-path-prefix=C:\a "b"=."#),
+            r#""--remap-path-prefix=C:\\a \"b\"=.""#
+        );
+    }
 }

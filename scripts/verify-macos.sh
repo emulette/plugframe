@@ -2,8 +2,9 @@
 # macOS counterpart of verify-windows.ps1: installs plughost's command, which checks the bundles and is the helper the
 # bundle tests load them with, builds the probes' bundles (the AU and, given the AAX SDK, the AAX among them) and the
 # examples' VST3, CLAP and AU bundles, runs the format validators on the probes' and `plughost check` on all of them,
-# builds the editor without egui's fonts, then every test, formatting, Clippy, documentation and dependency check. Stops
-# at the first failure, and at a warning of `plughost check`.
+# checks the exports, local symbols and paths of their binaries, builds the editor without egui's fonts, then every
+# test, formatting, Clippy, documentation and dependency check. Stops at the first failure, and at a warning of
+# `plughost check`.
 #
 # The format validators take the probes, each of which takes its own path through the formats, an effect's with every
 # feature, an instrument's, a MIDI effect's and a MIDI-controlled effect's, and leave out the examples and the
@@ -20,7 +21,7 @@ case "${1-}" in
         exit 2
         ;;
 esac
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
 run() {
     echo "> $*"
@@ -31,6 +32,67 @@ plughost_version=0.4.0
 plughost=target/plughost/bin/plughost
 check() {
     run python3 scripts/plughost_check.py "$plughost" "$@"
+}
+# The binaries of a plugin's bundles as `cargo plugframe` builds them: the VST3 and CLAP binary exports the formats'
+# entry points alone, the AU's its factory alone and the AAX's the ACF entry points alone, and no string of theirs
+# holds the path of the workspace or of cargo's home folder, nor the install name of the VST3 and CLAP binary. Built
+# for a release, no byte of theirs holds the paths either, and the AU's and the AAX's have no local symbol, which a
+# development build keeps for a debugger with its debug map.
+cargo_home=$(cd "${CARGO_HOME:-$HOME/.cargo}" && pwd -P)
+binary() {
+    base=${1##*/}
+    file="$1/Contents/MacOS/${base%.*}"
+    if [ ! -f "$file" ]; then
+        echo "$1 has no binary $file" >&2
+        exit 1
+    fi
+}
+exports() {
+    binary "$1"
+    shift
+    exported=$(nm -gU "$file" | awk '{ print $NF }' | sort | tr '\n' ' ')
+    expected=$(printf '%s\n' "$@" | sort | tr '\n' ' ')
+    if [ "$exported" != "$expected" ]; then
+        echo "$file exports $exported, where it is to export $expected" >&2
+        exit 1
+    fi
+}
+no_locals() {
+    binary "$1"
+    nm -U "$file" > target/symbols.txt
+    locals=$(awk '$2 ~ /^[a-z]$/' target/symbols.txt | wc -l | tr -d ' ')
+    if [ "$locals" != 0 ]; then
+        echo "$file has $locals local symbols" >&2
+        exit 1
+    fi
+}
+no_paths() {
+    binary "$1"
+    strings -a "$file" > target/strings.txt
+    otool -D "$file" | tail -n +2 >> target/strings.txt
+    if grep -qF -e "$root" -e "$cargo_home" target/strings.txt; then
+        echo "$file holds the path of the workspace or of cargo's home folder" >&2
+        exit 1
+    fi
+}
+no_bytes_of_paths() {
+    binary "$1"
+    if LC_ALL=C grep -aqF -e "$root" -e "$cargo_home" "$file"; then
+        echo "$file holds the path of the workspace or of cargo's home folder" >&2
+        exit 1
+    fi
+}
+hygienic() {
+    name=$1
+    echo "> the exports and paths of $name's binaries"
+    for bundle in "target/bundles/$name.vst3" "target/bundles/$name.clap"; do
+        exports "$bundle" _GetPluginFactory _bundleEntry _bundleExit _clap_entry
+        no_paths "$bundle"
+    done
+    if [ "${2-}" != --no-au ]; then
+        exports "target/bundles/$name.component" _PF_AUFactory
+        no_paths "target/bundles/$name.component"
+    fi
 }
 if ! $examples_only; then
     run cargo install --locked --quiet plughost-cli --version "$plughost_version" --root target/plughost
@@ -43,6 +105,7 @@ if ! $examples_only; then
     run cargo run --locked --package cargo-plugframe -- au --package plugframe-probe
     run cargo run --locked --package cargo-plugframe -- validate-au --package plugframe-probe
     check "target/bundles/$probe.component"
+    hygienic "$probe"
     # The MIDI effect, instrument and MIDI-controlled effect probes, each package and its bundles' name.
     for other in \
         "plugframe-probe-midi:plugframe Probe MIDI" \
@@ -61,9 +124,11 @@ if ! $examples_only; then
         else
             check "target/bundles/$name.component"
         fi
+        hygienic "$name"
     done
     # The AAX SDK is the developer's own download from Avid; without it the AAX builds are left out.
     if [ -n "${AAX_SDK_DIR:-}" ]; then
+        rm -rf target/bundles/*.aaxplugin
         run cargo run --locked --package cargo-plugframe -- aax --package plugframe-probe
         run cargo run --locked --package cargo-plugframe -- aax --package plugframe-probe-midi
         run cargo run --locked --package cargo-plugframe -- aax --package plugframe-probe-instrument
@@ -73,6 +138,12 @@ if ! $examples_only; then
         run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-lookahead
         run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-synth
         run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-chords
+        echo "> the exports and paths of the AAX binaries"
+        for bundle in target/bundles/*.aaxplugin; do
+            exports "$bundle" _ACFCanUnloadNow _ACFGetClassFactory _ACFGetSDKVersion _ACFRegisterComponent \
+                _ACFRegisterPlugin _ACFShutdown _ACFStartup
+            no_paths "$bundle"
+        done
     else
         echo "AAX_SDK_DIR is unset: skipping the AAX builds"
     fi
@@ -107,6 +178,7 @@ for example in \
         run cargo run --locked --package cargo-plugframe -- au --package "$package"
         check "target/bundles/$name.component"
     fi
+    hygienic "$name"
 done
 # The MIDI effect: its VST3 and CLAP bundles, which its own tests load with the synth's and `plughost check` checks by
 # the events they send, or with --examples those and its AU, a MIDI processor, validated.
@@ -121,6 +193,27 @@ if $examples_only; then
     run cargo run --locked --package cargo-plugframe -- validate-au --package plugframe-example-chords
     exit 0
 fi
+hygienic "plugframe Chords" --no-au
+# A release build of an example's bundles, AAX among them given the SDK, as a plugin ships them.
+run cargo run --locked --package cargo-plugframe -- bundle --release --package plugframe-example-gain
+run cargo run --locked --package cargo-plugframe -- au --release --package plugframe-example-gain
+hygienic "plugframe Gain"
+echo "> the bytes and local symbols of plugframe Gain's release binaries"
+release_bundles="target/bundles/plugframe Gain.vst3:target/bundles/plugframe Gain.clap:target/bundles/plugframe Gain.component"
+if [ -n "${AAX_SDK_DIR:-}" ]; then
+    run cargo run --locked --package cargo-plugframe -- aax --release --package plugframe-example-gain
+    release_bundles="$release_bundles:target/bundles/plugframe Gain.aaxplugin"
+fi
+old_ifs=$IFS
+IFS=:
+for bundle in $release_bundles; do
+    IFS=$old_ifs
+    no_bytes_of_paths "$bundle"
+    case "$bundle" in
+        *.component | *.aaxplugin) no_locals "$bundle" ;;
+    esac
+done
+IFS=$old_ifs
 # The editor without egui's fonts, as a plugin that sets its own builds it.
 run cargo clippy --package plugframe-ui --no-default-features --all-targets --locked -- -D warnings
 run cargo test --workspace --locked

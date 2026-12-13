@@ -44,6 +44,12 @@ math(EXPR PF_AAX_VERSION
 	"(${PROJECT_VERSION_MAJOR} << 16) | (${PROJECT_VERSION_MINOR} << 8) | ${PROJECT_VERSION_PATCH}")
 configure_file(PF_AAX_Config.h.in PF_AAX_Config.h @ONLY)
 
+# The files the SDK's and the glue's code names, as its assertions do, from those folders on, not from where they are on
+# the machine that builds.
+if(APPLE)
+	get_filename_component(PF_GLUE_REAL_DIR ${PF_GLUE_DIR} REALPATH)
+	add_compile_options("-fmacro-prefix-map=${AAX_SDK_DIR}=AAX_SDK" "-fmacro-prefix-map=${PF_GLUE_REAL_DIR}=plugframe-glue")
+endif()
 set(AAX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory(${AAX_SDK_DIR} aax_sdk EXCLUDE_FROM_ALL)
 include(${AAX_SDK_DIR}/cmake/AAX_SDKFunctions.cmake)
@@ -101,6 +107,13 @@ target_sources(PlugframeAAX PRIVATE
 	PF_AAX_Parameters.cpp
 )
 target_include_directories(PlugframeAAX PRIVATE ${PF_GLUE_DIR}/include ${CMAKE_CURRENT_BINARY_DIR})
+# Pro Tools calls only the ACF entry points; the Rust library's and the SDK's other symbols stay inside the bundle.
+if(APPLE)
+	foreach(entry ACFRegisterPlugin ACFRegisterComponent ACFGetClassFactory ACFCanUnloadNow ACFStartup ACFShutdown
+	              ACFGetSDKVersion)
+		target_link_options(PlugframeAAX PRIVATE "LINKER:-exported_symbol,_${entry}")
+	endforeach()
+endif()
 target_link_libraries(PlugframeAAX PRIVATE
 	AAX_SDK::AAX_CMonolithicParameters
 	${PF_RUST_LIBRARY}

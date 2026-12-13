@@ -1,9 +1,9 @@
 #requires -Version 7.0
 # Windows counterpart of verify-macos.sh: installs plughost's command, the helper the bundle tests load the bundles
-# with, builds the probes' bundles (and, given the AAX SDK, their AAX) and the examples' VST3 and CLAP bundles, which the
-# tests load, builds the editor without egui's fonts, then every test and Clippy check. The format validators,
-# `plughost check`, formatting, documentation and the dependency check are the macOS script's alone. Stops at the first
-# failure.
+# with, builds the probes' bundles (and, given the AAX SDK, their AAX) and the examples' VST3 and CLAP bundles, which
+# the tests load, checks that their VST3 and CLAP libraries export the formats' entry points alone, builds the editor
+# without egui's fonts, then every test and Clippy check. The format validators, `plughost check`, formatting,
+# documentation and the dependency check are the macOS script's alone. Stops at the first failure.
 #
 # -Examples runs the format validators on the probes', the examples' and the templates' bundles, and nothing else: the
 # local check before a release.
@@ -52,6 +52,20 @@ try {
         if ($package -notlike 'plugframe-template*') {
             Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package)
         }
+    }
+    # The library each VST3 and CLAP bundle holds exports the formats' entry points alone, as dumpbin, of Visual
+    # Studio's C++ tools, lists them.
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+    if (-not $dumpbin) { throw "dumpbin is not found: install Visual Studio's C++ tools" }
+    $entryPoints = (@('GetPluginFactory', 'InitDll', 'ExitDll', 'clap_entry') | Sort-Object) -join ' '
+    foreach ($library in Get-ChildItem 'target/bundles' -Filter '*.clap' -File) {
+        Write-Output "> the exports of $($library.Name)"
+        $exported = (& $dumpbin '/nologo' '/exports' $library.FullName |
+            Select-String '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+(\S+)' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value } |
+            Sort-Object) -join ' '
+        if ($exported -ne $entryPoints) { throw "$($library.Name) exports $exported, where it is to export $entryPoints" }
     }
     # The AAX SDK is the developer's own download from Avid; without it the AAX builds are left out.
     if ($env:AAX_SDK_DIR) {

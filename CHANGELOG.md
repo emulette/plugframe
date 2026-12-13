@@ -13,6 +13,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `cargo plugframe bundle` builds the VST3 and CLAP library without `plugframe-glue`'s C ABI, which the bundles take nothing of: they export the formats' four entry points alone, where they exported the glue's `plugframe_*` functions besides. Both `cargo-plugframe` and `plugframe-glue` of this release are needed for it; either of 0.3.0 keeps the exports as they were.
+- `cargo plugframe au`, and `cargo plugframe aax` on macOS, take the local symbols out of a release build's binary with `strip -x` before signing it, as cargo's `strip` profile setting does not reach a library CMake links; a development build keeps them for a debugger. The AAX binary on macOS exports the ACF entry points alone, where it exported the Rust library's symbols too, and names the AAX SDK's files from `AAX_SDK` on.
+- The VST3 and CLAP binary on macOS is named by the bundle's name, in place of the path cargo built the library at.
+- `cargo plugframe` builds write the paths of the sources from `.` for the workspace and from `cargo` for cargo's home folder on, in place of the folders of the machine that builds: a release build everywhere, a development build where the code names them, as in a panic's location, leaving its debug information to a debugger. The `--remap-path-prefix` flags go before the user's `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS`, and otherwise after the configuration's `build.rustflags`; a configuration that sets `target.<triple>.rustflags` takes the place of these, as of every `build.rustflags`.
 - The templates' CI and start guides install plughost-cli 0.4.0, whose `check` also checks a plugin without audio buses, such as a MIDI effect, by the events it sends.
 
 ### Fixed

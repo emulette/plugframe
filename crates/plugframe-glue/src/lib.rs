@@ -11,9 +11,14 @@
 
 #![warn(missing_docs)]
 
+// A VST3 or CLAP bundle's build leaves the C ABI unexported, and nothing in it calls the ABI's functions, nor the
+// messages only they give.
+#[cfg_attr(plugframe_bundle, allow(dead_code))]
 mod abi;
 #[cfg(target_os = "macos")]
+#[cfg_attr(plugframe_bundle, allow(dead_code))]
 mod au_view;
+#[cfg_attr(plugframe_bundle, allow(dead_code))]
 mod errors;
 mod glued;
 
@@ -91,9 +96,21 @@ pub fn shape<P: plugframe::Plugin>() -> u32 {
 
 /// Exports `$plugin` from the crate's static library for the C++ glue: `plugframe_new`, which makes an instance, and
 /// `plugframe_gain_reduction_meter`, `plugframe_sidechain`, `plugframe_layouts`, `plugframe_buses` and
-/// `plugframe_shape`, which say what the plugin shows the host and takes before there is one.
+/// `plugframe_shape`, which say what the plugin shows the host and takes before there is one. Where `cargo plugframe
+/// bundle` builds the crate's VST3 and CLAP bundles, it exports nothing, as the glue exports none of its C ABI: the
+/// bundles export their formats' entry points alone.
 #[macro_export]
 macro_rules! export {
+    ($plugin:ty) => {
+        $crate::__export_glue!($plugin);
+    };
+}
+
+/// What `export!` expands to where the glue's C ABI is exported: the functions it names.
+#[doc(hidden)]
+#[cfg(not(plugframe_bundle))]
+#[macro_export]
+macro_rules! __export_glue {
     ($plugin:ty) => {
         /// A new instance for the C++ glue; `format` names the format in the log, and `kind` the kind of plugin the
         /// bundle was built as. Null when the plugin panics as it is made, and when it is another kind.
@@ -158,4 +175,12 @@ macro_rules! export {
             $crate::shape::<$plugin>()
         }
     };
+}
+
+/// What `export!` expands to in a VST3 or CLAP bundle's build, which exports no C ABI of the glue's: nothing.
+#[doc(hidden)]
+#[cfg(plugframe_bundle)]
+#[macro_export]
+macro_rules! __export_glue {
+    ($plugin:ty) => {};
 }

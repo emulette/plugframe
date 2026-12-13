@@ -90,6 +90,8 @@ pub(crate) fn write(package: &Package, format: Format, library: &Path) -> Result
         written(fs::remove_file(&bundle))?;
     }
     written(lay_out(package, format, &bundle, library))?;
+    #[cfg(target_os = "macos")]
+    name_library(&binary(package, &bundle), &package.bundle_name)?;
     if let Some(resources) = resources(format, &bundle) {
         copy_resources(package, &resources)?;
     }
@@ -143,6 +145,42 @@ fn lay_out(
         }
     }
     Ok(())
+}
+
+/// The binary of the macOS bundle `bundle` of the package.
+#[cfg(target_os = "macos")]
+pub(crate) fn binary(package: &Package, bundle: &Path) -> PathBuf {
+    bundle
+        .join("Contents")
+        .join("MacOS")
+        .join(&package.bundle_name)
+}
+
+/// Names the dynamic library `binary` `name`, in place of the path rustc linked it at, which a host has no use for:
+/// before the bundle is signed, which renaming after undoes.
+#[cfg(target_os = "macos")]
+fn name_library(binary: &Path, name: &str) -> Result<(), String> {
+    command::run(
+        Command::new("install_name_tool")
+            .arg("-id")
+            .arg(name)
+            .arg(binary),
+        errors::INSTALL_NAME_NOT_SET,
+    )
+}
+
+/// Takes the local symbols out of `binary`, which CMake linked of the package's static library and the C++ glue and
+/// cargo's `strip` does not reach, in a release build: a development build keeps them, and the debug map with them,
+/// for a debugger. Before the bundle is signed, which stripping after undoes.
+#[cfg(target_os = "macos")]
+pub(crate) fn strip_locals(binary: &Path, build: &crate::cargo::Build) -> Result<(), String> {
+    if !build.release {
+        return Ok(());
+    }
+    command::run(
+        Command::new("strip").arg("-x").arg(binary),
+        errors::STRIP_FAILED,
+    )
 }
 
 /// Signs the bundle ad hoc, as macOS loads only signed code on Apple Silicon.

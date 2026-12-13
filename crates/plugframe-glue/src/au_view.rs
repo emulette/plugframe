@@ -117,7 +117,7 @@ pub struct PfCocoaView {
 const _: () = assert!(size_of::<PfCocoaView>() == 16 && offset_of!(PfCocoaView, class_name) == 8);
 
 /// The view factory, for the unit's Cocoa UI property; registered on first use. Called on any thread.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub extern "C" fn plugframe_au_cocoa_view() -> PfCocoaView {
     panics::caught(
         PfCocoaView {
@@ -304,7 +304,7 @@ fn plugin_of(unit: *mut c_void) -> Option<NonNull<PfPlugin>> {
 ///
 /// `plugin` is the live instance of `unit`, the unit the host made, as the call begins; `alive` says whether they still
 /// live, and may be called until the call returns.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_au_take_edits(
     plugin: *const PfPlugin,
     unit: *mut c_void,
@@ -336,7 +336,7 @@ pub unsafe extern "C" fn plugframe_au_take_edits(
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_au_gesture_open(plugin: *const PfPlugin) -> bool {
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.

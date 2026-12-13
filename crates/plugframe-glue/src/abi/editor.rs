@@ -52,7 +52,7 @@ pub struct PfEditor {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_has_editor(plugin: *const PfPlugin) -> bool {
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
@@ -65,7 +65,7 @@ pub unsafe extern "C" fn plugframe_has_editor(plugin: *const PfPlugin) -> bool {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_editor_size(plugin: *const PfPlugin) -> PfSize {
     let none = PfSize {
         width: 0.0,
@@ -88,7 +88,7 @@ pub unsafe extern "C" fn plugframe_editor_size(plugin: *const PfPlugin) -> PfSiz
 /// Called on the main thread. `plugin` is a live instance from `plugframe_new` that outlives the editor; `parent` is an
 /// `NSView` on macOS, an `HWND` on Windows, that outlives the editor; `resizer` may be called, on the window's thread,
 /// until the editor is closed.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_editor_open(
     plugin: *const PfPlugin,
     parent: *mut c_void,
@@ -123,7 +123,7 @@ pub unsafe extern "C" fn plugframe_editor_open(
 /// # Safety
 ///
 /// `editor` comes from `plugframe_editor_open`, and nothing uses it after this call.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_editor_close(editor: *mut PfEditor) {
     panics::caught((), || {
         if !editor.is_null() {
@@ -139,7 +139,7 @@ pub unsafe extern "C" fn plugframe_editor_close(editor: *mut PfEditor) {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_host_connected(plugin: *const PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
@@ -159,7 +159,7 @@ pub unsafe extern "C" fn plugframe_host_connected(plugin: *const PfPlugin) {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`, which the callbacks do not free.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_take_edits(plugin: *const PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.

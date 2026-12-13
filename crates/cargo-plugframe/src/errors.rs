@@ -18,6 +18,12 @@ pub(crate) const RESOURCE_NOT_COPIED: &str =
     "a file [package.metadata.plugframe] resources names could not be copied into the bundle";
 #[cfg(target_os = "macos")]
 pub(crate) const CODESIGN_FAILED: &str = "codesign did not sign the bundle";
+#[cfg(target_os = "macos")]
+pub(crate) const INSTALL_NAME_NOT_SET: &str =
+    "install_name_tool did not name the bundle's dynamic library";
+#[cfg(target_os = "macos")]
+pub(crate) const STRIP_FAILED: &str =
+    "strip did not take the local symbols out of the bundle's binary";
 pub(crate) const BUNDLE_NOT_BUILT: &str =
     "the bundle is not built; run cargo plugframe bundle first";
 pub(crate) const COMMAND_FAILED: &str = "a command failed";

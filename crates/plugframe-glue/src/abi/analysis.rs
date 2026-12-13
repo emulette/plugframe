@@ -15,7 +15,7 @@ use super::plugin::{PfPlugin, glued};
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_analysis_run(plugin: *const PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
@@ -31,7 +31,7 @@ pub unsafe extern "C" fn plugframe_analysis_run(plugin: *const PfPlugin) {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_analysis_begin(
     plugin: *const PfPlugin,
     sample_rate: f64,
@@ -54,7 +54,7 @@ pub unsafe extern "C" fn plugframe_analysis_begin(
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`; `inputs` holds `channels` pointers, each to `frames` samples.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_analysis_add(
     plugin: *const PfPlugin,
     inputs: *const *const f32,
@@ -83,7 +83,7 @@ pub unsafe extern "C" fn plugframe_analysis_add(
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_analysis_end_run(plugin: *const PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
@@ -98,7 +98,7 @@ pub unsafe extern "C" fn plugframe_analysis_end_run(plugin: *const PfPlugin) {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_analysis_end(plugin: *const PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.

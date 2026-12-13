@@ -9,6 +9,10 @@ A plugin's crate also builds as a `staticlib`, and exports the one function that
 plugframe_glue::export!(Gain);
 ```
 
+The crate builds without its C ABI, and `export!` exports nothing, where the environment variable `PLUGFRAME_BUNDLE` is
+set: `cargo plugframe bundle` sets it, as a VST3 or CLAP bundle takes nothing of them. A bundler of its own that links
+the static library sets it only for the VST3 and CLAP library.
+
 `cargo plugframe au` and `cargo plugframe aax --aax-sdk <folder>` do the build. They need CMake, and Xcode on macOS or
 Visual Studio's C++ tools on Windows. The crate carries Apple's AudioUnitSDK (Apache-2.0), with the changes its files
 note. It does not carry the AAX SDK, which you download from Avid. Keep every plugframe crate on the same version: the

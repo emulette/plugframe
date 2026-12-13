@@ -24,7 +24,7 @@ use crate::glued::{Glue, Glued};
 
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub extern "C" fn plugframe_glue_abi_13() {}
 
 /// The kind of plugin a bundle is built as, from its manifest's `kind`, which `plugframe_new` takes: an effect.
@@ -254,7 +254,7 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
 ///
 /// `plugin` comes from `plugframe_new`, and nothing uses it after this call. An instance whose editor opened is freed
 /// on the main thread, where the editor and what it shares with the instance live.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_free(plugin: *mut PfPlugin) {
     if plugin.is_null() {
         return;
@@ -283,7 +283,7 @@ pub(super) unsafe fn glued<'a>(plugin: *const PfPlugin) -> &'a dyn Glued {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_restart(plugin: *const PfPlugin) -> bool {
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
@@ -296,7 +296,7 @@ pub unsafe extern "C" fn plugframe_restart(plugin: *const PfPlugin) -> bool {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`; `edits` may be called until the instance is freed.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_set_edits(plugin: *const PfPlugin, edits: PfEdits) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
@@ -310,7 +310,7 @@ pub unsafe extern "C" fn plugframe_set_edits(plugin: *const PfPlugin, edits: PfE
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_set_bypass(plugin: *const PfPlugin, bypassed: bool) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
@@ -342,7 +342,7 @@ pub(crate) fn buses_of(input: u32, output: u32) -> Option<Buses> {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_prepare(
     plugin: *const PfPlugin,
     sample_rate: f64,
@@ -372,7 +372,7 @@ pub unsafe extern "C" fn plugframe_prepare(
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_stop(plugin: *const PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
@@ -386,7 +386,7 @@ pub unsafe extern "C" fn plugframe_stop(plugin: *const PfPlugin) {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_reset(plugin: *const PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
@@ -397,7 +397,7 @@ pub unsafe extern "C" fn plugframe_reset(plugin: *const PfPlugin) {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_set_offline(plugin: *const PfPlugin, offline: bool) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
@@ -415,7 +415,7 @@ pub const PF_ROLE_AUDIOSUITE: u32 = 1;
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_set_role(plugin: *const PfPlugin, role: u32) {
     panics::caught((), || {
         let role = match role {
@@ -446,7 +446,7 @@ pub unsafe extern "C" fn plugframe_set_role(plugin: *const PfPlugin, role: u32) 
 /// overlapping another output, nor an input other than their own, unless the input is apart from the outputs, when it
 /// overlaps an output only as the same buffer; `key` is null or holds `key_channels` pointers, each to `frames`
 /// samples, overlapping an output only as the same buffer.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_process(
     plugin: *const PfPlugin,
     inputs: *const *const f32,
@@ -556,7 +556,7 @@ pub unsafe extern "C" fn plugframe_process(
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`; `data` is null or holds `len` readable bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_push_midi(
     plugin: *const PfPlugin,
     offset: u32,
@@ -599,7 +599,7 @@ pub struct PfMidiSender {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_output_midi(plugin: *const PfPlugin, sender: PfMidiSender) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
@@ -620,7 +620,7 @@ pub unsafe extern "C" fn plugframe_output_midi(plugin: *const PfPlugin, sender: 
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_layout_of(plugin: *const PfPlugin, channels: u32) -> u32 {
     panics::caught(PF_LAYOUT_NONE, || {
         // SAFETY: the caller passes a live instance.
@@ -636,7 +636,7 @@ pub unsafe extern "C" fn plugframe_layout_of(plugin: *const PfPlugin, channels: 
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_layout(plugin: *const PfPlugin) -> u32 {
     panics::caught(PF_LAYOUT_NONE, || {
         // SAFETY: the caller passes a live instance.
@@ -650,7 +650,7 @@ pub unsafe extern "C" fn plugframe_layout(plugin: *const PfPlugin) -> u32 {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_input_layout(plugin: *const PfPlugin) -> u32 {
     panics::caught(PF_LAYOUT_NONE, || {
         // SAFETY: the caller passes a live instance.
@@ -667,7 +667,7 @@ pub unsafe extern "C" fn plugframe_input_layout(plugin: *const PfPlugin) -> u32 
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_gain_reduction(plugin: *const PfPlugin) -> f32 {
     panics::caught(0.0, || {
         // SAFETY: the caller passes a live instance.
@@ -680,7 +680,7 @@ pub unsafe extern "C" fn plugframe_gain_reduction(plugin: *const PfPlugin) -> f3
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_latency(plugin: *const PfPlugin) -> u32 {
     panics::caught(0, || {
         // SAFETY: the caller passes a live instance.
@@ -693,7 +693,7 @@ pub unsafe extern "C" fn plugframe_latency(plugin: *const PfPlugin) -> u32 {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_tail(plugin: *const PfPlugin) -> i64 {
     panics::caught(0, || {
         // SAFETY: the caller passes a live instance.
@@ -711,7 +711,7 @@ fn tail_samples(tail: Tail) -> i64 {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_save(plugin: *const PfPlugin, preset: bool) -> PfBytes {
     let empty = PfBytes {
         data: ptr::null_mut(),
@@ -733,7 +733,7 @@ pub unsafe extern "C" fn plugframe_save(plugin: *const PfPlugin, preset: bool) -
 /// # Safety
 ///
 /// `bytes` comes from `plugframe_save`, and nothing uses it after this call.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_bytes_free(bytes: PfBytes) {
     panics::caught((), || {
         if bytes.data.is_null() {
@@ -757,7 +757,7 @@ pub const PF_RESTORED_PARAMETERS: u32 = 2;
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`; `data` holds `len` readable bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_restore(
     plugin: *const PfPlugin,
     data: *const u8,
@@ -785,7 +785,7 @@ pub unsafe extern "C" fn plugframe_restore(
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`, and `data` points to `len` readable bytes or is null.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_matches_as_preset(
     plugin: *const PfPlugin,
     data: *const u8,
@@ -808,7 +808,7 @@ pub unsafe extern "C" fn plugframe_matches_as_preset(
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_tail_at(
     plugin: *const PfPlugin,
     sample_rate: f64,
@@ -829,7 +829,7 @@ pub unsafe extern "C" fn plugframe_tail_at(
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_update_tail(plugin: *const PfPlugin) -> bool {
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
@@ -848,7 +848,7 @@ pub const PF_NOTICE_STATE: u32 = 4;
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_take_notices(plugin: *const PfPlugin) -> u32 {
     panics::caught(0, || {
         // SAFETY: the caller passes a live instance.
@@ -900,7 +900,7 @@ fn log_once(logged: &AtomicBool, message: &str) {
 /// # Safety
 ///
 /// `tick` may be called with `context` on this thread until `plugframe_timer_stop` is called on it.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_timer_start(
     context: *mut c_void,
     tick: Option<extern "C" fn(*mut c_void)>,
@@ -930,7 +930,7 @@ pub unsafe extern "C" fn plugframe_timer_start(
 /// # Safety
 ///
 /// `timer` comes from `plugframe_timer_start` on this thread, and nothing uses it after this call.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_timer_stop(timer: *mut PfTimer) {
     panics::caught((), || {
         if !timer.is_null() {
@@ -949,7 +949,7 @@ pub unsafe extern "C" fn plugframe_timer_stop(timer: *mut PfTimer) {
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_update_latency(plugin: *const PfPlugin) -> bool {
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.

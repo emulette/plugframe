@@ -22,6 +22,24 @@ Flags go after the command. `-p`/`--package` names the plugin package and is nee
 one. `--release` applies to `bundle`, `au` and `aax`; `validate` and `validate-au` refuse it. `-F`/`--features`
 and `--locked` pass to the package's build.
 
+What the bundles hold of the build:
+
+- A VST3 and CLAP library exports the formats' entry points alone. `bundle` builds it with `PLUGFRAME_BUNDLE` set, for
+  which `plugframe-glue` leaves its C ABI and `export!`'s functions out, as the bundles take nothing of them; the glue
+  and the plugin's crate build again as `bundle` and `au` take turns. On macOS the library is named by the bundle's
+  name, not by the path cargo built it at.
+- The AU exports its factory alone and the AAX on macOS the ACF entry points alone. Built with `--release`, their
+  binaries have no local symbols: `au` and `aax` take them out with `strip -x` before signing, as cargo's `strip`
+  does not reach a library CMake links. A development build keeps them, and its debug map, for a debugger.
+- The paths of the sources the binaries hold start at `.` for the workspace's and at `cargo` for those in cargo's home
+  folder, in place of the folders of the machine that builds: all of them in a release build, and in a development
+  build those the code names, as a panic's location does, its debug information left as it is for a debugger. The
+  `--remap-path-prefix` flags go before the user's `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS` where either is set, so
+  that a remap of the user's of a folder inside these wins. Otherwise they go after the configuration's
+  `build.rustflags`, as `CARGO_BUILD_RUSTFLAGS`, or, where a path has a space, as `--config build.rustflags`, which
+  cargo refuses beside a `build.rustflags` given as a string. A configuration's `target.<triple>.rustflags` takes the
+  place of `build.rustflags`, and of these with it.
+
 ## Manifest keys
 
 In `[package.metadata.plugframe]`:
