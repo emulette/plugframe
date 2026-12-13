@@ -1,13 +1,13 @@
-//! The plugin factory the host gets from the bundle: one class, the plugin.
+//! The plugin factory the host gets from the bundle: one class, the plugin, whose class info it gives in UTF-16 too.
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
 
 use plugframe::panics;
 use vst3::Steinberg::{
-    FIDString, FUnknown, IPluginFactory2, IPluginFactory2Trait, IPluginFactoryTrait, PClassInfo,
-    PClassInfo_, PClassInfo2, PFactoryInfo, PFactoryInfo_, TUID, kInternalError, kInvalidArgument,
-    kResultOk, tresult,
+    FIDString, FUnknown, IPluginFactory2Trait, IPluginFactory3, IPluginFactory3Trait,
+    IPluginFactoryTrait, PClassInfo, PClassInfo_, PClassInfo2, PClassInfoW, PFactoryInfo,
+    PFactoryInfo_, TUID, kInternalError, kInvalidArgument, kResultOk, tresult,
 };
 use vst3::{Class, ComWrapper};
 
@@ -29,7 +29,7 @@ impl<P: Vst3Plugin> Factory<P> {
 }
 
 impl<P: Vst3Plugin> Class for Factory<P> {
-    type Interfaces = (IPluginFactory2,);
+    type Interfaces = (IPluginFactory3,);
 }
 
 /// The class id of `P`.
@@ -48,7 +48,8 @@ impl<P: Vst3Plugin> IPluginFactoryTrait for Factory<P> {
             strings::copy_utf8(P::VENDOR, &mut info.vendor);
             strings::copy_utf8("", &mut info.url);
             strings::copy_utf8("", &mut info.email);
-            info.flags = enums::as_i32(PFactoryInfo_::FactoryFlags_::kNoFlags);
+            // Cubase lists no class of a factory that does not give its class info in UTF-16.
+            info.flags = enums::as_i32(PFactoryInfo_::FactoryFlags_::kUnicode);
             kResultOk
         })
     }
@@ -120,5 +121,105 @@ impl<P: Vst3Plugin> IPluginFactory2Trait for Factory<P> {
             strings::copy_utf8(SDK_VERSION, &mut info.sdkVersion);
             kResultOk
         })
+    }
+}
+
+impl<P: Vst3Plugin> IPluginFactory3Trait for Factory<P> {
+    unsafe fn getClassInfoUnicode(&self, index: i32, info: *mut PClassInfoW) -> tresult {
+        panics::caught(kInternalError, || {
+            // SAFETY: the host passes a writable `PClassInfoW` or null.
+            let Some(info) = (unsafe { info.as_mut() }) else {
+                return kInvalidArgument;
+            };
+            if index != 0 {
+                return kInvalidArgument;
+            }
+            info.cid = class_id::<P>();
+            info.cardinality = enums::as_i32(PClassInfo_::ClassCardinality_::kManyInstances);
+            strings::copy_utf8(CATEGORY, &mut info.category);
+            strings::copy_utf16(P::NAME, &mut info.name);
+            info.classFlags = 0;
+            strings::copy_utf8(P::SUBCATEGORIES, &mut info.subCategories);
+            strings::copy_utf16(P::VENDOR, &mut info.vendor);
+            strings::copy_utf16(P::VERSION, &mut info.version);
+            strings::copy_utf16(SDK_VERSION, &mut info.sdkVersion);
+            kResultOk
+        })
+    }
+
+    /// The factory keeps no host context: each instance takes its own as the host initializes it.
+    unsafe fn setHostContext(&self, _context: *mut FUnknown) -> tresult {
+        kResultOk
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use plugframe::{Block, Parameters, Plugin, PluginError, Processor, Setup};
+    use vst3::ComWrapper;
+    use vst3::Steinberg::IPluginFactory;
+
+    use super::*;
+
+    struct Passing;
+
+    impl Processor for Passing {
+        fn process(&mut self, _block: &mut Block<'_, '_>) {}
+
+        fn reset(&mut self) {}
+    }
+
+    /// A plugin whose name is not ASCII.
+    struct Named;
+
+    impl Plugin for Named {
+        const NAME: &'static str = "게인 Gain";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "1.0";
+        const PARAMETERS: &'static [plugframe::Parameter] = &[];
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Named
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+    }
+
+    impl Vst3Plugin for Named {
+        const CLASS_ID: [u32; 4] = [1, 2, 3, 4];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    #[test]
+    fn the_factory_gives_its_class_info_in_utf_16() {
+        let factory = Factory::<Named>::new();
+        // SAFETY: each structure is alive and writable for its call.
+        unsafe {
+            let mut factory_info: PFactoryInfo = std::mem::zeroed();
+            assert_eq!(factory.getFactoryInfo(&mut factory_info), kResultOk);
+            assert_eq!(
+                factory_info.flags,
+                enums::as_i32(PFactoryInfo_::FactoryFlags_::kUnicode)
+            );
+            let mut info: PClassInfoW = std::mem::zeroed();
+            assert_eq!(factory.getClassInfoUnicode(0, &mut info), kResultOk);
+            assert_eq!(info.cid, class_id::<Named>());
+            assert_eq!(strings::read_utf16(&info.name), Named::NAME);
+            assert_eq!(strings::read_utf16(&info.vendor), Named::VENDOR);
+            assert_eq!(strings::read_utf16(&info.version), Named::VERSION);
+            assert_eq!(strings::read_utf16(&info.sdkVersion), SDK_VERSION);
+            assert_eq!(factory.getClassInfoUnicode(1, &mut info), kInvalidArgument);
+        }
+        let host = ComWrapper::new(Factory::<Named>::new())
+            .to_com_ptr::<IPluginFactory>()
+            .expect(errors::VST3_INTERFACE);
+        assert!(host.cast::<IPluginFactory3>().is_some());
     }
 }

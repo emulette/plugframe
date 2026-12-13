@@ -21,6 +21,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A VST3 plugin shows in Cubase. Its factory gives its class info in UTF-16 too (`IPluginFactory3`), and says so; Cubase listed no plugin of a factory that did not, though it scanned it.
 - `cargo plugframe validate` builds the VST3 validator with Xcode versions that build for macOS 12.0 and later alone, for macOS 12.0, where the VST3 SDK asked for macOS 10.13 and CMake stopped.
 - An AU takes a state whose element names a host keyed by something other than text, leaving those names out. It answered such a state with an error after the plugin had taken it, and its parameters kept their old values.
 - A VST3 plugin whose latency changes while processing is active, by a parameter, a factory preset, a restored state or `Notice::Latency`, makes a processor with the new latency before it tells the host, as the AU plugin does, which takes over as the next process call starts. REAPER reads the new latency without setting processing up again, so it compensated for one the processor did not have, and a render was off by the difference. The new processor starts as at the start of processing, without the old one's delay lines, tails or voices; the notes a MIDI output left playing end as it starts, and the host's notes and controllers start over, as when processing starts. `Plugin::processor` is called on the main thread while processing runs; an `Err` from it keeps the processor there and the latency the host was told.
