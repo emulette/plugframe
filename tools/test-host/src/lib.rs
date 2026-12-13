@@ -601,7 +601,9 @@ impl Plugin {
 
     /// Takes the plugin's latency changes as its format's hosts do; the latency the chain aligns to then. A VST3 host
     /// prepares the plugin again when it reports a new latency, a CLAP host when it asks to be; an AU host keeps the
-    /// unit running and takes the latency it reports, which the unit's processing has already.
+    /// unit running and takes the latency it reports, which the unit's processing has already. For a CLAP plugin it
+    /// plays a frame of silence, whose output it drops, to learn of the request (`latency_told`). Of a chain's plugins
+    /// it takes the first's alone.
     pub fn take_restart(&mut self) -> u32 {
         if matches!(self.format, Format::Clap) {
             if self.restart_asked() {
@@ -627,7 +629,9 @@ impl Plugin {
     /// Whether the plugin told the host that its latency changed, as its format tells a host. A VST3 plugin and an AU
     /// announce it, which plughost records: this takes the records since it was last called, those of other kinds with
     /// them. A CLAP plugin asks to be prepared again, as CLAP has an active plugin do to change its latency: the
-    /// request stands until the plugin is.
+    /// request stands until the plugin is; plughost tells of it only as it refuses a block, so for a CLAP plugin this
+    /// plays a frame of silence, whose output it drops, and which a plugin that did not ask processes. Of a chain's
+    /// plugins it asks of the first's alone.
     pub fn latency_told(&mut self) -> bool {
         match self.format {
             Format::Clap => self.restart_asked(),
@@ -640,8 +644,7 @@ impl Plugin {
         }
     }
 
-    /// Whether a CLAP plugin asked to be prepared again, which plughost tells only as it refuses to process a block until
-    /// it is: a block of a frame of silence, which a plugin that did not ask processes.
+    /// Whether a CLAP plugin asked to be prepared again, as `latency_told` says.
     fn restart_asked(&mut self) -> bool {
         let key = vec![vec![0.0]; self.key];
         match self.try_play_with(Play::new(1).key(&key)) {

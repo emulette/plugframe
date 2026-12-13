@@ -16,7 +16,7 @@ cargo plugframe aax -p plugframe-probe-midi        # with AAX_SDK_DIR: plugframe
 ```
 
 `plughost check` checks its VST3 and CLAP plugins by the events they send, and cannot check its AU: it asks for a main
-audio bus, which a MIDI processor (aumi) lacks. Its bundle tests play it through plughost too.
+audio input, which a MIDI processor (aumi) lacks. Its bundle tests play it through plughost too.
 
 ## Checks in a DAW
 

@@ -583,9 +583,10 @@ fn told_nothing_yet(plugin: &mut Hosted) {
 /// The input played until then.
 fn measured(format: Format) -> (Hosted, Vec<f32>) {
     let mut plugin = Hosted::new(&BUNDLE, format, None);
+    // Before Measure is on: for a CLAP plugin the host learns of a latency by playing a frame, which Measure measures.
+    told_nothing_yet(&mut plugin);
     let measure = parameter(MEASURE);
     plugin.set(measure.numeric_id(), 1.0);
-    told_nothing_yet(&mut plugin);
     let input = ramp();
     plugin.play(&input);
     eventually("the host is told of the measured latency", || {
