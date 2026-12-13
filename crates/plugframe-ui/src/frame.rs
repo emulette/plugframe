@@ -199,23 +199,43 @@ pub struct Frame<'a, S> {
 /// taken as moved onto it, so that a window that fits the work area has room for at least its size; less what the
 /// window takes around the view, its frame and title bar, or a host's toolbar. The room a host leaves on both sides of
 /// an editor narrower than its window's least width, as Pro Tools does, is the editor's: the window grows no wider
-/// until the editor is as wide. None of it below 0. A view reaching past the window's content, in a window smaller than
-/// it, has around it the window's frame and title bar and what the host puts above it and to its left: a host's window
-/// opens at a size of its own, smaller than the view, as REAPER's does, before it grows around it, and the user can
-/// make a host's window smaller than the editor, which cuts it.
+/// until the editor is as wide. A view with more room on its right than on its left is in a window the host left larger
+/// than it, its corner where the platform keeps a view (AppKit's bottom left, Windows' top left), as an AU host's
+/// window stays at the size the editor had as it opened when the editor shrinks: all of the content is the editor's to
+/// grow into, a host putting its bars above the view and to its left. None of it below 0. A view reaching past the
+/// window's content, in a window smaller than it, has around it the window's frame and title bar and what the host puts
+/// above it and to its left: a host's window opens at a size of its own, smaller than the view, as REAPER's does,
+/// before it grows around it, and the user can make a host's window smaller than the editor, which cuts it.
 pub(crate) fn fit_size(work: Rect, outer: Rect, content: Rect, view: Rect) -> Vec2 {
     let corner = outer.min.min(work.max - outer.size()).max(work.min);
     let room = work.max - corner;
     // Half a point for the rounding of the window's frame.
     let around = if content.expand(0.5).contains_rect(view) {
-        let sides = (view.min.x - content.min.x)
-            .min(content.max.x - view.max.x)
-            .max(0.0);
-        outer.size() - view.size() - vec2(2.0 * sides, 0.0)
+        let left = view.min.x - content.min.x;
+        let right = content.max.x - view.max.x;
+        if right > left.max(0.0) + 0.5 {
+            outer.size() - content.size()
+        } else {
+            outer.size() - view.size() - vec2(2.0 * left.min(right).max(0.0), 0.0)
+        }
     } else {
         outer.size() - content.size() + (view.min - content.min).max(Vec2::ZERO)
     };
     (room - around.max(Vec2::ZERO)).max(Vec2::ZERO)
+}
+
+/// `fit_size` for a window the host has yet to place, as one is before it shows: at the work area's top left corner,
+/// where it has the most room, in place of where it is, which hosts change as they show it. An AU host's window is a
+/// placeholder of its own at the bottom of the screen until then, which leaves little room below it.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn unplaced_fit_size(work: Rect, outer: Rect, content: Rect, view: Rect) -> Vec2 {
+    let by = work.min - outer.min;
+    fit_size(
+        work,
+        outer.translate(by),
+        content.translate(by),
+        view.translate(by),
+    )
 }
 
 impl<'a, S: 'static> Frame<'a, S> {
@@ -371,12 +391,13 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// bottom edges of the screen's work area, without the menu bar, the Dock or the taskbar, less what that window
     /// takes around the editor; `None` while the window is on no screen. A host's window smaller than the editor, as
     /// REAPER's opens before it grows around it, or as the user makes it, cutting the editor, takes around it its frame
-    /// and title bar and what the host shows above the editor and to its left. The room a
-    /// host's window leaves on both sides of an editor narrower than its least width, as Pro Tools' does, is the
-    /// editor's to grow into. A window partly off the work area counts as moved onto it, so a window on the screen has
-    /// room for at least the editor's size. It is new in the frame after the window moves. A size larger than this goes
-    /// off the screen in some hosts and is refused by others: an editor fits the size it asks for in it, as it opens
-    /// and as it zooms.
+    /// and title bar and what the host shows above the editor and to its left. The room a host's window leaves on both
+    /// sides of an editor narrower than its least width, as Pro Tools' does, is the editor's to grow into, and so is
+    /// all of a host's window left larger than the editor, with more room on the editor's right than on its left, as an
+    /// AU host's window stays as the editor shrinks. A window partly off the work area counts as moved onto it, so a
+    /// window on the screen has room for at least the editor's size. It is new in the frame after the window moves. A
+    /// size larger than this goes off the screen in some hosts and is refused by others: an editor fits the size it
+    /// asks for in it, as it opens and as it zooms.
     pub fn fit_size(&self) -> Option<Vec2> {
         self.fit
     }
@@ -1199,14 +1220,14 @@ mod tests {
             ),
             vec2(1440.0, 875.0)
         );
-        // A window larger than the work area still leaves no negative size.
+        // A window whose frame is larger than the work area still leaves no negative size.
+        let view = rect(100.0, 300.0, 100.0, 100.0);
         assert_eq!(
-            fit(
+            fit_size(
                 rect(0.0, 0.0, 100.0, 100.0),
                 rect(0.0, 0.0, 300.0, 400.0),
-                300.0,
-                Vec2::ZERO,
-                vec2(100.0, 100.0)
+                view,
+                view
             ),
             vec2(0.0, 0.0)
         );
@@ -1236,6 +1257,45 @@ mod tests {
                 vec2(800.0, 600.0)
             ),
             vec2(1140.0, 772.0)
+        );
+    }
+
+    #[test]
+    fn a_window_left_larger_than_its_view_gives_the_editor_all_of_its_content() {
+        // An AU host's window opened at the editor's 1280 by 800 points, its view shrunk to 480 by 300 and left in the
+        // content's bottom left corner, where AppKit keeps it, on a 1920 by 1080 screen below a 25-point menu bar.
+        let work = rect(0.0, 25.0, 1920.0, 1055.0);
+        let outer = rect(320.0, 125.0, 1280.0, 828.0);
+        assert_eq!(
+            fit(work, outer, 28.0, vec2(0.0, 500.0), vec2(480.0, 300.0)),
+            vec2(1600.0, 927.0)
+        );
+        // On Windows, where it is kept in the top left corner.
+        assert_eq!(
+            fit(work, outer, 28.0, Vec2::ZERO, vec2(480.0, 300.0)),
+            vec2(1600.0, 927.0)
+        );
+    }
+
+    #[test]
+    fn a_window_yet_to_be_placed_has_the_room_of_the_work_area_s_top_left_corner() {
+        // An AU host's window before it shows, 400 by 332 points at the bottom of a 1512 by 949 work area, with the
+        // editor's view of 1280 by 800 points reaching past it.
+        let work = rect(0.0, -949.0, 1512.0, 949.0);
+        let outer = rect(0.0, -332.0, 400.0, 332.0);
+        let content = rect(0.0, -300.0, 400.0, 300.0);
+        let view = rect(0.0, -800.0, 1280.0, 800.0);
+        assert_eq!(fit_size(work, outer, content, view), vec2(1512.0, 300.0));
+        assert_eq!(
+            unplaced_fit_size(work, outer, content, view),
+            vec2(1512.0, 917.0)
+        );
+        // A VST3 or CLAP host's window, the editor's size before it shows, still fits a larger editor to the screen.
+        let outer = rect(0.0, -332.0, 2000.0, 1232.0);
+        let content = rect(0.0, -300.0, 2000.0, 1200.0);
+        assert_eq!(
+            unplaced_fit_size(work, outer, content, content),
+            vec2(1512.0, 917.0)
         );
     }
 

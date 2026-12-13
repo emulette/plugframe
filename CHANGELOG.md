@@ -21,6 +21,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- An AU editor fills its host's window on macOS. `Frame::fit_size` measured the host's window before it showed, a placeholder at the bottom of the screen, and gave the editor little room, so an editor that fits it shrank and stayed in the window's bottom left corner. A window yet to show now counts as at the top left of the screen, and all of a host's window left larger than the editor is the editor's to grow into.
 - A VST3 plugin shows in Cubase. Its factory gives its class info in UTF-16 too (`IPluginFactory3`), and says so; Cubase listed no plugin of a factory that did not, though it scanned it.
 - `cargo plugframe validate` builds the VST3 validator with Xcode versions that build for macOS 12.0 and later alone, for macOS 12.0, where the VST3 SDK asked for macOS 10.13 and CMake stopped.
 - An AU takes a state whose element names a host keyed by something other than text, leaving those names out. It answered such a state with an error after the plugin had taken it, and its parameters kept their old values.
