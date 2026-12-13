@@ -33,7 +33,9 @@ What the bundles hold of the build:
   does not reach a library CMake links. A development build keeps them, and its debug map, for a debugger.
 - The paths of the sources the binaries hold start at `.` for the workspace's and at `cargo` for those in cargo's home
   folder, in place of the folders of the machine that builds: all of them in a release build, and in a development
-  build those the code names, as a panic's location does, its debug information left as it is for a debugger. The
+  build those the code names, as a panic's location does, its debug information left as it is for a debugger
+(`--remap-path-scope=macro`, which a `--remap-path-scope` of the user's environment variables takes the place of; one
+in a configuration file makes rustc refuse the two). The
   `--remap-path-prefix` flags go before the user's `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS` where either is set, so
   that a remap of the user's of a folder inside these wins. Otherwise they go after the configuration's
   `build.rustflags`, as `CARGO_BUILD_RUSTFLAGS`, or, where a path has a space, as `--config build.rustflags`, which

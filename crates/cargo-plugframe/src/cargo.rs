@@ -69,7 +69,16 @@ fn built(package: &Package, build: &Build, name: &str, bundle: bool) -> Result<P
         command.env_remove(BUNDLE);
     }
     let mut flags = remaps(&package.workspace_root, cargo_home().as_deref());
-    if !build.release {
+    // rustc takes the scope once: the user's, where the user gives one.
+    let scoped = [
+        "CARGO_ENCODED_RUSTFLAGS",
+        "RUSTFLAGS",
+        "CARGO_BUILD_RUSTFLAGS",
+    ]
+    .iter()
+    .filter_map(env::var_os)
+    .any(|flags| flags.to_string_lossy().contains("--remap-path-scope"));
+    if !build.release && !scoped {
         flags.push(MACRO_SCOPE.to_owned());
     }
     match with_rustflags(

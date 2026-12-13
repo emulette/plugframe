@@ -38,7 +38,13 @@ check() {
 # holds the path of the workspace or of cargo's home folder, nor the install name of the VST3 and CLAP binary. Built
 # for a release, no byte of theirs holds the paths either, and the AU's and the AAX's have no local symbol, which a
 # development build keeps for a debugger with its debug map.
-cargo_home=$(cd "${CARGO_HOME:-$HOME/.cargo}" && pwd -P)
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+# The folders whose paths no binary is to hold, as rustc and CMake are given them and with their links followed.
+set -- "$root" "$(cd "$(dirname "$0")/.." && pwd)" "$cargo_home" "$(cd "$cargo_home" && pwd -P)"
+if [ -n "${AAX_SDK_DIR:-}" ]; then
+    set -- "$@" "$AAX_SDK_DIR" "$(cd "$AAX_SDK_DIR" && pwd -P)"
+fi
+folders=$(printf '%s\n' "$@")
 binary() {
     base=${1##*/}
     file="$1/Contents/MacOS/${base%.*}"
@@ -70,15 +76,15 @@ no_paths() {
     binary "$1"
     strings -a "$file" > target/strings.txt
     otool -D "$file" | tail -n +2 >> target/strings.txt
-    if grep -qF -e "$root" -e "$cargo_home" target/strings.txt; then
-        echo "$file holds the path of the workspace or of cargo's home folder" >&2
+    if printf '%s\n' "$folders" | grep -qFf - target/strings.txt; then
+        echo "$file holds the path of the workspace, of cargo's home folder or of the AAX SDK" >&2
         exit 1
     fi
 }
 no_bytes_of_paths() {
     binary "$1"
-    if LC_ALL=C grep -aqF -e "$root" -e "$cargo_home" "$file"; then
-        echo "$file holds the path of the workspace or of cargo's home folder" >&2
+    if printf '%s\n' "$folders" | LC_ALL=C grep -aqFf - "$file"; then
+        echo "$file holds the path of the workspace, of cargo's home folder or of the AAX SDK" >&2
         exit 1
     fi
 }

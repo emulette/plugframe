@@ -46,9 +46,11 @@ configure_file(PF_AAX_Config.h.in PF_AAX_Config.h @ONLY)
 
 # The files the SDK's and the glue's code names, as its assertions do, from those folders on, not from where they are on
 # the machine that builds.
+# The folders as CMake gives the sources' paths: without `..` or a trailing slash, their links kept.
+get_filename_component(AAX_SDK_DIR "${AAX_SDK_DIR}" ABSOLUTE)
+get_filename_component(PF_GLUE_DIR "${PF_GLUE_DIR}" ABSOLUTE)
 if(APPLE)
-	get_filename_component(PF_GLUE_REAL_DIR ${PF_GLUE_DIR} REALPATH)
-	add_compile_options("-fmacro-prefix-map=${AAX_SDK_DIR}=AAX_SDK" "-fmacro-prefix-map=${PF_GLUE_REAL_DIR}=plugframe-glue")
+	add_compile_options("-fmacro-prefix-map=${AAX_SDK_DIR}=AAX_SDK" "-fmacro-prefix-map=${PF_GLUE_DIR}=plugframe-glue")
 endif()
 set(AAX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory(${AAX_SDK_DIR} aax_sdk EXCLUDE_FROM_ALL)
