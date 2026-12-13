@@ -7,7 +7,6 @@
 
 mod chain;
 mod instrument;
-#[cfg(target_os = "macos")]
 mod skipped;
 
 use std::process::ExitCode;
@@ -34,6 +33,10 @@ const TESTS: &[Test] = &[
     (
         "note_expressions_shape_the_note_of_their_id",
         instrument::note_expressions_shape_the_note_of_their_id,
+    ),
+    (
+        "mpe_s_bend_tunes_the_notes_of_its_channel_alone",
+        instrument::mpe_s_bend_tunes_the_notes_of_its_channel_alone,
     ),
     (
         "bypassed_the_instrument_falls_silent",

@@ -5,6 +5,7 @@ pub const HOME_MADE: &str = "the test's home folder can be made";
 pub const PLUGIN_LOADS: &str = "plughost loads the plugin";
 pub const PLUGIN_PROCESSES: &str = "the plugin processes the block";
 pub const PARAMETER_SETS: &str = "plughost sets the parameter";
+pub const MPE_SETS: &str = "plughost turns MPE on or off";
 pub const PARAMETER_LISTED: &str = "the plugin lists the parameter";
 pub const STATE_SAVES: &str = "the plugin saves its state";
 pub const STATE_RESTORES: &str = "the plugin restores its state";

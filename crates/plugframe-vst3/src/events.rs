@@ -1688,6 +1688,58 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_that_takes_midi_maps_mpe_s_gestures_onto_tuning_brightness_and_pressure() {
+        use vst3::Steinberg::Vst::PhysicalUITypeIDs_::{
+            kPUIPressure, kPUITypeCount, kPUIXMovement, kPUIYMovement,
+        };
+        use vst3::Steinberg::Vst::{
+            INoteExpressionPhysicalUIMapping, INoteExpressionPhysicalUIMappingTrait, PhysicalUIMap,
+            PhysicalUIMapList,
+        };
+
+        let plain = ComWrapper::new(Component::<Kinds>::new());
+        assert!(
+            plain
+                .to_com_ptr::<INoteExpressionPhysicalUIMapping>()
+                .is_none()
+        );
+        let synth = ComWrapper::new(Component::<Synth>::new());
+        let mapping = synth
+            .to_com_ptr::<INoteExpressionPhysicalUIMapping>()
+            .expect(errors::VST3_INTERFACE);
+        let mut maps =
+            [kPUIXMovement, kPUIYMovement, kPUIPressure, kPUITypeCount].map(|id| PhysicalUIMap {
+                physicalUITypeID: id,
+                noteExpressionTypeID: 0,
+            });
+        let mut list = PhysicalUIMapList {
+            count: maps.len() as u32,
+            map: maps.as_mut_ptr(),
+        };
+        // SAFETY: the list and its maps live for each call.
+        unsafe {
+            assert_eq!(
+                mapping.getPhysicalUIMapping(1, 0, &mut list),
+                kInvalidArgument,
+                "no event input bus of its index"
+            );
+            assert_eq!(
+                mapping.getPhysicalUIMapping(0, 3, &mut list),
+                vst3::Steinberg::kResultOk
+            );
+        }
+        assert_eq!(
+            maps.map(|map| crate::expressions::expression(map.noteExpressionTypeID)),
+            [
+                Some(Expression::Tuning),
+                Some(Expression::Brightness),
+                Some(Expression::Pressure),
+                None
+            ]
+        );
+    }
+
+    #[test]
     fn only_a_plugin_that_takes_midi_maps_controllers_and_lists_their_parameters() {
         let synth = ComWrapper::new(Component::<Synth>::new());
         let plain = ComWrapper::new(Component::<Kinds>::new());

@@ -19,7 +19,8 @@ use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
     IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
     IComponentTrait, IEditController, IMidiMapping, INoteExpressionController,
-    IProcessContextRequirements, IUnitInfo, IoMode, MediaType, MediaTypes_, RoutingInfo,
+    INoteExpressionPhysicalUIMapping, IProcessContextRequirements, IUnitInfo, IoMode, MediaType,
+    MediaTypes_, RoutingInfo,
 };
 use vst3::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, kInternalError, kInvalidArgument,
@@ -119,6 +120,7 @@ type All = (
     IUnitInfo,
     IMidiMapping,
     INoteExpressionController,
+    INoteExpressionPhysicalUIMapping,
 );
 
 /// The interfaces of `P`'s class as hosts find them: those for notes and MIDI only for a plugin that takes them, so
@@ -130,7 +132,12 @@ unsafe impl<P: Vst3Plugin> InterfaceList for Interfaces<P> {
     type Header = <All as InterfaceList>::Header;
 
     fn query(iid: &Guid) -> Option<isize> {
-        if !P::MIDI_INPUT && (*iid == IMidiMapping::IID || *iid == INoteExpressionController::IID) {
+        let midi = [
+            IMidiMapping::IID,
+            INoteExpressionController::IID,
+            INoteExpressionPhysicalUIMapping::IID,
+        ];
+        if !P::MIDI_INPUT && midi.contains(iid) {
             return None;
         }
         All::query(iid)

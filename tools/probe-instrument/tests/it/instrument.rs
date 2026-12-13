@@ -197,6 +197,29 @@ pub fn note_expressions_shape_the_note_of_their_id(format: Format) {
     });
 }
 
+pub fn mpe_s_bend_tunes_the_notes_of_its_channel_alone(format: Format) {
+    if !matches!(format, Format::Vst3) {
+        plugframe_test_host::skip(crate::skipped::MPE_VST3_ALONE);
+    }
+    let mut plugin = instrument(format);
+    plugin.set_mpe(true);
+    // 12 semitones of the member channels' 48, up from the centre of 14 bits.
+    let bend: u16 = 8192 + 8192 / 4;
+    let played = events(&[
+        Event::midi(0, [0xE1, (bend & 0x7F) as u8, (bend >> 7) as u8]),
+        Event::note_on(0, 1, 60, 127),
+        Event::note_on(0, 2, 60, 127),
+        Event::note_off(300, 1, 60, 0),
+        Event::note_off(300, 2, 60, 0),
+    ]);
+    let output = plugin.play_with(Play::new(LENGTH).events(&played)).channels;
+    // The note of the bent channel a tuning of its own, the other's none.
+    assert_levels(&output, |frame| match frame {
+        0..300 => level(72) + level(60),
+        _ => 0.0,
+    });
+}
+
 pub fn bypassed_the_instrument_falls_silent(format: Format) {
     #[cfg(target_os = "macos")]
     if matches!(format, Format::Au) {

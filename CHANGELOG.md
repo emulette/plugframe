@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A VST3 plugin that takes notes and MIDI tells a host that turns MPE into note expressions, as Cubase and plughost do, which takes each gesture (`INoteExpressionPhysicalUIMapping`): the pitch bend the tuning, CC74 the brightness and the pressure the pressure, which it lists as a note expression of its own (`Expression::Pressure`). Each note of an MPE controller bends on its own. plughost takes VST3's own note expressions alone and passes the pressure on as channel pressure.
+
 ### Changed
 
 - The templates' CI and start guides install plughost-cli 0.4.0, whose `check` also checks a plugin without audio buses, such as a MIDI effect, by the events it sends.

@@ -1,18 +1,23 @@
 //! The note expressions a plugin that takes notes and MIDI takes from VST3 hosts, which a host lists for its note
-//! expression lanes (`INoteExpressionController`): volume, pan, tuning, vibrato, expression and brightness, on each
-//! channel of the event input bus. Their values map between VST3's normalized ones and plugframe's ranges, which are
-//! CLAP's.
+//! expression lanes (`INoteExpressionController`): volume, pan, tuning, vibrato, expression, brightness and pressure,
+//! on each channel of the event input bus. Their values map between VST3's normalized ones and plugframe's ranges,
+//! which are CLAP's. A host that turns MPE into note expressions asks which takes each of MPE's gestures
+//! (`INoteExpressionPhysicalUIMapping`): the X axis's pitch bend the tuning, the Y axis's CC74 the brightness, and the
+//! pressure the pressure.
 
 use plugframe::{Expression, panics};
 use vst3::Steinberg::Vst::NoteExpressionTypeIDs_::{
-    kBrightnessTypeID, kExpressionTypeID, kPanTypeID, kTuningTypeID, kVibratoTypeID, kVolumeTypeID,
+    kBrightnessTypeID, kCustomStart, kExpressionTypeID, kInvalidTypeID, kPanTypeID, kTuningTypeID,
+    kVibratoTypeID, kVolumeTypeID,
 };
 use vst3::Steinberg::Vst::NoteExpressionTypeInfo_::NoteExpressionTypeFlags_::{
     kIsAbsolute, kIsBipolar,
 };
+use vst3::Steinberg::Vst::PhysicalUITypeIDs_::{kPUIPressure, kPUIXMovement, kPUIYMovement};
 use vst3::Steinberg::Vst::{
-    INoteExpressionControllerTrait, NoteExpressionTypeID, NoteExpressionTypeInfo,
-    NoteExpressionValue, NoteExpressionValueDescription, String128, TChar, kNoParamId,
+    INoteExpressionControllerTrait, INoteExpressionPhysicalUIMappingTrait, NoteExpressionTypeID,
+    NoteExpressionTypeInfo, NoteExpressionValue, NoteExpressionValueDescription, PhysicalUIMapList,
+    PhysicalUITypeID, String128, TChar, kNoParamId,
 };
 use vst3::Steinberg::{
     int16, int32, kInternalError, kInvalidArgument, kResultFalse, kResultOk, tresult,
@@ -55,7 +60,10 @@ impl Kind {
     }
 }
 
-const EXPRESSIONS: [Kind; 6] = [
+/// The pressure's type id: VST3 names none, and a plugin's own start at `kCustomStart`.
+const PRESSURE_TYPE_ID: NoteExpressionTypeID = kCustomStart;
+
+const EXPRESSIONS: [Kind; 7] = [
     Kind::new(
         Expression::Volume,
         kVolumeTypeID,
@@ -97,7 +105,29 @@ const EXPRESSIONS: [Kind; 6] = [
         "",
         0.5,
     ),
+    Kind::new(
+        Expression::Pressure,
+        PRESSURE_TYPE_ID,
+        "Pressure",
+        "Pres",
+        "",
+        0.0,
+    ),
 ];
+
+/// The note expression that takes MPE's gesture `physical`: the X axis the tuning, the Y axis the brightness and the
+/// pressure the pressure; `kInvalidTypeID`, none, for another.
+fn physical_mapping(physical: PhysicalUITypeID) -> NoteExpressionTypeID {
+    if physical == kPUIXMovement {
+        kTuningTypeID
+    } else if physical == kPUIYMovement {
+        kBrightnessTypeID
+    } else if physical == kPUIPressure {
+        PRESSURE_TYPE_ID
+    } else {
+        kInvalidTypeID
+    }
+}
 
 /// The expression VST3 names `type_id`; none for one plugframe does not take.
 pub(crate) fn expression(type_id: NoteExpressionTypeID) -> Option<Expression> {
@@ -107,7 +137,7 @@ pub(crate) fn expression(type_id: NoteExpressionTypeID) -> Option<Expression> {
         .map(|kind| kind.expression)
 }
 
-/// The type id VST3 names `expression` by; none for poly pressure, which is an event of its own.
+/// The type id VST3 names `expression` by.
 pub(crate) fn type_id(expression: Expression) -> Option<NoteExpressionTypeID> {
     EXPRESSIONS
         .iter()
@@ -293,6 +323,40 @@ impl<P: Vst3Plugin> INoteExpressionControllerTrait for Component<P> {
     }
 }
 
+impl<P: Vst3Plugin> INoteExpressionPhysicalUIMappingTrait for Component<P> {
+    unsafe fn getPhysicalUIMapping(
+        &self,
+        bus_index: int32,
+        channel: int16,
+        list: *mut PhysicalUIMapList,
+    ) -> tresult {
+        panics::caught(kInternalError, || {
+            if self.expressions(bus_index, channel).is_empty() {
+                return kInvalidArgument;
+            }
+            // SAFETY: the host passes a writable list or null.
+            let Some(list) = (unsafe { list.as_mut() }) else {
+                return kInvalidArgument;
+            };
+            let Ok(count) = usize::try_from(list.count) else {
+                return kInvalidArgument;
+            };
+            if count == 0 {
+                return kResultOk;
+            }
+            if list.map.is_null() {
+                return kInvalidArgument;
+            }
+            // SAFETY: the host's list holds `count` writable maps at `map`, checked not null above.
+            let maps = unsafe { std::slice::from_raw_parts_mut(list.map, count) };
+            for map in maps {
+                map.noteExpressionTypeID = physical_mapping(map.physicalUITypeID);
+            }
+            kResultOk
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,7 +387,6 @@ mod tests {
                 );
             }
         }
-        assert_eq!(super::type_id(Expression::Pressure), None);
         assert_eq!(text(Expression::Volume, 0.25), "0.0");
     }
 }

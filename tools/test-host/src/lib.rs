@@ -575,6 +575,13 @@ impl Plugin {
             .expect(errors::PARAMETER_SETS);
     }
 
+    /// Turns plughost's MPE on or off for the blocks after: for a VST3 plugin, the notes of an MPE zone's member
+    /// channels get ids, and their channels' bend, CC74 and pressure become the note expressions the plugin maps them
+    /// to, those of VST3's own; a gesture mapped to none, or to one of the plugin's own, goes on as MIDI.
+    pub fn set_mpe(&mut self, on: bool) {
+        self.chain.set_mpe(on).expect(errors::MPE_SETS);
+    }
+
     /// Sets the parameter whose numeric id is `id` to `normalized`.
     pub fn set(&mut self, id: u32, normalized: f64) {
         self.chain

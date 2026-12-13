@@ -1,5 +1,7 @@
 //! Why a bundle test of the instrument probe skips a format: what it cannot judge there.
 
+pub const MPE_VST3_ALONE: &str = "plughost turns MPE into note expressions for VST3 alone, by the plugin's physical mapping; a CLAP or AU instrument takes MPE as MIDI";
+
 #[cfg(target_os = "macos")]
 pub const AU_MIDI_ALONE: &str =
     "an AU takes MIDI alone: notes have no ids, and of their expressions only pressure comes";
