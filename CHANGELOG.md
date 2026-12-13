@@ -7,6 +7,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-13
+
 ### Added
 
 - A VST3 plugin that takes notes and MIDI tells a host that turns MPE into note expressions, as Cubase and plughost do, which takes each gesture (`INoteExpressionPhysicalUIMapping`): the pitch bend the tuning, CC74 the brightness and the pressure the pressure, which it lists as a note expression of its own (`Expression::Pressure`). Each note of an MPE controller bends on its own. plughost takes VST3's own note expressions alone and passes the pressure on as channel pressure.
@@ -431,7 +433,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/emulette/plugframe/releases/tag/v0.3.1
 [0.3.0]: https://github.com/emulette/plugframe/releases/tag/v0.3.0
 [0.2.2]: https://github.com/emulette/plugframe/releases/tag/v0.2.2
 [0.2.1]: https://github.com/emulette/plugframe/releases/tag/v0.2.1
