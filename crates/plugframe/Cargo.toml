@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 readme.workspace = true
 repository.workspace = true
+homepage.workspace = true
 keywords = ["audio", "plugin", "vst3", "clap", "aax"]
 categories = ["multimedia::audio"]
 

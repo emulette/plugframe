@@ -6,6 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 publish = false
 
 # The bundles' name and identifier, and the codes the AU registry and Pro Tools know the plugin by. `kind` builds the AU

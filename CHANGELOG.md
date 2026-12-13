@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The crates name [plugaudio.org](https://plugaudio.org), the guide to plugframe and plughost, as their homepage.
+
 ## [0.3.1] - 2026-12-13
 
 ### Added
