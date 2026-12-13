@@ -120,7 +120,7 @@ if ! $examples_only; then
         check "target/bundles/$name.vst3"
         check "target/bundles/$name.clap"
         if [ "$package" = plugframe-probe-midi ]; then
-            echo "plughost check asks a MIDI processor (aumi) for a main audio bus, which it lacks: skipping its AU"
+            echo "plughost check asks a MIDI processor (aumi) for a main audio input, which it lacks: skipping its AU"
         else
             check "target/bundles/$name.component"
         fi
