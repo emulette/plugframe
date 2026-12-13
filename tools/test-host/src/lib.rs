@@ -18,9 +18,9 @@ use std::time::Duration;
 
 use plughost::{
     AudioBusConfig, AudioBusRole, AudioDirection, AudioInputRoute, AudioSource, AutomationEvent,
-    BlockContext, Chain, ChainSlot, Events, FactoryPresetId, HostIdentity, Layout, ParameterChange,
-    ParameterEvent, PluginRef, PluginState, PluginTiming, PresetDiscoveryTarget, PresetLocation,
-    RoutedChainConfig, Scanner, SpawnOptions, Transport,
+    BlockContext, Chain, ChainSlot, Events, FactoryPresetId, FailureKind, HostIdentity, Layout,
+    ParameterChange, ParameterEvent, PluginRef, PluginState, PluginTiming, PresetDiscoveryTarget,
+    PresetLocation, PresetQueryOptions, RoutedChainConfig, Scanner, SpawnOptions, Transport,
 };
 
 pub mod errors;
@@ -394,6 +394,8 @@ pub struct Plugin {
     inputs: usize,
     /// The main output's channels: the chain's last slot's.
     outputs: usize,
+    /// The key input's channels, none without a key.
+    key: usize,
     /// Where its CLAP bundle is, whose preset providers list its CLAP presets.
     clap_bundle: PathBuf,
 }
@@ -476,6 +478,7 @@ impl Plugin {
             format,
             inputs: input.channels(),
             outputs: outputs.last().map_or(0, |output| output.channels()),
+            key: key.map_or(0, Layout::channels),
             clap_bundle: path(bundles[0], "clap"),
         }
     }
@@ -529,21 +532,18 @@ impl Plugin {
                 })
                 .collect();
         }
-        let host = HostIdentity::default();
-        let providers = plughost::preset_providers(&helper(), &self.clap_bundle, &host, DISCOVERY)
+        let options = PresetQueryOptions::default()
+            .with_host(HostIdentity::default())
+            .with_timeout(DISCOVERY);
+        let providers = plughost::preset_providers(&helper(), &self.clap_bundle, &options)
             .expect(errors::PRESETS_LISTED);
         let mut presets = Vec::new();
         for provider in providers {
             for location in provider.locations {
                 let target = PresetDiscoveryTarget::new(provider.id.clone(), location.location);
-                let discovered = plughost::discover_presets(
-                    &helper(),
-                    &self.clap_bundle,
-                    &host,
-                    &target,
-                    DISCOVERY,
-                )
-                .expect(errors::PRESETS_LISTED);
+                let discovered =
+                    plughost::discover_presets(&helper(), &self.clap_bundle, &target, &options)
+                        .expect(errors::PRESETS_LISTED);
                 presets.extend(discovered.presets.into_iter().map(|preset| FactoryPreset {
                     name: preset.name.expect(errors::PRESET_NAMED),
                     choice: Choice::Discovered {
@@ -596,6 +596,12 @@ impl Plugin {
     /// prepares the plugin again when it reports a new latency, a CLAP host when it asks to be; an AU host keeps the
     /// unit running and takes the latency it reports, which the unit's processing has already.
     pub fn take_restart(&mut self) -> u32 {
+        if matches!(self.format, Format::Clap) {
+            if self.restart_asked() {
+                self.chain.reprepare_slot(0).expect(errors::PLUGIN_LOADS);
+            }
+            return self.chain.latency();
+        }
         let timing = self.timing();
         let restart = timing.is_some_and(|timing| timing.restart_required);
         let latency_changed = timing.is_some_and(|timing| timing.latency_changed);
@@ -617,13 +623,24 @@ impl Plugin {
     /// request stands until the plugin is.
     pub fn latency_told(&mut self) -> bool {
         match self.format {
-            Format::Clap => self.timing().is_some_and(|timing| timing.restart_required),
+            Format::Clap => self.restart_asked(),
             _ => self
                 .chain
                 .take_parameter_events(0)
                 .expect(errors::EVENTS_READ)
                 .events
                 .contains(&ParameterEvent::LatencyChanged),
+        }
+    }
+
+    /// Whether a CLAP plugin asked to be prepared again, which plughost tells only as it refuses to process a block until
+    /// it is: a block of a frame of silence, which a plugin that did not ask processes.
+    fn restart_asked(&mut self) -> bool {
+        let key = vec![vec![0.0]; self.key];
+        match self.try_play_with(Play::new(1).key(&key)) {
+            Ok(_) => false,
+            Err(error) if error.kind() == FailureKind::RestartRequired => true,
+            Err(error) => panic!("{}: {error}", errors::PLUGIN_PROCESSES),
         }
     }
 

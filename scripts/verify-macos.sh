@@ -27,7 +27,7 @@ run() {
     "$@"
 }
 # The plughost the bundle tests use; its helpers must be of the same version.
-plughost_version=0.3.2
+plughost_version=0.4.0
 plughost=target/plughost/bin/plughost
 check() {
     run python3 scripts/plughost_check.py "$plughost" "$@"
@@ -54,11 +54,11 @@ if ! $examples_only; then
         run cargo run --locked --package cargo-plugframe -- validate --package "$package"
         run cargo run --locked --package cargo-plugframe -- au --package "$package"
         run cargo run --locked --package cargo-plugframe -- validate-au --package "$package"
+        check "target/bundles/$name.vst3"
+        check "target/bundles/$name.clap"
         if [ "$package" = plugframe-probe-midi ]; then
-            echo "plughost check asks for stereo main buses, which the VST3 and the CLAP plugin have none of, and for a stereo main input, which the AU, a MIDI processor (aumi), lacks: skipping it for $name"
+            echo "plughost check asks a MIDI processor (aumi) for a main audio bus, which it lacks: skipping its AU"
         else
-            check "target/bundles/$name.vst3"
-            check "target/bundles/$name.clap"
             check "target/bundles/$name.component"
         fi
     done
@@ -108,9 +108,13 @@ for example in \
         check "target/bundles/$name.component"
     fi
 done
-# The MIDI effect, which has no audio for `plughost check` to process: its VST3 and CLAP bundles, which its own tests
-# load with the synth's, or with --examples those and its AU, a MIDI processor, validated.
+# The MIDI effect: its VST3 and CLAP bundles, which its own tests load with the synth's and `plughost check` checks by
+# the events they send, or with --examples those and its AU, a MIDI processor, validated.
 run cargo run --locked --package cargo-plugframe -- bundle --package plugframe-example-chords
+if ! $examples_only; then
+    check "target/bundles/plugframe Chords.vst3"
+    check "target/bundles/plugframe Chords.clap"
+fi
 if $examples_only; then
     run cargo run --locked --package cargo-plugframe -- validate --package plugframe-example-chords
     run cargo run --locked --package cargo-plugframe -- au --package plugframe-example-chords

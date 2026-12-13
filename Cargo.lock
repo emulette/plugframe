@@ -1401,10 +1401,11 @@ dependencies = [
 
 [[package]]
 name = "plughost"
-version = "0.3.2"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a4f87e5f739fd8e2c9f8d9701ea9dd7669583ad423d688a6d1600e36335f91e1"
+checksum = "74522b76e5540c9be15b606c7b0be5dbe9af10bb1045e19b10a6149a24381501"
 dependencies = [
+ "base64",
  "interprocess",
  "json5",
  "libc",
@@ -1415,21 +1416,21 @@ dependencies = [
  "serde_json",
  "tempfile",
  "walkdir",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "plughost-core"
-version = "0.3.2"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5342e940f1915fba7d564c3685ca58eadcbf9fe863ebaff01c9f92555013820a"
+checksum = "b1dffcc984366d657a598bc166316c400f2cf4784bebb544a91dec41348bf0ce"
 dependencies = [
  "bitflags",
  "postcard",
  "rustix",
  "serde",
  "serde_with",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1982,12 +1983,14 @@ dependencies = [
 
 [[package]]
 name = "walkdir"
-version = "2.5.1"
+version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
+checksum = "d99cfc326f8bdfc7d9b8db9c2f02873a493eb56853f75a568893b4a9eaa843c2"
 dependencies = [
+ "cc",
+ "libc",
  "same-file",
- "winapi-util",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

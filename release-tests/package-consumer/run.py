@@ -23,7 +23,7 @@ CRATES = ["plugframe", "plugframe-vst3", "plugframe-clap", "plugframe-glue", "pl
 MACOS = sys.platform == "darwin"
 EXE = ".exe" if os.name == "nt" else ""
 # The plughost the verify scripts and the templates' CI install.
-PLUGHOST_VERSION = "0.3.2"
+PLUGHOST_VERSION = "0.4.0"
 # The templates, each its folder and its bundles' name.
 EFFECT = ("template", "My Effect")
 INSTRUMENT = ("template-instrument", "My Instrument")

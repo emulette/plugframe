@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The templates' CI and start guides install plughost-cli 0.4.0, whose `check` also checks a plugin without audio buses, such as a MIDI effect, by the events it sends.
+
 ### Fixed
 
 - A VST3 plugin whose latency changes while processing is active, by a parameter, a factory preset, a restored state or `Notice::Latency`, makes a processor with the new latency before it tells the host, as the AU plugin does, which takes over as the next process call starts. REAPER reads the new latency without setting processing up again, so it compensated for one the processor did not have, and a render was off by the difference. The new processor starts as at the start of processing, without the old one's delay lines, tails or voices; the notes a MIDI output left playing end as it starts, and the host's notes and controllers start over, as when processing starts. `Plugin::processor` is called on the main thread while processing runs; an `Err` from it keeps the processor there and the latency the host was told.

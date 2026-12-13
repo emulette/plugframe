@@ -15,9 +15,8 @@ cargo plugframe au -p plugframe-probe-midi         # macOS: plugframe Probe MIDI
 cargo plugframe aax -p plugframe-probe-midi        # with AAX_SDK_DIR: plugframe Probe MIDI.aaxplugin
 ```
 
-`plughost check` cannot check it: it asks for stereo main buses, which its VST3 and CLAP plugins have none of, and
-for a stereo main input, which its AU, a MIDI processor (aumi), lacks. Its bundle tests play it through plughost
-instead.
+`plughost check` checks its VST3 and CLAP plugins by the events they send, and cannot check its AU: it asks for a main
+audio bus, which a MIDI processor (aumi) lacks. Its bundle tests play it through plughost too.
 
 ## Checks in a DAW
 
