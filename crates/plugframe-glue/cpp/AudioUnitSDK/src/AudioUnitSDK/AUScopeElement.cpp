@@ -1,6 +1,9 @@
 /*!
 	@file		AudioUnitSDK/AUScopeElement.cpp
 	@copyright	© 2000-2025 Apple Inc. All rights reserved.
+
+	Modified for plugframe: AUScope::RestoreElementNames skips an element name whose key is not
+	a string.
 */
 #include <AudioUnitSDK/AUBase.h>
 #include <AudioUnitSDK/AUScopeElement.h>
@@ -374,6 +377,11 @@ std::vector<AudioUnitElement> AUScope::RestoreElementNames(CFDictionaryRef inNam
 	CFDictionaryGetKeysAndValues(
 		inNameDict, reinterpret_cast<const void**>(keys.data()), nullptr); // NOLINT
 	for (size_t i = 0; i < dictSize; i++) {
+		// A dictionary a host makes in memory may have keys of any type, which a property list
+		// file's may not.
+		if ((keys[i] == nullptr) || (CFGetTypeID(keys[i]) != CFStringGetTypeID())) {
+			continue;
+		}
 		unsigned int intKey = 0;
 		std::array<char, 32> string{};
 		CFStringGetCString(keys[i], string.data(), string.size(), kCFStringEncodingASCII);

@@ -46,6 +46,10 @@ struct ParameterEvent {
 }
 
 const GLOBAL_SCOPE: u32 = 0;
+const INPUT_SCOPE: u32 = 1;
+const OUTPUT_SCOPE: u32 = 2;
+const CLASS_INFO: u32 = 0;
+const ELEMENT_NAME: u32 = 30;
 const LATENCY: u32 = 12;
 const TAIL_TIME: u32 = 20;
 const IMMEDIATE: u32 = 1;
@@ -78,6 +82,14 @@ unsafe extern "C" {
         data: *mut c_void,
         size: *mut u32,
     ) -> OsStatus;
+    fn AudioUnitSetProperty(
+        unit: AudioUnit,
+        property: u32,
+        scope: u32,
+        element: u32,
+        data: *const c_void,
+        size: u32,
+    ) -> OsStatus;
     fn AudioUnitSetParameter(
         unit: AudioUnit,
         parameter: u32,
@@ -102,6 +114,24 @@ unsafe extern "C" {
         text: *const c_char,
         encoding: u32,
     ) -> CfStringRef;
+    static kCFTypeDictionaryKeyCallBacks: c_void;
+    static kCFTypeDictionaryValueCallBacks: c_void;
+    fn CFDictionaryCreateMutable(
+        allocator: *const c_void,
+        capacity: isize,
+        keys: *const c_void,
+        values: *const c_void,
+    ) -> *mut c_void;
+    fn CFDictionaryCreateMutableCopy(
+        allocator: *const c_void,
+        capacity: isize,
+        dictionary: *const c_void,
+    ) -> *mut c_void;
+    fn CFDictionarySetValue(dictionary: *mut c_void, key: *const c_void, value: *const c_void);
+    fn CFNumberCreate(allocator: *const c_void, kind: isize, value: *const c_void)
+    -> *const c_void;
+    fn CFEqual(first: *const c_void, second: *const c_void) -> u8;
+    fn CFRelease(object: *const c_void);
     fn CFNotificationCenterGetLocalCenter() -> *const c_void;
     fn CFNotificationCenterAddObserver(
         center: *const c_void,
@@ -387,6 +417,105 @@ fn told_on_main(property: u32, seconds: f64) -> bool {
     panic!("{}: property {property} at {seconds} s", errors::NOT_TOLD);
 }
 
+/// A CFString of `text`, which the caller releases.
+fn cf_string(text: &std::ffi::CStr) -> CfStringRef {
+    // SAFETY: the text is nul-terminated.
+    unsafe { CFStringCreateWithCString(std::ptr::null(), text.as_ptr(), UTF8) }
+}
+
+/// The name a host gave the element 0 of `scope` of `unit`, if it has one, which the caller releases.
+fn element_name(unit: AudioUnit, scope: u32) -> Option<CfStringRef> {
+    let mut name: CfStringRef = std::ptr::null();
+    let mut size = size_of::<CfStringRef>() as u32;
+    // SAFETY: the unit is alive; the property is a CFString reference, of the size given.
+    let status = unsafe {
+        AudioUnitGetProperty(
+            unit,
+            ELEMENT_NAME,
+            scope,
+            0,
+            (&raw mut name).cast(),
+            &raw mut size,
+        )
+    };
+    (status == 0 && !name.is_null()).then_some(name)
+}
+
+fn a_state_s_element_names_keyed_other_than_by_text_are_left_out(component: AudioComponent) {
+    let unit = Unit::new(component);
+    // SAFETY: the unit is alive; each CF object is released once, after its last use.
+    unsafe {
+        let mut info: *const c_void = std::ptr::null();
+        let mut size = size_of::<*const c_void>() as u32;
+        let status = AudioUnitGetProperty(
+            unit.0,
+            CLASS_INFO,
+            GLOBAL_SCOPE,
+            0,
+            (&raw mut info).cast(),
+            &raw mut size,
+        );
+        assert_eq!(status, 0, "{}", errors::STATE_SAVES);
+        let state = CFDictionaryCreateMutableCopy(std::ptr::null(), 0, info);
+        CFRelease(info);
+        let new_names = || {
+            CFDictionaryCreateMutable(
+                std::ptr::null(),
+                0,
+                &raw const kCFTypeDictionaryKeyCallBacks,
+                &raw const kCFTypeDictionaryValueCallBacks,
+            )
+        };
+        // The input's element named by its number as text, as a property list file holds it; the output's by a
+        // CFNumber, which only a dictionary made in memory can hold.
+        let (zero, main, wrong) = (cf_string(c"0"), cf_string(c"Main"), cf_string(c"Wrong"));
+        let input = new_names();
+        CFDictionarySetValue(input, zero, main);
+        let number = 0i32;
+        // `kCFNumberSInt32Type`.
+        let number = CFNumberCreate(std::ptr::null(), 3, (&raw const number).cast());
+        let output = new_names();
+        CFDictionarySetValue(output, number, wrong);
+        let scopes = new_names();
+        let (input_key, output_key) = (cf_string(c"1"), cf_string(c"2"));
+        CFDictionarySetValue(scopes, input_key, input);
+        CFDictionarySetValue(scopes, output_key, output);
+        let names_key = cf_string(c"element-name");
+        CFDictionarySetValue(state, names_key, scopes);
+        let status = AudioUnitSetProperty(
+            unit.0,
+            CLASS_INFO,
+            GLOBAL_SCOPE,
+            0,
+            (&raw const state).cast(),
+            size_of::<*const c_void>() as u32,
+        );
+        assert_eq!(status, 0, "{}", errors::STATE_RESTORES);
+        let named = element_name(unit.0, INPUT_SCOPE);
+        assert!(named.is_some_and(|name| CFEqual(name, main) != 0));
+        let unnamed = element_name(unit.0, OUTPUT_SCOPE);
+        assert!(unnamed.is_none_or(|name| CFEqual(name, wrong) == 0));
+        for object in [named, unnamed].into_iter().flatten() {
+            CFRelease(object);
+        }
+        for object in [
+            zero,
+            main,
+            wrong,
+            number,
+            input_key,
+            output_key,
+            names_key,
+            input.cast_const(),
+            output.cast_const(),
+            scopes.cast_const(),
+            state.cast_const(),
+        ] {
+            CFRelease(object);
+        }
+    }
+}
+
 /// The sample rate an AU starts at.
 const SAMPLE_RATE: f64 = 44_100.0;
 
@@ -550,6 +679,10 @@ const TESTS: &[Test] = &[
     (
         "a_listener_the_timer_tells_of_the_tail_may_wait_for_a_thread_that_reads_it",
         a_listener_the_timer_tells_of_the_tail_may_wait_for_a_thread_that_reads_it,
+    ),
+    (
+        "a_state_s_element_names_keyed_other_than_by_text_are_left_out",
+        a_state_s_element_names_keyed_other_than_by_text_are_left_out,
     ),
     (
         "a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread",

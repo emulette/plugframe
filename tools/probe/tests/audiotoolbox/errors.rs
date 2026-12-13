@@ -7,3 +7,5 @@ pub const MAIN_THREAD: &str = "the test runs on the process's main thread";
 pub const OUTPUT_WRITES: &str = "the test's output can be written";
 pub const LISTENER_ADDS: &str = "the AU takes the property listener";
 pub const UNIT_DISPOSES: &str = "the AU is disposed of on another thread";
+pub const STATE_SAVES: &str = "the AU gives its class info";
+pub const STATE_RESTORES: &str = "the AU takes back its class info with element names";

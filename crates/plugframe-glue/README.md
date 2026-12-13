@@ -10,9 +10,9 @@ plugframe_glue::export!(Gain);
 ```
 
 `cargo plugframe au` and `cargo plugframe aax --aax-sdk <folder>` do the build. They need CMake, and Xcode on macOS or
-Visual Studio's C++ tools on Windows. The crate carries Apple's AudioUnitSDK (Apache-2.0). It does not carry the AAX
-SDK, which you download from Avid. Keep every plugframe crate on the same version: the glue's C ABI changes between
-releases.
+Visual Studio's C++ tools on Windows. The crate carries Apple's AudioUnitSDK (Apache-2.0), with the changes its files
+note. It does not carry the AAX SDK, which you download from Avid. Keep every plugframe crate on the same version: the
+glue's C ABI changes between releases.
 
 - Logic Pro tells an AU it is not recording while it records, and applies a new AU latency only once playback starts
   again.
