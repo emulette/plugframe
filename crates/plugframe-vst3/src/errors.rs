@@ -3,6 +3,8 @@
 pub(crate) const VST3_INTERFACE: &str = "the class implements the interface it is cast to";
 pub(crate) const STATE_TOO_LARGE: &str =
     "the state is not saved: it is 2 GiB or more, which a VST3 stream does not take";
+pub(crate) const ACTIVE_LOCK: &str =
+    "no thread panicked while turning processing on or off or handing a processor over";
 pub(crate) const HANDLER_LOCK: &str =
     "no thread panicked while holding the host's component handler";
 pub(crate) const NOTICES_TIMER: &str =

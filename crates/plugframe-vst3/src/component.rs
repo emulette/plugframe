@@ -52,8 +52,10 @@ pub(crate) struct Shared<P: Vst3Plugin> {
     pub(crate) instance: Instance<P>,
     /// The audio thread's side while processing is active.
     pub(crate) audio: AudioSlot<<P as Plugin>::Processor>,
-    /// Whether the host has processing active, between `setActive`'s calls; on its UI thread.
-    active: AtomicBool,
+    /// Whether the host has processing active, between `setActive`'s calls. Held across turning processing on or off
+    /// and across making and handing over a processor for a new latency, so that a processor made for processing set
+    /// up before never takes the place of one put in after, whichever threads a host calls these on.
+    active: Mutex<bool>,
     handler: Mutex<Option<Handler>>,
     /// The factory preset chosen last, by the host or the editor, by index; `NO_PROGRAM` before one is chosen or a
     /// state restored.
@@ -176,7 +178,7 @@ impl<P: Vst3Plugin> Component<P> {
             shared: Arc::new(Shared {
                 instance: Instance::new(),
                 audio: AudioSlot::default(),
-                active: AtomicBool::new(false),
+                active: Mutex::new(false),
                 handler: Mutex::new(None),
                 program: AtomicUsize::new(NO_PROGRAM),
             }),
@@ -301,17 +303,18 @@ impl<P: Vst3Plugin> Shared<P> {
     /// does, and would then compensate for a latency the processor does not have. One that cannot be made leaves the
     /// processor and the latency as they are.
     fn update_latency(&self) -> bool {
-        if !self.active.load(Ordering::Relaxed) {
+        let active = self.active.lock().expect(errors::ACTIVE_LOCK);
+        if !*active {
             return self.instance.update_latency();
         }
         if !self.instance.latency_changes() {
             return false;
         }
         let told = self.instance.latency();
-        let Some(active) = self.make_processor() else {
+        let Some(made) = self.make_processor() else {
             return false;
         };
-        self.audio.hand_over(active);
+        self.audio.hand_over(made);
         self.instance.latency() != told
     }
 
@@ -330,7 +333,8 @@ impl<P: Vst3Plugin> Shared<P> {
     /// process call running now has returned; whether it could be made. Without one, the audio thread processes
     /// nothing.
     fn set_active(&self, active: bool) -> bool {
-        self.active.store(false, Ordering::Relaxed);
+        let mut is_active = self.active.lock().expect(errors::ACTIVE_LOCK);
+        *is_active = false;
         self.audio.set(None);
         if !active {
             return true;
@@ -339,7 +343,7 @@ impl<P: Vst3Plugin> Shared<P> {
             return false;
         };
         self.audio.set(Some(made));
-        self.active.store(true, Ordering::Relaxed);
+        *is_active = true;
         true
     }
 

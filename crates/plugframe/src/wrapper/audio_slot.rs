@@ -225,6 +225,8 @@ impl<T: Processor> AudioSlot<T> {
     /// other, and the audio thread neither waits nor frees. One handed over before and not yet taken is dropped, as is
     /// what the audio thread took the place of.
     pub fn hand_over(&self, active: Bypassable<T>) {
+        // Dropped first too, as the audio thread takes nothing handed over while it waits to be.
+        self.drop_retired();
         let boxed = Box::into_raw(Box::new(Some(active)));
         // SAFETY: what `next` held came from `Box::into_raw`, and swapping it out leaves it to this thread alone.
         unsafe { drop_boxed(self.next.swap(boxed, Ordering::AcqRel)) };
