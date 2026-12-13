@@ -311,12 +311,22 @@ pub fn the_open_editor_takes_the_size_of_a_state_s_zoom(format: Format) {
         Some(project(&mut plugin)).filter(|state| *state != before)
     });
     assert_eq!(resize_editor(&mut plugin, (1, 1)), opened);
-    // The open editor goes on in its window, opening at the state's zoom.
+    // The open editor goes on in its window, opening at the state's zoom. An editor opening larger than the room the
+    // screen leaves below and beside its window fits its size to that room, keeping its proportions; the room depends on
+    // where the host opened the window, and plughost's window has the editor's size before its scale as the editor
+    // opens in it again.
     plugin
         .chain
         .restore_state(0, &at_zoom, plughost::StatePurpose::Project)
         .expect(errors::STATE_RESTORES);
-    assert_eq!(editor_size(&mut plugin), zoomed);
+    let restored = editor_size(&mut plugin);
+    assert!(
+        restored == zoomed
+            || (restored.0 > opened.0
+                && restored.0 < zoomed.0
+                && keeps_the_ratio(restored, opened)),
+        "the editor opens at the state's zoom, {zoomed:?} or fitted to the screen, from {opened:?}: {restored:?}"
+    );
     plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
 }
 
