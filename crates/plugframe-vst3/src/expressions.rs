@@ -118,11 +118,11 @@ const EXPRESSIONS: [Kind; 7] = [
 /// The note expression that takes MPE's gesture `physical`: the X axis the tuning, the Y axis the brightness and the
 /// pressure the pressure; `kInvalidTypeID`, none, for another.
 fn physical_mapping(physical: PhysicalUITypeID) -> NoteExpressionTypeID {
-    if physical == kPUIXMovement {
+    if physical == enums::as_u32(kPUIXMovement) {
         kTuningTypeID
-    } else if physical == kPUIYMovement {
+    } else if physical == enums::as_u32(kPUIYMovement) {
         kBrightnessTypeID
-    } else if physical == kPUIPressure {
+    } else if physical == enums::as_u32(kPUIPressure) {
         PRESSURE_TYPE_ID
     } else {
         kInvalidTypeID

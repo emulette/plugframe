@@ -1709,7 +1709,7 @@ mod tests {
             .expect(errors::VST3_INTERFACE);
         let mut maps =
             [kPUIXMovement, kPUIYMovement, kPUIPressure, kPUITypeCount].map(|id| PhysicalUIMap {
-                physicalUITypeID: id,
+                physicalUITypeID: enums::as_u32(id),
                 noteExpressionTypeID: 0,
             });
         let mut list = PhysicalUIMapList {
