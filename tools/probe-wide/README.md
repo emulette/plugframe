@@ -5,8 +5,8 @@ and plugins of many parameters in hosts and in its bundle tests, and to measure 
 from. It takes a mono input to a stereo output, playing the input on both channels, or stereo to stereo in place; its
 Gate set to Notes lets the input through only while a note is held, from the frame each note comes at; its Output is a
 gain. Beside them it has 24 bands of 20 parameters each, an equalizer's with dynamics, 487 parameters in all, as many as
-a full equalizer with dynamics: they change nothing of the sound. It has no AAX mono-to-stereo: plugframe's AAX versions
-take one layout in and out.
+a full equalizer with dynamics: they change nothing of the sound. Its AAX manifest names the mono-to-stereo pair, a
+version of its own for a mono track's insert.
 
 ## Building
 
@@ -60,7 +60,8 @@ Every host:
   steps from one choice to the next. A VST3, CLAP or AAX host gets it as 24 steps, and automation that reaches one past
   Notch reads as Notch; a host that lists the steps lists Notch again for each of the 18 past it.
 
-Pro Tools (AAX): a stereo insert taking MIDI from an instrument or MIDI track. A control surface of 8 knobs shows the
+Pro Tools (AAX): a stereo insert taking MIDI from an instrument or MIDI track. On a mono track the insert menu offers
+the probe as mono/stereo, which plays the input on both channels, the track stereo after it. A control surface of 8 knobs shows the
 globals on its first page, then each band from a page of its own, its 20 controls over three pages, and the master
 bypass on the last page.
 

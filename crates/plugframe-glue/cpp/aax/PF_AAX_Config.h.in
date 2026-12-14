@@ -24,6 +24,16 @@ struct PF_AAX_LayoutIDs
 /// The ids of each layout the manifest names, which are the layouts of the plugin's outputs when it is described, or
 /// for a MIDI effect, which has none, the layouts its audio passes through in.
 const PF_AAX_LayoutIDs cPF_LayoutIDs[] = { @PF_AAX_LAYOUTS_C@ };
+/// A pair's ids: a version of an effect whose input stem is another layout than its output's, as a mono track's insert
+/// that makes it stereo, which has an insert only.
+struct PF_AAX_PairIDs
+{
+	uint32_t input;
+	uint32_t output;
+	AAX_CTypeID insert;
+};
+/// The ids of each pair the manifest names, then a pair of no layouts that ends them.
+const PF_AAX_PairIDs cPF_PairIDs[] = { @PF_AAX_PAIRS_C@{ PF_LAYOUT_NONE, PF_LAYOUT_NONE, 0 } };
 /// PF_AAX_MULTI_MONO is 0 when Pro Tools is not to offer the plugin in multi-mono, on a track of more channels than
 /// one, an instance a channel.
 #define PF_AAX_MULTI_MONO @PF_AAX_MULTI_MONO@

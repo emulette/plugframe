@@ -67,7 +67,8 @@ What the formats and hosts leave out:
   A plugin that takes or sends notes and MIDI never runs in multi-mono, and an instrument or a MIDI effect has no
   AudioSuite plugin. Pro Tools does not compensate a MIDI effect's latency: what follows it on the track plays late by
   that much, though the plugin reports it. The manifest describes a version for each layout the same in and out, or out
-  alone: a pair of another layout in than out, as mono in and stereo out, has no AAX version.
+  alone, and an effect's for each pair of another layout in than out it names, as mono in and stereo out: an insert
+  only, without AudioSuite or multi-mono.
 - Audio Unit: an instrument that takes a key input takes it on its only input element.
 - Auxiliary buses: Pro Tools has no auxiliary inputs, and takes only mono and stereo auxiliary outputs, as auxiliary
   output stems, on an insert and not in AudioSuite; a plugin with auxiliary outputs never runs in multi-mono. The host

@@ -14,6 +14,8 @@ endforeach()
 if("${PF_AAX_LAYOUTS_C}" STREQUAL "" OR "${PF_AAX_HAS_AUDIOSUITE}" STREQUAL "")
 	message(FATAL_ERROR "PF_AAX_LAYOUTS_C and PF_AAX_HAS_AUDIOSUITE must be set")
 endif()
+# PF_AAX_PAIRS_C, each pair's ids as the elements of a C array of PF_AAX_PairIDs, may be empty: a plugin without pairs
+# has none, as a cargo-plugframe that does not pass it builds.
 project(PlugframeAAX VERSION ${PF_VERSION} LANGUAGES C CXX)
 
 # PF_KIND, the kind of plugin the manifest says the bundle is, and PF_AAX_MULTI_MONO, 0 for a plugin Pro Tools is not to

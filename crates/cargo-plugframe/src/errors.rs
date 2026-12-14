@@ -58,10 +58,12 @@ pub(crate) const AUVAL_FAILED: &str = "the AU failed auval";
 pub(crate) const AAX_METADATA_MISSING: &str = "the package's [package.metadata.plugframe.aax] names no manufacturer, product, vendor and category";
 pub(crate) const AAX_KEYS_REPLACED: &str = "[package.metadata.plugframe.aax.layouts] replaced these keys of [package.metadata.plugframe.aax]: give each layout's ids there, as mono = { insert = \"<mono id>\", audiosuite = \"<audiosuite-mono id>\" }, and remove the keys";
 pub(crate) const AAX_LAYOUTS_MISSING: &str = "[package.metadata.plugframe.aax.layouts] gives no layout's ids: give the ids of each of the plugin's LAYOUTS, as stereo = { insert = \"<id>\" }";
-pub(crate) const AAX_LAYOUT_UNKNOWN: &str = "[package.metadata.plugframe.aax.layouts] names a layout other than mono, stereo, lcr, quad, \"5.0\", \"5.1\", \"7.0\", \"7.1\", \"5.1.2\", \"5.1.4\", \"7.1.2\", \"7.1.4\" and \"9.1.6\", the numbered ones quoted, as TOML reads 5.1 unquoted as a table 5 with a key 1";
+pub(crate) const AAX_LAYOUT_UNKNOWN: &str = "[package.metadata.plugframe.aax.layouts] names a layout other than mono, stereo, lcr, quad, \"5.0\", \"5.1\", \"7.0\", \"7.1\", \"5.1.2\", \"5.1.4\", \"7.1.2\", \"7.1.4\" and \"9.1.6\", or a pair of two of them, input first, as \"mono-stereo\", the numbered ones and the pairs quoted, as TOML reads 5.1 unquoted as a table 5 with a key 1";
 pub(crate) const AAX_INSERT_MISSING: &str =
     "[package.metadata.plugframe.aax.layouts] gives a layout no insert id";
-pub(crate) const AAX_AUDIOSUITE_HALF: &str = "give each layout in [package.metadata.plugframe.aax.layouts] an audiosuite id for a processing AudioSuite plugin, or none";
+pub(crate) const AAX_AUDIOSUITE_HALF: &str = "give each layout in [package.metadata.plugframe.aax.layouts] but the pairs an audiosuite id for a processing AudioSuite plugin, or none";
+pub(crate) const AAX_PAIR_AUDIOSUITE: &str = "a pair in [package.metadata.plugframe.aax.layouts] is an insert only, with no AudioSuite plugin: give it no audiosuite id";
+pub(crate) const AAX_PAIR_NOT_EFFECT: &str = "an instrument or a MIDI effect has no pair of another input than its output: give [package.metadata.plugframe.aax.layouts] only layouts";
 pub(crate) const AAX_ANALYSIS_RENDERS_REMOVED: &str = "aax.analysis-renders is gone: an analysis AudioSuite plugin always renders through the processing, as the plugin's one AudioSuite plugin; remove the key";
 pub(crate) const AAX_ANALYSIS_WITH_AUDIOSUITE: &str = "the analysis AudioSuite plugin (aax.analysis) is the plugin's one AudioSuite plugin, which renders through the processing too: give no layout an audiosuite id";
 pub(crate) const AAX_CATEGORY_UNKNOWN: &str = "aax.category is none of effect, eq, dynamics, pitch-shift, reverb, delay, modulation, harmonic, noise-reduction, dither, sound-field, sw-generators, hw-generators and midi-effect";

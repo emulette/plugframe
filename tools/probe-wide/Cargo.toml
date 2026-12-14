@@ -30,6 +30,7 @@ group-pages = true
 # AAX versions have a stem of one layout in and out: the stereo pair alone.
 [package.metadata.plugframe.aax.layouts]
 stereo = { insert = "PfV2" }
+"mono-stereo" = { insert = "PfV1" }
 
 [lib]
 # cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.

@@ -79,6 +79,16 @@ int main(int argc, char** argv)
 		plugframe_free(plugin);
 		return 1;
 	}
+	for (const PF_AAX_PairIDs& pair : PF_AAX_Pairs())
+	{
+		if (cPF_Effect && PF_AAX_HasPair(pair.input, pair.output))
+			continue;
+		std::fputs("PF_AAX_PageTable: [package.metadata.plugframe.aax.layouts] names a pair of input and output "
+		           "layouts that is none of the plugin's BUSES: give the ids of only the pairs it has\n",
+		           stderr);
+		plugframe_free(plugin);
+		return 1;
+	}
 	std::ofstream out(argv[1]);
 	out << "<?xml version='1.0' encoding='US-ASCII' standalone='yes'?>\n<PageTables vers='6.4.0.89'>\n";
 	out << "\t<PageTableLayouts>\n";
@@ -90,6 +100,8 @@ int main(int argc, char** argv)
 		ids.push_back(layout.audioSuite);
 #endif
 	}
+	for (const PF_AAX_PairIDs& pair : PF_AAX_Pairs())
+		ids.push_back(pair.insert);
 #if PF_AAX_HAS_ANALYSIS
 	ids.push_back(cPF_PlugInID_Analysis);
 #endif

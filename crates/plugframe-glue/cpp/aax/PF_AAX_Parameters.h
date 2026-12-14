@@ -89,9 +89,12 @@ private:
 	PfPlugin* mPlugin;
 	/// Each parameter's id, by index.
 	std::vector<std::string> mIds;
-	uint32_t mChannels;
-	/// For each channel in plugframe's order, the stem's channel it is.
-	std::array<uint32_t, PF_MAX_CHANNELS> mOrder{};
+	/// The input and output stems' channels, which differ for a pair's version.
+	uint32_t mInputChannels;
+	uint32_t mOutputChannels;
+	/// For each channel of the input stem's layout, and of the output's, in plugframe's order, the stem's channel it is.
+	std::array<uint32_t, PF_MAX_CHANNELS> mInputOrder{};
+	std::array<uint32_t, PF_MAX_CHANNELS> mOutputOrder{};
 	/// The plugin shows its gain reduction: the render context has its meter's tap.
 	bool mGainReductionMeter;
 	/// The plugin takes a key input: the render context has the side-chain field.

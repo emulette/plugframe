@@ -15,9 +15,7 @@ use crate::cargo;
 use crate::command;
 use crate::errors;
 use crate::glue;
-#[cfg(test)]
-use crate::package::AaxLayout;
-use crate::package::{Aax, Kind, Package};
+use crate::package::{Aax, AaxLayout, Kind, Package};
 
 const SDK_VARIABLE: &str = "AAX_SDK_DIR";
 const NOTICE: &str = "AAX_SDK_NOTICE.txt";
@@ -74,8 +72,31 @@ const LAYOUTS: [(&str, &str); 13] = [
     ("9.1.6", "PF_LAYOUT_9_1_6"),
 ];
 
-/// An error for layouts the manifest cannot have: none, keys the layouts replaced, a layout of no name or without an
-/// insert id, or a processing AudioSuite plugin's id for some layouts only.
+/// The constants of the input and output layouts a name in `[package.metadata.plugframe.aax.layouts]` gives: a layout's
+/// for both, or a pair's, `<input>-<output>` of two layouts, as `mono-stereo`; `None` for any other name.
+fn stems(name: &str) -> Option<(&'static str, &'static str)> {
+    let constant = |name: &str| {
+        LAYOUTS
+            .iter()
+            .find(|(each, _)| *each == name)
+            .map(|(_, constant)| *constant)
+    };
+    match name.split_once('-') {
+        None => constant(name).map(|layout| (layout, layout)),
+        Some((input, output)) => {
+            Some((constant(input)?, constant(output)?)).filter(|(input, output)| input != output)
+        }
+    }
+}
+
+/// Whether `layout` names a pair, an input of another layout than its output.
+fn is_pair(layout: &AaxLayout) -> bool {
+    stems(&layout.name).is_some_and(|(input, output)| input != output)
+}
+
+/// An error for layouts the manifest cannot have: no layout but pairs, keys the layouts replaced, a name of no layout or
+/// pair, an entry without an insert id, a pair with an AudioSuite plugin's id, or a processing AudioSuite plugin's id
+/// for some layouts only.
 fn check_layouts(aax: &Aax) -> Result<(), String> {
     if !aax.replaced.is_empty() {
         return Err(format!(
@@ -84,23 +105,34 @@ fn check_layouts(aax: &Aax) -> Result<(), String> {
             aax.replaced.join(", ")
         ));
     }
-    if aax.layouts.is_empty() {
-        return Err(errors::AAX_LAYOUTS_MISSING.to_owned());
-    }
     for layout in &aax.layouts {
-        if !LAYOUTS.iter().any(|(name, _)| *name == layout.name) {
+        if stems(&layout.name).is_none() {
             return Err(format!("{}: {:?}", errors::AAX_LAYOUT_UNKNOWN, layout.name));
         }
         if layout.insert.is_none() {
             return Err(format!("{}: {:?}", errors::AAX_INSERT_MISSING, layout.name));
         }
+        if is_pair(layout) && layout.audiosuite.is_some() {
+            return Err(format!(
+                "{}: {:?}",
+                errors::AAX_PAIR_AUDIOSUITE,
+                layout.name
+            ));
+        }
     }
-    let audiosuite = aax
+    let layouts: Vec<&AaxLayout> = aax
         .layouts
+        .iter()
+        .filter(|layout| !is_pair(layout))
+        .collect();
+    if layouts.is_empty() {
+        return Err(errors::AAX_LAYOUTS_MISSING.to_owned());
+    }
+    let audiosuite = layouts
         .iter()
         .filter(|layout| layout.audiosuite.is_some())
         .count();
-    if audiosuite != 0 && audiosuite != aax.layouts.len() {
+    if audiosuite != 0 && audiosuite != layouts.len() {
         return Err(errors::AAX_AUDIOSUITE_HALF.to_owned());
     }
     Ok(())
@@ -118,12 +150,18 @@ fn check_audiosuite(aax: &Aax) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// An error for AudioSuite plugins a plugin of `kind` cannot have: an instrument and a MIDI effect have no audio in, so
-/// no processing or analysis AudioSuite plugin. Their layouts name the layouts of their audio out, or for a MIDI
-/// effect the layouts its audio passes through in.
+/// An error for what a plugin of `kind` cannot have: an instrument and a MIDI effect have no audio in, so no processing
+/// or analysis AudioSuite plugin, and no pair. Their layouts name the layouts of their audio out, or for a MIDI effect
+/// the layouts its audio passes through in.
 fn check_kind(aax: &Aax, kind: Kind) -> Result<(), &'static str> {
-    if !kind.is_effect() && (has_audiosuite(aax) || aax.analysis.is_some()) {
+    if kind.is_effect() {
+        return Ok(());
+    }
+    if has_audiosuite(aax) || aax.analysis.is_some() {
         return Err(errors::AAX_AUDIOSUITE_NOT_EFFECT);
+    }
+    if aax.layouts.iter().any(is_pair) {
+        return Err(errors::AAX_PAIR_NOT_EFFECT);
     }
     Ok(())
 }
@@ -134,20 +172,35 @@ fn has_audiosuite(aax: &Aax) -> bool {
     aax.layouts.iter().any(|layout| layout.audiosuite.is_some())
 }
 
-/// The layouts' ids as the elements of a C array of the glue's `PF_AAX_LayoutIDs`, each followed by a comma: the
-/// layout's constant, the insert's id and the processing AudioSuite plugin's, 0 for none. Ids are four-character
-/// constants.
+/// The ids of the layouts other than pairs as the elements of a C array of the glue's `PF_AAX_LayoutIDs`, each followed
+/// by a comma: the layout's constant, the insert's id and the processing AudioSuite plugin's, 0 for none. Ids are
+/// four-character constants.
 fn layouts_c(aax: &Aax) -> String {
     aax.layouts
         .iter()
+        .filter(|layout| !is_pair(layout))
         .filter_map(|layout| {
-            let (_, constant) = LAYOUTS.iter().find(|(name, _)| *name == layout.name)?;
+            let (constant, _) = stems(&layout.name)?;
             let insert = layout.insert.as_deref()?;
             let audiosuite = layout
                 .audiosuite
                 .as_deref()
                 .map_or_else(|| "0".to_owned(), |id| format!("'{id}'"));
             Some(format!("{{ {constant}, '{insert}', {audiosuite} }}, "))
+        })
+        .collect()
+}
+
+/// The pairs' ids as the elements of a C array of the glue's `PF_AAX_PairIDs`, each followed by a comma: the input's
+/// constant, the output's and the insert's id.
+fn pairs_c(aax: &Aax) -> String {
+    aax.layouts
+        .iter()
+        .filter(|layout| is_pair(layout))
+        .filter_map(|layout| {
+            let (input, output) = stems(&layout.name)?;
+            let insert = layout.insert.as_deref()?;
+            Some(format!("{{ {input}, {output}, '{insert}' }}, "))
         })
         .collect()
 }
@@ -206,6 +259,7 @@ pub(crate) fn build(
             .arg(define("PF_AAX_MANUFACTURER", &aax.manufacturer))
             .arg(define("PF_AAX_PRODUCT", &aax.product))
             .arg(define("PF_AAX_LAYOUTS_C", &layouts_c(aax)))
+            .arg(define("PF_AAX_PAIRS_C", &pairs_c(aax)))
             .arg(define(
                 "PF_AAX_HAS_AUDIOSUITE",
                 if has_audiosuite(aax) { "1" } else { "0" },
@@ -381,6 +435,44 @@ mod tests {
     }
 
     #[test]
+    fn a_pair_is_an_effect_insert_of_two_known_layouts() {
+        let mut pair = aax(true, false, false);
+        pair.layouts.push(layout("mono-stereo", "PfT6", None));
+        assert_eq!(check_layouts(&pair), Ok(()));
+        assert_eq!(check_kind(&pair, Kind::Effect), Ok(()));
+        let mut audiosuite = aax(true, false, false);
+        audiosuite
+            .layouts
+            .push(layout("mono-stereo", "PfT6", Some("PfT7")));
+        assert_eq!(
+            check_layouts(&audiosuite),
+            Err(format!("{}: \"mono-stereo\"", errors::AAX_PAIR_AUDIOSUITE))
+        );
+        for name in ["mono-mono", "mono-6.1", "mono-stereo-quad"] {
+            let mut unknown = aax(false, false, false);
+            unknown.layouts.push(layout(name, "PfT6", None));
+            assert_eq!(
+                check_layouts(&unknown),
+                Err(format!("{}: {name:?}", errors::AAX_LAYOUT_UNKNOWN))
+            );
+        }
+        let mut only = aax(false, false, false);
+        only.layouts = vec![layout("mono-stereo", "PfT6", None)];
+        assert_eq!(
+            check_layouts(&only),
+            Err(errors::AAX_LAYOUTS_MISSING.to_owned())
+        );
+        let mut instrument = aax(false, false, false);
+        instrument.layouts.push(layout("mono-stereo", "PfT6", None));
+        for kind in [Kind::Instrument, Kind::MidiEffect] {
+            assert_eq!(
+                check_kind(&instrument, kind),
+                Err(errors::AAX_PAIR_NOT_EFFECT)
+            );
+        }
+    }
+
+    #[test]
     fn the_generators_and_midi_effects_are_categories() {
         assert_eq!(category("sw-generators"), Some("SWGenerators"));
         assert_eq!(category("hw-generators"), Some("HWGenerators"));
@@ -397,6 +489,21 @@ mod tests {
         assert_eq!(
             layouts_c(&aax(false, false, false)),
             "{ PF_LAYOUT_MONO, 'PfT1', 0 }, { PF_LAYOUT_STEREO, 'PfT2', 0 }, "
+        );
+        assert_eq!(pairs_c(&aax(false, false, false)), "");
+    }
+
+    #[test]
+    fn a_pair_is_written_apart_from_the_layouts() {
+        let mut pair = aax(true, false, false);
+        pair.layouts.insert(0, layout("mono-stereo", "PfT6", None));
+        assert_eq!(
+            layouts_c(&pair),
+            "{ PF_LAYOUT_MONO, 'PfT1', 'PfT3' }, { PF_LAYOUT_STEREO, 'PfT2', 'PfT4' }, "
+        );
+        assert_eq!(
+            pairs_c(&pair),
+            "{ PF_LAYOUT_MONO, PF_LAYOUT_STEREO, 'PfT6' }, "
         );
     }
 }

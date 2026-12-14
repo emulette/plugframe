@@ -248,7 +248,8 @@ AAX_CEffectParameters* AAX_CALLBACK PF_AAX_Parameters::Create()
 
 PF_AAX_Parameters::PF_AAX_Parameters()
 	: mPlugin(plugframe_new("AAX", cPF_Kind))
-	, mChannels(1)
+	, mInputChannels(1)
+	, mOutputChannels(1)
 	, mGainReductionMeter(plugframe_gain_reduction_meter())
 	, mSidechain(plugframe_sidechain())
 	, mTakesMIDI((plugframe_shape() & PF_SHAPE_MIDI_INPUT) != 0)
@@ -365,21 +366,27 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 		mTellsLatency = false;
 	}
 	plugframe_host_connected(mPlugin);
-	AAX_EStemFormat stemFormat = AAX_eStemFormat_Mono;
-	AAX_Result result = Controller()->GetOutputStemFormat(&stemFormat);
+	AAX_EStemFormat inputStem = AAX_eStemFormat_Mono;
+	AAX_EStemFormat outputStem = AAX_eStemFormat_Mono;
+	AAX_Result result = Controller()->GetInputStemFormat(&inputStem);
+	if (result == AAX_SUCCESS)
+		result = Controller()->GetOutputStemFormat(&outputStem);
 	if (result != AAX_SUCCESS)
 		return result;
 	AAX_CSampleRate sampleRate = 0;
 	result = Controller()->GetSampleRate(&sampleRate);
 	if (result != AAX_SUCCESS)
 		return result;
-	// The output stem's layout, one of the plugin's as it is described, which the input stem has too: an effect's input,
-	// where an instrument has none; a MIDI effect's audio passes through in it. Pro Tools gives a key in mono.
-	const uint32_t layout = plugframe_aax_layout(static_cast<uint32_t>(stemFormat), mOrder.data());
-	mChannels = plugframe_layout_channels(layout);
-	const uint32_t input = cPF_Effect ? layout : PF_LAYOUT_NONE;
-	const uint32_t output = cPF_Kind == PF_KIND_MIDI_EFFECT ? PF_LAYOUT_NONE : layout;
-	if (layout == PF_LAYOUT_NONE ||
+	// The stems' layouts, one of the plugin's or a pair of them as it is described. The input stem's is an effect's
+	// input, where an instrument has none, its input stem the output's; a MIDI effect's audio passes through in the one
+	// layout of both. Pro Tools gives a key in mono.
+	const uint32_t inputLayout = plugframe_aax_layout(static_cast<uint32_t>(inputStem), mInputOrder.data());
+	const uint32_t outputLayout = plugframe_aax_layout(static_cast<uint32_t>(outputStem), mOutputOrder.data());
+	mInputChannels = plugframe_layout_channels(inputLayout);
+	mOutputChannels = plugframe_layout_channels(outputLayout);
+	const uint32_t input = cPF_Effect ? inputLayout : PF_LAYOUT_NONE;
+	const uint32_t output = cPF_Kind == PF_KIND_MIDI_EFFECT ? PF_LAYOUT_NONE : outputLayout;
+	if (inputLayout == PF_LAYOUT_NONE || outputLayout == PF_LAYOUT_NONE ||
 	    !plugframe_prepare(mPlugin, sampleRate, input, output, mSidechain ? PF_LAYOUT_MONO : PF_LAYOUT_NONE,
 	                       cPF_MaxFrames))
 		return AAX_ERROR_INVALID_ARGUMENT;
@@ -388,7 +395,7 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	mAuxOutputs = static_cast<uint32_t>(std::min<size_t>(auxOutputs.size(), PF_MAX_AUX));
 	if (!audioSuite && gPF_AuxOutputStems.load(std::memory_order_acquire))
 	{
-		uint32_t first = mChannels;
+		uint32_t first = mOutputChannels;
 		for (uint32_t index = 0; index < mAuxOutputs; index++)
 		{
 			if (!PF_AAX_IsAuxOutputStem(auxOutputs[index]))
@@ -550,10 +557,12 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 	const bool renders = mRendersClips.load(std::memory_order_acquire);
 	if (renders || cPF_Kind == PF_KIND_MIDI_EFFECT)
 	{
-		for (uint32_t channel = 0; channel < mChannels; channel++)
+		for (uint32_t channel = 0; channel < mOutputChannels; channel++)
 		{
-			const float* const input = ioRenderInfo->mAudioInputs[mOrder[channel]];
-			float* const output = ioRenderInfo->mAudioOutputs[mOrder[channel]];
+			// An output wider than the input takes the input's last channel on.
+			const uint32_t from = std::min(channel, mInputChannels - 1);
+			const float* const input = ioRenderInfo->mAudioInputs[mInputOrder[from]];
+			float* const output = ioRenderInfo->mAudioOutputs[mOutputOrder[channel]];
 			if (input != output)
 				std::memmove(output, input, sizeof(float) * static_cast<size_t>(frames));
 		}
@@ -564,16 +573,16 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 	// offsets there.
 	if (mTakesMIDI && ioRenderInfo->mInputNode)
 		ReceiveMIDI(*ioRenderInfo->mInputNode);
-	// The stem's channels in plugframe's order: an instrument's input stem is not the plugin's, nor is a MIDI effect's
+	// The stems' channels in plugframe's order: an instrument's input stem is not the plugin's, nor is a MIDI effect's
 	// audio.
-	const uint32_t inputChannels = cPF_Effect ? mChannels : 0;
-	const uint32_t outputChannels = cPF_Kind == PF_KIND_MIDI_EFFECT ? 0 : mChannels;
+	const uint32_t inputChannels = cPF_Effect ? mInputChannels : 0;
+	const uint32_t outputChannels = cPF_Kind == PF_KIND_MIDI_EFFECT ? 0 : mOutputChannels;
 	std::array<const float*, PF_MAX_CHANNELS> inputs{};
 	std::array<float*, PF_MAX_CHANNELS> outputs{};
 	for (uint32_t channel = 0; channel < inputChannels; channel++)
-		inputs[channel] = ioRenderInfo->mAudioInputs[mOrder[channel]];
+		inputs[channel] = ioRenderInfo->mAudioInputs[mInputOrder[channel]];
 	for (uint32_t channel = 0; channel < outputChannels; channel++)
-		outputs[channel] = ioRenderInfo->mAudioOutputs[mOrder[channel]];
+		outputs[channel] = ioRenderInfo->mAudioOutputs[mOutputOrder[channel]];
 	// Each auxiliary output stem's channels, a mono or stereo stem's in plugframe's order; none for an auxiliary output
 	// that is no stem.
 	std::array<float* const*, PF_MAX_AUX> auxOutputs{};

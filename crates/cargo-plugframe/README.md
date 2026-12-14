@@ -68,6 +68,10 @@ In `[package.metadata.plugframe.aax]`:
   its outputs, and a MIDI effect's, which has none, those its audio passes through in; neither has an AudioSuite
   plugin. A plugin whose layouts are not the table's fails to load in Pro Tools and the AAX Validator. Sessions find
   an instance by its id, so a layout keeps its ids from release to release
+- in `layouts`, an effect's pairs of its `BUSES` whose input is another layout than its output, each by the input's
+  name and the output's, input first and quoted, as `"mono-stereo" = { insert = "<id>" }`: an insert id alone, as a
+  pair has no AudioSuite plugin and runs in no multi-mono. A pair is optional, and a pair the plugin does not have stops
+  the build
 - `analysis`, required for a plugin with an analysis: its analysis AudioSuite plugin analyses and renders through the
   processing, as the plugin's one AudioSuite plugin, so the layouts then have no `audiosuite` ids
 - `multi-mono = false`, for a plugin Pro Tools is not to offer in multi-mono, an instance a channel of a track of more

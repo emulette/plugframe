@@ -1,7 +1,9 @@
 // The plugin as Pro Tools discovers it: a version for each of its layouts, of that layout's stem in and out, with the
 // ids the manifest gives the layout; an instrument's input stem is its output's, as Pro Tools lists no instrument
 // without one, its input given to the plugin as none, and a MIDI effect, which passes its audio through, has a version
-// for each layout the manifest names. Each version processes in the data model (the
+// for each layout the manifest names. An effect has a version too for each pair the manifest names, of one layout's
+// stem in and another's out, as a mono track's insert that makes it stereo: an insert only, in no multi-mono, whose
+// stems Pro Tools gives a track of the input's layout. Each version processes in the data model (the
 // SDK's monolithic parameters) with the transport, and is left to Pro Tools' Dynamic Plug-In Processing as any effect
 // is. A plugin that takes notes and MIDI takes them on a MIDI input of its own, and one that sends them sends them on a
 // MIDI output; neither runs in multi-mono, whose instances Pro Tools need not connect to one port, and nor does a
@@ -49,11 +51,11 @@ bool HasEditor()
 	return editor;
 }
 
-/// One component, for stemFormat in and out; editor says whether the plugin has an editor. It registers the render context as the
-/// SDK's monolithic parameters lay it out, with the transport node, and the MIDI nodes of a plugin that takes or sends
-/// notes and MIDI.
-AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemFormat stemFormat, AAX_CTypeID plugInID,
-                             AAX_CTypeID audioSuiteID, bool editor)
+/// One component, for inputStem in and outputStem out, with the AudioSuite plugin audioSuiteID, 0 for none; editor says
+/// whether the plugin has an editor. It registers the render context as the SDK's monolithic parameters lay it out, with
+/// the transport node, and the MIDI nodes of a plugin that takes or sends notes and MIDI.
+AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemFormat inputStem, AAX_EStemFormat outputStem,
+                             AAX_CTypeID plugInID, AAX_CTypeID audioSuiteID, bool editor)
 {
 	const uint32_t shape = plugframe_shape();
 	const bool takesMIDI = (shape & PF_SHAPE_MIDI_INPUT) != 0;
@@ -122,15 +124,15 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 	AAX_IPropertyMap* const properties = component->NewPropertyMap();
 	if (!properties)
 		return AAX_ERROR_NULL_OBJECT;
-	err = properties->AddProperty(AAX_eProperty_InputStemFormat, static_cast<int32_t>(stemFormat));
-	err = properties->AddProperty(AAX_eProperty_OutputStemFormat, static_cast<int32_t>(stemFormat));
+	err = properties->AddProperty(AAX_eProperty_InputStemFormat, static_cast<int32_t>(inputStem));
+	err = properties->AddProperty(AAX_eProperty_OutputStemFormat, static_cast<int32_t>(outputStem));
 	err = properties->AddProperty(AAX_eProperty_CanBypass, true);
 	err = properties->AddProperty(AAX_eProperty_Constraint_Location, AAX_eConstraintLocationMask_DataModel);
 	err = properties->AddProperty(AAX_eProperty_UsesTransport, true);
 	// Pro Tools makes a view of the parameters only when asked: a plugin without a GUI otherwise shows an empty window.
 	if (!editor)
 		err = properties->AddProperty(AAX_eProperty_UsesClientGUI, true);
-	if (takesMIDI || sendsMIDI || !auxOutputs.empty() || !PF_AAX_MULTI_MONO)
+	if (takesMIDI || sendsMIDI || !auxOutputs.empty() || !PF_AAX_MULTI_MONO || inputStem != outputStem)
 		err = properties->AddProperty(AAX_eProperty_Constraint_MultiMonoSupport, false);
 	// No AAX_eProperty_Constraint_AlwaysProcess: Pro Tools stops a chain once its output has been silent a while, and
 	// Track Commit splits its render into clips there; one plugin that always processes keeps its whole chain going,
@@ -140,7 +142,8 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 	err = properties->AddProperty(AAX_eProperty_ProductID, static_cast<int32_t>(cPF_ProductID));
 	err = properties->AddProperty(AAX_eProperty_PlugInID_Native, static_cast<int32_t>(plugInID));
 #if PF_AAX_HAS_AUDIOSUITE
-	err = properties->AddProperty(AAX_eProperty_PlugInID_AudioSuite, static_cast<int32_t>(audioSuiteID));
+	if (audioSuiteID != 0)
+		err = properties->AddProperty(AAX_eProperty_PlugInID_AudioSuite, static_cast<int32_t>(audioSuiteID));
 #else
 	static_cast<void>(audioSuiteID);
 #endif
@@ -223,8 +226,16 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 		const PF_AAX_LayoutIDs* const ids = PF_AAX_IDsOf(layout);
 		if (!ids)
 			return AAX_ERROR_INVALID_INTERNAL_DATA;
-		err = DescribeComponent(effect, static_cast<AAX_EStemFormat>(plugframe_aax_stem(layout)), ids->insert,
-		                        ids->audioSuite, editor);
+		const auto stem = static_cast<AAX_EStemFormat>(plugframe_aax_stem(layout));
+		err = DescribeComponent(effect, stem, stem, ids->insert, ids->audioSuite, editor);
+	}
+	// A pair is an effect's, and one of the plugin's: a manifest's pair the plugin does not have is not described.
+	for (const PF_AAX_PairIDs& pair : PF_AAX_Pairs())
+	{
+		if (!cPF_Effect || !PF_AAX_HasPair(pair.input, pair.output))
+			return AAX_ERROR_INVALID_INTERNAL_DATA;
+		err = DescribeComponent(effect, static_cast<AAX_EStemFormat>(plugframe_aax_stem(pair.input)),
+		                        static_cast<AAX_EStemFormat>(plugframe_aax_stem(pair.output)), pair.insert, 0, editor);
 	}
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_Parameters::Create), kAAX_ProcPtrID_Create_EffectParameters);
 	if (editor)

@@ -1,5 +1,5 @@
-// The plugin's layouts and the ids the manifest gives each, as the descriptions, the host processor and the page table
-// read them, and its auxiliary outputs as the descriptions and the processing read them.
+// The plugin's layouts and pairs and the ids the manifest gives each, as the descriptions, the host processor and the
+// page table read them, and its auxiliary outputs as the descriptions and the processing read them.
 
 #pragma once
 
@@ -16,6 +16,28 @@ inline std::vector<uint32_t> PF_AAX_Layouts()
 	std::vector<uint32_t> layouts(plugframe_layouts(nullptr, 0));
 	plugframe_layouts(layouts.data(), static_cast<uint32_t>(layouts.size()));
 	return layouts;
+}
+
+/// Whether the plugin has a pair of a main input of layout input and an output of layout output.
+inline bool PF_AAX_HasPair(uint32_t input, uint32_t output)
+{
+	const uint32_t count = plugframe_buses(nullptr, nullptr, 0);
+	std::vector<uint32_t> inputs(count);
+	std::vector<uint32_t> outputs(count);
+	plugframe_buses(inputs.data(), outputs.data(), count);
+	for (uint32_t index = 0; index < count; index++)
+		if (inputs[index] == input && outputs[index] == output)
+			return true;
+	return false;
+}
+
+/// The ids of each pair the manifest names, in its order.
+inline std::vector<PF_AAX_PairIDs> PF_AAX_Pairs()
+{
+	std::vector<PF_AAX_PairIDs> pairs;
+	for (const PF_AAX_PairIDs* pair = cPF_PairIDs; pair->input != PF_LAYOUT_NONE; pair++)
+		pairs.push_back(*pair);
+	return pairs;
 }
 
 /// The layouts of the plugin's auxiliary outputs, by number, in its order.
