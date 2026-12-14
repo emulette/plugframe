@@ -65,8 +65,6 @@ struct PfParameterInfo {
 	double max;
 	double default_value;
 	bool automatable;
-	/// One of a few labelled choices, by index.
-	bool choice;
 	bool toggle;
 	/// Continuous, evenly in ratio from min to max, as a frequency is: drawn logarithmic. Every other continuous taper
 	/// converts through plugframe_parameter_to_normalized and plugframe_parameter_to_plain.
@@ -75,6 +73,9 @@ struct PfParameterInfo {
 	uint32_t surface_steps;
 	/// A preset holds it: it is not excluded from presets.
 	bool in_presets;
+	/// How many labelled choices it is one of, by index from 0; 0 for any other range. A slotted choice has fewer than
+	/// its steps, and a format whose hosts save plain values lists these alone.
+	uint32_t choices;
 };
 
 /// How the editor's edits reach the glue's host: each is called with context and the parameter's index, the host
@@ -407,7 +408,7 @@ static_assert(sizeof(PfTransport) == 80 && offsetof(PfTransport, has_position) =
 static_assert(sizeof(PfParameterInfo) == 48 && offsetof(PfParameterInfo, steps) == 4 &&
                   offsetof(PfParameterInfo, min) == 8 && offsetof(PfParameterInfo, max) == 16 &&
                   offsetof(PfParameterInfo, default_value) == 24 && offsetof(PfParameterInfo, automatable) == 32 &&
-                  offsetof(PfParameterInfo, choice) == 33 && offsetof(PfParameterInfo, toggle) == 34 &&
-                  offsetof(PfParameterInfo, logarithmic) == 35 && offsetof(PfParameterInfo, surface_steps) == 36 &&
-                  offsetof(PfParameterInfo, in_presets) == 40,
+                  offsetof(PfParameterInfo, toggle) == 33 &&
+                  offsetof(PfParameterInfo, logarithmic) == 34 && offsetof(PfParameterInfo, surface_steps) == 36 &&
+                  offsetof(PfParameterInfo, in_presets) == 40 && offsetof(PfParameterInfo, choices) == 44,
               "PfParameterInfo as the Rust side lays it out");

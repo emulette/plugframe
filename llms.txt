@@ -79,7 +79,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   `Range::Tapered` takes a `Taper` of the plugin's functions or `Segment`s; with `with_negative_infinity` its least is
   −∞ at normalized 0, which the processor reads as `f64::NEG_INFINITY` and the formats that take plain values give
   their hosts as the taper's least. `Range::SlottedChoice` spreads its choices over a set count of slots, so that choices
-  added later move no saved value; hosts show it as steps, and a value in a slot left reads as the last choice.
+  added later move no saved value; VST3, CLAP and AAX hosts show it as steps, and a value in a slot left reads as the
+  last choice. An AU, whose hosts save plain values, lists the choices alone.
 - **Automation.** A change at a frame within a host's block splits the block there, at most 32 times; each part starts
   with the values at its start. AAX applies a change at the start of its buffer. A parameter with
   `Automation::ChangesLatency` is not automatable, and the host is told the new latency when it changes.

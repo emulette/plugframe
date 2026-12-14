@@ -6,7 +6,7 @@ use std::ffi::{CStr, c_char};
 use std::mem::offset_of;
 use std::slice;
 
-use plugframe::{Parameter, Parameters, panics, wrapper};
+use plugframe::{Parameter, Parameters, Range, panics, wrapper};
 
 use super::plugin::{PfPlugin, glued};
 
@@ -33,8 +33,6 @@ pub struct PfParameterInfo {
     pub default_value: f64,
     /// Hosts may automate it.
     pub automatable: bool,
-    /// One of a few labelled choices, by index.
-    pub choice: bool,
     /// Off (0) or on (1).
     pub toggle: bool,
     /// Continuous, evenly in ratio from `min` to `max`, as a frequency is: a host that draws the control's taper draws it
@@ -45,6 +43,9 @@ pub struct PfParameterInfo {
     pub surface_steps: u32,
     /// A preset holds it: it is not excluded from presets.
     pub in_presets: bool,
+    /// How many labelled choices it is one of, by index from 0; 0 for any other range. A slotted choice has fewer than
+    /// its steps, and a format whose hosts save plain values lists these alone.
+    pub choices: u32,
 }
 
 // The C header asserts the same layout, so that a field changed on one side only stops the build.
@@ -55,11 +56,11 @@ const _: () = assert!(
         && offset_of!(PfParameterInfo, max) == 16
         && offset_of!(PfParameterInfo, default_value) == 24
         && offset_of!(PfParameterInfo, automatable) == 32
-        && offset_of!(PfParameterInfo, choice) == 33
-        && offset_of!(PfParameterInfo, toggle) == 34
-        && offset_of!(PfParameterInfo, logarithmic) == 35
+        && offset_of!(PfParameterInfo, toggle) == 33
+        && offset_of!(PfParameterInfo, logarithmic) == 34
         && offset_of!(PfParameterInfo, surface_steps) == 36
         && offset_of!(PfParameterInfo, in_presets) == 40
+        && offset_of!(PfParameterInfo, choices) == 44
 );
 
 /// How many parameters the plugin has, without the bypass.
@@ -101,11 +102,14 @@ pub unsafe extern "C" fn plugframe_parameter_info(
             max,
             default_value: wrapper::host_plain(parameter, parameter.default()),
             automatable: parameter.automatable(),
-            choice: shape.list,
             toggle: shape.toggle,
             logarithmic: shape.logarithmic,
             surface_steps: parameter.surface_steps(),
             in_presets: parameter.in_presets(),
+            choices: match parameter.range() {
+                Range::Choice(labels) | Range::SlottedChoice { labels, .. } => labels.len() as u32,
+                _ => 0,
+            },
         }
     })
 }
@@ -119,11 +123,11 @@ fn missing() -> PfParameterInfo {
         max: 1.0,
         default_value: 0.0,
         automatable: false,
-        choice: false,
         toggle: true,
         logarithmic: false,
         surface_steps: 1,
         in_presets: false,
+        choices: 0,
     }
 }
 

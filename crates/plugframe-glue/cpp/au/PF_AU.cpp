@@ -525,13 +525,13 @@ public:
 		if (group != 0)
 			ausdk::AUBase::HasClump(outParameterInfo, group);
 		outParameterInfo.flags |= kAudioUnitParameterFlag_IsReadable | kAudioUnitParameterFlag_IsWritable;
-		if (!info.choice && !info.toggle)
+		if (info.choices == 0 && !info.toggle)
 			outParameterInfo.flags |= kAudioUnitParameterFlag_ValuesHaveStrings;
 		if (!info.automatable)
 			outParameterInfo.flags |= kAudioUnitParameterFlag_NonRealTime;
 		if (info.logarithmic)
 			outParameterInfo.flags |= kAudioUnitParameterFlag_DisplayLogarithmic;
-		if (info.choice)
+		if (info.choices > 0)
 			outParameterInfo.unit = kAudioUnitParameterUnit_Indexed;
 		else if (info.toggle)
 			outParameterInfo.unit = kAudioUnitParameterUnit_Boolean;
@@ -547,9 +547,12 @@ public:
 			else
 				outParameterInfo.unit = kAudioUnitParameterUnit_Generic;
 		}
+		// Hosts save an AU's plain values, so a slotted choice's slots left for later choices keep nothing in place: only
+		// its choices are listed, and one added later only raises the most.
+		const double most = info.choices > 0 ? info.min + info.choices - 1 : info.max;
 		outParameterInfo.minValue = static_cast<AudioUnitParameterValue>(info.min);
-		outParameterInfo.maxValue = static_cast<AudioUnitParameterValue>(info.max);
-		outParameterInfo.defaultValue = static_cast<AudioUnitParameterValue>(info.default_value);
+		outParameterInfo.maxValue = static_cast<AudioUnitParameterValue>(most);
+		outParameterInfo.defaultValue = static_cast<AudioUnitParameterValue>(std::min(info.default_value, most));
 		return noErr;
 	}
 
@@ -560,12 +563,12 @@ public:
 		if (index < 0)
 			return kAudioUnitErr_InvalidProperty;
 		const PfParameterInfo info = plugframe_parameter_info(mPlugin, static_cast<uint32_t>(index));
-		if (!info.choice)
+		if (info.choices == 0)
 			return kAudioUnitErr_InvalidProperty;
 		if (!outStrings)
 			return noErr;
-		CFMutableArrayRef const strings = CFArrayCreateMutable(nullptr, info.steps + 1, &kCFTypeArrayCallBacks);
-		for (uint32_t step = 0; step <= info.steps; step++)
+		CFMutableArrayRef const strings = CFArrayCreateMutable(nullptr, info.choices, &kCFTypeArrayCallBacks);
+		for (uint32_t step = 0; step < info.choices; step++)
 		{
 			std::array<char, cPF_TextCapacity> text{};
 			plugframe_parameter_text(mPlugin, static_cast<uint32_t>(index), static_cast<double>(step), text.data(),

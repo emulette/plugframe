@@ -1,6 +1,6 @@
 //! The wide probe's inputs, gate, parameters, state and automation through each format.
 
-use plugframe::{Param, Parameter, Plugin};
+use plugframe::{Param, Parameter, Plugin, Range};
 use plugframe_probe_wide::{
     BAND_PARAMETERS, BANDS, FIRST_BAND, GATE, GATE_NOTES, OUTPUT, ProbeWide,
 };
@@ -208,6 +208,21 @@ fn distinct(index: usize) -> f64 {
     }
 }
 
+/// `distinct(index)` as `format`'s host has it: an AU host lists a slotted choice's choices alone, from 0 to 1.
+fn hosted(format: Format, index: usize) -> f64 {
+    let parameter = &ProbeWide::PARAMETERS[index];
+    match parameter.range() {
+        #[cfg(target_os = "macos")]
+        Range::SlottedChoice { labels, .. } if matches!(format, Format::Au) => {
+            parameter.plain(distinct(index)) / (labels.len() - 1) as f64
+        }
+        _ => {
+            let _ = format;
+            distinct(index)
+        }
+    }
+}
+
 /// A band's Type, a choice of 6 in 24 slots.
 const TYPE: usize = 1;
 
@@ -219,32 +234,36 @@ pub fn a_slotted_choice_spans_its_slots_and_reads_one_left_as_its_last_choice(fo
         .chain
         .parameter_details(0, id)
         .expect(errors::PLUGIN_LOADS);
-    // An AU parameter has steps only as a list of names; a slotted choice is a range of whole values.
+    // An AU host saves plain values, so the slots left for later choices keep nothing in place there: it lists the 6
+    // choices alone. The other formats' hosts save normalized values, which span the 24 slots.
     #[cfg(target_os = "macos")]
-    let steps = if matches!(format, Format::Au) {
-        0
-    } else {
-        kind.step_count()
-    };
+    let au = matches!(format, Format::Au);
     #[cfg(not(target_os = "macos"))]
-    let steps = kind.step_count();
+    let au = false;
+    let steps = if au { 5 } else { kind.step_count() };
     assert_eq!(details.info.step_count, steps);
-    // A choice's value is its index of the 23 steps, whatever choices come after it.
+    let steps = f64::from(steps);
+    // A choice's value is its index of the steps.
     for plain in [1.0, 5.0] {
         let normalized = plugin
             .chain
             .parameter_to_normalized(0, id, plain)
             .expect(errors::PARAMETER_TEXT);
         assert!(
-            (normalized - plain / 23.0).abs() < 1e-9,
+            (normalized - plain / steps).abs() < 1e-9,
             "{plain}: {normalized}"
         );
     }
-    // The last choice, and a slot left for later choices as automation reaches it, which reads as the last choice.
-    for (step, expected) in [(1.0, "Low Shelf"), (5.0, "Notch"), (9.0, "Notch")] {
+    // The last choice, and where the slots are, one left for later choices as automation reaches it, which reads as
+    // the last choice.
+    let mut texts = vec![(1.0, "Low Shelf"), (5.0, "Notch")];
+    if !au {
+        texts.push((9.0, "Notch"));
+    }
+    for (step, expected) in texts {
         let text = plugin
             .chain
-            .parameter_text(0, id, step / 23.0)
+            .parameter_text(0, id, step / steps)
             .expect(errors::PARAMETER_TEXT);
         assert_eq!(text, expected, "{step}");
     }
@@ -253,7 +272,7 @@ pub fn a_slotted_choice_spans_its_slots_and_reads_one_left_as_its_last_choice(fo
 pub fn a_saved_state_brings_many_parameters_back(format: Format) {
     let mut plugin = Hosted::with_buses(&BUNDLE, format, Layout::Stereo, Layout::Stereo);
     for (index, parameter) in ProbeWide::PARAMETERS.iter().enumerate() {
-        plugin.set(parameter.numeric_id(), distinct(index));
+        plugin.set(parameter.numeric_id(), hosted(format, index));
     }
     let saved = plugin
         .chain
@@ -268,10 +287,10 @@ pub fn a_saved_state_brings_many_parameters_back(format: Format) {
             .and_then(|(_, value)| *value)
             .expect(errors::PLUGIN_LOADS);
         assert!(
-            (value - distinct(index)).abs() < 1e-6,
+            (value - hosted(format, index)).abs() < 1e-6,
             "{}: {value} is not {}",
             parameter.id(),
-            distinct(index)
+            hosted(format, index)
         );
     }
 }
