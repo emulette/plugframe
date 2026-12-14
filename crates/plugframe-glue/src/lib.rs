@@ -29,11 +29,9 @@ pub use abi::{
 };
 #[cfg(target_os = "macos")]
 pub use au_view::{PfCocoaView, plugframe_au_cocoa_view};
-// What `export!` expands to calls these, which are no API of their own: they change as the macro does.
+// What `export!` expands to calls this, which is no API of its own: it changes as the macro does.
 #[doc(hidden)]
 pub use abi::new;
-#[doc(hidden)]
-pub use glued::Glued;
 
 /// Whether `P` shows the host its gain reduction (`Plugin::GAIN_REDUCTION_METER`), for `export!`.
 #[doc(hidden)]

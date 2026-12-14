@@ -16,7 +16,7 @@ use plugframe::{
 
 /// What the glue does with an instance, whatever its plugin. The glue calls it from its host's threads through a raw
 /// pointer, as the host calls the format's interfaces: the audio thread's side alone from the audio thread.
-pub trait Glued {
+pub(crate) trait Glued {
     /// The instance's parameters.
     fn parameters(&self) -> &Arc<Parameters>;
     /// Sets up processing for the main input and output in `buses`, and the key in `key`, `None` keeping the key's;
@@ -95,22 +95,15 @@ pub trait Glued {
     fn changes_latency(&self, index: usize) -> bool;
     /// How long the plugin goes on sounding after its input falls silent, for the processing set up.
     fn tail(&self) -> Tail;
-    /// The tail offline processing set up at `sample_rate` in `layout` would have, before it is; none by default.
-    fn tail_before_set_up(&self, _sample_rate: f64, _layout: Layout) -> Tail {
-        Tail::None
-    }
-    /// On the host's main thread: notes the tail now as the one the host is told of; whether it changed. Never by
-    /// default.
-    fn update_tail(&self) -> bool {
-        false
-    }
-    /// On the host's main thread: the notices the plugin gave since the last time; none by default.
-    fn take_notices(&self) -> Notices {
-        Notices::default()
-    }
+    /// The tail offline processing set up at `sample_rate` in `layout` would have, before it is.
+    fn tail_before_set_up(&self, sample_rate: f64, layout: Layout) -> Tail;
+    /// On the host's main thread: notes the tail now as the one the host is told of; whether it changed.
+    fn update_tail(&self) -> bool;
+    /// On the host's main thread: the notices the plugin gave since the last time.
+    fn take_notices(&self) -> Notices;
     /// On the host's main thread: tells `host` the edits the plugin made through its `ParameterEdits` since the last
-    /// time; none by default.
-    fn take_edits(&self, _host: &dyn HostEdits) {}
+    /// time.
+    fn take_edits(&self, host: &dyn HostEdits);
     /// The instance's state for `kind`.
     fn save(&self, kind: StateKind) -> Vec<u8>;
     /// Takes back a saved state: what it changed.
@@ -246,7 +239,7 @@ impl<P: Plugin> Glued for Glue<P> {
     }
 
     fn set_role(&self, role: Role) {
-        log::info!("the host made an instance of role {role:?}");
+        log::info!("{} {role:?}", crate::errors::INSTANCE_ROLE);
         if wrapper::renders_offline(role) {
             self.audiosuite.store(true, Ordering::Release);
             self.set_offline(true);

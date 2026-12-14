@@ -202,7 +202,8 @@ extern "C-unwind" fn view_for_unit(
     _size: NSSize,
 ) -> *mut AnyObject {
     panics::caught(ptr::null_mut(), || {
-        let (Some(plugin), Some(_)) = (plugin_of(unit), MainThreadMarker::new()) else {
+        // SAFETY: the host passes its live unit.
+        let (Some(plugin), Some(_)) = (unsafe { plugin_of(unit) }, MainThreadMarker::new()) else {
             return ptr::null_mut();
         };
         // SAFETY: the unit gives its own instance, alive while the unit is, which it is during this call.
@@ -275,10 +276,14 @@ unsafe extern "C-unwind" fn dealloc(this: *mut NSView, cmd: Sel) {
 }
 
 /// The instance of the AU `unit`, from the glue's private property; `None` when the unit does not give one.
-fn plugin_of(unit: *mut c_void) -> Option<NonNull<PfPlugin>> {
+///
+/// # Safety
+///
+/// `unit` is an AU instance the host made, alive for the call.
+unsafe fn plugin_of(unit: *mut c_void) -> Option<NonNull<PfPlugin>> {
     let mut plugin: *mut PfPlugin = ptr::null_mut();
     let mut size = size_of::<*mut PfPlugin>() as u32;
-    // SAFETY: the host passes its unit; the property writes one pointer, the size given.
+    // SAFETY: the caller passes a live unit; the property writes one pointer, the size given.
     let status = unsafe {
         AudioUnitGetProperty(
             unit,

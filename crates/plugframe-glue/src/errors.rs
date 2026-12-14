@@ -3,6 +3,10 @@
 pub(crate) const TIMER_STARTED_ELSEWHERE: &str = "the plugin's main-thread timer was started on a thread other than the first timer's, taken for the host's main thread: the plugin's notices, as a changed latency or state, may not reach the host";
 pub(crate) const KIND_DIFFERS: &str = "the bundle was built as another kind of plugin than the plugin's buses and MIDI make it, so the host is not given an instance";
 pub(crate) const KIND_DIFFERS_HINT: &str = "set the manifest's `kind` to the plugin's";
+pub(crate) const KIND_DIFFERS_DETAIL: &str = "the plugin is a";
+pub(crate) const KIND_DIFFERS_BUNDLE: &str = "the bundle a";
+pub(crate) const KIND_UNKNOWN: &str = "unknown";
+pub(crate) const INSTANCE_ROLE: &str = "the host made an instance of role";
 pub(crate) const TIMER_STOPPED_ELSEWHERE: &str = "the plugin's main-thread timer was stopped on a thread other than its own, as the host freed an instance there: a notice its own thread was telling may reach the freed instance";
 
 #[cfg(target_os = "macos")]
@@ -22,3 +26,5 @@ pub(crate) const TEST_PANICKED: &str = "the test plugin panics as it is made";
 pub(crate) const TEST_NOTIFIER_GIVEN: &str = "the instance gave the plugin its notifier";
 #[cfg(test)]
 pub(crate) const TEST_TEXT_UTF8: &str = "the glue writes a parameter's text as UTF-8";
+#[cfg(test)]
+pub(crate) const TEST_LABELS_NAME_LAYOUT: &str = "the labels name a layout";

@@ -228,11 +228,13 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
         ]
         .into_iter()
         .find(|&each| kind_number(each) == kind)
-        .map_or("unknown", Kind::name);
+        .map_or(errors::KIND_UNKNOWN, Kind::name);
         log::error!(
-            "{}: the plugin is a {}, the bundle a {built}; {}",
+            "{}: {} {}, {} {built}; {}",
             errors::KIND_DIFFERS,
+            errors::KIND_DIFFERS_DETAIL,
             shaped.name(),
+            errors::KIND_DIFFERS_BUNDLE,
             errors::KIND_DIFFERS_HINT
         );
         return ptr::null_mut();
