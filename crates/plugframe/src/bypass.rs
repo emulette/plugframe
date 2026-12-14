@@ -115,7 +115,9 @@ pub(crate) fn spans(frames: usize, max_frames: usize) -> impl Iterator<Item = Ra
 
 /// The processor with its bypass, for blocks of up to `max_frames` frames.
 pub struct Bypassable<T: Processor> {
-    processor: T,
+    /// On the heap, so that the builder methods and the formats move a pointer rather than a processor of any size,
+    /// which on the stack of a host's thread for setting processing up could overflow it.
+    processor: Box<T>,
     /// How many output channels it processes.
     outputs: usize,
     /// The most frames a part of a block has.
@@ -266,6 +268,7 @@ impl<T: Processor> Bypassable<T> {
         sample_rate: f64,
         bypassed: bool,
     ) -> Self {
+        let processor = Box::new(processor);
         let max_frames = max_frames.max(1);
         Self {
             processor,

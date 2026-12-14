@@ -23,6 +23,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `ring::Writer::write` refuses a block whose channels are not all as long, returning false, where it panicked on the audio thread when a later channel was shorter than the first.
 - AAX: the control surface page table escapes a parameter id holding `&`, `<`, `>`, `'` or `"`, which broke the file Pro Tools reads.
 - On Windows, the editor's timer, which brings the frames of an automated parameter, of `redraw_when` and of a delayed redraw, asks every 15 ms, within one tick of the system's 15.6 ms timer clock. At 16 ms it fired on every second tick, about 32 times a second.
+- Starting processing moves the processor to the heap at once, where it copied it several times on the stack of the host's thread: a processor of tens of kilobytes, as one holding its engine's buffers in place, overflowed a 512 KB thread such as the one pluginval sets an AU's processing up on.
 
 ## [0.3.1] - 2026-12-13
 

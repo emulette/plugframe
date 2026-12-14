@@ -1161,6 +1161,65 @@ mod tests {
         );
     }
 
+    const LARGE_SAMPLES: usize = 8 * 1024;
+
+    /// 32 KB, as a processor holding its engine's buffers in place.
+    struct Large {
+        samples: [f32; LARGE_SAMPLES],
+    }
+
+    impl Processor for Large {
+        fn process(&mut self, _block: &mut Block<'_, '_>) {
+            std::hint::black_box(&mut self.samples);
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    struct Holding;
+
+    impl Plugin for Holding {
+        const NAME: &'static str = "Holding";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        type Processor = Large;
+
+        fn new() -> Self {
+            Holding
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Large, PluginError> {
+            Ok(Large {
+                samples: [0.0; LARGE_SAMPLES],
+            })
+        }
+    }
+
+    #[test]
+    fn a_large_processor_starts_on_a_thread_of_a_small_stack() {
+        // The stack of the thread pluginval sets an AU's processing up on.
+        let started = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let instance = Instance::<Holding>::new();
+                instance.set_up(Processing {
+                    sample_rate: 48_000.0,
+                    max_frames: 64,
+                    mode: ProcessMode::Realtime,
+                });
+                instance.activate().is_ok()
+            })
+            .expect(errors::TEST_PANICS)
+            .join()
+            .expect(errors::TEST_PANICS);
+        assert!(started);
+    }
+
     /// Declares a plugin of `Passing` named `$name`, with the items `$items`.
     macro_rules! shaped {
         ($name:ident, $($items:item)*) => {
