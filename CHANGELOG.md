@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Plugin::DEFAULT_BUSES` names the pair of main layouts a host that does not choose one starts the plugin in, as REAPER does in CLAP: a surround plugin can start in surround, and one without stereo in another layout than its first. A pair the plugin does not take does not build.
+
 ### Changed
 
 - The crates name [plugaudio.org](https://plugaudio.org), the guide to plugframe and plughost, as their homepage.

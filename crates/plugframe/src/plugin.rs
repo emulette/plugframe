@@ -119,8 +119,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// pairwise, which takes far longer: such a plugin builds only with the lint allowed.
     const PARAMETERS: &'static [Parameter];
     /// The layouts the main input and output take, the same in and out: mono and stereo by default. A host that does
-    /// not choose one gets stereo where they have it, or else the first. A plugin that lists none, or one twice, does
-    /// not build. A plugin that lists `BUSES` takes those pairs instead, and its `LAYOUTS` are not read.
+    /// not choose one gets stereo where they have it, or else the first, unless `DEFAULT_BUSES` names another. A plugin
+    /// that lists none, or one twice, does not build. A plugin that lists `BUSES` takes those pairs instead, and its
+    /// `LAYOUTS` are not read.
     const LAYOUTS: &'static [Layout] = &[Layout::Mono, Layout::Stereo];
     /// The factory presets, which the editor can apply and VST3, CLAP and AU hosts list; none by default. A preset's
     /// id, which hosts know it by, never changes. A preset naming a parameter id none of the parameters has, one whose
@@ -151,15 +152,20 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// the same in and out. A plugin that lists pairs takes those alone, its `LAYOUTS` not read. An effect lists pairs
     /// with an input, as mono in and stereo out; an instrument lists outputs without an input (`Buses::instrument`); a
     /// MIDI effect lists `Buses::NONE` alone, with `MIDI_INPUT` and `MIDI_OUTPUT`. A host that does not choose one gets
-    /// the first whose output is stereo, or else the first. A plugin whose pairs mix having an input or an output with
-    /// not, that lists one twice, that lists `Buses::NONE` otherwise, or that has a key input (`SIDECHAIN`) without
-    /// audio, does not build.
+    /// the first whose output is stereo, or else the first, unless `DEFAULT_BUSES` names another. A plugin whose pairs
+    /// mix having an input or an output with not, that lists one twice, that lists `Buses::NONE` otherwise, or that has
+    /// a key input (`SIDECHAIN`) without audio, does not build.
     ///
     /// Bypassed, the output is the input delayed by the latency: a mono input in every channel of the output, and
     /// otherwise each input channel in the output's of its index, the output's channels past the input's silent and the
     /// input's past the output's not heard, as a stereo input bypassed to a mono output gives its left alone. Without an
     /// input, an instrument's bypassed output is silent.
     const BUSES: &'static [Buses] = &[];
+    /// The pair of main input and output layouts the plugin starts in where the host does not choose one, as REAPER
+    /// does not in CLAP: one of `BUSES`, or for a plugin that lists none, one of `LAYOUTS` the same in and out
+    /// (`Buses::effect`). `None`, the default, leaves it to `LAYOUTS` and `BUSES`: stereo, or else the first. A pair the
+    /// plugin does not take does not build.
+    const DEFAULT_BUSES: Option<Buses> = None;
     /// Whether the plugin takes notes and MIDI, which `Block::events` gives its processor. Not by default.
     ///
     /// The processor takes each controller, the channel pressure and the pitch bend as 0 until an event says otherwise,

@@ -20,9 +20,12 @@ pub(crate) fn listed<P: Plugin>() -> impl Iterator<Item = Buses> {
     P::BUSES.iter().copied().chain(layouts)
 }
 
-/// The pair a host that does not choose one gets: the first whose output is stereo, or else the first.
+/// The pair a host that does not choose one gets: the plugin's `DEFAULT_BUSES`, or else the first whose output is
+/// stereo, or else the first.
 pub(crate) fn default_buses<P: Plugin>() -> Buses {
-    if P::BUSES.is_empty() {
+    if let Some(buses) = P::DEFAULT_BUSES {
+        buses
+    } else if P::BUSES.is_empty() {
         Buses::effect(layout::default_of(P::LAYOUTS))
     } else {
         layout::default_buses(P::BUSES)

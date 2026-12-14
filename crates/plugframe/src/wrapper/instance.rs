@@ -82,6 +82,7 @@ impl<P: Plugin> Instance<P> {
             }
         };
         const { layout::check_buses(P::BUSES, P::MIDI_INPUT, P::MIDI_OUTPUT, P::SIDECHAIN) };
+        const { layout::check_default(P::DEFAULT_BUSES, P::BUSES, P::LAYOUTS) };
         const { preset::check(P::PARAMETERS, &Self::IDS, P::PRESETS) };
         let parameters = Arc::new(Parameters::new(P::PARAMETERS));
         let notifier = HostNotifier::default();
@@ -1210,6 +1211,33 @@ mod tests {
     shaped! {
         Vocoder,
         const MIDI_INPUT: bool = true;
+    }
+    shaped! {
+        Surround,
+        const LAYOUTS: &'static [Layout] = &[Layout::Stereo, Layout::Surround51];
+        const DEFAULT_BUSES: Option<Buses> = Some(Buses::effect(Layout::Surround51));
+    }
+    shaped! {
+        Narrowing,
+        const BUSES: &'static [Buses] = &[
+            Buses::effect(Layout::Stereo),
+            Buses::new(Layout::Stereo, Layout::Mono),
+        ];
+        const DEFAULT_BUSES: Option<Buses> = Some(Buses::new(Layout::Stereo, Layout::Mono));
+    }
+
+    #[test]
+    fn a_host_that_chooses_none_gets_the_plugin_s_default_pair() {
+        let bus = Instance::<Surround>::new().prepared().bus;
+        assert_eq!(
+            (bus.buses, bus.layout),
+            (Buses::effect(Layout::Surround51), Layout::Surround51)
+        );
+        let bus = Instance::<Narrowing>::new().prepared().bus;
+        assert_eq!(
+            (bus.buses, bus.layout),
+            (Buses::new(Layout::Stereo, Layout::Mono), Layout::Mono)
+        );
     }
 
     #[test]

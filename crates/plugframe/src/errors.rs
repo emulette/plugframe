@@ -33,6 +33,7 @@ pub(crate) const LAYOUTS_NONE: &str = "a plugin takes no layout: its LAYOUTS lis
 pub(crate) const LAYOUTS_REPEATED: &str = "a plugin's LAYOUTS lists a layout twice: list each once";
 pub(crate) const BUSES_MIXED: &str = "a plugin's BUSES lists pairs with and without an input, or with and without an output: an effect lists inputs and outputs, an instrument outputs alone, a MIDI effect Buses::NONE";
 pub(crate) const BUSES_REPEATED: &str = "a plugin's BUSES lists a pair twice: list each once";
+pub(crate) const DEFAULT_BUSES_UNTAKEN: &str = "a plugin's DEFAULT_BUSES is not a pair it takes: name one of its BUSES, or where it lists none, one of its LAYOUTS the same in and out";
 pub(crate) const BUSES_NONE: &str = "a plugin's BUSES lists no audio (Buses::NONE) beside other pairs, or for a plugin that does not both take and send MIDI: a MIDI effect lists it alone, with MIDI_INPUT and MIDI_OUTPUT";
 pub(crate) const SIDECHAIN_WITHOUT_AUDIO: &str =
     "a plugin without audio (Buses::NONE) has a key input (SIDECHAIN): it has no audio to key";

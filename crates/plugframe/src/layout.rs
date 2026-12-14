@@ -313,6 +313,36 @@ pub(crate) const fn check_buses(
     }
 }
 
+/// Checks a plugin's default pair as it builds, none passing: one of `buses`, or where it lists none, one of `layouts`
+/// the same in and out.
+pub(crate) const fn check_default(default: Option<Buses>, buses: &[Buses], layouts: &[Layout]) {
+    let Some(default) = default else {
+        return;
+    };
+    let taken = if buses.is_empty() {
+        let mut taken = false;
+        let mut each = 0;
+        while each < layouts.len() {
+            let layout = Some(layouts[each]);
+            taken |= same(default.input, layout) && same(default.output, layout);
+            each += 1;
+        }
+        taken
+    } else {
+        let mut taken = false;
+        let mut each = 0;
+        while each < buses.len() {
+            taken |=
+                same(default.input, buses[each].input) && same(default.output, buses[each].output);
+            each += 1;
+        }
+        taken
+    };
+    if !taken {
+        panic!("{}", errors::DEFAULT_BUSES_UNTAKEN);
+    }
+}
+
 /// The pair of `buses` a host that does not choose one gets: the first whose output is stereo, or else the first.
 pub(crate) fn default_buses(buses: &[Buses]) -> Buses {
     buses
@@ -390,6 +420,52 @@ mod tests {
         assert!(takes_key(&layouts, Layout::Stereo));
         assert!(takes_key(&layouts, Layout::Surround51));
         assert!(!takes_key(&layouts, Layout::Surround714));
+    }
+
+    #[test]
+    fn a_default_pair_the_plugin_takes_passes_the_check() {
+        let layouts = [Layout::Stereo, Layout::Surround51];
+        check_default(None, &[], &layouts);
+        check_default(Some(Buses::effect(Layout::Surround51)), &[], &layouts);
+        let instrument = [
+            Buses::instrument(Layout::Stereo),
+            Buses::instrument(Layout::Surround714),
+        ];
+        check_default(Some(instrument[1]), &instrument, &layouts);
+        check_default(Some(Buses::NONE), &[Buses::NONE], &layouts);
+    }
+
+    #[test]
+    #[should_panic(expected = "DEFAULT_BUSES is not a pair it takes")]
+    fn a_default_layout_the_plugin_lacks_fails_the_check() {
+        check_default(
+            Some(Buses::effect(Layout::Surround714)),
+            &[],
+            &[Layout::Stereo, Layout::Surround51],
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "DEFAULT_BUSES is not a pair it takes")]
+    fn a_default_of_different_layouts_in_and_out_fails_the_check_of_layouts() {
+        check_default(
+            Some(Buses::new(Layout::Mono, Layout::Stereo)),
+            &[],
+            &[Layout::Mono, Layout::Stereo],
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "DEFAULT_BUSES is not a pair it takes")]
+    fn a_default_pair_the_plugin_does_not_list_fails_the_check() {
+        check_default(
+            Some(Buses::new(Layout::Stereo, Layout::Mono)),
+            &[
+                Buses::effect(Layout::Mono),
+                Buses::new(Layout::Mono, Layout::Stereo),
+            ],
+            &[Layout::Stereo],
+        );
     }
 
     #[test]
