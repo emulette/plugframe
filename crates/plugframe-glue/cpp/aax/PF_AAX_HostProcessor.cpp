@@ -70,6 +70,8 @@ AAX_Result PF_AAX_HostProcessor::AnalyzeAudio(const float* const inAudioIns[], i
 {
 	if (!mAnalysing)
 		return AAX_SUCCESS;
+	if (inAudioInCount < 0 || inAudioInCount > static_cast<int32_t>(PF_MAX_CHANNELS))
+		return AAX_ERROR_INVALID_ARGUMENT;
 	// The window is always full: past the clip's end, Pro Tools fills it with silence.
 	const int64_t frames = *ioWindowSize < mLeft ? *ioWindowSize : mLeft;
 	mLeft -= frames;

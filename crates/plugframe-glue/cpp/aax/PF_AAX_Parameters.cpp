@@ -724,6 +724,8 @@ AAX_Result PF_AAX_Parameters::GetChunk(AAX_CTypeID iChunkID, AAX_SPlugInChunk* o
 
 AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInChunk* iChunk)
 {
+	if (!iChunk)
+		return AAX_ERROR_NULL_ARGUMENT;
 	if (iChunkID != cPF_StateChunkID)
 		return AAX_CMonolithicParameters::SetChunk(iChunkID, iChunk);
 	// Saved as a project's, it is taken as a preset's from a .tfx preset: the bypass and what presets leave out stay.
@@ -746,6 +748,8 @@ AAX_Result PF_AAX_Parameters::CompareActiveChunk(const AAX_SPlugInChunk* iChunkP
 	// The SDK's chunk compares the parameters presets hold; plugframe's, a project's state, those as a preset's and the
 	// plugin's settings, so that a .tfx preset just opened, which leaves the bypass and what presets leave out as they
 	// were, compares equal. What else its state holds (as a meter's measurements) the plugin leaves out.
+	if (!iChunkP || !oIsEqual)
+		return AAX_ERROR_NULL_ARGUMENT;
 	if (iChunkP->fChunkID != cPF_StateChunkID)
 		return AAX_CMonolithicParameters::CompareActiveChunk(iChunkP, oIsEqual);
 	if (iChunkP->fSize < 0)

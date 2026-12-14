@@ -32,6 +32,25 @@ std::string Code(AAX_CTypeID id)
 		                static_cast<char>(id) };
 }
 
+/// text as XML character data, so that an id holding markup characters names the parameter still.
+std::string Escaped(const std::string& text)
+{
+	std::string escaped;
+	for (const char each : text)
+	{
+		switch (each)
+		{
+		case '&': escaped += "&amp;"; break;
+		case '<': escaped += "&lt;"; break;
+		case '>': escaped += "&gt;"; break;
+		case '\'': escaped += "&apos;"; break;
+		case '"': escaped += "&quot;"; break;
+		default: escaped += each;
+		}
+	}
+	return escaped;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -86,7 +105,7 @@ int main(int argc, char** argv)
 		if (index < count)
 			plugframe_parameter_label(plugin, index, PF_LABEL_ID, id.data(), id.size());
 		const std::string name = index < count ? std::string(id.data()) : std::string(cPF_MasterBypassID);
-		out << "\t\t\t\t<Page num='" << index + 1 << "'>\n\t\t\t\t\t<ID>" << name << "</ID>\n\t\t\t\t</Page>\n";
+		out << "\t\t\t\t<Page num='" << index + 1 << "'>\n\t\t\t\t\t<ID>" << Escaped(name) << "</ID>\n\t\t\t\t</Page>\n";
 	}
 	out << "\t\t\t</PageTable>\n";
 #if PF_AAX_GROUP_PAGES
@@ -114,7 +133,7 @@ int main(int argc, char** argv)
 			const uint32_t page = bySlot[at].first / size;
 			out << "\t\t\t\t<Page num='" << page + 1 << "'>\n";
 			for (; at < bySlot.size() && bySlot[at].first / size == page; at++)
-				out << "\t\t\t\t\t<ID>" << *bySlot[at].second << "</ID>\n";
+				out << "\t\t\t\t\t<ID>" << Escaped(*bySlot[at].second) << "</ID>\n";
 			out << "\t\t\t\t</Page>\n";
 		}
 		out << "\t\t\t</PageTable>\n";
