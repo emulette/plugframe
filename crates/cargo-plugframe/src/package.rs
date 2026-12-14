@@ -108,6 +108,9 @@ pub(crate) struct Aax {
     /// Whether Pro Tools offers the plugin in multi-mono, an instance a channel of a track of more than one; it does
     /// unless the manifest's `multi-mono` is `false`.
     pub(crate) multi_mono: bool,
+    /// Whether the page table lays the parameters out by their groups on pages of the sizes control surfaces show, as
+    /// the manifest's `group-pages = true` asks; one control a page alone unless it does.
+    pub(crate) group_pages: bool,
 }
 
 /// One layout's ids, as the manifest names the layout.
@@ -142,6 +145,17 @@ fn multi_mono(value: &Value) -> Result<bool, String> {
     value
         .as_bool()
         .ok_or_else(|| format!("{}: {value}", errors::AAX_MULTI_MONO_NOT_BOOL))
+}
+
+/// Whether the manifest's `group-pages` asks for pages by the parameters' groups: where it is `true`; an error for a
+/// value other than `true` and `false`.
+fn group_pages(value: &Value) -> Result<bool, String> {
+    if value.is_null() {
+        return Ok(false);
+    }
+    value
+        .as_bool()
+        .ok_or_else(|| format!("{}: {value}", errors::AAX_GROUP_PAGES_NOT_BOOL))
 }
 
 /// The workspace's plugin package named `name`, or its one plugin package.
@@ -247,6 +261,7 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
                     effect_id,
                     short_names: names(&aax["short-names"]).unwrap_or_default(),
                     multi_mono: multi_mono(&aax["multi-mono"])?,
+                    group_pages: group_pages(&aax["group-pages"])?,
                 })
             }
             _ => None,
@@ -407,6 +422,7 @@ pub(crate) mod tests {
             analysis_effect_id: "com.example.plugin.analysis".to_owned(),
             short_names: Vec::new(),
             multi_mono: true,
+            group_pages: false,
         }
     }
 
@@ -439,6 +455,17 @@ pub(crate) mod tests {
         assert_eq!(
             multi_mono(&Value::from("no")),
             Err(format!("{}: \"no\"", errors::AAX_MULTI_MONO_NOT_BOOL))
+        );
+    }
+
+    #[test]
+    fn pages_go_by_groups_only_where_the_manifest_says_true_and_take_no_other_value() {
+        assert_eq!(group_pages(&Value::Null), Ok(false));
+        assert_eq!(group_pages(&Value::from(true)), Ok(true));
+        assert_eq!(group_pages(&Value::from(false)), Ok(false));
+        assert_eq!(
+            group_pages(&Value::from(8)),
+            Err(format!("{}: 8", errors::AAX_GROUP_PAGES_NOT_BOOL))
         );
     }
 

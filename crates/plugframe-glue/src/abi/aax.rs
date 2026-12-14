@@ -1,10 +1,12 @@
-//! Speaker layouts as AAX stem formats. A stem's channels come in Pro Tools' film order, centre after left, which for
-//! every layout with a centre is not plugframe's: the glue reorders them as the stem's speakers say.
+//! Speaker layouts as AAX stem formats, and the parameters on a control surface's pages. A stem's channels come in Pro
+//! Tools' film order, centre after left, which for every layout with a centre is not plugframe's: the glue reorders
+//! them as the stem's speakers say.
 
 use plugframe::wrapper::MAX_CHANNELS;
 use plugframe::{Layout, Speaker, panics};
 
 use super::layout::{self, PF_LAYOUT_NONE};
+use super::plugin::{PfPlugin, glued};
 
 /// A layout's AAX stem format, and its speakers in the stem's order.
 struct Stem {
@@ -150,9 +152,130 @@ fn stem_layout(format: u32) -> Option<(Layout, [usize; MAX_CHANNELS])> {
     Some((stem.layout, order))
 }
 
+/// Lays the plugin's parameters out on a control surface's pages of `size` controls by their groups, related controls
+/// together: each group from a page of its own, the groups in the order of their first parameter and the parameters of
+/// none as one more, a group longer than a page going on over the next; then the host bypass on a page of its own.
+/// Writes in `slots`, for each parameter by index and then the bypass, the slot it takes, counted from 0 over the
+/// pages, its page `slot / size`; returns how many pages there are. 0, `slots` left as it is, where `size` is 0 or
+/// `capacity` is below the parameters and the bypass.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`, and `slots` holds `capacity` writable slots.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub unsafe extern "C" fn plugframe_aax_pages(
+    plugin: *const PfPlugin,
+    size: u32,
+    slots: *mut u32,
+    capacity: u32,
+) -> u32 {
+    panics::caught(0, || {
+        // SAFETY: the caller passes a live instance.
+        let parameters = unsafe { glued(plugin) }.parameters();
+        let groups: Vec<u32> = (0..parameters.bypass_index())
+            .map(|index| parameters.group(index))
+            .collect();
+        if size == 0 || slots.is_null() || (capacity as usize) <= groups.len() {
+            return 0;
+        }
+        let laid = page_slots(&groups, size);
+        // SAFETY: the caller passes `capacity` slots, which is more than the parameters.
+        unsafe { slots.copy_from_nonoverlapping(laid.as_ptr(), laid.len()) };
+        laid[groups.len()] / size + 1
+    })
+}
+
+/// Each parameter's slot on pages of `size`, from each one's group as `Parameters::group` numbers it, then the
+/// bypass's, as `plugframe_aax_pages` lays them out.
+fn page_slots(groups: &[u32], size: u32) -> Vec<u32> {
+    let most = groups.iter().copied().max().unwrap_or_default() as usize;
+    let mut members = vec![Vec::new(); most + 1];
+    for (index, &group) in groups.iter().enumerate() {
+        members[group as usize].push(index);
+    }
+    let mut runs: Vec<&Vec<usize>> = members.iter().filter(|run| !run.is_empty()).collect();
+    runs.sort_by_key(|run| run[0]);
+    let mut slots = vec![0; groups.len() + 1];
+    let mut next: u32 = 0;
+    for run in runs {
+        for &index in run {
+            slots[index] = next;
+            next += 1;
+        }
+        next = next.next_multiple_of(size);
+    }
+    slots[groups.len()] = next;
+    slots
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Checks that `slots` lays out `groups` on pages of `size` as `plugframe_aax_pages` says: every parameter once,
+    /// each group's in its order from a page's start on, and the bypass alone on the last page.
+    fn assert_laid_out(groups: &[u32], size: u32, slots: &[u32]) {
+        let bypass = slots[groups.len()];
+        assert_eq!(bypass % size, 0, "the bypass starts a page");
+        let mut taken: Vec<u32> = slots.to_vec();
+        taken.sort_unstable();
+        taken.dedup();
+        assert_eq!(taken.len(), slots.len(), "a slot taken twice");
+        assert!(slots[..groups.len()].iter().all(|&slot| slot < bypass));
+        let mut seen = Vec::new();
+        for &group in groups {
+            if seen.contains(&group) {
+                continue;
+            }
+            seen.push(group);
+            let run: Vec<u32> = (0..groups.len())
+                .filter(|&index| groups[index] == group)
+                .map(|index| slots[index])
+                .collect();
+            assert_eq!(run[0] % size, 0, "group {group} starts a page");
+            assert!(run.windows(2).all(|pair| pair[1] == pair[0] + 1));
+        }
+        assert!(
+            seen.windows(2).all(|pair| {
+                let first = |group| groups.iter().position(|&each| each == group);
+                slots[first(pair[0]).unwrap()] < slots[first(pair[1]).unwrap()]
+            }),
+            "the groups in the order of their first parameter"
+        );
+    }
+
+    #[test]
+    fn a_plugin_without_parameters_has_the_bypass_s_page_alone() {
+        for size in [1, 5, 16] {
+            assert_eq!(page_slots(&[], size), [0]);
+        }
+    }
+
+    #[test]
+    fn parameters_of_no_group_fill_pages_in_their_order_then_the_bypass_takes_the_next() {
+        assert_eq!(page_slots(&[0; 7], 5), [0, 1, 2, 3, 4, 5, 6, 10]);
+        assert_eq!(page_slots(&[0; 7], 1), [0, 1, 2, 3, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn each_group_starts_a_page_and_one_longer_than_a_page_goes_on_over_the_next() {
+        // Two ungrouped, a group of 3, a group of 7 across two pages of 5, and the second ungrouped among them.
+        let groups = [0, 1, 1, 1, 2, 2, 2, 0, 2, 2, 2, 2];
+        assert_eq!(
+            page_slots(&groups, 5),
+            [0, 5, 6, 7, 10, 11, 12, 1, 13, 14, 15, 16, 20]
+        );
+        assert_laid_out(&groups, 5, &page_slots(&groups, 5));
+    }
+
+    #[test]
+    fn thousands_of_parameters_in_hundreds_of_interleaved_groups_each_take_one_slot() {
+        // 6,000 parameters in 300 groups and none, each group's spread over the whole list.
+        let groups: Vec<u32> = (0..6_000).map(|index| index * 7 % 301).collect();
+        for size in [1, 5, 6, 8, 16, 24, 1_000] {
+            assert_laid_out(&groups, size, &page_slots(&groups, size));
+        }
+    }
 
     #[test]
     fn each_layout_has_a_stem_of_its_speakers() {

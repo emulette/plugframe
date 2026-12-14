@@ -25,6 +25,11 @@ if(PF_KIND_NUMBER LESS 0)
 	message(FATAL_ERROR "PF_KIND is effect, midi-controlled-effect, instrument or midi-effect, not ${PF_KIND}")
 endif()
 
+# PF_AAX_GROUP_PAGES, 1 for a page table that lays the parameters out by their groups, 0 or unset for one that does not.
+if(NOT PF_AAX_GROUP_PAGES)
+	set(PF_AAX_GROUP_PAGES 0)
+endif()
+
 set(PF_GLUE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # PF_AAX_SHORT_NAMES_C, the shorter names as C string literals each followed by a comma, may be empty.
 # PF_AAX_ANALYSIS, the analysis AudioSuite plugin's id, only for a plugin with an analysis.

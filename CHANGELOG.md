@@ -10,11 +10,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `Plugin::DEFAULT_BUSES` names the pair of main layouts a host that does not choose one starts the plugin in, as REAPER does in CLAP: a surround plugin can start in surround, and one without stereo in another layout than its first. A pair the plugin does not take does not build.
+- AAX: `[package.metadata.plugframe.aax] group-pages = true` adds control surface pages by the parameters' groups to the page table, of 5, 6, 8 and 16 controls, the sizes Avid asks for: each group from a page of its own and the parameters of none as one more, a group longer than a page going on over the next, and the master bypass on the last page. A plugin whose manifest does not say so has the page table it had.
 - `Range::SlottedChoice` is a choice in a set count of slots, so that choices added in a later version move no saved value or automation of the earlier ones. Hosts show it as steps rather than a list, so the slots left show in no menu, and a value a host sets in one reads as the last choice.
 
 ### Changed
 
 - The crates name [plugaudio.org](https://plugaudio.org), the guide to plugframe and plughost, as their homepage.
+- `plugframe-glue`'s C ABI between its C++ glue and its Rust library is version 14: `plugframe_aax_pages` is new, the control surface pages by the parameters' groups.
 
 ### Fixed
 

@@ -108,7 +108,7 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_13();
+void plugframe_glue_abi_14();
 
 /// The kind of plugin a bundle is built as, which plugframe_new takes: an effect, an effect that takes notes and MIDI,
 /// an instrument, and a MIDI effect.
@@ -189,6 +189,12 @@ bool plugframe_parameter_label(const PfPlugin* plugin, uint32_t index, uint32_t 
 uint32_t plugframe_parameter_group(const PfPlugin* plugin, uint32_t index);
 /// Writes the name of the group numbered group, nul-terminated; whether there is one and it fit.
 bool plugframe_group_name(const PfPlugin* plugin, uint32_t group, char* buffer, size_t capacity);
+/// Lays the parameters out on a control surface's pages of size controls by their groups: each group from a page of its
+/// own, in the order of its first parameter, the parameters of none as one more group, a group longer than a page
+/// going on over the next; then the host bypass on a page of its own. Writes in slots, for each parameter by index and
+/// then the bypass, the slot it takes, counted from 0 over the pages, its page slot / size; returns how many pages
+/// there are, or 0 where size is 0 or capacity is below the parameters and the bypass.
+uint32_t plugframe_aax_pages(const PfPlugin* plugin, uint32_t size, uint32_t* slots, uint32_t capacity);
 /// The plugin's factory presets: how many, the name of the one at index (nul-terminated, whether it fit), and setting
 /// the parameters to it on the main thread, after which the glue gives the host the values and checks the latency;
 /// false, the parameters left as they were, where there is none or the plugin's check_state refuses its bytes.

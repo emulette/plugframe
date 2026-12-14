@@ -71,6 +71,9 @@ In `[package.metadata.plugframe.aax]`:
   processing, as the plugin's one AudioSuite plugin, so the layouts then have no `audiosuite` ids
 - `multi-mono = false`, for a plugin Pro Tools is not to offer in multi-mono, an instance a channel of a track of more
   than one; a plugin that takes or sends notes and MIDI never runs in multi-mono
+- `group-pages = true`, for a control surface's pages by the parameters' groups as well as one control a page: pages of
+  5, 6, 8 and 16 controls, the sizes Avid asks for, each group from a page of its own and the parameters of none as
+  one more, a group longer than a page going on over the next, and the master bypass on the last page
 - `short-names`, `effect-id` and `analysis-effect-id`
 
 `validate-au` installs a copy of the AU in `~/Library/Audio/Plug-Ins/Components` while it runs, named

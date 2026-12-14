@@ -67,6 +67,8 @@ pub(crate) const AAX_CATEGORY_UNKNOWN: &str = "aax.category is none of effect, e
 pub(crate) const AAX_AUDIOSUITE_NOT_EFFECT: &str = "an instrument or a MIDI effect has no AudioSuite plugin, which processes clips of audio: give the layouts in [package.metadata.plugframe.aax.layouts] no audiosuite ids, and the plugin no aax.analysis";
 pub(crate) const AAX_MULTI_MONO_NOT_BOOL: &str =
     "[package.metadata.plugframe.aax] multi-mono is neither true nor false";
+pub(crate) const AAX_GROUP_PAGES_NOT_BOOL: &str =
+    "[package.metadata.plugframe.aax] group-pages is neither true nor false";
 pub(crate) const AAX_SDK_MISSING: &str = "no AAX SDK: download it from Avid's developer site, and pass its folder with --aax-sdk or AAX_SDK_DIR";
 pub(crate) const AAX_NOT_BUILT: &str = "CMake did not build the AAX plugin";
 pub(crate) const AAX_NOTICE_NOT_COPIED: &str =

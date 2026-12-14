@@ -37,9 +37,9 @@ The test refuses bundles of other bands than its own build's. It measures in eac
 plugframe's `TestHost`, and prints the least and the median of its runs. The bands cost a block no more than the spread
 from run to run: a block's cost grows with the changes the host gives in it, not with the parameters the plugin has.
 
-AAX: the build's page table gives each parameter, the bypass among them, a page of its own, 488 pages, which Pro
-Tools' control surfaces page through. The AAX Validator is not available here: the AAX plugin was built, not validated
-or loaded.
+AAX: the build's page table gives each parameter, the bypass among them, a page of its own, 488 pages, and with
+`group-pages = true` pages of 5, 6, 8 and 16 controls by the parameters' groups: the globals on a page, each band from
+a page of its own and on over the next where it is longer than the page, the master bypass on the last.
 
 ## Checks in a DAW
 
@@ -60,6 +60,8 @@ Every host:
   than at the 32nd change.
 
 Pro Tools (AAX): a stereo insert taking MIDI from an instrument or MIDI track; a mono insert has no mono-to-stereo form.
+A control surface of 8 knobs shows the globals on its first page, then each band from a page of its own, its 20
+controls over three pages, and the master bypass on the last page.
 
 Logic Pro (AU): an `aumf` in a software instrument track's instrument slot (AU MIDI-controlled Effects), its notes the
 track's and the audio it processes from the Side Chain menu; on an audio track's inserts it gets no notes. The

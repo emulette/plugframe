@@ -25,6 +25,7 @@ product = "PfWi"
 vendor = "plugframe"
 category = "dynamics"
 short-names = ["Pf Wide", "PfWi"]
+group-pages = true
 
 # AAX versions have a stem of one layout in and out: the stereo pair alone.
 [package.metadata.plugframe.aax.layouts]
