@@ -645,14 +645,14 @@ mod tests {
     use std::sync::atomic::{AtomicI32, AtomicU32};
 
     use plugframe::{
-        Block, HostNotifier, Parameter, ParameterEdits, Parameters, PluginError, Processor, Range,
-        Setup, StateKind,
+        HostNotifier, Parameter, ParameterEdits, Parameters, PluginError, Range, Setup, StateKind,
     };
     use vst3::ComWrapper;
     use vst3::Steinberg::Vst::{IEditControllerTrait, ParamID, ParamValue};
     use vst3::Steinberg::int32;
 
     use super::*;
+    use crate::stream::tests::Passing;
     use crate::stream::tests::Stream;
 
     const GAIN: [Parameter; 1] = [Parameter::new(
@@ -664,14 +664,6 @@ mod tests {
         },
         0.0,
     )];
-
-    struct Passing;
-
-    impl Processor for Passing {
-        fn process(&mut self, _block: &mut Block<'_, '_>) {}
-
-        fn reset(&mut self) {}
-    }
 
     /// A gain that takes back no state of its own.
     struct Refusing;

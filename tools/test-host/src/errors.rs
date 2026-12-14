@@ -32,3 +32,8 @@ pub const STATE_READ: &str = "the state file holds a state plughost saved";
 pub const PARAMETER_DATA_FOUND: &str =
     "the AU state holds the parameter data of the global scope's first element";
 pub const PARAMETER_TEXT: &str = "plughost gives the parameter's text and reads it back";
+pub const AU_PATH: &str = "the AU bundle's path has no nul";
+pub const AU_BUILT: &str = "the AU bundle is built, with its factory: run `cargo plugframe au --package` with its package,";
+pub const AU_UNIT: &str = "the AU's unit is its type, subtype and manufacturer, joined by colons";
+pub const AU_OPENS: &str = "AudioToolbox opens and initializes the AU";
+pub const MAIN_THREAD: &str = "the test runs on the process's main thread";

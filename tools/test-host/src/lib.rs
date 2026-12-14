@@ -23,6 +23,8 @@ use plughost::{
     PresetLocation, PresetQueryOptions, RoutedChainConfig, Scanner, SpawnOptions, Transport,
 };
 
+#[cfg(target_os = "macos")]
+pub mod audiotoolbox;
 pub mod errors;
 
 /// plughost itself, for what a test asks of the chain beyond `Plugin`'s, as a state of a given purpose.

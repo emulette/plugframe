@@ -155,19 +155,12 @@ impl<P: Vst3Plugin> IPluginFactory3Trait for Factory<P> {
 
 #[cfg(test)]
 mod tests {
-    use plugframe::{Block, Parameters, Plugin, PluginError, Processor, Setup};
+    use plugframe::{Parameters, Plugin, PluginError, Setup};
     use vst3::ComWrapper;
     use vst3::Steinberg::IPluginFactory;
 
     use super::*;
-
-    struct Passing;
-
-    impl Processor for Passing {
-        fn process(&mut self, _block: &mut Block<'_, '_>) {}
-
-        fn reset(&mut self) {}
-    }
+    use crate::stream::tests::Passing;
 
     /// A plugin whose name is not ASCII.
     struct Named;

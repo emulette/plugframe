@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#include "PF_AAX_Config.h"
+#include "PF_AAX_Layouts.h"
 #include "plugframe.h"
 
 namespace
@@ -45,12 +45,9 @@ int main(int argc, char** argv)
 		           stderr);
 		return 1;
 	}
-	std::vector<uint32_t> layouts(plugframe_layouts(nullptr, 0));
-	plugframe_layouts(layouts.data(), static_cast<uint32_t>(layouts.size()));
-	const bool named = std::all_of(layouts.begin(), layouts.end(), [](uint32_t layout) {
-		return std::any_of(std::begin(cPF_LayoutIDs), std::end(cPF_LayoutIDs),
-		                   [layout](const PF_AAX_LayoutIDs& ids) { return ids.layout == layout; });
-	});
+	const std::vector<uint32_t> layouts = PF_AAX_Layouts();
+	const bool named = std::all_of(layouts.begin(), layouts.end(),
+	                               [](uint32_t layout) { return PF_AAX_IDsOf(layout) != nullptr; });
 	if (cPF_Kind != PF_KIND_MIDI_EFFECT && (!named || layouts.size() != std::size(cPF_LayoutIDs)))
 	{
 		std::fputs("PF_AAX_PageTable: [package.metadata.plugframe.aax.layouts] does not name the plugin's LAYOUTS, each "

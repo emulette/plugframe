@@ -9,6 +9,7 @@
 #include "AAX_IController.h"
 #include "AAX_IEffectParameters.h"
 #include "PF_AAX_Ids.h"
+#include "PF_AAX_Layouts.h"
 
 AAX_CHostProcessor* AAX_CALLBACK PF_AAX_HostProcessor::Create()
 {
@@ -17,15 +18,7 @@ AAX_CHostProcessor* AAX_CALLBACK PF_AAX_HostProcessor::Create()
 
 const PfPlugin* PF_AAX_HostProcessor::Plugin() const
 {
-	const AAX_IEffectParameters* const parameters = GetEffectParameters();
-	if (!parameters)
-		return nullptr;
-	PfPlugin* plugin = nullptr;
-	uint32_t written = 0;
-	if (parameters->GetCustomData(cPF_PluginDataID, sizeof(plugin), &plugin, &written) != AAX_SUCCESS ||
-	    written != sizeof(plugin))
-		return nullptr;
-	return plugin;
+	return PF_AAX_PluginOf(GetEffectParameters());
 }
 
 bool PF_AAX_HostProcessor::AnalysisPlugin() const
@@ -137,10 +130,8 @@ int64_t PF_AAX_HostProcessor::ClipTail(const PfPlugin* plugin, AAX_CSampleRate s
 {
 	if (AnalysisPlugin())
 	{
-		std::vector<uint32_t> layouts(plugframe_layouts(nullptr, 0));
-		plugframe_layouts(layouts.data(), static_cast<uint32_t>(layouts.size()));
 		int64_t longest = 0;
-		for (const uint32_t layout : layouts)
+		for (const uint32_t layout : PF_AAX_Layouts())
 			longest = std::max(longest, plugframe_tail_at(plugin, sampleRate, layout));
 		return longest;
 	}

@@ -278,11 +278,12 @@ mod tests {
     use std::cell::RefCell;
 
     use plugframe::{
-        Block, EditorContext, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
-        Processor, Range, Setup,
+        EditorContext, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError, Range,
+        Setup,
     };
 
     use super::*;
+    use crate::abi::plugin::tests::Passing;
     use crate::abi::plugin::{PF_KIND_EFFECT, new, plugframe_free, plugframe_set_edits};
 
     const PARAMETERS: [Parameter; 1] = [Parameter::new(
@@ -315,14 +316,6 @@ mod tests {
 
     extern "C" fn end(_context: *mut c_void, index: u32) {
         EDITS.with(|edits| edits.borrow_mut().push(("end", index)));
-    }
-
-    struct Passing;
-
-    impl Processor for Passing {
-        fn process(&mut self, _block: &mut Block<'_, '_>) {}
-
-        fn reset(&mut self) {}
     }
 
     struct Connected;

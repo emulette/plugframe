@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <thread>
 #include <utility>
 
@@ -422,22 +423,20 @@ AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParam
 AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationType, const void* inNotificationData,
                                                    uint32_t inNotificationDataSize)
 {
+	std::optional<int32_t> processingState;
+	if (inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
+	    inNotificationDataSize == sizeof(int32_t))
+		processingState = *static_cast<const int32_t*>(inNotificationData);
 	// AudioSuite has no transport to start a pass: each clip it processes starts the processing over.
-	const bool passStarts = inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
-	                        inNotificationDataSize == sizeof(int32_t) &&
-	                        *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_StartPass;
+	const bool passStarts = processingState == AAX_eProcessingState_StartPass;
 	// An AudioSuite plugin's instance sets its processing up afresh as each clip's render starts.
 	if (!mRendersClips && (inNotificationType == AAX_eNotificationEvent_SignalLatencyChanged || passStarts))
 		plugframe_restart(mPlugin);
 	// A run of an analysis AudioSuite plugin is a pass group: every analysis and render pass of one Analyze, Render or
 	// preview, the group ending after the last of them. A processing AudioSuite plugin's pass groups are no runs.
-	if (mAnalysis && inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
-	    inNotificationDataSize == sizeof(int32_t) &&
-	    *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_BeginPassGroup)
+	if (mAnalysis && processingState == AAX_eProcessingState_BeginPassGroup)
 		plugframe_analysis_run(mPlugin);
-	if (mAnalysis && inNotificationType == AAX_eNotificationEvent_ASProcessingState && inNotificationData &&
-	    inNotificationDataSize == sizeof(int32_t) &&
-	    *static_cast<const int32_t*>(inNotificationData) == AAX_eProcessingState_EndPassGroup)
+	if (mAnalysis && processingState == AAX_eProcessingState_EndPassGroup)
 		plugframe_analysis_end_run(mPlugin);
 	// Pro Tools 2021.10 and later tell a plugin that observes the transport state whether it records; the render
 	// call's transport does not.

@@ -101,12 +101,7 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Strin
     )?;
     bundle::strip_locals(&bundle::binary(package, &bundle), build)?;
     bundle::copy_resources(package, &bundle.join("Contents").join("Resources"))?;
-    command::run(
-        Command::new("codesign")
-            .args(["--force", "--sign", "-"])
-            .arg(&bundle),
-        errors::CODESIGN_FAILED,
-    )
+    bundle::sign(&bundle)
 }
 
 /// Where the bundle is built.
@@ -174,12 +169,7 @@ fn install(package: &Package) -> Result<PathBuf, String> {
         errors::AU_NOT_INSTALLED,
     )?;
     recode(&installed, &package.bundle_id)?;
-    command::run(
-        Command::new("codesign")
-            .args(["--force", "--sign", "-"])
-            .arg(&installed),
-        errors::CODESIGN_FAILED,
-    )?;
+    bundle::sign(&installed)?;
     Ok(installed)
 }
 

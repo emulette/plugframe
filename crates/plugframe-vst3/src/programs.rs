@@ -83,7 +83,7 @@ pub(crate) fn normalized(presets: &[Preset], index: usize) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use plugframe::{Block, Plugin, PluginError, Processor, Setup, StateKind};
+    use plugframe::{Plugin, PluginError, Setup, StateKind};
     use vst3::Steinberg::Vst::IComponentTrait;
     use vst3::Steinberg::Vst::{IEditControllerTrait, IUnitInfoTrait, String128};
     use vst3::Steinberg::kResultOk;
@@ -91,6 +91,7 @@ mod tests {
     use super::*;
     use crate::Vst3Plugin;
     use crate::component::Component;
+    use crate::stream::tests::Passing;
     use crate::stream::tests::Stream;
 
     const GAIN: [Parameter; 1] = [Parameter::new(
@@ -102,14 +103,6 @@ mod tests {
         },
         0.0,
     )];
-
-    struct Passing;
-
-    impl Processor for Passing {
-        fn process(&mut self, _block: &mut Block<'_, '_>) {}
-
-        fn reset(&mut self) {}
-    }
 
     /// A gain with two factory presets.
     struct Presetted;

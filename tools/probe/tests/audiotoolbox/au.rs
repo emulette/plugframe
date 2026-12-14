@@ -1,8 +1,6 @@
 //! AudioToolbox's C interface, as much of it as the tests use, and the tests.
 
-use std::ffi::{CString, c_char, c_void};
-use std::io::Write;
-use std::path::PathBuf;
+use std::ffi::c_void;
 use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::mpsc;
@@ -11,26 +9,24 @@ use std::time::{Duration, Instant};
 
 use plugframe::Plugin;
 use plugframe_probe::{ECHO, LOOKAHEAD, LOOKAHEAD_SAMPLES, Probe, echo_samples};
+use plugframe_test_host::Bundle;
+use plugframe_test_host::audiotoolbox::{
+    self, AudioComponentInstanceDispose, AudioComponentInstanceNew, AudioUnit,
+    AudioUnitAddPropertyListener, AudioUnitInitialize, AudioUnitSetProperty, AudioUnitUninitialize,
+    CFRunLoopRunInMode, CFStringCreateWithCString, CfStringRef, Component, GLOBAL_SCOPE, OsStatus,
+    Test, UTF8, Unit, kCFRunLoopDefaultMode, pthread_main_np,
+};
 
 use super::errors;
 
-type OsStatus = i32;
-type AudioUnit = *mut c_void;
-type AudioComponent = *mut c_void;
-type CfStringRef = *const c_void;
-type Factory = unsafe extern "C" fn(*const ComponentDescription) -> *mut c_void;
-type Listener = unsafe extern "C" fn(*mut c_void, AudioUnit, u32, u32, u32);
+const BUNDLE: Bundle = Bundle {
+    name: "plugframe Probe",
+    clap_id: "dev.plugframe.probe",
+    au_unit: "aufx:PfPr:Pfrm",
+};
+
 type Observer =
     unsafe extern "C" fn(*const c_void, *mut c_void, CfStringRef, *const c_void, *const c_void);
-
-#[repr(C)]
-struct ComponentDescription {
-    component_type: u32,
-    sub_type: u32,
-    manufacturer: u32,
-    flags: u32,
-    flags_mask: u32,
-}
 
 /// An `AudioUnitParameterEvent` of the immediate kind: its union's first two fields, the offset and the value, then
 /// the rest of the union, unused.
@@ -45,7 +41,6 @@ struct ParameterEvent {
     unused: [u32; 2],
 }
 
-const GLOBAL_SCOPE: u32 = 0;
 const INPUT_SCOPE: u32 = 1;
 const OUTPUT_SCOPE: u32 = 2;
 const CLASS_INFO: u32 = 0;
@@ -53,27 +48,9 @@ const ELEMENT_NAME: u32 = 30;
 const LATENCY: u32 = 12;
 const TAIL_TIME: u32 = 20;
 const IMMEDIATE: u32 = 1;
-const RTLD_NOW: i32 = 2;
-const UTF8: u32 = 0x0800_0100;
 
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
-    fn AudioComponentRegister(
-        description: *const ComponentDescription,
-        name: CfStringRef,
-        version: u32,
-        factory: Factory,
-    ) -> AudioComponent;
-    fn AudioComponentInstanceNew(component: AudioComponent, unit: *mut AudioUnit) -> OsStatus;
-    fn AudioComponentInstanceDispose(unit: AudioUnit) -> OsStatus;
-    fn AudioUnitInitialize(unit: AudioUnit) -> OsStatus;
-    fn AudioUnitUninitialize(unit: AudioUnit) -> OsStatus;
-    fn AudioUnitAddPropertyListener(
-        unit: AudioUnit,
-        property: u32,
-        listener: Listener,
-        context: *mut c_void,
-    ) -> OsStatus;
     fn AudioUnitGetProperty(
         unit: AudioUnit,
         property: u32,
@@ -81,14 +58,6 @@ unsafe extern "C" {
         element: u32,
         data: *mut c_void,
         size: *mut u32,
-    ) -> OsStatus;
-    fn AudioUnitSetProperty(
-        unit: AudioUnit,
-        property: u32,
-        scope: u32,
-        element: u32,
-        data: *const c_void,
-        size: u32,
     ) -> OsStatus;
     fn AudioUnitSetParameter(
         unit: AudioUnit,
@@ -107,13 +76,6 @@ unsafe extern "C" {
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
-    static kCFRunLoopDefaultMode: CfStringRef;
-    fn CFRunLoopRunInMode(mode: CfStringRef, seconds: f64, after_source: u8) -> i32;
-    fn CFStringCreateWithCString(
-        allocator: *const c_void,
-        text: *const c_char,
-        encoding: u32,
-    ) -> CfStringRef;
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
     fn CFDictionaryCreateMutable(
@@ -170,12 +132,6 @@ unsafe extern "C" fn note_drop(
     if let Ok(mut drops) = DROPS.lock() {
         drops.push(on_main);
     }
-}
-
-unsafe extern "C" {
-    fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
-    fn pthread_main_np() -> i32;
 }
 
 /// A property the unit told a listener of: which, its value then, in seconds, and whether on the main thread.
@@ -268,10 +224,10 @@ unsafe extern "C" fn wait_for_a_reader(
 }
 
 /// Opens the probe's AU, uninitialized.
-fn open(component: AudioComponent) -> AudioUnit {
+fn open(component: Component) -> AudioUnit {
     let mut unit: AudioUnit = std::ptr::null_mut();
     // SAFETY: the component is registered; the caller disposes of the unit.
-    let status = unsafe { AudioComponentInstanceNew(component, &raw mut unit) };
+    let status = unsafe { AudioComponentInstanceNew(component.raw(), &raw mut unit) };
     assert_eq!(status, 0, "{}", errors::UNIT_OPENS);
     unit
 }
@@ -315,82 +271,17 @@ fn answered() -> Vec<bool> {
     Vec::new()
 }
 
-/// A four-character code as AudioToolbox takes it.
-fn code(text: &[u8; 4]) -> u32 {
-    u32::from_be_bytes(*text)
-}
-
-/// The probe's AU bundle's code, which `cargo plugframe au` built.
-fn bundle_binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/bundles/plugframe Probe.component/Contents/MacOS/plugframe Probe")
-}
-
-/// The probe's AU, registered in this process from its bundle's factory.
-fn component() -> AudioComponent {
-    let path = CString::new(bundle_binary().into_os_string().into_encoded_bytes())
-        .expect(errors::BUNDLE_PATH);
-    // SAFETY: the path and the names are nul-terminated; the bundle stays loaded for the process.
-    unsafe {
-        let bundle = dlopen(path.as_ptr(), RTLD_NOW);
-        assert!(!bundle.is_null(), "{}", errors::BUNDLE_BUILT);
-        let factory = dlsym(bundle, c"PF_AUFactory".as_ptr());
-        assert!(!factory.is_null(), "{}", errors::BUNDLE_BUILT);
-        let factory: Factory = std::mem::transmute::<*mut c_void, Factory>(factory);
-        let description = ComponentDescription {
-            component_type: code(b"aufx"),
-            sub_type: code(b"PfPr"),
-            manufacturer: code(b"Pfrm"),
-            flags: 0,
-            flags_mask: 0,
-        };
-        let name = CFStringCreateWithCString(
-            std::ptr::null(),
-            c"plugframe: plugframe Probe".as_ptr(),
-            UTF8,
-        );
-        let component = AudioComponentRegister(&description, name, 1, factory);
-        assert!(!component.is_null(), "{}", errors::UNIT_OPENS);
-        component
-    }
-}
-
 /// An initialized instance of the probe's AU, its listeners on the latency and the tail.
-struct Unit(AudioUnit);
-
-impl Unit {
-    fn new(component: AudioComponent) -> Self {
-        let mut unit: AudioUnit = std::ptr::null_mut();
-        // SAFETY: the component is registered; the unit is disposed of as it drops.
-        unsafe {
-            assert_eq!(
-                AudioComponentInstanceNew(component, &raw mut unit),
-                0,
-                "{}",
-                errors::UNIT_OPENS
-            );
-            assert_eq!(AudioUnitInitialize(unit), 0, "{}", errors::UNIT_OPENS);
-            for property in [LATENCY, TAIL_TIME] {
-                assert_eq!(
-                    AudioUnitAddPropertyListener(unit, property, listen, std::ptr::null_mut()),
-                    0,
-                    "{}",
-                    errors::LISTENER_ADDS
-                );
-            }
-        }
-        Self(unit)
+fn listened(component: Component) -> Unit {
+    let unit = Unit::new(component);
+    for property in [LATENCY, TAIL_TIME] {
+        // SAFETY: the unit is alive; the listener goes with it.
+        let status = unsafe {
+            AudioUnitAddPropertyListener(unit.raw(), property, listen, std::ptr::null_mut())
+        };
+        assert_eq!(status, 0, "{}", errors::LISTENER_ADDS);
     }
-}
-
-impl Drop for Unit {
-    fn drop(&mut self) {
-        // SAFETY: the unit is alive and dropped once.
-        unsafe {
-            AudioUnitUninitialize(self.0);
-            AudioComponentInstanceDispose(self.0);
-        }
-    }
+    unit
 }
 
 /// The unit, to hand to another thread, as a host's render thread has it.
@@ -441,14 +332,14 @@ fn element_name(unit: AudioUnit, scope: u32) -> Option<CfStringRef> {
     (status == 0 && !name.is_null()).then_some(name)
 }
 
-fn a_state_s_element_names_keyed_other_than_by_text_are_left_out(component: AudioComponent) {
-    let unit = Unit::new(component);
+fn a_state_s_element_names_keyed_other_than_by_text_are_left_out(component: Component) {
+    let unit = listened(component);
     // SAFETY: the unit is alive; each CF object is released once, after its last use.
     unsafe {
         let mut info: *const c_void = std::ptr::null();
         let mut size = size_of::<*const c_void>() as u32;
         let status = AudioUnitGetProperty(
-            unit.0,
+            unit.raw(),
             CLASS_INFO,
             GLOBAL_SCOPE,
             0,
@@ -483,7 +374,7 @@ fn a_state_s_element_names_keyed_other_than_by_text_are_left_out(component: Audi
         let names_key = cf_string(c"element-name");
         CFDictionarySetValue(state, names_key, scopes);
         let status = AudioUnitSetProperty(
-            unit.0,
+            unit.raw(),
             CLASS_INFO,
             GLOBAL_SCOPE,
             0,
@@ -491,9 +382,9 @@ fn a_state_s_element_names_keyed_other_than_by_text_are_left_out(component: Audi
             size_of::<*const c_void>() as u32,
         );
         assert_eq!(status, 0, "{}", errors::STATE_RESTORES);
-        let named = element_name(unit.0, INPUT_SCOPE);
+        let named = element_name(unit.raw(), INPUT_SCOPE);
         assert!(named.is_some_and(|name| CFEqual(name, main) != 0));
-        let unnamed = element_name(unit.0, OUTPUT_SCOPE);
+        let unnamed = element_name(unit.raw(), OUTPUT_SCOPE);
         assert!(unnamed.is_none_or(|name| CFEqual(name, wrong) == 0));
         for object in [named, unnamed].into_iter().flatten() {
             CFRelease(object);
@@ -519,19 +410,19 @@ fn a_state_s_element_names_keyed_other_than_by_text_are_left_out(component: Audi
 /// The sample rate an AU starts at.
 const SAMPLE_RATE: f64 = 44_100.0;
 
-fn a_changed_tail_is_told_on_the_main_thread(component: AudioComponent) {
-    let unit = Unit::new(component);
+fn a_changed_tail_is_told_on_the_main_thread(component: Component) {
+    let unit = listened(component);
     let echo = &Probe::PARAMETERS[ECHO.index()];
     // SAFETY: the unit is alive.
     let status =
-        unsafe { AudioUnitSetParameter(unit.0, echo.numeric_id(), GLOBAL_SCOPE, 0, 1.0, 0) };
+        unsafe { AudioUnitSetParameter(unit.raw(), echo.numeric_id(), GLOBAL_SCOPE, 0, 1.0, 0) };
     assert_eq!(status, 0, "{}", errors::PARAMETER_SETS);
     let tail = echo_samples(SAMPLE_RATE) as f64 / SAMPLE_RATE;
     assert!(told_on_main(TAIL_TIME, tail));
 }
 
-fn a_latency_scheduled_on_another_thread_is_told_on_the_main_thread(component: AudioComponent) {
-    let unit = Unit::new(component);
+fn a_latency_scheduled_on_another_thread_is_told_on_the_main_thread(component: Component) {
+    let unit = listened(component);
     let lookahead = &Probe::PARAMETERS[LOOKAHEAD.index()];
     let event = ParameterEvent {
         scope: GLOBAL_SCOPE,
@@ -542,7 +433,7 @@ fn a_latency_scheduled_on_another_thread_is_told_on_the_main_thread(component: A
         value: 1.0,
         unused: [0; 2],
     };
-    let sent = Sent(unit.0);
+    let sent = Sent(unit.raw());
     // As a host's render thread schedules it.
     let status = thread::spawn(move || {
         let sent = sent;
@@ -557,15 +448,15 @@ fn a_latency_scheduled_on_another_thread_is_told_on_the_main_thread(component: A
 }
 
 fn a_latency_set_up_as_the_unit_initializes_on_another_thread_is_told_on_the_main_thread(
-    component: AudioComponent,
+    component: Component,
 ) {
-    // Uninitialized as it drops, as it is initialized below.
-    let unit = Unit(open(component));
+    // Initialized below.
+    let unit = Unit::open(component);
     // SAFETY: the unit is alive; the listener goes with it.
     let status =
-        unsafe { AudioUnitAddPropertyListener(unit.0, LATENCY, listen, std::ptr::null_mut()) };
+        unsafe { AudioUnitAddPropertyListener(unit.raw(), LATENCY, listen, std::ptr::null_mut()) };
     assert_eq!(status, 0, "{}", errors::LISTENER_ADDS);
-    let sent = Sent(unit.0);
+    let sent = Sent(unit.raw());
     // As a host that initializes its units off its main thread.
     let status = thread::spawn(move || {
         let sent = sent;
@@ -580,7 +471,7 @@ fn a_latency_set_up_as_the_unit_initializes_on_another_thread_is_told_on_the_mai
 }
 
 fn a_listener_told_of_the_latency_as_the_unit_initializes_may_wait_for_a_thread_that_reads_it(
-    component: AudioComponent,
+    component: Component,
 ) {
     let unit = open(component);
     wait_on(unit, LATENCY);
@@ -597,21 +488,19 @@ fn a_listener_told_of_the_latency_as_the_unit_initializes_may_wait_for_a_thread_
 }
 
 fn a_listener_the_timer_tells_of_the_tail_may_wait_for_a_thread_that_reads_it(
-    component: AudioComponent,
+    component: Component,
 ) {
-    let unit = Unit::new(component);
-    wait_on(unit.0, TAIL_TIME);
+    let unit = listened(component);
+    wait_on(unit.raw(), TAIL_TIME);
     let echo = &Probe::PARAMETERS[ECHO.index()];
     // SAFETY: the unit is alive.
     let status =
-        unsafe { AudioUnitSetParameter(unit.0, echo.numeric_id(), GLOBAL_SCOPE, 0, 1.0, 0) };
+        unsafe { AudioUnitSetParameter(unit.raw(), echo.numeric_id(), GLOBAL_SCOPE, 0, 1.0, 0) };
     assert_eq!(status, 0, "{}", errors::PARAMETER_SETS);
     assert_eq!(answers(), [true]);
 }
 
-fn a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread(
-    component: AudioComponent,
-) {
+fn a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread(component: Component) {
     let observer = c"a_unit_disposed_of_on_another_thread"
         .as_ptr()
         .cast::<c_void>();
@@ -657,8 +546,6 @@ fn a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread(
     assert_eq!(drops, [true]);
 }
 
-type Test = (&'static str, fn(AudioComponent));
-
 const TESTS: &[Test] = &[
     (
         "a_changed_tail_is_told_on_the_main_thread",
@@ -691,28 +578,12 @@ const TESTS: &[Test] = &[
 ];
 
 pub fn run() -> ExitCode {
-    // SAFETY: a plain query of the calling thread.
-    assert!(unsafe { pthread_main_np() } != 0, "{}", errors::MAIN_THREAD);
-    let component = component();
-    let mut stdout = std::io::stdout();
-    let mut failed = 0;
-    for (name, test) in TESTS {
+    audiotoolbox::run(&BUNDLE, env!("CARGO_PKG_NAME"), TESTS, || {
         if let Ok(mut told) = TOLD.lock() {
             told.clear();
         }
         if let Ok(mut answers) = ANSWERED.lock() {
             answers.clear();
         }
-        let passed = std::panic::catch_unwind(|| test(component)).is_ok();
-        let verdict = if passed { "ok" } else { "FAILED" };
-        writeln!(stdout, "test {name} ... {verdict}").expect(errors::OUTPUT_WRITES);
-        failed += usize::from(!passed);
-    }
-    writeln!(stdout, "{} passed, {failed} failed", TESTS.len() - failed)
-        .expect(errors::OUTPUT_WRITES);
-    if failed == 0 {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
+    })
 }

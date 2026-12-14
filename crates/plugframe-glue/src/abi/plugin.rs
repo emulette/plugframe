@@ -510,11 +510,6 @@ pub unsafe extern "C" fn plugframe_process(
             }
             return;
         }
-        let output_channels = if outputs.is_null() {
-            0
-        } else {
-            output_channels
-        };
         let key_channels = if key.is_null() {
             0
         } else {
@@ -979,6 +974,15 @@ pub(crate) mod tests {
     /// Mono's number across the C ABI.
     fn mono() -> u32 {
         layout::number(plugframe::Layout::Mono)
+    }
+
+    /// A processor that leaves each block as it came.
+    pub(crate) struct Passing;
+
+    impl Processor for Passing {
+        fn process(&mut self, _block: &mut Block<'_, '_>) {}
+
+        fn reset(&mut self) {}
     }
 
     /// Delays its input by the latency, starting over from silence where a block does not follow on.

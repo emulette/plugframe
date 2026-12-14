@@ -27,6 +27,7 @@
 #include "PF_AAX_GUI.h"
 #include "PF_AAX_HostProcessor.h"
 #include "PF_AAX_Ids.h"
+#include "PF_AAX_Layouts.h"
 #include "PF_AAX_Parameters.h"
 
 namespace
@@ -41,22 +42,6 @@ bool HasEditor()
 	const bool editor = plugframe_has_editor(plugin);
 	plugframe_free(plugin);
 	return editor;
-}
-
-/// The plugin's layouts, by number.
-std::vector<uint32_t> Layouts()
-{
-	std::vector<uint32_t> layouts(plugframe_layouts(nullptr, 0));
-	plugframe_layouts(layouts.data(), static_cast<uint32_t>(layouts.size()));
-	return layouts;
-}
-
-/// The ids the manifest gives layout; null for a layout it gives none.
-const PF_AAX_LayoutIDs* IDsOf(uint32_t layout)
-{
-	const auto ids = std::find_if(std::begin(cPF_LayoutIDs), std::end(cPF_LayoutIDs),
-	                              [layout](const PF_AAX_LayoutIDs& each) { return each.layout == layout; });
-	return ids == std::end(cPF_LayoutIDs) ? nullptr : ids;
 }
 
 /// One component, for stemFormat in and out; editor says whether the plugin has an editor. It registers the render context as the
@@ -164,7 +149,7 @@ AAX_Result DescribeAnalysis(AAX_ICollection* outCollection)
 	err = properties->AddProperty(AAX_eProperty_PlugInID_AudioSuite, static_cast<int32_t>(cPF_PlugInID_Analysis));
 	// As many channels as the widest layout: Pro Tools gives a clip as many as it has, up to these, and no stem.
 	uint32_t channels = 0;
-	for (const uint32_t layout : Layouts())
+	for (const uint32_t layout : PF_AAX_Layouts())
 		channels = std::max(channels, plugframe_layout_channels(layout));
 	err = properties->AddProperty(AAX_eProperty_NumberOfInputs, static_cast<int32_t>(channels));
 	err = properties->AddProperty(AAX_eProperty_NumberOfOutputs, static_cast<int32_t>(channels));
@@ -209,13 +194,13 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 		for (const PF_AAX_LayoutIDs& ids : cPF_LayoutIDs)
 			layouts.push_back(ids.layout);
 	else
-		layouts = Layouts();
+		layouts = PF_AAX_Layouts();
 	if (layouts.size() != std::size(cPF_LayoutIDs))
 		return AAX_ERROR_INVALID_INTERNAL_DATA;
 	const bool editor = HasEditor();
 	for (const uint32_t layout : layouts)
 	{
-		const PF_AAX_LayoutIDs* const ids = IDsOf(layout);
+		const PF_AAX_LayoutIDs* const ids = PF_AAX_IDsOf(layout);
 		if (!ids)
 			return AAX_ERROR_INVALID_INTERNAL_DATA;
 		err = DescribeComponent(effect, static_cast<AAX_EStemFormat>(plugframe_aax_stem(layout)), ids->insert,

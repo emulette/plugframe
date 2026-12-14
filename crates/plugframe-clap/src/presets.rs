@@ -297,10 +297,10 @@ mod tests {
             clap_preset_discovery_location_kind,
         };
         use clap_sys::host::clap_host;
-        use clap_sys::version::CLAP_VERSION;
 
         use super::*;
         use crate::errors::TEST_PANICS;
+        use crate::testing::BARE_HOST;
         use crate::testing::Remote;
 
         /// What the host was told of a load: its location's kind and path, its load key, and the error's code and
@@ -386,16 +386,11 @@ mod tests {
         extern "C" fn request(_host: *const clap_host) {}
 
         static HOST: clap_host = clap_host {
-            clap_version: CLAP_VERSION,
-            host_data: std::ptr::null_mut(),
-            name: c"test".as_ptr(),
-            vendor: c"plugframe".as_ptr(),
-            url: c"".as_ptr(),
-            version: c"0".as_ptr(),
             get_extension: Some(extension),
             request_restart: Some(request),
             request_process: Some(request),
             request_callback: Some(request),
+            ..BARE_HOST
         };
 
         #[test]

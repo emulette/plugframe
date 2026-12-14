@@ -126,9 +126,9 @@ mod tests {
     use std::ptr::NonNull;
 
     use clap_sys::host::clap_host;
-    use clap_sys::version::CLAP_VERSION;
 
     use super::*;
+    use crate::testing::BARE_HOST;
 
     static CALLBACKS: AtomicUsize = AtomicUsize::new(0);
 
@@ -137,16 +137,8 @@ mod tests {
     }
 
     static HOST: clap_host = clap_host {
-        clap_version: CLAP_VERSION,
-        host_data: std::ptr::null_mut(),
-        name: c"test".as_ptr(),
-        vendor: c"plugframe".as_ptr(),
-        url: c"".as_ptr(),
-        version: c"0".as_ptr(),
-        get_extension: None,
-        request_restart: None,
-        request_process: None,
         request_callback: Some(request_callback),
+        ..BARE_HOST
     };
 
     #[test]

@@ -238,6 +238,13 @@ impl Probe {
     pub fn last_peak_db(&self) -> Option<f64> {
         self.last_peak.db()
     }
+
+    /// Takes back the Name `saved` holds; none leaves the Name as it is.
+    fn restore_name(&self, saved: Option<&str>) {
+        if let (Some(saved), Ok(mut name)) = (saved, self.name.lock()) {
+            saved.clone_into(&mut name);
+        }
+    }
 }
 
 impl Plugin for Probe {
@@ -338,16 +345,15 @@ impl Plugin for Probe {
         if bytes.is_empty() {
             return Ok(());
         }
+        let saved = saved_name(bytes);
         // Only Pro Tools gives bytes as a preset, a .tfx's, which are a project's: its Name is a setting the preset
         // keeps, and its zoom and what the processor saw are not.
         if kind == StateKind::Preset {
-            if let (Some(saved), Ok(mut name)) = (saved_name(bytes), self.name.lock()) {
-                saved.clone_into(&mut name);
-            }
+            self.restore_name(saved);
             return Ok(());
         }
         let (zoom, rest) = bytes.split_at_checked(4).ok_or(errors::ZOOM_UNSAVED)?;
-        if !rest.is_empty() && saved_name(bytes).is_none() {
+        if !rest.is_empty() && saved.is_none() {
             return Err(errors::STATE_UNREAD.into());
         }
         let zoom = <[u8; 4]>::try_from(zoom)
@@ -356,9 +362,7 @@ impl Plugin for Probe {
             .filter(|zoom| zoom.is_finite() && *zoom > 0.0)
             .ok_or(errors::ZOOM_UNSAVED)?;
         self.zoom.store(zoom.to_bits(), Ordering::Relaxed);
-        if let (Some(saved), Ok(mut name)) = (saved_name(bytes), self.name.lock()) {
-            saved.clone_into(&mut name);
-        }
+        self.restore_name(saved);
         Ok(())
     }
 

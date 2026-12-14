@@ -1,8 +1,10 @@
-// The ids the glue gives Pro Tools beside the plugin's own.
+// The ids the glue gives Pro Tools beside the plugin's own, and the plugin's instance the data model holds by one.
 
 #pragma once
 
 #include "AAX.h"
+#include "AAX_IEffectParameters.h"
+#include "plugframe.h"
 
 /// plugframe's state, beside the SDK's chunk of the parameters.
 const AAX_CTypeID cPF_StateChunkID = 'PFst';
@@ -15,3 +17,16 @@ const AAX_CTypeID cPF_HostRendersDataID = 'PFhr';
 
 /// The gain reduction meter, for a plugin that shows it.
 const AAX_CTypeID cPF_GainReductionMeterID = 'PFgr';
+
+/// The Rust instance of the data model parameters; null without the data model or its instance.
+inline const PfPlugin* PF_AAX_PluginOf(const AAX_IEffectParameters* parameters)
+{
+	if (!parameters)
+		return nullptr;
+	PfPlugin* plugin = nullptr;
+	uint32_t written = 0;
+	if (parameters->GetCustomData(cPF_PluginDataID, sizeof(plugin), &plugin, &written) != AAX_SUCCESS ||
+	    written != sizeof(plugin))
+		return nullptr;
+	return plugin;
+}

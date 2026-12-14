@@ -309,16 +309,14 @@ mod tests {
     use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
     use clap_sys::ext::gui::{CLAP_EXT_GUI, clap_host_gui};
     use clap_sys::host::clap_host;
-    use clap_sys::version::CLAP_VERSION;
-    use plugframe::{
-        Block, EditorContext, Parameter, Parameters, Plugin, Processor, Setup, wrapper,
-    };
+    use plugframe::{EditorContext, Parameter, Parameters, Plugin, Setup, wrapper};
 
     use clack_plugin::entry::DefaultPluginFactory;
     use clack_plugin::plugin::PluginMainThread;
 
     use super::*;
     use crate::plugin::Shared;
+    use crate::testing::{BARE_HOST, Passing};
 
     const NARROW: ResizeLimits = ResizeLimits::new((300.0, 200.0), (1200.0, 800.0)).unwrap();
     const WIDE: ResizeLimits = ResizeLimits::new((450.0, 300.0), (1200.0, 800.0)).unwrap();
@@ -350,14 +348,6 @@ mod tests {
 
     extern "C" fn request_callback(_host: *const clap_host) {
         CALLBACKS.fetch_add(1, Ordering::Relaxed);
-    }
-
-    struct Passing;
-
-    impl Processor for Passing {
-        fn process(&mut self, _block: &mut Block<'_, '_>) {}
-
-        fn reset(&mut self) {}
     }
 
     /// An editor whose limits are `LIMITS`, which keeps its context in `CONTEXT` and draws nothing.
@@ -478,16 +468,10 @@ mod tests {
     }
 
     static HOST: clap_host = clap_host {
-        clap_version: CLAP_VERSION,
-        host_data: std::ptr::null_mut(),
-        name: c"test".as_ptr(),
-        vendor: c"plugframe".as_ptr(),
-        url: c"".as_ptr(),
-        version: c"0".as_ptr(),
         get_extension: Some(extension),
         request_restart: Some(request_restart),
-        request_process: None,
         request_callback: Some(request_callback),
+        ..BARE_HOST
     };
 
     /// Whether the editor gives the host resize hints, and the least size it takes.

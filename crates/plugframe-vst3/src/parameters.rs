@@ -5,7 +5,7 @@ use plugframe::{Parameter, Parameters};
 use vst3::ComRef;
 use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{kCanAutomate, kIsBypass, kIsList};
 use vst3::Steinberg::Vst::{
-    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, ParameterInfo,
+    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, ParamID, ParameterInfo,
 };
 use vst3::Steinberg::kResultOk;
 
@@ -53,6 +53,21 @@ pub(crate) fn take_changes(
     parameters: &Parameters,
     mut change: impl FnMut(usize, usize, f64),
 ) {
+    for_each_point(
+        changes,
+        |id| parameters.index_of(id),
+        |&parameter, offset, value| change(parameter, offset, value),
+    );
+}
+
+/// Goes through the points the host sends with a process call, queue by queue in its order: the points of each queue
+/// whose id `wanted` takes, which `point` gets as what `wanted` gave for the id, the frame within the block the point
+/// takes effect at, and its normalized value. Allocates nothing.
+pub(crate) fn for_each_point<T>(
+    changes: Option<ComRef<'_, IParameterChanges>>,
+    mut wanted: impl FnMut(ParamID) -> Option<T>,
+    mut point: impl FnMut(&T, usize, f64),
+) {
     let Some(changes) = changes else {
         return;
     };
@@ -66,15 +81,15 @@ pub(crate) fn take_changes(
         };
         // SAFETY: the host's queue is valid for the process call.
         let (id, points) = unsafe { (queue.getParameterId(), queue.getPointCount()) };
-        let Some(parameter) = parameters.index_of(id) else {
+        let Some(taken) = wanted(id) else {
             continue;
         };
-        for point in 0..points {
+        for at in 0..points {
             let mut offset = 0;
             let mut value = 0.0;
             // SAFETY: as above; the point is within the count, and the out values outlive the call.
-            if unsafe { queue.getPoint(point, &mut offset, &mut value) } == kResultOk {
-                change(parameter, offset.max(0) as usize, value);
+            if unsafe { queue.getPoint(at, &mut offset, &mut value) } == kResultOk {
+                point(&taken, offset.max(0) as usize, value);
             }
         }
     }

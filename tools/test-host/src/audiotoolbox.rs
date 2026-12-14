@@ -1,0 +1,282 @@
+//! A plugin's AU bundle opened through AudioToolbox itself, as a host opens it, for what plughost does not show: the
+//! unit registered in the process from the factory of the bundle `cargo plugframe au` built, and AudioToolbox's C
+//! interface, as much of it as more than one test binary uses. A test binary of its own (`harness = false`) runs its
+//! tests with `run`, on the main thread, whose run loop the unit's timer needs.
+
+use std::ffi::{CString, c_char, c_void};
+use std::io::Write;
+use std::process::ExitCode;
+
+use crate::{Bundle, errors, path};
+
+pub type OsStatus = i32;
+pub type AudioUnit = *mut c_void;
+pub type AudioComponent = *mut c_void;
+pub type CfStringRef = *const c_void;
+/// AudioToolbox's `AudioUnitPropertyListenerProc`.
+pub type Listener = unsafe extern "C" fn(*mut c_void, AudioUnit, u32, u32, u32);
+type Factory = unsafe extern "C" fn(*const ComponentDescription) -> *mut c_void;
+
+#[repr(C)]
+struct ComponentDescription {
+    component_type: u32,
+    sub_type: u32,
+    manufacturer: u32,
+    flags: u32,
+    flags_mask: u32,
+}
+
+/// AudioToolbox's `AudioTimeStamp`, its SMPTE time as bytes.
+#[repr(C)]
+pub struct AudioTimeStamp {
+    sample_time: f64,
+    host_time: u64,
+    rate_scalar: f64,
+    word_clock_time: u64,
+    smpte_time: [u8; 24],
+    flags: u32,
+    reserved: u32,
+}
+
+/// AudioToolbox's `AudioBufferList` of two buffers.
+#[repr(C)]
+struct StereoBuffers {
+    count: u32,
+    buffers: [AudioBuffer; 2],
+}
+
+#[repr(C)]
+struct AudioBuffer {
+    channels: u32,
+    bytes: u32,
+    data: *mut c_void,
+}
+
+pub const GLOBAL_SCOPE: u32 = 0;
+/// `kCFStringEncodingUTF8`.
+pub const UTF8: u32 = 0x0800_0100;
+/// AudioToolbox's `kAudioTimeStampSampleTimeValid`.
+const SAMPLE_TIME_VALID: u32 = 1;
+/// The frames `Unit::render` renders.
+const FRAMES: u32 = 512;
+const RTLD_NOW: i32 = 2;
+/// The manufacturer's name, which a component's registered name begins with.
+const MANUFACTURER: &str = "plugframe";
+
+#[link(name = "AudioToolbox", kind = "framework")]
+unsafe extern "C" {
+    fn AudioComponentRegister(
+        description: *const ComponentDescription,
+        name: CfStringRef,
+        version: u32,
+        factory: Factory,
+    ) -> AudioComponent;
+    pub fn AudioComponentInstanceNew(component: AudioComponent, unit: *mut AudioUnit) -> OsStatus;
+    pub fn AudioComponentInstanceDispose(unit: AudioUnit) -> OsStatus;
+    pub fn AudioUnitInitialize(unit: AudioUnit) -> OsStatus;
+    pub fn AudioUnitUninitialize(unit: AudioUnit) -> OsStatus;
+    pub fn AudioUnitAddPropertyListener(
+        unit: AudioUnit,
+        property: u32,
+        listener: Listener,
+        context: *mut c_void,
+    ) -> OsStatus;
+    pub fn AudioUnitSetProperty(
+        unit: AudioUnit,
+        property: u32,
+        scope: u32,
+        element: u32,
+        data: *const c_void,
+        size: u32,
+    ) -> OsStatus;
+    fn AudioUnitRender(
+        unit: AudioUnit,
+        flags: *mut u32,
+        time: *const AudioTimeStamp,
+        element: u32,
+        frames: u32,
+        buffers: *mut StereoBuffers,
+    ) -> OsStatus;
+    pub fn MusicDeviceMIDIEvent(
+        unit: AudioUnit,
+        status: u32,
+        data1: u32,
+        data2: u32,
+        offset: u32,
+    ) -> OsStatus;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    pub static kCFRunLoopDefaultMode: CfStringRef;
+    pub fn CFRunLoopRunInMode(mode: CfStringRef, seconds: f64, after_source: u8) -> i32;
+    pub fn CFStringCreateWithCString(
+        allocator: *const c_void,
+        text: *const c_char,
+        encoding: u32,
+    ) -> CfStringRef;
+}
+
+unsafe extern "C" {
+    fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    pub fn pthread_main_np() -> i32;
+}
+
+/// A four-character code as AudioToolbox takes it.
+fn code(text: &str) -> u32 {
+    text.bytes()
+        .fold(0, |code, byte| (code << 8) | u32::from(byte))
+}
+
+/// An AU registered in this process, for the life of the process.
+#[derive(Clone, Copy)]
+pub struct Component(AudioComponent);
+
+impl Component {
+    /// The component, for AudioToolbox's calls.
+    pub fn raw(self) -> AudioComponent {
+        self.0
+    }
+}
+
+/// `bundle`'s AU, registered in this process from the factory of the bundle `cargo plugframe au --package package`
+/// built.
+///
+/// # Panics
+///
+/// If the bundle is not built, or AudioToolbox does not register its AU.
+pub fn component(bundle: &Bundle, package: &str) -> Component {
+    let binary = path(bundle, "component").join(format!("Contents/MacOS/{}", bundle.name));
+    let binary = CString::new(binary.into_os_string().into_encoded_bytes()).expect(errors::AU_PATH);
+    let name = CString::new(format!("{MANUFACTURER}: {}", bundle.name)).expect(errors::AU_PATH);
+    let codes: Vec<u32> = bundle.au_unit.split(':').map(code).collect();
+    let [component_type, sub_type, manufacturer] = codes[..] else {
+        panic!("{}", errors::AU_UNIT);
+    };
+    // SAFETY: the path and the names are nul-terminated; the bundle stays loaded for the process, and its
+    // `PF_AUFactory` is an AU factory, as `cargo plugframe au` builds it.
+    unsafe {
+        let library = dlopen(binary.as_ptr(), RTLD_NOW);
+        assert!(!library.is_null(), "{} {package}", errors::AU_BUILT);
+        let factory = dlsym(library, c"PF_AUFactory".as_ptr());
+        assert!(!factory.is_null(), "{} {package}", errors::AU_BUILT);
+        let factory: Factory = std::mem::transmute::<*mut c_void, Factory>(factory);
+        let description = ComponentDescription {
+            component_type,
+            sub_type,
+            manufacturer,
+            flags: 0,
+            flags_mask: 0,
+        };
+        let name = CFStringCreateWithCString(std::ptr::null(), name.as_ptr(), UTF8);
+        let component = AudioComponentRegister(&description, name, 1, factory);
+        assert!(!component.is_null(), "{}", errors::AU_OPENS);
+        Component(component)
+    }
+}
+
+/// An instance of an AU, uninitialized and disposed of as it drops.
+pub struct Unit(AudioUnit);
+
+impl Unit {
+    /// A new instance of `component`, uninitialized.
+    ///
+    /// # Panics
+    ///
+    /// If AudioToolbox does not open it.
+    pub fn open(component: Component) -> Self {
+        let mut unit: AudioUnit = std::ptr::null_mut();
+        // SAFETY: the component is registered; the unit is a local, which AudioToolbox writes an instance to, and it
+        // is disposed of as it drops.
+        let status = unsafe { AudioComponentInstanceNew(component.0, &raw mut unit) };
+        assert_eq!(status, 0, "{}", errors::AU_OPENS);
+        Self(unit)
+    }
+
+    /// A new instance of `component`, initialized.
+    ///
+    /// # Panics
+    ///
+    /// If AudioToolbox does not open or initialize it.
+    pub fn new(component: Component) -> Self {
+        let unit = Self::open(component);
+        // SAFETY: the unit is alive.
+        let status = unsafe { AudioUnitInitialize(unit.0) };
+        assert_eq!(status, 0, "{}", errors::AU_OPENS);
+        unit
+    }
+
+    /// The instance, for AudioToolbox's calls, alive as long as `self`.
+    pub fn raw(&self) -> AudioUnit {
+        self.0
+    }
+
+    /// Renders a block of 512 frames, silent, into two channels at sample time 0, which processes the MIDI events
+    /// given since the last; the status AudioToolbox returns.
+    pub fn render(&self) -> OsStatus {
+        let mut left = vec![0.0f32; FRAMES as usize];
+        let mut right = vec![0.0f32; FRAMES as usize];
+        let mut buffers = StereoBuffers {
+            count: 2,
+            buffers: [&mut left, &mut right].map(|channel| AudioBuffer {
+                channels: 1,
+                bytes: FRAMES * 4,
+                data: channel.as_mut_ptr().cast(),
+            }),
+        };
+        let time = AudioTimeStamp {
+            sample_time: 0.0,
+            host_time: 0,
+            rate_scalar: 0.0,
+            word_clock_time: 0,
+            smpte_time: [0; 24],
+            flags: SAMPLE_TIME_VALID,
+            reserved: 0,
+        };
+        let mut flags = 0u32;
+        // SAFETY: the unit is alive, and the buffers, of `FRAMES` each, outlive the call.
+        unsafe { AudioUnitRender(self.0, &raw mut flags, &time, 0, FRAMES, &raw mut buffers) }
+    }
+}
+
+impl Drop for Unit {
+    fn drop(&mut self) {
+        // SAFETY: the unit is alive and dropped once; uninitializing an uninitialized unit does nothing.
+        unsafe {
+            AudioUnitUninitialize(self.0);
+            AudioComponentInstanceDispose(self.0);
+        }
+    }
+}
+
+/// A test, by name, given the AU registered.
+pub type Test = (&'static str, fn(Component));
+
+/// Registers `bundle`'s AU, which `cargo plugframe au --package package` built, and runs each of `tests` on it in
+/// turn, after `reset`; the exit code says whether every one passed.
+///
+/// # Panics
+///
+/// If it is not called on the process's main thread, or the AU is not registered.
+pub fn run(bundle: &Bundle, package: &str, tests: &[Test], reset: fn()) -> ExitCode {
+    // SAFETY: a plain query of the calling thread.
+    assert!(unsafe { pthread_main_np() } != 0, "{}", errors::MAIN_THREAD);
+    let component = component(bundle, package);
+    let mut stdout = std::io::stdout();
+    let mut failed = 0;
+    for (name, test) in tests {
+        reset();
+        let passed = std::panic::catch_unwind(|| test(component)).is_ok();
+        let verdict = if passed { "ok" } else { "FAILED" };
+        writeln!(stdout, "test {name} ... {verdict}").expect(errors::OUTPUT_WRITES);
+        failed += usize::from(!passed);
+    }
+    writeln!(stdout, "{} passed, {failed} failed", tests.len() - failed)
+        .expect(errors::OUTPUT_WRITES);
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

@@ -266,8 +266,17 @@ shaped! {
 
 extern "C" fn request(_host: *const clap_host) {}
 
-/// A host that offers no extension.
-static HOST: clap_host = clap_host {
+/// A processor that leaves each block as it came.
+pub(crate) struct Passing;
+
+impl Processor for Passing {
+    fn process(&mut self, _block: &mut Block<'_, '_>) {}
+
+    fn reset(&mut self) {}
+}
+
+/// A host's name, vendor and version with no extension and no callback, which a test's host fills in.
+pub(crate) const BARE_HOST: clap_host = clap_host {
     clap_version: CLAP_VERSION,
     host_data: std::ptr::null_mut(),
     name: c"test".as_ptr(),
@@ -275,9 +284,17 @@ static HOST: clap_host = clap_host {
     url: c"".as_ptr(),
     version: c"0".as_ptr(),
     get_extension: None,
+    request_restart: None,
+    request_process: None,
+    request_callback: None,
+};
+
+/// A host that offers no extension.
+static HOST: clap_host = clap_host {
     request_restart: Some(request),
     request_process: Some(request),
     request_callback: Some(request),
+    ..BARE_HOST
 };
 
 /// Runs `test` with the main thread's part of a new `P` of the host that offers nothing.

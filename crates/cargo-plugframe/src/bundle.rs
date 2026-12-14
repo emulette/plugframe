@@ -185,7 +185,7 @@ pub(crate) fn strip_locals(binary: &Path, build: &crate::cargo::Build) -> Result
 
 /// Signs the bundle ad hoc, as macOS loads only signed code on Apple Silicon.
 #[cfg(target_os = "macos")]
-fn sign(bundle: &Path) -> Result<(), String> {
+pub(crate) fn sign(bundle: &Path) -> Result<(), String> {
     command::run(
         Command::new("codesign")
             .args(["--force", "--sign", "-"])

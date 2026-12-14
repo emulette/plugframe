@@ -459,12 +459,6 @@ pub fn a_stereo_key_listened_to_is_the_output(format: Format) {
 }
 
 pub fn a_5_1_key_listened_to_is_the_output_of_5_1(format: Format) {
-    if !layouts(format)
-        .iter()
-        .any(|&(layout, _)| layout == Layout::Surround51)
-    {
-        skip(skipped::NO_5_1);
-    }
     listened(format, Layout::Surround51, Layout::Surround51);
 }
 

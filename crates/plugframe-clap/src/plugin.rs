@@ -270,13 +270,11 @@ mod tests {
     use clack_plugin::process::PluginAudioConfiguration;
     use clap_sys::ext::state::{CLAP_EXT_STATE, clap_host_state};
     use clap_sys::host::clap_host;
-    use clap_sys::version::CLAP_VERSION;
-    use plugframe::{
-        Automation, Block, HostNotifier, Parameter, Parameters, Processor, Range, Setup,
-    };
+    use plugframe::{Automation, HostNotifier, Parameter, Parameters, Range, Setup};
 
     use super::*;
     use crate::processor::AudioProcessor;
+    use crate::testing::{BARE_HOST, Passing};
 
     const LOOKAHEAD: [Parameter; 1] = [Parameter::new(
         "lookahead",
@@ -285,14 +283,6 @@ mod tests {
         0.0,
     )
     .with_automation(Automation::ChangesLatency)];
-
-    struct Passing;
-
-    impl Processor for Passing {
-        fn process(&mut self, _block: &mut Block<'_, '_>) {}
-
-        fn reset(&mut self) {}
-    }
 
     /// 64 samples late with either lookahead on; it keeps its notifier.
     struct Lookahead(std::sync::OnceLock<HostNotifier>);
@@ -370,16 +360,10 @@ mod tests {
     }
 
     static HOST: clap_host = clap_host {
-        clap_version: CLAP_VERSION,
-        host_data: std::ptr::null_mut(),
-        name: c"test".as_ptr(),
-        vendor: c"plugframe".as_ptr(),
-        url: c"".as_ptr(),
-        version: c"0".as_ptr(),
         get_extension: Some(extension),
         request_restart: Some(request_restart),
-        request_process: None,
         request_callback: Some(request_callback),
+        ..BARE_HOST
     };
 
     #[test]

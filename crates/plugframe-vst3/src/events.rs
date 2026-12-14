@@ -21,15 +21,15 @@ use vst3::Steinberg::Vst::Event_::EventTypes_::{
     kPolyPressureEvent,
 };
 use vst3::Steinberg::Vst::{
-    DataEvent, Event__type0, IEventList, IEventListTrait, IParamValueQueueTrait, IParameterChanges,
-    IParameterChangesTrait, LegacyMIDICCOutEvent, NoteExpressionValueEvent, NoteOffEvent,
-    NoteOnEvent, PolyPressureEvent,
+    DataEvent, Event__type0, IEventList, IEventListTrait, IParameterChanges, LegacyMIDICCOutEvent,
+    NoteExpressionValueEvent, NoteOffEvent, NoteOnEvent, PolyPressureEvent,
 };
 use vst3::Steinberg::kResultOk;
 
 use crate::enums;
 use crate::expressions::{self, expression_value, normalized};
 use crate::midi;
+use crate::parameters;
 
 /// The most notes with ids kept at once; past it, the note kept longest is forgotten.
 const KEPT_NOTES: usize = 1024;
@@ -171,56 +171,35 @@ impl Incoming {
     ) -> Option<(Event<'static>, usize)> {
         self.controllers.clear();
         let mut past: Option<(Event<'static>, usize)> = None;
-        let Some(changes) = changes else {
-            return past;
-        };
-        // SAFETY: the host's parameter changes are valid for the process call.
-        let count = unsafe { changes.getParameterCount() };
-        for index in 0..count {
-            // SAFETY: as above; `index` is within the count the host gave.
-            let Some(queue) = (unsafe { ComRef::from_raw(changes.getParameterData(index)) }) else {
-                continue;
-            };
-            // SAFETY: the host's queue is valid for the process call.
-            let (id, points) = unsafe { (queue.getParameterId(), queue.getPointCount()) };
-            let (Some((channel, controller)), Some(index)) =
-                (midi::controller(id), midi::index(id))
-            else {
-                continue;
-            };
-            for point in 0..points {
-                let mut offset = 0;
-                let mut value = 0.0;
-                // SAFETY: as above; the point is within the count, and the out values outlive the call.
-                if unsafe { queue.getPoint(point, &mut offset, &mut value) } != kResultOk {
-                    continue;
-                }
+        parameters::for_each_point(
+            changes,
+            |id| Some((midi::controller(id)?, midi::index(id)?)),
+            |&((channel, controller), index), offset, value| {
                 let Some(message) = midi::message(channel, controller, value) else {
-                    continue;
+                    return;
                 };
                 if let Some(last) = self.values.get_mut(index) {
                     if !midi::is_mode(controller)
                         && midi::message(channel, controller, *last) == Some(message)
                     {
-                        continue;
+                        return;
                     }
                     *last = value;
                 }
                 if let Some(noted) = noted.get(index) {
                     noted.store(value.to_bits(), Ordering::Relaxed);
                 }
-                let offset = offset.max(0) as usize;
                 if self.controllers.len() >= MAX_BLOCK_EVENTS {
                     match &mut past {
                         Some((_, count)) => *count += 1,
                         None => past = Some((Event::new(offset, message), 1)),
                     }
-                    continue;
+                    return;
                 }
                 let order = self.controllers.len();
                 self.controllers.push((offset, order, message));
-            }
-        }
+            },
+        );
         self.controllers
             .sort_unstable_by_key(|&(offset, order, _)| (offset, order));
         past
@@ -499,8 +478,9 @@ mod tests {
         AudioBusBuffers, BusDirection, BusDirections_, BusInfo, IAudioProcessor,
         IAudioProcessorTrait, IComponent, IComponentTrait, IEditController, IEditControllerTrait,
         IMidiMapping, IMidiMappingTrait, INoteExpressionController, IParamValueQueue,
-        IProcessContextRequirements, IUnitInfo, MediaType, MediaTypes_, ParamID, ParamValue,
-        ParameterInfo, ProcessData, ProcessModes_, ProcessSetup, SpeakerArr, SymbolicSampleSizes_,
+        IParamValueQueueTrait, IParameterChangesTrait, IProcessContextRequirements, IUnitInfo,
+        MediaType, MediaTypes_, ParamID, ParamValue, ParameterInfo, ProcessData, ProcessModes_,
+        ProcessSetup, SpeakerArr, SymbolicSampleSizes_,
     };
     use vst3::Steinberg::{
         FUnknown, IPluginBase, int32, kInvalidArgument, kResultFalse, kResultTrue, tresult,

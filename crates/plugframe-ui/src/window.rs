@@ -989,7 +989,15 @@ impl<S: 'static> EditorWindow<S> {
         if depth == 0 {
             group.opening_root(&self.window, zoom);
         }
-        let opened = create(
+        if let Some(window) = self.open_shown(settings, kind) {
+            group.add(depth, window, shown);
+        }
+    }
+
+    /// A window of `settings` that lays out this window's content as `kind` says, shown; `None` when it did not open,
+    /// which is logged.
+    fn open_shown(&self, settings: WindowSettings, kind: Kind<S>) -> Option<Window> {
+        create(
             settings,
             Host::default(),
             Rc::clone(&self.content),
@@ -998,11 +1006,9 @@ impl<S: 'static> EditorWindow<S> {
             Besides::default(),
             Rc::default(),
         )
-        .and_then(|window| window.show().map(|()| window).map_err(not_opened));
-        match opened {
-            Ok(window) => group.add(depth, window, shown),
-            Err(error) => log::error!("{error}"),
-        }
+        .and_then(|window| window.show().map(|()| window).map_err(not_opened))
+        .inspect_err(|error| log::error!("{error}"))
+        .ok()
     }
 
     /// Gives this popup the pointer as it moves over it and leaves it, as baseview does not on macOS while another window
@@ -1110,23 +1116,12 @@ impl<S: 'static> EditorWindow<S> {
             floated: Cell::new(false),
             tracked: Rc::clone(&tracked),
         };
-        let opened = create(
-            settings,
-            Host::default(),
-            Rc::clone(&self.content),
-            self.context.clone(),
-            kind,
-            Besides::default(),
-            Rc::default(),
-        )
-        .and_then(|window| window.show().map(|()| window).map_err(not_opened));
-        match opened {
-            Ok(window) => beside.push(Beside {
+        if let Some(window) = self.open_shown(settings, kind) {
+            beside.push(Beside {
                 title: asked.title,
                 window,
                 tracked,
-            }),
-            Err(error) => log::error!("{error}"),
+            });
         }
     }
 

@@ -83,13 +83,13 @@ mod tests {
     use clap_sys::ext::params::{CLAP_EXT_PARAMS, clap_host_params, clap_param_rescan_flags};
     use clap_sys::host::clap_host;
     use clap_sys::stream::{clap_istream, clap_ostream};
-    use clap_sys::version::CLAP_VERSION;
-    use plugframe::{Block, Parameter, Parameters, Plugin, Processor, Range, Setup, wrapper};
+    use plugframe::{Parameter, Parameters, Plugin, Range, Setup, wrapper};
 
     use super::*;
     use crate::errors;
     use crate::gui::Gui;
     use crate::plugin::Shared;
+    use crate::testing::{BARE_HOST, Passing};
 
     /// The flags of the rescans the host was asked for.
     static RESCANS: AtomicU32 = AtomicU32::new(0);
@@ -103,14 +103,6 @@ mod tests {
         },
         0.0,
     )];
-
-    struct Passing;
-
-    impl Processor for Passing {
-        fn process(&mut self, _block: &mut Block<'_, '_>) {}
-
-        fn reset(&mut self) {}
-    }
 
     /// A gain that takes back no state of its own.
     struct Refusing;
@@ -170,16 +162,8 @@ mod tests {
     }
 
     static HOST: clap_host = clap_host {
-        clap_version: CLAP_VERSION,
-        host_data: std::ptr::null_mut(),
-        name: c"test".as_ptr(),
-        vendor: c"plugframe".as_ptr(),
-        url: c"".as_ptr(),
-        version: c"0".as_ptr(),
         get_extension: Some(extension),
-        request_restart: None,
-        request_process: None,
-        request_callback: None,
+        ..BARE_HOST
     };
 
     /// Reads from a byte slice the stream's context points to, as a host's stream does.

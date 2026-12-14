@@ -113,12 +113,11 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use plugframe::{
-        Analysis, Block, Layout, Parameter, Parameters, Plugin, PluginError, Processor, Setup,
-    };
+    use plugframe::{Analysis, Layout, Parameter, Parameters, Plugin, PluginError, Setup};
 
     use super::*;
     use crate::abi::layout::PF_LAYOUT_NONE;
+    use crate::abi::plugin::tests::Passing;
     use crate::abi::plugin::{PF_KIND_EFFECT, new, plugframe_free, plugframe_layout_of};
 
     /// What the test plugin's analysis saw: each clip's layout and frames, and the runs begun and ended.
@@ -153,14 +152,6 @@ mod tests {
         fn end_run(&mut self) {
             SEEN.with(|seen| seen.borrow_mut().2 += 1);
         }
-    }
-
-    struct Passing;
-
-    impl Processor for Passing {
-        fn process(&mut self, _block: &mut Block<'_, '_>) {}
-
-        fn reset(&mut self) {}
     }
 
     struct Analysed;

@@ -40,15 +40,7 @@ PF_AAX_GUI::~PF_AAX_GUI()
 
 const PfPlugin* PF_AAX_GUI::Plugin() const
 {
-	const AAX_IEffectParameters* const parameters = GetEffectParameters();
-	if (!parameters)
-		return nullptr;
-	PfPlugin* plugin = nullptr;
-	uint32_t written = 0;
-	if (parameters->GetCustomData(cPF_PluginDataID, sizeof(plugin), &plugin, &written) != AAX_SUCCESS ||
-	    written != sizeof(plugin))
-		return nullptr;
-	return plugin;
+	return PF_AAX_PluginOf(GetEffectParameters());
 }
 
 AAX_Result PF_AAX_GUI::GetViewSize(AAX_Point* oViewSize) const
