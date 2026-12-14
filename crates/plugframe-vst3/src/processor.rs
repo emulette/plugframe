@@ -134,7 +134,7 @@ impl<P: Vst3Plugin> Component<P> {
             (data.numOutputs, data.outputs, &self.aux.outputs)
         };
         let first = Self::first_aux(dir);
-        for (aux, bus) in Self::aux_buses(dir).iter().enumerate().take(MAX_AUX) {
+        for (aux, bus) in Self::aux_buses(dir).iter().enumerate() {
             let index = first + aux as i32;
             counts[aux] = 0;
             if !active[aux].load(Ordering::Relaxed) || count <= index || buses.is_null() {
@@ -541,8 +541,8 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                 inputs: &inputs[..input_channels],
                 outputs: &outputs[..channels],
                 key: &key[..keys],
-                aux_inputs: &aux_input_slices[..P::AUX_INPUTS.len().min(MAX_AUX)],
-                aux_outputs: &aux_output_slices[..P::AUX_OUTPUTS.len().min(MAX_AUX)],
+                aux_inputs: &aux_input_slices[..P::AUX_INPUTS.len()],
+                aux_outputs: &aux_output_slices[..P::AUX_OUTPUTS.len()],
                 apart,
             };
             // SAFETY: each buffer the host gives holds the call's `frames` samples, the outputs' writable; an output,

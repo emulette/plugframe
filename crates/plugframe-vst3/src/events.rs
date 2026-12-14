@@ -76,9 +76,6 @@ impl Incoming {
             return;
         }
         if self.notes.len() >= KEPT_NOTES {
-            if self.notes.is_empty() {
-                return;
-            }
             self.notes.remove(0);
         }
         self.notes.push((id, channel, key));
