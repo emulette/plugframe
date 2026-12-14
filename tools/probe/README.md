@@ -64,9 +64,11 @@ Every host:
   the key's layout where it gives silence (a CLAP host that keeps the port on). Logic, with the Side Chain menu at
   None, gives the track's own input as the key: Listen plays the track, and the panel shows its layout.
 - Send and Return: route the probe's Send to another track (REAPER: the output pins after the main ones; Pro Tools: the
-  track's input menu, under plug-in): that track plays the probe's input, at its level before the gain. Route a third
-  track to Return as well (REAPER: the input pins after the key's; Pro Tools has no Return): Send plays that track
-  instead. Bypassed, Send is silent.
+  track's input menu, under plug-in): that track plays the probe's input, at its level before the gain, where the host
+  gives no Return (REAPER's VST3 on a 4-channel track), and is silent where it gives Return silent with nothing routed
+  to it (REAPER's VST3 on a track with channels for it, its CLAP on any). Route a third track to Return as well (REAPER:
+  the input pins after the key's, 5 and 6 on a stereo track; Pro Tools has no Return): Send plays that track instead.
+  Bypassed, Send is silent.
 - Layouts: on a track of each surround layout the host offers, the panel shows the layout and its speakers, and Solo set
   to each of them leaves only that speaker sounding, on the host's meter for it: REAPER's VST3 on 6-, 8- and
   12-channel tracks (5.1, 7.1 and 7.1.4; its CLAP stays stereo); Logic's AU in quad, 5.1, 7.1 and the Atmos formats up
