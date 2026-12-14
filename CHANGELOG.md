@@ -17,6 +17,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - The crates name [plugaudio.org](https://plugaudio.org), the guide to plugframe and plughost, as their homepage.
+- `cargo plugframe` refuses `--aax-sdk` with a command other than `aax`, as it refuses any argument a command does not take, where it ignored it. Its usage gives `validate` and `validate-au` without `--release`, which they refuse.
 
 ### Fixed
 
@@ -25,6 +26,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - On Windows, the editor's timer, which brings the frames of an automated parameter, of `redraw_when` and of a delayed redraw, asks every 15 ms, within one tick of the system's 15.6 ms timer clock. At 16 ms it fired on every second tick, about 32 times a second.
 - Starting processing moves the processor to the heap at once, where it copied it several times on the stack of the host's thread: a processor of tens of kilobytes, as one holding its engine's buffers in place, overflowed a 512 KB thread such as the one pluginval sets an AU's processing up on.
 - On Windows, `plugframe_ui::dialogs::alert` shows its message in the message box, with the detail under it, as on macOS, where the message was the box's title and the detail its only text.
+- `cargo plugframe validate-au` without a built Audio Unit says to run `cargo plugframe au` first, where it said `cargo plugframe bundle`, and `cargo plugframe aax` for a package without plugframe-glue names the AAX plugin in its error too.
 
 ## [0.3.1] - 2026-12-13
 

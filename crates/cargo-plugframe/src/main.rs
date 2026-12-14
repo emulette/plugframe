@@ -22,8 +22,9 @@
 //!   `target/bundles/<name>.aaxplugin`. Its ids, vendor and category come from `[package.metadata.plugframe.aax]`, with
 //!   each of the plugin's layouts' insert ids, and their `audiosuite` ids for a processing AudioSuite plugin, in its
 //!   `layouts` table, `analysis` for an analysis AudioSuite plugin, which renders too as the plugin's one AudioSuite
-//!   plugin, `multi-mono = false` for a plugin Pro Tools is not to offer in multi-mono, and optional `short-names`,
-//!   `effect-id` and `analysis-effect-id`. Check it with Avid's AAX Validator and Pro Tools Developer;
+//!   plugin, `multi-mono = false` for a plugin Pro Tools is not to offer in multi-mono, `group-pages = true` for a
+//!   control surface's pages by the parameters' groups, and optional `short-names`, `effect-id` and
+//!   `analysis-effect-id`. Check it with Avid's AAX Validator and Pro Tools Developer;
 //!   cargo-plugframe does not run them.
 //!
 //! `au` and `aax` build the plugin as the kind `[package.metadata.plugframe] kind` names: `effect`, where it names
@@ -107,7 +108,7 @@ fn run() -> Result<(), String> {
 }
 
 /// The arguments after the program's name; cargo passes `plugframe` first when run as `cargo plugframe`. Any argument
-/// not known is refused, not ignored: `--relase` would build for debug.
+/// not known, or `--aax-sdk` for a command other than `aax`, is refused, not ignored: `--relase` would build for debug.
 fn parse(arguments: Vec<String>) -> Result<Arguments, String> {
     let mut rest = arguments.into_iter().peekable();
     if rest.peek().is_some_and(|first| first == "plugframe") {
@@ -129,6 +130,9 @@ fn parse(arguments: Vec<String>) -> Result<Arguments, String> {
             "--aax-sdk" => parsed.aax_sdk = Some(PathBuf::from(rest.next().ok_or(errors::USAGE)?)),
             _ => return Err(errors::USAGE.to_owned()),
         }
+    }
+    if parsed.aax_sdk.is_some() && parsed.command != "aax" {
+        return Err(errors::USAGE.to_owned());
     }
     Ok(parsed)
 }

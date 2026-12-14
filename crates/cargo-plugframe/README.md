@@ -7,7 +7,8 @@ cargo install --locked cargo-plugframe --version 0.3.1
 ```
 
 ```text
-cargo plugframe <bundle | validate | au | validate-au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked]
+cargo plugframe <bundle | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked]
+cargo plugframe <validate | validate-au> [-p <package>] [--features <features>] [--locked]
 ```
 
 | Command | Platform | Makes |
@@ -19,8 +20,8 @@ cargo plugframe <bundle | validate | au | validate-au | aax [--aax-sdk <folder>]
 | `validate-au` | macOS | Runs auval and pluginval on the AU |
 
 Flags go after the command. `-p`/`--package` names the plugin package and is needed when the workspace has more than
-one. `--release` applies to `bundle`, `au` and `aax`; `validate` and `validate-au` refuse it. `-F`/`--features`
-and `--locked` pass to the package's build.
+one. `--release` applies to `bundle`, `au` and `aax`; `validate` and `validate-au` refuse it, and every command but
+`aax` refuses `--aax-sdk`. `-F`/`--features` and `--locked` pass to the package's build.
 
 What the bundles hold of the build:
 
@@ -52,7 +53,7 @@ In `[package.metadata.plugframe]`:
 | `kind` | The kind of plugin the AU and AAX are built as, which must be the kind its buses and MIDI make it: `effect` (by default), `midi-controlled-effect`, `instrument` or `midi-effect`. The AU is an `aufx`, `aumf`, `aumu` or `aumi` unit |
 | `formats` | The bundles `bundle` makes; `["vst3", "clap"]` by default |
 | `copyright` | The copyright the bundles show |
-| `resources` | Files every bundle carries, such as third-party notices |
+| `resources` | Files every bundle but the Windows CLAP file, which is one file, carries, such as third-party notices |
 
 In `[package.metadata.plugframe.au]`: `subtype`, `manufacturer` and `vendor`.
 
@@ -80,9 +81,9 @@ In `[package.metadata.plugframe.aax]`:
 `<name> (validation).component` with the manufacturer `PfVd`, so that an installed release of the plugin is not
 checked in its place.
 
-`au`, `aax` and the validators need CMake and Git, plus Xcode on macOS or Visual Studio's C++ tools on Windows. The
-first `validate` fetches and builds the validators, so it needs a network connection. Signing is ad hoc only;
-Developer ID, Authenticode, PACE signing and notarization are up to you.
+`au`, `aax` and the validators need CMake, plus Xcode on macOS or Visual Studio's C++ tools on Windows, and the
+validators Git too. The first `validate` fetches and builds the validators, so it needs a network connection. Signing
+is ad hoc only; Developer ID, Authenticode, PACE signing and notarization are up to you.
 
 [plugframe](https://github.com/emulette/plugframe/blob/v0.3.1/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.3.1/template/README.md)
 

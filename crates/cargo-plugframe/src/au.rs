@@ -149,7 +149,7 @@ pub(crate) fn validate(package: &Package) -> Result<(), String> {
 fn install(package: &Package) -> Result<PathBuf, String> {
     let bundle = path(package);
     if !bundle.exists() {
-        return Err(errors::BUNDLE_NOT_BUILT.to_owned());
+        return Err(errors::AU_BUNDLE_NOT_BUILT.to_owned());
     }
     let home = std::env::var_os("HOME").ok_or(errors::AU_NOT_INSTALLED)?;
     let components = PathBuf::from(home).join(USER_COMPONENTS);

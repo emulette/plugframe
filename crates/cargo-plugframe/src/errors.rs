@@ -1,6 +1,6 @@
 //! The error messages cargo-plugframe ends with, and the usage.
 
-pub(crate) const USAGE: &str = "usage: cargo plugframe <bundle | validate | au | validate-au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked]";
+pub(crate) const USAGE: &str = "usage: cargo plugframe <bundle | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked], or cargo plugframe <validate | validate-au> [-p <package>] [--features <features>] [--locked]";
 pub(crate) const METADATA_RUNS: &str = "cargo metadata runs";
 pub(crate) const METADATA_READS: &str = "cargo metadata gives JSON of its format version 1";
 pub(crate) const PACKAGE_NOT_FOUND: &str = "no plugin package: name one with -p, whose library is a cdylib and whose manifest has [package.metadata.plugframe] with name and bundle-id";
@@ -40,12 +40,13 @@ pub(crate) const PLUGINVAL_ARCHIVE_DIFFERS: &str =
 pub(crate) const AU_METADATA_MISSING: &str =
     "the package's [package.metadata.plugframe.au] names no subtype, manufacturer and vendor";
 pub(crate) const METADATA_FAILED: &str = "cargo metadata failed";
-pub(crate) const GLUE_NOT_FOUND: &str =
-    "the package does not depend on plugframe-glue, whose C++ the AU is built from";
+pub(crate) const GLUE_NOT_FOUND: &str = "the package does not depend on plugframe-glue, whose C++ the AU and the AAX plugin are built from";
 pub(crate) const CMAKE_BUILD_NOT_REMOVED: &str =
     "the CMake build folder, configured from another plugframe-glue, could not be removed";
 #[cfg(target_os = "macos")]
 pub(crate) const AU_NOT_BUILT: &str = "CMake did not build the AU";
+#[cfg(target_os = "macos")]
+pub(crate) const AU_BUNDLE_NOT_BUILT: &str = "the AU is not built; run cargo plugframe au first";
 #[cfg(target_os = "macos")]
 pub(crate) const AU_NOT_INSTALLED: &str =
     "the AU could not be installed in ~/Library/Audio/Plug-Ins/Components";
