@@ -1,8 +1,5 @@
 //! The probe's gain, lookahead, bypass, key, auxiliary buses, layouts, state and editor through each format.
 
-use std::thread;
-use std::time::Duration;
-
 use plugframe::{Parameter, Plugin};
 use plugframe_probe::{
     ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN, LOOKAHEAD, MEASURE, MEASURED_SAMPLES,
@@ -271,7 +268,7 @@ pub fn the_open_editor_takes_the_size_of_a_state_s_zoom(format: Format) {
             if last == zoomed {
                 return Some(last);
             }
-            thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(std::time::Duration::from_millis(20));
             None
         });
         assert_eq!(

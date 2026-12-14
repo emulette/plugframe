@@ -1,6 +1,6 @@
 //! The wide probe's inputs, gate, parameters, state and automation through each format.
 
-use plugframe::{Param, Parameter, Plugin, Range};
+use plugframe::{Param, Parameter, Plugin};
 use plugframe_probe_wide::{
     BAND_PARAMETERS, BANDS, FIRST_BAND, GATE, GATE_NOTES, OUTPUT, ProbeWide,
 };
@@ -213,7 +213,7 @@ fn hosted(format: Format, index: usize) -> f64 {
     let parameter = &ProbeWide::PARAMETERS[index];
     match parameter.range() {
         #[cfg(target_os = "macos")]
-        Range::SlottedChoice { labels, .. } if matches!(format, Format::Au) => {
+        plugframe::Range::SlottedChoice { labels, .. } if matches!(format, Format::Au) => {
             parameter.plain(distinct(index)) / (labels.len() - 1) as f64
         }
         _ => {
