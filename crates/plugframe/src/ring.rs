@@ -72,11 +72,14 @@ impl<H: Copy> Writer<H> {
         self.headers.slots() >= 1 && self.samples.slots() >= frames * self.channels
     }
 
-    /// Writes a block that fits, its header and its channels, all as long, interleaved; whether it fit. A block of
-    /// another channel count than the ring's is not written.
+    /// Writes a block that fits, its header and its channels, interleaved; whether it fit. A block of another channel
+    /// count than the ring's, or whose channels are not all as long, is not written.
     pub fn write(&mut self, header: H, channels: &[&[f32]]) -> bool {
         let frames = channels.first().map_or(0, |channel| channel.len());
-        if channels.len() != self.channels || !self.fits(frames) {
+        if channels.len() != self.channels
+            || channels.iter().any(|channel| channel.len() != frames)
+            || !self.fits(frames)
+        {
             return false;
         }
         let chunk = self
@@ -185,6 +188,7 @@ mod tests {
         let (mut writer, mut reader) = ring::<u32>(2, 64, 32);
         assert!(writer.write(7, &[&[1.0, 2.0], &[-1.0, -2.0]]));
         assert!(!writer.write(8, &[&[1.0]]), "a block of one channel");
+        assert!(!writer.write(8, &[&[1.0, 2.0], &[-1.0]]), "a short channel");
         while writer.write(9, &[&[0.0; 32], &[0.0; 32]]) {}
         assert!(!writer.fits(32));
         let mut samples = Vec::new();
