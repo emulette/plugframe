@@ -1,8 +1,7 @@
-//! The system's dialogs for preset files, exports and the app's files on Windows: Explorer's save dialog that names a
-//! preset or picks where to export one or the lines, its open dialogs that pick a preset to import or the files and
-//! folders the app measures, moving one to the Recycle Bin, the Explorer window that shows the presets folder or a
-//! file, and a message box when one of these fails. Each runs on the window's thread, modal to its active window, and
-//! waits for the user as menus do.
+//! The system's dialogs on Windows: Explorer's save dialog that asks where to save a file, its open dialogs that pick
+//! files or folders, moving a file to the Recycle Bin, the Explorer window that shows a folder or a file, and a message
+//! box that tells the user something failed. Each runs on the window's thread. The dialogs and the message box are
+//! modal to its active window and wait for the user as menus do; moving a file and showing one ask the user nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -50,8 +49,8 @@ impl Drop for Com {
 }
 
 /// Asks in a save dialog opened on `folder`, or where the system last saved without one, titled `message`, its button
-/// `prompt`, for a file of `extension`, which its type box shows by the system's name for it, named as `suggested` at
-/// first, and returns the path chosen.
+/// `prompt`, its type box showing files of `extension` by the system's name for them, named as `suggested` at first,
+/// and returns the path chosen as the user typed it: the dialog does not add `extension` to a name without it.
 pub fn save_path(
     folder: Option<&Path>,
     suggested: &str,
@@ -275,18 +274,18 @@ pub fn reveal(path: &Path) {
     }
 }
 
-/// Tells the user `message`, with `detail` under it, and waits until they close the message box. The log takes the
-/// message only: the system's detail may name the user's files.
+/// Tells the user `message`, with `detail` under it, and waits until they close the message box, which the system
+/// titles. The log takes the message only: the system's detail may name the user's files.
 pub fn alert(message: &str, detail: &str) {
     log::warn!("{message}");
-    // SAFETY: the strings outlive the call, which copies them.
+    let text = if detail.is_empty() {
+        HSTRING::from(message)
+    } else {
+        HSTRING::from(format!("{message}\n\n{detail}"))
+    };
+    // SAFETY: the string outlives the call, which copies it.
     unsafe {
-        MessageBoxW(
-            Some(owner()),
-            &HSTRING::from(detail),
-            &HSTRING::from(message),
-            MB_OK | MB_ICONWARNING,
-        );
+        MessageBoxW(Some(owner()), &text, None, MB_OK | MB_ICONWARNING);
     }
 }
 

@@ -1,7 +1,7 @@
-//! Native panels for preset files, exports and the app's files: the save panel that names a preset or picks where to
-//! export one or the lines, the open panels that pick a preset to import or the files and folders the app measures,
-//! moving one to the Trash, the Finder window that shows the presets folder or a file, and an alert when one of these
-//! fails. Each runs on the main thread, and the panels wait for the user as menus do.
+//! Native panels on macOS: the save panel that asks where to save a file, the open panels that pick files or folders,
+//! moving a file to the Trash, the Finder window that shows a folder or a file, and an alert that tells the user
+//! something failed. Each runs on the main thread. The panels and the alert wait for the user as menus do; moving a
+//! file and showing one ask the user nothing.
 
 use std::path::{Path, PathBuf};
 

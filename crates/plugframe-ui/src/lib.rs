@@ -41,8 +41,9 @@ pub use input::RawKey;
 pub use menu::Item;
 pub use standalone::Standalone;
 pub use waker::Waker;
-/// The system's dialogs: to ask where to save or which files to open, to tell the user something failed, and to show
-/// a file or folder. Each waits for the user: open them from `Frame::after`.
+/// The system's dialogs: to ask where to save or which files to open, to tell the user something failed, to show a
+/// file or folder, and to move a file to the Trash or the Recycle Bin. `save_path`, `open_path`, `open_paths` and
+/// `alert` wait for the user: open them from `Frame::after`. The others ask the user nothing and return when done.
 pub mod dialogs {
     pub use crate::platform::dialogs::{
         alert, open_path, open_paths, reveal, save_path, show_folder, trash,
