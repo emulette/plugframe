@@ -17,7 +17,6 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - The crates name [plugaudio.org](https://plugaudio.org), the guide to plugframe and plughost, as their homepage.
-- `plugframe-glue`'s C ABI between its C++ glue and its Rust library is version 14: `plugframe_aax_pages` is new, the control surface pages by the parameters' groups; `plugframe_aux_buses` and `plugframe_aux_name` are new, the auxiliary buses' layouts and names; `plugframe_process` takes the auxiliary inputs and outputs; and `PfParameterInfo` gives how many labelled choices a parameter has in `choices`, in place of `choice`.
 
 ### Fixed
 
@@ -62,6 +61,12 @@ Upgrading from 0.2:
 - Give `EguiEditor::with_scaling` and `Frame::with_scaling` a zoom range both finite and above 0, its least no more than its most: they panic on another. A zoom from a state needs no check: `with_zoom` keeps the editor's zoom for one that is not finite and above 0.
 - Pass `None` as the new first argument of `plugframe_ui::dialogs::open_path` and `open_paths` for the folder the system chose, or the folder to open on, as `save_path` takes it.
 
+### Added
+
+- `Range::Tapered`, a range along a taper of the plugin's own: a `Taper` of a pair of functions between the normalized and the plain value, or of `Segment`s of the control, each linear or logarithmic, as a level whose scale changes along its fader. `with_negative_infinity` puts −∞ at normalized 0, as a level falling to silence: the processor reads `f64::NEG_INFINITY`, its text is `-inf`, `parse` takes `-inf` and `-∞`, and VST3, CLAP, AU and AAX hosts are given the taper's least, which they give back as −∞, in `f32` as AU and AAX hosts keep it too, as they give back the most. `with_top_label` names the most value, as "Auto" or "Brickwall" at a control's end, which CLAP and AAX hosts and `plugframe-ui`'s widgets show without the unit, as `Parameter::text_with_unit` gives it. `Settings` keeps a value of −∞, and `Smoothed` jumps to and from a target that is not finite rather than ramping to NaN.
+- `plugframe-ui`: `dialogs::open_path` and `dialogs::open_paths` open on the folder they are given, as `save_path` does.
+- `testing::BlockBuilder`, which makes a block for a test of code of a processor that takes one.
+
 ### Changed
 
 - `Range`, `Automation`, `Role`, `ProcessMode`, `StateKind`, `Tail` and `StateError`, and `plugframe-ui`'s `Item` and `PopupsClosed`, are `#[non_exhaustive]`, so that a later 0.3 release may add a variant.
@@ -73,19 +78,12 @@ Upgrading from 0.2:
 - `Worker::spawn` returns an `io::Result`: the system's error where it starts no thread, and `InvalidInput` for a name with a nul, where it panicked.
 - `ParentWindow::new` is `unsafe`: an editor opens in the handle as a live view, which safe code could not promise.
 - `FrameRate`'s drop-frame flag is read with `drop_frame()` and set with `with_drop_frame`.
-- `plugframe-glue`'s C ABI between its C++ glue and its Rust library is version 13: `plugframe_parameter_text_with_unit` is new, the text AAX hosts show.
 - The templates' CI and start guides install plughost-cli 0.3.2, whose `check` adds its determinism and block automation items.
 
 ### Removed
 
 - `ResetRequest` and `Bypassable` are no part of plugframe's API any more, and `Block::new` and its `with_*` builders are private to plugframe, so that a block and its context may change in a 0.3 release: a test makes a block with `testing::BlockBuilder`. `testing::Restored` is now `testing::TakenBack`, of the testing module's own.
 - `Parameter`'s `format` and `parse` fields, which no accessor replaces: `Parameter::text` and `Parameter::parse` call the functions `with_text` gave.
-
-### Added
-
-- `Range::Tapered`, a range along a taper of the plugin's own: a `Taper` of a pair of functions between the normalized and the plain value, or of `Segment`s of the control, each linear or logarithmic, as a level whose scale changes along its fader. `with_negative_infinity` puts −∞ at normalized 0, as a level falling to silence: the processor reads `f64::NEG_INFINITY`, its text is `-inf`, `parse` takes `-inf` and `-∞`, and VST3, CLAP, AU and AAX hosts are given the taper's least, which they give back as −∞, in `f32` as AU and AAX hosts keep it too, as they give back the most. `with_top_label` names the most value, as "Auto" or "Brickwall" at a control's end, which CLAP and AAX hosts and `plugframe-ui`'s widgets show without the unit, as `Parameter::text_with_unit` gives it. `Settings` keeps a value of −∞, and `Smoothed` jumps to and from a target that is not finite rather than ramping to NaN.
-- `plugframe-ui`: `dialogs::open_path` and `dialogs::open_paths` open on the folder they are given, as `save_path` does.
-- `testing::BlockBuilder`, which makes a block for a test of code of a processor that takes one.
 
 ### Fixed
 
@@ -130,8 +128,6 @@ Upgrading from 0.2:
 - `plugframe-ui`: a texture egui sets again at the size it had, as a video's each frame, takes the new image in place, as the editor's copy of it does on Windows, rather than a texture and a copy made anew each time.
 - AAX: the plugin's log says so, the first time the host sets an instance up on a thread other than the one it set the first instance up on, and the first time it frees an instance on a thread other than the one it set that instance up on, neither of which Pro Tools does: the plugin's notices, a changed latency or state, may then not reach the host, or reach a freed instance.
 - The AU and AAX glue's builds stop, with the command that installs the cargo-plugframe matching the glue, where the cargo-plugframe running passes no plugin kind, or for AAX no multi-mono choice, as cargo-plugframe 0.2.1 and older do: built so, an instrument's or a MIDI effect's bundle was an effect's, which does not load. `cargo plugframe au` and `cargo plugframe aax` pass both for every plugin, effects too.
-- `plugframe-glue`'s internals that `export!` expands to changed: the `Glued` trait's `prepare` and `process` take other arguments and it has new required methods, `new` takes the kind of plugin the bundle was built as, `layouts` gives the pairs' output layouts, and `buses` and `shape` serve the glue's new calls. They are hidden from the docs; code that implements or calls them directly uses `export!` instead.
-- `plugframe-glue`'s C ABI between its C++ glue and its Rust library is version 12: it gives the glue the plugin's pairs of layouts and its buses and MIDI, refuses an instance whose bundle was built as another kind of plugin, and carries notes and MIDI into and out of each block. AAX's and AU's timers tell the host the edits the plugin makes through its `ParameterEdits` with the new `plugframe_take_edits` and `plugframe_au_take_edits`, which `Glued::take_edits` serves; `PF_RESTORED_NOTHING` and a false `plugframe_apply_preset` also mean the plugin's `check_state` refused the bytes.
 - `cargo plugframe validate` and `validate-au` run pluginval on macOS with App Nap off, so that its editor tests no longer take several times as long while none of its windows is in front, as in CI or behind a terminal.
 
 ### Fixed
@@ -171,7 +167,6 @@ Upgrading from 0.2:
 
 ### Changed
 
-- `plugframe-glue`'s C ABI between its C++ glue and its Rust library is version 11.
 - `cargo plugframe au` and `cargo plugframe aax` tell the glue's build cargo-plugframe's version, and the glue's build stops with the command that installs a newer cargo-plugframe when the one running is too old for it or says no version, as cargo-plugframe 0.2.0 does. A project that installs cargo-plugframe 0.2.0, as the 0.2.0 template's CI does, installs `--version ~0.2` instead to build its AU or AAX with this glue.
 - The template installs the latest cargo-plugframe 0.2 (`--version ~0.2`), in its README and its CI, so that a newer glue finds the cargo-plugframe it needs.
 - The docs of `Plugin::latency`, `Plugin::processor`, `Plugin::tail`, `Tail` and `Plugin::save` say how a latency the plugin's own state changes reaches the host, that a tail does not count the latency, and when to tell the host the state changed.
@@ -240,7 +235,6 @@ Upgrading from 0.1:
 - `cargo plugframe aax`: `[package.metadata.plugframe.aax.layouts]` gives the ids of each of the plugin's `LAYOUTS`, and replaces the `mono`, `stereo`, `audiosuite-mono` and `audiosuite-stereo` keys, which it names as an error: move them to `mono = { insert = "<mono>", audiosuite = "<audiosuite-mono>" }` and `stereo = { insert = "<stereo>", audiosuite = "<audiosuite-stereo>" }`, keeping their ids, which sessions find the plugin by. A plugin whose `LAYOUTS` are not the table's fails to load.
 - AAX: the analysis AudioSuite plugin always renders through the processing, with a preview, and is listed under the plugin's own name, short names and category, as the plugin's one AudioSuite plugin: Pro Tools shows any AudioSuite plugin's Render button, and an analysis plugin that did not render gave the clip back unchanged. Its effect id is unchanged.
 - `cargo plugframe aax`: a manifest with an `analysis` id and `audiosuite` ids among its layouts is an error, as is the `analysis-renders` key.
-- `plugframe-glue`: C ABI 10; `plugframe_prepare` and `Glued::prepare` take the main and key layouts in place of a channel count, `plugframe_analysis_begin` and `plugframe_render_begin` take a clip's layout, which `plugframe_layout_of` gives, `plugframe_layout` and `Glued::layout` give the main layout, and `plugframe_glue::export!` also exports `plugframe_layouts`, the plugin's `LAYOUTS`, through the new `plugframe_glue::layouts`.
 
 ### Removed
 
@@ -288,7 +282,6 @@ Upgrading from 0.1:
 - `plugframe_glue::Glued::change_at` and `apply_changes` have no default implementations.
 - `testing::TestHost::activate`, `deactivate`, `process`, `process_keyed`, `change_at` and `reset` take `&self`, so that a test may hold the plugin while it processes.
 - `Plugin::tail` is asked on the audio thread too: CLAP asks after each block, so the tail must neither block nor allocate.
-- `plugframe-glue`: C ABI 9; `plugframe_new` returns null when the plugin panics as it is made, and `plugframe_free` takes null.
 
 ### Removed
 
@@ -322,17 +315,12 @@ Upgrading from 0.1:
 - `plugframe-ui`: `Frame::asked_after` counts the `after` runs a detached frame has not run.
 - `wrapper::Instance::take_back` restores a state and returns what changed, as `wrapper::Restored`.
 
-### Changed
-
-- `plugframe-glue`: C ABI 8; `plugframe_restore` returns `PF_RESTORED_NOTHING`, `PF_RESTORED_ALL` or `PF_RESTORED_PARAMETERS`.
-
 ### Fixed
 
 - A value that rounds to 0 in a range across 0 shows as `0.0`, not `-0.0`.
 - A state whose `Plugin::restore` fails tells every format's host the parameters' new values and latency.
 - `plugframe-ui`: `with_scaling` zooms in steps of 2.5%, so 0.75 and 1.25 times the base are steps.
 - `plugframe-glue`: the AU's `RestoreState` builds without an enum-comparison warning.
-- The probe's open editor takes the zoom of a restored state whose parameters are unchanged.
 
 ## [0.1.5] - 2026-12-04
 
@@ -351,7 +339,6 @@ Upgrading from 0.1:
 
 ### Changed
 
-- `plugframe-glue`: C ABI 7; `plugframe_process` takes the key's channels, `plugframe_sidechain` is new, and `Glued::hold_key` holds the key.
 - `plugframe-ui`: `Frame::fit_size` leaves the editor the room beside it in a wider host window, and updates in the frame after the window moves.
 
 ### Fixed
@@ -391,7 +378,6 @@ Upgrading from 0.1:
 ### Changed
 
 - `Analysis::begin_run` and `end_run` bracket one Analyze, Render or preview; processing AudioSuite instances no longer begin runs.
-- `plugframe-glue`: C ABI 6; `plugframe_render_begin`, `plugframe_render` and `PfClipReader` render a clip.
 
 ### Fixed
 
@@ -410,7 +396,6 @@ Upgrading from 0.1:
 ### Changed
 
 - AAX: a .tfx preset restores as `StateKind::Preset`, and Compare compares only what presets hold.
-- `plugframe-glue`: C ABI 5; `Glued` gains `matches_as_preset`, `gain_reduction` and `host_context`, and `PfParameterInfo` gains `in_presets`.
 
 ### Fixed
 
@@ -431,8 +416,6 @@ Upgrading from 0.1:
 - `examples/window`.
 - VST3: the state types `Default` and `TrackPreset` restore as `StateKind::Preset`.
 - A README for each crate on crates.io.
-- `cargo test` checks the fuzz seeds.
-- `release-tests/package-consumer/run.py --published` builds the template on the published crates.
 
 ### Changed
 
