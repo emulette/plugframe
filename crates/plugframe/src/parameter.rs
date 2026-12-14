@@ -465,8 +465,8 @@ impl Parameter {
         }
     }
 
-    /// The id sessions save the parameter by, which never changes. Its hash is the parameter's numeric id in VST3 and
-    /// CLAP.
+    /// The id sessions save the parameter by, which never changes. Its hash is the parameter's numeric id in VST3, CLAP
+    /// and AU.
     pub const fn id(&self) -> &'static str {
         self.id
     }
@@ -516,7 +516,7 @@ impl Parameter {
         self.group
     }
 
-    /// The parameter's numeric id in VST3 and CLAP: the FNV-1a hash of its id, below 2^31.
+    /// The parameter's numeric id in VST3, CLAP and AU: the FNV-1a hash of its id, below 2^31.
     pub const fn numeric_id(&self) -> u32 {
         numeric_id_of(self.id)
     }

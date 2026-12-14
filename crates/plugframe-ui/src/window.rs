@@ -62,8 +62,10 @@ use crate::resizing::{Asker, Learnt, Sizing, same};
 use crate::scaling::Scaling;
 use crate::waker::{Connection, Waker};
 
-/// How often the window looks for a frame egui asked for after a delay, and for parameters the host changed.
-const CHECK: Duration = Duration::from_millis(16);
+/// How often the window looks for a frame egui asked for after a delay, and for parameters the host changed. Windows
+/// fires a timer at the first tick of its 15.6 ms clock after the period has passed, which for 16 ms is the second
+/// tick, about 32 times a second; 15 ms is the first.
+const CHECK: Duration = Duration::from_millis(15);
 
 /// What lays out the editor: its state, and the function that shows it.
 pub(crate) type Update<S> = dyn FnMut(&mut Ui, &mut S, &mut Frame<'_, S>);

@@ -59,9 +59,9 @@ const PARAMETERS: [Parameter; 1] = [Parameter::new(
 .with_unit("dB")];
 ```
 
-The code names each parameter by a typed handle, made from the list. `Param<f64>` reads a linear, logarithmic or skewed
-range; a handle whose type does not fit its parameter's range stops the build. plugframe adds the host's bypass after
-the plugin's parameters, and `Param::bypass` names it:
+The code names each parameter by a typed handle, made from the list. `Param<f64>` reads a linear, logarithmic, skewed
+or tapered range; a handle whose type does not fit its parameter's range stops the build. plugframe adds the host's
+bypass after the plugin's parameters, and `Param::bypass` names it:
 
 ```rust
 pub const GAIN: Param<f64> = Param::new(&PARAMETERS, 0);

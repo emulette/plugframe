@@ -11,6 +11,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The crates name [plugaudio.org](https://plugaudio.org), the guide to plugframe and plughost, as their homepage.
 
+### Fixed
+
+- On Windows, the editor's timer, which brings the frames of an automated parameter, of `redraw_when` and of a delayed redraw, asks every 15 ms, within one tick of the system's 15.6 ms timer clock. At 16 ms it fired on every second tick, about 32 times a second.
+
 ## [0.3.1] - 2026-12-13
 
 ### Added

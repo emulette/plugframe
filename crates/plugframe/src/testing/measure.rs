@@ -10,9 +10,9 @@ use crate::block::Transport;
 use crate::errors;
 use crate::plugin::Plugin;
 
-/// Block lengths to compare a plugin's output in against one long block: 1, and primes up to 512, which no power of
-/// two divides, so that a part of a block that a plugin handles apart, as a smoothing step or a frame of analysis,
-/// falls across their ends.
+/// Block lengths to compare a plugin's output in against one long block: 1; primes up to 257, which no power of two
+/// divides, so that a part of a block that a plugin handles apart, as a smoothing step or a frame of analysis, falls
+/// across their ends; and 512, a block as long as hosts commonly give.
 pub const BLOCK_LENGTHS: [usize; 8] = [1, 3, 7, 13, 37, 113, 257, 512];
 
 /// The sample rates hosts commonly run at, in hertz: 44.1 and 48 kHz and their doubles and quadruples.

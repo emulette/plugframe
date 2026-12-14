@@ -42,8 +42,7 @@ Delay of 256 the instrument after the probe sounds 256 samples late, and the tra
 
 Logic Pro (AU): the probe is in the MIDI FX slot; its output plays the track's instrument.
 
-REAPER (VST3 and CLAP): on a track before an instrument, with the probe's MIDI output going to the track; in CLAP,
-note expressions (an MPE controller's pressure and pitch per note) follow the transposed note.
+REAPER (VST3 and CLAP): on a track before an instrument, with the probe's MIDI output going to the track.
 
 Cubase (VST3): the probe is a MIDI insert's VST3 plugin; program changes do not reach it, as Cubase gives a plugin
 none in VST3.

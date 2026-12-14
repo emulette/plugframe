@@ -53,9 +53,8 @@ Gain: it lights Compare, and with the track's automation in Touch or Latch it wr
 
 Logic Pro (AU): an instrument in the track's instrument slot; the Side Chain menu routes the key.
 
-REAPER (CLAP): with an MPE controller, or the per-note pitch and pressure of a CLAP host, note expressions bend and
-soften each note alone; an all-notes-off (the panic button) and a choke end the notes held, and REAPER lets the probe
-sleep only once every note has ended.
+REAPER (CLAP): an all-notes-off (the panic button) and a choke end the notes held, and REAPER lets the probe sleep only
+once every note has ended.
 
 Bitwig Studio (CLAP): a note's pitch expression from the note editor bends that note alone; a note off of its id alone
 ends it.

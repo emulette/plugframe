@@ -54,6 +54,7 @@ pub trait Analysis {
     fn begin_clip(&mut self, sample_rate: f64, layout: Layout) -> bool;
     fn add(&mut self, channels: &[&[f32]]);
     fn end_clip(&mut self);
+    fn end_run(&mut self) {}
 }
 ```
 
@@ -63,6 +64,8 @@ pub trait Analysis {
   `false` to skip it, which gives it no frames. The clip's sums start over here.
 - `add` gives the clip's next frames, one slice per channel, all as long, until the clip is whole.
 - `end_clip` ends the clip: its measurement is complete.
+- `end_run` ends the run, after its last pass, analysis or render: where results that set parameters are handed
+  over, through the context. What it sets takes effect from the next run on.
 
 The analysis does not run on the audio thread, so it may allocate and lock, which `Processor::process` may not. Each
 `add` counts the samples and keeps the peak and the sum of squares; `end_clip` turns the sums into the measurement:
