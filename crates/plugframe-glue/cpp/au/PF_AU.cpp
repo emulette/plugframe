@@ -17,7 +17,7 @@
 //   the key; an element the host feeds nothing gives no key. The key's element is stereo until the host sets it. The
 //   channel configurations a unit reports give input element 0's channels, which hosts and auval read as the input's:
 //   an instrument with a key reports each of the key's layouts with each output layout, as it initializes with any
-//   of them, and one without a key no input.
+//   of them, one without a key its first auxiliary input's layout, and one without either no input.
 // - Each auxiliary input of the plugin is an input element after the key's, or after the main input's, and each
 //   auxiliary output an output element after the main one's, named as the plugin names it and of its layout alone.
 //   Each render pulls the auxiliary inputs with the key, and hands the plugin those the host feeds; it renders every
@@ -459,7 +459,8 @@ public:
 	}
 
 	/// The channels of each of the plugin's pairs, the input's those of input element 0: an instrument's key's, in each
-	/// of its layouts, and none for an instrument without a key; nothing for a MIDI effect.
+	/// of its layouts, or else its first auxiliary input's, and none for an instrument without either; nothing for a
+	/// MIDI effect.
 	UInt32 SupportedNumChannels(const AUChannelInfo** outInfo) override
 	{
 		if (outInfo)

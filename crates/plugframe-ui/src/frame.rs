@@ -435,12 +435,12 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// Zooms the editor to `zoom`, egui's zoom factor, from the next frame on, and keeps its size and resize limits in
     /// points: asks the host for the size it has times the change in zoom, within the limits and no larger than
     /// `fit_size`, where it is known, and sets limits that many times its own, the least no larger than `fit_size`
-    /// either. Limits the frame sets with `set_resize_limits`, before or after, are the new zoom's in their place,
-    /// and a size it asks for with `resize` is asked for in place of the one the zoom makes; an editor with an aspect
-    /// ratio fits it by one factor, keeping it. The last call in a frame counts, and one at the zoom the editor has
-    /// asks for nothing, as does one of a zoom that is not finite or not above 0. The zoom and the limits stay if the
-    /// host refuses the size: an editor that undoes the zoom then sets the zoom and the limits it had back, and asks
-    /// for the size it had.
+    /// either. Limits the frame sets with `set_resize_limits`, before or after, are the new zoom's in their place, and
+    /// a size it asks for with `resize` is asked for in place of the one the zoom makes; an editor with an aspect ratio
+    /// fits it by one factor, keeping it. A call of a zoom that is not finite or not above 0 is ignored, and of the
+    /// others the last in a frame counts: one at the zoom the editor has asks for nothing. The zoom and the limits stay
+    /// if the host refuses the size: an editor that undoes the zoom then sets the zoom and the limits it had back, and
+    /// asks for the size it had.
     pub fn set_zoom(&mut self, zoom: f32) {
         if !scaling::takes_zoom(zoom) {
             return;
@@ -647,13 +647,14 @@ impl<'a, S: 'static> Frame<'a, S> {
     }
 
     /// The size the frame asks the host for: the one it asked for with `resize`, the last if it asked more than once,
-    /// or else the one `set_zoom` makes.
+    /// or else, in a scaling editor, the one `scale_to` or `set_base_size` makes, or else the one `set_zoom` makes.
     pub fn asked_resize(&self) -> Option<Vec2> {
         self.zoomed().0
     }
 
     /// The resize limits the frame sets: the ones it set with `set_resize_limits`, the last if it set them more than
-    /// once, or else the ones `set_zoom` makes.
+    /// once, or else, in a scaling editor, the ones `set_base_size` makes; or else, where the frame asked for neither a
+    /// scale nor a base size, the ones `set_zoom` makes.
     pub fn asked_limits(&self) -> Option<ResizeLimits> {
         self.zoomed().1
     }

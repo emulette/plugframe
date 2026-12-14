@@ -17,7 +17,8 @@ public API or a change in behavior in an issue before writing the code, and repo
 The verify scripts run what CI runs on each OS and stop at the first failure. Both install plughost's command, which the
 bundle tests load the bundles with, build the bundles the tests load and the editor without egui's fonts, then run
 every test and Clippy. The macOS script also builds the Audio Units, runs the format validators on the probes' bundles,
-`plughost check` on the probes' and the examples' bundles, rustfmt, rustdoc and cargo-deny.
+`plughost check` on the probes' and the examples' bundles, rustfmt, rustdoc and cargo-deny's license, ban and source
+checks. CI also runs cargo-deny's advisories check, which does not fail the run, as a new advisory can come at any time.
 
 ```sh
 scripts/verify-macos.sh                              # macOS

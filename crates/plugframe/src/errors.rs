@@ -46,8 +46,7 @@ pub(crate) const RENDER_BLOCKS: &str =
     "the blocks to render in are none, or one of them has no frames";
 pub(crate) const RENDER_LENGTHS: &str =
     "a channel to render, or of its key, is not as long as the first channel";
-pub(crate) const LAYOUT_REFUSED: &str =
-    "the plugin does not take the layout, not one of its LAYOUTS";
+pub(crate) const LAYOUT_REFUSED: &str = "the plugin does not take the layout the same in and out, not one of its BUSES, or of its LAYOUTS where it lists none";
 pub(crate) const KEY_LAYOUT_REFUSED: &str = "the plugin does not take the key layout: it has no key input, or the layout is neither mono, stereo nor one of its LAYOUTS, or of its BUSES' inputs and outputs where it lists them";
 #[cfg(test)]
 pub(crate) const TEST_PANICS: &str = "the test panics";

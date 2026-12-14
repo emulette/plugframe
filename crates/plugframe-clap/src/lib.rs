@@ -1,7 +1,8 @@
 //! Exposes a plugframe plugin as a CLAP plugin, on clack: its audio ports, its note ports, the plugin's parameters and
-//! the host bypass, its state, latency, tail, render mode, editor, factory presets and, for an instrument that tells
-//! them, its voices. An effect, an instrument, a MIDI effect and an effect that takes notes are each listed as their
-//! kind. clack catches a panic in any of these at the host's call and returns the call's failure.
+//! the host bypass, its state, latency, tail, render mode, editor, factory presets and, for a plugin that tells them
+//! (`plugframe::Plugin::VOICES`), its voices. An effect, an instrument, a MIDI effect and an effect that takes notes
+//! are each listed as their kind. clack catches a panic in any of these at the host's call and returns the call's
+//! failure.
 //!
 //! A plugin that takes notes gets CLAP's note events and MIDI's as plugframe's messages. A choke ends each note it
 //! names with a note off of velocity 0. One that names no key and no note id, as a host's panic or stop does, is then
@@ -51,7 +52,7 @@ pub trait ClapPlugin: plugframe::Plugin {
     const ID: &'static str;
     /// A sentence on what the plugin does, which hosts show with its name.
     const DESCRIPTION: &'static str;
-    /// The CLAP features the plugin lists, as `features::DYNAMICS`. plugframe lists the plugin's kind beside them,
+    /// The CLAP features the plugin lists, as `features::COMPRESSOR`. plugframe lists the plugin's kind beside them,
     /// `instrument` for a plugin without a main input, `note-effect` for one without audio and `audio-effect` for the
     /// rest, and `mono`, `stereo` and `surround` as the layouts of the plugin's pairs (`plugframe::Plugin::BUSES`, or
     /// else its `LAYOUTS`) have them.

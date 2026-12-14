@@ -11,8 +11,8 @@ pub trait Analysis {
     fn begin_run(&mut self) {}
 
     /// A clip of `layout` at `sample_rate` starts; whether it is analysed. A clip that is not gets no frames. Pro Tools
-    /// tells an analysis only how many channels a clip has: its layout is the first of `Plugin::LAYOUTS` with as many,
-    /// and a clip none has as many of is not begun.
+    /// tells an analysis only how many channels a clip has: its layout is the first of the plugin's pairs the same in
+    /// and out (`Plugin::BUSES`, or else its `LAYOUTS`) with as many, and a clip none has as many of is not begun.
     fn begin_clip(&mut self, sample_rate: f64, layout: Layout) -> bool;
 
     /// The clip's next frames, one slice per channel of its layout, in its order, all as long.

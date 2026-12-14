@@ -217,7 +217,8 @@ impl<P: Plugin> TestHost<P> {
     ///
     /// # Panics
     ///
-    /// If the plugin does not take `layout`, not one of its `LAYOUTS`, as a host's would be refused.
+    /// If the plugin does not take `layout` the same in and out, not one of its `BUSES`, or of its `LAYOUTS` where it
+    /// lists none, as a host's would be refused.
     pub fn with_layout(self, layout: Layout) -> Self {
         assert!(
             self.instance.set_layout(layout),

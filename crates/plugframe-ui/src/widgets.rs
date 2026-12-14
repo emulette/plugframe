@@ -1,7 +1,8 @@
-//! egui widgets bound to one of the plugin's parameters: each shows the parameter's name, its value as the host shows it,
-//! with its unit, and reaches the host as edits: a drag is one edit from `begin` to `end`, and a click, a key or typed
-//! text is an edit of its own. A slider moves along the parameter's taper, as the host's control does, and takes typed
-//! text as the parameter reads it.
+//! egui widgets bound to one of the plugin's parameters, which reach the host as edits: a drag is one edit from `begin`
+//! to `end`, and a click, a key or typed text is an edit of its own. A slider shows the parameter's name and its value
+//! as the host shows it, with its unit, moves along the parameter's taper, as the host's control does, and takes typed
+//! text as the parameter reads it. A toggle's check box shows its name, and a choice's button its name and label.
+//! `presets` is bound to the plugin's factory presets instead.
 
 use egui::{Response, Sense, Slider, Ui, Vec2};
 use plugframe::{EditorContext, Param, Parameter, Preset};

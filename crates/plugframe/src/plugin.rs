@@ -124,9 +124,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// `LAYOUTS` are not read.
     const LAYOUTS: &'static [Layout] = &[Layout::Mono, Layout::Stereo];
     /// The factory presets, which the editor can apply and VST3, CLAP and AU hosts list; none by default. A preset's
-    /// id, which hosts know it by, never changes. A preset naming a parameter id none of the parameters has, one whose
-    /// id is empty or holds a nul, and two presets of one id or of one name do not build. A preset's bytes beside its
-    /// values come from `preset_state`.
+    /// id, which hosts know it by, never changes. A preset naming a parameter id none of the parameters has, or that of
+    /// the host bypass or of a parameter excluded from presets (`Parameter::excluded_from_presets`), one whose id is
+    /// empty or holds a nul, and two presets of one id or of one name do not build. A preset's bytes beside its values
+    /// come from `preset_state`.
     ///
     /// The steps the check of the presets takes grow with the count of the values they all list, fewest where each
     /// lists its values in the parameters' order. Presets past the compiler's limit (its `long_running_const_eval`
@@ -258,10 +259,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     }
 
     /// How long the processor made with these arguments goes on sounding after its input falls silent, its latency not
-    /// counted (`Tail`); none by default. Hosts ask on the audio thread too, and CLAP's after each block, to learn of a
-    /// tail the parameters changed: it neither blocks nor allocates. A tail the plugin's own state changes is told the
-    /// host with `Notice::Tail`. Like the latency, it is the set-up's (`Setup::mode`), whatever a block's mode: AU's tail
-    /// is asked of the set-up alone.
+    /// counted (`Tail`); none by default. Hosts ask on the audio thread too, and plugframe asks after each CLAP block,
+    /// to tell the host of a tail the parameters changed: it neither blocks nor allocates. A tail the plugin's own
+    /// state changes is told the host with `Notice::Tail`. Like the latency, it is the set-up's (`Setup::mode`),
+    /// whatever a block's mode: AU's tail is asked of the set-up alone.
     fn tail(&self, _setup: &Setup, _parameters: &Parameters) -> Tail {
         Tail::None
     }

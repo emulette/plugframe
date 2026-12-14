@@ -1,6 +1,6 @@
-//! An AudioSuite render through the processing, as the AAX glue's host processor runs it for the analysis AudioSuite
-//! plugin: each clip from a fresh processor, and each window of it aligned with the clip, the
-//! processor reading ahead of the window by its latency.
+//! An AudioSuite render through the processing, as the AAX glue's host processor runs it for each AudioSuite plugin,
+//! the processing one and the analysis one: each clip from a fresh processor, and each window of it aligned with the
+//! clip, the processor reading ahead of the window by its latency.
 
 use std::ffi::c_void;
 use std::mem::offset_of;
@@ -71,7 +71,8 @@ pub unsafe extern "C" fn plugframe_render_begin(
 /// Renders the window of `frames` frames at `location` of the clip, in frames from its start, into `outputs`: the
 /// processor's output for them, read from `reader` as far ahead as its latency; the clip's first frames, as many, go to
 /// the processor before the first window's. Past the clip's end the processor is given silence. Whether it rendered:
-/// not for `channels` other than the layout's `plugframe_render_begin` set up, which writes nothing.
+/// not for `channels` other than the layout's `plugframe_render_begin` set up, which writes nothing. Without `outputs`
+/// or `frames` it writes nothing, and returns true.
 ///
 /// # Safety
 ///

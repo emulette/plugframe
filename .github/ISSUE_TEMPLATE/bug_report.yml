@@ -7,7 +7,7 @@ body:
     attributes:
       label: Versions and setup
       description: The plugframe version, the OS and its version, the plugin formats affected, and the host and its version.
-      placeholder: "plugframe 0.2.1, macOS 15.5, VST3, REAPER 7.30"
+      placeholder: "plugframe 0.3.1, macOS 15.5, VST3, REAPER 7.30"
     validations:
       required: true
   - type: textarea

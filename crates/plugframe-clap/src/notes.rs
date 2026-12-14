@@ -1,5 +1,5 @@
 //! Notes and MIDI: the note ports, the host's events as the processor takes them, the processor's as the host takes
-//! them, and the voices an instrument tells the host of.
+//! them, and the voices a plugin tells the host of.
 //!
 //! A plugin that takes notes has a note input, which takes CLAP's note events, its preferred dialect, and MIDI's; one
 //! that sends them has a note output, which gives notes and their expressions as CLAP's note events, and what only MIDI

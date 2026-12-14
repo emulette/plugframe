@@ -50,8 +50,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   auxiliary outputs, and bypassed, the auxiliary outputs are silent. An instrument lists `Buses::instrument(layout)`, an
   output without an input, and a MIDI effect `Buses::NONE`, no audio. `Plugin::MIDI_INPUT` and `MIDI_OUTPUT` say whether
   it takes and sends notes and MIDI; an effect that takes them is a MIDI-controlled effect. The manifest's `kind`
-  (`effect`, `midi-controlled-effect`, `instrument`, `midi-effect`) must be the kind these make it, or the bundle does
-  not load.
+  (`effect`, `midi-controlled-effect`, `instrument`, `midi-effect`), which the AU and the AAX plugin are built as, must
+  be the kind these make it, or they do not load.
 - A plugin crate is a `cdylib` and a `staticlib`. It implements `Plugin` and `Processor`, then `Vst3Plugin` and
   `ClapPlugin` for its format ids, and exports itself with `plugframe_vst3::export!`, `plugframe_clap::export!` and
   `plugframe_glue::export!` (AU and AAX). `[package.metadata.plugframe]` in its manifest names the bundles and gives
@@ -159,7 +159,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   window shows empty for a moment as the editor opens.
 - REAPER tells a CLAP plugin it is not recording while it records, and lists no CLAP factory presets.
 - Surround: REAPER asks a VST3 plugin for layouts up to its track's channels, keeping the last it takes, and keeps a
-  CLAP plugin in the layout it starts in (stereo where the plugin takes it), so surround in REAPER is the VST3's.
+  CLAP plugin in the layout it starts in (`Plugin::DEFAULT_BUSES`, or else stereo where the plugin takes it), so a CLAP
+  plugin runs in surround in REAPER only as its `DEFAULT_BUSES`.
   Logic offers surround versions on surround tracks only, up to 7.1.4. A Pro Tools processing AudioSuite plugin takes
   a surround clip in its layout only in multi-input mode; its default, mono mode, takes each channel in mono.
 - A VST3 host that gives no state type keeps the whole state in its presets, parameters excluded from presets among

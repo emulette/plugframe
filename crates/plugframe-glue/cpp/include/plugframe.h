@@ -3,7 +3,8 @@
 // the glue turns what its host says into these plain values.
 //
 // Parameters are by index, the plugin's in its order, without the host bypass, which the glue sets from its format's
-// own with plugframe_set_bypass. Values are plain, as AU and AAX hosts take them.
+// own with plugframe_set_bypass. Values are plain, as AU and AAX hosts take them, or normalized where a host's own
+// taper gives them so, through the functions whose names say so (plugframe_set_normalized).
 
 #pragma once
 
@@ -193,7 +194,7 @@ bool plugframe_aux_name(bool input, uint32_t index, char* buffer, size_t capacit
 
 uint32_t plugframe_parameter_count(const PfPlugin* plugin);
 PfParameterInfo plugframe_parameter_info(const PfPlugin* plugin, uint32_t index);
-/// Writes the name, unit or id, as kind says (PF_LABEL_*), nul-terminated; whether it fit.
+/// Writes the name, unit, id or short name, as kind says (PF_LABEL_*), nul-terminated; whether it fit.
 bool plugframe_parameter_label(const PfPlugin* plugin, uint32_t index, uint32_t kind, char* buffer, size_t capacity);
 /// The number of the group the parameter is in, from 1 in the order of each group's first parameter; 0 for none.
 uint32_t plugframe_parameter_group(const PfPlugin* plugin, uint32_t index);
@@ -276,16 +277,17 @@ void plugframe_set_role(const PfPlugin* plugin, uint32_t role);
 /// Holds the key's key_channels channels, each of frames samples, for the block: null for none. Then processes a block
 /// of frames frames, the outputs in place. Where the main input set up has the output's layout, each input channel is
 /// copied to its output first, unless they are the same; where it has another, or there is none, the plugin reads the
-/// inputs apart, and the outputs start silent. The channels are in plugframe's order of the layouts set up. The key
-/// and the inputs may be in an output's buffer: they are held before the outputs are written. A block of no frames is
+/// inputs apart, and the outputs start silent. The channels are in plugframe's order of the layouts set up. The key and
+/// the inputs may be in an output's buffer: they are held before the outputs are written. A block of no frames is
 /// processed only for the events plugframe_push_midi gave it; a MIDI effect's has no channels, and null pointers.
 /// Without the outputs of a plugin that has outputs, or an input of the output's layout, no block is processed: the
 /// parameter changes held for it take effect at once, and the events held for it reach the plugin in a block of no
-/// frames, at its start. While plugframe_restart or plugframe_reset runs, no block is processed either, and outputs
-/// apart from the input are silence. aux_inputs holds aux_input_count of the plugin's auxiliary inputs, and aux_outputs
+/// frames, at its start. While processing is not active, as while plugframe_restart makes the new processor, no block
+/// is processed either, and outputs apart from the input are silence; while plugframe_reset runs, or processing is
+/// being set up, every output is. aux_inputs holds aux_input_count of the plugin's auxiliary inputs, and aux_outputs
 /// aux_output_count of its auxiliary outputs, in its order, each the channels of its layout, frames samples each, or
-/// null for one the host does not give or take; either array may be null for none. The auxiliary inputs are held
-/// before the outputs are written; the auxiliary outputs are written over, and are silence when no block is processed.
+/// null for one the host does not give or take; either array may be null for none. The auxiliary inputs are held before
+/// the outputs are written; the auxiliary outputs are written over, and are silence when no block is processed.
 void plugframe_process(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels,
                        float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key,
                        uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count,
@@ -365,12 +367,13 @@ struct PfClipReader {
 	void* context;
 	uint32_t (*read)(void* context, int64_t location, uint32_t frames, float* const* channels);
 };
-/// An AudioSuite render through the processing, as the analysis AudioSuite plugin runs it: before each
-/// clip, plugframe_render_begin with its layout, which sets processing up afresh as plugframe_prepare does and returns
-/// whether the plugin can run so; then plugframe_render for each window of the clip, at its location in frames from the
-/// clip's start, which writes the processor's output for it, aligned: the processor reads ahead of the window by its
-/// latency. The reader and the outputs have the channels in plugframe's order. plugframe_render returns whether it
-/// rendered: not for channels other than the layout's, which it writes nothing to.
+/// An AudioSuite render through the processing, as each AudioSuite plugin, the processing one and the analysis one,
+/// runs it: before each clip, plugframe_render_begin with its layout, which sets processing up afresh as
+/// plugframe_prepare does and returns whether the plugin can run so; then plugframe_render for each window of the clip,
+/// at its location in frames from the clip's start, which writes the processor's output for it, aligned: the processor
+/// reads ahead of the window by its latency. The reader and the outputs have the channels in plugframe's order.
+/// plugframe_render returns whether it rendered: not for channels other than the layout's, which it writes nothing to;
+/// without outputs or frames it writes nothing, and returns true.
 bool plugframe_render_begin(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t max_frames);
 bool plugframe_render(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels,
                       int64_t location, uint32_t frames);

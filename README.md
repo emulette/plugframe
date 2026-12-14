@@ -78,8 +78,8 @@ What the formats and hosts leave out:
 Hosts ask for surround layouts their own way:
 
 - REAPER asks a VST3 plugin for one layout after another up to its track's channels, and keeps the last it takes; it
-  keeps a CLAP plugin in the layout it starts in, stereo where the plugin takes it: in REAPER, use the VST3 for
-  surround.
+  keeps a CLAP plugin in the layout it starts in, the plugin's `Plugin::DEFAULT_BUSES`, or else stereo where the plugin
+  takes it: a CLAP plugin that is to run in surround in REAPER names that pair as its `DEFAULT_BUSES`.
 - Logic offers a plugin's surround versions on a surround track only, in its project's surround format: quad, 5.1, 7.1
   and the Atmos formats up to 7.1.4.
 - Pro Tools lists the version for its track's format. A processing AudioSuite plugin processes a surround clip in its
@@ -112,9 +112,9 @@ To start a plugin of your own, copy `template/` out of the clone and follow its
 format, and where each DAW looks for the bundles. For an instrument, copy `template-instrument/` and follow
 [its guide](https://github.com/emulette/plugframe/blob/v0.3.1/template-instrument/README.md).
 
-You need Rust 1.99 or newer. The Audio Unit, the AAX plugin and the validators also need CMake and Git, plus Xcode on
-macOS or Visual Studio's C++ tools on Windows. AAX also needs the AAX SDK from [Avid](https://developer.avid.com/aax/),
-which plugframe does not include.
+You need Rust 1.99 or newer. The Audio Unit, the AAX plugin and the validators also need CMake, plus Xcode on macOS or
+Visual Studio's C++ tools on Windows, and the validators Git. AAX also needs the AAX SDK from
+[Avid](https://developer.avid.com/aax/), which plugframe does not include.
 
 ## A plugin
 
@@ -269,11 +269,12 @@ Each example has a how-to beside its code.
 
 Your bundles carry your dependencies' code, and their licenses ask for their notices. Generate them, for example with
 [cargo-about](https://github.com/EmbarkStudios/cargo-about), and list the file under `resources` in
-`[package.metadata.plugframe]`; `cargo plugframe` copies it into every bundle. An Audio Unit also carries Apple's
-AudioUnitSDK (Apache-2.0). An editor carries egui's fonts unless `plugframe-ui`'s `default-fonts` feature is off: Ubuntu
-Light (Ubuntu Font Licence 1.0), Hack (MIT, and the Bitstream Vera License for the glyphs it takes from Bitstream Vera)
-and egui's icons, a subset of emoji-icon-font (MIT); with egui's `monochrome_emoji_fonts` feature on, also Noto Emoji
-(SIL Open Font License 1.1) and the whole of emoji-icon-font. `cargo plugframe aax` adds the AAX SDK's notice itself.
+`[package.metadata.plugframe]`; `cargo plugframe` copies it into every bundle but the Windows CLAP file, which is one
+file and carries none, so ship the notices beside it. An Audio Unit also carries Apple's AudioUnitSDK (Apache-2.0). An
+editor carries egui's fonts unless `plugframe-ui`'s `default-fonts` feature is off: Ubuntu Light (Ubuntu Font Licence
+1.0), Hack (MIT, and the Bitstream Vera License for the glyphs it takes from Bitstream Vera) and egui's icons, a subset
+of emoji-icon-font (MIT); with egui's `monochrome_emoji_fonts` feature on, also Noto Emoji (SIL Open Font License 1.1)
+and the whole of emoji-icon-font. `cargo plugframe aax` adds the AAX SDK's notice itself.
 
 ## Contributing
 

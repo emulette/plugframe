@@ -49,11 +49,11 @@ impl Smoothed {
     }
 
     /// A value at `value` that moves toward each target as a one-pole low-pass filter does, of time constant `seconds`
-    /// at `sample_rate`: each sample keeps α = e^(−1 / (`seconds` · `sample_rate`)) of what is left, so that it is
-    /// 63 % of the way after `seconds`, and 99 % after 4.6 times that. It slows as it nears the target, which it takes
-    /// once within 10^-5 of it, relative to the target where the target's size is above 1. A new target moves from
-    /// where the value is. A time constant of 0 or less, or a sample rate that is not above 0, takes each target at
-    /// once.
+    /// at `sample_rate`: each sample keeps α = e^(−1 / (`seconds` · `sample_rate`)) of what is left, so that it is 63 %
+    /// of the way after `seconds`, and 99 % after 4.6 times that. It slows as it nears the target, which it takes once
+    /// within 10^-5 of it, relative to the target where the target's size is above 1. A new target moves from where the
+    /// value is. Where `seconds` · `sample_rate` is not above 0, as with a time constant or a sample rate of 0, each
+    /// target is taken at once.
     pub fn one_pole(value: f32, seconds: f64, sample_rate: f64) -> Self {
         let samples = seconds * sample_rate;
         let kept = if samples > 0.0 {
