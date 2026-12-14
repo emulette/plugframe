@@ -36,8 +36,8 @@ inline bool PF_AAX_IsAuxOutputStem(uint32_t layout)
 /// buffers after the main output's; false where it took none, or never asked for the descriptions in this process.
 extern std::atomic<bool> gPF_AuxOutputStems;
 
-/// The ids the manifest gives layout; null for a layout it gives none.
-inline const PF_AAX_LayoutIDs* PF_AAX_IDsOf(uint32_t layout)
+/// The ids the manifest gives layout; null for a layout it gives none. Static, as each file has its own copy of the ids.
+static inline const PF_AAX_LayoutIDs* PF_AAX_IDsOf(uint32_t layout)
 {
 	const auto ids = std::find_if(std::begin(cPF_LayoutIDs), std::end(cPF_LayoutIDs),
 	                              [layout](const PF_AAX_LayoutIDs& each) { return each.layout == layout; });

@@ -30,11 +30,14 @@ the bundles.
 plugframe makes four kinds of plugin:
 
 - **Effects:** one main input and output in the same speaker layout, from mono to 9.1.6 (mono and stereo unless the
-  plugin lists others), or in pairs of layouts the plugin lists, as mono in and stereo out, an optional key
-  (sidechain) input, and up to 8 auxiliary inputs and 8 auxiliary outputs, each of a name and a fixed layout.
+  plugin lists others), or in pairs of layouts the plugin lists, as mono in and stereo out, and an optional key
+  (sidechain) input.
 - **MIDI-controlled effects:** effects that also take notes and MIDI, as a gate the notes open.
 - **Instruments:** an output and no input, playing the notes and MIDI the host gives them.
 - **MIDI effects:** no audio, taking notes and MIDI and sending their own, as an arpeggiator.
+
+Every kind but a MIDI effect may have up to 8 auxiliary inputs and 8 auxiliary outputs besides, each of a name and a
+fixed layout, as an instrument's separate outputs or the bands a splitter sends out apart.
 
 Any plugin may send notes and MIDI too. A block gives the processor the host's notes, controllers, channel and poly
 pressure, pitch bend, program changes, system exclusive data and each note's expressions at their frames, and takes

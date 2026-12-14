@@ -244,6 +244,15 @@ shaped! {
     const SIDECHAIN: bool = true;
 }
 shaped! {
+    Splitter,
+    const SIDECHAIN: bool = true;
+    const AUX_INPUTS: &'static [plugframe::AuxBus] = &[plugframe::AuxBus::new("Return", Layout::Stereo)];
+    const AUX_OUTPUTS: &'static [plugframe::AuxBus] = &[
+        plugframe::AuxBus::new("Low", Layout::Mono),
+        plugframe::AuxBus::new("High", Layout::Stereo),
+    ];
+}
+shaped! {
     Vocoder,
     const MIDI_INPUT: bool = true;
 }

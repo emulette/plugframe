@@ -38,7 +38,7 @@ plugframe's `TestHost`, and prints the least and the median of its runs. The ban
 from run to run: a block's cost grows with the changes the host gives in it, not with the parameters the plugin has.
 
 AAX: the build's page table gives each parameter, the bypass among them, a page of its own, 488 pages, and with
-`group-pages = true` pages of 5, 6, 8 and 16 controls by the parameters' groups: the globals on a page, each band from
+`group-pages = true` pages of 5, 6, 8 and 16 controls by the parameters' groups: the globals from the first page, each band from
 a page of its own and on over the next where it is longer than the page, the master bypass on the last.
 
 ## Checks in a DAW

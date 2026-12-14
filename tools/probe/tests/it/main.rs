@@ -82,6 +82,10 @@ const TESTS: &[Test] = &[
         probe::the_send_carries_the_return,
     ),
     (
+        "the_send_carries_the_input_before_the_gain_delayed_by_the_lookahead",
+        probe::the_send_carries_the_input_before_the_gain_delayed_by_the_lookahead,
+    ),
+    (
         "in_each_layout_solo_leaves_only_its_speaker_s_channel",
         probe::in_each_layout_solo_leaves_only_its_speaker_s_channel,
     ),

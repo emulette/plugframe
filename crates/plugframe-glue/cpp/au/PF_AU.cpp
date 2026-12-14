@@ -314,9 +314,12 @@ public:
 			if (pair.output == PF_LAYOUT_NONE)
 				continue;
 			// Hosts and auval read the input channels as input element 0's: an effect's main input, and an instrument's
-			// key, which takes each of its layouts with each output, or none for an instrument without a key.
-			if (cPF_Effect || !mSidechain)
+			// key, which takes each of its layouts with each output, or else its first auxiliary input, of its one
+			// layout, or none for an instrument without either.
+			if (cPF_Effect || (!mSidechain && mAuxInputLayouts.empty()))
 				addChannelInfo(pair.input, pair.output);
+			else if (!mSidechain)
+				addChannelInfo(mAuxInputLayouts.front(), pair.output);
 			else
 				for (const uint32_t key : mKeyLayouts)
 					addChannelInfo(key, pair.output);
@@ -975,6 +978,12 @@ protected:
 					Silence(*buffers);
 		}
 		const OSStatus result = this->Render(ioActionFlags, inTimeStamp, inNumberFrames);
+		// A render that failed wrote nothing: the other buses pulled at this time stamp get silence, not the last block.
+		if (result != noErr)
+		{
+			mRendered.fill(false);
+			return result;
+		}
 		if (inBusNumber != 0 && mRendered[0])
 		{
 			ausdk::AUOutputElement& main = this->Output(0);

@@ -295,7 +295,9 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
         };
         // SAFETY: the pointers are the host's channels of the call, each of `frames` samples, the outputs' writable:
         // clack gave them as slices, an output's apart from the others and from every input but its own, which it is
-        // in place, and the key's and an input apart's at most the same buffers as an output's.
+        // in place, and the key's, an auxiliary input's and an input apart's at most the same buffers as an output's.
+        // The auxiliary outputs are ports of their own, paired with no input, each borrowed apart from the main
+        // output's.
         unsafe {
             wrapper::process_host(
                 &mut self.active,

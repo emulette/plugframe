@@ -761,13 +761,13 @@ fn reads_negative_infinity(text: &str) -> bool {
     text == NEGATIVE_INFINITY_SIGN || text.parse::<f64>() == Ok(f64::NEG_INFINITY)
 }
 
-/// `plain` to `decimals` decimals, a value that rounds to 0 without the minus sign Rust's formatting keeps from a value
-/// just below 0, or from -0.
 /// The value of the last of a slotted choice's `labels`: a value in a slot past it reads as it.
 fn last_choice(labels: &[&str]) -> f64 {
     labels.len().saturating_sub(1) as f64
 }
 
+/// `plain` to `decimals` decimals, a value that rounds to 0 without the minus sign Rust's formatting keeps from a value
+/// just below 0, or from -0.
 fn decimal_text(plain: f64, decimals: usize) -> String {
     let text = format!("{plain:.decimals$}");
     match text.strip_prefix('-') {

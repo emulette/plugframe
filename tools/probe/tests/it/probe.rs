@@ -499,6 +499,29 @@ pub fn the_send_carries_the_return(format: Format) {
     assert_eq!(output[2..], returned[..]);
 }
 
+/// The probe's Send carries the input before the gain, delayed by the lookahead as the main output is.
+pub fn the_send_carries_the_input_before_the_gain_delayed_by_the_lookahead(format: Format) {
+    let mut plugin = Hosted::with_aux(
+        &BUNDLE,
+        format,
+        Layout::Stereo,
+        None,
+        ("Send", Layout::Stereo),
+    );
+    let (gain, lookahead) = (parameter(GAIN), parameter(LOOKAHEAD));
+    plugin.set(gain.numeric_id(), gain.normalized(-12.0));
+    plugin.set(lookahead.numeric_id(), lookahead.normalized(1.0));
+    assert_eq!(plugin.take_restart(), 64);
+    let input = channels(Layout::Stereo);
+    let output = plugin.play_with(Play::new(LENGTH).input(&input)).channels;
+    assert_eq!(output.len(), 4);
+    let lowered = 10f32.powf(-12.0 / 20.0);
+    for channel in 0..2 {
+        assert_close(&output[channel], &delayed(&input[channel], 64, lowered));
+        assert_close(&output[2 + channel], &delayed(&input[channel], 64, 1.0));
+    }
+}
+
 /// A rising ramp on each of `layout`'s channels, each steeper than the one before, so that each channel shows as its
 /// own.
 fn channels(layout: Layout) -> Vec<Vec<f32>> {

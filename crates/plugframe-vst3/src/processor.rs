@@ -149,9 +149,9 @@ impl<P: Vst3Plugin> Component<P> {
         }
     }
 
-    /// Fills the auxiliary output buses of the process call `data` with `frames` of silence, but those the processor
-    /// wrote, by their index among the plugin's, as `written` counts their channels: what the host left in them is not
-    /// heard.
+    /// Fills the auxiliary output buses of the process call `data` with `frames` of silence, but the channels the
+    /// processor wrote, by the bus's index among the plugin's, as `written` counts them: what the host left in the
+    /// others is not heard.
     fn silence_aux(data: &mut ProcessData, frames: usize, written: &[usize; MAX_AUX]) {
         let first = Self::first_aux(BusDirections_::kOutput as BusDirection);
         if data.outputs.is_null() {
@@ -160,12 +160,11 @@ impl<P: Vst3Plugin> Component<P> {
         for index in first..data.numOutputs {
             // SAFETY: the host passes `numOutputs` buses, more than the bus's index, in an array checked not null.
             let bus = unsafe { &mut *data.outputs.add(index as usize) };
-            if written
+            let count = written
                 .get((index - first) as usize)
-                .is_none_or(|&count| count == 0)
-            {
-                silence(bus, 0, frames);
-            }
+                .copied()
+                .unwrap_or_default();
+            silence(bus, count, frames);
             bus.silenceFlags = 0;
         }
     }
@@ -709,5 +708,116 @@ mod tests {
         // SAFETY: as above.
         assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
         assert_eq!((left, right), ([0.0; 8], [0.0; 8]));
+    }
+
+    /// Stereo in and out, with a mono auxiliary output, Low, which it leaves silent.
+    struct Splitter;
+
+    impl plugframe::Plugin for Splitter {
+        const NAME: &'static str = "Splitter";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [plugframe::Parameter] = &[];
+        const LAYOUTS: &'static [Layout] = &[Layout::Stereo];
+        const AUX_OUTPUTS: &'static [plugframe::AuxBus] =
+            &[plugframe::AuxBus::new("Low", Layout::Mono)];
+        type Processor = crate::stream::tests::Passing;
+
+        fn new() -> Self {
+            Splitter
+        }
+
+        fn processor(
+            &self,
+            _setup: &plugframe::Setup,
+            _parameters: &plugframe::Parameters,
+        ) -> Result<Self::Processor, plugframe::PluginError> {
+            Ok(crate::stream::tests::Passing)
+        }
+    }
+
+    impl Vst3Plugin for Splitter {
+        const CLASS_ID: [u32; 4] = [9, 10, 11, 12];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    #[test]
+    fn an_auxiliary_output_is_a_bus_of_its_own_layout_and_silent_where_the_processor_leaves_it() {
+        use vst3::Steinberg::Vst::{BusInfo, BusTypes_};
+        let component = Component::<Splitter>::new();
+        let (audio, output) = (
+            enums::as_i32(MediaTypes_::kAudio),
+            enums::as_i32(BusDirections_::kOutput),
+        );
+        // SAFETY: plain calls on a new component.
+        assert_eq!(unsafe { component.getBusCount(audio, output) }, 2);
+        // SAFETY: BusInfo is plain C data, all of it zero.
+        let mut info: BusInfo = unsafe { std::mem::zeroed() };
+        // SAFETY: the info lives for the call.
+        let found = unsafe { component.getBusInfo(audio, output, 1, &mut info) };
+        assert_eq!(found, kResultOk);
+        assert_eq!(
+            (info.busType, info.channelCount, info.flags),
+            (enums::as_i32(BusTypes_::kAux), 1, 0),
+            "an auxiliary bus, mono, off until the host turns it on"
+        );
+        let stereo = SpeakerArr::kStereo;
+        let mut inputs = [stereo];
+        let mut taken = [stereo, SpeakerArr::kMono];
+        let mut refused = [stereo, stereo];
+        // SAFETY: the arrangements live for each call.
+        unsafe {
+            assert_eq!(
+                component.setBusArrangements(inputs.as_mut_ptr(), 1, refused.as_mut_ptr(), 2),
+                kResultFalse,
+                "the auxiliary output takes its layout alone"
+            );
+            assert_eq!(
+                component.setBusArrangements(inputs.as_mut_ptr(), 1, taken.as_mut_ptr(), 2),
+                kResultTrue
+            );
+        }
+        let mut setup = ProcessSetup {
+            processMode: enums::as_i32(ProcessModes_::kRealtime),
+            symbolicSampleSize: enums::as_i32(SymbolicSampleSizes_::kSample32),
+            maxSamplesPerBlock: 8,
+            sampleRate: 48_000.0,
+        };
+        // SAFETY: plain calls on a component, the setup living for its call.
+        unsafe {
+            assert_eq!(component.activateBus(audio, output, 1, 1), kResultOk);
+            assert_eq!(component.setupProcessing(&mut setup), kResultOk);
+            assert_eq!(component.setActive(1), kResultOk);
+        }
+        let (mut left, mut right) = ([0.5f32; 8], [0.25f32; 8]);
+        // A host that gives the mono bus a second channel too: neither keeps what the host left in it.
+        let (mut low, mut extra) = ([9.0f32; 8], [9.0f32; 8]);
+        let mut main = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut aux = [low.as_mut_ptr(), extra.as_mut_ptr()];
+        // SAFETY: AudioBusBuffers is plain C data, all of it null or zero.
+        let mut buses: [AudioBusBuffers; 2] = unsafe { std::mem::zeroed() };
+        buses[0].numChannels = 2;
+        buses[0].__field0.channelBuffers32 = main.as_mut_ptr();
+        buses[1].numChannels = 2;
+        buses[1].__field0.channelBuffers32 = aux.as_mut_ptr();
+        // SAFETY: as above; the input bus is the main output's channels, in place.
+        let mut input: AudioBusBuffers = unsafe { std::mem::zeroed() };
+        input.numChannels = 2;
+        input.__field0.channelBuffers32 = main.as_mut_ptr();
+        // SAFETY: ProcessData is plain C data, all of it null or zero.
+        let mut data: ProcessData = unsafe { std::mem::zeroed() };
+        data.numSamples = 8;
+        data.numInputs = 1;
+        data.numOutputs = 2;
+        data.inputs = &mut input;
+        data.outputs = buses.as_mut_ptr();
+        // SAFETY: the data, its buses and their channels live for the call.
+        assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+        assert_eq!(
+            (left, right),
+            ([0.5; 8], [0.25; 8]),
+            "the main output passes"
+        );
+        assert_eq!((low, extra), ([0.0; 8], [0.0; 8]));
     }
 }

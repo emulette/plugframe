@@ -663,6 +663,56 @@ mod tests {
         assert_eq!(Ports::of::<Arpeggiator>().at(false, 0), None);
     }
 
+    fn aux(id: u32, name: &'static [u8], layout: Layout) -> AudioPortInfo<'static> {
+        AudioPortInfo {
+            id: ClapId::new(id),
+            name,
+            channel_count: layout.channels() as u32,
+            flags: AudioPortFlags::empty(),
+            port_type: port_type(layout),
+            in_place_pair: None,
+        }
+    }
+
+    #[test]
+    fn auxiliary_ports_follow_the_main_ports_and_the_key_each_of_its_own_layout_and_id() {
+        use crate::testing::Splitter;
+        assert!(
+            infos::<Splitter>(true)
+                == [
+                    main(b"Input", Layout::Stereo, true),
+                    key(Layout::Stereo),
+                    aux(FIRST_AUX_ID, b"Return", Layout::Stereo),
+                ]
+        );
+        assert!(
+            infos::<Splitter>(false)
+                == [
+                    main(b"Output", Layout::Stereo, true),
+                    aux(FIRST_AUX_ID, b"Low", Layout::Mono),
+                    aux(FIRST_AUX_ID + 1, b"High", Layout::Stereo),
+                ]
+        );
+        let ports = Ports::of::<Splitter>();
+        assert_eq!(ports.at(true, 2), Some(Port::Aux(0)));
+        assert_eq!(ports.at(false, 2), Some(Port::Aux(1)));
+        assert_eq!((ports.at(true, 3), ports.at(false, 3)), (None, None));
+        // A configuration keeps each auxiliary port in its layout, and asks nothing of it otherwise.
+        let mono = AudioPortRequestDetails::mono;
+        let low = |details| AudioPortRequest::new(false, 1, details);
+        assert_eq!(
+            requested(&[input(0, mono()), low(mono())], ports),
+            Some(Requested {
+                main: Some(Layout::Mono),
+                key: None,
+            })
+        );
+        assert_eq!(
+            requested(&[low(AudioPortRequestDetails::stereo())], ports),
+            None
+        );
+    }
+
     #[test]
     fn only_a_plugin_with_audio_ports_offers_their_configuration() {
         use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;

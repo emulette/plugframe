@@ -195,6 +195,9 @@ pub fn reference(bundle: &Bundle, format: Format) -> PluginRef {
     }
 }
 
+/// The name every format gives a plugin's key input, which tells it from its auxiliary inputs.
+const KEY_NAME: &str = "Sidechain";
+
 /// The auxiliary buses of the first slot a test turns on, each by its name and with its layout: the input fed by the
 /// chain's input after the main one and the key, and the output's channels after the main output's.
 #[derive(Clone, Copy, Default)]
@@ -255,7 +258,9 @@ fn configured(
             .audio_buses(0)
             .expect(errors::PLUGIN_LOADS)
             .into_iter()
-            .find(|bus| bus.direction == AudioDirection::Input && bus.role == role)
+            .find(|bus| {
+                bus.direction == AudioDirection::Input && bus.role == role && bus.name == KEY_NAME
+            })
             .expect(errors::KEY_BUS);
         let bus = config.inputs.len();
         config.inputs.push(key);
@@ -421,9 +426,8 @@ impl<'a> Play<'a> {
 }
 
 /// What a play gave back: each channel of the main output of the chain's last slot, then of the auxiliary output turned
-/// on, and the events each slot sent, at
-/// their offsets from the first frame played, as plughost reports them: on the processing's timeline, not moved by a
-/// slot's latency.
+/// on, and the events each slot sent, at their offsets from the first frame played, as plughost reports them: on the
+/// processing's timeline, not moved by a slot's latency.
 pub struct Played {
     /// A channel for each of the main output's, then for each of the auxiliary output's, as long as the play.
     pub channels: Vec<Vec<f32>>,
@@ -592,7 +596,11 @@ impl Plugin {
         let input = |role| {
             buses
                 .iter()
-                .find(|bus| bus.direction == AudioDirection::Input && bus.role == role)
+                .find(|bus| {
+                    bus.direction == AudioDirection::Input
+                        && bus.role == role
+                        && (role == AudioBusRole::Main || bus.name == KEY_NAME)
+                })
                 .and_then(|bus| bus.layout)
         };
         (
