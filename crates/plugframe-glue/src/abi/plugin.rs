@@ -395,6 +395,8 @@ pub unsafe extern "C" fn plugframe_reset(plugin: *const PfPlugin) {
     });
 }
 
+/// Processes offline from now, or in real time again, as `offline` says.
+///
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
@@ -817,10 +819,12 @@ pub unsafe extern "C" fn plugframe_bytes_free(bytes: PfBytes) {
     });
 }
 
-/// What `plugframe_restore` changed: nothing, the bytes not a state plugframe saved or one the plugin's `check_state`
-/// refused; the whole state; or the parameters alone, the plugin not taking back its own part.
+/// `plugframe_restore` changed nothing: the bytes are not a state plugframe saved, or the plugin's `check_state`
+/// refused it.
 pub const PF_RESTORED_NOTHING: u32 = 0;
+/// `plugframe_restore` took back the whole state.
 pub const PF_RESTORED_ALL: u32 = 1;
+/// `plugframe_restore` took back the parameters alone, the plugin not taking back its own part.
 pub const PF_RESTORED_PARAMETERS: u32 = 2;
 
 /// Takes back a saved state: what it changed, `PF_RESTORED_*`. Unless it is `PF_RESTORED_NOTHING`, the glue tells its
@@ -910,9 +914,11 @@ pub unsafe extern "C" fn plugframe_update_tail(plugin: *const PfPlugin) -> bool 
     })
 }
 
-/// What `plugframe_take_notices` gives: the plugin's latency, its tail, or its state beside its parameters changed.
+/// `plugframe_take_notices`' bit for the plugin's latency changed.
 pub const PF_NOTICE_LATENCY: u32 = 1;
+/// `plugframe_take_notices`' bit for the plugin's tail changed.
 pub const PF_NOTICE_TAIL: u32 = 2;
+/// `plugframe_take_notices`' bit for the plugin's state beside its parameters changed.
 pub const PF_NOTICE_STATE: u32 = 4;
 
 /// On the host's main thread: the notices the plugin gave since the last call, each once, as `PF_NOTICE_*` bits; none

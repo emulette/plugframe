@@ -10,12 +10,13 @@ use plugframe::{Parameter, Parameters, Range, panics, wrapper};
 
 use super::plugin::{PfPlugin, glued};
 
-/// What `plugframe_parameter_label` writes: the parameter's name, its unit, or its id.
+/// `plugframe_parameter_label` writes the parameter's name.
 pub const PF_LABEL_NAME: u32 = 0;
 /// The unit shown after the value.
 pub const PF_LABEL_UNIT: u32 = 1;
 /// The id sessions save it by.
 pub const PF_LABEL_ID: u32 = 2;
+/// The short name a host shows where space is tight.
 pub const PF_LABEL_SHORT_NAME: u32 = 3;
 
 /// A parameter as the glue describes it to its host.
@@ -139,7 +140,7 @@ fn plugin_parameter(parameters: &Parameters, index: u32) -> Option<&Parameter> {
         .flatten()
 }
 
-/// Writes the parameter's name, unit or id, as `kind` says (`PF_LABEL_*`), into `buffer`, `capacity` bytes,
+/// Writes the parameter's name, unit, id or short name, as `kind` says (`PF_LABEL_*`), into `buffer`, `capacity` bytes,
 /// nul-terminated; whether it fit.
 ///
 /// # Safety

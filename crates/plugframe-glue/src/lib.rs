@@ -23,9 +23,9 @@ mod glued;
 
 pub use abi::{
     PF_KIND_EFFECT, PF_KIND_INSTRUMENT, PF_KIND_MIDI_CONTROLLED_EFFECT, PF_KIND_MIDI_EFFECT,
-    PF_LABEL_ID, PF_LABEL_NAME, PF_LABEL_UNIT, PF_SHAPE_INPUT, PF_SHAPE_MIDI_INPUT,
-    PF_SHAPE_MIDI_OUTPUT, PF_SHAPE_OUTPUT, PfBytes, PfClipReader, PfEditor, PfEdits, PfMidiSender,
-    PfParameterInfo, PfPlugin, PfResizer, PfSize, PfTransport,
+    PF_LABEL_ID, PF_LABEL_NAME, PF_LABEL_SHORT_NAME, PF_LABEL_UNIT, PF_SHAPE_INPUT,
+    PF_SHAPE_MIDI_INPUT, PF_SHAPE_MIDI_OUTPUT, PF_SHAPE_OUTPUT, PfBytes, PfClipReader, PfEditor,
+    PfEdits, PfMidiSender, PfParameterInfo, PfPlugin, PfResizer, PfSize, PfTransport,
 };
 #[cfg(target_os = "macos")]
 pub use au_view::{PfCocoaView, plugframe_au_cocoa_view};

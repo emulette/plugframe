@@ -16,7 +16,9 @@ pub(crate) use editor::tell_gathered;
 pub use editor::{PfEditor, PfResizer, PfSize};
 pub(crate) use layout::{write_buses, write_numbers};
 pub(crate) use parameters::write as write_text;
-pub use parameters::{PF_LABEL_ID, PF_LABEL_NAME, PF_LABEL_UNIT, PfParameterInfo};
+pub use parameters::{
+    PF_LABEL_ID, PF_LABEL_NAME, PF_LABEL_SHORT_NAME, PF_LABEL_UNIT, PfParameterInfo,
+};
 pub(crate) use plugin::shape_bits;
 pub use plugin::{
     PF_KIND_EFFECT, PF_KIND_INSTRUMENT, PF_KIND_MIDI_CONTROLLED_EFFECT, PF_KIND_MIDI_EFFECT,

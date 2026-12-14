@@ -118,6 +118,10 @@ impl<T: Value> Copy for Param<T> {}
 impl<T: Value> Param<T> {
     /// The parameter at `index` of `parameters`, the plugin's `PARAMETERS`. As a constant, an index past the last or a
     /// type that does not read the parameter's range stops the build.
+    ///
+    /// # Panics
+    ///
+    /// Where `index` is past the last parameter, or `T` does not read the parameter's range.
     pub const fn new(parameters: &[Parameter], index: usize) -> Self {
         if Kind::of(&parameters[index].range) as u8 != T::KIND as u8 {
             panic!("{}", errors::PARAMETER_TYPE_UNFIT);
