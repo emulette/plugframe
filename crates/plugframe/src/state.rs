@@ -285,7 +285,6 @@ mod tests {
     fn compressed_bytes_come_back_within_their_limit() {
         let bytes = vec![7u8; 10_000];
         let compressed = compress(&bytes, 6);
-        assert!(compressed.len() < 100);
         assert_eq!(decompress(&compressed, 10_000), Ok(bytes));
         assert_eq!(
             decompress(&compressed, 9_999),

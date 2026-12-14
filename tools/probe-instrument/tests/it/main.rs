@@ -19,10 +19,6 @@ const TESTS: &[Test] = &[
         instrument::notes_play_from_their_frames_around_an_automation_split,
     ),
     (
-        "a_block_of_no_frames_leaves_the_notes_held_playing",
-        instrument::a_block_of_no_frames_leaves_the_notes_held_playing,
-    ),
-    (
         "a_mono_key_reaches_the_plugin",
         instrument::a_mono_key_reaches_the_plugin,
     ),

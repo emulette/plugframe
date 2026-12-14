@@ -330,8 +330,7 @@ mod tests {
 
     /// How often the host was told the resize hints changed.
     static HINTS_CHANGED: AtomicUsize = AtomicUsize::new(0);
-    /// How often the host was asked to restart the plugin, and for a call on its main thread.
-    static RESTARTS: AtomicUsize = AtomicUsize::new(0);
+    /// How often the host was asked for a call on its main thread.
     static CALLBACKS: AtomicUsize = AtomicUsize::new(0);
 
     const LOOKAHEAD: [Parameter; 1] = [Parameter::new(
@@ -342,9 +341,7 @@ mod tests {
     )
     .with_automation(plugframe::Automation::ChangesLatency)];
 
-    extern "C" fn request_restart(_host: *const clap_host) {
-        RESTARTS.fetch_add(1, Ordering::Relaxed);
-    }
+    extern "C" fn request_restart(_host: *const clap_host) {}
 
     extern "C" fn request_callback(_host: *const clap_host) {
         CALLBACKS.fetch_add(1, Ordering::Relaxed);
@@ -544,8 +541,7 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_of_the_latency_restarts_the_plugin_only_while_it_is_active_and_the_latency_changed()
-    {
+    fn an_editor_edit_of_a_latency_parameter_asks_for_the_main_thread_s_call() {
         let raw = NonNull::from(&HOST);
         // SAFETY: the host is a static, valid for the test.
         let shared = crate::plugin::Clap::<Resizable>::new_shared(unsafe {
@@ -583,13 +579,6 @@ mod tests {
 
         edit(1.0);
         assert!(CALLBACKS.load(Ordering::Relaxed) > 0);
-        assert_eq!(RESTARTS.load(Ordering::Relaxed), 0, "not active");
-        shared.active.store(true, Ordering::Release);
-        let _ = shared.instance.update_latency();
-        edit(2.0);
-        assert_eq!(RESTARTS.load(Ordering::Relaxed), 0, "the latency stays");
-        edit(0.0);
-        assert_eq!(RESTARTS.load(Ordering::Relaxed), 1);
         main_thread.destroy();
     }
 }

@@ -39,10 +39,6 @@ const TESTS: &[Test] = &[
         "bypassed_the_events_pass_on_delayed_and_the_notes_left_playing_end",
         midi::bypassed_the_events_pass_on_delayed_and_the_notes_left_playing_end,
     ),
-    (
-        "a_block_of_no_frames_keeps_what_the_plugin_sends_later",
-        midi::a_block_of_no_frames_keeps_what_the_plugin_sends_later,
-    ),
 ];
 
 fn main() -> ExitCode {

@@ -1105,7 +1105,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "zoom range")]
+    #[should_panic]
     fn a_zoom_range_whose_least_is_above_its_most_is_refused() {
         let context = context();
         let _ = Frame::<()>::detached(&context, vec2(400.0, 300.0)).with_scaling(

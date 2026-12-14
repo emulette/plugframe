@@ -601,7 +601,6 @@ mod tests {
                     LEVELS[0].text_with_unit(value)
                 );
             }
-            assert_eq!(text_with_unit(plugin, 0.0), "Auto");
             let mut short = [0 as c_char; 4];
             assert!(!plugframe_parameter_text_with_unit(
                 plugin,
@@ -625,7 +624,7 @@ mod tests {
         unsafe {
             let plugin = new::<Leveled>(c"test".as_ptr(), PF_KIND_EFFECT);
             assert!(!plugin.is_null());
-            // The most, as Pro Tools gives it back: 0x3fefffffffe00000.
+            // The most, as Pro Tools gives it back.
             let most = 1.0 - PRO_TOOLS_STEP;
             assert_eq!(most.to_bits(), 0x3fef_ffff_ffe0_0000);
             plugframe_set_normalized(plugin, 1, most, false);

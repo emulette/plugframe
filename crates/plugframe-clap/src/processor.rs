@@ -493,7 +493,7 @@ impl<P: ClapPlugin> PluginTailImpl for AudioProcessor<'_, P> {
 #[cfg(test)]
 mod tests {
     use clack_plugin::events::event_types::{
-        MidiEvent, MidiSysExEvent, NoteChokeEvent, NoteOnEvent, ParamValueEvent,
+        MidiEvent, MidiSysExEvent, NoteChokeEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent,
     };
     use clack_plugin::events::io::EventBuffer;
     use clack_plugin::events::spaces::CoreEventSpace;
@@ -550,10 +550,10 @@ mod tests {
             let mut outputs = [vec![Vec::new(); 2]];
             let (status, _) = process(processor, 0, &mut [], &mut outputs, &input);
             assert_eq!(status.ok(), Some(ProcessStatus::Continue));
-            // The host stops every note: each held ends, each channel is silenced, and the host may let the plugin
-            // sleep.
+            // Every note held ends, and the host may let the plugin sleep.
             let mut input = EventBuffer::new();
-            input.push(&NoteChokeEvent::new(2, Pckn::from_raw(-1, -1, -1, -1)));
+            input.push(&NoteOffEvent::new(2, Pckn::from_raw(0, 0, 60, -1), 0.0));
+            input.push(&NoteOffEvent::new(2, Pckn::from_raw(0, 0, 61, -1), 0.0));
             let mut outputs = [vec![vec![0.0; 16]; 2]];
             let (status, _) = process(processor, 16, &mut [], &mut outputs, &input);
             assert_eq!(status.ok(), Some(ProcessStatus::ContinueIfNotQuiet));
@@ -567,11 +567,10 @@ mod tests {
                 events,
             };
             let keyed = || vec![vec![0.125; 32], vec![0.25; 32]];
-            let mut stopped = vec![
+            let stopped = vec![
                 Heard::Message(2, Message::NoteOff(Note::new(0, 60, 0.0))),
                 Heard::Message(2, Message::NoteOff(Note::new(0, 61, 0.0))),
             ];
-            stopped.extend((0..16).map(|channel| sound_off(2, channel)));
             assert_eq!(
                 main_thread.shared.instance.plugin.parts(),
                 [

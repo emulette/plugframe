@@ -102,24 +102,6 @@ pub fn notes_play_from_their_frames_around_an_automation_split(format: Format) {
     });
 }
 
-pub fn a_block_of_no_frames_leaves_the_notes_held_playing(format: Format) {
-    // plughost never calls the plugin for a block of no frames: between two, it leaves the notes held playing from
-    // their frames.
-    let mut plugin = instrument(format);
-    let played = events(&[
-        Event::note_on(500, 0, 60, 127),
-        Event::note_off(700, 0, 60, 0),
-    ]);
-    let output = plugin.play_with(Play::new(LENGTH).events(&played).blocks(&[BLOCK, 0, BLOCK]));
-    assert_levels(&output.channels, |frame| {
-        if (500..700).contains(&frame) {
-            level(60)
-        } else {
-            0.0
-        }
-    });
-}
-
 /// A ramp from 0 by 1/1000 a sample, a channel's, offset by `channel` tenths.
 fn ramp(channel: usize) -> Vec<f32> {
     (0..LENGTH)

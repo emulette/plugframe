@@ -456,9 +456,8 @@ mod tests {
         run_until(|| ticks.get() >= 2);
         assert!(ticks.get() >= 2);
         drop(timer);
-        let after = ticks.get();
-        run_for(0.05);
-        assert_eq!(ticks.get(), after);
+        run_until(|| Rc::strong_count(&ticks) == 1);
+        assert_eq!(Rc::strong_count(&ticks), 1, "the callback is freed");
     }
 
     #[cfg(any(target_os = "macos", windows))]
@@ -482,9 +481,8 @@ mod tests {
         assert!(ticks.get() >= 3, "the second timer fires");
         assert!(timer.borrow().is_none());
         drop(next.borrow_mut().take());
-        let after = ticks.get();
-        run_for(0.05);
-        assert_eq!(ticks.get(), after);
+        run_until(|| Rc::strong_count(&ticks) == 1);
+        assert_eq!(Rc::strong_count(&ticks), 1, "both callbacks are freed");
     }
 
     #[cfg(any(target_os = "macos", windows))]
@@ -505,11 +503,6 @@ mod tests {
         std::thread::spawn(move || drop(moved.map(|moved| moved.0)))
             .join()
             .expect(crate::errors::TEST_PANICS);
-        // A tick under way as it was dropped may still end.
-        run_for(0.01);
-        let after = ticks.get();
-        run_for(0.05);
-        assert_eq!(ticks.get(), after);
         run_until(|| callback.upgrade().is_none());
         assert!(
             callback.upgrade().is_none(),

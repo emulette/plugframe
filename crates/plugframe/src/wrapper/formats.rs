@@ -71,13 +71,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_tail_is_counted_in_samples_and_an_infinite_one_in_none() {
-        assert_eq!(tail_samples(Tail::None), Some(0));
-        assert_eq!(tail_samples(Tail::Samples(480)), Some(480));
-        assert_eq!(tail_samples(Tail::Infinite), None);
-    }
-
-    #[test]
     fn a_host_takes_a_taper_s_negative_infinity_as_its_least() {
         use crate::parameter::Taper;
         let level = Parameter::new(
@@ -94,5 +87,12 @@ mod tests {
         assert_eq!(level.plain(level.normalized(-60.0)), f64::NEG_INFINITY);
         assert_eq!(host_plain(&level, -6.0), -6.0);
         assert_eq!(range_shape(&level.range()), RangeShape::default());
+    }
+
+    #[test]
+    fn a_slotted_choice_is_steps_where_a_choice_is_a_list() {
+        let labels: &[&str] = &["Bell", "Shelf"];
+        assert!(range_shape(&Range::Choice(labels)).list);
+        assert!(!range_shape(&Range::SlottedChoice { labels, slots: 24 }).list);
     }
 }

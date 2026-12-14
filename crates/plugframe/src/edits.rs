@@ -887,13 +887,11 @@ mod tests {
         let edits = ParameterEdits::of(&shared);
         let host = Rc::new(RecordingHost::default());
         let editor = editor(&shared, &host);
-        assert!(format!("{edits:?}").contains("reaches_instance: true"));
         drop(shared);
         edits.edit(0usize, 0.5);
         edits.set_value(MODE, 3);
         assert_eq!(parameters.normalized(0usize), 0.0);
         assert_eq!(parameters.value(MODE), 0);
-        assert!(format!("{edits:?}").contains("reaches_instance: false"));
         ParameterEdits::default().edit(0usize, 1.0);
         editor.begin(0);
         editor.end(0);

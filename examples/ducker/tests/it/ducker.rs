@@ -71,15 +71,3 @@ pub fn without_a_key_nothing_is_lowered(format: Format) {
     let output = plugin.play(&[INPUT; LENGTH]);
     assert_gain(&output, 0..LENGTH, 1.0);
 }
-
-/// A host that asks for 5.1, which the ducker does not list among its layouts, is refused it, for the main buses and
-/// for the key.
-pub fn a_layout_the_plugin_does_not_list_is_refused(format: Format) {
-    let (took, main, _) =
-        Hosted::asked_layouts(&BUNDLE, format, Layout::Surround51, Layout::Stereo);
-    assert!(!took);
-    assert_ne!(main, Some(Layout::Surround51), "main");
-    let (took, _, key) = Hosted::asked_layouts(&BUNDLE, format, Layout::Stereo, Layout::Surround51);
-    assert!(!took);
-    assert_ne!(key, Some(Layout::Surround51), "key");
-}

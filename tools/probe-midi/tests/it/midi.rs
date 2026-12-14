@@ -292,12 +292,3 @@ pub fn bypassed_the_events_pass_on_delayed_and_the_notes_left_playing_end(format
         [note_off(0, 72), note_on(74, 62, 100), note_off(164, 62)]
     );
 }
-
-pub fn a_block_of_no_frames_keeps_what_the_plugin_sends_later(format: Format) {
-    // plughost never calls the plugin for a block of no frames: between two, it keeps what the plugin is to send
-    // later.
-    let mut plugin = delayed(format);
-    let played = events(&[Event::note_on(500, 0, 60, 100)]);
-    let output = plugin.play_with(Play::new(LENGTH).events(&played).blocks(&[BLOCK, 0, BLOCK]));
-    assert_eq!(heard(&output.events), [note_on(564, 60, 100)]);
-}

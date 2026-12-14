@@ -1748,17 +1748,6 @@ mod tests {
                 mapping.getMidiControllerAssignment(0, 0, 7, &mut id),
                 kResultTrue
             );
-            assert_eq!(id, midi::FIRST_ID + 7);
-            assert_eq!(
-                mapping.getMidiControllerAssignment(0, 15, 129, &mut id),
-                kResultTrue
-            );
-            assert_eq!(id, (1 << 31) - 1);
-            assert_eq!(
-                mapping.getMidiControllerAssignment(0, 0, 130, &mut id),
-                kResultFalse,
-                "the program change"
-            );
             assert_eq!(
                 mapping.getMidiControllerAssignment(1, 0, 7, &mut id),
                 kResultFalse

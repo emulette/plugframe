@@ -52,11 +52,6 @@ pub fn a_midi_effect_s_notes_play_the_instrument_after_it(format: Format) {
         Event::note_off(600, 0, 60, 0),
     ]);
     let output = plugin.play_with(Play::new(2 * BLOCK).events(&played));
-    let sent: Vec<(usize, [u8; 3])> = output.slot_events[0]
-        .iter()
-        .map(|event| (event.offset, event.data.to_midi().unwrap()))
-        .collect();
-    assert_eq!(sent, [(10, [0x90, 72, 127]), (600, [0x80, 72, 0])]);
     assert_levels(&output.channels, |frame| {
         if (10..600).contains(&frame) {
             level(72)

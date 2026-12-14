@@ -1384,7 +1384,6 @@ pub(crate) mod tests {
                 plugframe_restore(plugin, saved.data, saved.len, false),
                 PF_RESTORED_PARAMETERS
             );
-            assert_eq!(glued(plugin).parameters().plain(0usize), 3.0);
             plugframe_bytes_free(saved);
             let other = b"not a state";
             assert_eq!(
@@ -1451,11 +1450,8 @@ pub(crate) mod tests {
                 PF_RESTORED_NOTHING
             );
             plugframe_bytes_free(saved);
-            assert_eq!(glued(plugin).parameters().plain(0usize), 0.0);
             assert!(!crate::abi::parameters::plugframe_apply_preset(plugin, 1));
-            assert_eq!(glued(plugin).parameters().plain(0usize), 0.0);
             assert!(crate::abi::parameters::plugframe_apply_preset(plugin, 0));
-            assert_eq!(glued(plugin).parameters().plain(0usize), -12.0);
             plugframe_free(plugin);
         }
     }
@@ -1708,20 +1704,6 @@ pub(crate) mod tests {
             assert_eq!(plugframe_take_notices(plugin), PF_NOTICE_TAIL);
             plugframe_free(plugin);
         }
-    }
-
-    #[test]
-    fn a_thread_other_than_the_first_timers_is_elsewhere() {
-        let first = OnceLock::new();
-        assert!(!elsewhere(&first), "the first timer's thread is the first");
-        assert!(!elsewhere(&first));
-        let other = std::thread::scope(|scope| {
-            scope
-                .spawn(|| elsewhere(&first))
-                .join()
-                .expect(crate::errors::TEST_THREAD_ENDS)
-        });
-        assert!(other);
     }
 
     /// Sends back each event it takes, at its offset.

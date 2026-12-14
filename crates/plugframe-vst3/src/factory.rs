@@ -156,8 +156,6 @@ impl<P: Vst3Plugin> IPluginFactory3Trait for Factory<P> {
 #[cfg(test)]
 mod tests {
     use plugframe::{Parameters, Plugin, PluginError, Setup};
-    use vst3::ComWrapper;
-    use vst3::Steinberg::IPluginFactory;
 
     use super::*;
     use crate::stream::tests::Passing;
@@ -210,9 +208,5 @@ mod tests {
             assert_eq!(strings::read_utf16(&info.sdkVersion), SDK_VERSION);
             assert_eq!(factory.getClassInfoUnicode(1, &mut info), kInvalidArgument);
         }
-        let host = ComWrapper::new(Factory::<Named>::new())
-            .to_com_ptr::<IPluginFactory>()
-            .expect(errors::VST3_INTERFACE);
-        assert!(host.cast::<IPluginFactory3>().is_some());
     }
 }

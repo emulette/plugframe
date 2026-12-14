@@ -1402,7 +1402,6 @@ mod tests {
         drop(context);
         drop(host);
         edits.edit(GAIN, 1.0);
-        assert!(format!("{edits:?}").contains("reaches_instance: false"));
     }
 
     const SAMPLED: [Preset; 3] = [

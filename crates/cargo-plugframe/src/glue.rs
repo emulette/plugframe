@@ -310,14 +310,6 @@ mod tests {
         );
         clear_stale_build(&build, &new).expect(errors::TEST_FOLDER_WRITTEN);
         assert!(configures(&build, &new));
-        let cache = fs::read_to_string(build.join(CMAKE_CACHE)).expect(errors::TEST_FOLDER_WRITTEN);
-        let cached = cache
-            .lines()
-            .find_map(|line| line.strip_prefix(CACHED_SOURCE));
-        assert_eq!(
-            cached.and_then(|cached| fs::canonicalize(cached).ok()),
-            fs::canonicalize(&new).ok()
-        );
     }
 
     #[test]

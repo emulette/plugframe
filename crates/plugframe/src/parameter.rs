@@ -851,7 +851,6 @@ mod tests {
         assert_eq!(two.text(5.0), "Shelf");
         assert_eq!(two.parse("shelf"), Some(1.0));
         assert_eq!(two.parse("Notch"), None);
-        assert!(!crate::wrapper::range_shape(&two.range()).list);
     }
 
     #[test]

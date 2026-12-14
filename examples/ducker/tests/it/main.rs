@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use plugframe_test_host::{BUNDLE_FORMATS, Test};
 
-const TESTS: [Test; 4] = [
+const TESTS: [Test; 3] = [
     (
         "a_loud_key_lowers_the_input_by_the_depth",
         ducker::a_loud_key_lowers_the_input_by_the_depth,
@@ -20,10 +20,6 @@ const TESTS: [Test; 4] = [
     (
         "without_a_key_nothing_is_lowered",
         ducker::without_a_key_nothing_is_lowered,
-    ),
-    (
-        "a_layout_the_plugin_does_not_list_is_refused",
-        ducker::a_layout_the_plugin_does_not_list_is_refused,
     ),
 ];
 

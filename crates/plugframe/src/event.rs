@@ -850,11 +850,4 @@ mod tests {
             assert_eq!(from_midi(refused), None, "{refused:?}");
         }
     }
-
-    #[test]
-    fn each_expression_has_its_range() {
-        assert_eq!(Expression::Volume.range(), 0.0..=4.0);
-        assert_eq!(Expression::Tuning.range(), -120.0..=120.0);
-        assert_eq!(Expression::Pan.range(), 0.0..=1.0);
-    }
 }

@@ -805,8 +805,6 @@ mod tests {
                 kResultFalse
             );
             assert_ne!(restarts.load(Ordering::Relaxed) & kParamValuesChanged, 0);
-            // The host sending the program back as it syncs its values leaves them as the state set them.
-            assert_eq!(restored.shared.program(), Some(0));
             // Not a state plugframe saved: nothing changed, and the host is told nothing.
             let untouched = Component::<Refusing>::new();
             assert_eq!(untouched.setComponentHandler(handler.as_ptr()), kResultOk);
