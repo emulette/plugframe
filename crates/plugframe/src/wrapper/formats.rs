@@ -56,9 +56,12 @@ pub fn range_shape(range: &Range) -> RangeShape {
             logarithmic: true,
             ..RangeShape::default()
         },
-        Range::Linear { .. } | Range::Skewed { .. } | Range::Steps { .. } | Range::Tapered(_) => {
-            RangeShape::default()
-        }
+        // Steps, not a list, so that a host's menu lists no slot left for later choices.
+        Range::Linear { .. }
+        | Range::Skewed { .. }
+        | Range::Steps { .. }
+        | Range::SlottedChoice { .. }
+        | Range::Tapered(_) => RangeShape::default(),
     }
 }
 

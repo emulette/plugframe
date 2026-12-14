@@ -43,6 +43,16 @@ pub enum Range {
     Toggle,
     /// One of the choices, by index, shown by its label.
     Choice(&'static [&'static str]),
+    /// One of the choices, by index, shown by its label, in a range of `slots` values, so that choices added later in
+    /// the slots left move no saved value or automation of the earlier ones: a value is `index / (slots - 1)` of the
+    /// way. Hosts show it as steps, not a list, so the slots left show in no host's menu; a value a host sets in one
+    /// reads as the last choice. Fewer slots than choices, or no choice, do not build.
+    SlottedChoice {
+        /// The choices' labels, in the order of their values.
+        labels: &'static [&'static str],
+        /// How many values the range has, the choices' and those left for later ones.
+        slots: u32,
+    },
     /// Any value along a taper of the plugin's own: functions or segments of their own scales, −∞ at the least, and a
     /// value of its own name at the most.
     Tapered(Taper),
@@ -531,6 +541,7 @@ impl Parameter {
             Range::Steps { min, max } => max.abs_diff(min),
             Range::Toggle => 1,
             Range::Choice(labels) => labels.len().saturating_sub(1) as u32,
+            Range::SlottedChoice { slots, .. } => slots.saturating_sub(1),
         }
     }
 
@@ -559,7 +570,9 @@ impl Parameter {
             | Range::Skewed { min, max, .. }
             | Range::Tapered(Taper { min, max, .. }) => (min, max),
             Range::Steps { min, max } => (f64::from(min), f64::from(max)),
-            Range::Toggle | Range::Choice(_) => (0.0, f64::from(self.step_count())),
+            Range::Toggle | Range::Choice(_) | Range::SlottedChoice { .. } => {
+                (0.0, f64::from(self.step_count()))
+            }
         }
     }
 
@@ -580,6 +593,9 @@ impl Parameter {
             Range::Steps { .. } | Range::Toggle | Range::Choice(_) => {
                 (min + normalized * (max - min)).round()
             }
+            Range::SlottedChoice { labels, .. } => (min + normalized * (max - min))
+                .round()
+                .min(last_choice(labels)),
         }
     }
 
@@ -598,6 +614,9 @@ impl Parameter {
         }
         let plain = match self.range {
             Range::Steps { .. } | Range::Toggle | Range::Choice(_) => plain.clamp(min, max).round(),
+            Range::SlottedChoice { labels, .. } => {
+                plain.clamp(min, max.min(last_choice(labels))).round()
+            }
             Range::Linear { .. }
             | Range::Logarithmic { .. }
             | Range::Skewed { .. }
@@ -630,9 +649,10 @@ impl Parameter {
             Range::Skewed { factor, .. } => ((plain - min) / (max - min)).powf(factor),
             Range::Linear { .. } => (plain - min) / (max - min),
             Range::Tapered(taper) => taper.normalized(plain),
-            Range::Steps { .. } | Range::Toggle | Range::Choice(_) => {
-                (plain.round() - min) / (max - min)
-            }
+            Range::Steps { .. }
+            | Range::Toggle
+            | Range::Choice(_)
+            | Range::SlottedChoice { .. } => (plain.round() - min) / (max - min),
         }
     }
 
@@ -661,7 +681,7 @@ impl Parameter {
             Range::Steps { .. } => decimal_text(plain, 0),
             Range::Toggle if plain >= 0.5 => ON.to_owned(),
             Range::Toggle => OFF.to_owned(),
-            Range::Choice(labels) => labels
+            Range::Choice(labels) | Range::SlottedChoice { labels, .. } => labels
                 .get(plain as usize)
                 .map_or_else(String::new, |label| (*label).to_owned()),
         }
@@ -699,7 +719,7 @@ impl Parameter {
             Range::Toggle if text.eq_ignore_ascii_case(ON) => Some(1.0),
             Range::Toggle if text.eq_ignore_ascii_case(OFF) => Some(0.0),
             Range::Toggle => None,
-            Range::Choice(labels) => labels
+            Range::Choice(labels) | Range::SlottedChoice { labels, .. } => labels
                 .iter()
                 .position(|label| label.eq_ignore_ascii_case(text))
                 .map(|index| index as f64),
@@ -743,6 +763,11 @@ fn reads_negative_infinity(text: &str) -> bool {
 
 /// `plain` to `decimals` decimals, a value that rounds to 0 without the minus sign Rust's formatting keeps from a value
 /// just below 0, or from -0.
+/// The value of the last of a slotted choice's `labels`: a value in a slot past it reads as it.
+fn last_choice(labels: &[&str]) -> f64 {
+    labels.len().saturating_sub(1) as f64
+}
+
 fn decimal_text(plain: f64, decimals: usize) -> String {
     let text = format!("{plain:.decimals$}");
     match text.strip_prefix('-') {
@@ -799,6 +824,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_slotted_choice_keeps_its_choices_values_as_choices_are_added() {
+        let shape = |labels| {
+            Parameter::new(
+                "shape",
+                "Shape",
+                Range::SlottedChoice { labels, slots: 24 },
+                0.0,
+            )
+        };
+        let two = shape(&["Bell", "Shelf"]);
+        let three = shape(&["Bell", "Shelf", "Notch"]);
+        assert_eq!(two.step_count(), 23);
+        assert_eq!(two.bounds(), (0.0, 23.0));
+        assert_eq!(two.normalized(1.0), 1.0 / 23.0);
+        assert_eq!(two.normalized(1.0), three.normalized(1.0));
+        assert_eq!(three.plain(2.0 / 23.0), 2.0);
+        // A value in a slot left for later choices reads as the last choice.
+        assert_eq!(two.plain(5.0 / 23.0), 1.0);
+        assert_eq!(two.normalized(5.0), two.normalized(1.0));
+        assert_eq!(two.text(5.0), "Shelf");
+        assert_eq!(two.parse("shelf"), Some(1.0));
+        assert_eq!(two.parse("Notch"), None);
+        assert!(!crate::wrapper::range_shape(&two.range()).list);
     }
 
     #[test]

@@ -35,7 +35,7 @@ impl Kind {
             | Range::Tapered(_) => Kind::Continuous,
             Range::Steps { .. } => Kind::Steps,
             Range::Toggle => Kind::Toggle,
-            Range::Choice(_) => Kind::Choice,
+            Range::Choice(_) | Range::SlottedChoice { .. } => Kind::Choice,
         }
     }
 }

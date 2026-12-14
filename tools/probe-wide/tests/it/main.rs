@@ -37,6 +37,10 @@ const TESTS: &[Test] = &[
         wide::a_saved_state_brings_many_parameters_back,
     ),
     (
+        "a_slotted_choice_spans_its_slots_and_reads_one_left_as_its_last_choice",
+        wide::a_slotted_choice_spans_its_slots_and_reads_one_left_as_its_last_choice,
+    ),
+    (
         "automation_within_a_block_takes_effect_at_its_frame",
         wide::automation_within_a_block_takes_effect_at_its_frame,
     ),

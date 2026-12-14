@@ -197,13 +197,56 @@ pub fn every_parameter_is_listed_in_its_group(format: Format) {
     }
 }
 
-/// A value of `index`'s own, on a parameter's steps where it has them.
+/// A value of `index`'s own, on a parameter's steps where it has them, and one of a slotted choice's choices.
 fn distinct(index: usize) -> f64 {
     let parameter = &ProbeWide::PARAMETERS[index];
     let wanted = (index % 97) as f64 / 97.0;
     match parameter.step_count() {
         0 => wanted,
-        steps => (wanted * f64::from(steps)).round() / f64::from(steps),
+        steps => parameter
+            .normalized(parameter.plain((wanted * f64::from(steps)).round() / f64::from(steps))),
+    }
+}
+
+/// A band's Type, a choice of 6 in 24 slots.
+const TYPE: usize = 1;
+
+pub fn a_slotted_choice_spans_its_slots_and_reads_one_left_as_its_last_choice(format: Format) {
+    let mut plugin = Hosted::with_buses(&BUNDLE, format, Layout::Stereo, Layout::Stereo);
+    let kind = band(0, TYPE);
+    let id = u64::from(kind.numeric_id());
+    let details = plugin
+        .chain
+        .parameter_details(0, id)
+        .expect(errors::PLUGIN_LOADS);
+    // An AU parameter has steps only as a list of names; a slotted choice is a range of whole values.
+    #[cfg(target_os = "macos")]
+    let steps = if matches!(format, Format::Au) {
+        0
+    } else {
+        kind.step_count()
+    };
+    #[cfg(not(target_os = "macos"))]
+    let steps = kind.step_count();
+    assert_eq!(details.info.step_count, steps);
+    // A choice's value is its index of the 23 steps, whatever choices come after it.
+    for plain in [1.0, 5.0] {
+        let normalized = plugin
+            .chain
+            .parameter_to_normalized(0, id, plain)
+            .expect(errors::PARAMETER_TEXT);
+        assert!(
+            (normalized - plain / 23.0).abs() < 1e-9,
+            "{plain}: {normalized}"
+        );
+    }
+    // The last choice, and a slot left for later choices as automation reaches it, which reads as the last choice.
+    for (step, expected) in [(1.0, "Low Shelf"), (5.0, "Notch"), (9.0, "Notch")] {
+        let text = plugin
+            .chain
+            .parameter_text(0, id, step / 23.0)
+            .expect(errors::PARAMETER_TEXT);
+        assert_eq!(text, expected, "{step}");
     }
 }
 

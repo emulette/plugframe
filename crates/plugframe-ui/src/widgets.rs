@@ -46,7 +46,9 @@ pub fn choice<S: 'static>(ui: &mut Ui, frame: &mut Frame<'_, S>, param: Param<us
         parameter.text(current as f64)
     ));
     if response.clicked() {
+        // The values a choice takes back as themselves: a slotted choice's slots left for later choices are none.
         let items = (0..=parameter.step_count() as usize)
+            .filter(|&index| parameter.plain(parameter.normalized(index as f64)) == index as f64)
             .map(|index| Item::choice(parameter.text(index as f64), index == current, index))
             .collect();
         frame.menu(response.rect, items, move |chosen, _: &mut S, context| {

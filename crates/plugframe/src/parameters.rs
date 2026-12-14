@@ -33,6 +33,9 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
             Range::Skewed { min, max, factor } => min < max && factor > 0.0,
             Range::Steps { min, max } => min < max,
             Range::Toggle | Range::Choice(_) => true,
+            Range::SlottedChoice { labels, slots } => {
+                !labels.is_empty() && labels.len() <= slots as usize
+            }
             Range::Tapered(taper) => taper.maps(),
         };
         if !range_maps {
@@ -385,6 +388,50 @@ mod tests {
     fn a_range_that_cannot_map_before_a_shared_id_fails_the_check_for_its_range() {
         let unmapped = Parameter::new("steps", "Steps", Range::Steps { min: 1, max: 1 }, 1.0);
         checked(&[toggle("a"), unmapped, toggle("b"), toggle("b")]);
+    }
+
+    #[test]
+    fn a_slotted_choice_of_no_more_choices_than_slots_passes_the_check() {
+        let slotted = |labels, slots| {
+            Parameter::new(
+                "shape",
+                "Shape",
+                Range::SlottedChoice { labels, slots },
+                0.0,
+            )
+        };
+        checked(&[slotted(&["Bell", "Shelf"], 2)]);
+        checked(&[slotted(&["Bell", "Shelf"], 24)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot map")]
+    fn a_slotted_choice_of_more_choices_than_slots_fails_the_check() {
+        let slotted = Parameter::new(
+            "shape",
+            "Shape",
+            Range::SlottedChoice {
+                labels: &["Bell", "Shelf", "Notch"],
+                slots: 2,
+            },
+            0.0,
+        );
+        checked(&[slotted]);
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot map")]
+    fn a_slotted_choice_of_no_choice_fails_the_check() {
+        let slotted = Parameter::new(
+            "shape",
+            "Shape",
+            Range::SlottedChoice {
+                labels: &[],
+                slots: 4,
+            },
+            0.0,
+        );
+        checked(&[slotted]);
     }
 
     #[test]

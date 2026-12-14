@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `Plugin::DEFAULT_BUSES` names the pair of main layouts a host that does not choose one starts the plugin in, as REAPER does in CLAP: a surround plugin can start in surround, and one without stereo in another layout than its first. A pair the plugin does not take does not build.
+- `Range::SlottedChoice` is a choice in a set count of slots, so that choices added in a later version move no saved value or automation of the earlier ones. Hosts show it as steps rather than a list, so the slots left show in no menu, and a value a host sets in one reads as the last choice.
 
 ### Changed
 

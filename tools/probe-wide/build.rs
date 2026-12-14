@@ -21,7 +21,7 @@ const BAND: [(&str, &str, &str, &str, &str); 20] = [
     (
         "type",
         "Type",
-        r#"Range::Choice(&["Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch"])"#,
+        r#"Range::SlottedChoice { labels: &["Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch"], slots: 24 }"#,
         "0.0",
         "",
     ),
