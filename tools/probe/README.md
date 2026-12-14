@@ -8,22 +8,21 @@ It is a gain with a lookahead that changes the latency, in every layout plugfram
 parameter that silences every channel but the one that feeds the speaker it names; a key input that its Key parameter
 set to Listen plays in place of the input (a mono key on every channel, no key as silence); a stereo auxiliary output,
 Send, that carries its stereo auxiliary input, Return, where the host gives one, and the main input otherwise (a mono
-input on both channels), delayed by the lookahead and not changed by the gain; a frequency that changes
-nothing of the sound, on a logarithmic range finer than a control surface's knob steps; Fine Steps, 4,097 whole values,
-more than a control surface takes; a Threshold that changes nothing of the sound either, a level along a taper of
-segments, −∞ at its least and Auto at its most; an Echo that repeats the output 50 ms later at half its level, which is
-its tail; a Measure that stands for a measurement the processor makes, adding 32 samples to the latency and telling the host so from
-the audio thread; each parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps and
-Threshold, which share one; factory presets, one AudioSuite plugin that both processes the
-clips and notes each clip's peak, an editor with zoom, resize limits and presets, and a panel of what the processor last
-saw: the sample rate, the latency, the bypass, the layout and the speaker each channel feeds, the key, the transport,
-the musical position, the time signature, the loop and the timecode. A project keeps the editor's zoom, which it opens
-at; the process mode and the transport the processor last saw, which the bundle tests read; and the Name field's text, a
-setting, which the plugin tells the host of as it changes; the editor shows the size that fits the screen and asks for
-no more, and whether the host last refused its size or the user dragged it; its Name field takes typing, an input
-method's included, and logs its text as it changes; its About button opens a window beside the host's, its Panel button
-a panel over the editor that takes the keys, and its Menu button a menu of its own in popups outside the editor, with a
-submenu.
+input on both channels), delayed by the lookahead and not changed by the gain; a frequency that changes nothing of the
+sound, on a logarithmic range finer than a control surface's knob steps; Fine Steps, 4,097 whole values, more than a
+control surface takes; a Threshold that changes nothing of the sound either, a level along a taper of segments, −∞ at
+its least and Auto at its most; an Echo that repeats the output 50 ms later at half its level, which is its tail; a
+Measure that stands for a measurement the processor makes, adding 32 samples to the latency and telling the host so from
+the audio thread; each parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps and Threshold,
+which share one; factory presets, one AudioSuite plugin that both processes the clips and notes each clip's peak, an
+editor with zoom, resize limits and presets, and a panel of what the processor last saw: the sample rate, the latency,
+the bypass, the layout and the speaker each channel feeds, the key, the transport, the musical position, the time
+signature, the loop and the timecode. A project keeps the editor's zoom, which it opens at; the process mode and the
+transport the processor last saw, which the bundle tests read; and the Name field's text, a setting, which the plugin
+tells the host of as it changes; the editor shows the size that fits the screen and asks for no more, and whether the
+host last refused its size or the user dragged it; its Name field takes typing, an input method's included, and logs its
+text as it changes; its About button opens a window beside the host's, its Panel button a panel over the editor that
+takes the keys, and its Menu button a menu of its own in popups outside the editor, with a submenu.
 
 ## Building
 
@@ -60,21 +59,14 @@ Every host:
 - Key: route a track to the probe's sidechain (REAPER: the key's pins, after as many as the track has channels, 3 and 4
   on a stereo track; Logic: the Side Chain menu; Pro Tools: the key input, mono) and set Key to Listen: the output is
   that track, delayed by the lookahead, and the panel shows "Key: mono" or "Key: stereo"; with no key routed Listen is
-  silent, and the panel shows "Key: none" where the host gives no key (VST3 hosts that turn the bus off, Pro Tools) or
-  the key's layout where it gives silence (a CLAP host that keeps the port on). Logic, with the Side Chain menu at
-  None, gives the track's own input as the key: Listen plays the track, and the panel shows its layout.
+  silent, and the panel shows "Key: none" where the host gives no key, or the key's layout where it gives silence.
 - Send and Return: route the probe's Send to another track (REAPER: the output pins after the main ones; Pro Tools: the
   track's input menu, under plug-in): that track plays the probe's input, at its level before the gain, where the host
-  gives no Return (REAPER's VST3 on a 4-channel track), and is silent where it gives Return silent with nothing routed
-  to it (REAPER's VST3 on a track with channels for it, its CLAP on any). Route a third track to Return as well (REAPER:
-  the input pins after the key's, 5 and 6 on a stereo track; Pro Tools has no Return): Send plays that track instead.
-  Bypassed, Send is silent. Logic routes neither: no track takes a plug-in's output as its input, and the Side Chain
-  menu feeds the key alone. Cubase offers Return as a side-chain input of its own, beside the key, but no track takes an
-  insert's Send.
+  gives no Return, and is silent where the host gives Return silent with nothing routed to it. Route a third track to
+  Return as well (REAPER: the input pins after the key's, 5 and 6 on a stereo track; Pro Tools has no Return): Send
+  plays that track instead. Bypassed, Send is silent.
 - Layouts: on a track of each surround layout the host offers, the panel shows the layout and its speakers, and Solo set
-  to each of them leaves only that speaker sounding, on the host's meter for it: REAPER's VST3 on 6-, 8- and
-  12-channel tracks (5.1, 7.1 and 7.1.4; its CLAP stays stereo); Logic's AU in quad, 5.1, 7.1 and the Atmos formats up
-  to 7.1.4, its 7.x sides and rears in place; Pro Tools' multichannel insert on 5.1, 7.1, 5.1.2, 7.1.4 and 9.1.6 tracks.
+  to each of them leaves only that speaker sounding, on the host's meter for it.
 - Input method: in the Name field, an input method's text shows in the field as it is composed, its candidates under the
   field: the Korean input method's 한글, Backspace in a syllable, Enter or an arrow key after one, and Hanja's candidates;
   the Japanese input method's にほん converted to 日本; Microsoft Pinyin's ceshi chosen as 测试. A click outside the field
@@ -82,8 +74,8 @@ Every host:
   ce'shi. Text sent as characters of their own, as the touch keyboard's emoji and symbols, shows in the field too.
 - Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature
   follow it where the host gives them.
-- Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering
-  at 100% first (REAPER's VST3 and CLAP, Logic's AU; Pro Tools Developer does not save a session).
+- Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering at
+  100% first.
 - About: the About button opens a window to the right of the host's window, as large as the editor's zoom makes it (at
   150%, half again its size at 100%), its top along it (to its left where the right has no room, on the screen either
   way), in front of it; clicking it again brings that window to the front; closed by its own button, or by a click in it
@@ -97,24 +89,19 @@ Every host:
 - Resize: dragging the editor's bottom right grip, or its right or bottom edge, resizes it between its size at 100% and
   three times it, keeping its proportions, and the editor draws larger as it grows; at every zoom the grip is in the
   window's corner and the edges are the window's, and a drag of the right edge alone or the bottom edge alone grows the
-  editor: its zoom follows its size (Logic's AU and Pro Tools' AAX too, which have no window edges that resize it).
-  REAPER's AU window's edges do not resize the editor either; its grip and its own edges do, and so do the Size row's
-  100%, 150% and 200%. REAPER's window around a VST3 or CLAP editor keeps neither the proportions nor the least size:
-  widened, it leaves room beside the editor; shrunk below the least size, it cuts the VST3 editor, and the CLAP editor
-  on Windows, while on macOS it draws the CLAP editor smaller, below its least zoom.
+  editor: its zoom follows its size.
 - Fit: on a small screen (Windows at 200%, a 1366 by 768 screen), 200% asks for no more than the panel's fit, and the
   editor stays on the screen. With the host's window moved to the screen's right half, the fit is what is left from
   its top left corner to the screen's right and bottom edges, and 200% stays on the screen.
-- AU window: in Logic and REAPER the editor fills its window as it opens and each time it opens again, rather than
-  staying smaller in the window's bottom left corner.
+- AU window: in Logic and REAPER the editor fills its window as it opens and each time it opens again.
 - Sizes: 100%, 150% and 200% ask for the editor's size at 100% times that, fitted to the screen in its proportions;
   the size chosen lights while the editor is at it.
 - Size answer: a drag of the editor's or the window's edges shows "dragged"; a size the host refuses shows "refused",
   and the editor keeps its size; a size the host takes but gives another for, as one that fits it to the screen, shows
   "given another by the host".
-- Keys: with the Panel open, Esc closes it and the host does nothing with it (REAPER keeps its FX window open), and the
-  panel shows the keys pressed and the text typed apart, which the log has too; with it closed, the space bar reaches
-  the host. On Windows, after a click in the host's window and one back in the panel, Esc still closes it.
+- Keys: with the Panel open, Esc closes it and the host does nothing with it, and the panel shows the keys pressed and
+  the text typed apart, which the log has too; with it closed, the space bar reaches the host. On Windows, after a click
+  in the host's window and one back in the panel, Esc still closes it.
 - Editor's edits recorded: with the track's automation in Touch or Latch, playing, turn Move Gain on with the editor
   open; the editor moves the gain from -12 dB to 0 dB each second, and the host records it in the gain's envelope, the
   knob not snapping back to the envelope while it moves.
@@ -127,8 +114,8 @@ Pro Tools (AAX, Pro Tools Developer):
   editor stays at 150% and bypassed, and Compare stays dark. Paste settings onto another insert and duplicate the track:
   their editors open at the zoom copied.
 - AudioSuite: the AudioSuite menu lists one plugframe Probe, with Analyze and Render. At each lookahead, Render renders
-  the same as the insert, aligned, without a gap every 1024 samples; the log names its instance's role AudioSuite and
-  its processing Offline, while an insert's processing is Realtime.
+  the same as the insert, aligned; the log names its instance's role AudioSuite and its processing Offline, while an
+  insert's processing is Realtime.
 - Analysis: Analyze shows the last clip's peak in the editor, and sets the AudioSuite plugin's gain to the one that
   would bring that peak to -6 dBFS, which its window shows. The log's "analysis run ended on thread" names the thread
   "context outside the editor given on thread" does, the main thread, or the analysis may not set parameters there. A
@@ -161,10 +148,9 @@ Logic Pro (AU):
 - The preset menu lists Quiet and Look ahead, and choosing one sets the parameters.
 - The panel's beats and bar follow the playhead.
 - Value text: the generic view shows the gain as "-6.0 dB" and the frequency in Hz, the unit once.
-- Tail: with Echo on, the sound a bounce renders (Bounce in Place, Include Audio Tail) ends 50 ms later; the file is as
-  long either way.
-- A lookahead changed during playback breaks the null until playback starts again: Logic compensates a new latency
-  only then, though the probe has it at once (its log shows the processing set up with it).
+- Tail: with Echo on, the sound a bounce renders (Bounce in Place, Include Audio Tail) ends 50 ms later.
+- Latency change: change the lookahead during playback; the log shows the processing set up with the new latency at
+  once.
 
 REAPER (VST3 and CLAP):
 
@@ -174,8 +160,7 @@ REAPER (VST3 and CLAP):
 - Measure: turning Measure on adds 32 samples to the plugin's delay compensation, in VST3 and CLAP; in CLAP, from the
   editor or automation, it restarts the plugin once, and dragging the lookahead's control without changing its value
   restarts nothing.
-- Factory presets: the VST3 preset menu lists Quiet and Look ahead, and choosing one sets the parameters (REAPER has no
-  CLAP preset discovery).
+- Factory presets: the VST3 preset menu lists Quiet and Look ahead, and choosing one sets the parameters.
 - Reopen a preset: choose Look ahead, change the gain, save the project and open it again; the gain is as changed.
 - The editor's preset: choose Quiet in REAPER's VST3 preset menu, then Look ahead in the editor's Presets menu; REAPER's
   menu shows Look ahead, and choosing Quiet there sets it again.

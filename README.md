@@ -68,20 +68,20 @@ What the formats and hosts leave out:
   AudioSuite plugin. Pro Tools does not compensate a MIDI effect's latency: what follows it on the track plays late by
   that much, though the plugin reports it. The manifest describes a version for each layout the same in and out, or out
   alone: a pair of another layout in than out, as mono in and stereo out, has no AAX version.
-- Audio Unit: an instrument that takes a key input takes it on its only input element, which auval has not checked.
+- Audio Unit: an instrument that takes a key input takes it on its only input element.
 - Auxiliary buses: Pro Tools has no auxiliary inputs, and takes only mono and stereo auxiliary outputs, as auxiliary
   output stems, on an insert and not in AudioSuite; a plugin with auxiliary outputs never runs in multi-mono. The host
   decides whether it gives an auxiliary bus: a VST3 host turns one on once the user routes it, and a CLAP host may turn
-  one off. A CLAP host that tries random port configurations, as clap-validator does, finds few that keep each
-  auxiliary port in its layout.
+  one off. Each auxiliary port keeps its one layout, so a CLAP host that tries random port configurations finds few the
+  plugin takes.
 
 Hosts ask for surround layouts their own way:
 
 - REAPER asks a VST3 plugin for one layout after another up to its track's channels, and keeps the last it takes; it
   keeps a CLAP plugin in the layout it starts in, stereo where the plugin takes it: in REAPER, use the VST3 for
-  surround. Its VST3 asks for 7.1 on 8 channels and 7.1.2 on 10, never for LCR, 5.1.2, 5.1.4 or 9.1.6.
+  surround.
 - Logic offers a plugin's surround versions on a surround track only, in its project's surround format: quad, 5.1, 7.1
-  and the Atmos formats up to 7.1.4, and none in LCRS or 6.1.
+  and the Atmos formats up to 7.1.4.
 - Pro Tools lists the version for its track's format. A processing AudioSuite plugin processes a surround clip in its
   layout in multi-input mode; the default, mono mode, processes each channel in mono. An analysis AudioSuite plugin
   knows only how many channels a clip has, and takes it in the first of the plugin's layouts with as many; it skips

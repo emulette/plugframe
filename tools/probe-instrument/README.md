@@ -6,12 +6,12 @@ Shape plays each note as a sine at the note's pitch, or as a level that tells a 
 velocity times `(key + tuning + 1) / 128`. Each note's volume and tuning expressions shape it, and its Gain all of it,
 from the frame each comes at. It takes a key, mono or stereo, which its Key set to Listen adds to the output. Its state
 holds a level that multiplies the output. Its factory preset Soft plays levels at -18 dB and halves the level through
-the bytes it keeps beside its values. The probe refuses a state saved while its Mark is on, before a parameter is
-set; Mark is not automatable. Two MIDI controllers stand for what
-changes an instrument outside its editor, each turned on by a change to 64 or more from less: controller 85, Remote,
-sets the Gain to -3 dB as an edit the host is told of, a begin, a value and an end, and controller 86, Quiet, sets the
-state's level to a quarter and tells the host the state changed. They are controllers, not parameters, so that a host
-that sets the parameters, whether it processes or not, reads the values it set.
+the bytes it keeps beside its values. The probe refuses a state saved while its Mark is on, before a parameter is set;
+Mark is not automatable. Two MIDI controllers stand for what changes an instrument outside its editor, each turned on by
+a change to 64 or more from less: controller 85, Remote, sets the Gain to -3 dB as an edit the host is told of, a begin,
+a value and an end, and controller 86, Quiet, sets the state's level to a quarter and tells the host the state changed.
+They are controllers, not parameters, so that a host that sets the parameters, whether it processes or not, reads the
+values it set.
 
 ## Building
 
@@ -59,7 +59,5 @@ once every note has ended.
 Bitwig Studio (CLAP): a note's pitch expression from the note editor bends that note alone; a note off of its id alone
 ends it.
 
-plughost addresses each CLAP note event by its port, channel and key, sends no choke and reads no process status, so
-only these hosts show the all-notes-off, the choke, the note off of an id alone and the sleep. plughost bypasses no AU
-instrument and hears of no AU refusing a state, so only an AU host shows the AU's Bypass and that it refuses Mark's
-state.
+Only these hosts check the all-notes-off, the choke, the note off of an id alone and the sleep; only an AU host checks
+the AU's Bypass and that it refuses Mark's state.

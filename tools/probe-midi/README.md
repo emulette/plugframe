@@ -15,8 +15,8 @@ cargo plugframe au -p plugframe-probe-midi         # macOS: plugframe Probe MIDI
 cargo plugframe aax -p plugframe-probe-midi        # with AAX_SDK_DIR: plugframe Probe MIDI.aaxplugin
 ```
 
-`plughost check` checks its VST3 and CLAP plugins by the events they send, and cannot check its AU: it asks for a main
-audio input, which a MIDI processor (aumi) lacks. Its bundle tests play it through plughost too.
+`plughost check` checks its VST3 and CLAP plugins by the events they send, and its bundle tests play it through
+plughost.
 
 ## Checks in a DAW
 
@@ -27,8 +27,8 @@ Every host:
 
 - Transpose: at +12 a held note sounds an octave up, and its note off ends it even when Transpose changes while it is
   held.
-- Delay: at 64 and 256 samples, the instrument after the probe stays aligned with the other tracks: the host
-  compensates the latency, and changing Delay during playback changes it. Pro Tools does not (below).
+- Delay: at 64 and 256 samples, the probe reports that latency, and changing Delay during playback reports the new one;
+  a host that compensates a MIDI plugin's latency keeps the instrument after the probe aligned with the other tracks.
 - Echo: each note sounds again 32 samples later, an octave up and softer; a note held while Echo is turned on or off
   ends with its echo, or without one, as it started.
 - Pass-through: the modulation wheel, pitch bend, channel pressure and sustain reach the instrument after the probe, at
@@ -37,12 +37,10 @@ Every host:
   pass untransposed.
 
 Pro Tools (AAX): the probe is a MIDI plugin on an instrument track's insert or its own; the instrument track after it
-plays what it sends. No AudioSuite and no multi-mono. Pro Tools does not compensate a MIDI plugin's latency: at a
-Delay of 256 the instrument after the probe sounds 256 samples late, and the track's delay (dly) shows 0.
+plays what it sends. No AudioSuite and no multi-mono.
 
 Logic Pro (AU): the probe is in the MIDI FX slot; its output plays the track's instrument.
 
 REAPER (VST3 and CLAP): on a track before an instrument, with the probe's MIDI output going to the track.
 
-Cubase (VST3): the probe is a MIDI insert's VST3 plugin; program changes do not reach it, as Cubase gives a plugin
-none in VST3.
+Cubase (VST3): the probe is a MIDI insert's VST3 plugin.
