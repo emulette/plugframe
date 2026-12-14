@@ -333,9 +333,14 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 		if (!plugframe_parameter_info(mPlugin, static_cast<uint32_t>(index)).in_presets)
 			FilterParameterIDOnSave(mIds[index].c_str());
 	}
-	mParameterManager.AddParameter(new AAX_CParameter<bool>(cDefaultMasterBypassID, AAX_CString("Master Bypass"),
-	                                                        false, AAX_CBinaryTaperDelegate<bool>(),
-	                                                        AAX_CBinaryDisplayDelegate<bool>("Off", "On"), true));
+	AAX_IParameter* bypass = new AAX_CParameter<bool>(cDefaultMasterBypassID, AAX_CString("Master Bypass"), false,
+	                                                  AAX_CBinaryTaperDelegate<bool>(),
+	                                                  AAX_CBinaryDisplayDelegate<bool>("Off", "On"), true);
+	// A switch, which Pro Tools automates in steps: left continuous, its automation ramps between breakpoints and
+	// bypasses from the first value above off.
+	bypass->SetNumberOfSteps(2);
+	bypass->SetType(AAX_eParameterType_Discrete);
+	mParameterManager.AddParameter(bypass);
 	// The bypass reaches the processing with the audio it applies to, through RenderAudio.
 	AddSynchronizedParameter(*mParameterManager.GetParameterByID(cDefaultMasterBypassID));
 

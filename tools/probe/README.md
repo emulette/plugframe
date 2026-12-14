@@ -108,7 +108,8 @@ Every host:
 
 Pro Tools (AAX, Pro Tools Developer):
 
-- Bypass: automate the master bypass; the switch lands on the buffer it is drawn at, not a buffer or more later.
+- Bypass: automate the master bypass and an Avid plug-in's at the same place; the lane draws steps, and the switch
+  lands where the Avid plug-in's does, on the first buffer starting at or after the step, not a buffer or more later.
 - Compare: change the gain after saving a setting; Compare lights, and goes dark when the gain is back.
 - Presets: at 150% and bypassed, open a .tfx preset saved at 100% and not bypassed; the gain is the preset's, the
   editor stays at 150% and bypassed, and Compare stays dark. Paste settings onto another insert and duplicate the track:
