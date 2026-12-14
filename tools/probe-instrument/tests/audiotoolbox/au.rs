@@ -3,13 +3,12 @@
 use std::ffi::c_void;
 use std::process::ExitCode;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use plugframe_probe_instrument::QUIET_CONTROLLER;
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
-    self, AudioUnit, AudioUnitAddPropertyListener, CFRunLoopRunInMode, Component, GLOBAL_SCOPE,
-    MusicDeviceMIDIEvent, OsStatus, Test, Unit, kCFRunLoopDefaultMode,
+    self, AudioUnit, AudioUnitAddPropertyListener, Component, GLOBAL_SCOPE, MusicDeviceMIDIEvent,
+    OsStatus, Test, Unit, run_main_until,
 };
 
 use super::errors;
@@ -97,13 +96,11 @@ fn a_changed_state_is_told_as_the_class_info_and_the_present_preset_changing(com
     };
     assert_eq!(status, 0, "{}", errors::MIDI_TAKEN);
     assert_eq!(unit.render(), 0, "{}", errors::RENDERS);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut told = Vec::new();
-    while Instant::now() < deadline && !told.contains(&PRESENT_PRESET) {
-        // SAFETY: on the main thread, whose run loop this is.
-        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 0) };
-        told = TOLD.lock().map(|told| told.clone()).unwrap_or_default();
-    }
+    let told = run_main_until(|| {
+        let told = TOLD.lock().map(|told| told.clone()).unwrap_or_default();
+        told.contains(&PRESENT_PRESET).then_some(told)
+    })
+    .unwrap_or_else(|| TOLD.lock().map(|told| told.clone()).unwrap_or_default());
     assert_eq!(told, [CLASS_INFO, PRESENT_PRESET]);
 }
 

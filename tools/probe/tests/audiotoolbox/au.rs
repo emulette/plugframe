@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use plugframe::Plugin;
 use plugframe_probe::{ECHO, LOOKAHEAD, LOOKAHEAD_SAMPLES, Probe, echo_samples};
@@ -13,8 +13,8 @@ use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
     self, AudioComponentInstanceDispose, AudioComponentInstanceNew, AudioUnit,
     AudioUnitAddPropertyListener, AudioUnitInitialize, AudioUnitSetProperty, AudioUnitUninitialize,
-    CFRunLoopRunInMode, CFStringCreateWithCString, CfStringRef, Component, GLOBAL_SCOPE, OsStatus,
-    Test, UTF8, Unit, kCFRunLoopDefaultMode, pthread_main_np,
+    CFStringCreateWithCString, CfStringRef, Component, GLOBAL_SCOPE, OsStatus, Test, UTF8, Unit,
+    pthread_main_np, run_main_until,
 };
 
 use super::errors;
@@ -256,19 +256,14 @@ fn answers() -> Vec<bool> {
 }
 
 fn answered() -> Vec<bool> {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
+    run_main_until(|| {
         let answers = ANSWERED
             .lock()
             .map(|answers| answers.clone())
             .unwrap_or_default();
-        if !answers.is_empty() {
-            return answers;
-        }
-        // SAFETY: on the main thread, whose run loop this is.
-        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 0) };
-    }
-    Vec::new()
+        (!answers.is_empty()).then_some(answers)
+    })
+    .unwrap_or_default()
 }
 
 /// An initialized instance of the probe's AU, its listeners on the latency and the tail.
@@ -293,19 +288,13 @@ unsafe impl Send for Sent {}
 /// Runs the main thread's run loop, where the unit's timer tells the listeners, until a listener was told `property`
 /// at `seconds`, within 10 s; whether on the main thread.
 fn told_on_main(property: u32, seconds: f64) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        // SAFETY: on the main thread, whose run loop this is.
-        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 0) };
+    run_main_until(|| {
         let told = TOLD.lock().map(|told| told.clone()).unwrap_or_default();
-        if let Some(told) = told
-            .iter()
+        told.iter()
             .find(|told| told.property == property && (told.seconds - seconds).abs() < 1e-9)
-        {
-            return told.on_main;
-        }
-    }
-    panic!("{}: property {property} at {seconds} s", errors::NOT_TOLD);
+            .map(|told| told.on_main)
+    })
+    .unwrap_or_else(|| panic!("{}: property {property} at {seconds} s", errors::NOT_TOLD))
 }
 
 /// A CFString of `text`, which the caller releases.
@@ -525,15 +514,11 @@ fn a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread(comp
     })
     .join()
     .expect(errors::UNIT_DISPOSES);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let drops = loop {
+    let drops = run_main_until(|| {
         let drops = DROPS.lock().map(|drops| drops.clone()).unwrap_or_default();
-        if !drops.is_empty() || Instant::now() >= deadline {
-            break drops;
-        }
-        // SAFETY: on the main thread, whose run loop this is.
-        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 0) };
-    };
+        (!drops.is_empty()).then_some(drops)
+    })
+    .unwrap_or_default();
     // SAFETY: the observer was added above.
     unsafe {
         CFNotificationCenterRemoveObserver(

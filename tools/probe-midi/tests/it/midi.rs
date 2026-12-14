@@ -1,13 +1,10 @@
 //! The MIDI effect probe's transposing, passing on, delay, echo and bypass through each format.
 
-use std::thread;
-use std::time::{Duration, Instant};
-
 use plugframe::{Param, Parameter, Plugin};
 use plugframe_probe_midi::{DELAY, ECHO, ProbeMidi, TRANSPOSE};
 
 use plugframe_test_host::plughost::{Event, EventData, Events, Layout};
-use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, errors};
+use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, errors, eventually};
 
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Probe MIDI",
@@ -59,18 +56,6 @@ fn note_off(offset: usize, key: u8) -> (usize, Vec<u8>) {
 fn sent(plugin: &mut Hosted, played: &[Event<'static>]) -> Vec<(usize, Vec<u8>)> {
     let played = events(played);
     heard(&plugin.play_with(Play::new(LENGTH).events(&played)).events)
-}
-
-/// Polls until `poll` gives something, for up to 10 s.
-fn eventually<T>(what: &str, mut poll: impl FnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Some(polled) = poll() {
-            return polled;
-        }
-        assert!(Instant::now() < deadline, "{what}");
-        thread::sleep(Duration::from_millis(20));
-    }
 }
 
 /// The probe with its Delay set to 64 samples, the host told of the latency and prepared for it.

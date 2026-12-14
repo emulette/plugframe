@@ -3,12 +3,9 @@
 use plugframe::Plugin;
 use plugframe_example_synth::{ATTACK, BEND_RANGE, RELEASE, Synth, WAVEFORM};
 use plugframe_test_host::plughost::{
-    BlockContext, Chain, Event, EventData, Events, ExpressionKind, Layout, Note, NoteExpression,
-    Transport,
+    Event, EventData, Events, ExpressionKind, Layout, Note, NoteExpression,
 };
-use plugframe_test_host::{BLOCK, Bundle, Format, SAMPLE_RATE, errors, reference};
-
-use crate::bundles::instrument_chain;
+use plugframe_test_host::{Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE};
 
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Synth",
@@ -25,17 +22,16 @@ const A4: u8 = 69;
 
 /// The synth in a chain of its own, its output stereo and without an input, as an instrument track has it, playing a
 /// sine that rises in 1 ms.
-fn synth(format: Format) -> Chain {
-    let (mut chain, config) = instrument_chain(&[reference(&BUNDLE, format)], &[Layout::Stereo]);
-    chain.prepare_audio(&config).expect(errors::PLUGIN_LOADS);
-    set(&mut chain, format, WAVEFORM.index(), 0.0);
-    set(&mut chain, format, ATTACK.index(), 1.0);
-    chain
+fn synth(format: Format) -> Hosted {
+    let mut plugin = Hosted::chain(&[&BUNDLE], format, Layout::None, &[Layout::Stereo]);
+    set(&mut plugin, format, WAVEFORM.index(), 0.0);
+    set(&mut plugin, format, ATTACK.index(), 1.0);
+    plugin
 }
 
 /// Sets the parameter at `index` to its plain value `plain`: plughost's value is a VST3 parameter's normalized value,
 /// and a CLAP parameter's plain value's place between its least and its most.
-fn set(chain: &mut Chain, format: Format, index: usize, plain: f64) {
+fn set(plugin: &mut Hosted, format: Format, index: usize, plain: f64) {
     let parameter = &Synth::PARAMETERS[index];
     let value = match format {
         Format::Clap => {
@@ -44,38 +40,18 @@ fn set(chain: &mut Chain, format: Format, index: usize, plain: f64) {
         }
         _ => parameter.normalized(plain),
     };
-    chain
-        .set_parameter(0, u64::from(parameter.numeric_id()), value)
-        .expect(errors::PARAMETER_SETS);
+    plugin.set(parameter.numeric_id(), value);
 }
 
 /// Plays `length` frames with `events`, at their frames from the first; the stereo output's left and right.
-fn play(chain: &mut Chain, length: usize, events: &[Event<'static>]) -> [Vec<f32>; 2] {
-    let mut output = [Vec::with_capacity(length), Vec::with_capacity(length)];
-    let mut produced = Events::for_block();
-    for start in (0..length).step_by(BLOCK) {
-        let frames = BLOCK.min(length - start);
-        let block: Events = events
-            .iter()
-            .filter(|event| (start..start + frames).contains(&event.offset))
-            .map(|event| event.at(event.offset - start))
-            .collect();
-        let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
-        let context = BlockContext::new(frames).with_transport(Transport::new(start as i64, true));
-        chain
-            .process_audio_f32(
-                &context,
-                &[],
-                &mut [&mut left, &mut right],
-                &[],
-                &block,
-                &mut produced,
-            )
-            .expect(errors::PLUGIN_PROCESSES);
-        output[0].extend_from_slice(&left);
-        output[1].extend_from_slice(&right);
-    }
-    output
+fn play(plugin: &mut Hosted, length: usize, events: &[Event<'static>]) -> [Vec<f32>; 2] {
+    let events: Events = events.iter().cloned().collect();
+    let played = plugin.play_with(Play::new(length).events(&events));
+    let mut channels = played.channels.into_iter();
+    [
+        channels.next().unwrap_or_default(),
+        channels.next().unwrap_or_default(),
+    ]
 }
 
 fn note_on(offset: usize, key: u8, velocity: f64) -> Event<'static> {
@@ -113,8 +89,8 @@ fn assert_pitch(pitch: f64, expected: f64) {
 }
 
 pub fn a_note_plays_from_its_frame_at_its_key_s_pitch(format: Format) {
-    let mut chain = synth(format);
-    let [left, right] = play(&mut chain, LENGTH, &[note_on(START, A4, 1.0)]);
+    let mut plugin = synth(format);
+    let [left, right] = play(&mut plugin, LENGTH, &[note_on(START, A4, 1.0)]);
     assert!(
         left[..START].iter().all(|&sample| sample == 0.0),
         "silent before the note"
@@ -137,15 +113,15 @@ pub fn a_note_s_velocity_sets_its_level(format: Format) {
 }
 
 pub fn a_note_ends_through_its_release(format: Format) {
-    let mut chain = synth(format);
-    set(&mut chain, format, RELEASE.index(), 50.0);
+    let mut plugin = synth(format);
+    set(&mut plugin, format, RELEASE.index(), 50.0);
     let end = START + 4_800;
     let release = (0.05 * SAMPLE_RATE) as usize;
     let events = [
         note_on(START, A4, 1.0),
         Event::new(end, EventData::NoteOff(Note::new(0, A4, 0.0))),
     ];
-    let [left, _] = play(&mut chain, LENGTH, &events);
+    let [left, _] = play(&mut plugin, LENGTH, &events);
     let held = peak(&left[end - 480..end]);
     // Over a cycle and more of the sine, 109 samples.
     let releasing = peak(&left[end + release / 2 - 60..end + release / 2 + 60]);
@@ -162,20 +138,20 @@ pub fn a_note_ends_through_its_release(format: Format) {
 }
 
 pub fn the_pitch_bend_tunes_the_channel_s_notes(format: Format) {
-    let mut chain = synth(format);
-    set(&mut chain, format, BEND_RANGE.index(), 2.0);
+    let mut plugin = synth(format);
+    set(&mut plugin, format, BEND_RANGE.index(), 2.0);
     // Half way up: 8192 + 4096, a semitone of the bend range of 2.
     let bend = 8_192 + 4_096u16;
     let events = [
         Event::midi(0, [0xE0, (bend & 0x7F) as u8, (bend >> 7) as u8]),
         note_on(START, A4, 1.0),
     ];
-    let [left, _] = play(&mut chain, LENGTH, &events);
+    let [left, _] = play(&mut plugin, LENGTH, &events);
     assert_pitch(pitch(&left[START + 480..]), 440.0 * 2f64.powf(1.0 / 12.0));
 }
 
 pub fn a_note_s_tuning_expression_tunes_it(format: Format) {
-    let mut chain = synth(format);
+    let mut plugin = synth(format);
     let id = 7;
     let tuned = START + 4_800;
     let events = [
@@ -187,7 +163,7 @@ pub fn a_note_s_tuning_expression_tunes_it(format: Format) {
             ),
         ),
     ];
-    let [left, _] = play(&mut chain, LENGTH, &events);
+    let [left, _] = play(&mut plugin, LENGTH, &events);
     assert_pitch(pitch(&left[START + 480..tuned]), 440.0);
     assert_pitch(pitch(&left[tuned + 1..]), 880.0);
 }

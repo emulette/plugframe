@@ -1,8 +1,5 @@
 //! The instrument probe's notes, key, expressions, voices, bypass and presets through each format.
 
-use std::thread;
-use std::time::{Duration, Instant};
-
 use plugframe::{Param, Parameter, Plugin};
 use plugframe_probe_instrument::{
     GAIN, KEY, KEY_LISTEN, MARK, ProbeInstrument, QUIET_CONTROLLER, QUIET_LEVEL, REMOTE_CONTROLLER,
@@ -14,7 +11,7 @@ use plugframe_test_host::plughost::{
     Event, EventData, Events, ExpressionKind, Layout, Note, NoteExpression, ParameterEvent,
     StatePurpose,
 };
-use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE};
+use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, eventually};
 
 pub const BUNDLE: Bundle = Bundle {
     name: "plugframe Probe Instrument",
@@ -311,9 +308,8 @@ pub fn a_state_saved_marked_is_refused_and_changes_nothing(format: Format) {
 /// Polls `plugin`'s parameter events, as plughost recorded what the plugin told it, until `done` says those taken so
 /// far are all that are awaited, for up to 10 s; those taken.
 fn told(plugin: &mut Hosted, done: impl Fn(&[ParameterEvent]) -> bool) -> Vec<ParameterEvent> {
-    let deadline = Instant::now() + Duration::from_secs(10);
     let mut taken = Vec::new();
-    loop {
+    eventually(errors::EVENTS_READ, || {
         taken.extend(
             plugin
                 .chain
@@ -321,12 +317,8 @@ fn told(plugin: &mut Hosted, done: impl Fn(&[ParameterEvent]) -> bool) -> Vec<Pa
                 .expect(errors::EVENTS_READ)
                 .events,
         );
-        if done(&taken) {
-            return taken;
-        }
-        assert!(Instant::now() < deadline, "{taken:?}");
-        thread::sleep(Duration::from_millis(20));
-    }
+        done(&taken).then(|| taken.clone())
+    })
 }
 
 pub fn an_edit_outside_the_editor_reaches_the_host_as_a_gesture(format: Format) {

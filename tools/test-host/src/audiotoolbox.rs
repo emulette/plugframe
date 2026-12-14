@@ -6,6 +6,7 @@
 use std::ffi::{CString, c_char, c_void};
 use std::io::Write;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 use crate::{Bundle, errors, path};
 
@@ -121,6 +122,22 @@ unsafe extern "C" {
     fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     pub fn pthread_main_np() -> i32;
+}
+
+/// What `poll` gives once it is `Some`, running the main thread's run loop for 20 ms between polls, for up to 10 s;
+/// `None` if it gives nothing by then. Called on the main thread.
+pub fn run_main_until<T>(mut poll: impl FnMut() -> Option<T>) -> Option<T> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(polled) = poll() {
+            return Some(polled);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        // SAFETY: on the main thread, whose run loop this is.
+        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 0) };
+    }
 }
 
 /// A four-character code as AudioToolbox takes it.

@@ -15,7 +15,7 @@ use std::io::Write;
 use std::panic;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use plughost::{
     AudioBusConfig, AudioBusRole, AudioDirection, AudioInputRoute, AudioSource, AutomationEvent,
@@ -95,6 +95,22 @@ struct Skipped(&'static str);
 pub fn skip(reason: &'static str) -> ! {
     // Not a panic: the panic hook says nothing of it.
     panic::resume_unwind(Box::new(Skipped(reason)))
+}
+
+/// What `poll` gives once it is `Some`, polled every 20 ms for up to 10 s.
+///
+/// # Panics
+///
+/// With `what` if `poll` gives nothing within 10 s.
+pub fn eventually<T>(what: &str, mut poll: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(polled) = poll() {
+            return polled;
+        }
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Runs each of `tests` for each of `formats`, after giving the process a home folder of its own; the exit code says

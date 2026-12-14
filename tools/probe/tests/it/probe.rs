@@ -1,7 +1,7 @@
 //! The probe's gain, lookahead, bypass, key, auxiliary buses, layouts, state and editor through each format.
 
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use plugframe::{Parameter, Plugin};
 use plugframe_probe::{
@@ -11,7 +11,9 @@ use plugframe_probe::{
 
 use plugframe_test_host::errors;
 use plugframe_test_host::plughost::Layout;
-use plugframe_test_host::{Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, skip, state};
+use plugframe_test_host::{
+    Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, eventually, skip, state,
+};
 
 use crate::skipped;
 
@@ -189,18 +191,6 @@ fn resize_editor(plugin: &mut Hosted, (width, height): (u32, u32)) -> (u32, u32)
 fn scaled((width, height): (u32, u32), factor: f64) -> (u32, u32) {
     let scale = |side: u32| (f64::from(side) * factor).round() as u32;
     (scale(width), scale(height))
-}
-
-/// What `poll` gives once it is `Some`, as the editor's next frames bring it, within 10 s.
-fn eventually<T>(what: &str, mut poll: impl FnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Some(polled) = poll() {
-            return polled;
-        }
-        assert!(Instant::now() < deadline, "{what}");
-        thread::sleep(Duration::from_millis(20));
-    }
 }
 
 /// Whether `size` has `base`'s aspect ratio, each side rounded to a whole pixel.

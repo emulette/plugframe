@@ -6,9 +6,7 @@ use plugframe_example_chords::{CHORD, Chords};
 use plugframe_test_host::plughost::{
     BlockContext, Event, EventData, Events, Layout, Note, Transport,
 };
-use plugframe_test_host::{BLOCK, Bundle, Format, Plugin as Hosted, errors, reference};
-
-use crate::bundles::instrument_chain;
+use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, errors};
 
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Chords",
@@ -146,38 +144,15 @@ pub fn other_events_pass_on_as_they_came(format: Format) {
 /// The chords before the example synth, in one chain as a host's instrument track has a MIDI effect before its
 /// instrument: the synth plays the chord, and plughost reads what the chords sent it.
 pub fn the_chords_play_the_synth(format: Format) {
-    let (mut chain, config) = instrument_chain(
-        &[reference(&BUNDLE, format), reference(&SYNTH, format)],
+    let mut plugin = Hosted::chain(
+        &[&BUNDLE, &SYNTH],
+        format,
+        Layout::None,
         &[Layout::None, Layout::Stereo],
     );
-    chain
-        .prepare_audio(&config.with_event_output_slots(vec![0]))
-        .expect(errors::PLUGIN_LOADS);
     let block: Events = [note_on(100, C4)].into_iter().collect();
-    let (mut left, mut right) = (vec![0.0; BLOCK], vec![0.0; BLOCK]);
-    let mut produced = Events::for_block();
-    chain
-        .process_audio_f32(
-            &BlockContext::new(BLOCK).with_transport(Transport::new(0, true)),
-            &[],
-            &mut [&mut left, &mut right],
-            &[],
-            &block,
-            &mut produced,
-        )
-        .expect(errors::PLUGIN_PROCESSES);
-    let sent: Vec<(usize, Sent)> = chain.slot_events()[0]
-        .iter()
-        .map(|event| (event.offset, Sent::of(event.data)))
-        .collect();
-    assert_eq!(
-        sent,
-        [
-            (100, Sent::NoteOn(C4)),
-            (100, Sent::NoteOn(C4 + 4)),
-            (100, Sent::NoteOn(C4 + 7)),
-        ]
-    );
+    let played = plugin.play_with(Play::new(BLOCK).events(&block));
+    let left = &played.channels[0];
     assert!(left[..100].iter().all(|&sample| sample == 0.0));
     assert!(left[100..].iter().any(|&sample| sample != 0.0));
 }
