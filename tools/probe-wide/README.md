@@ -58,9 +58,10 @@ Every host:
   pause, and a project saved with many of them changed opens with them as saved.
 - Automation: forty band parameters automated within a block, and the Output after them, change the Output no later
   than at the 32nd change.
-- Band Type, a choice of 6 in 24 slots: no host lists a slot left for later choices. Logic's generic editor gives it a
-  menu of the 6, as it gives Slope, and its automation steps from one choice to the next. A VST3, CLAP or AAX host
-  shows it as 24 steps, and automation that reaches one past Notch reads as Notch.
+- Band Type, a choice of 6 in 24 slots: Logic's generic editor gives it a menu of the 6, as it gives Slope, and its
+  automation steps from one choice to the next. A VST3, CLAP or AAX host gets it as 24 steps, and automation that
+  reaches one past Notch reads as Notch: REAPER gives the VST3 probe a slider and a square envelope, and the CLAP probe
+  a menu of the 24, Notch again for each of the 18 past it.
 
 Pro Tools (AAX): a stereo insert taking MIDI from an instrument or MIDI track; a mono insert has no mono-to-stereo form.
 A control surface of 8 knobs shows the globals on its first page, then each band from a page of its own, its 20

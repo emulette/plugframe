@@ -56,8 +56,8 @@ pub fn range_shape(range: &Range) -> RangeShape {
             logarithmic: true,
             ..RangeShape::default()
         },
-        // Steps, not a list, so that a host's menu lists no slot left for later choices. AU glue lists a slotted
-        // choice's choices alone, from the parameter's own range.
+        // Steps, not a list, so that a host that lists only a list's values lists no slot left for later choices. AU
+        // glue lists a slotted choice's choices alone, from the parameter's own range.
         Range::Linear { .. }
         | Range::Skewed { .. }
         | Range::Steps { .. }
