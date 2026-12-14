@@ -74,6 +74,14 @@ const TESTS: &[Test] = &[
         probe::a_5_1_key_listened_to_is_the_output_of_5_1,
     ),
     (
+        "without_a_return_the_send_carries_the_main_input",
+        probe::without_a_return_the_send_carries_the_main_input,
+    ),
+    (
+        "the_send_carries_the_return",
+        probe::the_send_carries_the_return,
+    ),
+    (
         "in_each_layout_solo_leaves_only_its_speaker_s_channel",
         probe::in_each_layout_solo_leaves_only_its_speaker_s_channel,
     ),

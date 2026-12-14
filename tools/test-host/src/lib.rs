@@ -6,7 +6,8 @@
 //! An effect plays its main input to its main output of the same layout (`Plugin::new`, `Plugin::with_layout`); an
 //! instrument, a MIDI effect and an effect of another input than its output name their main buses' layouts
 //! (`Plugin::with_buses`), and a chain of plugins one after the other each slot's (`Plugin::chain`). `Plugin::play_with`
-//! plays the host's notes and MIDI with the audio, and gives back what the plugins sent.
+//! plays the host's notes and MIDI with the audio, and gives back what the plugins sent. A plugin's auxiliary input and
+//! output are turned on by their names (`Plugin::with_aux`).
 
 use std::env::consts::EXE_SUFFIX;
 use std::fs;
@@ -194,6 +195,14 @@ pub fn reference(bundle: &Bundle, format: Format) -> PluginRef {
     }
 }
 
+/// The auxiliary buses of the first slot a test turns on, each by its name and with its layout: the input fed by the
+/// chain's input after the main one and the key, and the output's channels after the main output's.
+#[derive(Clone, Copy, Default)]
+struct Aux<'a> {
+    input: Option<(&'a str, Layout)>,
+    output: Option<(&'a str, Layout)>,
+}
+
 /// A chain of new instances of `bundles` in `format`, one a slot in their order, the first restored from `state` if
 /// given.
 fn spawn(bundles: &[&Bundle], format: Format, state: Option<PluginState>) -> Chain {
@@ -215,13 +224,15 @@ fn spawn(bundles: &[&Bundle], format: Format, state: Option<PluginState>) -> Cha
 /// of the layout in `outputs`, `Layout::None` for none, as `Chain::main_bus_config` makes it: the chain's events reach
 /// the first slot's first event input and each slot's first event output the next slot's first event input. The events
 /// of every slot but the last reach the test too. With `key`, the first slot's key input is turned on with its
-/// layout, fed by the chain's input after the main one, as a host turns it on when the user picks a key.
+/// layout, fed by the chain's input after the main one, as a host turns it on when the user picks a key. The first
+/// slot's auxiliary buses `aux` names are turned on after it.
 fn configured(
     chain: &mut Chain,
     format: Format,
     input: Layout,
     outputs: &[Layout],
     key: Option<Layout>,
+    aux: Aux<'_>,
 ) -> RoutedChainConfig {
     let mut config = chain
         .main_bus_config(SAMPLE_RATE, BLOCK, input, outputs)
@@ -253,6 +264,30 @@ fn configured(
             AudioSource::External { bus },
         ));
     }
+    let named = |chain: &mut Chain, direction, name: &str| {
+        chain
+            .audio_buses(0)
+            .expect(errors::PLUGIN_LOADS)
+            .into_iter()
+            .find(|bus| bus.direction == direction && bus.name == name)
+            .expect(errors::AUX_BUS)
+            .id
+    };
+    if let Some((name, layout)) = aux.input {
+        let id = named(chain, AudioDirection::Input, name);
+        let bus = config.inputs.len();
+        config.inputs.push(layout);
+        config.slots[0].inputs.push(AudioInputRoute::new(
+            AudioBusConfig::new(id, layout, true),
+            AudioSource::External { bus },
+        ));
+    }
+    if let Some((name, layout)) = aux.output {
+        let id = named(chain, AudioDirection::Output, name);
+        config.slots[0]
+            .outputs
+            .push(AudioBusConfig::new(id, layout, true));
+    }
     config
 }
 
@@ -260,7 +295,7 @@ fn configured(
 /// and its key input turned on with `key`'s layout, as a host turns it on when the user picks a key.
 fn keyed(bundle: &Bundle, format: Format, main: Layout, key: Layout) -> (Chain, RoutedChainConfig) {
     let mut chain = spawn(&[bundle], format, None);
-    let config = configured(&mut chain, format, main, &[main], Some(key));
+    let config = configured(&mut chain, format, main, &[main], Some(key), Aux::default());
     (chain, config)
 }
 
@@ -288,6 +323,7 @@ pub struct Play<'a> {
     frames: usize,
     input: &'a [Vec<f32>],
     key: &'a [Vec<f32>],
+    aux: &'a [Vec<f32>],
     events: Option<&'a Events>,
     automation: &'a [(u32, usize, f64)],
     blocks: Option<&'a [usize]>,
@@ -300,6 +336,7 @@ impl<'a> Play<'a> {
             frames,
             input: &[],
             key: &[],
+            aux: &[],
             events: None,
             automation: &[],
             blocks: None,
@@ -319,6 +356,14 @@ impl<'a> Play<'a> {
     pub fn key(self, channels: &'a [Vec<f32>]) -> Self {
         Self {
             key: channels,
+            ..self
+        }
+    }
+
+    /// The auxiliary input: a channel for each of its, each `frames` long, for a plugin made with one turned on.
+    pub fn aux(self, channels: &'a [Vec<f32>]) -> Self {
+        Self {
+            aux: channels,
             ..self
         }
     }
@@ -375,11 +420,12 @@ impl<'a> Play<'a> {
     }
 }
 
-/// What a play gave back: each channel of the main output of the chain's last slot, and the events each slot sent, at
+/// What a play gave back: each channel of the main output of the chain's last slot, then of the auxiliary output turned
+/// on, and the events each slot sent, at
 /// their offsets from the first frame played, as plughost reports them: on the processing's timeline, not moved by a
 /// slot's latency.
 pub struct Played {
-    /// A channel for each of the main output's, as long as the play.
+    /// A channel for each of the main output's, then for each of the auxiliary output's, as long as the play.
     pub channels: Vec<Vec<f32>>,
     /// What the chain's last slot sent through its first event output.
     pub events: Events,
@@ -394,10 +440,12 @@ pub struct Plugin {
     format: Format,
     /// The main input's channels: the chain's first slot's.
     inputs: usize,
-    /// The main output's channels: the chain's last slot's.
+    /// The main output's channels, the chain's last slot's, and the auxiliary output's.
     outputs: usize,
     /// The key input's channels, none without a key.
     key: usize,
+    /// The auxiliary input's channels, none without one.
+    aux: usize,
     /// Where its CLAP bundle is, whose preset providers list its CLAP presets.
     clap_bundle: PathBuf,
 }
@@ -472,17 +520,52 @@ impl Plugin {
         outputs: &[Layout],
         key: Option<Layout>,
     ) -> Self {
+        Self::prepared_with_aux(bundles, format, state, input, outputs, key, Aux::default())
+    }
+
+    fn prepared_with_aux(
+        bundles: &[&Bundle],
+        format: Format,
+        state: Option<PluginState>,
+        input: Layout,
+        outputs: &[Layout],
+        key: Option<Layout>,
+        aux: Aux<'_>,
+    ) -> Self {
         let mut chain = spawn(bundles, format, state);
-        let config = configured(&mut chain, format, input, outputs, key);
+        let config = configured(&mut chain, format, input, outputs, key, aux);
         chain.prepare_audio(&config).expect(errors::PLUGIN_LOADS);
+        let channels = |bus: Option<(&str, Layout)>| bus.map_or(0, |(_, layout)| layout.channels());
         Self {
             chain,
             format,
             inputs: input.channels(),
-            outputs: outputs.last().map_or(0, |output| output.channels()),
+            outputs: outputs.last().map_or(0, |output| output.channels()) + channels(aux.output),
             key: key.map_or(0, Layout::channels),
+            aux: channels(aux.input),
             clap_bundle: path(bundles[0], "clap"),
         }
+    }
+
+    /// A new instance of `bundle` in `format` whose main buses are of `main`, with its auxiliary output named `output`
+    /// turned on in its layout, whose channels a play gives back after the main output's, and, with `input`, its
+    /// auxiliary input of that name turned on in its layout, which `Play::aux` plays into.
+    ///
+    /// # Panics
+    ///
+    /// If the plugin has no such bus, or does not take the buses.
+    pub fn with_aux(
+        bundle: &Bundle,
+        format: Format,
+        main: Layout,
+        input: Option<(&str, Layout)>,
+        output: (&str, Layout),
+    ) -> Self {
+        let aux = Aux {
+            input,
+            output: Some(output),
+        };
+        Self::prepared_with_aux(&[bundle], format, None, main, &[main], None, aux)
     }
 
     /// A new instance of `bundle` in `format` whose main buses are of `main`, with a key of `key`'s layout, which
@@ -648,8 +731,8 @@ impl Plugin {
 
     /// Whether a CLAP plugin asked to be prepared again, as `latency_told` says.
     fn restart_asked(&mut self) -> bool {
-        let key = vec![vec![0.0]; self.key];
-        match self.try_play_with(Play::new(1).key(&key)) {
+        let (key, aux) = (vec![vec![0.0]; self.key], vec![vec![0.0]; self.aux]);
+        match self.try_play_with(Play::new(1).key(&key).aux(&aux)) {
             Ok(_) => false,
             Err(error) if error.kind() == FailureKind::RestartRequired => true,
             Err(error) => panic!("{}: {error}", errors::PLUGIN_PROCESSES),
@@ -736,11 +819,20 @@ impl Plugin {
         } else {
             play.input
         };
+        let aux_silence;
+        let aux = if play.aux.is_empty() && self.aux != 0 {
+            aux_silence = vec![vec![0.0; frames]; self.aux];
+            &aux_silence
+        } else {
+            play.aux
+        };
         assert!(
             input.len() == self.inputs
+                && aux.len() == self.aux
                 && input
                     .iter()
                     .chain(play.key)
+                    .chain(aux)
                     .all(|channel| channel.len() == frames),
             "{}",
             errors::CHANNELS_PLAYED
@@ -772,6 +864,7 @@ impl Plugin {
             let block: Vec<&[f32]> = input
                 .iter()
                 .chain(play.key)
+                .chain(aux)
                 .map(|channel| &channel[start..end])
                 .collect();
             let mut buffers = vec![vec![0.0; length]; self.outputs];

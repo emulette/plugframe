@@ -55,6 +55,9 @@ pub struct Prepared {
 /// The most channels a bus has: 9.1.6's.
 pub const MAX_CHANNELS: usize = layout::MAX_CHANNELS;
 
+/// The most auxiliary inputs a plugin has, and the most auxiliary outputs.
+pub const MAX_AUX: usize = layout::MAX_AUX;
+
 /// What the host set an instance's processing up with, the latency it was last told, the instance's, which its
 /// editor's context reads, and the tails last found.
 #[derive(Debug)]

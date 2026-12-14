@@ -6,7 +6,9 @@ plughost. In a DAW it shows what plugframe gets from the host, so a host can be 
 
 It is a gain with a lookahead that changes the latency, in every layout plugframe has, from mono to 9.1.6, with a Solo
 parameter that silences every channel but the one that feeds the speaker it names; a key input that its Key parameter
-set to Listen plays in place of the input (a mono key on every channel, no key as silence); a frequency that changes
+set to Listen plays in place of the input (a mono key on every channel, no key as silence); a stereo auxiliary output,
+Send, that carries its stereo auxiliary input, Return, where the host gives one, and the main input otherwise (a mono
+input on both channels), delayed by the lookahead and not changed by the gain; a frequency that changes
 nothing of the sound, on a logarithmic range finer than a control surface's knob steps; Fine Steps, 4,097 whole values,
 more than a control surface takes; a Threshold that changes nothing of the sound either, a level along a taper of
 segments, −∞ at its least and Auto at its most; an Echo that repeats the output 50 ms later at half its level, which is
@@ -61,6 +63,10 @@ Every host:
   silent, and the panel shows "Key: none" where the host gives no key (VST3 hosts that turn the bus off, Pro Tools) or
   the key's layout where it gives silence (a CLAP host that keeps the port on). Logic, with the Side Chain menu at
   None, gives the track's own input as the key: Listen plays the track, and the panel shows its layout.
+- Send and Return: route the probe's Send to another track (REAPER: the output pins after the main ones; Pro Tools: the
+  track's input menu, under plug-in): that track plays the probe's input, at its level before the gain. Route a third
+  track to Return as well (REAPER: the input pins after the key's; Pro Tools has no Return): Send plays that track
+  instead. Bypassed, Send is silent.
 - Layouts: on a track of each surround layout the host offers, the panel shows the layout and its speakers, and Solo set
   to each of them leaves only that speaker sounding, on the host's meter for it: REAPER's VST3 on 6-, 8- and
   12-channel tracks (5.1, 7.1 and 7.1.4; its CLAP stays stereo); Logic's AU in quad, 5.1, 7.1 and the Atmos formats up

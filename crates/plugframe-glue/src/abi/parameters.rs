@@ -497,7 +497,7 @@ pub unsafe extern "C" fn plugframe_parameter_to_plain(
 /// # Safety
 ///
 /// `buffer` holds `capacity` writable bytes.
-unsafe fn write(text: &str, buffer: *mut c_char, capacity: usize) -> bool {
+pub(crate) unsafe fn write(text: &str, buffer: *mut c_char, capacity: usize) -> bool {
     if buffer.is_null() || text.len() >= capacity {
         return false;
     }

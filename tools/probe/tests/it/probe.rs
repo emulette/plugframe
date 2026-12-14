@@ -1,4 +1,4 @@
-//! The probe's gain, lookahead, bypass, key, layouts, state and editor through each format.
+//! The probe's gain, lookahead, bypass, key, auxiliary buses, layouts, state and editor through each format.
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,7 +11,7 @@ use plugframe_probe::{
 
 use plugframe_test_host::errors;
 use plugframe_test_host::plughost::Layout;
-use plugframe_test_host::{Bundle, Format, Plugin as Hosted, SAMPLE_RATE, skip, state};
+use plugframe_test_host::{Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, skip, state};
 
 use crate::skipped;
 
@@ -460,6 +460,43 @@ pub fn a_stereo_key_listened_to_is_the_output(format: Format) {
 
 pub fn a_5_1_key_listened_to_is_the_output_of_5_1(format: Format) {
     listened(format, Layout::Surround51, Layout::Surround51);
+}
+
+/// Without its Return, the probe's Send carries the main input, a mono input on both its channels, and the main output
+/// is the input as it is without the Send.
+pub fn without_a_return_the_send_carries_the_main_input(format: Format) {
+    for main in [Layout::Mono, Layout::Stereo] {
+        let mut plugin = Hosted::with_aux(&BUNDLE, format, main, None, ("Send", Layout::Stereo));
+        let input = channels(main);
+        let output = plugin.play_with(Play::new(LENGTH).input(&input)).channels;
+        assert_eq!(output.len(), main.channels() + 2, "{main:?}");
+        assert_eq!(output[..main.channels()], input[..], "{main:?} main output");
+        for (channel, send) in output[main.channels()..].iter().enumerate() {
+            assert_eq!(
+                *send,
+                input[channel.min(input.len() - 1)],
+                "{main:?} Send {channel}"
+            );
+        }
+    }
+}
+
+/// With its Return, the probe's Send carries it, and the main output is the input as it is without them.
+pub fn the_send_carries_the_return(format: Format) {
+    let mut plugin = Hosted::with_aux(
+        &BUNDLE,
+        format,
+        Layout::Stereo,
+        Some(("Return", Layout::Stereo)),
+        ("Send", Layout::Stereo),
+    );
+    let (input, returned) = (channels(Layout::Stereo), key(Layout::Stereo));
+    let output = plugin
+        .play_with(Play::new(LENGTH).input(&input).aux(&returned))
+        .channels;
+    assert_eq!(output.len(), 4);
+    assert_eq!(output[..2], input[..]);
+    assert_eq!(output[2..], returned[..]);
 }
 
 /// A rising ramp on each of `layout`'s channels, each steeper than the one before, so that each channel shows as its

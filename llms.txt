@@ -2,9 +2,9 @@
 
 > Build VST3, CLAP, Audio Unit and AAX effects, instruments and MIDI effects in Rust, with egui editors.
 
-This file describes plugframe 0.3.1 (Rust 1.99 or newer). Targets: `aarch64-apple-darwin` and
-`x86_64-pc-windows-msvc`; Audio Units are macOS-only. Not supported: buses beyond the main input and output and the key
-input, MIDI 2.0, MIDI's system messages but system exclusive data, CLAP's note end and polyphonic modulation, Linux,
+This file describes plugframe 0.3.1 (Rust 1.99 or newer). Targets: `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`;
+Audio Units are macOS-only. Not supported: buses whose layout the host chooses beyond the main input and output and the
+key input, MIDI 2.0, MIDI's system messages but system exclusive data, CLAP's note end and polyphonic modulation, Linux,
 Intel Macs, AU v3, 64-bit processing, and distribution signing (Developer ID, Authenticode, PACE, notarization).
 Releases before 1.0 change the API, so check the changelog before relying on remembered signatures.
 
@@ -39,13 +39,17 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
 
 ## Shape of a plugin
 
-- Targets: `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are macOS-only. An effect has one main
-  input and output in the same layout, one of `Plugin::LAYOUTS` (mono to 9.1.6; mono and stereo by default; CLAP all
-  but 9.1.6), or in one of the pairs `Plugin::BUSES` lists (`Buses::new`, as mono in and stereo out, the input then
-  read from `Block::input`), and an optional key input (`Plugin::SIDECHAIN`) in mono, stereo or one of them, processed
-  in place on 32-bit samples. An instrument lists `Buses::instrument(layout)`, an output without an input, and a MIDI
-  effect `Buses::NONE`, no audio. `Plugin::MIDI_INPUT` and `MIDI_OUTPUT` say whether it takes and sends notes and MIDI;
-  an effect that takes them is a MIDI-controlled effect. The manifest's `kind` (`effect`, `midi-controlled-effect`,
+- Targets: `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are macOS-only. An effect has one main input
+  and output in the same layout, one of `Plugin::LAYOUTS` (mono to 9.1.6; mono and stereo by default; CLAP all but
+  9.1.6), or in one of the pairs `Plugin::BUSES` lists (`Buses::new`, as mono in and stereo out, the input then read
+  from `Block::input`), and an optional key input (`Plugin::SIDECHAIN`) in mono, stereo or one of them, processed in
+  place on 32-bit samples. Up to 8 auxiliary inputs and 8 auxiliary outputs (`Plugin::AUX_INPUTS`, `AUX_OUTPUTS`), each
+  an `AuxBus::new(name, layout)` of a fixed layout, come after them, read with `Block::aux_input` and written with
+  `Block::aux_output` (`Block::channels_and_aux_outputs` beside the channels), each `None` where the host does not give
+  it; Pro Tools has no auxiliary inputs and takes only mono and stereo auxiliary outputs, and bypassed, the auxiliary
+  outputs are silent. An instrument lists `Buses::instrument(layout)`, an output without an input, and a MIDI effect
+  `Buses::NONE`, no audio. `Plugin::MIDI_INPUT` and `MIDI_OUTPUT` say whether it takes and sends notes and MIDI; an
+  effect that takes them is a MIDI-controlled effect. The manifest's `kind` (`effect`, `midi-controlled-effect`,
   `instrument`, `midi-effect`) must be the kind these make it, or the bundle does not load.
 - A plugin crate is a `cdylib` and a `staticlib`. It implements `Plugin` and `Processor`, then `Vst3Plugin` and
   `ClapPlugin` for its format ids, and exports itself with `plugframe_vst3::export!`, `plugframe_clap::export!` and

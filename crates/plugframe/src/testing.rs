@@ -59,16 +59,20 @@ use crate::plugin::{Plugin, PluginError, ProcessMode, Processor, Role, StateKind
 use crate::preset::Preset;
 mod measure;
 
-use crate::wrapper::{Active, Instance, MAX_CHANNELS, Processing, Restored};
+use crate::wrapper::{Active, Instance, MAX_AUX, MAX_CHANNELS, Processing, Restored};
 pub use measure::{
     BLOCK_LENGTHS, Change, Difference, Latency, SAMPLE_RATES, Settling, compare, measured_latency,
     settling,
 };
 
-/// What a block processed in spans holds for each: the key's channels, `None` for none, and the main input.
-struct Held<'a> {
+/// What a block processed in spans holds for each: the key's channels, `None` for none, the main input, and each
+/// auxiliary input's channels, by its index, `None` for none; and the auxiliary outputs it writes over, by their
+/// index, `None` for one the host does not take.
+struct Held<'a, 'o, 'c> {
     key: Option<&'a [&'a [f32]]>,
     input: HeldInput<'a>,
+    aux_inputs: &'a [Option<&'a [&'a [f32]]>],
+    aux_outputs: &'a mut [Option<&'o mut [&'c mut [f32]]>],
 }
 
 /// Where a block processed in spans takes the main input from.
@@ -80,12 +84,13 @@ enum HeldInput<'a> {
 }
 
 /// Processes a block of `frames` frames, `channels` in place, with `active`, as a format adapter does: in spans of up to
-/// its most frames, each holding its frames of the key and of the input `held` before its output is written.
+/// its most frames, each holding its frames of the key, of the input and of the auxiliary inputs `held` before its
+/// output is written, and writing over its frames of each auxiliary output `held` gives.
 fn process_in_spans<T: Processor>(
     active: &mut Bypassable<T>,
     frames: usize,
     channels: &mut [&mut [f32]],
-    held: &Held<'_>,
+    held: Held<'_, '_, '_>,
     parameters: &Parameters,
     transport: Transport,
     mode: ProcessMode,
@@ -120,6 +125,16 @@ fn process_in_spans<T: Processor>(
             }
         };
         active.hold_input(input);
+        for (index, given) in held.aux_inputs.iter().enumerate() {
+            let mut slices: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
+            let input = given.map(|given| {
+                for (slot, channel) in slices.iter_mut().zip(given) {
+                    *slot = &channel[within(channel, &span)];
+                }
+                &slices[..given.len().min(MAX_CHANNELS)]
+            });
+            active.hold_aux_input(index, input);
+        }
         let count = channels.len().min(MAX_CHANNELS);
         let mut outputs: [&mut [f32]; MAX_CHANNELS] =
             std::array::from_fn(|_| <&mut [f32]>::default());
@@ -127,10 +142,32 @@ fn process_in_spans<T: Processor>(
             let range = within(channel, &span);
             *slot = &mut channel[range];
         }
+        let mut aux_channels: [[&mut [f32]; MAX_CHANNELS]; MAX_AUX] =
+            std::array::from_fn(|_| std::array::from_fn(|_| <&mut [f32]>::default()));
+        // The channels, then each auxiliary output's.
+        let given = 1 + held.aux_outputs.len().min(MAX_AUX);
+        let mut buses: [&mut [&mut [f32]]; MAX_AUX + 1] = Default::default();
+        let (main, aux) = buses.split_at_mut(1);
+        main[0] = &mut outputs[..count];
+        for ((slot, slices), given) in aux
+            .iter_mut()
+            .zip(aux_channels.iter_mut())
+            .zip(held.aux_outputs.iter_mut())
+        {
+            let Some(given) = given else {
+                continue;
+            };
+            let count = given.len().min(MAX_CHANNELS);
+            for (each, channel) in slices.iter_mut().zip(given.iter_mut()) {
+                let range = within(channel, &span);
+                *each = &mut channel[range];
+            }
+            *slot = &mut slices[..count];
+        }
         active.process_span(
             frames,
             span,
-            &mut outputs[..count],
+            &mut buses[..given],
             parameters,
             transport,
             mode,
@@ -304,6 +341,23 @@ impl<P: Plugin> TestHost<P> {
         key: Option<&[&[f32]]>,
         transport: Transport,
     ) {
+        self.process_with_aux(channels, key, &[], &mut [], transport);
+    }
+
+    /// Processes `channels` in place as `process_keyed` does, with `aux_inputs` as the block's auxiliary inputs and
+    /// `aux_outputs` as its auxiliary outputs, by their index of `Plugin::AUX_INPUTS` and `Plugin::AUX_OUTPUTS`, each
+    /// channel as long as the block's. `None`, or past the end, for a bus the host does not give, or does not take, as
+    /// one the user routed nowhere; an input of fewer channels than its layout's is none, and an output of fewer, or
+    /// past the plugin's, is not taken. Each auxiliary output taken holds what the processor wrote in it after the
+    /// call, silence where it wrote nothing, as while bypassed.
+    pub fn process_with_aux(
+        &self,
+        channels: &mut [&mut [f32]],
+        key: Option<&[&[f32]]>,
+        aux_inputs: &[Option<&[&[f32]]>],
+        aux_outputs: &mut [Option<&mut [&mut [f32]]>],
+        transport: Transport,
+    ) {
         let mut active = self.active.borrow_mut();
         let Some((active, mode)) = &mut *active else {
             return;
@@ -313,9 +367,11 @@ impl<P: Plugin> TestHost<P> {
             active,
             frames,
             channels,
-            &Held {
+            Held {
                 key: key.filter(|_| P::SIDECHAIN),
                 input: HeldInput::InChannels,
+                aux_inputs,
+                aux_outputs,
             },
             &self.instance.parameters,
             transport,
@@ -359,9 +415,11 @@ impl<P: Plugin> TestHost<P> {
             active,
             frames,
             channels,
-            &Held {
+            Held {
                 key: None,
                 input: HeldInput::Given(input),
+                aux_inputs: &[],
+                aux_outputs: &mut [],
             },
             &self.instance.parameters,
             transport,
@@ -523,14 +581,16 @@ pub enum TakenBack {
 
 /// Makes a `Block` for a test, to hand to code of its processor that takes one, as a plugin's own helpers do: `Block`
 /// itself is made only by plugframe. The block's channels, as long as each other, and the parameters it reads are given; the
-/// rest starts as a host's plain block has it: no delayed input, no key, input or events, the transport stopped,
-/// processed in real time, neither bypassed nor starting over, and no room for events the processor sends, as for a
-/// plugin that sends none.
+/// rest starts as a host's plain block has it: no delayed input, no key or auxiliary bus, no events, the transport
+/// stopped, processed in real time, neither bypassed nor starting over, and no room for events the processor sends, as
+/// for a plugin that sends none.
 pub struct BlockBuilder<'a, 'b> {
     channels: &'a mut [&'b mut [f32]],
     parameters: &'a Parameters,
     delayed_input: &'a [&'a [f32]],
     key: Option<&'a [&'a [f32]]>,
+    aux_inputs: &'a [Option<&'a [&'a [f32]]>],
+    aux_outputs: &'a mut [Option<&'a mut [&'b mut [f32]]>],
     frames: Option<usize>,
     input: &'a [&'a [f32]],
     events: Events<'a>,
@@ -549,6 +609,8 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
             parameters,
             delayed_input: &[],
             key: None,
+            aux_inputs: &[],
+            aux_outputs: &mut [],
             frames: None,
             input: &[],
             events: Events::empty(),
@@ -569,6 +631,23 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
     /// The block, its key input's channels `key`, each as long as the block's; `None` while there is no key.
     pub fn with_key(mut self, key: Option<&'a [&'a [f32]]>) -> Self {
         self.key = key;
+        self
+    }
+
+    /// The block, its auxiliary inputs' channels `aux_inputs`, by their index, as `Block::aux_input` gives them, each
+    /// channel as long as the block's; `None` for a bus the host does not give.
+    pub fn with_aux_inputs(mut self, aux_inputs: &'a [Option<&'a [&'a [f32]]>]) -> Self {
+        self.aux_inputs = aux_inputs;
+        self
+    }
+
+    /// The block, its auxiliary outputs' channels `aux_outputs`, by their index, as `Block::aux_output` gives them,
+    /// each channel as long as the block's; `None` for a bus the host does not take.
+    pub fn with_aux_outputs(
+        mut self,
+        aux_outputs: &'a mut [Option<&'a mut [&'b mut [f32]]>],
+    ) -> Self {
+        self.aux_outputs = aux_outputs;
         self
     }
 
@@ -634,6 +713,7 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
             self.starts_over,
         )
         .with_key(self.key)
+        .with_aux(self.aux_inputs, self.aux_outputs)
         .with_input(self.input)
         .with_events(self.events);
         let block = match self.frames {
@@ -699,6 +779,7 @@ mod tests {
     use crate::block::Block;
     use crate::edits::ParameterEdits;
     use crate::event::{Message, Note};
+    use crate::layout::AuxBus;
     use crate::notifier::HostNotifier;
     use crate::param::Param;
     use crate::parameter::{Automation, Parameter, Range};
@@ -840,6 +921,7 @@ mod tests {
             (None, 0, 0)
         );
         assert_eq!(block.delayed_input(0), &[] as &[f32]);
+        assert!(block.aux_input(0).is_none() && block.aux_output(0).is_none());
         assert_eq!(*block.transport(), Transport::new());
         assert_eq!(block.mode(), ProcessMode::Realtime);
         assert!(!block.bypassed() && !block.starts_over());
@@ -869,6 +951,21 @@ mod tests {
         assert!(block.bypassed() && block.starts_over());
         assert!(block.send(Event::new(2, Message::NoteOff(Note::new(0, 60, 0.0)))));
         assert_eq!(output.events().len(), 1);
+
+        let mut send = [0.0f32; 4];
+        let mut sends = [send.as_mut_slice()];
+        let mut aux_outputs = [None, Some(sends.as_mut_slice())];
+        let aux_inputs = [Some(keys.as_slice())];
+        let mut block = BlockBuilder::new(&mut channels, &parameters)
+            .with_aux_inputs(&aux_inputs)
+            .with_aux_outputs(&mut aux_outputs)
+            .build();
+        assert_eq!(block.aux_input(0).map(|input| input[0][0]), Some(0.25));
+        assert!(block.aux_input(1).is_none() && block.aux_output(0).is_none());
+        if let Some(output) = block.aux_output(1) {
+            output[0][3] = 1.0;
+        }
+        assert_eq!(send, [0.0, 0.0, 0.0, 1.0]);
 
         let mut nothing: [&mut [f32]; 0] = [];
         let block = BlockBuilder::new(&mut nothing, &parameters)
@@ -909,6 +1006,147 @@ mod tests {
             context.setup().map(|setup| setup.layout),
             Some(Layout::Mono)
         );
+    }
+
+    /// Writes its auxiliary output with its auxiliary input where the host gives one, and otherwise with the main
+    /// input, which it leaves as it is.
+    struct Sending;
+
+    impl Processor for Sending {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            assert!(block.aux_input(1).is_none() && block.aux_output(1).is_none());
+            let source = block.aux_input(0);
+            let frames = block.frames();
+            let (channels, outputs) = block.channels_and_aux_outputs();
+            let Some(output) = outputs[0].as_deref_mut() else {
+                return;
+            };
+            for channel in 0..2 {
+                for frame in 0..frames {
+                    output[channel][frame] =
+                        source.map_or(channels[channel][frame], |source| source[channel][frame]);
+                }
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    struct Sends;
+
+    impl Plugin for Sends {
+        const NAME: &'static str = "Sends";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const LAYOUTS: &'static [Layout] = &[Layout::Stereo];
+        const AUX_INPUTS: &'static [AuxBus] = &[AuxBus::new("Return", Layout::Stereo)];
+        const AUX_OUTPUTS: &'static [AuxBus] = &[AuxBus::new("Send", Layout::Stereo)];
+        type Processor = Sending;
+
+        fn new() -> Self {
+            Sends
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Sending, PluginError> {
+            Ok(Sending)
+        }
+    }
+
+    #[test]
+    fn an_auxiliary_output_carries_what_the_processor_writes_in_step_with_the_block() {
+        let host = TestHost::<Sends>::new();
+        // Blocks longer than the most, as a host's in spans.
+        assert!(host.activate(48_000.0, 4, ProcessMode::Realtime).is_ok());
+        let input: [f32; 12] = std::array::from_fn(|frame| frame as f32);
+        let ret: [f32; 12] = std::array::from_fn(|frame| -(frame as f32));
+        let (mut left, mut right) = (input, input);
+        let (mut send_left, mut send_right) = ([9.0f32; 12], [9.0f32; 12]);
+        let mut sends = [send_left.as_mut_slice(), send_right.as_mut_slice()];
+        let returns = [ret.as_slice(), ret.as_slice()];
+        host.process_with_aux(
+            &mut [&mut left, &mut right],
+            None,
+            &[Some(&returns)],
+            &mut [Some(&mut sends)],
+            Transport::default(),
+        );
+        assert_eq!(
+            (send_left, send_right),
+            (ret, ret),
+            "the auxiliary input, not delayed"
+        );
+        assert_eq!((left, right), (input, input));
+        // Without an auxiliary input, or with one of fewer channels than its layout's, the main input.
+        for returns in [None, Some(&returns[..1])] {
+            let (mut left, mut right) = (input, input);
+            let (mut send_left, mut send_right) = ([9.0f32; 12], [9.0f32; 12]);
+            let mut sends = [send_left.as_mut_slice(), send_right.as_mut_slice()];
+            host.process_with_aux(
+                &mut [&mut left, &mut right],
+                None,
+                &[returns],
+                &mut [Some(&mut sends)],
+                Transport::default(),
+            );
+            assert_eq!((send_left, send_right), (input, input));
+        }
+        // An output the host does not take, or one of fewer channels than its layout's, is left as it is.
+        let mut send_left = [9.0f32; 12];
+        let mut sends = [send_left.as_mut_slice()];
+        host.process_with_aux(
+            &mut [&mut left, &mut right],
+            None,
+            &[],
+            &mut [Some(&mut sends)],
+            Transport::default(),
+        );
+        assert_eq!(send_left, [9.0; 12]);
+        host.process(&mut [&mut left, &mut right], Transport::default());
+    }
+
+    #[test]
+    fn a_bypassed_plugin_s_auxiliary_outputs_are_silent_and_crossfade_as_it_switches() {
+        let host = TestHost::<Sends>::new();
+        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
+        let bypass = host.parameters().bypass_index();
+        let play = || {
+            let (mut left, mut right) = ([1.0f32; 960], [1.0f32; 960]);
+            let (mut send_left, mut send_right) = ([9.0f32; 960], [9.0f32; 960]);
+            let mut sends = [send_left.as_mut_slice(), send_right.as_mut_slice()];
+            host.process_with_aux(
+                &mut [&mut left, &mut right],
+                None,
+                &[],
+                &mut [Some(&mut sends)],
+                Transport::default(),
+            );
+            assert_eq!(send_left, send_right);
+            send_left
+        };
+        assert_eq!(play(), [1.0; 960]);
+        // The crossfade takes 10 ms: 480 frames at 48 kHz.
+        host.change_at(bypass, 0, 1.0);
+        let fading = play();
+        assert!(
+            fading[..479]
+                .iter()
+                .all(|&sample| sample > 0.0 && sample < 1.0)
+        );
+        assert!(fading[479..].iter().all(|&sample| sample == 0.0));
+        assert_eq!(play(), [0.0; 960]);
+        host.change_at(bypass, 0, 0.0);
+        let fading = play();
+        assert!(
+            fading[..479]
+                .iter()
+                .all(|&sample| sample > 0.0 && sample < 1.0)
+        );
+        assert!(fading[479..].iter().all(|&sample| sample == 1.0));
     }
 
     /// `Tested`'s processor, without a key input.

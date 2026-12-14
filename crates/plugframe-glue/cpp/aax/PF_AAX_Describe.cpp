@@ -12,9 +12,12 @@
 // renders them through the processing. Each window is the plugin's editor; a plugin without one has none, and asks Pro
 // Tools for its own view of the parameters. A plugin that shows its gain reduction has
 // Pro Tools' gain reduction meter, in its mixer and inserts. A plugin with a key input has Pro Tools' side-chain input,
-// a mono key, on the track and in AudioSuite.
+// a mono key, on the track and in AudioSuite. Each mono or stereo auxiliary output of the plugin is an auxiliary output
+// stem of each version, which the user routes to a track; a plugin with one does not run in multi-mono, whose instances
+// would each have it. Pro Tools has no auxiliary inputs.
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <vector>
 
@@ -29,6 +32,8 @@
 #include "PF_AAX_Ids.h"
 #include "PF_AAX_Layouts.h"
 #include "PF_AAX_Parameters.h"
+
+std::atomic<bool> gPF_AuxOutputStems{ false };
 
 namespace
 {
@@ -79,6 +84,21 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 	err = component->AddAudioIn(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mAudioInputs));
 	err = component->AddAudioOut(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mAudioOutputs));
 	err = component->AddAudioBufferLength(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mNumSamples));
+	// A host without auxiliary output stems refuses each, and gives no buffers for them: not an error of the
+	// description.
+	const std::vector<uint32_t> auxOutputs = PF_AAX_AuxOutputs();
+	bool stems = !auxOutputs.empty();
+	for (uint32_t index = 0; index < auxOutputs.size(); index++)
+	{
+		if (!PF_AAX_IsAuxOutputStem(auxOutputs[index]))
+			continue;
+		std::array<char, 256> name{};
+		plugframe_aux_name(false, index, name.data(), name.size());
+		const AAX_Result added = component->AddAuxOutputStem(
+			0, static_cast<int32_t>(plugframe_aax_stem(auxOutputs[index])), name.data());
+		stems = stems && added == AAX_SUCCESS;
+	}
+	gPF_AuxOutputStems.store(stems, std::memory_order_release);
 	err = component->AddClock(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mClock));
 	// The gain reduction meter's tap, for a plugin that shows it; otherwise a placeholder.
 	if (plugframe_gain_reduction_meter())
@@ -110,7 +130,7 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 	// Pro Tools makes a view of the parameters only when asked: a plugin without a GUI otherwise shows an empty window.
 	if (!editor)
 		err = properties->AddProperty(AAX_eProperty_UsesClientGUI, true);
-	if (takesMIDI || sendsMIDI || !PF_AAX_MULTI_MONO)
+	if (takesMIDI || sendsMIDI || !auxOutputs.empty() || !PF_AAX_MULTI_MONO)
 		err = properties->AddProperty(AAX_eProperty_Constraint_MultiMonoSupport, false);
 	// No AAX_eProperty_Constraint_AlwaysProcess: Pro Tools stops a chain once its output has been silent a while, and
 	// Track Commit splits its render into clips there; one plugin that always processes keeps its whole chain going,

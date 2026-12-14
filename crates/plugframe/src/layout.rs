@@ -244,8 +244,37 @@ impl Buses {
     }
 }
 
+/// An auxiliary input or output of a plugin, beside its main input and output and its key: a band an effect sends out
+/// on an output of its own, or a signal a plugin takes beside its main input. Its layout is fixed: hosts get that
+/// layout alone for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AuxBus {
+    name: &'static str,
+    layout: Layout,
+}
+
+impl AuxBus {
+    /// A bus named `name`, as hosts show it to the user, of `layout`.
+    pub const fn new(name: &'static str, layout: Layout) -> Self {
+        Self { name, layout }
+    }
+
+    /// The bus's name, as hosts show it to the user.
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The bus's layout, the only one hosts get for it.
+    pub const fn layout(&self) -> Layout {
+        self.layout
+    }
+}
+
 /// The most channels a layout has: 9.1.6's.
 pub(crate) const MAX_CHANNELS: usize = Layout::Surround916.channels();
+
+/// The most auxiliary inputs a plugin has, and the most auxiliary outputs.
+pub(crate) const MAX_AUX: usize = 8;
 
 /// Checks a plugin's layouts as it builds: at least one, none twice.
 pub(crate) const fn check(layouts: &[Layout]) {
@@ -340,6 +369,33 @@ pub(crate) const fn check_default(default: Option<Buses>, buses: &[Buses], layou
     };
     if !taken {
         panic!("{}", errors::DEFAULT_BUSES_UNTAKEN);
+    }
+}
+
+/// Checks a plugin's auxiliary inputs and outputs as it builds, none passing: a plugin without audio, a MIDI effect,
+/// has none, a plugin has at most `MAX_AUX` of each, and each has a name.
+pub(crate) const fn check_aux(inputs: &[AuxBus], outputs: &[AuxBus], buses: &[Buses]) {
+    let output = match buses {
+        [first, ..] => first.output.is_some(),
+        [] => true,
+    };
+    if !output && !(inputs.is_empty() && outputs.is_empty()) {
+        panic!("{}", errors::AUX_WITHOUT_AUDIO);
+    }
+    if inputs.len() > MAX_AUX || outputs.len() > MAX_AUX {
+        panic!("{}", errors::AUX_TOO_MANY);
+    }
+    let mut each = 0;
+    while each < inputs.len() + outputs.len() {
+        let bus = if each < inputs.len() {
+            inputs[each]
+        } else {
+            outputs[each - inputs.len()]
+        };
+        if bus.name.is_empty() {
+            panic!("{}", errors::AUX_NAME_EMPTY);
+        }
+        each += 1;
     }
 }
 
@@ -544,5 +600,48 @@ mod tests {
     #[should_panic(expected = "key input")]
     fn a_key_input_without_audio_fails_the_check() {
         check_buses(&[Buses::NONE], true, true, true);
+    }
+
+    const BANDS: [AuxBus; 2] = [
+        AuxBus::new("Low", Layout::Stereo),
+        AuxBus::new("High", Layout::Stereo),
+    ];
+
+    #[test]
+    fn auxiliary_buses_beside_audio_pass_the_check() {
+        check_aux(&BANDS, &BANDS, &[]);
+        check_aux(&[], &BANDS, &[Buses::instrument(Layout::Stereo)]);
+        check_aux(&[], &[], &[Buses::NONE]);
+        check_aux(&[BANDS[0]; MAX_AUX], &[BANDS[1]; MAX_AUX], &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "has auxiliary buses")]
+    fn an_auxiliary_output_without_audio_fails_the_check() {
+        check_aux(&[], &BANDS, &[Buses::NONE]);
+    }
+
+    #[test]
+    #[should_panic(expected = "has auxiliary buses")]
+    fn an_auxiliary_input_without_audio_fails_the_check() {
+        check_aux(&BANDS, &[], &[Buses::NONE]);
+    }
+
+    #[test]
+    #[should_panic(expected = "more than 8")]
+    fn more_than_8_auxiliary_inputs_fail_the_check() {
+        check_aux(&[BANDS[0]; MAX_AUX + 1], &[], &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "more than 8")]
+    fn more_than_8_auxiliary_outputs_fail_the_check() {
+        check_aux(&[], &[BANDS[0]; MAX_AUX + 1], &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "name is empty")]
+    fn an_auxiliary_bus_without_a_name_fails_the_check() {
+        check_aux(&[], &[BANDS[0], AuxBus::new("", Layout::Mono)], &[]);
     }
 }

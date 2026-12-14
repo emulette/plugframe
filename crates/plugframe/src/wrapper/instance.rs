@@ -83,6 +83,7 @@ impl<P: Plugin> Instance<P> {
         };
         const { layout::check_buses(P::BUSES, P::MIDI_INPUT, P::MIDI_OUTPUT, P::SIDECHAIN) };
         const { layout::check_default(P::DEFAULT_BUSES, P::BUSES, P::LAYOUTS) };
+        const { layout::check_aux(P::AUX_INPUTS, P::AUX_OUTPUTS, P::BUSES) };
         const { preset::check(P::PARAMETERS, &Self::IDS, P::PRESETS) };
         let parameters = Arc::new(Parameters::new(P::PARAMETERS));
         let notifier = HostNotifier::default();
@@ -327,6 +328,9 @@ impl<P: Plugin> Instance<P> {
         }
         if P::MIDI_INPUT || P::MIDI_OUTPUT {
             active = active.with_events(P::MIDI_INPUT, P::MIDI_OUTPUT);
+        }
+        if !(P::AUX_INPUTS.is_empty() && P::AUX_OUTPUTS.is_empty()) {
+            active = active.with_aux(P::AUX_INPUTS, P::AUX_OUTPUTS);
         }
         log::info!(
             "processing set up: {} Hz, {:?} in, {:?} out, blocks of up to {} frames, {:?}, latency {latency}",

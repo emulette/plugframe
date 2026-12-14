@@ -245,6 +245,9 @@ impl Transport {
     }
 }
 
+/// An auxiliary output's channels, or `None` while the host does not take it.
+type AuxChannels<'a, 'b> = Option<&'a mut [&'b mut [f32]]>;
+
 /// One block of audio: the host's, or a part of it, split where the block is longer than the processor was set up for
 /// or where the host changes a parameter within it, so that the values the block gives hold for all its frames. For a
 /// processor the format adapters run, they are the values as the block starts, held apart: a host or the editor
@@ -254,6 +257,8 @@ pub struct Block<'a, 'b> {
     channels: &'a mut [&'b mut [f32]],
     delayed_input: &'a [&'a [f32]],
     key: Option<&'a [&'a [f32]]>,
+    aux_inputs: &'a [Option<&'a [&'a [f32]]>],
+    aux_outputs: &'a mut [AuxChannels<'a, 'b>],
     frames: Option<usize>,
     input: &'a [&'a [f32]],
     events: Events<'a>,
@@ -281,6 +286,8 @@ impl<'a, 'b> Block<'a, 'b> {
             channels,
             delayed_input,
             key: None,
+            aux_inputs: &[],
+            aux_outputs: &mut [],
             frames: None,
             input: &[],
             events: Events::empty(),
@@ -296,6 +303,18 @@ impl<'a, 'b> Block<'a, 'b> {
     /// The block, its key input's channels `key`, each as long as the block's; `None` while there is no key.
     pub(crate) fn with_key(mut self, key: Option<&'a [&'a [f32]]>) -> Self {
         self.key = key;
+        self
+    }
+
+    /// The block, its auxiliary inputs' channels `inputs` and its auxiliary outputs' `outputs`, by their index, each
+    /// channel as long as the block's; `None` for a bus the host does not give or take.
+    pub(crate) fn with_aux(
+        mut self,
+        inputs: &'a [Option<&'a [&'a [f32]]>],
+        outputs: &'a mut [Option<&'a mut [&'b mut [f32]]>],
+    ) -> Self {
+        self.aux_inputs = inputs;
+        self.aux_outputs = outputs;
         self
     }
 
@@ -351,6 +370,38 @@ impl<'a, 'b> Block<'a, 'b> {
     /// editor to show. It outlives the borrow of the block, so that the processor reads it while it writes the channels.
     pub fn key(&self) -> Option<&'a [&'a [f32]]> {
         self.key
+    }
+
+    /// The auxiliary outputs' channels, by their index, as the processor left them.
+    pub(crate) fn aux_outputs(&mut self) -> &mut [Option<&'a mut [&'b mut [f32]]>] {
+        self.aux_outputs
+    }
+
+    /// The channels of the auxiliary input at `index` of `Plugin::AUX_INPUTS`, in its layout, read-only and in step
+    /// with the block, not delayed by the latency, as the key is. `None` past the last, and while the host gives none:
+    /// the user routed nothing to it, or the host turned it off. It outlives the borrow of the block, so that the
+    /// processor reads it while it writes the channels.
+    pub fn aux_input(&self, index: usize) -> Option<&'a [&'a [f32]]> {
+        self.aux_inputs.get(index).copied().flatten()
+    }
+
+    /// The channels of the auxiliary output at `index` of `Plugin::AUX_OUTPUTS`, in its layout, silent as the block
+    /// starts, for the processor to write. `None` past the last, and while the host does not take it: the user routed
+    /// it nowhere, or the host turned it off. What they hold after `process` goes out on the bus; bypassed, it is not
+    /// heard, as the bus is silent.
+    pub fn aux_output(&mut self, index: usize) -> Option<&mut [&'b mut [f32]]> {
+        self.aux_outputs
+            .get_mut(index)
+            .and_then(|channels| channels.as_deref_mut())
+    }
+
+    /// The channels and the auxiliary outputs' channels at once, the outputs by their index, for a processor that
+    /// writes both in one pass: as `channels` and `aux_output` give them, `None` for an auxiliary output the host does
+    /// not take.
+    pub fn channels_and_aux_outputs(
+        &mut self,
+    ) -> (&mut [&'b mut [f32]], &mut [AuxChannels<'a, 'b>]) {
+        (&mut *self.channels, &mut *self.aux_outputs)
     }
 
     /// The channels, to process in place: each holds the input, and what it holds after `process` is the output. Where

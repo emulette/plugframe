@@ -5,7 +5,9 @@
 //! through the surround extension, is the layout's speakers in plugframe's order; 9.1.6, whose wide speakers CLAP
 //! lacks, is none. The host configures the ports while the plugin is inactive, a MIDI effect's not at all; until it
 //! does, they are of the pair plugframe gives a host that chooses none. The host may turn the key's port off while the plugin is inactive, as it
-//! does when no key is routed: the processor then gets none.
+//! does when no key is routed: the processor then gets none. The plugin's auxiliary inputs are inputs after the key's,
+//! and its auxiliary outputs outputs after the main one, each of its own layout in every configuration, which the
+//! host may turn off as it may the key's: the processor then gets none of it.
 
 use std::sync::atomic::Ordering;
 
@@ -22,8 +24,8 @@ use clack_extensions::surround::{
     PluginSurroundImpl, SurroundChannel, SurroundChannels, SurroundConfig, SurroundMapWriter,
 };
 use clack_plugin::utils::ClapId;
-use plugframe::wrapper::{self, Bus, Shape};
-use plugframe::{Buses, Layout, Speaker};
+use plugframe::wrapper::{self, Bus, MAX_AUX, Shape};
+use plugframe::{AuxBus, Buses, Layout, Speaker};
 
 use crate::ClapPlugin;
 use crate::plugin::{MainThread, Shared};
@@ -33,6 +35,8 @@ const PORT_ID: ClapId = ClapId::new(0);
 const KEY_ID: ClapId = ClapId::new(1);
 /// The index of the key's port among the inputs, after the main input.
 pub(crate) const KEY_PORT: u32 = 1;
+/// The id of the first auxiliary input's port, and of the first auxiliary output's: each next one's is one more.
+const FIRST_AUX_ID: u32 = 2;
 
 /// The audio ports a plugin has, as its pairs of layouts and its key input make them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +48,10 @@ pub(crate) struct Ports {
     /// The index of the key's port among the inputs, for a plugin with a key input: after the main input, or first
     /// where there is none.
     pub(crate) key: Option<u32>,
+    /// The auxiliary inputs, after the main input and the key's port.
+    pub(crate) aux_inputs: &'static [AuxBus],
+    /// The auxiliary outputs, after the main output.
+    pub(crate) aux_outputs: &'static [AuxBus],
 }
 
 /// One of the ports a plugin has.
@@ -53,6 +61,8 @@ enum Port {
     Main,
     /// The key's input.
     Key,
+    /// The auxiliary input, or output, at this index among the plugin's.
+    Aux(usize),
 }
 
 impl Ports {
@@ -63,6 +73,8 @@ impl Ports {
             input: shape.input,
             output: shape.output,
             key: P::SIDECHAIN.then_some(if shape.input { KEY_PORT } else { 0 }),
+            aux_inputs: P::AUX_INPUTS,
+            aux_outputs: P::AUX_OUTPUTS,
         }
     }
 
@@ -72,13 +84,28 @@ impl Ports {
         self.input || self.output || self.key.is_some()
     }
 
-    /// How many inputs, or outputs, there are.
-    fn count(self, is_input: bool) -> u32 {
+    /// The auxiliary inputs, or outputs.
+    fn aux(self, is_input: bool) -> &'static [AuxBus] {
+        if is_input {
+            self.aux_inputs
+        } else {
+            self.aux_outputs
+        }
+    }
+
+    /// The index of the first auxiliary input's port among the inputs, or of the first auxiliary output's among the
+    /// outputs.
+    pub(crate) fn first_aux(self, is_input: bool) -> u32 {
         if is_input {
             u32::from(self.input) + u32::from(self.key.is_some())
         } else {
             u32::from(self.output)
         }
+    }
+
+    /// How many inputs, or outputs, there are.
+    fn count(self, is_input: bool) -> u32 {
+        self.first_aux(is_input) + self.aux(is_input).len().min(MAX_AUX) as u32
     }
 
     /// The port that is the input, or the output, at `index`; `None` where there is none.
@@ -87,6 +114,8 @@ impl Ports {
             Some(Port::Key)
         } else if index == 0 && (if is_input { self.input } else { self.output }) {
             Some(Port::Main)
+        } else if (self.first_aux(is_input)..self.count(is_input)).contains(&index) {
+            Some(Port::Aux((index - self.first_aux(is_input)) as usize))
         } else {
             None
         }
@@ -99,6 +128,7 @@ impl Ports {
             Port::Key => bus.key,
             Port::Main if is_input => bus.buses.input(),
             Port::Main => bus.buses.output(),
+            Port::Aux(aux) => Some(self.aux(is_input)[aux].layout()),
         }
     }
 
@@ -114,6 +144,17 @@ impl Ports {
                 port_type: bus.key.and_then(port_type),
                 in_place_pair: None,
             },
+            Port::Aux(aux) => {
+                let aux_bus = self.aux(is_input)[aux];
+                AudioPortInfo {
+                    id: ClapId::new(FIRST_AUX_ID + aux as u32),
+                    name: aux_bus.name().as_bytes(),
+                    channel_count: aux_bus.layout().channels() as u32,
+                    flags: AudioPortFlags::empty(),
+                    port_type: port_type(aux_bus.layout()),
+                    in_place_pair: None,
+                }
+            }
             Port::Main => {
                 let layout = self.layout(bus, is_input, index)?;
                 AudioPortInfo {
@@ -207,7 +248,7 @@ pub(crate) fn layouts<P: ClapPlugin>() -> impl Iterator<Item = Layout> {
         .flatten()
 }
 
-/// Turns the key's port on or off; the main ports are always on.
+/// Turns the key's port or an auxiliary one on or off; the main ports are always on.
 fn set_active<P: ClapPlugin>(
     shared: &Shared<'_, P>,
     is_input: bool,
@@ -217,6 +258,15 @@ fn set_active<P: ClapPlugin>(
     match Ports::of::<P>().at(is_input, index) {
         Some(Port::Key) => {
             shared.key.active.store(active, Ordering::Relaxed);
+            true
+        }
+        Some(Port::Aux(aux)) => {
+            let ports = if is_input {
+                &shared.aux.inputs
+            } else {
+                &shared.aux.outputs
+            };
+            ports[aux].store(active, Ordering::Relaxed);
             true
         }
         Some(Port::Main) => active,
@@ -236,7 +286,7 @@ impl<P: ClapPlugin> MainThread<'_, P> {
     fn taken(&self, list: &[AudioPortRequest<'_>]) -> Option<Configuration> {
         let instance = &self.shared.instance;
         let configuration = if P::BUSES.is_empty() {
-            let requested = requested(list, P::SIDECHAIN)?;
+            let requested = requested(list, Ports::of::<P>())?;
             Configuration {
                 buses: requested.main.map(Buses::effect),
                 key: requested.key,
@@ -368,8 +418,9 @@ fn layout(request: &AudioPortRequest<'_>) -> Option<Layout> {
     }
 }
 
-/// The layouts the requests ask for of the ports `ports`, each port's the same in every request for it; `None` for a
-/// port there is not, a layout there is not, or no request.
+/// The layouts the requests ask for of the ports `ports`, each port's the same in every request for it, and each
+/// auxiliary port's its own; `None` for a port there is not, a layout there is not or other than an auxiliary port's,
+/// or no request.
 fn sides(list: &[AudioPortRequest<'_>], ports: Ports) -> Option<Sides> {
     let mut sides = Sides {
         input: None,
@@ -383,23 +434,21 @@ fn sides(list: &[AudioPortRequest<'_>], ports: Ports) -> Option<Sides> {
             Port::Key => &mut sides.key,
             Port::Main if is_input => &mut sides.input,
             Port::Main => &mut sides.output,
+            Port::Aux(aux) if ports.aux(is_input)[aux].layout() == layout => continue,
+            Port::Aux(_) => return None,
         };
         if asked.is_some_and(|asked| asked != layout) {
             return None;
         }
         *asked = Some(layout);
     }
-    (sides.input.is_some() || sides.output.is_some() || sides.key.is_some()).then_some(sides)
+    (!list.is_empty()).then_some(sides)
 }
 
-/// The layouts the requests ask for: the same for every request for a main port, and the key's port's own where the
-/// plugin has one, `sidechain`; `None` for anything else, or no request.
-fn requested(list: &[AudioPortRequest<'_>], sidechain: bool) -> Option<Requested> {
-    let ports = Ports {
-        input: true,
-        output: true,
-        key: sidechain.then_some(KEY_PORT),
-    };
+/// The layouts the requests ask for of the ports `ports`, an effect's of its `LAYOUTS`: the same for every request for
+/// a main port, the key's port's own where the plugin has one, and each auxiliary port's own; `None` for anything else,
+/// or no request.
+fn requested(list: &[AudioPortRequest<'_>], ports: Ports) -> Option<Requested> {
     let sides = sides(list, ports)?;
     let main = match (sides.input, sides.output) {
         (Some(input), Some(output)) if input != output => return None,
@@ -417,6 +466,17 @@ mod tests {
 
     use super::*;
 
+    /// The ports of an effect of its `LAYOUTS`, with a key input if `sidechain`, without auxiliary ports.
+    fn effect(sidechain: bool) -> Ports {
+        Ports {
+            input: true,
+            output: true,
+            key: sidechain.then_some(KEY_PORT),
+            aux_inputs: &[],
+            aux_outputs: &[],
+        }
+    }
+
     fn input(index: u32, details: AudioPortRequestDetails<'_>) -> AudioPortRequest<'_> {
         AudioPortRequest::new(true, index, details)
     }
@@ -431,35 +491,38 @@ mod tests {
             input(KEY_PORT, mono()),
         ];
         assert_eq!(
-            requested(&both, true),
+            requested(&both, effect(true)),
             Some(Requested {
                 main: Some(Layout::Stereo),
                 key: Some(Layout::Mono),
             })
         );
         // A plugin without a key input has no second port.
-        assert_eq!(requested(&both, false), None);
+        assert_eq!(requested(&both, effect(false)), None);
         // The key's port is an input only.
         assert_eq!(
-            requested(&[AudioPortRequest::new(false, KEY_PORT, mono())], true),
+            requested(
+                &[AudioPortRequest::new(false, KEY_PORT, mono())],
+                effect(true)
+            ),
             None
         );
         // The main input and output take the same layout.
         assert_eq!(
             requested(
                 &[input(0, mono()), AudioPortRequest::new(false, 0, stereo())],
-                true
+                effect(true)
             ),
             None
         );
         assert_eq!(
             requested(
                 &[input(KEY_PORT, AudioPortRequestDetails::untyped(3))],
-                true
+                effect(true)
             ),
             None
         );
-        assert_eq!(requested(&[], true), None);
+        assert_eq!(requested(&[], effect(true)), None);
     }
 
     #[test]
@@ -479,7 +542,7 @@ mod tests {
             BackRight,
         ];
         assert_eq!(
-            requested(&request(five_one), false),
+            requested(&request(five_one), effect(false)),
             Some(Requested {
                 main: Some(Layout::Surround51),
                 key: None,
@@ -495,7 +558,7 @@ mod tests {
             FrontCenter,
             LowFrequency,
         ];
-        assert_eq!(requested(&request(reordered), false), None);
+        assert_eq!(requested(&request(reordered), effect(false)), None);
         // Nor are other speakers: 6.0's sides in place of 5.1's surrounds.
         let sides: &[SurroundChannel] = &[
             FrontLeft,
@@ -505,14 +568,17 @@ mod tests {
             SideLeft,
             SideRight,
         ];
-        assert_eq!(requested(&request(sides), false), None);
+        assert_eq!(requested(&request(sides), effect(false)), None);
         assert_eq!(
-            requested(&request(&[FrontLeft, FrontRight, BackLeft]), false),
+            requested(&request(&[FrontLeft, FrontRight, BackLeft]), effect(false)),
             None
         );
         // Nor 16 channels untyped, as 9.1.6 would be: no request names 9.1.6.
         assert_eq!(
-            requested(&[input(0, AudioPortRequestDetails::untyped(16))], false),
+            requested(
+                &[input(0, AudioPortRequestDetails::untyped(16))],
+                effect(false)
+            ),
             None
         );
         // Every layout but mono, stereo and 9.1.6 is a surround port whose map names it again.
@@ -522,7 +588,7 @@ mod tests {
             if let Some(channels) = surround(layout) {
                 let asked = [input(0, SurroundConfig::new(&channels).into())];
                 assert_eq!(
-                    requested(&asked, false).and_then(|requested| requested.main),
+                    requested(&asked, effect(false)).and_then(|requested| requested.main),
                     Some(layout)
                 );
             }
@@ -585,6 +651,8 @@ mod tests {
                 input: false,
                 output: true,
                 key: Some(0),
+                aux_inputs: &[],
+                aux_outputs: &[],
             }
         );
         assert!(infos::<Synth>(true) == [key(Layout::Stereo)]);

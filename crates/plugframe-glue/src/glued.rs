@@ -10,8 +10,8 @@ use plugframe::wrapper::{
     self, AudioSlot, HostBuffers, Instance, Notices, Processing, Restored, Shape, to_midi,
 };
 use plugframe::{
-    Analysis, Buses, Editor, EditorContext, Event, HostEdits, Layout, Message, Parameters, Plugin,
-    Preset, ProcessMode, Role, StateKind, Tail, Transport,
+    Analysis, AuxBus, Buses, Editor, EditorContext, Event, HostEdits, Layout, Message, Parameters,
+    Plugin, Preset, ProcessMode, Role, StateKind, Tail, Transport,
 };
 
 /// What the glue does with an instance, whatever its plugin. The glue calls it from its host's threads through a raw
@@ -39,6 +39,8 @@ pub trait Glued {
     /// Whether the plugin has an audio output, as each of its pairs does or none does. It never waits, for the audio
     /// thread asks.
     fn has_output(&self) -> bool;
+    /// The plugin's auxiliary inputs, where `input`, or its auxiliary outputs.
+    fn aux_buses(&self, input: bool) -> &'static [AuxBus];
     /// Ends processing until it is set up again.
     fn stop(&self);
     /// Clears what the processor holds of the audio, keeping its set-up; on any thread.
@@ -420,6 +422,10 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn has_output(&self) -> bool {
         Shape::of::<P>().output
+    }
+
+    fn aux_buses(&self, input: bool) -> &'static [AuxBus] {
+        if input { P::AUX_INPUTS } else { P::AUX_OUTPUTS }
     }
 }
 

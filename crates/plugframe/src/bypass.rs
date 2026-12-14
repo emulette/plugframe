@@ -12,7 +12,9 @@
 //! output is written, as a host may give the key in a buffer it gives for the output too; each part gets the key's same
 //! frames, not delayed. A main input of another layout than the output's is held so too. The room they are held in has
 //! as many frames as a part, so a host block longer than that is processed in spans no longer, the key and the input
-//! held anew for each from the host's buffers, which the spans before wrote only up to their own end. A block splits
+//! held anew for each from the host's buffers, which the spans before wrote only up to their own end. The auxiliary
+//! inputs are held as the key is. The auxiliary outputs are silent as each part starts; while bypassed they are
+//! silence, the processor's crossfaded out and in as the bypass switches, not delayed. A block splits
 //! at most `MAX_SPLITS` times; the changes after the last split take effect there, earlier than the host asked. Changes
 //! at the same frame are one split, and take effect in the order the host gave them.
 //!
@@ -33,7 +35,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::block::{Block, Transport};
 use crate::denormals::Flushed;
 use crate::event::{Event, EventBuffer, Events, Message, Note};
-use crate::layout::MAX_CHANNELS;
+use crate::layout::{AuxBus, MAX_AUX, MAX_CHANNELS};
 use crate::parameters::Parameters;
 use crate::plugin::{ProcessMode, Processor};
 
@@ -151,6 +153,12 @@ pub struct Bypassable<T: Processor> {
     held_input: Option<(usize, usize)>,
     /// A part's frames of an input channel the host did not give.
     silence: Vec<f32>,
+    /// Each auxiliary input's channels for the next block, as `hold_aux_input` copied them.
+    aux_inputs: Vec<Vec<Vec<f32>>>,
+    /// How many of each auxiliary input's channels, and of their frames, the next block has; none while it has none.
+    aux_held: Vec<Option<(usize, usize)>>,
+    /// How many channels each auxiliary output has.
+    aux_outputs: Vec<usize>,
     /// The parameters' values as each part starts, which its block gives, so that they hold for all its frames while a
     /// host or the editor changes the parameters; none for a processor whose blocks read the parameters themselves.
     values: Option<Parameters>,
@@ -188,6 +196,41 @@ fn hold(buffers: &mut [Vec<f32>], given: &[&[f32]]) -> (usize, usize) {
         held[..frames].copy_from_slice(&given[..frames]);
     }
     (channels, frames)
+}
+
+/// The mix a frame after one at `mix` has, ramping toward `target` by `step`.
+fn ramped(mix: f32, target: f32, step: f32) -> f32 {
+    if mix < target {
+        (mix + step).min(target)
+    } else {
+        (mix - step).max(target)
+    }
+}
+
+/// Ramps the auxiliary outputs `aux`, `frames` long, toward silence or not as `Bypassable::mix` ramps the main output
+/// from `mix` by `step`: silence at the bypassed end, which takes out a NaN or an infinity too, and the processor's at
+/// the other.
+fn fade_aux(
+    aux: &mut [Option<&mut [&mut [f32]]>],
+    mut mix: f32,
+    step: f32,
+    frames: usize,
+    bypassed: bool,
+) {
+    let target = if bypassed { 0.0 } else { 1.0 };
+    if mix == target && target == 1.0 {
+        return;
+    }
+    for frame in 0..frames {
+        mix = ramped(mix, target, step);
+        for channel in aux.iter_mut().flatten().flat_map(|bus| bus.iter_mut()) {
+            if mix == 0.0 {
+                channel[frame] = 0.0;
+            } else if mix < 1.0 {
+                channel[frame] *= mix;
+            }
+        }
+    }
 }
 
 /// Writes each channel of `source`, a part's frames, into its delay line of `lines`, from `position` on, reading what
@@ -246,6 +289,9 @@ impl<T: Processor> Bypassable<T> {
             input: Vec::new(),
             held_input: None,
             silence: Vec::new(),
+            aux_inputs: Vec::new(),
+            aux_held: Vec::new(),
+            aux_outputs: Vec::new(),
             values: None,
             events: None,
             output: None,
@@ -275,6 +321,20 @@ impl<T: Processor> Bypassable<T> {
         self.delayed = vec![vec![0.0; self.max_frames]; channels];
         self.input = vec![vec![0.0; self.max_frames]; channels];
         self.silence = vec![0.0; self.max_frames];
+        self
+    }
+
+    /// The processor with the auxiliary inputs `inputs`, which `hold_aux_input` holds for each block, and the auxiliary
+    /// outputs `outputs`, each in its layout, at most `MAX_AUX` of each. Allocates; make it before processing starts.
+    pub(crate) fn with_aux(mut self, inputs: &[AuxBus], outputs: &[AuxBus]) -> Self {
+        let channels = |bus: &AuxBus| bus.layout().channels().min(MAX_CHANNELS);
+        self.aux_inputs = inputs
+            .iter()
+            .take(MAX_AUX)
+            .map(|bus| vec![vec![0.0; self.max_frames]; channels(bus)])
+            .collect();
+        self.aux_held = vec![None; self.aux_inputs.len()];
+        self.aux_outputs = outputs.iter().take(MAX_AUX).map(channels).collect();
         self
     }
 
@@ -312,6 +372,20 @@ impl<T: Processor> Bypassable<T> {
         self.held_input = input
             .filter(|input| !input.is_empty())
             .map(|input| hold(&mut self.input, input));
+    }
+
+    /// Holds `input`, the channels of the auxiliary input at `index`, for the next block, or the next span of one
+    /// (`process_span`), from its first frame, as `hold_key` holds the key: call it before writing the output. `None`
+    /// for a block without it, and so are channels fewer than its layout's; its channels past its layout's are none of
+    /// it. Nothing for an index past the auxiliary inputs it was made with (`with_aux`). Allocates nothing.
+    pub fn hold_aux_input(&mut self, index: usize, input: Option<&[&[f32]]>) {
+        if let (Some(buffers), Some(held)) =
+            (self.aux_inputs.get_mut(index), self.aux_held.get_mut(index))
+        {
+            *held = input
+                .filter(|input| input.len() >= buffers.len())
+                .map(|input| hold(buffers, input));
+        }
     }
 
     /// Gives the next block the host's `event`, at its offset from the block's first frame, for a plugin that takes
@@ -423,7 +497,14 @@ impl<T: Processor> Bypassable<T> {
         mode: ProcessMode,
     ) {
         let frames = self.frames_of(frames, channels);
-        self.process_span(frames, 0..frames, channels, parameters, transport, mode);
+        self.process_span(
+            frames,
+            0..frames,
+            &mut [channels],
+            parameters,
+            transport,
+            mode,
+        );
     }
 
     /// How many frames a block of `frames` frames processed in `channels` has: no more than the shortest channel it
@@ -438,24 +519,31 @@ impl<T: Processor> Bypassable<T> {
     }
 
     /// Processes the frames `span` of a block of `frames` frames, as `process_frames` processes a whole block:
-    /// `channels` hold the span's frames, in place, and the key and the input `hold_key` and `hold_input` held before
-    /// it are the span's, from its first frame. A host block longer than `max_frames` is processed so, in spans of up
-    /// to `max_frames` frames, each holding its key and input from the host's buffers before writing its output,
-    /// which a host may give them in. The spans come in order, the first from the block's first frame and each next
-    /// from where the last ended, until one ends at the block's end; the first is processed with the block's changes
-    /// (`change_at`) and events (`push_event`), at their frames and offsets from the block's first frame, given before
-    /// it, and `transport` is the block's in each. The output's events (`output_events`) are the whole block's once its
-    /// last span is processed. A block of no frames is one span of none. Allocates nothing.
+    /// `outputs` hold the span's frames of the channels, first, processed in place, and then of each auxiliary output,
+    /// by its index, written over; an auxiliary output past them, one of fewer channels than its layout's, and one
+    /// shorter than the span, is not taken. The key and the input `hold_key` and `hold_input` held before it are the
+    /// span's, from its first frame, as are the auxiliary inputs `hold_aux_input` held. A host block longer than
+    /// `max_frames` is processed so, in spans of up to `max_frames` frames, each holding its key and input from the
+    /// host's buffers before writing its output, which a host may give them in. The spans come in order, the first from
+    /// the block's first frame and each next from where the last ended, until one ends at the block's end; the first is
+    /// processed with the block's changes (`change_at`) and events (`push_event`), at their frames and offsets from the
+    /// block's first frame, given before it, and `transport` is the block's in each. The output's events
+    /// (`output_events`) are the whole block's once its last span is processed. A block of no frames is one span of
+    /// none. Allocates nothing.
     pub fn process_span(
         &mut self,
         frames: usize,
         span: Range<usize>,
-        channels: &mut [&mut [f32]],
+        outputs: &mut [&mut [&mut [f32]]],
         parameters: &Parameters,
         transport: Transport,
         mode: ProcessMode,
     ) {
         let _flushed = Flushed::new();
+        let (channels, aux_outputs) = match outputs.split_first_mut() {
+            Some((channels, aux_outputs)) => (&mut **channels, aux_outputs),
+            None => (&mut [][..], &mut [][..]),
+        };
         if span.start == 0 {
             self.begin(frames, &transport);
         }
@@ -466,6 +554,20 @@ impl<T: Processor> Bypassable<T> {
             .min()
             .map_or(span.end, |shortest| span.end.min(shortest))
             .min(frames);
+        // How many channels of each auxiliary output the span has: its layout's, where the host takes it.
+        let mut aux_taken = [0; MAX_AUX];
+        for ((taken, &layout), given) in aux_taken
+            .iter_mut()
+            .zip(&self.aux_outputs)
+            .zip(aux_outputs.iter())
+        {
+            let long = given[..layout.min(given.len())]
+                .iter()
+                .all(|channel| span.start + channel.len() >= stop);
+            if given.len() >= layout && long {
+                *taken = layout;
+            }
+        }
         let events = self.events.as_ref().map_or(0, EventBuffer::len);
         let mut start = span.start.min(stop);
         let Progress {
@@ -571,6 +673,45 @@ impl<T: Processor> Bypassable<T> {
             let part_events = self.events.as_ref().map_or_else(Events::empty, |held| {
                 held.window(first_event..last_event, start, length.saturating_sub(1))
             });
+            // The auxiliary inputs' frames of the part, where what was held reaches them.
+            let mut aux_frames: [[&[f32]; MAX_CHANNELS]; MAX_AUX] = [[&[]; MAX_CHANNELS]; MAX_AUX];
+            let mut aux_inputs: [Option<&[&[f32]]>; MAX_AUX] = [None; MAX_AUX];
+            for (((slot, frames), held), buffers) in aux_inputs
+                .iter_mut()
+                .zip(aux_frames.iter_mut())
+                .zip(&self.aux_held)
+                .zip(&self.aux_inputs)
+            {
+                if let Some((channels, held_frames)) = *held
+                    && to <= held_frames
+                {
+                    for (each, line) in frames.iter_mut().zip(buffers).take(channels) {
+                        *each = &line[from..to];
+                    }
+                    *slot = Some(&frames[..channels]);
+                }
+            }
+            // The auxiliary outputs' frames of the part, silent as it starts.
+            let mut aux_parts: [[&mut [f32]; MAX_CHANNELS]; MAX_AUX] =
+                std::array::from_fn(|_| std::array::from_fn(|_| <&mut [f32]>::default()));
+            let mut aux: [Option<&mut [&mut [f32]]>; MAX_AUX] = Default::default();
+            for (((slot, parts), given), &taken) in aux
+                .iter_mut()
+                .zip(aux_parts.iter_mut())
+                .zip(aux_outputs.iter_mut())
+                .zip(&aux_taken)
+            {
+                if taken == 0 {
+                    continue;
+                }
+                for (part, channel) in parts.iter_mut().zip(given.iter_mut()).take(taken) {
+                    let channel = &mut channel[from..to];
+                    channel.fill(0.0);
+                    *part = channel;
+                }
+                *slot = Some(&mut parts[..taken]);
+            }
+            let aux_count = self.aux_outputs.len();
             let mut block = Block::new(
                 &mut slices[..count],
                 &delayed[..inputs],
@@ -581,6 +722,7 @@ impl<T: Processor> Bypassable<T> {
                 starts_over,
             )
             .with_key(held.map(|(channels, _)| &key[..channels]))
+            .with_aux(&aux_inputs[..self.aux_inputs.len()], &mut aux[..aux_count])
             .with_frames(length)
             .with_input(input)
             .with_events(part_events);
@@ -593,6 +735,7 @@ impl<T: Processor> Bypassable<T> {
             }
             starts_over = false;
             self.processor.process(&mut block);
+            fade_aux(block.aux_outputs(), self.mix, self.step, length, bypassed);
             if !bypassed {
                 self.reduction = self.reduction.max(self.processor.gain_reduction());
             }
@@ -614,6 +757,7 @@ impl<T: Processor> Bypassable<T> {
         // What was held was the span's.
         self.held = None;
         self.held_input = None;
+        self.aux_held.fill(None);
         if span.end >= frames {
             self.finish(frames, parameters);
         }
@@ -846,11 +990,7 @@ impl<T: Processor> Bypassable<T> {
         }
         let mono = self.delayed.len() == 1;
         for frame in 0..frames {
-            self.mix = if self.mix < target {
-                (self.mix + self.step).min(target)
-            } else {
-                (self.mix - self.step).max(target)
-            };
+            self.mix = ramped(self.mix, target, self.step);
             for (index, channel) in channels.iter_mut().enumerate() {
                 let source = if mono { 0 } else { index };
                 let delayed = self.delayed.get(source).map_or(0.0, |line| line[frame]);
@@ -2061,7 +2201,7 @@ mod tests {
             processor.process_span(
                 frames,
                 span.clone(),
-                &mut [&mut left[span.clone()], &mut right[span]],
+                &mut [&mut [&mut left[span.clone()], &mut right[span]]],
                 &parameters,
                 transport,
                 ProcessMode::Realtime,

@@ -30,8 +30,8 @@ the bundles.
 plugframe makes four kinds of plugin:
 
 - **Effects:** one main input and output in the same speaker layout, from mono to 9.1.6 (mono and stereo unless the
-  plugin lists others), or in pairs of layouts the plugin lists, as mono in and stereo out, and an optional key
-  (sidechain) input.
+  plugin lists others), or in pairs of layouts the plugin lists, as mono in and stereo out, an optional key
+  (sidechain) input, and up to 8 auxiliary inputs and 8 auxiliary outputs, each of a name and a fixed layout.
 - **MIDI-controlled effects:** effects that also take notes and MIDI, as a gate the notes open.
 - **Instruments:** an output and no input, playing the notes and MIDI the host gives them.
 - **MIDI effects:** no audio, taking notes and MIDI and sending their own, as an arpeggiator.
@@ -66,6 +66,11 @@ What the formats and hosts leave out:
   that much, though the plugin reports it. The manifest describes a version for each layout the same in and out, or out
   alone: a pair of another layout in than out, as mono in and stereo out, has no AAX version.
 - Audio Unit: an instrument that takes a key input takes it on its only input element, which auval has not checked.
+- Auxiliary buses: Pro Tools has no auxiliary inputs, and takes only mono and stereo auxiliary outputs, as auxiliary
+  output stems, on an insert and not in AudioSuite; a plugin with auxiliary outputs never runs in multi-mono. The host
+  decides whether it gives an auxiliary bus: a VST3 host turns one on once the user routes it, and a CLAP host may turn
+  one off. A CLAP host that tries random port configurations, as clap-validator does, finds few that keep each
+  auxiliary port in its layout.
 
 Hosts ask for surround layouts their own way:
 
@@ -190,7 +195,7 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   same plugin type.
 - **Surround.** Speaker layouts from mono to 9.1.6, each channel's speaker known, in one channel order whatever the
   format's; a plugin lists the layouts it takes, or pairs of an input and an output layout. A key input takes mono,
-  stereo or one of them.
+  stereo or one of them, and each auxiliary input and output its own layout.
 - **Instruments and MIDI.** Instruments, MIDI effects and effects that take notes, in every format: the host's notes
   and MIDI at their frames in each block, the plugin's own sent back, in room made before processing.
 - **Pro Tools.** An insert, and a processing AudioSuite plugin or one that analyses too, from one crate, with Pro

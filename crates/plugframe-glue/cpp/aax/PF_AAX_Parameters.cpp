@@ -20,6 +20,7 @@
 #include "AAX_UtilsNative.h"
 #include "AAX_CString.h"
 #include "AAX_IMIDINode.h"
+#include "PF_AAX_Layouts.h"
 #include "PF_AAX_Config.h"
 #include "PF_AAX_Ids.h"
 
@@ -382,6 +383,21 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	    !plugframe_prepare(mPlugin, sampleRate, input, output, mSidechain ? PF_LAYOUT_MONO : PF_LAYOUT_NONE,
 	                       cPF_MaxFrames))
 		return AAX_ERROR_INVALID_ARGUMENT;
+	// The auxiliary output stems' buffers follow the main output's, each stem's after those before it.
+	const std::vector<uint32_t> auxOutputs = PF_AAX_AuxOutputs();
+	mAuxOutputs = static_cast<uint32_t>(std::min<size_t>(auxOutputs.size(), PF_MAX_AUX));
+	if (!audioSuite && gPF_AuxOutputStems.load(std::memory_order_acquire))
+	{
+		uint32_t first = mChannels;
+		for (uint32_t index = 0; index < mAuxOutputs; index++)
+		{
+			if (!PF_AAX_IsAuxOutputStem(auxOutputs[index]))
+				continue;
+			mAuxFirst[index] = first;
+			mAuxChannels[index] = plugframe_layout_channels(auxOutputs[index]);
+			first += mAuxChannels[index];
+		}
+	}
 	PushValues();
 	if (mTellsLatency)
 		RequestLatency();
@@ -560,9 +576,15 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		inputs[channel] = ioRenderInfo->mAudioInputs[mOrder[channel]];
 	for (uint32_t channel = 0; channel < outputChannels; channel++)
 		outputs[channel] = ioRenderInfo->mAudioOutputs[mOrder[channel]];
+	// Each auxiliary output stem's channels, a mono or stereo stem's in plugframe's order; none for an auxiliary output
+	// that is no stem.
+	std::array<float* const*, PF_MAX_AUX> auxOutputs{};
+	for (uint32_t index = 0; index < mAuxOutputs; index++)
+		if (mAuxChannels[index] > 0)
+			auxOutputs[index] = &ioRenderInfo->mAudioOutputs[mAuxFirst[index]];
 	plugframe_process(mPlugin, inputChannels > 0 ? inputs.data() : nullptr, inputChannels,
 	                  outputChannels > 0 ? outputs.data() : nullptr, outputChannels, frames, key, key ? 1 : 0,
-	                  transport);
+	                  nullptr, 0, auxOutputs.data(), mAuxOutputs, transport);
 	if (mSendsMIDI)
 	{
 		AAX_IMIDINode* const node = reinterpret_cast<PF_SRenderInfo*>(ioRenderInfo)->mMIDIOutput;

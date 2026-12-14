@@ -2,7 +2,9 @@
 //! effect is, so that both read the same parameters. Its audio buses are the main input and output of one of the
 //! plugin's pairs of layouts, an instrument's output without an input and a MIDI effect's none, and for a plugin with a
 //! key input an auxiliary input bus, mono, stereo or one of the plugin's layouts, which the host turns on as the user
-//! picks a key. A plugin that takes notes and MIDI has an event input bus, and one that sends them an event output bus.
+//! picks a key. The plugin's auxiliary inputs are auxiliary input buses after the key's, and its auxiliary outputs
+//! auxiliary output buses after the main output, each of its own layout alone and off until the host turns it on. A
+//! plugin that takes notes and MIDI has an event input bus, and one that sends them an event output bus.
 //! Its component state is plugframe's, the parameters and the plugin's own, a preset's or a project's as the host's
 //! stream says.
 
@@ -12,8 +14,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use plugframe::panics;
-use plugframe::wrapper::{Active, AudioSlot, Instance, MainTimer, NOTICE_PERIOD, Restored, Shape};
-use plugframe::{HostEdits, Layout, Notice, Plugin, Preset};
+use plugframe::wrapper::{
+    Active, AudioSlot, Instance, MAX_AUX, MainTimer, NOTICE_PERIOD, Restored, Shape,
+};
+use plugframe::{AuxBus, HostEdits, Layout, Notice, Plugin, Preset};
 use vst3::Steinberg::Vst::RestartFlags_::{kLatencyChanged, kParamValuesChanged};
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
@@ -73,6 +77,14 @@ pub(crate) struct KeyBus {
     pub(crate) active: AtomicBool,
 }
 
+/// The auxiliary buses, by their index among the plugin's auxiliary inputs and outputs: whether the host turned each
+/// on. Off until it does.
+#[derive(Default)]
+pub(crate) struct AuxBuses {
+    pub(crate) inputs: [AtomicBool; MAX_AUX],
+    pub(crate) outputs: [AtomicBool; MAX_AUX],
+}
+
 /// The event buses, for a plugin with them: whether the host has each on. On until the host turns one off, as hosts
 /// that never turn buses on give events all the same.
 pub(crate) struct EventBuses {
@@ -95,6 +107,8 @@ pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) shared: Arc<Shared<P>>,
     /// The key input's bus, for a plugin with one.
     pub(crate) key: KeyBus,
+    /// The auxiliary buses, for a plugin with them.
+    pub(crate) aux: AuxBuses,
     /// The event buses, for a plugin with them.
     pub(crate) event_buses: EventBuses,
     /// Whether the main input's layout, as processing was last activated, is not the output's, as an instrument's, which
@@ -183,6 +197,7 @@ impl<P: Vst3Plugin> Component<P> {
                 program: AtomicUsize::new(NO_PROGRAM),
             }),
             key: KeyBus::default(),
+            aux: AuxBuses::default(),
             event_buses: EventBuses::default(),
             apart: AtomicBool::new(false),
             incoming: Mutex::new(Incoming::new(P::MIDI_INPUT)),
@@ -423,6 +438,40 @@ impl<P: Vst3Plugin> Component<P> {
             && index == Self::key_bus()
     }
 
+    /// The index of the first auxiliary bus among the audio buses of `dir`: after the main input and the key's, or
+    /// after the main output.
+    pub(crate) fn first_aux(dir: BusDirection) -> i32 {
+        let shape = Shape::of::<P>();
+        if dir == BusDirections_::kInput as BusDirection {
+            i32::from(shape.input) + i32::from(P::SIDECHAIN)
+        } else {
+            i32::from(shape.output)
+        }
+    }
+
+    /// The plugin's auxiliary inputs, or its outputs, as `dir` says.
+    pub(crate) fn aux_buses(dir: BusDirection) -> &'static [AuxBus] {
+        if dir == BusDirections_::kInput as BusDirection {
+            P::AUX_INPUTS
+        } else {
+            P::AUX_OUTPUTS
+        }
+    }
+
+    /// The index among the plugin's auxiliary inputs, or its outputs, of the bus `index` of `media_type` in `dir`, with
+    /// the bus; `None` where it is not an auxiliary bus.
+    pub(crate) fn aux_bus(
+        media_type: MediaType,
+        dir: BusDirection,
+        index: i32,
+    ) -> Option<(usize, AuxBus)> {
+        if media_type != MediaTypes_::kAudio as MediaType {
+            return None;
+        }
+        let aux = usize::try_from(index.checked_sub(Self::first_aux(dir))?).ok()?;
+        Self::aux_buses(dir).get(aux).map(|&bus| (aux, bus))
+    }
+
     /// Whether the bus `index` of `media_type` in `dir` is the main input's or output's: an instrument has no main
     /// input, and a MIDI effect neither.
     pub(crate) fn is_main_bus(media_type: MediaType, dir: BusDirection, index: i32) -> bool {
@@ -483,15 +532,12 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
 
     unsafe fn getBusCount(&self, media_type: MediaType, dir: BusDirection) -> i32 {
         panics::caught(0, || {
-            let input = dir == BusDirections_::kInput as BusDirection;
             if media_type == MediaTypes_::kEvent as MediaType {
                 i32::from(Self::has_event_bus(dir))
             } else if media_type != MediaTypes_::kAudio as MediaType {
                 0
-            } else if input {
-                i32::from(Shape::of::<P>().input) + i32::from(P::SIDECHAIN)
             } else {
-                i32::from(Shape::of::<P>().output)
+                Self::first_aux(dir) + Self::aux_buses(dir).len() as i32
             }
         })
     }
@@ -510,7 +556,10 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
                 && index == 0
                 && Self::has_event_bus(dir);
             let layouts = self.shared.instance.prepared().bus;
-            if !(Self::is_main_bus(media_type, dir, index) || key || events) || bus.is_null() {
+            let aux = Self::aux_bus(media_type, dir, index);
+            if !(Self::is_main_bus(media_type, dir, index) || key || events || aux.is_some())
+                || bus.is_null()
+            {
                 return kInvalidArgument;
             }
             // SAFETY: the host passes a valid, writable `BusInfo`, checked not null above.
@@ -529,6 +578,14 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
                 // Off until the user picks a key.
                 bus.channelCount = layouts.key.map_or(0, Layout::channels) as i32;
                 strings::copy_utf16("Sidechain", &mut bus.name);
+                bus.busType = enums::as_i32(BusTypes_::kAux);
+                bus.flags = 0;
+                return kResultOk;
+            }
+            if let Some((_, aux)) = aux {
+                // Off until the user routes it.
+                bus.channelCount = aux.layout().channels() as i32;
+                strings::copy_utf16(aux.name(), &mut bus.name);
                 bus.busType = enums::as_i32(BusTypes_::kAux);
                 bus.flags = 0;
                 return kResultOk;
@@ -555,7 +612,7 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
     }
 
     /// The host turns a bus on or off: the key input's is off until the user picks a key, and the processor gets none
-    /// while it is; while an event bus is off, no events pass through it.
+    /// while it is, nor an auxiliary bus while it is off; while an event bus is off, no events pass through it.
     unsafe fn activateBus(
         &self,
         media_type: MediaType,
@@ -566,6 +623,13 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
         panics::caught(kInternalError, || {
             if self.is_key_bus(media_type, dir, index) {
                 self.key.active.store(state != 0, Ordering::Relaxed);
+            } else if let Some((aux, _)) = Self::aux_bus(media_type, dir, index) {
+                let buses = if dir == BusDirections_::kInput as BusDirection {
+                    &self.aux.inputs
+                } else {
+                    &self.aux.outputs
+                };
+                buses[aux].store(state != 0, Ordering::Relaxed);
             } else if media_type == MediaTypes_::kEvent as MediaType
                 && index == 0
                 && Self::has_event_bus(dir)

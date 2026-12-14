@@ -29,7 +29,7 @@ use clack_plugin::extensions::PluginExtensions;
 use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
 use clack_plugin::plugin::features;
 use clack_plugin::plugin::{Plugin, PluginDescriptor, PluginError, PluginMainThread, PluginShared};
-use plugframe::wrapper::{Instance, Kind, Shape};
+use plugframe::wrapper::{Instance, Kind, MAX_AUX, Shape};
 use plugframe::{Layout, Notice, ProcessMode, logging};
 
 use crate::ClapPlugin;
@@ -62,7 +62,7 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
         if ports::Ports::of::<P>().configurable() {
             builder.register::<PluginConfigurableAudioPorts>();
         }
-        if P::SIDECHAIN {
+        if P::SIDECHAIN || !(P::AUX_INPUTS.is_empty() && P::AUX_OUTPUTS.is_empty()) {
             builder.register::<PluginAudioPortsActivation>();
         }
         if P::MIDI_INPUT || P::MIDI_OUTPUT {
@@ -128,6 +128,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             active: AtomicBool::new(false),
             restart_asked: AtomicBool::new(false),
             key: KeyPort::default(),
+            aux: AuxPorts::default(),
             edits,
         })
     }
@@ -163,6 +164,8 @@ pub struct Shared<'a, P: ClapPlugin> {
     pub(crate) restart_asked: AtomicBool,
     /// The key's port, for a plugin with a key input.
     pub(crate) key: KeyPort,
+    /// The auxiliary ports, for a plugin with them.
+    pub(crate) aux: AuxPorts,
     /// The editor's edits on their way to the host.
     pub(crate) edits: Arc<Edits>,
 }
@@ -195,6 +198,23 @@ impl Default for KeyPort {
     fn default() -> Self {
         Self {
             active: AtomicBool::new(true),
+        }
+    }
+}
+
+/// The auxiliary ports, by their index among the plugin's auxiliary inputs and outputs: whether the host has each on.
+/// Their layouts are the plugin's.
+pub(crate) struct AuxPorts {
+    pub(crate) inputs: [AtomicBool; MAX_AUX],
+    pub(crate) outputs: [AtomicBool; MAX_AUX],
+}
+
+impl Default for AuxPorts {
+    /// On, as every port is until the host turns it off.
+    fn default() -> Self {
+        Self {
+            inputs: std::array::from_fn(|_| AtomicBool::new(true)),
+            outputs: std::array::from_fn(|_| AtomicBool::new(true)),
         }
     }
 }

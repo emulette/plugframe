@@ -17,6 +17,6 @@ pub use audio_slot::{AudioSlot, HostBuffers, process_host};
 pub use formats::{RangeShape, host_plain, range_shape, renders_offline, tail_samples};
 pub use instance::{Active, Instance, Restored};
 pub(crate) use setup::Configured;
-pub use setup::{Bus, MAX_CHANNELS, Prepared, Processing};
+pub use setup::{Bus, MAX_AUX, MAX_CHANNELS, Prepared, Processing};
 pub use shape::{Kind, Shape, buses};
 pub use timer::{MainTimer, NOTICE_PERIOD};

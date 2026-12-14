@@ -18,6 +18,11 @@
 //   channel configurations a unit reports give input element 0's channels, which hosts and auval read as the input's:
 //   an instrument with a key reports each of the key's layouts with each output layout, as it initializes with any
 //   of them, and one without a key no input.
+// - Each auxiliary input of the plugin is an input element after the key's, or after the main input's, and each
+//   auxiliary output an output element after the main one's, named as the plugin names it and of its layout alone.
+//   Each render pulls the auxiliary inputs with the key, and hands the plugin those the host feeds; it renders every
+//   output element once, whichever the host pulls first, and keeps the others' audio for the host's pulls of them at
+//   the same time. An output element the host gives no buffer of the unit's is silence when pulled after another.
 // - A plugin that takes notes and MIDI gets the host's MIDI events, each at its offset in the next render, and its
 //   system exclusive messages at the next render's start; an event a host sends from another thread while a render is
 //   under way is dropped, and those a render that processes no block was given reach the plugin at its start, in a
@@ -109,6 +114,10 @@ constexpr size_t cPF_PacketListWords = (4 + 4096 * 16 + 65536 + 65536 / cPF_Pack
 
 /// The input element the key comes in on, for a plugin with a key input: an effect's second, an instrument's only.
 constexpr AudioUnitElement cPF_KeyElement = cPF_Effect ? 1 : 0;
+/// The most auxiliary inputs, and the most auxiliary outputs, a plugin has.
+constexpr UInt32 cPF_MaxAux = PF_MAX_AUX;
+/// The longest name of an auxiliary bus, in UTF-8 bytes with its nul.
+constexpr size_t cPF_AuxNameBytes = 256;
 
 /// The version of the class info the SDK's base saves, the only one it restores.
 constexpr SInt32 cPF_ClassInfoVersion = 0;
@@ -164,6 +173,14 @@ std::vector<AudioChannelLayoutTag> Tags(const std::vector<uint32_t>& layouts)
 		tags.insert(tags.end(), each.begin(), each.end());
 	}
 	return tags;
+}
+
+/// The layouts of the plugin's auxiliary inputs if input, or of its auxiliary outputs, in its order.
+std::vector<uint32_t> AuxLayouts(bool input)
+{
+	std::vector<uint32_t> layouts(std::min<uint32_t>(plugframe_aux_buses(input, nullptr, 0), cPF_MaxAux));
+	plugframe_aux_buses(input, layouts.data(), static_cast<uint32_t>(layouts.size()));
+	return layouts;
 }
 
 /// Tells the host of unit, an AU of any kind, that its latency changed as processing was set up anew, as initializing
@@ -235,6 +252,14 @@ struct PF_Element
 	}
 };
 
+/// Zeroes each of buffers.
+void Silence(const AudioBufferList& buffers) AUSDK_RTSAFE
+{
+	for (UInt32 buffer = 0; buffer < buffers.mNumberBuffers; buffer++)
+		if (buffers.mBuffers[buffer].mData)
+			std::memset(buffers.mBuffers[buffer].mData, 0, buffers.mBuffers[buffer].mDataByteSize);
+}
+
 /// text as a CFString the caller owns; an empty one when it is not UTF-8.
 CFStringRef String(const char* text)
 {
@@ -257,6 +282,8 @@ public:
 		, mPlugin(plugframe_new("AU", cPF_Kind))
 		, mSidechain(plugframe_sidechain())
 		, mPairs(Pairs())
+		, mAuxInputLayouts(AuxLayouts(true))
+		, mAuxOutputLayouts(AuxLayouts(false))
 	{
 		plugframe_glue_abi_14();
 		// The host fails to open the unit, rather than stopping, when the plugin panicked as it was made, or is another
@@ -339,7 +366,8 @@ public:
 	PF_Unit& operator=(PF_Unit&&) = delete;
 
 	/// The main elements in the channels of the plugin's default pair, which the base makes stereo, and the key's
-	/// element, named for the host, once the base made the main ones.
+	/// element and the auxiliary ones, named for the host, each auxiliary one in its layout's channels, once the base
+	/// made the main ones.
 	void CreateExtendedElements() override
 	{
 		const auto setChannels = [](ausdk::AUIOElement& element, UInt32 channels) {
@@ -351,11 +379,25 @@ public:
 			setChannels(this->Input(0), plugframe_layout_channels(plugframe_input_layout(mPlugin)));
 		if constexpr (cPF_Audio)
 			setChannels(this->Output(0), plugframe_layout_channels(plugframe_layout(mPlugin)));
-		if (!mSidechain)
-			return;
-		if constexpr (cPF_Effect)
-			this->SetNumberOfElements(kAudioUnitScope_Input, cPF_KeyElement + 1);
-		this->Input(cPF_KeyElement).SetName(CFSTR("Sidechain"));
+		if (cPF_Effect && (mSidechain || !mAuxInputLayouts.empty()))
+			this->SetNumberOfElements(kAudioUnitScope_Input,
+			                          AuxInputElement(0) + static_cast<UInt32>(mAuxInputLayouts.size()));
+		if (!mAuxOutputLayouts.empty())
+			this->SetNumberOfElements(kAudioUnitScope_Output, 1 + static_cast<UInt32>(mAuxOutputLayouts.size()));
+		if (mSidechain)
+			this->Input(cPF_KeyElement).SetName(CFSTR("Sidechain"));
+		const auto setAux = [&setChannels](ausdk::AUIOElement& element, bool input, UInt32 index, uint32_t layout) {
+			std::array<char, cPF_AuxNameBytes> name{};
+			plugframe_aux_name(input, index, name.data(), name.size());
+			CFStringRef const string = String(name.data());
+			element.SetName(string);
+			CFRelease(string);
+			setChannels(element, plugframe_layout_channels(layout));
+		};
+		for (UInt32 index = 0; index < mAuxInputLayouts.size(); index++)
+			setAux(this->Input(AuxInputElement(index)), true, index, mAuxInputLayouts[index]);
+		for (UInt32 index = 0; index < mAuxOutputLayouts.size(); index++)
+			setAux(this->Output(1 + index), false, index, mAuxOutputLayouts[index]);
 	}
 
 	OSStatus Initialize() override
@@ -423,9 +465,11 @@ public:
 	}
 
 	/// The tags of the layouts each element takes: the main ones those of their side of the plugin's pairs, the key's
-	/// mono, stereo and those of the pairs.
+	/// mono, stereo and those of the pairs, and an auxiliary one its layout's.
 	std::vector<AudioChannelLayoutTag> GetChannelLayoutTags(AudioUnitScope inScope, AudioUnitElement inElement) override
 	{
+		if (const uint32_t aux = AuxLayout(inScope, inElement); aux != PF_LAYOUT_NONE)
+			return Tags({ aux });
 		if (mSidechain && inScope == kAudioUnitScope_Input && inElement == cPF_KeyElement)
 			return mKeyTags;
 		if (cPF_Effect && inScope == kAudioUnitScope_Input && inElement == 0)
@@ -868,10 +912,13 @@ public:
 		return noErr;
 	}
 
-	/// The key's element, in as many channels as one of its layouts.
+	/// The key's element, in as many channels as one of its layouts, and an auxiliary one in its layout's.
 	bool ValidFormat(AudioUnitScope inScope, AudioUnitElement inElement,
 	                 const AudioStreamBasicDescription& inNewFormat) override
 	{
+		if (const uint32_t aux = AuxLayout(inScope, inElement);
+		    aux != PF_LAYOUT_NONE && plugframe_layout_channels(aux) != inNewFormat.mChannelsPerFrame)
+			return false;
 		if (mSidechain && inScope == kAudioUnitScope_Input && inElement == cPF_KeyElement &&
 		    std::none_of(mKeyLayouts.begin(), mKeyLayouts.end(), [&inNewFormat](uint32_t layout) {
 			    return plugframe_layout_channels(layout) == inNewFormat.mChannelsPerFrame;
@@ -884,14 +931,91 @@ protected:
 	/// The sample rate of the output's format, which every kind has.
 	Float64 SampleRate() AUSDK_RTSAFE { return this->Output(0).GetStreamFormat().mSampleRate; }
 
-	/// Pulls the key, where the host feeds the key's element, and copies it, before the main input is pulled and the
-	/// block processed: a host may render the main input into the buffers it gave the key. Notes the render's time
-	/// stamp, for the MIDI the block sends.
+	/// The element of the plugin's auxiliary input at index, after the main input's and the key's.
+	[[nodiscard]] AudioUnitElement AuxInputElement(UInt32 index) const
+	{
+		return (cPF_Effect ? 1 : 0) + (mSidechain ? 1 : 0) + index;
+	}
+
+	/// The layout of the auxiliary element of scope; none for an element that is not an auxiliary one.
+	[[nodiscard]] uint32_t AuxLayout(AudioUnitScope scope, AudioUnitElement element) const
+	{
+		if (scope == kAudioUnitScope_Input && element >= AuxInputElement(0) &&
+		    element - AuxInputElement(0) < mAuxInputLayouts.size())
+			return mAuxInputLayouts[element - AuxInputElement(0)];
+		if (scope == kAudioUnitScope_Output && element >= 1 && element - 1 < mAuxOutputLayouts.size())
+			return mAuxOutputLayouts[element - 1];
+		return PF_LAYOUT_NONE;
+	}
+
+	/// Renders every output element once for a time stamp, whichever the host pulls first: those it does not pull now
+	/// are prepared in buffers of their own, which keep their audio for its pulls of them at the same time stamp, and
+	/// the main output, which an effect may have processed in the input's buffers, is copied into its own. An auxiliary
+	/// output starts silent; one without buffers of its own is silence when pulled after another.
+	OSStatus RenderBus(AudioUnitRenderActionFlags& ioActionFlags, const AudioTimeStamp& inTimeStamp,
+	                   UInt32 inBusNumber, UInt32 inNumberFrames) AUSDK_RTSAFE override
+	{
+		if (mAuxOutputLayouts.empty())
+			return Base::RenderBus(ioActionFlags, inTimeStamp, inBusNumber, inNumberFrames);
+		const UInt32 elements = 1 + static_cast<UInt32>(mAuxOutputLayouts.size());
+		if (!this->NeedsToRender(inTimeStamp))
+		{
+			if (inBusNumber < elements && !mRendered[inBusNumber])
+				if (const auto buffers = this->Output(inBusNumber).GetBufferListOrError())
+					Silence(*buffers);
+			return noErr;
+		}
+		for (UInt32 element = 0; element < elements; element++)
+		{
+			ausdk::AUOutputElement& output = this->Output(element);
+			mRendered[element] = element == inBusNumber ||
+			                     (output.WillAllocateBuffer() && output.PrepareBufferOrError(inNumberFrames));
+			if (element > 0 && mRendered[element])
+				if (const auto buffers = output.GetBufferListOrError())
+					Silence(*buffers);
+		}
+		const OSStatus result = this->Render(ioActionFlags, inTimeStamp, inNumberFrames);
+		if (inBusNumber != 0 && mRendered[0])
+		{
+			ausdk::AUOutputElement& main = this->Output(0);
+			const auto rendered = main.GetBufferListOrError();
+			std::array<const void*, cPF_MaxChannels> from{};
+			const UInt32 buffers = rendered ? std::min(rendered->mNumberBuffers, cPF_MaxChannels) : 0;
+			for (UInt32 buffer = 0; buffer < buffers; buffer++)
+				from[buffer] = rendered->mBuffers[buffer].mData;
+			if (const auto own = main.PrepareBufferOrError(inNumberFrames))
+				for (UInt32 buffer = 0; buffer < std::min(buffers, own->mNumberBuffers); buffer++)
+					if (from[buffer] && from[buffer] != own->mBuffers[buffer].mData)
+						std::memmove(own->mBuffers[buffer].mData, from[buffer], inNumberFrames * sizeof(float));
+		}
+		return result;
+	}
+
+	/// Pulls the key and the auxiliary inputs, where the host feeds their elements, and copies them, before the main
+	/// input is pulled and the block processed: a host may render the main input into the buffers it gave them. Notes
+	/// the render's time stamp, for the MIDI the block sends.
 	void BeginRender(const AudioTimeStamp& inTimeStamp, UInt32 nFrames) AUSDK_RTSAFE
 	{
 		mTimeStamp = inTimeStamp;
 		mProcessed = false;
 		mKeyChannels = 0;
+		for (UInt32 index = 0; index < mAuxInputLayouts.size(); index++)
+		{
+			mAuxInputsGiven[index] = nullptr;
+			const AudioUnitElement element = AuxInputElement(index);
+			ausdk::AUInputElement& input = this->Input(element);
+			AudioUnitRenderActionFlags flags = 0;
+			if (!input.IsActive() || input.PullInput(flags, inTimeStamp, element, nFrames) != noErr)
+				continue;
+			const AudioBufferList& buffers = input.GetBufferList();
+			const UInt32 channels = plugframe_layout_channels(mAuxInputLayouts[index]);
+			if (buffers.mNumberBuffers != channels)
+				continue;
+			// Copied in the element's order; mAuxInputs has them in plugframe's.
+			for (UInt32 channel = 0; channel < channels; channel++)
+				std::memcpy(mAuxCopies[index][channel].data(), buffers.mBuffers[channel].mData, nFrames * sizeof(float));
+			mAuxInputsGiven[index] = mAuxInputs[index].data();
+		}
 		if (!mSidechain)
 			return;
 		ausdk::AUInputElement& key = this->Input(cPF_KeyElement);
@@ -918,8 +1042,23 @@ protected:
 	{
 		mProcessed = true;
 		plugframe_set_bypass(mPlugin, mBypassed.load(std::memory_order_relaxed));
+		// Each auxiliary output the render prepared, in plugframe's order.
+		std::array<float* const*, cPF_MaxAux> auxOutputs{};
+		for (UInt32 index = 0; index < mAuxOutputLayouts.size(); index++)
+		{
+			const auto buffers = this->Output(1 + index).GetBufferListOrError();
+			const UInt32 channels = plugframe_layout_channels(mAuxOutputLayouts[index]);
+			if (frames == 0 || !mRendered[1 + index] || !buffers || buffers->mNumberBuffers != channels)
+				continue;
+			for (UInt32 channel = 0; channel < channels; channel++)
+				mAuxOutputs[index][channel] =
+					static_cast<float*>(buffers->mBuffers[mAuxOutputOrders[index].order[channel]].mData);
+			auxOutputs[index] = mAuxOutputs[index].data();
+		}
 		plugframe_process(mPlugin, inputs, inputChannels, outputs, outputChannels, frames,
-		                  mKeyChannels > 0 ? mKey.data() : nullptr, mKeyChannels, Transport());
+		                  mKeyChannels > 0 ? mKey.data() : nullptr, mKeyChannels, mAuxInputsGiven.data(),
+		                  static_cast<uint32_t>(mAuxInputLayouts.size()), auxOutputs.data(),
+		                  static_cast<uint32_t>(mAuxOutputLayouts.size()), Transport());
 		if (mSendsMIDI)
 			SendMIDI();
 	}
@@ -987,6 +1126,9 @@ protected:
 	const bool mSidechain;
 	/// The plugin's pairs of main input and output layouts.
 	const std::vector<PF_Pair> mPairs;
+	/// The layouts of the plugin's auxiliary inputs and outputs, in its order.
+	const std::vector<uint32_t> mAuxInputLayouts;
+	const std::vector<uint32_t> mAuxOutputLayouts;
 	/// The layouts the key's element takes: mono, stereo and those of the pairs.
 	std::vector<uint32_t> mKeyLayouts;
 	/// The channels of input element 0 and of the output with which the unit initializes, and the tags of the layouts
@@ -1035,7 +1177,20 @@ private:
 					break;
 			}
 		}
-		if (!chosen || (mSidechain && mKeyLayout.layout == PF_LAYOUT_NONE) ||
+		// Each auxiliary element as its layout, which alone it takes.
+		bool auxMatch = true;
+		for (UInt32 index = 0; index < mAuxInputLayouts.size(); index++)
+		{
+			mAuxInputOrders[index] =
+				ElementOf(kAudioUnitScope_Input, AuxInputElement(index)).As(mAuxInputLayouts[index]);
+			auxMatch = auxMatch && mAuxInputOrders[index].layout != PF_LAYOUT_NONE;
+		}
+		for (UInt32 index = 0; index < mAuxOutputLayouts.size(); index++)
+		{
+			mAuxOutputOrders[index] = ElementOf(kAudioUnitScope_Output, 1 + index).As(mAuxOutputLayouts[index]);
+			auxMatch = auxMatch && mAuxOutputOrders[index].layout != PF_LAYOUT_NONE;
+		}
+		if (!chosen || !auxMatch || (mSidechain && mKeyLayout.layout == PF_LAYOUT_NONE) ||
 		    !plugframe_prepare(mPlugin, SampleRate(), chosen->input, chosen->output, mKeyLayout.layout,
 		                       this->GetMaxFramesPerSlice()))
 			return false;
@@ -1052,6 +1207,15 @@ private:
 		// The key's copies in plugframe's order.
 		for (UInt32 channel = 0; channel < keyChannels; channel++)
 			mKey[channel] = mKeyCopy[mKeyLayout.order[channel]].data();
+		// Each auxiliary input's copies, and their pointers in plugframe's order.
+		for (UInt32 index = 0; index < mAuxInputLayouts.size(); index++)
+		{
+			const UInt32 channels = plugframe_layout_channels(mAuxInputLayouts[index]);
+			for (UInt32 channel = 0; channel < channels; channel++)
+				mAuxCopies[index][channel].assign(this->GetMaxFramesPerSlice(), 0.0F);
+			for (UInt32 channel = 0; channel < channels; channel++)
+				mAuxInputs[index][channel] = mAuxCopies[index][mAuxInputOrders[index].order[channel]].data();
+		}
 		mPrepared = true;
 		return true;
 	}
@@ -1395,6 +1559,19 @@ private:
 	/// feeds no key.
 	std::array<const float*, cPF_MaxChannels> mKey{};
 	UInt32 mKeyChannels{ 0 };
+	/// Each auxiliary element as its layout, its channels' order.
+	std::array<PF_ElementLayout, cPF_MaxAux> mAuxInputOrders{};
+	std::array<PF_ElementLayout, cPF_MaxAux> mAuxOutputOrders{};
+	/// Each auxiliary input as the host gave it in this render, in its element's order, held in buffers of the slice's
+	/// most frames, and pointers to them in plugframe's order.
+	std::array<std::array<std::vector<float>, cPF_MaxChannels>, cPF_MaxAux> mAuxCopies;
+	std::array<std::array<const float*, cPF_MaxChannels>, cPF_MaxAux> mAuxInputs{};
+	/// The auxiliary inputs the render pulled, for the block it processes: none for one the host feeds nothing.
+	std::array<const float* const*, cPF_MaxAux> mAuxInputsGiven{};
+	/// Each auxiliary output's channels, in plugframe's order, for the block the render processes.
+	std::array<std::array<float*, cPF_MaxChannels>, cPF_MaxAux> mAuxOutputs{};
+	/// Each output element the render under way prepared buffers for, the main one first.
+	std::array<bool, 1 + cPF_MaxAux> mRendered{};
 	/// Each parameter's id, by index.
 	std::vector<AudioUnitParameterID> mIds;
 	/// The factory presets, by index, with their names.
@@ -1482,7 +1659,8 @@ class PF_Device : public PF_Unit<Base>
 {
 public:
 	explicit PF_Device(AudioComponentInstance unit)
-		: PF_Unit<Base>(unit, plugframe_sidechain() ? 1U : 0U, 1U)
+		: PF_Unit<Base>(unit, (plugframe_sidechain() ? 1U : 0U) + plugframe_aux_buses(true, nullptr, 0),
+		                1U + plugframe_aux_buses(false, nullptr, 0))
 	{
 	}
 

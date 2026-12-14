@@ -11,10 +11,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::ThreadId;
 
 use plugframe::wrapper::{
-    self, HostBuffers, Kind, MAX_CHANNELS, MainTimer, NOTICE_PERIOD, Restored, Shape, from_midi,
+    self, HostBuffers, Kind, MAX_AUX, MAX_CHANNELS, MainTimer, NOTICE_PERIOD, Restored, Shape,
+    from_midi,
 };
 use plugframe::{
-    Buses, Editor, Event, FrameRate, Message, Notice, Role, StateKind, Tail, TimeSignature,
+    AuxBus, Buses, Editor, Event, FrameRate, Message, Notice, Role, StateKind, Tail, TimeSignature,
     Timecode, Transport, logging, panics,
 };
 
@@ -427,17 +428,19 @@ pub unsafe extern "C" fn plugframe_set_role(plugin: *const PfPlugin, role: u32) 
     });
 }
 
-/// Processes a block of `frames` frames, the outputs in place, with the key's `key_channels` channels, if any. Where the
-/// main input set up has the output's layout, each input channel is copied to its output first, unless they are the
-/// same, and an output without an input is silence; where it has another, or there is none, as for an instrument, the
-/// plugin reads the inputs apart from the outputs, which start silent. A block longer than the most frames processing
-/// was set up for is processed in spans of up to that many, the key's and an input apart's frames of each read before
-/// the span's outputs are written, so that they may be the same buffers. A block of no frames is processed only for
-/// the events `plugframe_push_midi` gave it; a MIDI effect's has no channels, and null pointers. Without the outputs of
-/// a plugin that has outputs, or an input of the output's layout, the block is not processed: the parameter changes it
-/// held take effect at once, and the events it held reach the plugin in a block of no frames, at its start. While
-/// processing is not active, outputs apart from the input are silence; while it is being set up or reset, every
-/// output is. Allocates nothing.
+/// Processes a block of `frames` frames, the outputs in place, with the key's `key_channels` channels, if any, the
+/// first `aux_input_count` auxiliary inputs and the first `aux_output_count` auxiliary outputs, each the channels of
+/// its layout, or null for one the host does not give or take. Where the main input set up has the output's layout,
+/// each input channel is copied to its output first, unless they are the same, and an output without an input is
+/// silence; where it has another, or there is none, as for an instrument, the plugin reads the inputs apart from the
+/// outputs, which start silent. A block longer than the most frames processing was set up for is processed in spans of
+/// up to that many, the key's, the auxiliary inputs' and an input apart's frames of each read before the span's outputs
+/// are written, so that they may be the same buffers. A block of no frames is processed only for the events
+/// `plugframe_push_midi` gave it; a MIDI effect's has no channels, and null pointers. Without the outputs of a plugin
+/// that has outputs, or an input of the output's layout, the block is not processed: the parameter changes it held take
+/// effect at once, the events it held reach the plugin in a block of no frames, at its start, and the auxiliary outputs
+/// are silence. While processing is not active, outputs apart from the input and the auxiliary outputs are silence;
+/// while it is being set up or reset, every output is. Allocates nothing.
 ///
 /// # Safety
 ///
@@ -445,7 +448,10 @@ pub unsafe extern "C" fn plugframe_set_role(plugin: *const PfPlugin, role: u32) 
 /// `outputs` is null or holds `output_channels` pointers, each to `frames` samples, the outputs writable and not
 /// overlapping another output, nor an input other than their own, unless the input is apart from the outputs, when it
 /// overlaps an output only as the same buffer; `key` is null or holds `key_channels` pointers, each to `frames`
-/// samples, overlapping an output only as the same buffer.
+/// samples, overlapping an output only as the same buffer. `aux_inputs` is null or holds `aux_input_count` pointers,
+/// and `aux_outputs` `aux_output_count`, each null or to as many pointers as the bus's layout has channels, each to
+/// `frames` samples: the auxiliary outputs' writable and overlapping no other output, the auxiliary inputs' overlapping
+/// an output only as the same buffer.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_process(
     plugin: *const PfPlugin,
@@ -456,6 +462,10 @@ pub unsafe extern "C" fn plugframe_process(
     frames: u32,
     key: *const *const f32,
     key_channels: u32,
+    aux_inputs: *const *const *const f32,
+    aux_input_count: u32,
+    aux_outputs: *const *const *mut f32,
+    aux_output_count: u32,
     transport: PfTransport,
 ) {
     panics::caught((), || {
@@ -501,7 +511,35 @@ pub unsafe extern "C" fn plugframe_process(
         let events = glued.take_events_held();
         let outputs_missing = outputs.is_null() && (output_channels > 0 || glued.has_output());
         let input_missing = !apart && output_channels > 0 && input_channels == 0;
+        // Each auxiliary bus's channels, by its index, none for one not given.
+        let mut aux_inputs_given = [[ptr::null_mut(); MAX_CHANNELS]; MAX_AUX];
+        let mut aux_outputs_given = [[ptr::null_mut(); MAX_CHANNELS]; MAX_AUX];
+        // SAFETY: the caller passes `aux_input_count` pointers or null, each null or to its bus's channels, which are
+        // only read.
+        let aux_input_counts = unsafe {
+            aux_channels(
+                glued.aux_buses(true),
+                aux_inputs.cast(),
+                aux_input_count,
+                &mut aux_inputs_given,
+            )
+        };
+        // SAFETY: as above, the auxiliary outputs'.
+        let aux_output_counts = unsafe {
+            aux_channels(
+                glued.aux_buses(false),
+                aux_outputs,
+                aux_output_count,
+                &mut aux_outputs_given,
+            )
+        };
         if frames == 0 || outputs_missing || input_missing {
+            for (channels, &count) in aux_outputs_given.iter().zip(&aux_output_counts) {
+                for &channel in channels.iter().take(count).filter(|_| frames > 0) {
+                    // SAFETY: the caller passes `frames` writable samples in each auxiliary output channel.
+                    unsafe { slice::from_raw_parts_mut(channel, frames) }.fill(0.0);
+                }
+            }
             if events {
                 // Events left for a later block would reach it at offsets of this one.
                 glued.process(0, &mut [], transport);
@@ -530,10 +568,18 @@ pub unsafe extern "C" fn plugframe_process(
             // SAFETY: the caller passes `output_channels` pointers.
             *slot = unsafe { *outputs.add(channel) };
         }
+        let aux_inputs_given =
+            aux_inputs_given.map(|channels| channels.map(<*mut f32>::cast_const));
+        let aux_inputs: [&[*const f32]; MAX_AUX] =
+            std::array::from_fn(|aux| &aux_inputs_given[aux][..aux_input_counts[aux]]);
+        let aux_outputs: [&[*mut f32]; MAX_AUX] =
+            std::array::from_fn(|aux| &aux_outputs_given[aux][..aux_output_counts[aux]]);
         let buffers = HostBuffers {
             inputs: &inputs_given[..input_channels],
             outputs: &outputs_given[..output_channels],
             key: &key_given[..key_channels],
+            aux_inputs: &aux_inputs[..glued.aux_buses(true).len().min(MAX_AUX)],
+            aux_outputs: &aux_outputs[..glued.aux_buses(false).len().min(MAX_AUX)],
             apart,
         };
         // SAFETY: the caller passes `frames` samples in each channel, the outputs' writable, an output overlapping no
@@ -541,6 +587,38 @@ pub unsafe extern "C" fn plugframe_process(
         // same buffer.
         unsafe { glued.process_host(frames, buffers, transport) };
     });
+}
+
+/// Reads the channel pointers of the first `count` of `buses`, as `buses_given` holds them, null or each to as many
+/// pointers as its bus's layout has channels, into `channels`, by its index; how many each has: none for one not given.
+///
+/// # Safety
+///
+/// `buses_given` is null or holds `count` pointers, each null or to as many pointers as its bus's layout has channels.
+unsafe fn aux_channels(
+    buses: &[AuxBus],
+    buses_given: *const *const *mut f32,
+    count: u32,
+    channels: &mut [[*mut f32; MAX_CHANNELS]; MAX_AUX],
+) -> [usize; MAX_AUX] {
+    let mut counts = [0; MAX_AUX];
+    if buses_given.is_null() {
+        return counts;
+    }
+    for (aux, bus) in buses.iter().enumerate().take((count as usize).min(MAX_AUX)) {
+        // SAFETY: the caller passes `count` pointers, and `aux` is below it.
+        let given = unsafe { *buses_given.add(aux) };
+        if given.is_null() {
+            continue;
+        }
+        let layout = bus.layout().channels().min(MAX_CHANNELS);
+        for (channel, slot) in channels[aux].iter_mut().enumerate().take(layout) {
+            // SAFETY: the caller passes as many pointers as the bus's layout has channels.
+            *slot = unsafe { *given.add(channel) };
+        }
+        counts[aux] = layout;
+    }
+    counts
 }
 
 /// Gives the next block the MIDI message of `len` bytes at `data`, at `offset` frames from the block's first: a channel
@@ -1112,6 +1190,10 @@ pub(crate) mod tests {
                     BLOCK as u32,
                     ptr::null(),
                     0,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
                     transport,
                 );
                 heard.extend_from_slice(&output);
@@ -1191,6 +1273,10 @@ pub(crate) mod tests {
                     BLOCK as u32,
                     key,
                     key_channels,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
                     transport(),
                 )
             };
@@ -1231,6 +1317,10 @@ pub(crate) mod tests {
                 12,
                 [out.cast_const()].as_ptr(),
                 1,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
                 transport(),
             );
             plugframe_free(plugin);
@@ -1864,6 +1954,10 @@ pub(crate) mod tests {
                 16,
                 ptr::null(),
                 0,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
                 transport(),
             );
             plugframe_free(plugin);
@@ -1901,6 +1995,10 @@ pub(crate) mod tests {
                     outputs,
                     2,
                     16,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
                     ptr::null(),
                     0,
                     transport(),
@@ -1962,6 +2060,10 @@ pub(crate) mod tests {
                 [left.as_mut_ptr(), right.as_mut_ptr()].as_ptr(),
                 2,
                 16,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
                 ptr::null(),
                 0,
                 transport(),
@@ -2035,6 +2137,10 @@ pub(crate) mod tests {
                     ptr::null(),
                     0,
                     frames,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
                     ptr::null(),
                     0,
                     transport(),

@@ -87,6 +87,45 @@ pub unsafe fn buses<P: plugframe::Plugin>(
     unsafe { abi::write_buses(&plugframe::wrapper::buses::<P>(), inputs, outputs, capacity) }
 }
 
+/// Writes the numbers of the layouts of `P`'s auxiliary inputs where `input`, or of its auxiliary outputs, in its
+/// order, up to `capacity`, to `layouts`, and gives how many there are, for `export!`.
+///
+/// # Safety
+///
+/// `layouts` is null or holds `capacity` writable numbers.
+#[doc(hidden)]
+pub unsafe fn aux_buses<P: plugframe::Plugin>(
+    input: bool,
+    layouts: *mut u32,
+    capacity: u32,
+) -> u32 {
+    let buses = if input { P::AUX_INPUTS } else { P::AUX_OUTPUTS };
+    let buses: Vec<plugframe::Layout> = buses.iter().map(|bus| bus.layout()).collect();
+    // SAFETY: the caller passes `capacity` numbers or null.
+    unsafe { abi::write_numbers(&buses, layouts, capacity) }
+}
+
+/// Writes the name of `P`'s auxiliary input at `index` where `input`, or of its auxiliary output, into `buffer`,
+/// `capacity` bytes, nul-terminated, and gives whether there is one and it fit, for `export!`.
+///
+/// # Safety
+///
+/// `buffer` is null or holds `capacity` writable bytes.
+#[doc(hidden)]
+pub unsafe fn aux_name<P: plugframe::Plugin>(
+    input: bool,
+    index: u32,
+    buffer: *mut std::ffi::c_char,
+    capacity: usize,
+) -> bool {
+    let buses = if input { P::AUX_INPUTS } else { P::AUX_OUTPUTS };
+    let Some(bus) = buses.get(index as usize) else {
+        return false;
+    };
+    // SAFETY: the caller passes `capacity` writable bytes or null.
+    unsafe { abi::write_text(bus.name(), buffer, capacity) }
+}
+
 /// `P`'s buses and MIDI as `PF_SHAPE_*` bits: whether it has a main input, an audio output, takes notes and MIDI, and
 /// sends them, for `export!`.
 #[doc(hidden)]
@@ -95,8 +134,9 @@ pub fn shape<P: plugframe::Plugin>() -> u32 {
 }
 
 /// Exports `$plugin` from the crate's static library for the C++ glue: `plugframe_new`, which makes an instance, and
-/// `plugframe_gain_reduction_meter`, `plugframe_sidechain`, `plugframe_layouts`, `plugframe_buses` and
-/// `plugframe_shape`, which say what the plugin shows the host and takes before there is one. Where `cargo plugframe
+/// `plugframe_gain_reduction_meter`, `plugframe_sidechain`, `plugframe_layouts`, `plugframe_buses`, `plugframe_shape`,
+/// `plugframe_aux_buses` and `plugframe_aux_name`, which say what the plugin shows the host and takes before there is
+/// one. Where `cargo plugframe
 /// bundle` builds the crate's VST3 and CLAP bundles, it exports nothing, as the glue exports none of its C ABI: the
 /// bundles export their formats' entry points alone.
 #[macro_export]
@@ -173,6 +213,40 @@ macro_rules! __export_glue {
         #[unsafe(no_mangle)]
         pub extern "C" fn plugframe_shape() -> u32 {
             $crate::shape::<$plugin>()
+        }
+
+        /// Writes the numbers of the layouts of the plugin's auxiliary inputs where `input`, or of its auxiliary
+        /// outputs, up to `capacity`, to `layouts`, and gives how many there are, as the AU's elements and the AAX
+        /// plugin's auxiliary output stems are described.
+        ///
+        /// # Safety
+        ///
+        /// `layouts` is null or holds `capacity` writable numbers.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn plugframe_aux_buses(
+            input: bool,
+            layouts: *mut u32,
+            capacity: u32,
+        ) -> u32 {
+            // SAFETY: the caller passes `capacity` numbers or null.
+            unsafe { $crate::aux_buses::<$plugin>(input, layouts, capacity) }
+        }
+
+        /// Writes the name of the plugin's auxiliary input at `index` where `input`, or of its auxiliary output, into
+        /// `buffer`, `capacity` bytes, nul-terminated, and gives whether there is one and it fit.
+        ///
+        /// # Safety
+        ///
+        /// `buffer` is null or holds `capacity` writable bytes.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn plugframe_aux_name(
+            input: bool,
+            index: u32,
+            buffer: *mut ::std::ffi::c_char,
+            capacity: usize,
+        ) -> bool {
+            // SAFETY: the caller passes `capacity` writable bytes or null.
+            unsafe { $crate::aux_name::<$plugin>(input, index, buffer, capacity) }
         }
     };
 }

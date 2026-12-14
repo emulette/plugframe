@@ -12,9 +12,11 @@
 //! stands for a measurement made on the audio thread: turned on, the processor adds to the latency and tells the host
 //! so, as a plugin whose own state sets its latency does. Fine Steps has 4,096 steps over 4,097 values, more than a
 //! control surface takes. Threshold, which changes nothing of the sound either, is a level along a taper of segments,
-//! −∞ at its least and Auto at its most. An AAX instance keeps its context outside the editor on the main thread, through which its
-//! analysis, as a run of clips ends, sets the gain that would bring the last clip's peak to -6 dBFS; the log says on
-//! which threads.
+//! −∞ at its least and Auto at its most. Its stereo Send, an auxiliary output, carries its stereo Return, an auxiliary
+//! input, where the host gives one, and the main input otherwise, a mono input on both channels, each delayed by the
+//! lookahead and not changed by the gain. An AAX instance keeps its context outside the editor on the main thread,
+//! through which its analysis, as a run of clips ends, sets the gain that would bring the last clip's peak to -6 dBFS;
+//! the log says on which threads.
 mod analysis;
 mod editor;
 mod errors;
@@ -28,9 +30,9 @@ use analysis::{ClipPeak, LastPeak};
 use seen::Seen;
 
 use plugframe::{
-    Analysis, Automation, Block, Editor, EditorContext, HostNotifier, Layout, Notice, Param,
-    Parameter, Parameters, Plugin, PluginError, Preset, Processor, Range, Segment, Setup, Smoothed,
-    Speaker, StateKind, Tail, Taper,
+    Analysis, Automation, AuxBus, Block, Editor, EditorContext, HostNotifier, Layout, Notice,
+    Param, Parameter, Parameters, Plugin, PluginError, Preset, Processor, Range, Segment, Setup,
+    Smoothed, Speaker, StateKind, Tail, Taper,
 };
 use plugframe_clap::ClapPlugin;
 use plugframe_clap::features;
@@ -257,6 +259,10 @@ impl Plugin for Probe {
     const GAIN_REDUCTION_METER: bool = true;
     const SIDECHAIN: bool = true;
     const LAYOUTS: &'static [Layout] = &LAYOUTS;
+    /// Return, which Send carries where the host gives it.
+    const AUX_INPUTS: &'static [AuxBus] = &[AuxBus::new("Return", Layout::Stereo)];
+    /// Send: Return, or the main input.
+    const AUX_OUTPUTS: &'static [AuxBus] = &[AuxBus::new("Send", Layout::Stereo)];
 
     type Processor = GainProcessor;
 
@@ -298,6 +304,7 @@ impl Plugin for Probe {
                 setup.sample_rate,
             ),
             lines: vec![vec![0.0; latency + 1]; channels],
+            sends: vec![vec![0.0; latency + 1]; Layout::Stereo.channels()],
             echoes: vec![vec![0.0; echo_samples(setup.sample_rate).max(1)]; channels],
             echo_position: 0,
             speakers: setup.layout.speakers(),
@@ -426,6 +433,8 @@ fn linear(db: f64) -> f32 {
 pub struct GainProcessor {
     gain: Smoothed,
     lines: Vec<Vec<f32>>,
+    /// Send's delay lines, as long as the main channels'.
+    sends: Vec<Vec<f32>>,
     /// Each channel's output of `ECHO_SECONDS` before, which Echo repeats.
     echoes: Vec<Vec<f32>>,
     echo_position: usize,
@@ -466,6 +475,28 @@ impl Processor for GainProcessor {
             .value(SOLO)
             .checked_sub(1)
             .map(|choice| SPEAKERS[choice]);
+        // Send, from the input before the block is processed in place: Return where the host gives it, and each main
+        // channel otherwise, the input's last where it has fewer.
+        let returned = block.aux_input(0);
+        let (channels, sends) = block.channels_and_aux_outputs();
+        let mut send = sends.get_mut(0).and_then(|send| send.as_deref_mut());
+        let mut position = self.position;
+        for frame in 0..frames {
+            let next = (position + 1) % slots;
+            for (index, line) in self.sends.iter_mut().enumerate() {
+                line[position] = match returned {
+                    Some(returned) => returned[index][frame],
+                    None => channels
+                        .get(index)
+                        .or(channels.last())
+                        .map_or(0.0, |channel| channel[frame]),
+                };
+                if let Some(send) = send.as_deref_mut() {
+                    send[index][frame] = line[next];
+                }
+            }
+            position = next;
+        }
         let channels = block.channels();
         let mut lowest = 1.0f32;
         for frame in 0..frames {
@@ -497,7 +528,12 @@ impl Processor for GainProcessor {
     }
 
     fn reset(&mut self) {
-        for line in self.lines.iter_mut().chain(&mut self.echoes) {
+        for line in self
+            .lines
+            .iter_mut()
+            .chain(&mut self.sends)
+            .chain(&mut self.echoes)
+        {
             line.fill(0.0);
         }
         self.position = 0;

@@ -96,6 +96,12 @@ private:
 	bool mGainReductionMeter;
 	/// The plugin takes a key input: the render context has the side-chain field.
 	bool mSidechain;
+	/// For each of the plugin's auxiliary outputs, in its order, the index of its first channel among the audio outputs,
+	/// after the main output's and the auxiliary output stems' before it, and its channels; none for one that is no
+	/// stem, or for an instance the host gives no auxiliary output stems: an AudioSuite instance's.
+	std::array<uint32_t, PF_MAX_AUX> mAuxFirst{};
+	std::array<uint32_t, PF_MAX_AUX> mAuxChannels{};
+	uint32_t mAuxOutputs = 0;
 	/// The plugin takes notes and MIDI, on the render context's input node, and sends them, on its MIDI output.
 	bool mTakesMIDI;
 	bool mSendsMIDI;

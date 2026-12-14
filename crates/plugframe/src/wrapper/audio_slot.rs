@@ -9,7 +9,7 @@ use atomic_refcell::AtomicRefCell;
 
 use crate::block::Transport;
 use crate::event::{Event, Events};
-use crate::layout::MAX_CHANNELS;
+use crate::layout::{MAX_AUX, MAX_CHANNELS};
 use crate::parameters::Parameters;
 use crate::plugin::{ProcessMode, Processor};
 
@@ -26,6 +26,11 @@ pub struct HostBuffers<'a> {
     pub outputs: &'a [*mut f32],
     /// The key input's channels, up to the first null one; none for a block without a key.
     pub key: &'a [*const f32],
+    /// Each auxiliary input's channels, by its index, up to the first null one; none for one the host does not give.
+    pub aux_inputs: &'a [&'a [*const f32]],
+    /// Each auxiliary output's channels, by its index, up to the first null one and no more than its layout's,
+    /// written over; none for one the host does not take.
+    pub aux_outputs: &'a [&'a [*mut f32]],
     /// Whether the main input is apart from the outputs: of another layout than theirs, or none, as an instrument's.
     pub apart: bool,
 }
@@ -99,13 +104,13 @@ unsafe fn start_outputs(
     count
 }
 
-/// Fills the outputs of `buffers` with `frames` of silence.
+/// Fills `outputs`, up to the first null one, with `frames` of silence.
 ///
 /// # Safety
 ///
-/// As `process_host`'s.
-unsafe fn silence(buffers: &HostBuffers<'_>, frames: usize) {
-    for &to in buffers.outputs.iter().take(MAX_CHANNELS) {
+/// Each pointer of `outputs` up to the first null one points to `frames` writable samples.
+unsafe fn silence_pointers(outputs: &[*mut f32], frames: usize) {
+    for &to in outputs.iter().take(MAX_CHANNELS) {
         if to.is_null() {
             break;
         }
@@ -114,19 +119,44 @@ unsafe fn silence(buffers: &HostBuffers<'_>, frames: usize) {
     }
 }
 
+/// Fills the auxiliary outputs of `buffers` with `frames` of silence.
+///
+/// # Safety
+///
+/// As `process_host`'s.
+unsafe fn silence_aux(buffers: &HostBuffers<'_>, frames: usize) {
+    for outputs in buffers.aux_outputs.iter().take(MAX_AUX) {
+        // SAFETY: the caller passes `frames` writable samples in each auxiliary output.
+        unsafe { silence_pointers(outputs, frames) };
+    }
+}
+
+/// Fills the outputs of `buffers`, the auxiliary ones among them, with `frames` of silence.
+///
+/// # Safety
+///
+/// As `process_host`'s.
+unsafe fn silence(buffers: &HostBuffers<'_>, frames: usize) {
+    // SAFETY: the caller passes `frames` writable samples in each output.
+    unsafe {
+        silence_pointers(buffers.outputs, frames);
+        silence_aux(buffers, frames);
+    }
+}
+
 /// Processes a block of `frames` frames of the host's `buffers` with `active`, in spans of up to its `max_frames`: for
-/// each, holds the key's and, where it is apart, the input's frames from the host's buffers, then starts the outputs'
-/// (`HostBuffers`) and processes them in place (`Bypassable::process_span`), so that a key or an input the host gives
-/// in an output's buffer reaches the block's end. The block's changes and events are given before. A block of no
-/// frames reads and writes no buffer, which hosts may give none of: its outputs are empty channels, and it has no key
-/// or input. Allocates nothing.
+/// each, holds the key's, the auxiliary inputs' and, where it is apart, the input's frames from the host's buffers,
+/// then starts the outputs' (`HostBuffers`) and processes them in place (`Bypassable::process_span`), the auxiliary
+/// outputs' written over, so that a key or an input the host gives in an output's buffer reaches the block's end. The
+/// block's changes and events are given before. A block of no frames reads and writes no buffer, which hosts may give
+/// none of: its outputs are empty channels, and it has no key, input or auxiliary bus. Allocates nothing.
 ///
 /// # Safety
 ///
 /// For a block of frames, each pointer of `buffers` up to the first null one of its kind points to `frames` samples
-/// for the call, readable, and the outputs' writable. No output overlaps another, an input that is not apart overlaps
-/// no output but its own, as the same buffer, and the key's and an input apart's channels overlap an output only as
-/// the same buffer.
+/// for the call, readable, and the outputs' and the auxiliary outputs' writable. No output, auxiliary or main,
+/// overlaps another, an input that is not apart overlaps no output but its own, as the same buffer, and the key's, the
+/// auxiliary inputs' and an input apart's channels overlap an output only as the same buffer.
 pub unsafe fn process_host<T: Processor>(
     active: &mut Bypassable<T>,
     frames: usize,
@@ -135,7 +165,7 @@ pub unsafe fn process_host<T: Processor>(
     transport: Transport,
     mode: ProcessMode,
 ) {
-    // A block of no frames has no key or input: its channels are empty.
+    // A block of no frames has no key, input or auxiliary bus: its channels are empty.
     let buffers = if frames == 0 {
         HostBuffers {
             outputs: buffers.outputs,
@@ -151,6 +181,11 @@ pub unsafe fn process_host<T: Processor>(
         // written.
         let count = unsafe { read_channels(buffers.key, span.clone(), &mut held) };
         active.hold_key(Some(&held[..count]));
+        for (index, inputs) in buffers.aux_inputs.iter().enumerate().take(MAX_AUX) {
+            // SAFETY: as the key's.
+            let count = unsafe { read_channels(inputs, span.clone(), &mut held) };
+            active.hold_aux_input(index, Some(&held[..count]));
+        }
         if buffers.apart {
             // SAFETY: as the key's.
             let count = unsafe { read_channels(buffers.inputs, span.clone(), &mut held) };
@@ -161,10 +196,35 @@ pub unsafe fn process_host<T: Processor>(
         // SAFETY: the caller passes the outputs' `frames` writable samples, which no slice of the key's or the input's
         // refers to any longer.
         let count = unsafe { start_outputs(&buffers, span.clone(), &mut outputs) };
+        let mut aux_channels: [[&mut [f32]; MAX_CHANNELS]; MAX_AUX] =
+            std::array::from_fn(|_| std::array::from_fn(|_| <&mut [f32]>::default()));
+        // The channels, then each auxiliary output's.
+        let mut buses: [&mut [&mut [f32]]; MAX_AUX + 1] = Default::default();
+        let (main, aux) = buses.split_at_mut(1);
+        main[0] = &mut outputs[..count];
+        for ((slot, channels), pointers) in aux
+            .iter_mut()
+            .zip(aux_channels.iter_mut())
+            .zip(buffers.aux_outputs)
+        {
+            let mut count = 0;
+            for (channel, &pointer) in channels.iter_mut().zip(pointers.iter()) {
+                if pointer.is_null() {
+                    break;
+                }
+                // SAFETY: the caller passes the auxiliary outputs' `frames` writable samples, which no other slice
+                // refers to.
+                *channel =
+                    unsafe { slice::from_raw_parts_mut(pointer.add(span.start), span.len()) };
+                count += 1;
+            }
+            *slot = &mut channels[..count];
+        }
+        let given = 1 + buffers.aux_outputs.len().min(MAX_AUX);
         active.process_span(
             frames,
             span,
-            &mut outputs[..count],
+            &mut buses[..given],
             parameters,
             transport,
             mode,
@@ -416,8 +476,8 @@ impl<T: Processor> AudioSlot<T> {
 
     /// On the audio thread: processes a block of `frames` frames of the host's `buffers` as `process_host` does, with
     /// the changes and events held for it; whether it did. While processing is not active, the outputs start as
-    /// `HostBuffers` says and are not processed; while another thread sets it up or resets it, the processor that holds
-    /// the latency's delay out of reach, they are silence. Allocates nothing.
+    /// `HostBuffers` says, the auxiliary ones silent, and are not processed; while another thread sets it up or resets
+    /// it, the processor that holds the latency's delay out of reach, they are silence. Allocates nothing.
     ///
     /// # Safety
     ///
@@ -442,7 +502,10 @@ impl<T: Processor> AudioSlot<T> {
                         let mut outputs: [&mut [f32]; MAX_CHANNELS] =
                             std::array::from_fn(|_| <&mut [f32]>::default());
                         // SAFETY: as above.
-                        unsafe { start_outputs(&buffers, 0..frames, &mut outputs) };
+                        unsafe {
+                            start_outputs(&buffers, 0..frames, &mut outputs);
+                            silence_aux(&buffers, frames);
+                        }
                     }
                     false
                 }
@@ -659,6 +722,7 @@ mod tests {
             outputs: &[left_pointer, right_pointer],
             key: &[left_pointer.cast_const()],
             apart: true,
+            ..HostBuffers::default()
         };
         // SAFETY: each buffer holds the block's frames; the key and the input are outputs' same buffers.
         let processed = unsafe {

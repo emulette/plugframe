@@ -7,7 +7,7 @@ use crate::analysis::Analysis;
 use crate::block::Block;
 use crate::editor::{Editor, EditorContext};
 use crate::edits::ParameterEdits;
-use crate::layout::{Buses, Layout};
+use crate::layout::{AuxBus, Buses, Layout};
 use crate::notifier::HostNotifier;
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
@@ -148,6 +148,27 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// as none or as silence is the host's: a VST3 host turns the bus off and Pro Tools gives none, while a CLAP host
     /// that does not turn the port off, and an AU host that keeps the element connected, give silence. Not by default.
     const SIDECHAIN: bool = false;
+    /// The plugin's auxiliary inputs, beyond its main input and its key: signals it takes beside them, as a mixer's
+    /// returns, each of its own fixed layout, the only one hosts get for it; none by default. `Block::aux_input` gives
+    /// each one's channels, by its index here, in step with the block and not delayed by the latency, as the key is.
+    /// A VST3 host has each as a bus off until the user routes it, and a CLAP host may turn its port off: the processor
+    /// then gets none, as from an AU host that feeds its element nothing. AAX has no input beyond its one sidechain:
+    /// there the processor gets none of them. A plugin without audio (`Buses::NONE`), one that lists more than 8, and
+    /// one whose bus has an empty name, do not build.
+    const AUX_INPUTS: &'static [AuxBus] = &[];
+    /// The plugin's auxiliary outputs, beyond its main output: signals it sends out on outputs of their own, as the
+    /// bands a splitter makes or the parts a separator takes apart, each of its own fixed layout, the only one hosts
+    /// get for it; none by default. `Block::aux_output` gives each one's channels, by its index here, silent as each
+    /// block starts, for the processor to write. A VST3 host has each as a bus off until the user routes it, and a CLAP
+    /// host may turn its port off: the processor then gets none. An AU host gets every one. Pro Tools takes only mono
+    /// and stereo ones, as an AAX plugin's auxiliary output stems; there the processor gets none of the others, and
+    /// none in AudioSuite. A plugin without audio (`Buses::NONE`), one that lists more than 8, and one whose bus has an
+    /// empty name, do not build.
+    ///
+    /// Bypassed, the auxiliary outputs are silent, crossfaded as the bypass switches. What the processor writes in them
+    /// is on the main output's timeline: the processor's latency applies to it as it does to the main output, and the
+    /// bypass does not delay it.
+    const AUX_OUTPUTS: &'static [AuxBus] = &[];
     /// The main input's and output's layouts the plugin takes, as pairs. None listed, the default: each of `LAYOUTS`,
     /// the same in and out. A plugin that lists pairs takes those alone, its `LAYOUTS` not read. An effect lists pairs
     /// with an input, as mono in and stereo out; an instrument lists outputs without an input (`Buses::instrument`); a

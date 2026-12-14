@@ -15,6 +15,7 @@ mod render;
 pub(crate) use editor::tell_gathered;
 pub use editor::{PfEditor, PfResizer, PfSize};
 pub(crate) use layout::{write_buses, write_numbers};
+pub(crate) use parameters::write as write_text;
 pub use parameters::{PF_LABEL_ID, PF_LABEL_NAME, PF_LABEL_UNIT, PfParameterInfo};
 pub(crate) use plugin::shape_bits;
 pub use plugin::{

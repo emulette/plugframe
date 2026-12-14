@@ -145,6 +145,8 @@ const uint32_t PF_LAYOUT_9_1_6 = 12;
 const uint32_t PF_LAYOUT_NONE = UINT32_MAX;
 /// The most channels a layout has.
 const uint32_t PF_MAX_CHANNELS = 16;
+/// The most auxiliary inputs, and the most auxiliary outputs, a plugin has.
+const uint32_t PF_MAX_AUX = 8;
 
 /// Writes the layouts of the plugin's main output that come with an input of the same layout, or with none, without an
 /// instance, in its order, up to capacity, and returns how many there are: an effect's that keep their layout, an
@@ -180,6 +182,13 @@ void plugframe_free(PfPlugin* plugin);
 bool plugframe_gain_reduction_meter();
 /// Whether the plugin takes a key input, without an instance: as the AU's and the AAX plugin's inputs are described.
 bool plugframe_sidechain();
+/// Writes the layouts of the plugin's auxiliary inputs if input, or of its auxiliary outputs, without an instance, in
+/// its order, up to capacity, and returns how many there are, at most PF_MAX_AUX: as the AU's elements and the AAX
+/// plugin's auxiliary output stems are described. Each takes its own layout only.
+uint32_t plugframe_aux_buses(bool input, uint32_t* layouts, uint32_t capacity);
+/// Writes the name of the plugin's auxiliary input at index if input, or of its auxiliary output, without an instance,
+/// into buffer, capacity bytes, nul-terminated; whether there is one and it fit.
+bool plugframe_aux_name(bool input, uint32_t index, char* buffer, size_t capacity);
 
 uint32_t plugframe_parameter_count(const PfPlugin* plugin);
 PfParameterInfo plugframe_parameter_info(const PfPlugin* plugin, uint32_t index);
@@ -272,10 +281,14 @@ void plugframe_set_role(const PfPlugin* plugin, uint32_t role);
 /// Without the outputs of a plugin that has outputs, or an input of the output's layout, no block is processed: the
 /// parameter changes held for it take effect at once, and the events held for it reach the plugin in a block of no
 /// frames, at its start. While plugframe_restart or plugframe_reset runs, no block is processed either, and outputs
-/// apart from the input are silence.
+/// apart from the input are silence. aux_inputs holds aux_input_count of the plugin's auxiliary inputs, and aux_outputs
+/// aux_output_count of its auxiliary outputs, in its order, each the channels of its layout, frames samples each, or
+/// null for one the host does not give or take; either array may be null for none. The auxiliary inputs are held
+/// before the outputs are written; the auxiliary outputs are written over, and are silence when no block is processed.
 void plugframe_process(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels,
                        float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key,
-                       uint32_t key_channels, PfTransport transport);
+                       uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count,
+                       float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport);
 /// On the audio thread, before plugframe_process: gives the next block the MIDI message of len bytes at data, at offset
 /// frames from its first, a channel message or a whole system exclusive one (0xF0 to 0xF7); whether the plugin took it.
 /// A plugin that takes no notes and MIDI, a system message other than system exclusive, and a full block take none.
