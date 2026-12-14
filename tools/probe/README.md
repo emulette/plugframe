@@ -68,7 +68,8 @@ Every host:
   gives no Return (REAPER's VST3 on a 4-channel track), and is silent where it gives Return silent with nothing routed
   to it (REAPER's VST3 on a track with channels for it, its CLAP on any). Route a third track to Return as well (REAPER:
   the input pins after the key's, 5 and 6 on a stereo track; Pro Tools has no Return): Send plays that track instead.
-  Bypassed, Send is silent.
+  Bypassed, Send is silent. Logic routes neither: no track takes a plug-in's output as its input, and the Side Chain
+  menu feeds the key alone.
 - Layouts: on a track of each surround layout the host offers, the panel shows the layout and its speakers, and Solo set
   to each of them leaves only that speaker sounding, on the host's meter for it: REAPER's VST3 on 6-, 8- and
   12-channel tracks (5.1, 7.1 and 7.1.4; its CLAP stays stereo); Logic's AU in quad, 5.1, 7.1 and the Atmos formats up
