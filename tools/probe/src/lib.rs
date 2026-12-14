@@ -344,7 +344,7 @@ impl Plugin for Probe {
         bytes
     }
 
-    /// A state without a zoom, as 0.1.0's, or a preset's, even in a project's bytes as an AAX .tfx preset brings them,
+    /// A state without a zoom, or a preset's, even in a project's bytes as an AAX .tfx preset brings them,
     /// leaves the zoom as it is; a zoom that is not a finite one above 0 is no state the probe saved. What follows the
     /// zoom, which the processor saw, is not taken back; the Name is, a .tfx's too, and a state without one leaves it
     /// as it is.
@@ -735,7 +735,7 @@ mod tests {
         assert!(reopened.restore(&project, StateKind::Project).is_ok());
         let editor = reopened.editor().map(|editor| editor.size());
         assert_eq!(editor, Some((540.0, 780.0)));
-        // A state without a zoom, as 0.1.0 saved, opens at 100%; a zoom the probe never saves is refused.
+        // A state without a zoom opens at 100%; a zoom the probe never saves is refused.
         assert!(
             reopened
                 .restore(&0f32.to_le_bytes(), StateKind::Project)

@@ -7,7 +7,7 @@
 //!
 //! A frame holds its drawable from the time it is presented until the next one shows, and the layer has three. A host
 //! may show none for a while, as Pro Tools while it resizes its window, or leave the transaction a frame was presented
-//! with for several passes of the run loop, and a frame that asked for a fourth drawable waited a second for one,
+//! with for several passes of the run loop, and a frame that asks for a fourth drawable blocks until one is freed,
 //! freezing the editor. A frame drawn while the layer has no drawable free is skipped instead, and drawn again as soon
 //! as one shows and frees one.
 //!

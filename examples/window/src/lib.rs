@@ -1,6 +1,6 @@
-//! A gain whose editor a host opens in its view, as any plugin's, and the example's app opens in a window of its own
-//! (`src/main.rs`): one editor, its screen code, renderer and window code, in both. In the app's window, the
-//! files dropped on it are listed by name.
+//! A gain whose editor a host opens in its view, as any plugin's, and the example's app opens in a window of its own:
+//! one editor, its screen code, renderer and window code, in both. In the app's window, the files dropped on it are
+//! listed by name.
 
 use plugframe::{
     Block, Editor, Param, Parameter, Parameters, Plugin, PluginError, Processor, Range, Setup,

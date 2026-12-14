@@ -70,15 +70,14 @@ impl<S> EguiEditor<S> {
     /// its base, and each frame zooms it by the smaller of its width and height over the base's, down to a step of
     /// 2.5%, the layout filling what the other side and the step leave over: egui draws text anew at each zoom, and a
     /// drag through steps draws each once. The user resizes it from `least` to `most` times its base, keeping the
-    /// base's proportions: these are its resize limits, in place of `with_resize_limits`'. REAPER's window around a
-    /// VST3 or CLAP editor keeps neither: widened, it leaves room beside the editor; shrunk below the least size, it
-    /// cuts a VST3 editor, and a CLAP editor on Windows, while on macOS it draws a CLAP editor smaller, below its least
-    /// zoom. `Frame::scale_to` asks for the base times a zoom, as a menu of sizes does, and `Frame::set_base_size`
-    /// gives an editor whose views have sizes of their own a new base as its view changes, keeping its zoom. The update
-    /// reads the zoom with `ctx.zoom_factor()`, for the plugin to keep, and `with_zoom` opens the editor at it; a zoom
-    /// the plugin takes back while the editor is open, as Pro Tools' Paste Settings has it do from the editor's own
-    /// window, the update asks for with `Frame::scale_to`, and `redraw_when` notices it, as nothing else draws the
-    /// editor for a state whose parameters did not change.
+    /// base's proportions: these are its resize limits, in place of `with_resize_limits`'. A host may keep neither: a
+    /// window shrunk below the least size draws the editor smaller, below its least zoom. `Frame::scale_to` asks for
+    /// the base times a zoom, as a menu of sizes does, and `Frame::set_base_size` gives an editor whose views have
+    /// sizes of their own a new base as its view changes, keeping its zoom. The update reads the zoom with
+    /// `ctx.zoom_factor()`, for the plugin to keep, and `with_zoom` opens the editor at it; a zoom the plugin takes
+    /// back while the editor is open, as Pro Tools' Paste Settings has it do from the editor's own window, the update
+    /// asks for with `Frame::scale_to`, and `redraw_when` notices it, as nothing else draws the editor for a state
+    /// whose parameters did not change.
     ///
     /// # Panics
     ///

@@ -138,7 +138,7 @@ mod tests {
 
     use super::*;
 
-    /// A copy of `width` × `height` texels, each texel's bytes its first byte.
+    /// Each texel's first byte.
     fn texels(kept: &Kept) -> Vec<u8> {
         kept.texels
             .chunks(BYTES_PER_TEXEL)

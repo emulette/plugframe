@@ -1,9 +1,8 @@
 #requires -Version 7.0
-# Windows counterpart of verify-macos.sh: installs plughost's command, the helper the bundle tests load the bundles
-# with, builds the probes' bundles (and, given the AAX SDK, their AAX) and the examples' VST3 and CLAP bundles, which
-# the tests load, checks that their VST3 and CLAP libraries export the formats' entry points alone, builds the editor
-# without egui's fonts, then every test and Clippy check. The format validators, `plughost check`, formatting,
-# documentation and the dependency check are the macOS script's alone. Stops at the first failure.
+# Installs plughost's command, the helper the bundle tests load the bundles with, builds the probes' bundles (and, given
+# the AAX SDK, their AAX) and the examples' VST3 and CLAP bundles, which the tests load, checks that their VST3 and CLAP
+# libraries export the formats' entry points alone, builds the editor without egui's fonts, then every test and Clippy
+# check. Stops at the first failure.
 #
 # -Examples runs the format validators on the probes', the examples' and the templates' bundles, and nothing else: the
 # local check before a release.

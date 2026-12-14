@@ -198,8 +198,7 @@ impl Transport {
         self.playing
     }
 
-    /// Whether the host records. Pro Tools tells an AAX plugin from version 2021.10 on; some hosts say they are not
-    /// while they record: Logic Pro to an Audio Unit, REAPER to a CLAP plugin. False there.
+    /// Whether the host records. False where the host does not say so, as some do not while they record.
     pub const fn recording(&self) -> bool {
         self.recording
     }

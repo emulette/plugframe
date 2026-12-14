@@ -273,7 +273,7 @@ pub fn the_open_editor_takes_the_size_of_a_state_s_zoom(format: Format) {
             .chain
             .restore_state(0, &at_zoom(&state, 1.25), plughost::StatePurpose::Project)
             .expect(errors::STATE_RESTORES);
-        // A zoom the screen holds: the editor fits a larger size to the screen, which on a CI runner is small.
+        // A zoom the screen holds: the editor fits a larger size to the screen.
         let zoomed = scaled(opened, 1.25);
         let mut last = opened;
         let took = (0..500).find_map(|_| {

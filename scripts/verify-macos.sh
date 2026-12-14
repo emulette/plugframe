@@ -1,10 +1,9 @@
 #!/bin/sh
-# macOS counterpart of verify-windows.ps1: installs plughost's command, which checks the bundles and is the helper the
-# bundle tests load them with, builds the probes' bundles (the AU and, given the AAX SDK, the AAX among them) and the
-# examples' VST3, CLAP and AU bundles, runs the format validators on the probes' and `plughost check` on all of them,
-# checks the exports, local symbols and paths of their binaries, builds the editor without egui's fonts, then every
-# test, formatting, Clippy, documentation and dependency check. Stops at the first failure, and at a warning of
-# `plughost check`.
+# Installs plughost's command, which checks the bundles and is the helper the bundle tests load them with, builds the
+# probes' bundles (the AU and, given the AAX SDK, the AAX among them) and the examples' VST3, CLAP and AU bundles, runs
+# the format validators on the probes' and `plughost check` on all of them, checks the exports, local symbols and paths
+# of their binaries, builds the editor without egui's fonts, then every test, formatting, Clippy, documentation and
+# dependency check. Stops at the first failure, and at a warning of `plughost check`.
 #
 # The format validators take the probes, each of which takes its own path through the formats, an effect's with every
 # feature, an instrument's, a MIDI effect's and a MIDI-controlled effect's, and leave out the examples and the

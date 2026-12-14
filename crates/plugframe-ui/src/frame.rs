@@ -1301,9 +1301,8 @@ mod tests {
 
     #[test]
     fn a_view_past_its_window_has_the_window_s_frame_and_the_host_s_bars_around_it() {
-        // REAPER's FX chain window on a 1920 by 1080 screen below a 25-point menu bar, its FX list 238 points wide left
-        // of the view and an 80-point title bar and toolbar above it. Grown around the view 360 by 440, it leaves a
-        // point on its right and below.
+        // A host window with a list left of the view and its title bar and toolbar above it, grown around the view,
+        // leaving a point on its right and below.
         let work = rect(0.0, 25.0, 1920.0, 1055.0);
         let view = rect(350.0, 344.0, 360.0, 440.0);
         assert_eq!(

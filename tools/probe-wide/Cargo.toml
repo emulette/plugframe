@@ -53,7 +53,7 @@ name = "it"
 harness = false
 
 # The many parameters' costs, measured in each format and printed: left out of `cargo test`, run on its own with
-# `cargo test --release -p plugframe-probe-wide --test measure`, as the README says.
+# `cargo test --release -p plugframe-probe-wide --test measure`.
 [[test]]
 name = "measure"
 harness = false

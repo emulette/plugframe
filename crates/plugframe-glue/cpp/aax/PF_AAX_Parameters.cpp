@@ -338,15 +338,15 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	// The bypass reaches the processing with the audio it applies to, through RenderAudio.
 	AddSynchronizedParameter(*mParameterManager.GetParameterByID(cDefaultMasterBypassID));
 
-	// The analysis AudioSuite plugin hands the clips it analyses to the plugin, and processes those it renders, through
-	// the host processor, which sets the processing up for each clip.
-	// The plugin's edits outside its editor reach the parameters just added, as the editor's do; it gets their context
-	// once it knows its role.
 	// The host calls the data model on its main thread, where the timer that takes the plugin's notices runs: the
 	// latency's, which TimerWakeup's thread is not for, and the state's, which the count of changes gives. A timer made
 	// on another thread may never fire.
 	assert(OnTimerThread());
 	mNotices = plugframe_timer_start(this, &PF_AAX_Parameters::Tick);
+	// The analysis AudioSuite plugin hands the clips it analyses to the plugin, and processes those it renders, through
+	// the host processor, which sets the processing up for each clip.
+	// The plugin's edits outside its editor reach the parameters just added, as the editor's do; it gets their context
+	// once it knows its role.
 	AAX_CString effect;
 	if (Controller()->GetEffectID(&effect) == AAX_SUCCESS && effect == AAX_CString(cPF_AnalysisEffectID))
 	{
@@ -507,7 +507,6 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		if (host->GetCurrentTempo(&tempo) == AAX_SUCCESS)
 			transport.tempo = tempo;
 		transport.recording = mRecording.load(std::memory_order_relaxed);
-		// Whether the host is set to loop playback.
 		bool looping = false;
 		int64_t loopStart = 0;
 		int64_t loopEnd = 0;
@@ -522,8 +521,7 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 			}
 		}
 		SetMusicalTime(transport, *host);
-		// The session's timecode: Pro Tools gives 108000 for 01:00:00:00 at 29.97 non-drop. The HD call (Pro Tools
-		// 2023.3 on) takes any start; before it, the start is 32-bit.
+		// The session's timecode. The HD call (Pro Tools 2023.3 on) takes any start; before it, the start is 32-bit.
 		AAX_EFrameRate frameRate = AAX_eFrameRate_Undeclared;
 		int64_t start = 0;
 		if (host->GetHDTimeCodeInfo(&frameRate, &start) != AAX_SUCCESS)

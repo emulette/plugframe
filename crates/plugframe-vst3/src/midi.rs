@@ -41,7 +41,6 @@ pub(crate) const COUNT: usize = (CHANNELS * CONTROLLERS) as usize;
 /// the last channel's pitch bend `2^31 - 1`, the most a plugin's id is.
 pub(crate) const FIRST_ID: ParamID = (1 << 31) - COUNT as ParamID;
 
-// The bypass and the program change parameter have their ids below the block.
 const _: () = assert!(BYPASS.numeric_id() < FIRST_ID && programs::PROGRAM_ID < FIRST_ID);
 
 /// The most a 14-bit pitch bend is.

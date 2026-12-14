@@ -46,9 +46,9 @@ pub enum Range {
     /// One of the choices, by index, shown by its label, in a range of `slots` values, so that choices added later in
     /// the slots left move no saved value or automation of the earlier ones: a value is `index / (slots - 1)` of the
     /// way. VST3, CLAP and AAX hosts, which save normalized values, get it as steps, not a list, and a value a host
-    /// sets in a slot left reads as the last choice: a host that lists a parameter's steps, as REAPER does a CLAP
-    /// plugin's, lists the last choice again for each slot left. AU hosts save plain values, which slots keep no more
-    /// in place, so an AU lists the choices alone, as a choice's. Fewer slots than choices, or no choice, do not build.
+    /// sets in a slot left reads as the last choice: a host that lists a parameter's steps lists the last choice again
+    /// for each slot left. AU hosts save plain values, which slots keep no more in place, so an AU lists the choices
+    /// alone, as a choice's. Fewer slots than choices, or no choice, do not build.
     SlottedChoice {
         /// The choices' labels, in the order of their values.
         labels: &'static [&'static str],

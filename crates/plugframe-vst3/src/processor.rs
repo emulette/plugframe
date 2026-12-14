@@ -455,7 +455,6 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             // SAFETY: the host passes valid parameter changes for the call, or null.
             let changes = unsafe { ComRef::from_raw(data.inputParameterChanges) };
             let shape = Shape::of::<P>();
-            // The main input is apart from the output's channels where its layout is not the output's.
             let apart = self.apart.load(Ordering::Relaxed);
             let inputs_given = data.numInputs >= 1 && !data.inputs.is_null();
             let outputs_given = data.numOutputs >= 1 && !data.outputs.is_null();

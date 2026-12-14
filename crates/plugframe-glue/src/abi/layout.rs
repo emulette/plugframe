@@ -411,8 +411,7 @@ mod tests {
 
     #[test]
     fn the_tags_whose_order_is_not_plugframe_s_are_taken_in_it() {
-        // For each channel of the tag, in its order, the channel of plugframe's it is, as plughost has it for the tags
-        // it sets, which it checks against the system's channels for each tag.
+        // For each channel of the tag, in its order, the channel of plugframe's it is.
         let tags: [(Layout, &[usize]); 4] = [
             // L R Ls Rs C Rls Rrs
             (Layout::Surround70, &[0, 1, 5, 6, 2, 3, 4]),
