@@ -7,6 +7,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-15
+
 ### Changed
 
 - The templates' CI and start guides install plughost-cli 0.4.2, whose `check` writes every automatable parameter, past the first 32, and passes a plugframe slotted choice, and warns of output after the tail, of a difference between block sizes and of an editor's size by thresholds of its own, which plughost's changelog lists.
@@ -451,7 +453,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/emulette/plugframe/releases/tag/v0.3.3
 [0.3.2]: https://github.com/emulette/plugframe/releases/tag/v0.3.2
 [0.3.1]: https://github.com/emulette/plugframe/releases/tag/v0.3.1
 [0.3.0]: https://github.com/emulette/plugframe/releases/tag/v0.3.0
