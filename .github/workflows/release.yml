@@ -23,6 +23,15 @@ jobs:
           persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup show
+      # The plughost command CI builds on main, under the key CI gives it, rather than built from source again.
+      - name: Read the version of plughost the lockfile pins
+        id: plughost
+        run: echo "version=$(sed -n '/^name = "plughost"$/{n;s/^version = "\(.*\)"/\1/p;}' Cargo.lock)" >> "$GITHUB_OUTPUT"
+      - name: Cache plughost's command
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/plughost
+          key: plughost-${{ runner.os }}-${{ steps.plughost.outputs.version }}-${{ hashFiles('rust-toolchain.toml') }}
       - name: Build and check the templates on the packaged crates
         run: python3 release-tests/package-consumer/run.py
 
