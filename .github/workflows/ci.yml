@@ -44,14 +44,18 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # The verify script installs plughost's command, which the bundle tests load the bundles with, and on macOS
       # cargo-plugframe builds or downloads each format validator, into the target folder the first time each is needed,
-      # outside what rust-cache keeps. Each key is the files that pin the tool's version: the verify scripts and the
-      # toolchain, which cargo installs plughost's command again for when it changes, and the module of cargo-plugframe
-      # that fetches each validator.
+      # outside what rust-cache keeps. plughost's command is of the version of the plughost library the lockfile pins,
+      # which its helpers must match, built with the pinned toolchain; each validator's key is the module of
+      # cargo-plugframe that pins and fetches it.
+      - name: Read the version of plughost the lockfile pins
+        id: plughost
+        shell: bash
+        run: echo "version=$(sed -n '/^name = "plughost"$/{n;s/^version = "\(.*\)"/\1/p;}' Cargo.lock)" >> "$GITHUB_OUTPUT"
       - name: Cache plughost's command
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/plughost
-          key: plughost-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'scripts/verify-macos.sh', 'scripts/verify-windows.ps1') }}
+          key: plughost-${{ runner.os }}-${{ steps.plughost.outputs.version }}-${{ hashFiles('rust-toolchain.toml') }}
       - name: Cache the VST3 validator
         if: runner.os == 'macOS'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
