@@ -175,6 +175,9 @@ REAPER (VST3 and CLAP):
 Cubase (VST3):
 
 - The plug-in selector lists the probe and the probe instrument, and both open.
+- Low Latency: with Lookahead at 256 and Constrain Delay Compensation on, arm the track and record: Low Latency turns
+  on, the delay compensation of the track drops by 256 samples, and Low Latency turns off again once Constrain Delay
+  Compensation is off.
 
 The editor in a window of its own, [`examples/window`](../../examples/window)'s app (`cargo run -p
 plugframe-example-window --bin plugframe-window`), on macOS and Windows:

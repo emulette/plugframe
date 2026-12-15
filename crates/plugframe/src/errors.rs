@@ -32,6 +32,9 @@ pub(crate) const PRESET_ID_SHARED: &str =
 pub(crate) const PRESET_ID_UNUSABLE: &str = "a factory preset's id is empty or holds a nul, which ends the text a host reads: give it one of letters and dashes";
 pub(crate) const PRESET_NAME_SHARED: &str =
     "two factory presets share a name, which the user knows a preset by: give one another name";
+pub(crate) const PARAMETER_FUNCTION_UNFIT: &str = "a parameter with the function LowLatencyMode is a toggle that changes the latency: give it Range::Toggle and Automation::ChangesLatency";
+pub(crate) const PARAMETER_FUNCTION_SHARED: &str =
+    "two parameters have one function, which a host finds one parameter by: give it to one";
 pub(crate) const PARAMETER_IDS_SHARED: &str = "two parameters, the host bypass among them, share a numeric id: their ids are the same, or hash the same; give one another id";
 pub(crate) const LAYOUTS_NONE: &str = "a plugin takes no layout: its LAYOUTS lists at least one";
 pub(crate) const LAYOUTS_REPEATED: &str = "a plugin's LAYOUTS lists a layout twice: list each once";

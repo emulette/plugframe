@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::errors;
 use crate::hashes::{self, Hashes};
 use crate::param::{Param, Value};
-use crate::parameter::{self, Parameter, Range};
+use crate::parameter::{self, Automation, Function, Parameter, Range};
 
 /// The host bypass: on, the output is the input delayed by the plugin's latency.
 pub const BYPASS: Parameter =
@@ -18,8 +18,8 @@ pub const BYPASS: Parameter =
 /// hashes are the same), which hosts could not tell apart, or if a range cannot map its values: a logarithmic one not
 /// above 0, a skewed one's factor not above 0, a continuous one whose least is not below its most, a taper whose least
 /// or most is not finite, one of segments not in order, not rising or not ending at 1, or a slotted choice without
-/// labels or with more labels than slots. Evaluated as a constant, it stops the plugin's build. `ids` are
-/// `Hashes::ids(list)`.
+/// labels or with more labels than slots; or if a parameter's function does not fit it, or two parameters have one
+/// function. Evaluated as a constant, it stops the plugin's build. `ids` are `Hashes::ids(list)`.
 pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
     let shared = if list.len() <= hashes::CAPACITY {
         first_shared(ids)
@@ -45,7 +45,36 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
         if index == shared {
             panic!("{}", errors::PARAMETER_IDS_SHARED);
         }
+        if let Some(function) = list[index].function {
+            check_function(list, index, function);
+        }
         index += 1;
+    }
+}
+
+/// Panics if `function`, the function of the parameter at `index` of `list`, does not fit it, or a later parameter has
+/// it too.
+const fn check_function(list: &[Parameter], index: usize, function: Function) {
+    let parameter = &list[index];
+    let fits = match function {
+        Function::LowLatencyMode => {
+            matches!(parameter.range, Range::Toggle)
+                && matches!(parameter.automation, Automation::ChangesLatency)
+        }
+    };
+    if !fits {
+        panic!("{}", errors::PARAMETER_FUNCTION_UNFIT);
+    }
+    let mut other = index + 1;
+    while other < list.len() {
+        let shared = match (list[other].function, function) {
+            (Some(Function::LowLatencyMode), Function::LowLatencyMode) => true,
+            (None, _) => false,
+        };
+        if shared {
+            panic!("{}", errors::PARAMETER_FUNCTION_SHARED);
+        }
+        other += 1;
     }
 }
 
@@ -342,6 +371,45 @@ mod tests {
             [1, 0, 2, 1, 0],
             "the bypass is in none"
         );
+    }
+
+    const LOW_LATENCY: Parameter = Parameter::new("low_latency", "Low Latency", Range::Toggle, 0.0)
+        .with_automation(Automation::ChangesLatency)
+        .with_function(Function::LowLatencyMode);
+
+    #[test]
+    fn a_low_latency_switch_passes_the_check() {
+        checked(&[LIST[0], LOW_LATENCY]);
+    }
+
+    #[test]
+    #[should_panic(expected = "LowLatencyMode is a toggle that changes the latency")]
+    fn a_low_latency_mode_that_does_not_change_the_latency_fails_the_check() {
+        checked(&[LOW_LATENCY.with_automation(Automation::Automatable)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "LowLatencyMode is a toggle that changes the latency")]
+    fn a_low_latency_mode_of_more_than_two_values_fails_the_check() {
+        checked(&[Parameter::new(
+            "mode",
+            "Mode",
+            Range::Choice(&["Off", "Low", "Lowest"]),
+            0.0,
+        )
+        .with_automation(Automation::ChangesLatency)
+        .with_function(Function::LowLatencyMode)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "two parameters have one function")]
+    fn a_function_given_twice_fails_the_check() {
+        checked(&[
+            LOW_LATENCY,
+            Parameter::new("other", "Other", Range::Toggle, 0.0)
+                .with_automation(Automation::ChangesLatency)
+                .with_function(Function::LowLatencyMode),
+        ]);
     }
 
     #[test]

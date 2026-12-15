@@ -30,9 +30,9 @@ use analysis::{ClipPeak, LastPeak};
 use seen::Seen;
 
 use plugframe::{
-    Analysis, Automation, AuxBus, Block, Editor, EditorContext, HostNotifier, Layout, Notice,
-    Param, Parameter, Parameters, Plugin, PluginError, Preset, Processor, Range, Segment, Setup,
-    Smoothed, Speaker, StateKind, Tail, Taper,
+    Analysis, Automation, AuxBus, Block, Editor, EditorContext, Function, HostNotifier, Layout,
+    Notice, Param, Parameter, Parameters, Plugin, PluginError, Preset, Processor, Range, Segment,
+    Setup, Smoothed, Speaker, StateKind, Tail, Taper,
 };
 use plugframe_clap::ClapPlugin;
 use plugframe_clap::features;
@@ -93,7 +93,7 @@ pub(crate) fn abbreviation(speaker: Speaker) -> &'static str {
         .map_or("?", |index| SOLO_CHOICES[index + 1])
 }
 
-const PARAMETERS: [Parameter; 10] = [
+const PARAMETERS: [Parameter; 11] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -155,6 +155,11 @@ const PARAMETERS: [Parameter; 10] = [
     )
     .with_unit("dB")
     .with_group("Checks"),
+    Parameter::new("low_latency", "Low Latency", Range::Toggle, 0.0)
+        .with_automation(Automation::ChangesLatency)
+        .with_function(Function::LowLatencyMode)
+        .excluded_from_presets()
+        .with_group("Timing"),
 ];
 /// Threshold's segments: -60 to -24 dB over the first half, -24 to -0.1 dB up to 0.9, and Auto, 0 dB, above.
 const THRESHOLD_SEGMENTS: [Segment; 3] = [
@@ -188,6 +193,9 @@ pub const MEASURE: Param<bool> = Param::new(&PARAMETERS, 7);
 pub const FINE: Param<i32> = Param::new(&PARAMETERS, 8);
 /// A level in dB that changes nothing of the sound, along a taper of segments: −∞ at its least and Auto at its most.
 pub const THRESHOLD: Param<f64> = Param::new(&PARAMETERS, 9);
+/// While on, the lookahead adds no latency: the switch a VST3 host finds by its function, `LowLatencyMode`, and turns on
+/// while it records with delay compensation constrained.
+pub const LOW_LATENCY: Param<bool> = Param::new(&PARAMETERS, 10);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
@@ -317,7 +325,12 @@ impl Plugin for Probe {
     }
 
     fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
-        LOOKAHEAD_SAMPLES[parameters.value(LOOKAHEAD)] + self.measured.load(Ordering::Relaxed)
+        let lookahead = if parameters.value(LOW_LATENCY) {
+            0
+        } else {
+            LOOKAHEAD_SAMPLES[parameters.value(LOOKAHEAD)]
+        };
+        lookahead + self.measured.load(Ordering::Relaxed)
     }
 
     /// Echo's repeat, after the output's end.

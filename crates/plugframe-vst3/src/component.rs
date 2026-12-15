@@ -23,8 +23,8 @@ use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
     IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
     IComponentTrait, IEditController, IMidiMapping, INoteExpressionController,
-    INoteExpressionPhysicalUIMapping, IProcessContextRequirements, IUnitInfo, IoMode, MediaType,
-    MediaTypes_, RoutingInfo,
+    INoteExpressionPhysicalUIMapping, IParameterFunctionName, IProcessContextRequirements,
+    IUnitInfo, IoMode, MediaType, MediaTypes_, RoutingInfo,
 };
 use vst3::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, kInternalError, kInvalidArgument,
@@ -134,6 +134,7 @@ type All = (
     IProcessContextRequirements,
     IEditController,
     IUnitInfo,
+    IParameterFunctionName,
     IMidiMapping,
     INoteExpressionController,
     INoteExpressionPhysicalUIMapping,

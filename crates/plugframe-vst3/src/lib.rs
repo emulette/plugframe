@@ -26,6 +26,7 @@ mod errors;
 mod events;
 mod expressions;
 mod factory;
+mod functions;
 mod midi;
 mod parameters;
 mod processor;

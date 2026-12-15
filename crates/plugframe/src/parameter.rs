@@ -359,6 +359,18 @@ pub enum Automation {
     ChangesLatency,
 }
 
+/// What a parameter does that a host may find it by, to set it itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Function {
+    /// The switch to a mode of lower latency: VST3's `LowLatencyMode`, which Cubase and Nuendo turn on while they
+    /// record with Constrain Delay Compensation, and off after; a plugin without it is left as it is. The parameter is a
+    /// `Range::Toggle` with `Automation::ChangesLatency`, on for the lower latency, or the build fails. plugframe keeps
+    /// it in presets, as any parameter: a mode for recording rather than for the sound is left out with
+    /// `excluded_from_presets`.
+    LowLatencyMode,
+}
+
 /// How a parameter's plain value reads as text, without its unit; the plugin's own in place of plugframe's.
 pub(crate) type Format = fn(f64) -> String;
 /// The plain value of text a user types, without the unit; `None` if it is not one. The plugin's own in place of
@@ -381,6 +393,7 @@ pub struct Parameter {
     pub(crate) parse: Option<Parse>,
     pub(crate) in_presets: bool,
     pub(crate) group: &'static str,
+    pub(crate) function: Option<Function>,
 }
 
 /// The most steps a continuous parameter's control surface knob takes, the most the AAX Validator accepts, and the
@@ -429,6 +442,7 @@ impl Parameter {
             parse: None,
             in_presets: true,
             group: "",
+            function: None,
         }
     }
 
@@ -445,6 +459,14 @@ impl Parameter {
     /// Audio Unit clump. Parameters of one group need not be next to each other.
     pub const fn with_group(self, group: &'static str) -> Self {
         Self { group, ..self }
+    }
+
+    /// Lets hosts find the parameter by `function`, which no other parameter of the plugin has, or the build fails.
+    pub const fn with_function(self, function: Function) -> Self {
+        Self {
+            function: Some(function),
+            ..self
+        }
     }
 
     /// Gives the parameter `short_name` where hosts have little room, in place of its name.
@@ -526,6 +548,11 @@ impl Parameter {
     /// The group hosts list it in, as `EQ`; empty for none, at the top level.
     pub const fn group(&self) -> &str {
         self.group
+    }
+
+    /// What hosts may find it by; `None` by default.
+    pub const fn function(&self) -> Option<Function> {
+        self.function
     }
 
     /// The parameter's numeric id in VST3, CLAP and AU: the FNV-1a hash of its id, below 2^31.
