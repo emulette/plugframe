@@ -71,8 +71,9 @@ the assistance with a `Co-Authored-By:` trailer and in the pull request, and pos
 
 ## Releases
 
-The maintainer moves the workspace version and every place that names it, dates the `Unreleased` changelog section as
-`## [X.Y.Z] - YYYY-MM-DD`, and tags `vX.Y.Z` on a `main` commit CI passed. The Release workflow builds the
+The maintainer runs `scripts/bump-version.sh X.Y.Z`, which moves the workspace version and every place that names it
+and dates the `Unreleased` changelog section as `## [X.Y.Z] - YYYY-MM-DD`, then tags `vX.Y.Z` on a `main` commit CI
+passed. The Release workflow builds the
 templates from the packaged crates, checks that the tag matches the workspace version, publishes the crates to
 crates.io and creates the GitHub release from the changelog section. A published version is never reused: a fix ships
 as the next patch.
