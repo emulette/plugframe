@@ -4,8 +4,8 @@
 # libraries export the formats' entry points alone, builds the editor without egui's fonts, then every test and Clippy
 # check. Stops at the first failure.
 #
-# -Examples runs the format validators on the probes', the examples' and the templates' bundles, and nothing else: the
-# local check before a release.
+# -Examples runs the format validators on the probes', the examples' and the templates' bundles, and nothing else: CI
+# runs it when started by hand with `examples`, the check before a release.
 param([switch]$Examples)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent

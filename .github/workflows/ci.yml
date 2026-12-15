@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      examples:
+        description: Validate the examples' and the templates' bundles alone, the check before a release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,8 +29,10 @@ jobs:
         include:
           - os: macos-15
             verify: scripts/verify-macos.sh
+            examples: --examples
           - os: windows-2022
             verify: pwsh -NoProfile -File scripts/verify-windows.ps1
+            examples: -Examples
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -75,4 +82,4 @@ jobs:
         continue-on-error: true
         run: cargo deny --locked --all-features check advisories
       - name: Test, lint, document, check dependencies
-        run: ${{ matrix.verify }}
+        run: ${{ matrix.verify }} ${{ inputs.examples && matrix.examples || '' }}

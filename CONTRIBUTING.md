@@ -17,8 +17,9 @@ public API or a change in behavior in an issue before writing the code, and repo
 The verify scripts run what CI runs on each OS and stop at the first failure. Both install plughost's command, which the
 bundle tests load the bundles with, build the bundles the tests load and the editor without egui's fonts, then run
 every test and Clippy. The macOS script also builds the Audio Units, runs the format validators on the probes' bundles,
-`plughost check` on the probes' and the examples' bundles, rustfmt, rustdoc and cargo-deny's license, ban and source
-checks. CI also runs cargo-deny's advisories check, which does not fail the run, as a new advisory can come at any time.
+`plughost check` on the probes' bundles and the examples' that no test of their own loads, rustfmt, rustdoc and
+cargo-deny's license, ban and source checks. CI also runs cargo-deny's advisories check, which does not fail the run,
+as a new advisory can come at any time.
 
 ```sh
 scripts/verify-macos.sh                              # macOS
@@ -26,11 +27,11 @@ pwsh -NoProfile -File scripts/verify-windows.ps1     # Windows
 ```
 
 While you work, run the narrowest test first, for example `cargo test -p plugframe --test <name>`, after building
-the bundles it loads, if any. Checks that run locally only:
+the bundles it loads, if any. Checks that do not run on every push:
 
-- **Before a release**, and when you change what the formats see: `scripts/verify-macos.sh --examples` and
-  `pwsh -NoProfile -File scripts/verify-windows.ps1 -Examples` run the format validators on the examples' and the
-  templates' bundles, on Windows the probes' too.
+- **Before a release**, and when you change what the formats see: the CI workflow started by hand with `examples`, or
+  `scripts/verify-macos.sh --examples` and `pwsh -NoProfile -File scripts/verify-windows.ps1 -Examples`, runs the format
+  validators on the examples' and the templates' bundles, on Windows the probes' too.
 - **Packaged crates**, when you change a manifest or what a package includes:
   `python3 release-tests/package-consumer/run.py` (`python` on Windows) builds the templates from the packaged crates
   alone and checks their bundles. The Release workflow runs it before publishing.
