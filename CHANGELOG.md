@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Parameter::choices` gives the labels of a `Range::Choice` or a `Range::SlottedChoice`, and `None` for another range: a menu of a slotted choice's choices made from it lists them alone, where one made from `bounds` listed the last again for each slot left.
+
 ### Changed
 
 - `ring::Writer::write` is `#[must_use]`: a call that leaves out whether the block fit, and so drops a block that did not without a word, warns.

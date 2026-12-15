@@ -81,7 +81,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   their hosts as the taper's least. `Range::SlottedChoice` spreads its choices over a set count of slots, so that choices
   added later move no saved value; VST3, CLAP and AAX hosts get it as steps, and a value in a slot left reads as the
   last choice, which a host that lists the steps (REAPER's CLAP) lists again for each slot left. An AU, whose hosts
-  save plain values, lists the choices alone.
+  save plain values, lists the choices alone. `Parameter::choices` gives a choice's labels alone, for a menu of them,
+  where `bounds` and `step_count` count the slots left.
 - **Automation.** A change at a frame within a host's block splits the block there, at most 32 times; each part starts
   with the values at its start. AAX applies a change at the start of its buffer. A parameter with
   `Automation::ChangesLatency` is not automatable, and the host is told the new latency when it changes.

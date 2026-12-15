@@ -563,6 +563,15 @@ impl Parameter {
         }
     }
 
+    /// The labels of a choice's choices, by index: `None` for a range of another kind. A slotted choice's are its
+    /// choices alone, without the slots left for later ones, which `bounds` and `step_count` count.
+    pub const fn choices(&self) -> Option<&'static [&'static str]> {
+        match self.range {
+            Range::Choice(labels) | Range::SlottedChoice { labels, .. } => Some(labels),
+            _ => None,
+        }
+    }
+
     /// The least and the most plain value, as the formats give them to their hosts: a taper's least below which its
     /// values are −∞, for one that has it.
     pub fn bounds(&self) -> (f64, f64) {
@@ -851,6 +860,21 @@ mod tests {
         assert_eq!(two.text(5.0), "Shelf");
         assert_eq!(two.parse("shelf"), Some(1.0));
         assert_eq!(two.parse("Notch"), None);
+    }
+
+    #[test]
+    fn a_choice_lists_its_labels_and_another_range_none() {
+        let labels: &[&str] = &["Bell", "Shelf"];
+        let slotted = Range::SlottedChoice { labels, slots: 24 };
+        for range in [Range::Choice(labels), slotted] {
+            assert_eq!(
+                Parameter::new("shape", "Shape", range, 0.0).choices(),
+                Some(labels)
+            );
+        }
+        for range in [Range::Toggle, Range::Steps { min: 0, max: 3 }] {
+            assert_eq!(Parameter::new("other", "Other", range, 0.0).choices(), None);
+        }
     }
 
     #[test]
