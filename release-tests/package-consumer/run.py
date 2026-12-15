@@ -22,8 +22,6 @@ WORK = Path(tempfile.gettempdir()) / "plugframe-package-consumer"
 CRATES = ["plugframe", "plugframe-vst3", "plugframe-clap", "plugframe-glue", "plugframe-ui", "cargo-plugframe"]
 MACOS = sys.platform == "darwin"
 EXE = ".exe" if os.name == "nt" else ""
-# The plughost the verify scripts and the templates' CI install.
-PLUGHOST_VERSION = "0.4.0"
 
 
 def templates() -> list[tuple[str, str]]:
@@ -52,6 +50,13 @@ def workspace_package() -> dict[str, str]:
 
 def version() -> str:
     return workspace_package()["version"]
+
+
+def plughost_version() -> str:
+    """The version of the plughost library the lockfile pins, whose command the verify scripts install too."""
+    with (ROOT / "Cargo.lock").open("rb") as lock:
+        packages = tomllib.load(lock)["package"]
+    return next(package["version"] for package in packages if package["name"] == "plughost")
 
 
 def consumer_manifest(template: str, requirement: str, unpacked: Path) -> str:
@@ -100,7 +105,7 @@ def tools_env(tools: Path) -> dict[str, str]:
 def packaged() -> None:
     # Where the verify scripts install it, which cargo leaves as it is when that version is there already.
     plughost_root = ROOT / "target" / "plughost"
-    run(["cargo", "install", "--locked", "--quiet", "plughost-cli", "--version", PLUGHOST_VERSION, "--root",
+    run(["cargo", "install", "--locked", "--quiet", "plughost-cli", "--version", plughost_version(), "--root",
          str(plughost_root)], ROOT)
     plughost = plughost_root / "bin" / f"plughost{EXE}"
     release = version()

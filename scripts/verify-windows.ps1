@@ -32,8 +32,10 @@ try {
         }
         exit 0
     }
-    # The plughost the bundle tests use; its helpers must be of the same version.
-    $plughostVersion = '0.4.0'
+    # The plughost the bundle tests use, as Cargo.lock pins it; its helpers must be of the same version.
+    $lock = Get-Content 'Cargo.lock' -Raw
+    if ($lock -notmatch '(?m)^name = "plughost"\r?\nversion = "([^"]+)"') { throw 'Cargo.lock names no version of plughost' }
+    $plughostVersion = $Matches[1]
     Invoke-Step 'cargo' @('install', '--locked', '--quiet', 'plughost-cli', '--version', $plughostVersion, '--root', 'target/plughost')
     foreach ($package in ($packages | Where-Object { $_.Words -notcontains 'template' })) {
         Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package.Package)

@@ -28,8 +28,12 @@ run() {
     echo "> $*"
     "$@"
 }
-# The plughost the bundle tests use; its helpers must be of the same version.
-plughost_version=0.4.0
+# The plughost the bundle tests use, as Cargo.lock pins it; its helpers must be of the same version.
+plughost_version=$(sed -n '/^name = "plughost"$/{n;s/^version = "\(.*\)"/\1/p;}' Cargo.lock)
+if [ -z "$plughost_version" ]; then
+    echo "Cargo.lock names no version of plughost" >&2
+    exit 1
+fi
 plughost=target/plughost/bin/plughost
 # A warning on plugframe's own bundles, as output that goes on after the tail the plugin reports, is a defect.
 check() {
