@@ -541,6 +541,19 @@ impl<T: Processor> AudioSlot<T> {
             .and_then(|slot| slot.as_ref().map(Bypassable::gain_reduction))
             .unwrap_or(0.0)
     }
+
+    /// On the audio thread, after `process`: each of the plugin's meters over the block (`Bypassable::meters`), into
+    /// `values`, as many as both have; 0 while processing is not active, or is being set up.
+    pub fn meters(&self, values: &mut [f32]) {
+        values.fill(0.0);
+        if let Ok(slot) = self.slot.try_borrow()
+            && let Some(active) = slot.as_ref()
+        {
+            for (value, &meter) in values.iter_mut().zip(active.meters()) {
+                *value = meter;
+            }
+        }
+    }
 }
 
 /// Fills `channels` with silence.

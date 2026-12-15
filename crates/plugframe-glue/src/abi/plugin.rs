@@ -773,6 +773,30 @@ pub unsafe extern "C" fn plugframe_gain_reduction(plugin: *const PfPlugin) -> f3
     })
 }
 
+/// On the audio thread, after `plugframe_process`: each of the plugin's meters over the block, in their order, as a
+/// host's meter takes it, from 0 for none to 1 for full, a gain reduction as 1 less the gain, into `levels`, up to
+/// `count`.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `levels` is null or holds `count` writable values.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub unsafe extern "C" fn plugframe_meter_levels(
+    plugin: *const PfPlugin,
+    levels: *mut f32,
+    count: u32,
+) {
+    panics::caught((), || {
+        if levels.is_null() {
+            return;
+        }
+        // SAFETY: the caller passes `count` writable values, which nothing else refers to during the call.
+        let levels = unsafe { slice::from_raw_parts_mut(levels, count as usize) };
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.meter_levels(levels);
+    });
+}
+
 /// The latency the host was last told, in samples.
 ///
 /// # Safety
@@ -1439,6 +1463,111 @@ pub(crate) mod tests {
             *TRACK_NAMES.lock().expect(crate::errors::TEST_PANICKED),
             [Some("Vocals".to_owned()), None]
         );
+    }
+
+    /// Meters its output's peak, and a gate's reduction of 6 dB, half the gain.
+    struct Metered;
+
+    impl Plugin for Metered {
+        const NAME: &'static str = "Metered";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const METERS: &'static [plugframe::Meter] = &[
+            plugframe::Meter::new("Output", plugframe::MeterKind::Output),
+            plugframe::Meter::new("Gate", plugframe::MeterKind::GateReduction),
+        ];
+        type Processor = Peak;
+
+        fn new() -> Self {
+            Metered
+        }
+
+        fn processor(&self, _setup: &Setup, _parameters: &Parameters) -> Result<Peak, PluginError> {
+            Ok(Peak(0.0))
+        }
+    }
+
+    /// Leaves each block as it came, and meters its peak.
+    struct Peak(f32);
+
+    impl Processor for Peak {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            self.0 = block
+                .channels()
+                .iter()
+                .flat_map(|channel| channel.iter())
+                .fold(0.0, |peak, sample| peak.max(sample.abs()));
+        }
+
+        fn reset(&mut self) {}
+
+        fn meters(&self, values: &mut [f32]) {
+            values.copy_from_slice(&[self.0, 6.0206]);
+        }
+    }
+
+    #[test]
+    fn each_meter_is_described_and_read_after_a_block_as_a_host_takes_it() {
+        let mut kind = u32::MAX;
+        let mut name = [0 as std::ffi::c_char; 8];
+        assert_eq!(crate::meter_count::<Metered>(), 2);
+        // SAFETY: `kind` is one writable value, and `name` holds 8 writable bytes.
+        unsafe {
+            assert!(crate::meter::<Metered>(
+                1,
+                &mut kind,
+                name.as_mut_ptr(),
+                name.len()
+            ));
+            assert!(!crate::meter::<Metered>(
+                2,
+                &mut kind,
+                name.as_mut_ptr(),
+                name.len()
+            ));
+        }
+        // AAX's expander and gate gain reduction.
+        assert_eq!(kind, 3);
+        // SAFETY: what `meter` wrote is nul-terminated.
+        assert_eq!(unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }, c"Gate");
+        let input = [0.5f32, -0.75, 0.25, 0.0];
+        let mut output = [0.0f32; 4];
+        // The third value is past the plugin's meters, and left as it is.
+        let mut levels = [9.0f32; 3];
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
+        // buffer holds the block's 4 frames, and `levels` 3 values.
+        unsafe {
+            let plugin = new::<Metered>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                mono(),
+                mono(),
+                PF_LAYOUT_NONE,
+                4
+            ));
+            plugframe_process(
+                plugin,
+                [input.as_ptr()].as_ptr(),
+                1,
+                [output.as_mut_ptr()].as_ptr(),
+                1,
+                4,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                transport(),
+            );
+            plugframe_meter_levels(plugin, levels.as_mut_ptr(), 3);
+            plugframe_free(plugin);
+        }
+        assert_eq!(levels[0], 0.75);
+        assert!((levels[1] - 0.5).abs() < 1e-4, "{}", levels[1]);
+        assert_eq!(levels[2], 9.0);
     }
 
     #[test]

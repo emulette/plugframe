@@ -17,6 +17,8 @@ const AAX_CTypeID cPF_HostRendersDataID = 'PFhr';
 
 /// The gain reduction meter, for a plugin that shows it.
 const AAX_CTypeID cPF_GainReductionMeterID = 'PFgr';
+/// The plugin's other meters, each the first's id plus its index.
+const AAX_CTypeID cPF_FirstMeterID = 'PFm0';
 
 /// The Rust instance of the data model parameters; null without the data model or its instance.
 inline const PfPlugin* PF_AAX_PluginOf(const AAX_IEffectParameters* parameters)

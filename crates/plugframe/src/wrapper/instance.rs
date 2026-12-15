@@ -14,6 +14,7 @@ use crate::edits::{self, ParameterEdits};
 use crate::errors;
 use crate::hashes::Hashes;
 use crate::layout::{self, Buses, Layout};
+use crate::meter;
 use crate::notifier::{HostNotifier, Notices};
 use crate::parameters::{self, Parameters};
 use crate::plugin::{Plugin, PluginError, Role, StateKind, Tail};
@@ -87,6 +88,7 @@ impl<P: Plugin> Instance<P> {
         const { layout::check_buses(P::BUSES, P::MIDI_INPUT, P::MIDI_OUTPUT, P::SIDECHAIN) };
         const { layout::check_default(P::DEFAULT_BUSES, P::BUSES, P::LAYOUTS) };
         const { layout::check_aux(P::AUX_INPUTS, P::AUX_OUTPUTS, P::BUSES) };
+        const { meter::check(P::METERS) };
         const { preset::check(P::PARAMETERS, &Self::IDS, P::PRESETS) };
         let parameters = Arc::new(Parameters::new(P::PARAMETERS));
         let notifier = HostNotifier::default();
@@ -334,6 +336,9 @@ impl<P: Plugin> Instance<P> {
         }
         if !(P::AUX_INPUTS.is_empty() && P::AUX_OUTPUTS.is_empty()) {
             active = active.with_aux(P::AUX_INPUTS, P::AUX_OUTPUTS);
+        }
+        if !P::METERS.is_empty() {
+            active = active.with_meters(P::METERS.len());
         }
         log::info!(
             "processing set up: {} Hz, {:?} in, {:?} out, blocks of up to {} frames, {:?}, latency {latency}",

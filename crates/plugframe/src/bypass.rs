@@ -143,6 +143,10 @@ pub struct Bypassable<T: Processor> {
     given: usize,
     /// The most the processor lowered the gain over the last block's parts it processed unbypassed, in decibels.
     reduction: f32,
+    /// The most each of the plugin's meters read over the last block's parts processed unbypassed, and the room their
+    /// values for one part are read into.
+    meters: Vec<f32>,
+    part_meters: Vec<f32>,
     /// The key input's channels for the next block, as `hold_key` copied them.
     key: Vec<Vec<f32>>,
     /// How many of `key`'s channels, and of their frames, the next block has; none while it has no key.
@@ -286,6 +290,8 @@ impl<T: Processor> Bypassable<T> {
             changes: Vec::with_capacity(CHANGES),
             given: 0,
             reduction: 0.0,
+            meters: Vec::new(),
+            part_meters: Vec::new(),
             key: vec![vec![0.0; max_frames]; key_channels.min(MAX_CHANNELS)],
             held: None,
             apart: false,
@@ -338,6 +344,14 @@ impl<T: Processor> Bypassable<T> {
             .collect();
         self.aux_held = vec![None; self.aux_inputs.len()];
         self.aux_outputs = outputs.iter().take(MAX_AUX).map(channels).collect();
+        self
+    }
+
+    /// The processor read for `count` meters after each part of a block (`meters`). Allocates; make it before processing
+    /// starts.
+    pub(crate) fn with_meters(mut self, count: usize) -> Self {
+        self.meters = vec![0.0; count];
+        self.part_meters = vec![0.0; count];
         self
     }
 
@@ -741,6 +755,13 @@ impl<T: Processor> Bypassable<T> {
             fade_aux(block.aux_outputs(), self.mix, self.step, length, bypassed);
             if !bypassed {
                 self.reduction = self.reduction.max(self.processor.gain_reduction());
+                if !self.meters.is_empty() {
+                    self.part_meters.fill(0.0);
+                    self.processor.meters(&mut self.part_meters);
+                    for (most, &part) in self.meters.iter_mut().zip(&self.part_meters) {
+                        *most = most.max(part);
+                    }
+                }
             }
             if let Some(output) = &mut self.output {
                 output.sort_from(part_first);
@@ -817,6 +838,7 @@ impl<T: Processor> Bypassable<T> {
         self.changes
             .sort_unstable_by_key(|change| (change.frame, change.order));
         self.reduction = 0.0;
+        self.meters.fill(0.0);
         self.progress = Progress {
             starts_over,
             ..Progress::default()
@@ -965,6 +987,13 @@ impl<T: Processor> Bypassable<T> {
     /// parts processed while bypassed, whose output is not heard.
     pub fn gain_reduction(&self) -> f32 {
         self.reduction
+    }
+
+    /// Each of the plugin's meters over the last block, as `Processor::meters` gives them: the most of the block's
+    /// parts, 0 for the parts processed while bypassed, which take the plugin out of the signal. None for a plugin
+    /// without meters.
+    pub fn meters(&self) -> &[f32] {
+        &self.meters
     }
 
     /// Clears the delay lines and the events waiting to pass on, and resets the processor, as at the start; the bypass
@@ -1183,6 +1212,34 @@ mod tests {
         fn gain_reduction(&self) -> f32 {
             self.0
         }
+
+        fn meters(&self, values: &mut [f32]) {
+            values[0] = self.0;
+        }
+    }
+
+    #[test]
+    fn a_block_s_meters_are_the_most_of_its_parts_heard() {
+        let parameters = Parameters::new(&LEVEL);
+        let mut processor =
+            Bypassable::new(Reducing(0.0), 1, 0, 0, 64, 48_000.0, false).with_meters(2);
+        let play = |processor: &mut Bypassable<Reducing>| {
+            let mut samples = [0.0; 32];
+            process(processor, &mut [samples.as_mut_slice()], &parameters);
+            processor.meters().to_vec()
+        };
+        processor.change_at(&parameters, 0, 0, 0.25);
+        processor.change_at(&parameters, 0, 10, 0.5);
+        processor.change_at(&parameters, 0, 20, 0.1);
+        // The second meter, which the processor leaves, at 0.
+        assert_eq!(play(&mut processor), [50.0, 0.0]);
+        assert_eq!(play(&mut processor), [10.0, 0.0], "each block's own");
+        processor.change_at(&parameters, parameters.bypass_index(), 0, 1.0);
+        assert_eq!(
+            play(&mut processor),
+            [0.0, 0.0],
+            "a bypassed block's is not heard"
+        );
     }
 
     #[test]

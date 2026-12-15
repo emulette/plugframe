@@ -40,6 +40,24 @@ std::atomic<bool> gPF_AuxOutputStems{ false };
 namespace
 {
 
+/// How many meters the plugin shows besides the gain reduction's.
+uint32_t MeterCount()
+{
+	return std::min(plugframe_meter_count(), PF_MAX_METERS);
+}
+
+/// The ids of the meters the plugin shows, in the order the algorithm's meter taps take them: the gain reduction's
+/// first, for a plugin that shows it, then each of its others'.
+std::vector<AAX_CTypeID> MeterIDs()
+{
+	std::vector<AAX_CTypeID> ids;
+	if (plugframe_gain_reduction_meter())
+		ids.push_back(cPF_GainReductionMeterID);
+	for (uint32_t index = 0; index < MeterCount(); index++)
+		ids.push_back(cPF_FirstMeterID + index);
+	return ids;
+}
+
 /// Whether the plugin has an editor, which an instance made for the asking says.
 bool HasEditor()
 {
@@ -102,9 +120,11 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 	}
 	gPF_AuxOutputStems.store(stems, std::memory_order_release);
 	err = component->AddClock(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mClock));
-	// The gain reduction meter's tap, for a plugin that shows it; otherwise a placeholder.
-	if (plugframe_gain_reduction_meter())
-		err = component->AddMeters(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mMeters), &cPF_GainReductionMeterID, 1);
+	// The meters' taps, for a plugin that shows any; otherwise a placeholder.
+	const std::vector<AAX_CTypeID> meters = MeterIDs();
+	if (!meters.empty())
+		err = component->AddMeters(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mMeters), meters.data(),
+		                           static_cast<uint32_t>(meters.size()));
 	else
 		err = component->AddPrivateData(AAX_FIELD_INDEX(AAX_SInstrumentRenderInfo, mMeters), sizeof(float),
 		                                AAX_ePrivateDataOptions_DefaultOptions);
@@ -265,6 +285,21 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 		err = meter->AddProperty(AAX_eProperty_Meter_Type, AAX_eMeterType_CLGain);
 		err = meter->AddProperty(AAX_eProperty_Meter_Orientation, AAX_eMeterOrientation_TopRight);
 		err = effect->AddMeterDescription(cPF_GainReductionMeterID, "Gain Reduction", meter);
+	}
+	for (uint32_t index = 0; index < MeterCount(); index++)
+	{
+		uint32_t type = AAX_eMeterType_Other;
+		std::array<char, 256> name{};
+		plugframe_meter(index, &type, name.data(), name.size());
+		AAX_IPropertyMap* const meter = effect->NewPropertyMap();
+		if (!meter)
+			return AAX_ERROR_NULL_OBJECT;
+		err = meter->AddProperty(AAX_eProperty_Meter_Type, static_cast<AAX_CPropertyValue>(type));
+		// A gain reduction grows from the top, as the gain reduction meter's does.
+		const bool reduction = type == AAX_eMeterType_CLGain || type == AAX_eMeterType_EGGain;
+		err = meter->AddProperty(AAX_eProperty_Meter_Orientation,
+		                         reduction ? AAX_eMeterOrientation_TopRight : AAX_eMeterOrientation_Default);
+		err = effect->AddMeterDescription(cPF_FirstMeterID + index, name.data(), meter);
 	}
 	err = outCollection->AddEffect(cPF_EffectID, effect);
 #if PF_AAX_HAS_ANALYSIS

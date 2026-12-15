@@ -8,6 +8,7 @@ use crate::block::Block;
 use crate::editor::{Editor, EditorContext};
 use crate::edits::ParameterEdits;
 use crate::layout::{AuxBus, Buses, Layout};
+use crate::meter::Meter;
 use crate::notifier::HostNotifier;
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
@@ -141,6 +142,11 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// Whether the plugin shows the host the gain its processor lowers, `Processor::gain_reduction`, in the host's gain
     /// reduction meter: Pro Tools' in its mixer and inserts, for AAX. Not by default.
     const GAIN_REDUCTION_METER: bool = false;
+    /// The meters the plugin shows the host beside `GAIN_REDUCTION_METER`'s, in their order, each of a name and a
+    /// `MeterKind`, their values the processor's (`Processor::meters`): Pro Tools' meters in its mixer and on the
+    /// insert, for AAX; VST3, CLAP and AU hosts show none. At most 16, each named in at most 255 bytes. None
+    /// by default.
+    const METERS: &'static [Meter] = &[];
     /// Whether the plugin takes a key input, a sidechain: another track's audio, which `Block::key` gives the processor
     /// beside the main input, as a ducker's or a keyed gate's. Its layout is the host's choice, mono, stereo or one of
     /// `LAYOUTS` (of `BUSES`' inputs and outputs, for a plugin that lists them), whatever the main input's, and
@@ -395,4 +401,10 @@ pub trait Processor: Send + 'static {
     fn gain_reduction(&self) -> f32 {
         0.0
     }
+
+    /// Writes into `values`, one for each of `Plugin::METERS` in its order and each 0 as given, the meter's value over
+    /// the block the processor last processed, as its `MeterKind` says. Read after each block, on the audio thread, for
+    /// a plugin with meters; a block split at the host's automation gives the most of its parts, and a part processed
+    /// while bypassed, which takes the plugin out of the signal, none. Leaves them at 0 by default.
+    fn meters(&self, _values: &mut [f32]) {}
 }

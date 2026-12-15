@@ -465,6 +465,15 @@ impl<P: Plugin> TestHost<P> {
             .map_or(0.0, |(active, _)| active.gain_reduction())
     }
 
+    /// Each of the plugin's meters (`Plugin::METERS`) over the last block, in their order, as the host reads them: the
+    /// most of the block's parts heard; all 0 while the instance is not active.
+    pub fn meters(&self) -> Vec<f32> {
+        self.active.borrow().as_ref().map_or_else(
+            || vec![0.0; P::METERS.len()],
+            |(active, _)| active.meters().to_vec(),
+        )
+    }
+
     /// Clears what the processor holds, as a host's reset does.
     pub fn reset(&self) {
         if let Some((active, _)) = &mut *self.active.borrow_mut() {
@@ -782,6 +791,7 @@ mod tests {
     use crate::edits::ParameterEdits;
     use crate::event::{Message, Note};
     use crate::layout::AuxBus;
+    use crate::meter::{Meter, MeterKind};
     use crate::notifier::HostNotifier;
     use crate::param::Param;
     use crate::parameter::{Automation, Parameter, Range};
@@ -796,7 +806,8 @@ mod tests {
     const GAIN: Param<f64> = Param::new(&PARAMETERS, 0);
     const DELAY: Param<i32> = Param::new(&PARAMETERS, 1);
 
-    /// The input times the gain, plus the key's first channel; its gain reduction the gain's, in decibels.
+    /// The input times the gain, plus the key's first channel; its gain reduction the gain's, in decibels, and its first
+    /// meter's too.
     struct Keyed {
         reduction: f32,
     }
@@ -817,6 +828,12 @@ mod tests {
             self.reduction
         }
 
+        fn meters(&self, values: &mut [f32]) {
+            if let Some(first) = values.first_mut() {
+                *first = self.reduction;
+            }
+        }
+
         fn reset(&mut self) {}
     }
 
@@ -830,6 +847,10 @@ mod tests {
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &PARAMETERS;
         const SIDECHAIN: bool = true;
+        const METERS: &'static [Meter] = &[
+            Meter::new("Gain", MeterKind::CompressorReduction),
+            Meter::new("Output", MeterKind::Output),
+        ];
         type Processor = Keyed;
 
         fn new() -> Self {
@@ -993,6 +1014,7 @@ mod tests {
         // Not active: nothing is processed.
         host.process(&mut [&mut samples], Transport::default());
         assert_eq!(samples, [1.0; 4]);
+        assert_eq!(host.meters(), [0.0, 0.0]);
         assert_eq!(
             host.activate(48_000.0, 64, ProcessMode::Offline).ok(),
             Some(0)
@@ -1002,6 +1024,8 @@ mod tests {
         host.process_keyed(&mut [&mut samples], Some(&[&key]), Transport::default());
         assert_eq!(samples, [0.75; 4]);
         assert!((host.gain_reduction() - 6.02).abs() < 0.01);
+        // The meter the processor gives, and the other left at 0.
+        assert_eq!(host.meters(), [host.gain_reduction(), 0.0]);
         // The editor's context reads the set-up and the latency.
         let context = host.editor_context();
         assert_eq!(context.latency(), Some(0));

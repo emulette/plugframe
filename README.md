@@ -204,7 +204,8 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
 - **Instruments and MIDI.** Instruments, MIDI effects and effects that take notes, in every format: the host's notes
   and MIDI at their frames in each block, the plugin's own sent back, in room made before processing.
 - **Pro Tools.** An insert, and a processing AudioSuite plugin or one that analyses too, from one crate, with Pro
-  Tools' gain-reduction meter, a key input and Compare.
+  Tools' gain-reduction meter and its other meters (input, output, expander and gate, analysis), a key input and
+  Compare.
 - **egui editors.** The editor is [egui](https://github.com/emilk/egui) itself, drawn with Metal on macOS and
   Direct3D 11 on Windows: widgets bound to parameters, resizing, zoom, system menus and file dialogs. Text fields take
   input methods such as Korean. The same editor also opens in an app window of its own.

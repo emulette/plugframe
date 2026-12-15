@@ -46,6 +46,12 @@ pub(crate) const SIDECHAIN_WITHOUT_AUDIO: &str =
     "a plugin without audio (Buses::NONE) has a key input (SIDECHAIN): it has no audio to key";
 pub(crate) const AUX_WITHOUT_AUDIO: &str = "a plugin without audio (Buses::NONE) has auxiliary buses (AUX_INPUTS, AUX_OUTPUTS): it has no audio for them";
 pub(crate) const AUX_TOO_MANY: &str = "a plugin lists more than 8 auxiliary inputs or outputs (AUX_INPUTS, AUX_OUTPUTS): list at most 8 of each";
+pub(crate) const METERS_TOO_MANY: &str =
+    "a plugin lists more than 16 meters (METERS): list at most 16";
+pub(crate) const METER_NAME_EMPTY: &str =
+    "a meter's name is empty (METERS): hosts show the user each meter by its name";
+pub(crate) const METER_NAME_TOO_LONG: &str =
+    "a meter's name is longer than 255 bytes (METERS): shorten it";
 pub(crate) const AUX_NAME_EMPTY: &str = "an auxiliary bus's name is empty (AUX_INPUTS, AUX_OUTPUTS): hosts show the user each bus by its name";
 pub(crate) const BUSES_REFUSED: &str = "the plugin does not take the pair of buses, not one of its BUSES, or of its LAYOUTS where it lists none";
 pub(crate) const EVENTS_OVERFLOW: &str = "a block's events do not fit in its room: at most MAX_BLOCK_EVENTS events and MAX_BLOCK_SYSEX bytes of system exclusive data";

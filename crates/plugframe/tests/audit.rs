@@ -1,17 +1,18 @@
 //! The processing plugframe runs for every format allocates nothing on the audio thread: blocks of every length up to
 //! the most, of the most channels, fourth-order ambisonics', with a key of as many, with a parameter moving, within the
 //! block too, and the bypass switching on and off, more changes than a block splits at, and a reset after each, and the
-//! gain reduction read after each block. The plugin is a gain behind a lookahead, which allocates nothing itself, so
-//! that what is counted is plugframe's. Nor do the edits a plugin makes through its `ParameterEdits`, from any thread,
-//! and their telling on the main thread.
+//! gain reduction and the meters read after each block. The plugin is a gain behind a lookahead, which allocates
+//! nothing itself, so that what is counted is plugframe's. Nor do the edits a plugin makes through its
+//! `ParameterEdits`, from any thread, and their telling on the main thread.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use plugframe::wrapper::{AudioSlot, Instance, Processing};
 use plugframe::{
-    Automation, Block, Layout, NoHost, Param, Parameter, ParameterEdits, Parameters, Plugin,
-    PluginError, ProcessMode, Processor, Range, Setup, Smoothed, Transport, audit,
+    Automation, Block, Layout, Meter, MeterKind, NoHost, Param, Parameter, ParameterEdits,
+    Parameters, Plugin, PluginError, ProcessMode, Processor, Range, Setup, Smoothed, Transport,
+    audit,
 };
 
 #[global_allocator]
@@ -48,6 +49,7 @@ impl Plugin for Gain {
     const PARAMETERS: &'static [Parameter] = &PARAMETERS;
     const SIDECHAIN: bool = true;
     const LAYOUTS: &'static [Layout] = &[Layout::Stereo, Layout::Ambisonics4];
+    const METERS: &'static [Meter] = &[Meter::new("Reduction", MeterKind::CompressorReduction)];
     type Processor = Delayed;
 
     fn new() -> Self {
@@ -111,6 +113,10 @@ impl Processor for Delayed {
         self.reduction
     }
 
+    fn meters(&self, values: &mut [f32]) {
+        values[0] = self.reduction;
+    }
+
     fn reset(&mut self) {
         for line in &mut self.lines {
             line.fill(0.0);
@@ -138,6 +144,7 @@ fn processing_allocates_nothing() {
     let key = vec![vec![-0.25; MAX_FRAMES * 2]; CHANNELS];
     let bypass = instance.parameters.bypass_index();
     let mut most_reduced = 0.0f32;
+    let (mut meters, mut most_metered) = ([0.0f32], 0.0f32);
     let calls = audit::allocator_calls(|| {
         for frames in [1, 7, MAX_FRAMES, MAX_FRAMES * 2] {
             for bypassed in [false, true, false] {
@@ -169,12 +176,15 @@ fn processing_allocates_nothing() {
                     ProcessMode::Realtime,
                 );
                 most_reduced = most_reduced.max(slot.gain_reduction());
+                slot.meters(&mut meters);
+                most_metered = most_metered.max(meters[0]);
                 slot.reset();
             }
         }
     });
     assert_eq!(calls, 0);
     assert!(most_reduced > 0.0, "the gain went below 0 dB");
+    assert_eq!(most_metered, most_reduced, "the meter read the reduction");
 }
 
 /// Keeps the `ParameterEdits` it is given.

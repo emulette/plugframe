@@ -137,6 +137,8 @@ Pro Tools (AAX, Pro Tools Developer):
   many clips as before, each starting and ending on the same sample as its original, its end not cut.
 - Gain reduction: the gain at -6 dB shows 6 dB in the insert's and the mixer's gain reduction meter, and none while
   bypassed or at 0 dB and above.
+- Meters: the insert's meters show Input and Output beside Gain Reduction; with the gain at -6 dB, Output reads half
+  of Input, and with Solo on a speaker the track lacks, Output reads nothing while Input goes on.
 - AudioSuite tail: with Echo on, Render on a clip with a clip after it renders 50 ms past the selection, the echo of the
   clip's end in it, where it overlaps the clip after; with a lookahead too, the render stays aligned and no longer. The
   log names its processing Offline from the first render on.

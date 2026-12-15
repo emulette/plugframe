@@ -199,6 +199,14 @@ uint32_t plugframe_aux_buses(bool input, uint32_t* layouts, uint32_t capacity);
 /// Writes the name of the plugin's auxiliary input at index if input, or of its auxiliary output, without an instance,
 /// into buffer, capacity bytes, nul-terminated; whether there is one and it fit.
 bool plugframe_aux_name(bool input, uint32_t index, char* buffer, size_t capacity);
+/// The most meters a plugin shows besides the gain reduction's.
+const uint32_t PF_MAX_METERS = 16;
+/// How many meters the plugin shows the host besides the gain reduction's, without an instance, at most PF_MAX_METERS:
+/// as the AAX plugin is described.
+uint32_t plugframe_meter_count();
+/// Writes the AAX meter type (AAX_EMeterType) of the plugin's meter at index to kind and its name into buffer, capacity
+/// bytes, nul-terminated, without an instance; whether there is one and its name fit.
+bool plugframe_meter(uint32_t index, uint32_t* kind, char* buffer, size_t capacity);
 
 uint32_t plugframe_parameter_count(const PfPlugin* plugin);
 PfParameterInfo plugframe_parameter_info(const PfPlugin* plugin, uint32_t index);
@@ -320,6 +328,9 @@ void plugframe_output_midi(const PfPlugin* plugin, PfMidiSender sender);
 /// After plugframe_process, on the audio thread: how far the processor lowered the gain over the block, at most, in
 /// decibels: 0 for none, 6 for a gain 6 dB down.
 float plugframe_gain_reduction(const PfPlugin* plugin);
+/// After plugframe_process, on the audio thread: each of the plugin's meters over the block, in its order, as a host's
+/// meter takes it, from 0 for none to 1 for full (a gain reduction as 1 less the gain), into levels, up to count.
+void plugframe_meter_levels(const PfPlugin* plugin, float* levels, uint32_t count);
 uint32_t plugframe_latency(const PfPlugin* plugin);
 /// Notes the latency the parameters give now; whether it changed.
 bool plugframe_update_latency(const PfPlugin* plugin);

@@ -2,6 +2,7 @@
 //! exhaustively: the adapters ask here, so that a new variant must be handled in these matches rather than reaching a
 //! wildcard arm of an adapter's.
 
+use crate::meter::MeterKind;
 use crate::parameter::{Parameter, Range};
 use crate::plugin::{Role, Tail};
 
@@ -20,6 +21,34 @@ pub fn renders_offline(role: Role) -> bool {
     match role {
         Role::Insert => false,
         Role::AudioSuite => true,
+    }
+}
+
+/// AAX's meter type (`AAX_EMeterType`) of a meter of `kind`, which the glue's C ABI gives as its `PF_METER_*`.
+pub fn aax_meter_type(kind: MeterKind) -> u32 {
+    match kind {
+        MeterKind::Input => 0,
+        MeterKind::Output => 1,
+        MeterKind::CompressorReduction => 2,
+        MeterKind::GateReduction => 3,
+        MeterKind::Analysis => 4,
+        MeterKind::Other => 5,
+    }
+}
+
+/// A meter's value, as `Processor::meters` gives it for `kind`, as a host's meter takes it, from 0 for none to 1 for
+/// full: a level as it is, and a gain reduction as 1 less the gain, as Pro Tools takes them.
+pub fn meter_level(kind: MeterKind, value: f32) -> f32 {
+    let level = match kind {
+        MeterKind::Input | MeterKind::Output | MeterKind::Analysis | MeterKind::Other => value,
+        MeterKind::CompressorReduction | MeterKind::GateReduction => {
+            1.0 - 10f32.powf(-value / 20.0)
+        }
+    };
+    if level.is_nan() {
+        0.0
+    } else {
+        level.clamp(0.0, 1.0)
     }
 }
 
@@ -69,6 +98,22 @@ pub fn range_shape(range: &Range) -> RangeShape {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_meter_s_level_is_its_value_or_1_less_the_gain_from_0_to_1() {
+        assert_eq!(meter_level(MeterKind::Output, 0.5), 0.5);
+        assert_eq!(meter_level(MeterKind::Input, 2.0), 1.0);
+        assert_eq!(meter_level(MeterKind::Analysis, -1.0), 0.0);
+        assert_eq!(meter_level(MeterKind::Other, f32::NAN), 0.0);
+        assert_eq!(meter_level(MeterKind::GateReduction, 0.0), 0.0);
+        // 6 dB down: half the gain, near enough.
+        let half = meter_level(MeterKind::CompressorReduction, 6.0206);
+        assert!((half - 0.5).abs() < 1e-4, "{half}");
+        assert_eq!(
+            meter_level(MeterKind::CompressorReduction, f32::INFINITY),
+            1.0
+        );
+    }
 
     #[test]
     fn a_host_takes_a_taper_s_negative_infinity_as_its_least() {

@@ -39,6 +39,36 @@ pub fn gain_reduction_meter<P: plugframe::Plugin>() -> bool {
     P::GAIN_REDUCTION_METER
 }
 
+/// How many meters `P` shows the host besides the gain reduction's (`Plugin::METERS`), for `export!`.
+#[doc(hidden)]
+pub fn meter_count<P: plugframe::Plugin>() -> u32 {
+    P::METERS.len() as u32
+}
+
+/// Writes the AAX meter type of `P`'s meter at `index` to `kind` and its name into `buffer`, `capacity` bytes,
+/// nul-terminated, and gives whether there is one and its name fit, for `export!`.
+///
+/// # Safety
+///
+/// `kind` is null or one writable value; `buffer` is null or holds `capacity` writable bytes.
+#[doc(hidden)]
+pub unsafe fn meter<P: plugframe::Plugin>(
+    index: u32,
+    kind: *mut u32,
+    buffer: *mut std::ffi::c_char,
+    capacity: usize,
+) -> bool {
+    let Some(meter) = P::METERS.get(index as usize) else {
+        return false;
+    };
+    if !kind.is_null() {
+        // SAFETY: the caller passes one writable value.
+        unsafe { *kind = plugframe::wrapper::aax_meter_type(meter.kind()) };
+    }
+    // SAFETY: the caller passes `capacity` writable bytes or null.
+    unsafe { abi::write_text(meter.name(), buffer, capacity) }
+}
+
 /// Whether `P` takes a key input (`Plugin::SIDECHAIN`), for `export!`.
 #[doc(hidden)]
 pub fn sidechain<P: plugframe::Plugin>() -> bool {
@@ -131,10 +161,9 @@ pub fn shape<P: plugframe::Plugin>() -> u32 {
 }
 
 /// Exports `$plugin` from the crate's static library for the C++ glue: `plugframe_new`, which makes an instance, and
-/// `plugframe_gain_reduction_meter`, `plugframe_sidechain`, `plugframe_layouts`, `plugframe_buses`, `plugframe_shape`,
-/// `plugframe_aux_buses` and `plugframe_aux_name`, which say what the plugin shows the host and takes before there is
-/// one. Where `cargo plugframe
-/// bundle` builds the crate's VST3 and CLAP bundles, it exports nothing, as the glue exports none of its C ABI: the
+/// `plugframe_gain_reduction_meter`, `plugframe_meter_count`, `plugframe_meter`, `plugframe_sidechain`,
+/// `plugframe_layouts`, `plugframe_buses`, `plugframe_shape`, `plugframe_aux_buses` and `plugframe_aux_name`, which say
+/// what the plugin shows the host and takes before there is one. Where `cargo plugframe bundle` builds the crate's VST3 and CLAP bundles, it exports nothing, as the glue exports none of its C ABI: the
 /// bundles export their formats' entry points alone.
 #[macro_export]
 macro_rules! export {
@@ -244,6 +273,30 @@ macro_rules! __export_glue {
         ) -> bool {
             // SAFETY: the caller passes `capacity` writable bytes or null.
             unsafe { $crate::aux_name::<$plugin>(input, index, buffer, capacity) }
+        }
+
+        /// How many meters the plugin shows the host besides the gain reduction's, as the AAX plugin is described.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn plugframe_meter_count() -> u32 {
+            $crate::meter_count::<$plugin>()
+        }
+
+        /// Writes the AAX meter type of the plugin's meter at `index` to `kind` and its name into `buffer`,
+        /// `capacity` bytes, nul-terminated, and gives whether there is one and its name fit, as the AAX plugin is
+        /// described.
+        ///
+        /// # Safety
+        ///
+        /// `kind` is null or one writable value; `buffer` is null or holds `capacity` writable bytes.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn plugframe_meter(
+            index: u32,
+            kind: *mut u32,
+            buffer: *mut ::std::ffi::c_char,
+            capacity: usize,
+        ) -> bool {
+            // SAFETY: the caller passes one writable value or null, and `capacity` writable bytes or null.
+            unsafe { $crate::meter::<$plugin>(index, kind, buffer, capacity) }
         }
     };
 }

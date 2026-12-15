@@ -14,7 +14,9 @@ pub use crate::bypass::{Bypassable, ResetRequest};
 pub use crate::event::{from_midi, to_midi};
 pub use crate::notifier::Notices;
 pub use audio_slot::{AudioSlot, HostBuffers, process_host};
-pub use formats::{RangeShape, host_plain, range_shape, renders_offline, tail_samples};
+pub use formats::{
+    RangeShape, aax_meter_type, host_plain, meter_level, range_shape, renders_offline, tail_samples,
+};
 pub use instance::{Active, Instance, Restored};
 pub(crate) use setup::Configured;
 pub use setup::{Bus, MAX_AUX, MAX_CHANNELS, Prepared, Processing};

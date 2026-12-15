@@ -97,6 +97,8 @@ private:
 	std::array<uint32_t, PF_MAX_CHANNELS> mOutputOrder{};
 	/// The plugin shows its gain reduction: the render context has its meter's tap.
 	bool mGainReductionMeter;
+	/// How many meters the plugin shows besides the gain reduction's, whose taps follow its.
+	uint32_t mMeters;
 	/// The plugin takes a key input: the render context has the side-chain field.
 	bool mSidechain;
 	/// For each of the plugin's auxiliary outputs, in its order, the index of its first channel among the audio outputs,

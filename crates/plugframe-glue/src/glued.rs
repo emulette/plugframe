@@ -89,6 +89,9 @@ pub(crate) trait Glued {
     fn output_midi(&self, send: &mut dyn FnMut(usize, &[u8]));
     /// On the audio thread, after `process`: how far the processor lowered the gain over the block, in decibels.
     fn gain_reduction(&self) -> f32;
+    /// On the audio thread, after `process`: each of the plugin's meters over the block, as a host's meter takes it,
+    /// from 0 to 1, into `levels`, as many as both have.
+    fn meter_levels(&self, levels: &mut [f32]);
     /// The latency the host was last told.
     fn latency(&self) -> u32;
     /// Notes the latency the parameters give now; whether it changed.
@@ -327,6 +330,15 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn gain_reduction(&self) -> f32 {
         self.audio.gain_reduction()
+    }
+
+    fn meter_levels(&self, levels: &mut [f32]) {
+        let count = levels.len().min(P::METERS.len());
+        let levels = &mut levels[..count];
+        self.audio.meters(levels);
+        for (level, meter) in levels.iter_mut().zip(P::METERS) {
+            *level = wrapper::meter_level(meter.kind(), *level);
+        }
     }
 
     fn latency(&self) -> u32 {

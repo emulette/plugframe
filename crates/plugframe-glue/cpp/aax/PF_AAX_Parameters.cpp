@@ -251,6 +251,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	, mInputChannels(1)
 	, mOutputChannels(1)
 	, mGainReductionMeter(plugframe_gain_reduction_meter())
+	, mMeters(std::min(plugframe_meter_count(), PF_MAX_METERS))
 	, mSidechain(plugframe_sidechain())
 	, mTakesMIDI((plugframe_shape() & PF_SHAPE_MIDI_INPUT) != 0)
 	, mSendsMIDI((plugframe_shape() & PF_SHAPE_MIDI_OUTPUT) != 0)
@@ -622,8 +623,18 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 			plugframe_output_midi(mPlugin, PfMidiSender{ node, &PF_AAX_Parameters::PostMIDI });
 	}
 	// The gain reduction meter takes one value a buffer, from 0 for none toward 1, as 1 less the gain.
+	// The taps are one array, which the field points to.
 	if (mGainReductionMeter)
-		*ioRenderInfo->mMeters[0] = 1.0f - std::pow(10.0f, -plugframe_gain_reduction(mPlugin) / 20.0f);
+		(*ioRenderInfo->mMeters)[0] = 1.0f - std::pow(10.0f, -plugframe_gain_reduction(mPlugin) / 20.0f);
+	// The plugin's other meters after it, as plugframe gives them, from 0 for none toward 1.
+	if (mMeters > 0)
+	{
+		std::array<float, PF_MAX_METERS> levels{};
+		plugframe_meter_levels(mPlugin, levels.data(), mMeters);
+		const uint32_t first = mGainReductionMeter ? 1 : 0;
+		for (uint32_t index = 0; index < mMeters; index++)
+			(*ioRenderInfo->mMeters)[first + index] = levels[index];
+	}
 }
 
 void PF_AAX_Parameters::ReceiveMIDI(AAX_IMIDINode& input)

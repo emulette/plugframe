@@ -31,8 +31,8 @@ use seen::Seen;
 
 use plugframe::{
     Analysis, Automation, AuxBus, Block, Editor, EditorContext, Function, HostNotifier, Layout,
-    Notice, Param, Parameter, Parameters, Plugin, PluginError, Preset, Processor, Range, Segment,
-    Setup, Smoothed, Speaker, StateKind, Tail, Taper, Track,
+    Meter, MeterKind, Notice, Param, Parameter, Parameters, Plugin, PluginError, Preset, Processor,
+    Range, Segment, Setup, Smoothed, Speaker, StateKind, Tail, Taper, Track,
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
@@ -298,6 +298,11 @@ impl Plugin for Probe {
     const PRESETS: &'static [Preset] = &PRESETS;
     /// The gain below 0 dB shows in Pro Tools' gain reduction meter.
     const GAIN_REDUCTION_METER: bool = true;
+    /// The input's level and the output's, beside the gain reduction, in Pro Tools' meters.
+    const METERS: &'static [Meter] = &[
+        Meter::new("Input", MeterKind::Input),
+        Meter::new("Output", MeterKind::Output),
+    ];
     const SIDECHAIN: bool = true;
     const LAYOUTS: &'static [Layout] = &LAYOUTS;
     /// Return, which Send carries where the host gives it.
@@ -362,6 +367,8 @@ impl Plugin for Probe {
             position: 0,
             seen: Arc::clone(&self.seen),
             reduction: 0.0,
+            input_peak: 0.0,
+            output_peak: 0.0,
             measured: Arc::clone(&self.measured),
             notifier: self.notifier.get().cloned(),
         })
@@ -512,6 +519,9 @@ pub struct GainProcessor {
     seen: Arc<Seen>,
     /// How far below 0 dB the gain went in the last block, in decibels.
     reduction: f32,
+    /// The input's peak in the last block, as the delay line took it, and the output's.
+    input_peak: f32,
+    output_peak: f32,
     /// The latency measured beside the lookahead's, which Measure sets.
     measured: Arc<AtomicU32>,
     notifier: Option<HostNotifier>,
@@ -567,6 +577,7 @@ impl Processor for GainProcessor {
         }
         let channels = block.channels();
         let mut lowest = 1.0f32;
+        let (mut input_peak, mut output_peak) = (0.0f32, 0.0f32);
         for frame in 0..frames {
             let gain = self.gain.advance();
             lowest = lowest.min(gain);
@@ -578,21 +589,28 @@ impl Processor for GainProcessor {
                     Some(key) => key.get(index).or(key.last()).map_or(0.0, |key| key[frame]),
                     None => channel[frame],
                 };
+                input_peak = input_peak.max(line[self.position].abs());
                 let soloed = solo.is_none_or(|solo| self.speakers.get(index) == Some(&solo));
                 let dry = line[next] * gain;
                 let repeat = &mut self.echoes[index][self.echo_position];
                 let wet = if echo { dry + *repeat * 0.5 } else { dry };
                 *repeat = dry;
                 channel[frame] = if soloed { wet } else { 0.0 };
+                output_peak = output_peak.max(channel[frame].abs());
             }
             self.position = next;
             self.echo_position = (self.echo_position + 1) % echo_slots;
         }
         self.reduction = -20.0 * lowest.log10();
+        (self.input_peak, self.output_peak) = (input_peak, output_peak);
     }
 
     fn gain_reduction(&self) -> f32 {
         self.reduction
+    }
+
+    fn meters(&self, values: &mut [f32]) {
+        values.copy_from_slice(&[self.input_peak, self.output_peak]);
     }
 
     fn reset(&mut self) {

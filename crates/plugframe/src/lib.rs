@@ -30,6 +30,7 @@ mod event;
 mod hashes;
 mod layout;
 pub mod logging;
+mod meter;
 mod notifier;
 pub mod panics;
 mod param;
@@ -58,6 +59,7 @@ pub use event::{
     Note, NoteExpression,
 };
 pub use layout::{AuxBus, Buses, Layout, Speaker};
+pub use meter::{Meter, MeterKind};
 pub use notifier::{HostNotifier, Notice};
 pub use param::{Param, Value};
 pub use parameter::{Automation, Function, Parameter, Range, Segment, Taper};
