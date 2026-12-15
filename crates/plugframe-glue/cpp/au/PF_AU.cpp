@@ -78,6 +78,8 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -267,6 +269,16 @@ CFStringRef String(const char* text)
 	return string ? string : CFSTR("");
 }
 
+/// text as UTF-8, up to its first nul; empty when it does not convert.
+std::string Utf8(CFStringRef text)
+{
+	const CFIndex size = CFStringGetMaximumSizeForEncoding(CFStringGetLength(text), kCFStringEncodingUTF8) + 1;
+	std::vector<char> utf8(static_cast<size_t>(size), '\0');
+	if (!CFStringGetCString(text, utf8.data(), size, kCFStringEncodingUTF8))
+		return {};
+	return utf8.data();
+}
+
 } // namespace
 
 AUSDK_BEGIN_NO_RT_WARNINGS
@@ -285,7 +297,7 @@ public:
 		, mAuxInputLayouts(AuxLayouts(true))
 		, mAuxOutputLayouts(AuxLayouts(false))
 	{
-		plugframe_glue_abi_14();
+		plugframe_glue_abi_15();
 		// The host fails to open the unit, rather than stopping, when the plugin panicked as it was made, or is another
 		// kind of plugin than the bundle.
 		ausdk::ThrowExceptionIf(mPlugin == nullptr, kAudioUnitErr_FailedInitialization);
@@ -781,6 +793,37 @@ public:
 			}
 		}
 		return Base::GetProperty(inID, inScope, inElement, outData);
+	}
+
+	void PropertyChanged(AudioUnitPropertyID inID, AudioUnitScope inScope, AudioUnitElement inElement) override
+	{
+		// The SDK keeps the context name the host sets, the track's, and tells only the property's listeners of it. A
+		// host may set it off the main thread, where the plugin is not told: the timer tells it.
+		if (inID == kAudioUnitProperty_ContextName && inScope == kAudioUnitScope_Global)
+		{
+			CFStringRef const name = this->GetContextName();
+			{
+				const std::lock_guard<std::mutex> held(mTrackLock);
+				mTrackName = name ? std::optional<std::string>(Utf8(name)) : std::nullopt;
+			}
+			mTrackToTell.store(true, std::memory_order_release);
+			if (pthread_main_np() != 0)
+				TellTrack();
+		}
+		Base::PropertyChanged(inID, inScope, inElement);
+	}
+
+	/// Tells the plugin the track's name the host set last, where it is yet to be told of it; on the main thread.
+	void TellTrack()
+	{
+		if (!mTrackToTell.exchange(false, std::memory_order_acq_rel))
+			return;
+		std::optional<std::string> name;
+		{
+			const std::lock_guard<std::mutex> held(mTrackLock);
+			name = mTrackName;
+		}
+		plugframe_set_track_name(mPlugin, name ? name->c_str() : nullptr);
 	}
 
 	OSStatus SetProperty(AudioUnitPropertyID inID, AudioUnitScope inScope, AudioUnitElement inElement,
@@ -1312,6 +1355,7 @@ private:
 		plugframe_au_take_edits(mPlugin, this->GetComponentInstance(), &notices, &Notices::Alive);
 		if (notices.owner != this)
 			return;
+		TellTrack();
 		std::array<AudioUnitPropertyID, 4> changed{};
 		size_t count = 0;
 		PropertyListeners listeners;
@@ -1611,6 +1655,10 @@ private:
 	AudioTimeStamp mTimeStamp{};
 	/// Cleared where a parameter that changes the latency was set off the main thread, for the timer to check it.
 	std::atomic<bool> mLatencyChecked{ true };
+	/// The track's name the host set last, none for none, and whether the plugin is yet to be told of it.
+	std::mutex mTrackLock;
+	std::optional<std::string> mTrackName;
+	std::atomic<bool> mTrackToTell{ false };
 	/// The plugin told of a changed state that the host is yet to be told of; under the work lock.
 	bool mStateToTell{ false };
 	/// Processing is set up, from a set-up the plugin took to the cleanup; under the work lock.

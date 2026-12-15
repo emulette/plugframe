@@ -42,6 +42,7 @@ mod smoothed;
 pub mod state;
 pub mod support_folder;
 pub mod testing;
+mod track;
 mod worker;
 #[doc(hidden)]
 pub mod wrapper;
@@ -64,4 +65,5 @@ pub use parameters::{BYPASS, Parameters};
 pub use plugin::{Plugin, PluginError, ProcessMode, Processor, Role, Setup, StateKind, Tail};
 pub use preset::{Preset, Settings};
 pub use smoothed::Smoothed;
+pub use track::{Track, TrackKind};
 pub use worker::Worker;

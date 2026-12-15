@@ -35,6 +35,7 @@ clack-extensions = { version = "0.2.0", features = [
     "state-context",
     "surround",
     "tail",
+    "track-info",
     "voice-info",
 ] }
 clack-plugin = "0.2.0"

@@ -16,7 +16,7 @@ use plugframe::wrapper::{
 };
 use plugframe::{
     AuxBus, Buses, Editor, Event, FrameRate, Message, Notice, Role, StateKind, Tail, TimeSignature,
-    Timecode, Transport, logging, panics,
+    Timecode, Track, Transport, logging, panics,
 };
 
 use super::layout::{self, PF_LAYOUT_NONE};
@@ -26,7 +26,7 @@ use crate::glued::{Glue, Glued};
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub extern "C" fn plugframe_glue_abi_14() {}
+pub extern "C" fn plugframe_glue_abi_15() {}
 
 /// The kind of plugin a bundle is built as, from its manifest's `kind`, which `plugframe_new` takes: an effect.
 pub const PF_KIND_EFFECT: u32 = 0;
@@ -407,6 +407,27 @@ pub unsafe extern "C" fn plugframe_set_offline(plugin: *const PfPlugin, offline:
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
         unsafe { glued(plugin) }.set_offline(offline);
+    });
+}
+
+/// Tells the plugin the name of the track the host has the instance on, as UTF-8 up to its nul; null for a track the
+/// host gives no name. On the host's main thread.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`, and `name` null or a nul-terminated string.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub unsafe extern "C" fn plugframe_set_track_name(plugin: *const PfPlugin, name: *const c_char) {
+    panics::caught((), || {
+        let mut track = Track::default();
+        track.name = (!name.is_null()).then(|| {
+            // SAFETY: the caller passes null, checked above, or a nul-terminated name.
+            unsafe { CStr::from_ptr(name) }
+                .to_string_lossy()
+                .into_owned()
+        });
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.set_track(&track);
     });
 }
 
@@ -1371,6 +1392,53 @@ pub(crate) mod tests {
         fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
             Err(crate::errors::TEST_STATE_REFUSED.into())
         }
+    }
+
+    /// The names of the tracks `Tracked` was told, in order.
+    static TRACK_NAMES: std::sync::Mutex<Vec<Option<String>>> = std::sync::Mutex::new(Vec::new());
+
+    /// Notes the name of each track it is told.
+    struct Tracked;
+
+    impl Plugin for Tracked {
+        const NAME: &'static str = "Tracked";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Tracked
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn set_track(&self, track: &Track) {
+            if let Ok(mut names) = TRACK_NAMES.lock() {
+                names.push(track.name.clone());
+            }
+        }
+    }
+
+    #[test]
+    fn a_track_s_name_reaches_the_plugin_and_null_tells_none() {
+        // SAFETY: the format and the name are nul-terminated strings; the instance is freed below and used only before.
+        unsafe {
+            let plugin = new::<Tracked>(c"test".as_ptr(), PF_KIND_EFFECT);
+            plugframe_set_track_name(plugin, c"Vocals".as_ptr());
+            plugframe_set_track_name(plugin, ptr::null());
+            plugframe_free(plugin);
+        }
+        assert_eq!(
+            *TRACK_NAMES.lock().expect(crate::errors::TEST_PANICKED),
+            [Some("Vocals".to_owned()), None]
+        );
     }
 
     #[test]

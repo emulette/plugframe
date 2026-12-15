@@ -503,6 +503,7 @@ mod tests {
             latency: None,
             params: None,
             state: None,
+            track_info: None,
             gui: Gui::default(),
         };
         let configuration = GuiConfiguration {

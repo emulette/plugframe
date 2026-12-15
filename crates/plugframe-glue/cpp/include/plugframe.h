@@ -110,7 +110,7 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_14();
+void plugframe_glue_abi_15();
 
 /// The kind of plugin a bundle is built as, which plugframe_new takes: an effect, an effect that takes notes and MIDI,
 /// an instrument, and a MIDI effect.
@@ -268,6 +268,9 @@ bool plugframe_restart(const PfPlugin* plugin);
 /// Clears what the processor holds of the audio, keeping its set-up; on any thread, allocating nothing.
 void plugframe_reset(const PfPlugin* plugin);
 void plugframe_set_offline(const PfPlugin* plugin, bool offline);
+/// Tells the plugin the name of the track the host has the instance on, as UTF-8; null for a track the host gives no
+/// name. On the host's main thread.
+void plugframe_set_track_name(const PfPlugin* plugin, const char* name);
 /// What plugframe_set_role takes.
 const uint32_t PF_ROLE_AUDIOSUITE = 1;
 /// Tells the plugin what the instance is to its host, before processing is set up or the editor opens; an AudioSuite

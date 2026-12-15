@@ -33,6 +33,7 @@ mod remote_controls;
 mod state;
 #[cfg(test)]
 mod testing;
+mod track;
 
 /// Counts the allocations of the tests' process calls, which `audit`'s tests find none of.
 #[cfg(test)]

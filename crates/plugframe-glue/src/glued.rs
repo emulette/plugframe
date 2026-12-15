@@ -11,7 +11,7 @@ use plugframe::wrapper::{
 };
 use plugframe::{
     Analysis, AuxBus, Buses, Editor, EditorContext, Event, HostEdits, Layout, Message, Parameters,
-    Plugin, Preset, ProcessMode, Role, StateKind, Tail, Transport,
+    Plugin, Preset, ProcessMode, Role, StateKind, Tail, Track, Transport,
 };
 
 /// What the glue does with an instance, whatever its plugin. The glue calls it from its host's threads through a raw
@@ -50,6 +50,8 @@ pub(crate) trait Glued {
     fn restart(&self) -> bool;
     /// Processes offline from now, or in real time again.
     fn set_offline(&self, offline: bool);
+    /// Tells the plugin the track the host has the instance on.
+    fn set_track(&self, track: &Track);
     /// Tells the plugin what the instance is to its host; an AudioSuite one processes offline, without playback, from
     /// now.
     fn set_role(&self, role: Role);
@@ -236,6 +238,10 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn set_offline(&self, offline: bool) {
         self.offline.store(offline, Ordering::Release);
+    }
+
+    fn set_track(&self, track: &Track) {
+        self.instance.plugin.set_track(track);
     }
 
     fn set_role(&self, role: Role) {

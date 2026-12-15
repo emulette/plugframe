@@ -32,7 +32,7 @@ use seen::Seen;
 use plugframe::{
     Analysis, Automation, AuxBus, Block, Editor, EditorContext, Function, HostNotifier, Layout,
     Notice, Param, Parameter, Parameters, Plugin, PluginError, Preset, Processor, Range, Segment,
-    Setup, Smoothed, Speaker, StateKind, Tail, Taper,
+    Setup, Smoothed, Speaker, StateKind, Tail, Taper, Track,
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
@@ -284,6 +284,16 @@ impl Plugin for Probe {
             zoom: Arc::new(AtomicU32::new(1f32.to_bits())),
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
         }
+    }
+
+    /// Logs the track, for a host check to read.
+    fn set_track(&self, track: &Track) {
+        log::info!(
+            "track told: {:?}, colour {:?}, {:?}",
+            track.name,
+            track.color,
+            track.kind
+        );
     }
 
     fn set_host_notifier(&self, notifier: HostNotifier) {

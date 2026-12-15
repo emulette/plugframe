@@ -18,6 +18,7 @@ use plugframe::wrapper::{
     Active, AudioSlot, Instance, MAX_AUX, MainTimer, NOTICE_PERIOD, Restored, Shape,
 };
 use plugframe::{AuxBus, HostEdits, Layout, Notice, Plugin, Preset};
+use vst3::Steinberg::Vst::ChannelContext::IInfoListener;
 use vst3::Steinberg::Vst::RestartFlags_::{kLatencyChanged, kParamValuesChanged};
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
@@ -135,6 +136,7 @@ type All = (
     IEditController,
     IUnitInfo,
     IParameterFunctionName,
+    IInfoListener,
     IMidiMapping,
     INoteExpressionController,
     INoteExpressionPhysicalUIMapping,

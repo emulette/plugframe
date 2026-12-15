@@ -12,6 +12,7 @@ use crate::notifier::HostNotifier;
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 use crate::preset::Preset;
+use crate::track::Track;
 
 /// Whether the host processes in real time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,6 +282,12 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     fn save(&self, _kind: StateKind) -> Vec<u8> {
         Vec::new()
     }
+
+    /// Tells the instance the track the host has it on, on the host's main thread, each time the host tells it: CLAP
+    /// hosts as the instance is set up, and hosts of every format as the track changes. The same track may be
+    /// told again, and a host that tells nothing of the track either gives an empty `Track` or never calls it. Nothing
+    /// by default.
+    fn set_track(&self, _track: &Track) {}
 
     /// Gives the instance's context outside its editor, on the host's main thread: edits made through it reach the host
     /// as the editor's do (`begin`, `set_value`, `end`, or `edit`), for what sets the parameters without the editor, as

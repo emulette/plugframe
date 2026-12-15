@@ -255,7 +255,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	, mTakesMIDI((plugframe_shape() & PF_SHAPE_MIDI_INPUT) != 0)
 	, mSendsMIDI((plugframe_shape() & PF_SHAPE_MIDI_OUTPUT) != 0)
 {
-	plugframe_glue_abi_14();
+	plugframe_glue_abi_15();
 	// A plugin that panicked as it was made, or that is another kind than the bundle, fails in EffectInit, which the
 	// host stops at.
 	if (!mPlugin)
@@ -291,6 +291,15 @@ void PF_AAX_Parameters::TellNotices()
 {
 	// The plugin's edits outside its editor, as touch, value and release, as the editor's are.
 	plugframe_take_edits(mPlugin);
+	if (mTrackToTell.exchange(false, std::memory_order_acq_rel))
+	{
+		std::string name;
+		{
+			const std::lock_guard<std::mutex> held(mTrackLock);
+			name = mTrackName;
+		}
+		plugframe_set_track_name(mPlugin, name.c_str());
+	}
 	const uint32_t notices = plugframe_take_notices(mPlugin);
 	if ((notices & PF_NOTICE_STATE) != 0)
 		mStateChanges.fetch_add(1, std::memory_order_relaxed);
@@ -472,6 +481,15 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	    inNotificationDataSize >= sizeof(AAX_TransportStateInfo_V1))
 		mRecording.store(static_cast<const AAX_TransportStateInfo_V1*>(inNotificationData)->mIsRecording != 0,
 		                 std::memory_order_relaxed);
+	// Pro Tools 11.2 and later tell the track's name.
+	if (inNotificationType == AAX_eNotificationEvent_TrackNameChanged && inNotificationData)
+	{
+		{
+			const std::lock_guard<std::mutex> held(mTrackLock);
+			mTrackName = static_cast<const AAX_IString*>(inNotificationData)->Get();
+		}
+		mTrackToTell.store(true, std::memory_order_release);
+	}
 	if (inNotificationType == AAX_eNotificationEvent_EnteringOfflineMode)
 		plugframe_set_offline(mPlugin, true);
 	else if (inNotificationType == AAX_eNotificationEvent_ExitingOfflineMode)

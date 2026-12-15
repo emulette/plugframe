@@ -24,6 +24,7 @@ use clack_extensions::state::{HostState, PluginState};
 use clack_extensions::state_context::PluginStateContext;
 use clack_extensions::surround::PluginSurround;
 use clack_extensions::tail::PluginTail;
+use clack_extensions::track_info::{HostTrackInfo, PluginTrackInfo};
 use clack_extensions::voice_info::PluginVoiceInfo;
 use clack_plugin::entry::DefaultPluginFactory;
 use clack_plugin::extensions::PluginExtensions;
@@ -73,6 +74,7 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
         if P::VOICES > 0 {
             builder.register::<PluginVoiceInfo>();
         }
+        builder.register::<PluginTrackInfo>();
         if !P::REMOTE_CONTROLS.is_empty() {
             builder.register::<PluginRemoteControls>();
         }
@@ -146,14 +148,18 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
         let latency = host.get_extension::<HostLatency>();
         let params = host.get_extension::<HostParams>();
         let state = host.get_extension::<HostState>();
-        Ok(MainThread {
+        let track_info = host.get_extension::<HostTrackInfo>();
+        let main_thread = MainThread {
             shared,
             host,
             latency,
             params,
             state,
+            track_info,
             gui: Gui::default(),
-        })
+        };
+        main_thread.tell_track();
+        Ok(main_thread)
     }
 }
 
@@ -234,6 +240,8 @@ pub struct MainThread<'a, P: ClapPlugin> {
     pub(crate) params: Option<HostParams>,
     /// The host's state extension, which is told when the plugin's state beside its parameters changes.
     pub(crate) state: Option<HostState>,
+    /// The host's track-info extension, which tells the track the plugin is on.
+    pub(crate) track_info: Option<HostTrackInfo>,
     /// The editor while the host shows it; it closes when dropped, at the latest with this part.
     pub(crate) gui: Gui,
 }

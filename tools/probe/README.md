@@ -74,6 +74,9 @@ Every host:
   the Japanese input method's にほん converted to 日本; Microsoft Pinyin's ceshi chosen as 测试. A click outside the field
   while composing leaves the field holding the composition as it showed it, unconverted: the pinyin's letters as typed,
   ce'shi. Text sent as characters of their own, as the touch keyboard's emoji and symbols, shows in the field too.
+- Track: the log's "track told" names the probe's track as the probe is inserted, and again after the track is renamed
+  (VST3, CLAP, AU, AAX); its colour after the track's colour changes (VST3, CLAP); and Return on a return track
+  (CLAP, where the host tells it).
 - Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature
   follow it where the host gives them.
 - Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering at

@@ -119,6 +119,11 @@ private:
 	mutable std::mutex mStateChunkLock;
 	/// Whether the host records, as its transport state notifications say, for the audio thread to read.
 	std::atomic<bool> mRecording{ false };
+	/// The track's name the host told last, and whether the plugin is yet to be told of it, by the timer: the SDK does
+	/// not say which thread notifications come on.
+	std::mutex mTrackLock;
+	std::string mTrackName;
+	std::atomic<bool> mTrackToTell{ false };
 	/// The instance is the analysis AudioSuite plugin's, whose runs end in its analysis, and whose host processor sets
 	/// up any processing.
 	bool mAnalysis = false;
