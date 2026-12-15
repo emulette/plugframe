@@ -18,7 +18,8 @@ are the source of truth: where they say something more specific than this file, 
   ```
 
 - Run the narrowest relevant test first, then widen to the crate and the workspace.
-- Treat every failure and warning as yours until you have reproduced it on the base branch.
+- Take every failure and warning to come from your change. Say one was there before only after reproducing it on
+  the base branch.
 
 ## Changes
 
