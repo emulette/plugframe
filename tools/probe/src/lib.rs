@@ -34,8 +34,8 @@ use plugframe::{
     Notice, Param, Parameter, Parameters, Plugin, PluginError, Preset, Processor, Range, Segment,
     Setup, Smoothed, Speaker, StateKind, Tail, Taper,
 };
-use plugframe_clap::ClapPlugin;
 use plugframe_clap::features;
+use plugframe_clap::{ClapPlugin, RemoteControls};
 use plugframe_vst3::Vst3Plugin;
 
 /// The lookahead choices, in samples.
@@ -432,6 +432,18 @@ impl ClapPlugin for Probe {
     const ID: &'static str = "dev.plugframe.probe";
     const DESCRIPTION: &'static str = "A gain with a lookahead that changes the latency";
     const FEATURES: &'static [&'static std::ffi::CStr] = &[features::UTILITY];
+    /// A page of the sound and one of the checks, its second knob left empty, in a section of their own.
+    const REMOTE_CONTROLS: &'static [RemoteControls] = &[
+        RemoteControls::new(
+            "Main",
+            &["gain", "lookahead", "low_latency", "key", "solo", "echo"],
+        ),
+        RemoteControls::new(
+            "Checks",
+            &["frequency", "", "fine_steps", "threshold", "measure"],
+        )
+        .in_section("Checks"),
+    ];
 }
 
 /// How long the gain takes to move to a new value.

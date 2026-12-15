@@ -29,6 +29,7 @@ clack-extensions = { version = "0.2.0", features = [
     "note-ports",
     "params",
     "preset-discovery",
+    "remote-controls",
     "render",
     "state",
     "state-context",

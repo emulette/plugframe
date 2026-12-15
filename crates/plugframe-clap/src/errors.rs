@@ -16,6 +16,9 @@ pub(crate) const PRESET_STATE_REFUSED: &str =
 pub(crate) const PRESET_TEXT_NUL: &str =
     "a factory preset's id or name, or the plugin's id, holds a nul";
 pub(crate) const PRESET_UNKNOWN: &str = "no factory preset has that location and load key";
+pub(crate) const REMOTE_CONTROLS_TOO_MANY: &str =
+    "a page of remote controls has more than eight ids, one for each of its knobs";
+pub(crate) const REMOTE_CONTROLS_ID_UNKNOWN: &str = "a page of remote controls has an id that names no parameter of the plugin, nor the bypass: give it one that does, or \"\" for a knob left empty";
 pub(crate) const WAKING_UNFINISHED: &str = "the host's request_callback had not returned a second after the instance began to be destroyed: the instance is destroyed without waiting for it";
 #[cfg(test)]
 pub(crate) const TEST_PANICS: &str = "the test panics";

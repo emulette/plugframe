@@ -18,6 +18,7 @@ use clack_extensions::latency::{HostLatency, PluginLatency, PluginLatencyImpl};
 use clack_extensions::note_ports::PluginNotePorts;
 use clack_extensions::params::{HostParams, PluginParams};
 use clack_extensions::preset_discovery::PluginPresetLoad;
+use clack_extensions::remote_controls::PluginRemoteControls;
 use clack_extensions::render::{PluginRender, PluginRenderImpl, RenderMode};
 use clack_extensions::state::{HostState, PluginState};
 use clack_extensions::state_context::PluginStateContext;
@@ -38,6 +39,7 @@ use crate::gui::Gui;
 use crate::notices::Waking;
 use crate::ports;
 use crate::processor::AudioProcessor;
+use crate::remote_controls;
 
 /// A plugframe plugin as a CLAP plugin.
 pub struct Clap<P>(PhantomData<fn() -> P>);
@@ -70,6 +72,9 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
         }
         if P::VOICES > 0 {
             builder.register::<PluginVoiceInfo>();
+        }
+        if !P::REMOTE_CONTROLS.is_empty() {
+            builder.register::<PluginRemoteControls>();
         }
     }
 }
@@ -110,6 +115,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
     }
 
     fn new_shared(host: HostSharedHandle<'_>) -> Result<Shared<'_, P>, PluginError> {
+        const { remote_controls::check(P::PARAMETERS, P::REMOTE_CONTROLS) };
         logging::init::<P>("CLAP");
         let instance = Instance::<P>::new();
         // SAFETY: `Shared`'s drop closes the waking before the host it names is released. `close` waits without limit

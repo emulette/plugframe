@@ -29,6 +29,7 @@ mod plugin;
 mod ports;
 mod presets;
 mod processor;
+mod remote_controls;
 mod state;
 #[cfg(test)]
 mod testing;
@@ -40,6 +41,7 @@ static ALLOCATOR: plugframe::audit::CountingAllocator = plugframe::audit::Counti
 
 pub use plugin::Clap;
 pub use presets::Entry;
+pub use remote_controls::RemoteControls;
 
 #[doc(hidden)]
 pub use clack_plugin;
@@ -57,6 +59,9 @@ pub trait ClapPlugin: plugframe::Plugin {
     /// rest, and `mono`, `stereo` and `surround` as the layouts of the plugin's pairs (`plugframe::Plugin::BUSES`, or
     /// else its `LAYOUTS`) have them.
     const FEATURES: &'static [&'static CStr];
+    /// The pages of parameters the host maps its controller's knobs to, in order (`remote-controls`); none by
+    /// default, a host then mapping them as it maps a plugin's without pages.
+    const REMOTE_CONTROLS: &'static [RemoteControls] = &[];
 }
 
 /// Exports `$plugin` from the crate's library as a CLAP plugin: the entry the host looks up, with the plugin factory and,

@@ -88,6 +88,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   `Automation::ChangesLatency` is not automatable, and the host is told the new latency when it changes.
   `Parameter::with_function(Function::LowLatencyMode)` lets a VST3 host find such a `Range::Toggle` by its function
   (`IParameterFunctionName`) and turn it on while it records, as Cubase's Constrain Delay Compensation does.
+  `ClapPlugin::REMOTE_CONTROLS` lists pages of up to eight parameters by id (`RemoteControls`), which a CLAP host maps
+  its controller's knobs to.
 - **Bypass and latency.** Every plugin has a host bypass. plugframe keeps the processor running while bypassed and
   replaces its output with the input delayed by the latency, which `Block::delayed_input` also gives the processor.
   A processor keeps the latency `Plugin::latency` gave as it was made; `Tail` is the output's length past the input's
