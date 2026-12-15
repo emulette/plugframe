@@ -7,9 +7,8 @@
 #   aax       its AAX is built, given the AAX SDK
 #   tested    its own tests load its VST3 and CLAP bundles, so plughost check leaves them out and its AU is built with
 #             --examples alone
-#   aumi      its AU is a MIDI processor, which plughost check does not load: it asks for a main audio input
 plugframe-probe:plugframe Probe:probe aax
-plugframe-probe-midi:plugframe Probe MIDI:probe aax aumi
+plugframe-probe-midi:plugframe Probe MIDI:probe aax
 plugframe-probe-instrument:plugframe Probe Instrument:probe aax
 plugframe-probe-wide:plugframe Probe Wide:probe aax
 plugframe-example-gain:plugframe Gain:example tested
@@ -20,6 +19,6 @@ plugframe-example-ducker:plugframe Ducker:example aax tested
 plugframe-example-presets:plugframe Presets:example
 plugframe-example-window:plugframe Window:example
 plugframe-example-synth:plugframe Synth:example aax tested
-plugframe-example-chords:plugframe Chords:example aax tested aumi
+plugframe-example-chords:plugframe Chords:example aax tested
 plugframe-template:My Effect:template
 plugframe-template-instrument:My Instrument:template

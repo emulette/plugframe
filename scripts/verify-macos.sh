@@ -128,11 +128,7 @@ probe() {
     run cargo run --locked --package cargo-plugframe -- validate-au --package "$1"
     check "target/bundles/$2.vst3"
     check "target/bundles/$2.clap"
-    if has "$3" aumi; then
-        echo "plughost check asks a MIDI processor (aumi) for a main audio input, which it lacks: skipping $2's AU"
-    else
-        check "target/bundles/$2.component"
-    fi
+    check "target/bundles/$2.component"
     hygienic "$2"
 }
 aax() {
@@ -159,7 +155,7 @@ example() {
     run cargo run --locked --package cargo-plugframe -- au --package "$1"
     check "target/bundles/$2.vst3"
     check "target/bundles/$2.clap"
-    has "$3" aumi || check "target/bundles/$2.component"
+    check "target/bundles/$2.component"
 }
 if ! $examples_only; then
     # The checks that take seconds, first.

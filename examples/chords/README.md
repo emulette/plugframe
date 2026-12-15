@@ -117,11 +117,10 @@ cargo plugframe aax -p plugframe-example-chords         # with AAX_SDK_DIR: plug
 cargo test -p plugframe-example-chords                  # the processing, then the bundles
 ```
 
-`plughost check` checks the VST3 and the CLAP plugin by the events they send; it asks an AU for a main audio input, which
-a MIDI processor lacks. The bundle tests have plughost give the VST3 and the CLAP plugin notes and MIDI as a host's
-track does and read what the plugin sends: a chord at its note's frame, its end, the events passed on, and the chords
-playing the example synth in one chain, which needs the synth's bundles built too (`cargo plugframe bundle -p
-plugframe-example-synth`).
+`plughost check` checks the plugin by the events it sends, in each format. The bundle tests have plughost give the VST3
+and the CLAP plugin notes and MIDI as a host's track does and read what the plugin sends: a chord at its note's frame,
+its end, the events passed on, and the chords playing the example synth in one chain, which needs the synth's bundles
+built too (`cargo plugframe bundle -p plugframe-example-synth`).
 
 clap-validator warns that it tried random configurations of the audio ports and none was accepted: a plugin without
 audio takes none.
