@@ -7,7 +7,7 @@ use plugframe_probe::{
 };
 
 use plugframe_test_host::errors;
-use plugframe_test_host::plughost::Layout;
+use plugframe_test_host::plughost::{self, Layout};
 use plugframe_test_host::{
     BLOCK, Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, eventually, skip, state,
 };

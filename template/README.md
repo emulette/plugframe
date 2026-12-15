@@ -23,7 +23,7 @@ Install the two commands the rest of this guide uses: `cargo plugframe`, which b
 
 ```sh
 cargo install --locked cargo-plugframe --version ~0.3
-cargo install --locked plughost-cli --version 0.4.0
+cargo install --locked plughost-cli --version 0.4.2
 ```
 
 ## 2. Make a project from the template

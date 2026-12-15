@@ -9,6 +9,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The templates' CI and start guides install plughost-cli 0.4.2, whose `check` writes every automatable parameter, past the first 32, and passes a plugframe slotted choice, and warns of output after the tail, of a difference between block sizes and of an editor's size by thresholds of its own, which plughost's changelog lists.
 - The templates' CI runs on pushes to `main` and on pull requests, no longer twice for a pull request's branch, and keeps the format validators `cargo plugframe validate` builds between runs. The instrument template uses the effect template's workflow, which its start guide copies in.
 
 ### Fixed

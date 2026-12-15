@@ -1305,7 +1305,6 @@ dependencies = [
  "plugframe-test-host",
  "plugframe-ui",
  "plugframe-vst3",
- "plughost",
 ]
 
 [[package]]
@@ -1401,9 +1400,9 @@ dependencies = [
 
 [[package]]
 name = "plughost"
-version = "0.4.0"
+version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74522b76e5540c9be15b606c7b0be5dbe9af10bb1045e19b10a6149a24381501"
+checksum = "75fb91d90194bf55300aa31b1c7e2f15f40eccd2c693b3d47a6e6802390e1762"
 dependencies = [
  "base64",
  "interprocess",
@@ -1421,9 +1420,9 @@ dependencies = [
 
 [[package]]
 name = "plughost-core"
-version = "0.4.0"
+version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1dffcc984366d657a598bc166316c400f2cf4784bebb544a91dec41348bf0ce"
+checksum = "8158303de16d943ca9cfe5ac808ec66c61aca5636f33f25fc3c6ec2f861873bd"
 dependencies = [
  "bitflags",
  "postcard",
