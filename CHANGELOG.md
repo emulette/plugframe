@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `ring::Writer::write` is `#[must_use]`: a call that leaves out whether the block fit, and so drops a block that did not without a word, warns.
+
 ## [0.3.3] - 2026-12-15
 
 ### Changed

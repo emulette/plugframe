@@ -74,6 +74,7 @@ impl<H: Copy> Writer<H> {
 
     /// Writes a block that fits, its header and its channels, interleaved; whether it fit. A block of another channel
     /// count than the ring's, or whose channels are not all as long, is not written.
+    #[must_use = "a block that is not written is dropped"]
     pub fn write(&mut self, header: H, channels: &[&[f32]]) -> bool {
         let frames = channels.first().map_or(0, |channel| channel.len());
         if channels.len() != self.channels
