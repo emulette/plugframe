@@ -270,8 +270,8 @@ impl Drop for Unit {
 /// A test, by name, given the AU registered.
 pub type Test = (&'static str, fn(Component));
 
-/// Registers `bundle`'s AU, which `cargo plugframe au --package package` built, and runs each of `tests` on it in
-/// turn, after `reset`; the exit code says whether every one passed.
+/// Registers `bundle`'s AU, which `cargo plugframe au --package package` built, and runs each of `tests` the command
+/// line selects, as `crate::run` does, on it in turn, after `reset`; the exit code says whether every one passed.
 ///
 /// # Panics
 ///
@@ -280,17 +280,27 @@ pub fn run(bundle: &Bundle, package: &str, tests: &[Test], reset: fn()) -> ExitC
     // SAFETY: a plain query of the calling thread.
     assert!(unsafe { pthread_main_np() } != 0, "{}", errors::MAIN_THREAD);
     let component = component(bundle, package);
+    let selection = crate::Selection::new(std::env::args().skip(1));
     let mut stdout = std::io::stdout();
-    let mut failed = 0;
+    let (mut ran, mut failed) = (0, 0);
     for (name, test) in tests {
+        if !selection.includes(name) {
+            continue;
+        }
+        ran += 1;
         reset();
         let passed = std::panic::catch_unwind(|| test(component)).is_ok();
         let verdict = if passed { "ok" } else { "FAILED" };
         writeln!(stdout, "test {name} ... {verdict}").expect(errors::OUTPUT_WRITES);
         failed += usize::from(!passed);
     }
-    writeln!(stdout, "{} passed, {failed} failed", tests.len() - failed)
-        .expect(errors::OUTPUT_WRITES);
+    writeln!(
+        stdout,
+        "{} passed, {failed} failed, {} filtered out",
+        ran - failed,
+        tests.len() - ran
+    )
+    .expect(errors::OUTPUT_WRITES);
     if failed == 0 {
         ExitCode::SUCCESS
     } else {

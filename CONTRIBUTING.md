@@ -26,8 +26,9 @@ scripts/verify-macos.sh                              # macOS
 pwsh -NoProfile -File scripts/verify-windows.ps1     # Windows
 ```
 
-While you work, run the narrowest test first, for example `cargo test -p plugframe --test <name>`, after building
-the bundles it loads, if any. Checks that do not run on every push:
+While you work, run the narrowest test first, for example `cargo test -p plugframe --test <name>`, or one bundle test
+by name, `cargo test -p plugframe-probe --test it -- <name>`, after building the bundles it loads, if any. Checks
+that do not run on every push:
 
 - **Before a release**, and when you change what the formats see: the CI workflow started by hand with `examples`, or
   `scripts/verify-macos.sh --examples` and `pwsh -NoProfile -File scripts/verify-windows.ps1 -Examples`, runs the format

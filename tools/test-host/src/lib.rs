@@ -1,7 +1,9 @@
 //! The host plugframe's examples and probe test their bundles in: the plugin loaded by plughost in a helper process,
 //! from the bundles `cargo plugframe bundle` and `au` built, and played block by block. A test binary of its own
-//! (`harness = false`) runs its tests with `run`, which first gives the process a home folder of its own. A test that
-//! cannot judge what it checks in a format ends with `skip`, and is reported skipped rather than passed.
+//! (`harness = false`) runs its tests with `run`, which first gives the process a home folder of its own and removes it
+//! at the end. As libtest's, the runner takes names on its command line, `cargo test --test it -- <name>`, and runs the
+//! tests whose names hold one, or with `--exact` are one, less those `--skip` names. A test that cannot judge what it
+//! checks in a format ends with `skip`, and is reported skipped rather than passed.
 //!
 //! An effect plays its main input to its main output of the same layout (`Plugin::new`, `Plugin::with_layout`); an
 //! instrument, a MIDI effect and an effect of another input than its output name their main buses' layouts
@@ -113,13 +115,64 @@ pub fn eventually<T>(what: &str, mut poll: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-/// Runs each of `tests` for each of `formats`, after giving the process a home folder of its own; the exit code says
-/// whether every one passed or was skipped.
+/// The tests the command line selects, as libtest's: those whose names hold one of the names it gives, or with
+/// `--exact` are one, all when it gives none, less those whose names hold one given with `--skip`.
+pub(crate) struct Selection {
+    names: Vec<String>,
+    skipped: Vec<String>,
+    exact: bool,
+}
+
+impl Selection {
+    /// The selection `arguments` make, the program's name left out. libtest's other options are left as they are,
+    /// with the value of those that take one.
+    pub(crate) fn new(arguments: impl IntoIterator<Item = String>) -> Self {
+        let mut selection = Self {
+            names: Vec::new(),
+            skipped: Vec::new(),
+            exact: false,
+        };
+        let mut arguments = arguments.into_iter();
+        while let Some(argument) = arguments.next() {
+            match argument.as_str() {
+                "--exact" => selection.exact = true,
+                "--skip" => selection.skipped.extend(arguments.next()),
+                "--test-threads" | "--color" | "--format" | "--logfile" | "-Z" => {
+                    arguments.next();
+                }
+                _ if argument.starts_with('-') => {}
+                _ => selection.names.push(argument),
+            }
+        }
+        selection
+    }
+
+    pub(crate) fn includes(&self, name: &str) -> bool {
+        let given = |names: &[String]| {
+            names.iter().any(|given| {
+                if self.exact {
+                    name == given
+                } else {
+                    name.contains(given.as_str())
+                }
+            })
+        };
+        (self.names.is_empty() || given(&self.names)) && !given(&self.skipped)
+    }
+}
+
+/// Runs each of `tests` the command line selects for each of `formats`, in a home folder of the process's own,
+/// removed when they are done; the exit code says whether every one passed or was skipped.
 pub fn run(tests: &[Test], formats: &[Format]) -> ExitCode {
-    isolate_home();
+    let selection = Selection::new(std::env::args().skip(1));
+    let home = isolate_home();
     let mut stdout = std::io::stdout();
-    let (mut passed, mut failed, mut skipped) = (0, 0, 0);
+    let (mut passed, mut failed, mut skipped, mut filtered) = (0, 0, 0, 0);
     for (name, test) in tests {
+        if !selection.includes(name) {
+            filtered += formats.len();
+            continue;
+        }
         for &format in formats {
             let verdict = match panic::catch_unwind(|| test(format)) {
                 Ok(()) => {
@@ -143,9 +196,11 @@ pub fn run(tests: &[Test], formats: &[Format]) -> ExitCode {
     }
     writeln!(
         stdout,
-        "{passed} passed, {failed} failed, {skipped} skipped"
+        "{passed} passed, {failed} failed, {skipped} skipped, {filtered} filtered out"
     )
     .expect(errors::OUTPUT_WRITES);
+    // What is left behind, from a helper still writing, takes nothing from the tests' verdict.
+    let _ = fs::remove_dir_all(home);
     if failed == 0 {
         ExitCode::SUCCESS
     } else {
@@ -155,7 +210,7 @@ pub fn run(tests: &[Test], formats: &[Format]) -> ExitCode {
 
 /// A home folder of the test process's own, made the process's home before any test runs: the plugin writes its log
 /// under the user's folders, which a test is not to fill. plughost's helpers inherit it.
-fn isolate_home() {
+fn isolate_home() -> PathBuf {
     let home = std::env::temp_dir().join(format!("plugframe-test-home-{}", std::process::id()));
     fs::create_dir_all(&home).expect(errors::HOME_MADE);
     // SAFETY: called from `main` before any test runs, so no other thread reads the environment yet.
@@ -164,6 +219,7 @@ fn isolate_home() {
         std::env::set_var("APPDATA", home.join("AppData/Roaming"));
         std::env::set_var("LOCALAPPDATA", home.join("AppData/Local"));
     }
+    home
 }
 
 /// How plughost finds `bundle` in `format`: a VST3 bundle scanned, as a host scans it, the others by their ids.
@@ -943,5 +999,41 @@ fn moved(events: &Events, start: usize, all: &mut Events) {
     for event in events {
         all.push(event.at(event.offset + start))
             .expect(errors::EVENTS_READ);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Selection;
+
+    fn selection(arguments: &[&str]) -> Selection {
+        Selection::new(arguments.iter().map(|argument| (*argument).to_owned()))
+    }
+
+    #[test]
+    fn no_name_selects_every_test() {
+        let all = selection(&["--quiet", "--test-threads", "4"]);
+        assert!(all.includes("a_mono_key_listened_to_is_the_output"));
+    }
+
+    #[test]
+    fn a_name_selects_the_tests_that_hold_it() {
+        let stereo = selection(&["stereo_key"]);
+        assert!(stereo.includes("a_stereo_key_listened_to_is_the_output"));
+        assert!(!stereo.includes("a_mono_key_listened_to_is_the_output"));
+    }
+
+    #[test]
+    fn exact_selects_the_test_of_the_name_alone() {
+        let exact = selection(&["--exact", "a_mono_key"]);
+        assert!(!exact.includes("a_mono_key_listened_to_is_the_output"));
+        assert!(exact.includes("a_mono_key"));
+    }
+
+    #[test]
+    fn skip_leaves_out_the_tests_that_hold_its_name() {
+        let skipping = selection(&["key", "--skip", "mono"]);
+        assert!(skipping.includes("a_stereo_key_listened_to_is_the_output"));
+        assert!(!skipping.includes("a_mono_key_listened_to_is_the_output"));
     }
 }
