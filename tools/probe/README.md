@@ -37,7 +37,9 @@ Probe\Logs\plugframe Probe.log` on Windows.
 
 ## Checks in a DAW
 
-What the validators and plughost cannot show. Each check names what to do and what to see.
+What a DAW shows of how it calls the plugin, which the validators and plughost do not: some checks repeat a
+property the bundle tests check, in a host that calls the adapters in its own order and way. Each check names what to
+do and what to see.
 
 On macOS and Windows, `python3 tools/probe/reaper/run.py` (`python` on Windows) makes the checks REAPER can script, in
 its VST3 and CLAP formats, in a REAPER configuration of its own that leaves yours as it is; `--help` lists them. On
