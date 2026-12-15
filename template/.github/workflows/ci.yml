@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -37,6 +38,19 @@ jobs:
           cargo install plughost-cli --version 0.4.0 --locked
       - name: Build the VST3 and CLAP bundles
         run: cargo plugframe bundle --release
+      # cargo plugframe validate builds or downloads the format validators its version pins into the target folder the
+      # first time each is needed, outside what rust-cache keeps.
+      - name: Read cargo-plugframe's version
+        id: cargo-plugframe
+        run: echo "version=$(cargo install --list | sed -n 's/^cargo-plugframe v\(.*\):$/\1/p')" >> "$GITHUB_OUTPUT"
+      - name: Cache the format validators
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/vst3sdk/build/bin/Release/validator*
+            target/clap-validator/*/build/release/clap-validator*
+            target/pluginval
+          key: validators-${{ runner.os }}-${{ steps.cargo-plugframe.outputs.version }}
       - name: Validate the bundles
         run: cargo plugframe validate
       - name: Check the bundles with plughost

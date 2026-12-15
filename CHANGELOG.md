@@ -5,6 +5,12 @@ All notable changes to plugframe are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The templates' CI runs on pushes to `main` and on pull requests, no longer twice for a pull request's branch, and keeps the format validators `cargo plugframe validate` builds between runs. The instrument template uses the effect template's workflow, which its start guide copies in.
+
 ## [0.3.2] - 2026-12-14
 
 ### Added

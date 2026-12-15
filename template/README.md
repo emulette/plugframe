@@ -134,11 +134,11 @@ Copy each bundle, whole, into the folder the DAW scans, then rescan:
 An AAX plugin loads in Pro Tools Developer as built, and in commercial Pro Tools only once PACE has signed it, which
 your distributor arranges.
 
-## 8. Build and check on every push
+## 8. Build and check on every push to main
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds the bundles on macOS and Windows runners, runs
-`cargo plugframe validate`, and runs `plughost check` on each bundle, the Audio Unit included on macOS. It leaves AAX
-out, as its SDK is yours to download.
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds the bundles on macOS and Windows runners on each push to
+`main` and each pull request, runs `cargo plugframe validate`, and runs `plughost check` on each bundle, the Audio Unit
+included on macOS. It leaves AAX out, as its SDK is yours to download. The instrument template uses it too.
 
 ## Next
 

@@ -7,8 +7,8 @@ start from [the effect template](../template/README.md) instead. The parts every
 and the editor, are walked through line by line in [the first example's how-to](../examples/gain/README.md), and what
 makes a plugin an instrument in [the synth's](../examples/synth/README.md).
 
-Code: [`src/lib.rs`](src/lib.rs). Manifest: [`Cargo.toml`](Cargo.toml). CI:
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+Code: [`src/lib.rs`](src/lib.rs). Manifest: [`Cargo.toml`](Cargo.toml). CI: the effect template's
+[`.github/workflows/ci.yml`](../template/.github/workflows/ci.yml), which serves both.
 
 ## 1. Prerequisites
 
@@ -29,10 +29,11 @@ cargo install --locked plughost-cli --version 0.4.0
 
 ## 2. Make a project from the template
 
-Copy this folder out of plugframe's repository, hidden `.github` folder included:
+Copy this folder out of plugframe's repository, and the effect template's hidden `.github` folder, its CI, into it:
 
 ```sh
 cp -R plugframe/template-instrument my-instrument
+cp -R plugframe/template/.github my-instrument/
 ```
 
 Inside the repository the template takes its versions from the workspace around it. Your copy has no workspace, so in
@@ -147,11 +148,11 @@ Load it where the DAW puts instruments: an instrument track, or in Logic a softw
 An AAX plugin loads in Pro Tools Developer as built, and in commercial Pro Tools only once PACE has signed it, which
 your distributor arranges.
 
-## 8. Build and check on every push
+## 8. Build and check on every push to main
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds the bundles on macOS and Windows runners, runs
-`cargo plugframe validate`, and runs `plughost check` on each bundle, the Audio Unit included on macOS. It leaves AAX
-out, as its SDK is yours to download.
+The workflow you copied, [`.github/workflows/ci.yml`](../template/.github/workflows/ci.yml), builds the bundles on macOS
+and Windows runners on each push to `main` and each pull request, runs `cargo plugframe validate`, and runs `plughost
+check` on each bundle, the Audio Unit included on macOS. It leaves AAX out, as its SDK is yours to download.
 
 ## Next
 
