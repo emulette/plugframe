@@ -1,10 +1,11 @@
 #!/bin/sh
-# Checks the formatting and the dependencies, installs plughost's command, which checks the bundles and is the helper
-# the bundle tests load them with, builds the probes' bundles (the AU and, given the AAX SDK, the AAX among them) and the
-# examples' VST3, CLAP and AU bundles, runs the format validators on the probes' and `plughost check` on those no test
-# of their own loads, checks the exports, local symbols and paths of their binaries, builds the editor without egui's
-# fonts, then every test, Clippy and documentation check. Stops at the first failure, and at a warning of `plughost
-# check`. `scripts/packages.txt` lists the packages and what is done with each.
+# Checks the formatting and the dependencies, installs plughost's command, which checks the bundles and is the
+# helper the bundle tests load them with, builds the probes' bundles (the AU and, given the AAX SDK, the AAX among
+# them) and the examples' VST3 and CLAP bundles, and the AUs of the examples no test of their own loads, runs the
+# format validators on the probes' and `plughost check` on the probes' and those examples', checks the exports and
+# paths of the probes', the AAX and a release build's binaries, and the local symbols of the release build's, builds
+# the editor without egui's fonts, then every test, Clippy and documentation check. Stops at the first failure, and at
+# a warning of `plughost check`. `scripts/packages.txt` lists the packages and what is done with each.
 #
 # The format validators take the probes, each of which takes its own path through the formats, an effect's with every
 # feature, an instrument's, a MIDI effect's and a MIDI-controlled effect's, and leave out the examples and the
@@ -138,8 +139,9 @@ aax() {
     has "$3" aax || return 0
     run cargo run --locked --package cargo-plugframe -- aax --package "$1"
 }
-# The examples' VST3, CLAP and AU bundles, checked unless their own tests load them, or with --examples the examples'
-# and the templates' validated.
+# The examples' VST3 and CLAP bundles, which their own tests load, and those no test loads checked with their AUs; or
+# with --examples the examples' and the templates' bundles, AUs among them, validated. The probes' and the release
+# build's binaries are the ones checked for exports and paths: the examples' are built the same way.
 example() {
     if has "$3" template; then
         $examples_only || return 0
@@ -147,18 +149,17 @@ example() {
         return 0
     fi
     run cargo run --locked --package cargo-plugframe -- bundle --package "$1"
-    run cargo run --locked --package cargo-plugframe -- au --package "$1"
     if $examples_only; then
+        run cargo run --locked --package cargo-plugframe -- au --package "$1"
         run cargo run --locked --package cargo-plugframe -- validate --package "$1"
         run cargo run --locked --package cargo-plugframe -- validate-au --package "$1"
         return 0
     fi
-    if ! has "$3" tested; then
-        check "target/bundles/$2.vst3"
-        check "target/bundles/$2.clap"
-        has "$3" aumi || check "target/bundles/$2.component"
-    fi
-    hygienic "$2"
+    has "$3" tested && return 0
+    run cargo run --locked --package cargo-plugframe -- au --package "$1"
+    check "target/bundles/$2.vst3"
+    check "target/bundles/$2.clap"
+    has "$3" aumi || check "target/bundles/$2.component"
 }
 if ! $examples_only; then
     # The checks that take seconds, first.

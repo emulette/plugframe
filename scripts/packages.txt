@@ -5,7 +5,8 @@
 #   example   the format validators run on its bundles with --examples alone
 #   template  built with --examples alone, and by the packaged crates' check
 #   aax       its AAX is built, given the AAX SDK
-#   tested    its own tests load its bundles, so plughost check leaves them out
+#   tested    its own tests load its VST3 and CLAP bundles, so plughost check leaves them out and its AU is built with
+#             --examples alone
 #   aumi      its AU is a MIDI processor, which plughost check does not load: it asks for a main audio input
 plugframe-probe:plugframe Probe:probe aax
 plugframe-probe-midi:plugframe Probe MIDI:probe aax aumi
