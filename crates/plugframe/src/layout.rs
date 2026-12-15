@@ -1,14 +1,18 @@
 //! The speaker layouts a plugin's main input and output take, and the speaker each of a layout's channels feeds.
 //!
-//! A layout's channels come in one order, plugframe's, whatever the format: the order of the WAVE channel mask, which
-//! VST3 and CLAP keep. The AU and AAX adapters reorder their hosts' channels into it.
+//! A layout's channels come in one order, plugframe's, whatever the format: for speakers the order of the WAVE channel
+//! mask, which VST3 and CLAP keep, and for ambisonics the Ambisonic Channel Number's (ACN). The AU and AAX adapters
+//! reorder their hosts' channels into it.
 
 use crate::errors;
 
-/// A speaker layout of a bus: its channels, each feeding one speaker, in the order its variant lists.
+/// A speaker layout of a bus: its channels, each feeding one speaker, in the order its variant lists, or an ambisonic
+/// order's, each a component of the sound field.
 ///
 /// Ls and Rs are the surrounds of a layout without side surrounds, and the rear surrounds of one with them, Lss and
 /// Rss. The heights are top front (Ltf, Rtf), top middle (Ltm, Rtm) and top rear (Ltr, Rtr); Lw and Rw are the wides.
+/// The ambisonic layouts are of the first to the fourth order, their components in ACN order and SN3D normalized
+/// (AmbiX), as `Speaker::Acn0` and on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Layout {
@@ -38,9 +42,21 @@ pub enum Layout {
     Surround714,
     /// 9.1.6: L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm Lw Rw
     Surround916,
+    /// 7.0.2: L R C Ls Rs Lss Rss Ltm Rtm
+    Surround702,
+    /// 7.1.6: L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm
+    Surround716,
+    /// First-order ambisonics: ACN 0 to 3, four channels.
+    Ambisonics1,
+    /// Second-order ambisonics: ACN 0 to 8, nine channels.
+    Ambisonics2,
+    /// Third-order ambisonics: ACN 0 to 15, sixteen channels.
+    Ambisonics3,
+    /// Fourth-order ambisonics: ACN 0 to 24, twenty-five channels.
+    Ambisonics4,
 }
 
-/// The speaker a channel feeds.
+/// The speaker a channel feeds, or the ambisonic component it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Speaker {
@@ -78,11 +94,70 @@ pub enum Speaker {
     WideLeft,
     /// Wide right (Rw).
     WideRight,
+    /// Ambisonic component 0, by its Ambisonic Channel Number (W, the omnidirectional one).
+    Acn0,
+    /// Ambisonic component 1, by its Ambisonic Channel Number.
+    Acn1,
+    /// Ambisonic component 2, by its Ambisonic Channel Number.
+    Acn2,
+    /// Ambisonic component 3, by its Ambisonic Channel Number.
+    Acn3,
+    /// Ambisonic component 4, by its Ambisonic Channel Number.
+    Acn4,
+    /// Ambisonic component 5, by its Ambisonic Channel Number.
+    Acn5,
+    /// Ambisonic component 6, by its Ambisonic Channel Number.
+    Acn6,
+    /// Ambisonic component 7, by its Ambisonic Channel Number.
+    Acn7,
+    /// Ambisonic component 8, by its Ambisonic Channel Number.
+    Acn8,
+    /// Ambisonic component 9, by its Ambisonic Channel Number.
+    Acn9,
+    /// Ambisonic component 10, by its Ambisonic Channel Number.
+    Acn10,
+    /// Ambisonic component 11, by its Ambisonic Channel Number.
+    Acn11,
+    /// Ambisonic component 12, by its Ambisonic Channel Number.
+    Acn12,
+    /// Ambisonic component 13, by its Ambisonic Channel Number.
+    Acn13,
+    /// Ambisonic component 14, by its Ambisonic Channel Number.
+    Acn14,
+    /// Ambisonic component 15, by its Ambisonic Channel Number.
+    Acn15,
+    /// Ambisonic component 16, by its Ambisonic Channel Number.
+    Acn16,
+    /// Ambisonic component 17, by its Ambisonic Channel Number.
+    Acn17,
+    /// Ambisonic component 18, by its Ambisonic Channel Number.
+    Acn18,
+    /// Ambisonic component 19, by its Ambisonic Channel Number.
+    Acn19,
+    /// Ambisonic component 20, by its Ambisonic Channel Number.
+    Acn20,
+    /// Ambisonic component 21, by its Ambisonic Channel Number.
+    Acn21,
+    /// Ambisonic component 22, by its Ambisonic Channel Number.
+    Acn22,
+    /// Ambisonic component 23, by its Ambisonic Channel Number.
+    Acn23,
+    /// Ambisonic component 24, by its Ambisonic Channel Number.
+    Acn24,
 }
 
 use Speaker::{
     Center, Left, Lfe, Right, SideLeft, SideRight, SurroundLeft, SurroundRight, TopFrontLeft,
     TopFrontRight, TopMiddleLeft, TopMiddleRight, TopRearLeft, TopRearRight, WideLeft, WideRight,
+};
+
+/// The ambisonic components of the fourth order, in ACN order; a lower order's are the first of them.
+const ACN: &[Speaker] = {
+    use Speaker::*;
+    &[
+        Acn0, Acn1, Acn2, Acn3, Acn4, Acn5, Acn6, Acn7, Acn8, Acn9, Acn10, Acn11, Acn12, Acn13,
+        Acn14, Acn15, Acn16, Acn17, Acn18, Acn19, Acn20, Acn21, Acn22, Acn23, Acn24,
+    ]
 };
 
 impl Layout {
@@ -185,6 +260,37 @@ impl Layout {
                 WideLeft,
                 WideRight,
             ],
+            Self::Surround702 => &[
+                Left,
+                Right,
+                Center,
+                SurroundLeft,
+                SurroundRight,
+                SideLeft,
+                SideRight,
+                TopMiddleLeft,
+                TopMiddleRight,
+            ],
+            Self::Surround716 => &[
+                Left,
+                Right,
+                Center,
+                Lfe,
+                SurroundLeft,
+                SurroundRight,
+                SideLeft,
+                SideRight,
+                TopFrontLeft,
+                TopFrontRight,
+                TopRearLeft,
+                TopRearRight,
+                TopMiddleLeft,
+                TopMiddleRight,
+            ],
+            Self::Ambisonics1 => ACN.split_at(4).0,
+            Self::Ambisonics2 => ACN.split_at(9).0,
+            Self::Ambisonics3 => ACN.split_at(16).0,
+            Self::Ambisonics4 => ACN,
         }
     }
 
@@ -270,8 +376,8 @@ impl AuxBus {
     }
 }
 
-/// The most channels a layout has: 9.1.6's.
-pub(crate) const MAX_CHANNELS: usize = Layout::Surround916.channels();
+/// The most channels a layout has: fourth-order ambisonics'.
+pub(crate) const MAX_CHANNELS: usize = Layout::Ambisonics4.channels();
 
 /// The most auxiliary inputs a plugin has, and the most auxiliary outputs.
 pub(crate) const MAX_AUX: usize = 8;
@@ -426,7 +532,7 @@ pub(crate) fn takes_key(layouts: &[Layout], key: Layout) -> bool {
 mod tests {
     use super::*;
 
-    const ALL: [Layout; 13] = [
+    const ALL: [Layout; 19] = [
         Layout::Mono,
         Layout::Stereo,
         Layout::Lcr,
@@ -440,12 +546,23 @@ mod tests {
         Layout::Surround712,
         Layout::Surround714,
         Layout::Surround916,
+        Layout::Surround702,
+        Layout::Surround716,
+        Layout::Ambisonics1,
+        Layout::Ambisonics2,
+        Layout::Ambisonics3,
+        Layout::Ambisonics4,
     ];
 
     #[test]
     fn each_layout_has_its_channels_and_each_speaker_once() {
         let channels: Vec<_> = ALL.iter().map(|layout| layout.channels()).collect();
-        assert_eq!(channels, [1, 2, 3, 4, 5, 6, 7, 8, 8, 10, 10, 12, 16]);
+        assert_eq!(
+            channels,
+            [
+                1, 2, 3, 4, 5, 6, 7, 8, 8, 10, 10, 12, 16, 9, 14, 4, 9, 16, 25
+            ]
+        );
         for layout in ALL {
             for (channel, &speaker) in layout.speakers().iter().enumerate() {
                 assert_eq!(layout.index(speaker), Some(channel), "{layout:?}");
@@ -458,6 +575,8 @@ mod tests {
         assert_eq!(Layout::Surround50.index(Speaker::Lfe), None);
         assert_eq!(Layout::Surround51.index(Speaker::Lfe), Some(3));
         assert_eq!(Layout::Surround714.index(Speaker::SideLeft), Some(6));
+        assert_eq!(Layout::Ambisonics1.index(Speaker::Acn4), None);
+        assert_eq!(Layout::Ambisonics4.index(Speaker::Acn24), Some(24));
     }
 
     #[test]

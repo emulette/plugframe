@@ -10,6 +10,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use clack_extensions::ambisonic::PluginAmbisonic;
 use clack_extensions::audio_ports::PluginAudioPorts;
 use clack_extensions::audio_ports_activation::PluginAudioPortsActivation;
 use clack_extensions::configurable_audio_ports::PluginConfigurableAudioPorts;
@@ -61,7 +62,8 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
             .register::<PluginTail>()
             .register::<PluginGui>()
             .register::<PluginPresetLoad>()
-            .register::<PluginSurround>();
+            .register::<PluginSurround>()
+            .register::<PluginAmbisonic>();
         if ports::Ports::of::<P>().configurable() {
             builder.register::<PluginConfigurableAudioPorts>();
         }
@@ -81,8 +83,8 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
     }
 }
 
-/// The CLAP features `P` lists: its kind's, as its buses and its notes make it, `mono`, `stereo` and `surround` as the
-/// layouts of its pairs have them, and the plugin's own.
+/// The CLAP features `P` lists: its kind's, as its buses and its notes make it, `mono`, `stereo`, `surround` and
+/// `ambisonic` as the layouts of its pairs have them, and the plugin's own.
 pub(crate) fn feature_list<P: ClapPlugin>() -> Vec<&'static CStr> {
     let layouts: Vec<Layout> = ports::layouts::<P>().collect();
     let kind = match Shape::of::<P>().kind() {
@@ -100,6 +102,10 @@ pub(crate) fn feature_list<P: ClapPlugin>() -> Vec<&'static CStr> {
             .iter()
             .any(|&layout| ports::is_surround(layout))
             .then_some(features::SURROUND),
+        layouts
+            .iter()
+            .any(|&layout| ports::is_ambisonic(layout))
+            .then_some(features::AMBISONIC),
     ]
     .into_iter()
     .flatten()
@@ -490,13 +496,14 @@ mod tests {
 
     #[test]
     fn each_kind_lists_its_feature_and_its_layouts() {
-        use crate::testing::{Arpeggiator, Effect, Synth, Vocoder, Widening};
-        use features::{AUDIO_EFFECT, INSTRUMENT, MONO, NOTE_EFFECT, STEREO, SURROUND};
+        use crate::testing::{Arpeggiator, Effect, Field, Synth, Vocoder, Widening};
+        use features::{AMBISONIC, AUDIO_EFFECT, INSTRUMENT, MONO, NOTE_EFFECT, STEREO, SURROUND};
         assert_eq!(feature_list::<Effect>(), [AUDIO_EFFECT, MONO, STEREO]);
         assert_eq!(feature_list::<Lookahead>(), [AUDIO_EFFECT, MONO, STEREO]);
         assert_eq!(feature_list::<Vocoder>(), [AUDIO_EFFECT, MONO, STEREO]);
         assert_eq!(feature_list::<Widening>(), [AUDIO_EFFECT, MONO, STEREO]);
         assert_eq!(feature_list::<Synth>(), [INSTRUMENT, STEREO, SURROUND]);
         assert_eq!(feature_list::<Arpeggiator>(), [NOTE_EFFECT]);
+        assert_eq!(feature_list::<Field>(), [AUDIO_EFFECT, STEREO, AMBISONIC]);
     }
 }

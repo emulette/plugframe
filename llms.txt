@@ -40,9 +40,10 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
 ## Shape of a plugin
 
 - Targets: `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are macOS-only. An effect has one main input
-  and output in the same layout, one of `Plugin::LAYOUTS` (mono to 9.1.6; mono and stereo by default; CLAP all but
-  9.1.6), or in one of the pairs `Plugin::BUSES` lists (`Buses::new`, as mono in and stereo out, the input then read
-  from `Block::input`), and an optional key input (`Plugin::SIDECHAIN`) in mono, stereo or one of them, processed in
+  and output in the same layout, one of `Plugin::LAYOUTS` (mono to 9.1.6, 7.0.2 and 7.1.6, and `Layout::Ambisonics1`
+  to `Ambisonics4`, in ACN order and SN3D, their channels `Speaker::Acn0` and on; mono and stereo by default; CLAP all
+  but 9.1.6), or in one of the pairs `Plugin::BUSES` lists (`Buses::new`, as mono in and stereo out, the input then
+  read from `Block::input`), and an optional key input (`Plugin::SIDECHAIN`) in mono, stereo or one of them, processed in
   place on 32-bit samples. Every kind with audio, an instrument too, may have up to 8 auxiliary inputs and 8 auxiliary
   outputs (`Plugin::AUX_INPUTS`, `AUX_OUTPUTS`), each an `AuxBus::new(name, layout)` of a fixed layout, after them, read
   with `Block::aux_input` and written with `Block::aux_output` (`Block::channels_and_aux_outputs` beside the channels),

@@ -8,7 +8,7 @@ use plugframe::wrapper::MAX_CHANNELS;
 use plugframe::{Buses, Layout, panics};
 
 /// Each layout, by its number across the C ABI.
-const LAYOUTS: [Layout; 13] = [
+const LAYOUTS: [Layout; 19] = [
     Layout::Mono,
     Layout::Stereo,
     Layout::Lcr,
@@ -22,6 +22,12 @@ const LAYOUTS: [Layout; 13] = [
     Layout::Surround712,
     Layout::Surround714,
     Layout::Surround916,
+    Layout::Surround702,
+    Layout::Surround716,
+    Layout::Ambisonics1,
+    Layout::Ambisonics2,
+    Layout::Ambisonics3,
+    Layout::Ambisonics4,
 ];
 
 /// No layout, where the C ABI takes or gives a layout's number.
@@ -105,6 +111,19 @@ const LEFT_TOP_REAR: u32 = 52;
 const RIGHT_TOP_REAR: u32 = 54;
 const LEFT_WIDE: u32 = 35;
 const RIGHT_WIDE: u32 = 36;
+/// The first of the labels of the ambisonic components in ACN order, SN3D normalized: each next one's is one more.
+const HOA_SN3D: u32 = 2 << 16;
+
+/// The labels of the first `N` ambisonic components, in ACN order.
+const fn hoa<const N: usize>() -> [u32; N] {
+    let mut labels = [0; N];
+    let mut each = 0;
+    while each < N {
+        labels[each] = HOA_SN3D | each as u32;
+        each += 1;
+    }
+    labels
+}
 
 /// AU's channel layout tag numbered `number`, of `channels` channels.
 const fn tag(number: u32, channels: u32) -> u32 {
@@ -121,7 +140,7 @@ struct Au {
     tags: &'static [u32],
 }
 
-const AU: [Au; 13] = [
+const AU: [Au; 19] = [
     Au {
         layout: Layout::Mono,
         labels: &[MONO],
@@ -276,6 +295,67 @@ const AU: [Au; 13] = [
         // Atmos_9_1_6
         tags: &[tag(193, 16)],
     },
+    // AU has no tag for 7.0.2: a host gives it as nine channels without one.
+    Au {
+        layout: Layout::Surround702,
+        labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            REAR_LEFT,
+            REAR_RIGHT,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            LEFT_TOP_MIDDLE,
+            RIGHT_TOP_MIDDLE,
+        ],
+        tags: &[],
+    },
+    Au {
+        layout: Layout::Surround716,
+        labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            LFE,
+            REAR_LEFT,
+            REAR_RIGHT,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            VERTICAL_HEIGHT_LEFT,
+            VERTICAL_HEIGHT_RIGHT,
+            LEFT_TOP_REAR,
+            RIGHT_TOP_REAR,
+            LEFT_TOP_MIDDLE,
+            RIGHT_TOP_MIDDLE,
+        ],
+        // Logic_Atmos_7_1_6
+        tags: &[tag(203, 14)],
+    },
+    Au {
+        layout: Layout::Ambisonics1,
+        labels: &hoa::<4>(),
+        // HOA_ACN_SN3D
+        tags: &[tag(190, 4)],
+    },
+    Au {
+        layout: Layout::Ambisonics2,
+        labels: &hoa::<9>(),
+        // HOA_ACN_SN3D
+        tags: &[tag(190, 9)],
+    },
+    Au {
+        layout: Layout::Ambisonics3,
+        labels: &hoa::<16>(),
+        // HOA_ACN_SN3D
+        tags: &[tag(190, 16)],
+    },
+    Au {
+        layout: Layout::Ambisonics4,
+        labels: &hoa::<25>(),
+        // HOA_ACN_SN3D
+        tags: &[tag(190, 25)],
+    },
 ];
 
 /// The layout whose channels have `labels`, in any order, and for each of its channels in plugframe's order, the index
@@ -391,7 +471,10 @@ mod tests {
             Speaker::TopRearRight => RIGHT_TOP_REAR,
             Speaker::WideLeft => LEFT_WIDE,
             Speaker::WideRight => RIGHT_WIDE,
-            _ => unreachable!("{speaker:?} is in no layout"),
+            speaker => match Layout::Ambisonics4.index(speaker) {
+                Some(component) => HOA_SN3D | component as u32,
+                None => unreachable!("{speaker:?} is in no layout"),
+            },
         }
     }
 
@@ -412,7 +495,7 @@ mod tests {
     #[test]
     fn the_tags_whose_order_is_not_plugframe_s_are_taken_in_it() {
         // For each channel of the tag, in its order, the channel of plugframe's it is.
-        let tags: [(Layout, &[usize]); 4] = [
+        let tags: [(Layout, &[usize]); 5] = [
             // L R Ls Rs C Rls Rrs
             (Layout::Surround70, &[0, 1, 5, 6, 2, 3, 4]),
             // L R C LFE Ls Rs Rls Rrs Ltm Rtm
@@ -423,6 +506,11 @@ mod tests {
             (
                 Layout::Surround916,
                 &[0, 1, 2, 3, 6, 7, 4, 5, 14, 15, 8, 9, 12, 13, 10, 11],
+            ),
+            // L R Rls Rrs Ls Rs C LFE Vhl Vhr Ltm Rtm Ltr Rtr
+            (
+                Layout::Surround716,
+                &[0, 1, 4, 5, 6, 7, 2, 3, 8, 9, 12, 13, 10, 11],
             ),
         ];
         for (layout, native) in tags {

@@ -25,8 +25,9 @@ const LENGTH: usize = 1_300;
 /// The crossfade the bypass switches over, with a margin.
 const CROSSFADE: usize = (SAMPLE_RATE * 0.01) as usize + 2;
 
-/// Each layout as plughost asks for it and as plugframe gives it the probe, mono and stereo first.
-const LAYOUTS: [(Layout, plugframe::Layout); 13] = [
+/// Each layout the probe takes as plughost asks for it and as plugframe gives it the probe, mono and stereo first and
+/// 9.1.6 last. 7.0.2 and 7.1.6 are not among them: plughost has neither.
+const LAYOUTS: [(Layout, plugframe::Layout); 16] = [
     (Layout::Mono, plugframe::Layout::Mono),
     (Layout::Stereo, plugframe::Layout::Stereo),
     (Layout::Lcr, plugframe::Layout::Lcr),
@@ -39,6 +40,9 @@ const LAYOUTS: [(Layout, plugframe::Layout); 13] = [
     (Layout::Surround514, plugframe::Layout::Surround514),
     (Layout::Surround712, plugframe::Layout::Surround712),
     (Layout::Surround714, plugframe::Layout::Surround714),
+    (Layout::Ambisonics1, plugframe::Layout::Ambisonics1),
+    (Layout::Ambisonics3, plugframe::Layout::Ambisonics3),
+    (Layout::Ambisonics4, plugframe::Layout::Ambisonics4),
     (Layout::Surround916, plugframe::Layout::Surround916),
 ];
 
@@ -46,7 +50,7 @@ const LAYOUTS: [(Layout, plugframe::Layout); 13] = [
 fn layouts(format: Format) -> &'static [(Layout, plugframe::Layout)] {
     match format {
         Format::Vst3 => &LAYOUTS,
-        Format::Clap => &LAYOUTS[..12],
+        Format::Clap => &LAYOUTS[..LAYOUTS.len() - 1],
         #[cfg(target_os = "macos")]
         Format::Au => &LAYOUTS,
     }
@@ -567,12 +571,12 @@ pub fn in_each_layout_bypassed_each_channel_passes_delayed_by_the_latency(format
     }
 }
 
-/// A host that asks for main buses of a layout no plugin of plugframe takes, first-order ambisonics, is refused them.
+/// A host that asks for main buses of a layout the probe does not take, second-order ambisonics, is refused them.
 pub fn a_main_layout_the_plugin_does_not_take_is_refused(format: Format) {
     let (took, main, _) =
-        Hosted::asked_layouts(&BUNDLE, format, Layout::Ambisonics1, Layout::Stereo);
+        Hosted::asked_layouts(&BUNDLE, format, Layout::Ambisonics2, Layout::Stereo);
     assert!(!took);
-    assert_ne!(main, Some(Layout::Ambisonics1));
+    assert_ne!(main, Some(Layout::Ambisonics2));
 }
 
 pub fn without_a_key_listening_is_silent(format: Format) {
@@ -583,7 +587,7 @@ pub fn without_a_key_listening_is_silent(format: Format) {
     assert!(output.iter().all(|&sample| sample == 0.0));
 }
 
-/// A host that asks at once for mono main buses and a key in first-order ambisonics, which the probe cannot take, is
+/// A host that asks at once for mono main buses and a key in second-order ambisonics, which the probe cannot take, is
 /// refused the key.
 /// A VST3 host is not refused the main buses for it: the VST3 interface asks a plugin to take what it can of the
 /// arrangements, the main buses' first. An AU host sets each element's format of its own. A CLAP host's configuration
@@ -592,14 +596,14 @@ pub fn a_key_refused_with_the_main_layout_leaves_the_main_layout_as_its_format_d
     format: Format,
 ) {
     let (took, main, key) =
-        Hosted::asked_layouts(&BUNDLE, format, Layout::Mono, Layout::Ambisonics1);
+        Hosted::asked_layouts(&BUNDLE, format, Layout::Mono, Layout::Ambisonics2);
     let expected_main = match format {
         Format::Clap => Layout::Stereo,
         _ => Layout::Mono,
     };
     assert!(!took);
     assert_eq!(main, Some(expected_main), "main");
-    assert_ne!(key, Some(Layout::Ambisonics1), "key");
+    assert_ne!(key, Some(Layout::Ambisonics2), "key");
 }
 
 pub fn echo_repeats_the_output_and_tells_the_host_its_tail(format: Format) {

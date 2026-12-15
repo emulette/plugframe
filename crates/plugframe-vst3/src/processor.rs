@@ -254,8 +254,9 @@ fn silence(bus: &mut AudioBusBuffers, first: usize, frames: usize) {
 }
 
 /// Each layout's arrangement: the arrangement whose speakers are the layout's. VST3 orders a bus's channels by speaker
-/// bit, which is plugframe's order. 5.1.2's top speakers are the top side ones (`k51_2_TS`); `k51_2`'s are top front.
-const ARRANGEMENTS: [(Layout, SpeakerArrangement); 13] = [
+/// bit, which is plugframe's order, the ambisonic components' bits rising in ACN order. 5.1.2's top speakers are the top
+/// side ones (`k51_2_TS`); `k51_2`'s are top front.
+const ARRANGEMENTS: [(Layout, SpeakerArrangement); 19] = [
     (Layout::Mono, SpeakerArr::kMono),
     (Layout::Stereo, SpeakerArr::kStereo),
     (Layout::Lcr, SpeakerArr::k30Cine),
@@ -269,6 +270,12 @@ const ARRANGEMENTS: [(Layout, SpeakerArrangement); 13] = [
     (Layout::Surround712, SpeakerArr::k71_2),
     (Layout::Surround714, SpeakerArr::k71_4),
     (Layout::Surround916, SpeakerArr::k91_6_W),
+    (Layout::Surround702, SpeakerArr::k70_2),
+    (Layout::Surround716, SpeakerArr::k71_6),
+    (Layout::Ambisonics1, SpeakerArr::kAmbi1stOrderACN),
+    (Layout::Ambisonics2, SpeakerArr::kAmbi2cdOrderACN),
+    (Layout::Ambisonics3, SpeakerArr::kAmbi3rdOrderACN),
+    (Layout::Ambisonics4, SpeakerArr::kAmbi4thOrderACN),
 ];
 
 /// The layout of `arrangement`; `None` for one that is no layout's.
@@ -597,7 +604,7 @@ mod tests {
     use crate::stream::tests::Kinds;
 
     /// Each speaker of plugframe's layouts as a VST3 speaker bit.
-    const SPEAKER_BITS: [(vst3::Steinberg::Vst::Speaker, plugframe::Speaker); 17] = {
+    const SPEAKER_BITS: [(vst3::Steinberg::Vst::Speaker, plugframe::Speaker); 42] = {
         use plugframe::Speaker::*;
         use vst3::Steinberg::Vst::*;
         [
@@ -618,6 +625,31 @@ mod tests {
             (kSpeakerTrr, TopRearRight),
             (kSpeakerLw, WideLeft),
             (kSpeakerRw, WideRight),
+            (kSpeakerACN0, Acn0),
+            (kSpeakerACN1, Acn1),
+            (kSpeakerACN2, Acn2),
+            (kSpeakerACN3, Acn3),
+            (kSpeakerACN4, Acn4),
+            (kSpeakerACN5, Acn5),
+            (kSpeakerACN6, Acn6),
+            (kSpeakerACN7, Acn7),
+            (kSpeakerACN8, Acn8),
+            (kSpeakerACN9, Acn9),
+            (kSpeakerACN10, Acn10),
+            (kSpeakerACN11, Acn11),
+            (kSpeakerACN12, Acn12),
+            (kSpeakerACN13, Acn13),
+            (kSpeakerACN14, Acn14),
+            (kSpeakerACN15, Acn15),
+            (kSpeakerACN16, Acn16),
+            (kSpeakerACN17, Acn17),
+            (kSpeakerACN18, Acn18),
+            (kSpeakerACN19, Acn19),
+            (kSpeakerACN20, Acn20),
+            (kSpeakerACN21, Acn21),
+            (kSpeakerACN22, Acn22),
+            (kSpeakerACN23, Acn23),
+            (kSpeakerACN24, Acn24),
         ]
     };
 

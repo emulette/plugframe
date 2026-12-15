@@ -53,6 +53,12 @@ impl Plugin for Gain {
         Layout::Surround712,
         Layout::Surround714,
         Layout::Surround916,
+        Layout::Surround702,
+        Layout::Surround716,
+        Layout::Ambisonics1,
+        Layout::Ambisonics2,
+        Layout::Ambisonics3,
+        Layout::Ambisonics4,
     ];
 
     type Processor = GainProcessor;

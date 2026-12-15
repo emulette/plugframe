@@ -4,8 +4,9 @@ The probe is a plugin with every feature plugframe has, to check plugframe, not 
 that. The verify scripts build it in every format, run every validator on it, and its bundle tests load it with
 plughost. In a DAW it shows what plugframe gets from the host, so a host can be checked against it.
 
-It is a gain with a lookahead that changes the latency, in every layout plugframe has, from mono to 9.1.6, with a Solo
-parameter that silences every channel but the one that feeds the speaker it names; a key input that its Key parameter
+It is a gain with a lookahead that changes the latency, in every layout plugframe has but second-order ambisonics, from
+mono to 9.1.6 and ambisonics, with a Solo parameter that silences every channel but the one that feeds the speaker, or
+carries the ambisonic component, it names; a key input that its Key parameter
 set to Listen plays in place of the input (a mono key on every channel, no key as silence); a stereo auxiliary output,
 Send, that carries its stereo auxiliary input, Return, where the host gives one, and the main input otherwise (a mono
 input on both channels), delayed by the lookahead and not changed by the gain; a frequency that changes nothing of the
@@ -68,7 +69,8 @@ Every host:
   Return as well (REAPER: the input pins after the key's, 5 and 6 on a stereo track; Pro Tools has no Return): Send
   plays that track instead. Bypassed, Send is silent.
 - Layouts: on a track of each surround layout the host offers, the panel shows the layout and its speakers, and Solo set
-  to each of them leaves only that speaker sounding, on the host's meter for it.
+  to each of them leaves only that speaker sounding, on the host's meter for it. On a track of each ambisonic order the
+  host offers, the panel shows ACN0 and on, and Solo set to ACN0 leaves only the omnidirectional component, W.
 - Input method: in the Name field, an input method's text shows in the field as it is composed, its candidates under the
   field: the Korean input method's 한글, Backspace in a syllable, Enter or an arrow key after one, and Hanja's candidates;
   the Japanese input method's にほん converted to 日本; Microsoft Pinyin's ceshi chosen as 测试. A click outside the field

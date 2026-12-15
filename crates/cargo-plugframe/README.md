@@ -63,7 +63,8 @@ In `[package.metadata.plugframe.aax]`:
   `reverb`, `delay`, `modulation`, `harmonic`, `noise-reduction`, `dither`, `sound-field`, `sw-generators`,
   `hw-generators` and `midi-effect`, whatever the plugin's kind; a MIDI effect is listed among the MIDI effects too
 - required: `layouts`, a table of the ids of each of the plugin's `LAYOUTS` (`mono`, `stereo`, `lcr`, `quad`, `"5.0"`,
-  `"5.1"`, `"7.0"`, `"7.1"`, `"5.1.2"`, `"5.1.4"`, `"7.1.2"`, `"7.1.4"`, `"9.1.6"`): its `insert` id, and its
+  `"5.1"`, `"7.0"`, `"7.1"`, `"5.1.2"`, `"5.1.4"`, `"7.1.2"`, `"7.1.4"`, `"9.1.6"`, `"7.0.2"`, `"7.1.6"`,
+  `ambisonics1`, `ambisonics2`, `ambisonics3`, `ambisonics4`): its `insert` id, and its
   `audiosuite` id, in each layout or none, for a processing AudioSuite plugin. An instrument's layouts are those of
   its outputs, and a MIDI effect's, which has none, those its audio passes through in; neither has an AudioSuite
   plugin. A plugin whose layouts are not the table's fails to load in Pro Tools and the AAX Validator. Sessions find

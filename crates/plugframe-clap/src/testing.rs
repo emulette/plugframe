@@ -267,6 +267,15 @@ shaped! {
     const VOICES: u32 = 16;
 }
 shaped! {
+    Field,
+    const LAYOUTS: &'static [Layout] = &[Layout::Stereo, Layout::Ambisonics1];
+}
+shaped! {
+    Panner,
+    const AUX_OUTPUTS: &'static [plugframe::AuxBus] =
+        &[plugframe::AuxBus::new("Field", Layout::Ambisonics3)];
+}
+shaped! {
     Arpeggiator,
     const BUSES: &'static [Buses] = &[Buses::NONE];
     const MIDI_INPUT: bool = true;

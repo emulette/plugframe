@@ -29,9 +29,9 @@ the bundles.
 
 plugframe makes four kinds of plugin:
 
-- **Effects:** one main input and output in the same speaker layout, from mono to 9.1.6 (mono and stereo unless the
-  plugin lists others), or in pairs of layouts the plugin lists, as mono in and stereo out, and an optional key
-  (sidechain) input.
+- **Effects:** one main input and output in the same speaker layout, from mono to 9.1.6 or ambisonics of the first to
+  the fourth order (mono and stereo unless the plugin lists others), or in pairs of layouts the plugin lists, as mono in
+  and stereo out, and an optional key (sidechain) input.
 - **MIDI-controlled effects:** effects that also take notes and MIDI, as a gate the notes open.
 - **Instruments:** an output and no input, playing the notes and MIDI the host gives them.
 - **MIDI effects:** no audio, taking notes and MIDI and sending their own, as an arpeggiator.
@@ -41,7 +41,7 @@ fixed layout, as an instrument's separate outputs or the bands a splitter sends 
 
 Any plugin may send notes and MIDI too. A block gives the processor the host's notes, controllers, channel and poly
 pressure, pitch bend, program changes, system exclusive data and each note's expressions at their frames, and takes
-what it sends, without allocating. CLAP takes every layout but 9.1.6. Linux, Intel Macs, AU v3, ambisonics, MIDI 2.0
+what it sends, without allocating. CLAP takes every layout but 9.1.6. Linux, Intel Macs, AU v3, MIDI 2.0
 and MIDI's system messages (clock, start, stop and song position; the transport stands for them) are not supported.
 plugframe is young, and its API still changes between releases; the
 [changelog](https://github.com/emulette/plugframe/blob/v0.3.3/CHANGELOG.md) lists every change.
@@ -197,9 +197,10 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
 
 - **One crate, four formats.** VST3 and CLAP on macOS and Windows, Audio Unit v2 on macOS, and AAX on both, from the
   same plugin type.
-- **Surround.** Speaker layouts from mono to 9.1.6, each channel's speaker known, in one channel order whatever the
-  format's; a plugin lists the layouts it takes, or pairs of an input and an output layout. A key input takes mono,
-  stereo or one of them, and each auxiliary input and output its own layout.
+- **Surround.** Speaker layouts from mono to 9.1.6, and ambisonics of the first to the fourth order (ACN, SN3D), each
+  channel's speaker or component known, in one channel order whatever the format's; a plugin lists the layouts it takes,
+  or pairs of an input and an output layout. A key input takes mono, stereo or one of them, and each auxiliary input and
+  output its own layout.
 - **Instruments and MIDI.** Instruments, MIDI effects and effects that take notes, in every format: the host's notes
   and MIDI at their frames in each block, the plugin's own sent back, in room made before processing.
 - **Pro Tools.** An insert, and a processing AudioSuite plugin or one that analyses too, from one crate, with Pro

@@ -27,9 +27,12 @@ use Speaker::{
     WideLeft as Lw, WideRight as Rw,
 };
 
+/// The ambisonic components of the fourth order, in ACN order, a stem's order; a lower order's are the first of them.
+const ACN: &[Speaker] = Layout::Ambisonics4.speakers();
+
 /// Each layout's stem, the SDK's `AAX_EStemFormat` with the order its comment gives. The 7.x stems' Lsr and Rsr are
-/// plugframe's Ls and Rs, and their Lss and Rss its sides; 7.1.2's Lts and Rts are its Ltm and Rtm.
-const STEMS: [Stem; 13] = [
+/// plugframe's Ls and Rs, and their Lss and Rss its sides; 7.1.2's and 7.0.2's Lts and Rts are its Ltm and Rtm.
+const STEMS: [Stem; 19] = [
     Stem {
         layout: Layout::Mono,
         format: format(0, 1),
@@ -107,6 +110,42 @@ const STEMS: [Stem; 13] = [
         speakers: &[
             L, C, R, Lw, Rw, Lss, Rss, Ls, Rs, Lfe, Ltf, Rtf, Ltm, Rtm, Ltr, Rtr,
         ],
+    },
+    // 7_0_2
+    Stem {
+        layout: Layout::Surround702,
+        format: format(20, 9),
+        speakers: &[L, C, R, Lss, Rss, Ls, Rs, Ltm, Rtm],
+    },
+    // 7_1_6
+    Stem {
+        layout: Layout::Surround716,
+        format: format(36, 14),
+        speakers: &[L, C, R, Lss, Rss, Ls, Rs, Lfe, Ltf, Rtf, Ltm, Rtm, Ltr, Rtr],
+    },
+    // Ambi_1_ACN
+    Stem {
+        layout: Layout::Ambisonics1,
+        format: format(14, 4),
+        speakers: ACN.split_at(4).0,
+    },
+    // Ambi_2_ACN
+    Stem {
+        layout: Layout::Ambisonics2,
+        format: format(18, 9),
+        speakers: ACN.split_at(9).0,
+    },
+    // Ambi_3_ACN
+    Stem {
+        layout: Layout::Ambisonics3,
+        format: format(19, 16),
+        speakers: ACN.split_at(16).0,
+    },
+    // Ambi_4_ACN
+    Stem {
+        layout: Layout::Ambisonics4,
+        format: format(31, 25),
+        speakers: ACN,
     },
 ];
 

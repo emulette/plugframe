@@ -128,8 +128,10 @@ const uint32_t PF_SHAPE_MIDI_OUTPUT = 8;
 /// Each speaker layout, by its number, its channels in plugframe's order: mono (M), stereo (L R), LCR (L R C), quad (L R
 /// Ls Rs), 5.0 (L R C Ls Rs), 5.1 (L R C LFE Ls Rs), 7.0 (L R C Ls Rs Lss Rss), 7.1 (L R C LFE Ls Rs Lss Rss), 5.1.2 (L
 /// R C LFE Ls Rs Ltm Rtm), 5.1.4 (L R C LFE Ls Rs Ltf Rtf Ltr Rtr), 7.1.2 (L R C LFE Ls Rs Lss Rss Ltm Rtm), 7.1.4 (L R
-/// C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr) and 9.1.6 (L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm Lw Rw). A layout
-/// with sides (Lss Rss) has its Ls Rs at the rear.
+/// C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr), 9.1.6 (L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm Lw Rw), 7.0.2 (L R C Ls
+/// Rs Lss Rss Ltm Rtm), 7.1.6 (L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm), and ambisonics of the first to the
+/// fourth order (4, 9, 16 and 25 channels, in ACN order, SN3D normalized). A layout with sides (Lss Rss) has its Ls Rs
+/// at the rear.
 const uint32_t PF_LAYOUT_MONO = 0;
 const uint32_t PF_LAYOUT_STEREO = 1;
 const uint32_t PF_LAYOUT_LCR = 2;
@@ -143,10 +145,16 @@ const uint32_t PF_LAYOUT_5_1_4 = 9;
 const uint32_t PF_LAYOUT_7_1_2 = 10;
 const uint32_t PF_LAYOUT_7_1_4 = 11;
 const uint32_t PF_LAYOUT_9_1_6 = 12;
+const uint32_t PF_LAYOUT_7_0_2 = 13;
+const uint32_t PF_LAYOUT_7_1_6 = 14;
+const uint32_t PF_LAYOUT_AMBISONICS_1 = 15;
+const uint32_t PF_LAYOUT_AMBISONICS_2 = 16;
+const uint32_t PF_LAYOUT_AMBISONICS_3 = 17;
+const uint32_t PF_LAYOUT_AMBISONICS_4 = 18;
 /// No layout.
 const uint32_t PF_LAYOUT_NONE = UINT32_MAX;
 /// The most channels a layout has.
-const uint32_t PF_MAX_CHANNELS = 16;
+const uint32_t PF_MAX_CHANNELS = 25;
 /// The most auxiliary inputs, and the most auxiliary outputs, a plugin has.
 const uint32_t PF_MAX_AUX = 8;
 

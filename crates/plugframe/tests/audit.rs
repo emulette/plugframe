@@ -1,9 +1,9 @@
 //! The processing plugframe runs for every format allocates nothing on the audio thread: blocks of every length up to
-//! the most, of the most channels, 9.1.6's, with a key of as many, with a parameter moving, within the block too, and
-//! the bypass switching on and off, more changes than a block splits at, and a reset after each, and the gain reduction
-//! read after each block. The plugin is a gain behind a lookahead, which allocates nothing itself, so that what is
-//! counted is plugframe's. Nor do the edits a plugin makes through its `ParameterEdits`, from any thread, and their
-//! telling on the main thread.
+//! the most, of the most channels, fourth-order ambisonics', with a key of as many, with a parameter moving, within the
+//! block too, and the bypass switching on and off, more changes than a block splits at, and a reset after each, and the
+//! gain reduction read after each block. The plugin is a gain behind a lookahead, which allocates nothing itself, so
+//! that what is counted is plugframe's. Nor do the edits a plugin makes through its `ParameterEdits`, from any thread,
+//! and their telling on the main thread.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -18,7 +18,7 @@ use plugframe::{
 static ALLOCATOR: audit::CountingAllocator = audit::CountingAllocator;
 
 const MAX_FRAMES: usize = 512;
-const CHANNELS: usize = Layout::Surround916.channels();
+const CHANNELS: usize = Layout::Ambisonics4.channels();
 const LOOKAHEAD_SAMPLES: u32 = 64;
 const ACTIVATES: &str = "the gain activates";
 const KEEPS_EDITS: &str = "the plugin keeps its edits";
@@ -47,7 +47,7 @@ impl Plugin for Gain {
     const VERSION: &'static str = "0";
     const PARAMETERS: &'static [Parameter] = &PARAMETERS;
     const SIDECHAIN: bool = true;
-    const LAYOUTS: &'static [Layout] = &[Layout::Stereo, Layout::Surround916];
+    const LAYOUTS: &'static [Layout] = &[Layout::Stereo, Layout::Ambisonics4];
     type Processor = Delayed;
 
     fn new() -> Self {
@@ -123,8 +123,8 @@ impl Processor for Delayed {
 fn processing_allocates_nothing() {
     let instance = Instance::<Gain>::new();
     instance.parameters.set_plain(LOOKAHEAD, 1.0);
-    assert!(instance.set_layout(Layout::Surround916));
-    assert!(instance.set_key(Layout::Surround916));
+    assert!(instance.set_layout(Layout::Ambisonics4));
+    assert!(instance.set_key(Layout::Ambisonics4));
     instance.set_up(Processing {
         sample_rate: 48_000.0,
         max_frames: MAX_FRAMES,

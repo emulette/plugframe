@@ -1,9 +1,10 @@
 //! The audio ports: a main input and a main output, of one of the plugin's pairs of layouts, processed in place if the
 //! host likes where the pair's input is its output, and for a plugin with a key input another input, Sidechain, mono,
 //! stereo or one of the layouts of the plugin's pairs. An instrument has no main input, its key's port coming first,
-//! and a MIDI effect no audio port at all. Each layout but mono and stereo is a surround port, whose channel map, given
-//! through the surround extension, is the layout's speakers in plugframe's order; 9.1.6, whose wide speakers CLAP
-//! lacks, is none. The host configures the ports while the plugin is inactive, a MIDI effect's not at all; until it
+//! and a MIDI effect no audio port at all. Each speaker layout but mono and stereo is a surround port, whose channel
+//! map, given through the surround extension, is the layout's speakers in plugframe's order; 9.1.6, whose wide speakers
+//! CLAP lacks, is none. An ambisonic layout is an ambisonic port, in ACN order and SN3D normalized, as the ambisonic
+//! extension says. The host configures the ports while the plugin is inactive, a MIDI effect's not at all; until it
 //! does, they are of the pair plugframe gives a host that chooses none. The host may turn the key's port off while the plugin is inactive, as it
 //! does when no key is routed: the processor then gets none. The plugin's auxiliary inputs are inputs after the key's,
 //! and its auxiliary outputs outputs after the main one, each of its own layout in every configuration, which the
@@ -11,6 +12,10 @@
 
 use std::sync::atomic::Ordering;
 
+use clack_extensions::ambisonic::{
+    AmbisonicConfig, AmbisonicLayout, AmbisonicNormalization, AmbisonicOrdering,
+    PluginAmbisonicImpl,
+};
 use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPortsImpl,
 };
@@ -240,6 +245,27 @@ impl<P: ClapPlugin> PluginSurroundImpl for MainThread<'_, P> {
     }
 }
 
+impl<P: ClapPlugin> PluginAmbisonicImpl for MainThread<'_, P> {
+    /// Whether `config` is ACN order and SN3D, plugframe's, and a layout of one of the plugin's pairs, or of an
+    /// auxiliary bus, is ambisonic.
+    fn is_config_supported(&self, config: AmbisonicConfig) -> bool {
+        let aux = P::AUX_INPUTS
+            .iter()
+            .chain(P::AUX_OUTPUTS)
+            .map(AuxBus::layout);
+        config == ACN_SN3D && layouts::<P>().chain(aux).any(is_ambisonic)
+    }
+
+    /// ACN order and SN3D for an ambisonic port; `None` for another.
+    fn get_config(&self, is_input: bool, port_index: u32) -> Option<AmbisonicConfig> {
+        let bus = self.shared.instance.prepared().bus;
+        Ports::of::<P>()
+            .layout(bus, is_input, port_index)
+            .is_some_and(is_ambisonic)
+            .then_some(ACN_SN3D)
+    }
+}
+
 /// The layouts of `P`'s pairs, inputs and outputs: its `LAYOUTS` for a plugin that lists no pairs.
 pub(crate) fn layouts<P: ClapPlugin>() -> impl Iterator<Item = Layout> {
     wrapper::buses::<P>()
@@ -332,7 +358,7 @@ struct Sides {
 }
 
 /// Every layout plugframe has, which a port request may name.
-const LAYOUTS: [Layout; 13] = [
+const LAYOUTS: [Layout; 19] = [
     Layout::Mono,
     Layout::Stereo,
     Layout::Lcr,
@@ -346,9 +372,28 @@ const LAYOUTS: [Layout; 13] = [
     Layout::Surround712,
     Layout::Surround714,
     Layout::Surround916,
+    Layout::Surround702,
+    Layout::Surround716,
+    Layout::Ambisonics1,
+    Layout::Ambisonics2,
+    Layout::Ambisonics3,
+    Layout::Ambisonics4,
 ];
 
-/// The CLAP surround channel of `speaker`; `None` for mono's and the wides, which a surround port lacks. CLAP's back
+/// The ambisonic configuration of plugframe's ambisonic layouts.
+const ACN_SN3D: AmbisonicConfig =
+    AmbisonicConfig::new(AmbisonicOrdering::ACN, AmbisonicNormalization::SN3D);
+
+/// Whether `layout` is ambisonic.
+pub(crate) fn is_ambisonic(layout: Layout) -> bool {
+    matches!(
+        layout,
+        Layout::Ambisonics1 | Layout::Ambisonics2 | Layout::Ambisonics3 | Layout::Ambisonics4
+    )
+}
+
+/// The CLAP surround channel of `speaker`; `None` for mono's, the wides and the ambisonic components, which a surround
+/// port lacks. CLAP's back
 /// speakers are plugframe's surrounds, and its top side speakers the top middle ones.
 fn channel(speaker: Speaker) -> Option<SurroundChannel> {
     Some(match speaker {
@@ -388,20 +433,28 @@ pub(crate) fn is_surround(layout: Layout) -> bool {
     surround(layout).is_some()
 }
 
-/// The port type of a port of `layout`: mono, stereo or surround; `None` for a layout CLAP has no type for.
+/// The port type of a port of `layout`: mono, stereo, surround or ambisonic; `None` for a layout CLAP has no type for.
 fn port_type(layout: Layout) -> Option<AudioPortType<'static>> {
     match layout {
         Layout::Mono => Some(AudioPortType::MONO),
         Layout::Stereo => Some(AudioPortType::STEREO),
+        layout if is_ambisonic(layout) => Some(AudioPortType::AMBISONIC),
         layout => surround(layout).map(|_| AudioPortType::SURROUND),
     }
 }
 
-/// The layout a port request asks for: mono or stereo, typed so or untyped, or a surround port whose channel map is a
-/// layout's speakers in plugframe's order.
+/// The layout a port request asks for: mono or stereo, typed so or untyped, a surround port whose channel map is a
+/// layout's speakers in plugframe's order, or an ambisonic port in ACN order and SN3D of a layout's channels.
 fn layout(request: &AudioPortRequest<'_>) -> Option<Layout> {
     let details = request.details();
     let count = details.channel_count();
+    if let Some(ambisonic) = details.downcast::<AmbisonicLayout>() {
+        return LAYOUTS.into_iter().find(|&layout| {
+            is_ambisonic(layout)
+                && *ambisonic.config == ACN_SN3D
+                && layout.channels() == ambisonic.channel_count as usize
+        });
+    }
     if let Some(config) = details.downcast::<SurroundConfig>() {
         let channels: Option<Vec<_>> = config.into_iter().collect();
         return LAYOUTS
@@ -581,9 +634,10 @@ mod tests {
             ),
             None
         );
-        // Every layout but mono, stereo and 9.1.6 is a surround port whose map names it again.
+        // Every speaker layout but mono, stereo and 9.1.6 is a surround port whose map names it again.
         for layout in LAYOUTS {
-            let expected = !matches!(layout, Layout::Mono | Layout::Stereo | Layout::Surround916);
+            let expected = !matches!(layout, Layout::Mono | Layout::Stereo | Layout::Surround916)
+                && !is_ambisonic(layout);
             assert_eq!(is_surround(layout), expected, "{layout:?}");
             if let Some(channels) = surround(layout) {
                 let asked = [input(0, SurroundConfig::new(&channels).into())];
@@ -593,6 +647,59 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn an_ambisonic_port_is_an_order_s_channels_in_acn_order_and_sn3d() {
+        let request = |config: &'static AmbisonicConfig, channel_count| {
+            requested(
+                &[input(
+                    0,
+                    AmbisonicLayout {
+                        config,
+                        channel_count,
+                    }
+                    .into(),
+                )],
+                effect(false),
+            )
+            .and_then(|requested| requested.main)
+        };
+        static FUMA: AmbisonicConfig =
+            AmbisonicConfig::new(AmbisonicOrdering::FuMa, AmbisonicNormalization::MaxN);
+        static N3D: AmbisonicConfig =
+            AmbisonicConfig::new(AmbisonicOrdering::ACN, AmbisonicNormalization::N3D);
+        assert_eq!(request(&ACN_SN3D, 4), Some(Layout::Ambisonics1));
+        assert_eq!(request(&ACN_SN3D, 25), Some(Layout::Ambisonics4));
+        // Channels of no order, and another order or normalization, are no layout.
+        assert_eq!(request(&ACN_SN3D, 5), None);
+        assert_eq!(request(&FUMA, 4), None);
+        assert_eq!(request(&N3D, 9), None);
+        assert_eq!(
+            port_type(Layout::Ambisonics3),
+            Some(AudioPortType::AMBISONIC)
+        );
+    }
+
+    #[test]
+    fn a_plugin_with_an_ambisonic_bus_takes_acn_and_sn3d_and_gives_it_for_that_port() {
+        use crate::testing::{Effect, Field, Panner, with_main_thread};
+        static N3D: AmbisonicConfig =
+            AmbisonicConfig::new(AmbisonicOrdering::ACN, AmbisonicNormalization::N3D);
+        with_main_thread::<Panner, _>(|main_thread| {
+            assert!(main_thread.is_config_supported(ACN_SN3D));
+            assert!(!main_thread.is_config_supported(N3D));
+            // The main output is stereo; the auxiliary output after it third-order ambisonics.
+            assert_eq!(main_thread.get_config(false, 0), None);
+            assert_eq!(main_thread.get_config(false, 1), Some(ACN_SN3D));
+        });
+        // A plugin's pair in ambisonics, whichever it is in now.
+        with_main_thread::<Field, _>(|main_thread| {
+            assert!(main_thread.is_config_supported(ACN_SN3D));
+        });
+        with_main_thread::<Effect, _>(|main_thread| {
+            assert!(!main_thread.is_config_supported(ACN_SN3D));
+        });
     }
 
     /// What the host is told of each input, or output, `P` has, as its instance has the ports now.

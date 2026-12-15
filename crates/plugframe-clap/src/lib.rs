@@ -57,8 +57,8 @@ pub trait ClapPlugin: plugframe::Plugin {
     const DESCRIPTION: &'static str;
     /// The CLAP features the plugin lists, as `features::COMPRESSOR`. plugframe lists the plugin's kind beside them,
     /// `instrument` for a plugin without a main input, `note-effect` for one without audio and `audio-effect` for the
-    /// rest, and `mono`, `stereo` and `surround` as the layouts of the plugin's pairs (`plugframe::Plugin::BUSES`, or
-    /// else its `LAYOUTS`) have them.
+    /// rest, and `mono`, `stereo`, `surround` and `ambisonic` as the layouts of the plugin's pairs
+    /// (`plugframe::Plugin::BUSES`, or else its `LAYOUTS`) have them.
     const FEATURES: &'static [&'static CStr];
     /// The pages of parameters the host maps its controller's knobs to, in order (`remote-controls`); none by
     /// default, a host then mapping them as it maps a plugin's without pages.

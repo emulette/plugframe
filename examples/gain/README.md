@@ -41,7 +41,8 @@ category = "effect"
 mono = { insert = "PfG1" }
 stereo = { insert = "PfG2" }
 lcr = { insert = "PfG3" }
-# ... and quad, "5.0", "5.1", "7.0", "7.1", "5.1.2", "5.1.4", "7.1.2", "7.1.4" and "9.1.6"
+# ... and quad, "5.0", "5.1", "7.0", "7.1", "5.1.2", "5.1.4", "7.1.2", "7.1.4", "9.1.6", "7.0.2", "7.1.6"
+# and ambisonics1 to ambisonics4
 ```
 
 ## 2. Parameters
@@ -95,7 +96,7 @@ lists them all, and the host picks the track's; `setup.layout` is the one it pic
 plugframe's order whatever the format's, `Layout::speakers` naming the speaker each feeds:
 
 ```rust
-const LAYOUTS: &'static [Layout] = &[Layout::Mono, Layout::Stereo, Layout::Lcr, /* ... */ Layout::Surround916];
+const LAYOUTS: &'static [Layout] = &[Layout::Mono, Layout::Stereo, Layout::Lcr, /* ... */ Layout::Ambisonics4];
 ```
 
 Pro Tools knows each layout's version by an id of its own, which the manifest gives in its `aax.layouts` table.

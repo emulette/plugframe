@@ -41,8 +41,9 @@ use plugframe_vst3::Vst3Plugin;
 /// The lookahead choices, in samples.
 pub const LOOKAHEAD_SAMPLES: [u32; 3] = [0, 64, 256];
 
-/// The layouts the probe takes: every one plugframe has.
-pub const LAYOUTS: [Layout; 13] = [
+/// The layouts the probe takes: every one plugframe has but second-order ambisonics, which its bundle tests ask for as a
+/// layout a plugin does not take.
+pub const LAYOUTS: [Layout; 18] = [
     Layout::Mono,
     Layout::Stereo,
     Layout::Lcr,
@@ -56,10 +57,15 @@ pub const LAYOUTS: [Layout; 13] = [
     Layout::Surround712,
     Layout::Surround714,
     Layout::Surround916,
+    Layout::Surround702,
+    Layout::Surround716,
+    Layout::Ambisonics1,
+    Layout::Ambisonics3,
+    Layout::Ambisonics4,
 ];
 
 /// The speakers Solo keeps, in the order of its choices after Off.
-pub const SPEAKERS: [Speaker; 17] = [
+pub const SPEAKERS: [Speaker; 42] = [
     Speaker::Mono,
     Speaker::Left,
     Speaker::Right,
@@ -77,12 +83,39 @@ pub const SPEAKERS: [Speaker; 17] = [
     Speaker::TopRearRight,
     Speaker::WideLeft,
     Speaker::WideRight,
+    Speaker::Acn0,
+    Speaker::Acn1,
+    Speaker::Acn2,
+    Speaker::Acn3,
+    Speaker::Acn4,
+    Speaker::Acn5,
+    Speaker::Acn6,
+    Speaker::Acn7,
+    Speaker::Acn8,
+    Speaker::Acn9,
+    Speaker::Acn10,
+    Speaker::Acn11,
+    Speaker::Acn12,
+    Speaker::Acn13,
+    Speaker::Acn14,
+    Speaker::Acn15,
+    Speaker::Acn16,
+    Speaker::Acn17,
+    Speaker::Acn18,
+    Speaker::Acn19,
+    Speaker::Acn20,
+    Speaker::Acn21,
+    Speaker::Acn22,
+    Speaker::Acn23,
+    Speaker::Acn24,
 ];
 
 /// Solo's choices: Off, then each of `SPEAKERS` by its abbreviation.
-const SOLO_CHOICES: [&str; 18] = [
+const SOLO_CHOICES: [&str; 43] = [
     "Off", "M", "L", "R", "C", "LFE", "Ls", "Rs", "Lss", "Rss", "Ltf", "Rtf", "Ltm", "Rtm", "Ltr",
-    "Rtr", "Lw", "Rw",
+    "Rtr", "Lw", "Rw", "ACN0", "ACN1", "ACN2", "ACN3", "ACN4", "ACN5", "ACN6", "ACN7", "ACN8",
+    "ACN9", "ACN10", "ACN11", "ACN12", "ACN13", "ACN14", "ACN15", "ACN16", "ACN17", "ACN18",
+    "ACN19", "ACN20", "ACN21", "ACN22", "ACN23", "ACN24",
 ];
 
 /// The abbreviation of `speaker`, as Solo lists it.

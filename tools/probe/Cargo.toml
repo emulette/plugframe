@@ -40,6 +40,11 @@ quad = { insert = "PfP4" }
 "7.1.2" = { insert = "PfPC" }
 "7.1.4" = { insert = "PfPD" }
 "9.1.6" = { insert = "PfPE" }
+"7.0.2" = { insert = "PfPF" }
+"7.1.6" = { insert = "PfPG" }
+ambisonics1 = { insert = "PfPH" }
+ambisonics3 = { insert = "PfPJ" }
+ambisonics4 = { insert = "PfPK" }
 
 [lib]
 # cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.
