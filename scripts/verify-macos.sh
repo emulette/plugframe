@@ -1,9 +1,9 @@
 #!/bin/sh
-# Installs plughost's command, which checks the bundles and is the helper the bundle tests load them with, builds the
-# probes' bundles (the AU and, given the AAX SDK, the AAX among them) and the examples' VST3, CLAP and AU bundles, runs
-# the format validators on the probes' and `plughost check` on all of them, checks the exports, local symbols and paths
-# of their binaries, builds the editor without egui's fonts, then every test, formatting, Clippy, documentation and
-# dependency check. Stops at the first failure, and at a warning of `plughost check`.
+# Checks the formatting and the dependencies, installs plughost's command, which checks the bundles and is the helper
+# the bundle tests load them with, builds the probes' bundles (the AU and, given the AAX SDK, the AAX among them) and the
+# examples' VST3, CLAP and AU bundles, runs the format validators on the probes' and `plughost check` on all of them,
+# checks the exports, local symbols and paths of their binaries, builds the editor without egui's fonts, then every test,
+# Clippy and documentation check. Stops at the first failure, and at a warning of `plughost check`.
 #
 # The format validators take the probes, each of which takes its own path through the formats, an effect's with every
 # feature, an instrument's, a MIDI effect's and a MIDI-controlled effect's, and leave out the examples and the
@@ -100,6 +100,9 @@ hygienic() {
     fi
 }
 if ! $examples_only; then
+    # The checks that take seconds, first.
+    run cargo fmt --all -- --check
+    run cargo deny --locked --all-features check licenses bans sources
     run cargo install --locked --quiet plughost-cli --version "$plughost_version" --root target/plughost
     # The probe, which has every feature: every format and every check.
     probe="plugframe Probe"
@@ -222,9 +225,6 @@ IFS=$old_ifs
 # The editor without egui's fonts, as a plugin that sets its own builds it.
 run cargo clippy --package plugframe-ui --no-default-features --all-targets --locked -- -D warnings
 run cargo test --workspace --locked
-run cargo fmt --all -- --check
 run cargo clippy --workspace --all-targets --locked -- -D warnings
 export RUSTDOCFLAGS='-D warnings'
 run cargo doc --workspace --no-deps --locked
-unset RUSTDOCFLAGS
-run cargo deny --locked --all-features check licenses bans sources
