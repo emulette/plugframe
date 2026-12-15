@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use plugframe::{Settings, state};
+use plugframe::{Parameter, Parameters, Range, Settings, StateKind, state};
 
 const SEEDS_READ: &str = "the parser seeds are in tests/fixtures/seeds";
 const SEED_DECODES: &str = "a state seed decodes";
@@ -56,6 +56,34 @@ fn a_project_s_state_seed_holds_its_parameters_and_the_plugin_s_own_bytes() {
         saved.values(),
         [("gain".to_owned(), -6.0), ("bypass".to_owned(), 0.0)]
     );
+    assert_eq!(saved.plugin(), b"own");
+    assert_eq!(saved.plugin_version(), 0);
+}
+
+#[test]
+fn a_state_without_a_plugin_s_version_is_saved_as_the_project_s_seed_was() {
+    const GAIN: [Parameter; 1] = [Parameter::new(
+        "gain",
+        "Gain",
+        Range::Linear {
+            min: -24.0,
+            max: 12.0,
+        },
+        0.0,
+    )];
+    let parameters = Parameters::new(&GAIN);
+    parameters.set_plain(0usize, -6.0);
+    assert_eq!(
+        state::encode(&parameters, b"own", StateKind::Project),
+        seed("state", "project.bin")
+    );
+}
+
+#[test]
+fn a_versioned_state_seed_holds_the_version_of_the_plugin_s_own_bytes() {
+    let saved = state::decode(&seed("state", "project-versioned.bin")).expect(SEED_DECODES);
+    assert_eq!(saved.values().len(), 2);
+    assert_eq!(saved.plugin_version(), 3);
     assert_eq!(saved.plugin(), b"own");
 }
 

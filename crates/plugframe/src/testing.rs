@@ -520,16 +520,16 @@ impl<P: Plugin> TestHost<P> {
     ///
     /// # Errors
     ///
-    /// An `Err` for bytes that are not a state plugframe saved, or that the plugin's `check_state` refuses, which leaves
-    /// the instance as it was, or the plugin's `Err` from `Plugin::restore`, after the parameters took the state's
-    /// values.
+    /// An `Err` for bytes that are not a state plugframe saved, of a newer `Plugin::STATE_VERSION`, that the plugin's
+    /// `migrate` cannot take to its version or that its `check_state` refuses, which leaves the instance as it was, or
+    /// the plugin's `Err` from `Plugin::restore`, after the parameters took the state's values.
     pub fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
         self.instance.restore(bytes, kind)
     }
 
     /// Takes back a state `save` gave, as `restore` does; what changed: nothing, for bytes that are not a state
-    /// plugframe saved or that the plugin's `check_state` refuses, or the parameters, with what the plugin's `restore`
-    /// gave.
+    /// plugframe saved, of a newer `Plugin::STATE_VERSION`, that the plugin's `migrate` cannot take to its version or
+    /// that its `check_state` refuses, or the parameters, with what the plugin's `restore` gave.
     pub fn take_back(&self, bytes: &[u8], kind: StateKind) -> TakenBack {
         match self.instance.take_back(bytes, kind) {
             Restored::Nothing(error) => TakenBack::Nothing(error),
@@ -574,7 +574,8 @@ pub enum HostEdit {
 #[must_use]
 #[non_exhaustive]
 pub enum TakenBack {
-    /// Not a state plugframe saved, or one the plugin's `check_state` refused, with its error: nothing changed.
+    /// Not a state plugframe saved, one of a newer `Plugin::STATE_VERSION`, one the plugin's `migrate` could not take to
+    /// its version, or one its `check_state` refused, with its error: nothing changed.
     Nothing(PluginError),
     /// The parameters took the state's values, and the plugin's `restore` gave this.
     Parameters(Result<(), PluginError>),
@@ -785,6 +786,7 @@ mod tests {
     use crate::param::Param;
     use crate::parameter::{Automation, Parameter, Range};
     use crate::plugin::{Processor, Setup};
+    use crate::state::StateError;
 
     const PARAMETERS: [Parameter; 2] = [
         Parameter::new("gain", "Gain", Range::Linear { min: 0.0, max: 1.0 }, 1.0),
@@ -1565,6 +1567,125 @@ mod tests {
         assert_eq!(
             restored(&host),
             [(b"mine".to_vec(), StateKind::Project, 0.25)]
+        );
+    }
+
+    /// Saves `v` and its state version, takes the bytes of an earlier version to its own by putting the version they
+    /// came from before them, but for bytes `broken`, checks that it is given its own or migrated bytes alone, and
+    /// notes the bytes of each state it takes back.
+    struct Versioned<const V: u32> {
+        saving: Mutex<Vec<u8>>,
+        restored: Mutex<Vec<Vec<u8>>>,
+    }
+
+    impl<const V: u32> Plugin for Versioned<V> {
+        const NAME: &'static str = "Versioned";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+        const STATE_VERSION: u32 = V;
+        type Processor = Keyed;
+
+        fn new() -> Self {
+            Versioned {
+                saving: Mutex::new(format!("v{V}").into_bytes()),
+                restored: Mutex::default(),
+            }
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Keyed, PluginError> {
+            Ok(Keyed { reduction: 0.0 })
+        }
+
+        fn save(&self, _kind: StateKind) -> Vec<u8> {
+            self.saving.lock().expect(errors::TEST_LOCK).clone()
+        }
+
+        fn migrate(
+            &self,
+            from: u32,
+            bytes: &[u8],
+            _kind: StateKind,
+        ) -> Result<Vec<u8>, PluginError> {
+            if bytes == b"broken" {
+                return Err(errors::TEST_STATE_NOT_MIGRATED.into());
+            }
+            Ok([format!("from {from}: ").as_bytes(), bytes].concat())
+        }
+
+        fn check_state(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+            if bytes.starts_with(b"from ") || bytes == format!("v{V}").as_bytes() {
+                Ok(())
+            } else {
+                Err(errors::TEST_STATE_NOT_MIGRATED.into())
+            }
+        }
+
+        fn restore(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+            self.restored
+                .lock()
+                .expect(errors::TEST_LOCK)
+                .push(bytes.to_vec());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_state_of_an_earlier_version_is_migrated_and_one_of_a_newer_refused() {
+        let unversioned = TestHost::<Versioned<0>>::at_defaults();
+        unversioned.parameters().set_value(GAIN, 0.25);
+        let first = TestHost::<Versioned<1>>::at_defaults().save(StateKind::Project);
+        let host = TestHost::<Versioned<2>>::at_defaults();
+        assert!(
+            host.restore(&unversioned.save(StateKind::Project), StateKind::Project)
+                .is_ok()
+        );
+        assert_eq!(host.parameters().value(GAIN), 0.25);
+        assert!(host.restore(&first, StateKind::Preset).is_ok());
+        assert_eq!(
+            *host.plugin().restored.lock().expect(errors::TEST_LOCK),
+            [b"from 0: v0".to_vec(), b"from 1: v1".to_vec()]
+        );
+        assert!(!host.state_matches(&first, StateKind::Project));
+        *host.plugin().saving.lock().expect(errors::TEST_LOCK) = b"from 1: v1".to_vec();
+        assert!(
+            host.state_matches(&first, StateKind::Project),
+            "the migrated bytes are compared"
+        );
+
+        let newer = TestHost::<Versioned<3>>::at_defaults();
+        newer.parameters().set_value(GAIN, 0.5);
+        let newer = newer.save(StateKind::Project);
+        let TakenBack::Nothing(error) = host.take_back(&newer, StateKind::Project) else {
+            panic!("a newer version's state is refused");
+        };
+        assert_eq!(
+            error.downcast_ref::<StateError>(),
+            Some(&StateError::NewerPluginVersion(3))
+        );
+        assert_eq!(
+            host.parameters().value(GAIN),
+            1.0,
+            "the parameters are left alone"
+        );
+        *unversioned.plugin().saving.lock().expect(errors::TEST_LOCK) = b"broken".to_vec();
+        let broken = unversioned.save(StateKind::Project);
+        assert!(matches!(
+            host.take_back(&broken, StateKind::Project),
+            TakenBack::Nothing(_)
+        ));
+        assert_eq!(host.parameters().value(GAIN), 1.0, "nothing changed");
+        assert_eq!(
+            host.plugin()
+                .restored
+                .lock()
+                .expect(errors::TEST_LOCK)
+                .len(),
+            2
         );
     }
 

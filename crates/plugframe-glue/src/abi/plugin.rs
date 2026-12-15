@@ -821,8 +821,8 @@ pub unsafe extern "C" fn plugframe_bytes_free(bytes: PfBytes) {
     });
 }
 
-/// `plugframe_restore` changed nothing: the bytes are not a state plugframe saved, or the plugin's `check_state`
-/// refused it.
+/// `plugframe_restore` changed nothing: the bytes are not a state plugframe saved, are of a newer version of the
+/// plugin's state, or the plugin's `migrate` or `check_state` refused them.
 pub const PF_RESTORED_NOTHING: u32 = 0;
 /// `plugframe_restore` took back the whole state.
 pub const PF_RESTORED_ALL: u32 = 1;

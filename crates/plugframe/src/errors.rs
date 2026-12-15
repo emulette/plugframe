@@ -14,6 +14,10 @@ pub(crate) const PRESET_STATE_NOT_RESTORED: &str =
     "the factory preset's values were set, but the plugin did not take back its state";
 pub(crate) const STATE_NOT_PLUGFRAME: &str = "not a state plugframe saved";
 pub(crate) const STATE_NEWER_VERSION: &str = "saved in a newer state format";
+pub(crate) const STATE_NEWER_PLUGIN_VERSION: &str =
+    "saved by a newer version of the plugin, whose state version is";
+pub(crate) const STATE_NOT_MIGRATED: &str =
+    "the plugin could not take its state from an older version, which was not restored";
 pub(crate) const STATE_TRUNCATED: &str = "the state ends early";
 pub(crate) const STATE_NOT_COMPRESSED: &str = "not compressed state, or larger than its limit";
 pub(crate) const RING_WRITES_THROUGH: &str = "a new ring has room for every slot";
@@ -54,6 +58,9 @@ pub(crate) const TEST_PANICS: &str = "the test panics";
 pub(crate) const TEST_STATE_REFUSED: &str = "the test plugin takes back no state of its own";
 #[cfg(test)]
 pub(crate) const TEST_STATE_NEWER: &str = "the test plugin takes back no newer version's state";
+#[cfg(test)]
+pub(crate) const TEST_STATE_NOT_MIGRATED: &str =
+    "the test plugin takes no broken state to its version";
 #[cfg(test)]
 pub(crate) const TEST_STATE_DECODES: &str = "the state just encoded decodes";
 #[cfg(test)]

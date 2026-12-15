@@ -95,8 +95,10 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   latency: by a CLAP host as it sets processing up again, by plugframe for VST3 and AU), `Notice::Tail` and
   `Notice::State` (the session shows unsaved changes; not for measurements or the editor's layout, nor within
   `restore`). Each adapter tells its host on the main thread; notices given again before then are told once.
-- **State and presets.** The state is the parameters by id plus `Plugin::save`'s bytes; a restore that fails leaves the
-  parameters at the state's values and tells the host. Factory presets (`Plugin::PRESETS`), each with an id that never
+- **State and presets.** The state is the parameters by id plus `Plugin::save`'s bytes and their version,
+  `Plugin::STATE_VERSION`; bytes of an earlier version reach `check_state` and `restore` through `Plugin::migrate`, and a
+  state of a newer version is refused. A restore that fails leaves the parameters at the state's values and tells the
+  host. Factory presets (`Plugin::PRESETS`), each with an id that never
   changes, which a CLAP host keeps as its load key, appear as VST3 programs, a CLAP preset-discovery provider, AU
   factory presets and `EditorContext::apply_preset`. Pro Tools keeps one state for a session and a .tfx preset, so
   `restore` gets a project's bytes as `StateKind::Preset`.

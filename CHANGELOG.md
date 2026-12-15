@@ -9,6 +9,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Plugin::STATE_VERSION` versions the bytes `Plugin::save` gives, and `Plugin::migrate` takes the bytes of an earlier version to the plugin's own before `check_state`, `restore` and `state_matches` see them, on every path that takes a state back. A state of a higher version than the plugin's, saved by a newer version of it, is refused with `state::StateError::NewerPluginVersion`. A plugin that leaves the version at 0 saves the state it did; one that raises it saves a state of a new format version, which `state::decode` reads with `Saved::plugin_version` and plugframe 0.3.3 and earlier refuse.
 - `Parameter::choices` gives the labels of a `Range::Choice` or a `Range::SlottedChoice`, and `None` for another range: a menu of a slotted choice's choices made from it lists them alone, where one made from `bounds` listed the last again for each slot left.
 
 ### Changed

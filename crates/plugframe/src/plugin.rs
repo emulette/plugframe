@@ -198,6 +198,11 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// none. CLAP hosts are not told that the plugin plays a key again on its channel before its note ends: a host that
     /// offers such overlapping notes plays the key as one note.
     const VOICES: u32 = 0;
+    /// The version of the bytes `save` gives, which plugframe saves with them: a plugin raises it when it changes how
+    /// it lays them out, and `migrate` takes the bytes of an earlier version to this one. 0 by default, a state of which
+    /// plugframe saves as it did before there was a version. A state saved with a higher version, by a newer version of
+    /// the plugin, is refused (`state::StateError::NewerPluginVersion`).
+    const STATE_VERSION: u32 = 0;
 
     /// The processor the audio thread runs.
     type Processor: Processor;
@@ -312,6 +317,23 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// preset is not applied.
     fn check_state(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
         Ok(())
+    }
+
+    /// The bytes `save` gave when `STATE_VERSION` was `from`, lower than it is now, as the plugin lays them out now,
+    /// for `kind`. plugframe asks it on every path that takes a saved state back, before `check_state`, and hands what
+    /// it gives to `check_state`, `restore` and `state_matches` in place of `bytes`, with the same `kind`. By default,
+    /// `bytes` as they are.
+    ///
+    /// The bytes come as `restore` gets them: an AAX plugin's .tfx preset is a project's bytes, which come as
+    /// `StateKind::Preset` to be restored and as `StateKind::Project` to be compared, so a plugin whose preset bytes
+    /// are laid out apart from a project's takes either here.
+    ///
+    /// # Errors
+    ///
+    /// An `Err` for bytes the plugin cannot take to the version it is now: the instance is left as it is, as for bytes
+    /// `check_state` refuses, and the host is told the restore failed.
+    fn migrate(&self, _from: u32, bytes: &[u8], _kind: StateKind) -> Result<Vec<u8>, PluginError> {
+        Ok(bytes.to_vec())
     }
 
     /// The bytes the factory preset at `preset`, an index into `PRESETS`, keeps beside its parameters' values, as its

@@ -1,7 +1,9 @@
 //! The state plugframe saves for a host: the parameters' plain values by id, and the plugin's own bytes.
 //!
 //! The format, little-endian: the magic `PFST`, the format version (`u16`), the count of parameters (`u32`), each
-//! parameter's id (`u16` length, UTF-8 bytes) and plain value (`f64`), then the plugin's bytes (`u32` length, bytes).
+//! parameter's id (`u16` length, UTF-8 bytes) and plain value (`f64`), then, from format version 2, the version of the
+//! plugin's bytes (`u32`, `Plugin::STATE_VERSION`), then the plugin's bytes (`u32` length, bytes). A state whose
+//! plugin's bytes are of version 0 is written in format version 1, without it, as before there was one.
 //! Restoring keeps the parameters a state does not name at their defaults and skips the ids it does not know, so that
 //! a plugin may add and remove parameters between versions.
 //!
@@ -16,7 +18,9 @@ use crate::parameters::Parameters;
 use crate::plugin::StateKind;
 
 const MAGIC: &[u8; 4] = b"PFST";
-const VERSION: u16 = 1;
+/// The format version of a state whose plugin's bytes are of version 0, which has no field for it.
+const UNVERSIONED: u16 = 1;
+const VERSION: u16 = 2;
 
 /// A state that is not one plugframe saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +34,8 @@ pub enum StateError {
     Truncated,
     /// Not bytes `compress` made, or more than the limit once decompressed.
     NotCompressed,
+    /// The plugin's bytes are of a newer version (`Plugin::STATE_VERSION`) than the plugin taking them back.
+    NewerPluginVersion(u32),
 }
 
 impl fmt::Display for StateError {
@@ -41,6 +47,9 @@ impl fmt::Display for StateError {
             }
             StateError::Truncated => f.write_str(errors::STATE_TRUNCATED),
             StateError::NotCompressed => f.write_str(errors::STATE_NOT_COMPRESSED),
+            StateError::NewerPluginVersion(version) => {
+                write!(f, "{}: {version}", errors::STATE_NEWER_PLUGIN_VERSION)
+            }
         }
     }
 }
@@ -52,12 +61,18 @@ impl std::error::Error for StateError {}
 pub struct Saved {
     pub(crate) values: Vec<(String, f64)>,
     pub(crate) plugin: Vec<u8>,
+    pub(crate) plugin_version: u32,
 }
 
 impl Saved {
-    /// A state giving each parameter of `values` its plain value, by id, with the plugin's own bytes `plugin`.
+    /// A state giving each parameter of `values` its plain value, by id, with the plugin's own bytes `plugin`, of
+    /// version 0.
     pub const fn new(values: Vec<(String, f64)>, plugin: Vec<u8>) -> Self {
-        Self { values, plugin }
+        Self {
+            values,
+            plugin,
+            plugin_version: 0,
+        }
     }
 
     /// Each parameter's id and plain value, as saved.
@@ -70,7 +85,13 @@ impl Saved {
         self.plugin.as_slice()
     }
 
-    /// Each parameter's id and plain value, and what the plugin kept beside them, taken from the state.
+    /// The version of the plugin's bytes, `Plugin::STATE_VERSION` as it was when they were saved.
+    pub const fn plugin_version(&self) -> u32 {
+        self.plugin_version
+    }
+
+    /// Each parameter's id and plain value, and what the plugin kept beside them, taken from the state; the version of
+    /// the plugin's bytes is `plugin_version`'s.
     pub fn into_parts(self) -> (Vec<(String, f64)>, Vec<u8>) {
         (self.values, self.plugin)
     }
@@ -88,11 +109,27 @@ pub(crate) fn kept(
     })
 }
 
-/// The state of `kind` of `parameters` and the plugin's own `plugin` bytes.
+/// The state of `kind` of `parameters` and the plugin's own `plugin` bytes, of version 0: bytes of another version, as
+/// `Saved::plugin_version` gives it, are only written by the instance, which saves its plugin's `STATE_VERSION`.
 pub fn encode(parameters: &Parameters, plugin: &[u8], kind: StateKind) -> Vec<u8> {
+    encode_versioned(parameters, plugin, 0, kind)
+}
+
+/// The state of `kind` of `parameters` and the plugin's own `plugin` bytes, of version `plugin_version`.
+pub(crate) fn encode_versioned(
+    parameters: &Parameters,
+    plugin: &[u8],
+    plugin_version: u32,
+    kind: StateKind,
+) -> Vec<u8> {
+    let version = if plugin_version == 0 {
+        UNVERSIONED
+    } else {
+        VERSION
+    };
     let mut bytes = Vec::new();
     bytes.extend_from_slice(MAGIC);
-    bytes.extend_from_slice(&VERSION.to_le_bytes());
+    bytes.extend_from_slice(&version.to_le_bytes());
     bytes.extend_from_slice(&(kept(parameters, kind).count() as u32).to_le_bytes());
     for (index, parameter) in kept(parameters, kind) {
         let id = parameter.id.as_bytes();
@@ -100,12 +137,15 @@ pub fn encode(parameters: &Parameters, plugin: &[u8], kind: StateKind) -> Vec<u8
         bytes.extend_from_slice(id);
         bytes.extend_from_slice(&parameters.plain(index).to_le_bytes());
     }
+    if version > UNVERSIONED {
+        bytes.extend_from_slice(&plugin_version.to_le_bytes());
+    }
     bytes.extend_from_slice(&(plugin.len() as u32).to_le_bytes());
     bytes.extend_from_slice(plugin);
     bytes
 }
 
-/// Reads a state `encode` made.
+/// Reads a state plugframe saved, of any `Plugin::STATE_VERSION`.
 ///
 /// # Errors
 ///
@@ -129,9 +169,18 @@ pub fn decode(bytes: &[u8]) -> Result<Saved, StateError> {
         let value = f64::from_le_bytes(reader.array()?);
         values.push((id, value));
     }
+    let plugin_version = if version > UNVERSIONED {
+        u32::from_le_bytes(reader.array()?)
+    } else {
+        0
+    };
     let length = u32::from_le_bytes(reader.array()?) as usize;
     let plugin = reader.take(length)?.to_vec();
-    Ok(Saved { values, plugin })
+    Ok(Saved {
+        values,
+        plugin,
+        plugin_version,
+    })
 }
 
 /// `bytes` zlib-compressed at `level`, from 0 (stored) to 10, for a plugin whose own state is large, as a meter's
@@ -226,6 +275,23 @@ mod tests {
         assert_eq!(restored.plain(0usize), -6.0);
         assert_eq!(restored.plain(1usize), 1.0);
         assert_eq!(saved.plugin, b"own");
+    }
+
+    #[test]
+    fn a_plugin_s_version_comes_back_and_version_0_keeps_the_first_format() {
+        let parameters = Parameters::new(&LIST);
+        let unversioned = encode(&parameters, b"own", StateKind::Project);
+        assert_eq!(unversioned[4..6], UNVERSIONED.to_le_bytes());
+        let saved = decode(&encode_versioned(
+            &parameters,
+            b"own",
+            3,
+            StateKind::Project,
+        ))
+        .expect(errors::TEST_STATE_DECODES);
+        assert_eq!(saved.plugin_version(), 3);
+        assert_eq!(saved.plugin(), b"own");
+        assert_eq!(saved.values().len(), 3);
     }
 
     #[test]

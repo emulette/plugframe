@@ -214,7 +214,8 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   hears about its latency and tail, AudioSuite's render included. A plugin whose own state changes its latency, its
   tail or its settings tells the host from any thread, and the session shows unsaved changes.
 - **Presets and state.** Factory presets show in VST3, CLAP and AU preset menus; the editor can offer user presets and
-  A/B. A session saved with an older version of the plugin restores the parameters it knows.
+  A/B. A session saved with an older version of the plugin restores the parameters it knows, and the plugin's own state
+  comes through its `migrate` when it raised `STATE_VERSION` since.
 - **Permissive license.** MIT OR Apache-2.0, as are the [`vst3`](https://crates.io/crates/vst3) and
   [clack](https://github.com/prokopyl/clack) bindings it builds on.
 

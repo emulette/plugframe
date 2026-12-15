@@ -339,8 +339,8 @@ void plugframe_timer_stop(PfTimer* timer);
 
 PfBytes plugframe_save(const PfPlugin* plugin, bool preset);
 void plugframe_bytes_free(PfBytes bytes);
-/// What plugframe_restore changed: nothing, the bytes not a state plugframe saved or one the plugin's check_state
-/// refused; the whole state; or the parameters alone, the plugin not taking back its own part. Unless nothing, the glue tells its host the parameters' values;
+/// What plugframe_restore changed: nothing, the bytes not a state plugframe saved, of a newer version of the plugin's
+/// state, or one the plugin's migrate or check_state refused; the whole state; or the parameters alone, the plugin not taking back its own part. Unless nothing, the glue tells its host the parameters' values;
 /// unless all, it reports an error.
 const uint32_t PF_RESTORED_NOTHING = 0;
 const uint32_t PF_RESTORED_ALL = 1;

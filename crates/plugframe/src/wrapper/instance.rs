@@ -1,6 +1,8 @@
 //! One instance as every format adapter holds it: the plugin, its parameters' values, what the host set processing up
 //! with, and the latency the host was last told.
 
+use std::borrow::Cow;
+use std::cmp;
 use std::rc::Rc;
 #[cfg(test)]
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -16,7 +18,7 @@ use crate::notifier::{HostNotifier, Notices};
 use crate::parameters::{self, Parameters};
 use crate::plugin::{Plugin, PluginError, Role, StateKind, Tail};
 use crate::preset::{self, FactoryPresets};
-use crate::state;
+use crate::state::{self, Saved, StateError};
 use crate::wrapper::setup::{Bus, Configured, Prepared, Processing};
 use crate::wrapper::shape;
 
@@ -27,7 +29,8 @@ pub type Active<P> = Bypassable<<P as Plugin>::Processor>;
 #[derive(Debug)]
 #[must_use]
 pub enum Restored {
-    /// Not a state plugframe saved, or one the plugin's `check_state` refused, with its error: nothing changed.
+    /// Not a state plugframe saved, one of a newer `Plugin::STATE_VERSION`, one the plugin's `migrate` could not take to
+    /// its version, or one its `check_state` refused, with its error: nothing changed.
     Nothing(PluginError),
     /// The parameters took the state's values, and the plugin's `restore` gave this: a format adapter tells the host
     /// the new values either way, and reports an error to it.
@@ -356,7 +359,31 @@ impl<P: Plugin> Instance<P> {
 
     /// The state to save for `kind`.
     pub fn save(&self, kind: StateKind) -> Vec<u8> {
-        state::encode(&self.parameters, &self.plugin.save(kind), kind)
+        state::encode_versioned(
+            &self.parameters,
+            &self.plugin.save(kind),
+            P::STATE_VERSION,
+            kind,
+        )
+    }
+
+    /// The plugin's bytes of `saved`, a state of `kind`, as the plugin lays them out now: those of an earlier
+    /// `Plugin::STATE_VERSION` through its `migrate`.
+    fn plugin_bytes<'a>(
+        &self,
+        saved: &'a Saved,
+        kind: StateKind,
+    ) -> Result<Cow<'a, [u8]>, PluginError> {
+        match saved.plugin_version().cmp(&P::STATE_VERSION) {
+            cmp::Ordering::Equal => Ok(Cow::Borrowed(saved.plugin())),
+            cmp::Ordering::Greater => {
+                Err(StateError::NewerPluginVersion(saved.plugin_version()).into())
+            }
+            cmp::Ordering::Less => self
+                .plugin
+                .migrate(saved.plugin_version(), saved.plugin(), kind)
+                .map(Cow::Owned),
+        }
     }
 
     /// Takes back a saved state; an `Err` from the plugin's `restore` leaves the parameters at the state's values, which
@@ -364,9 +391,9 @@ impl<P: Plugin> Instance<P> {
     ///
     /// # Errors
     ///
-    /// An `Err` for bytes that are not a state plugframe saved, or that the plugin's `check_state` refuses, which leaves
-    /// the instance as it was, or the plugin's `Err` from `Plugin::restore`, after the parameters took the state's
-    /// values.
+    /// An `Err` for bytes that are not a state plugframe saved, of a newer `Plugin::STATE_VERSION`, that the plugin's
+    /// `migrate` cannot take to its version or that its `check_state` refuses, which leaves the instance as it was, or
+    /// the plugin's `Err` from `Plugin::restore`, after the parameters took the state's values.
     pub fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
         match self.take_back(bytes, kind) {
             Restored::Nothing(error) => Err(error),
@@ -385,7 +412,19 @@ impl<P: Plugin> Instance<P> {
                 return Restored::Nothing(error.into());
             }
         };
-        if let Err(error) = self.plugin.check_state(&saved.plugin, kind) {
+        let plugin = match self.plugin_bytes(&saved, kind) {
+            Ok(plugin) => plugin,
+            Err(error) => {
+                let prefix = if error.is::<StateError>() {
+                    errors::STATE_NOT_RESTORED
+                } else {
+                    errors::STATE_NOT_MIGRATED
+                };
+                log::warn!("{prefix}: {error}");
+                return Restored::Nothing(error);
+            }
+        };
+        if let Err(error) = self.plugin.check_state(&plugin, kind) {
             log::warn!("{}: {error}", errors::STATE_REFUSED);
             return Restored::Nothing(error);
         }
@@ -393,7 +432,7 @@ impl<P: Plugin> Instance<P> {
             self.edits.supersede(index);
         }
         state::apply(&saved, &self.parameters, kind);
-        Restored::Parameters(self.plugin.restore(&saved.plugin, kind))
+        Restored::Parameters(self.plugin.restore(&plugin, kind))
     }
 
     /// Sets the parameters to the factory preset at `index`, with the bytes the plugin's `preset_state` gives it beside
@@ -425,7 +464,9 @@ impl<P: Plugin> Instance<P> {
     pub fn matches_as_preset(&self, bytes: &[u8]) -> bool {
         state::decode(bytes).is_ok_and(|saved| {
             state::matches(&saved, &self.parameters, StateKind::Preset)
-                && self.plugin.state_matches(&saved.plugin, StateKind::Project)
+                && self
+                    .plugin_bytes(&saved, StateKind::Project)
+                    .is_ok_and(|plugin| self.plugin.state_matches(&plugin, StateKind::Project))
         })
     }
 
@@ -434,7 +475,9 @@ impl<P: Plugin> Instance<P> {
     pub fn state_matches(&self, bytes: &[u8], kind: StateKind) -> bool {
         state::decode(bytes).is_ok_and(|saved| {
             state::matches(&saved, &self.parameters, kind)
-                && self.plugin.state_matches(&saved.plugin, kind)
+                && self
+                    .plugin_bytes(&saved, kind)
+                    .is_ok_and(|plugin| self.plugin.state_matches(&plugin, kind))
         })
     }
 }
