@@ -21,6 +21,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `ring::Writer::write` is `#[must_use]`: a call that leaves out whether the block fit, and so drops a block that did not without a word, warns.
 
+### Fixed
+
+- `plugframe-ui`: `dialogs::save_path` adds its `extension` to a name without it, in the macOS save panel and the Windows save dialog alike, and so asks before replacing the file of that name. It returned the name as typed, so a caller that added the extension after saved over a file of that name without asking. A path it returns ends in the extension; a caller that adds the extension only when the path lacks it needs no change, and one that adds it always now adds it twice. On macOS the panel saves no other type: a suggested name that ends in another type's extension, as `x.txt`, is offered with this one in its place.
+
 ## [0.3.3] - 2026-12-15
 
 ### Changed

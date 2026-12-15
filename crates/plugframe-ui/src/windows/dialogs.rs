@@ -50,7 +50,8 @@ impl Drop for Com {
 
 /// Asks in a save dialog opened on `folder`, or where the system last saved without one, titled `message`, its button
 /// `prompt`, its type box showing files of `extension` by the system's name for them, named as `suggested` at first,
-/// and returns the path chosen as the user typed it: the dialog does not add `extension` to a name without it.
+/// and returns the path chosen. The dialog adds `extension` to a name without it and asks before replacing the file of
+/// the name it adds it to. An empty `extension` saves any name as typed.
 pub fn save_path(
     folder: Option<&Path>,
     suggested: &str,
@@ -77,6 +78,10 @@ pub fn save_path(
                 pszSpec: PCWSTR(type_pattern.as_ptr()),
             }])
             .ok()?;
+        // The dialog checks for and asks before replacing the file of the name it saves: with the extension it adds.
+        if !extension.is_empty() {
+            dialog.SetDefaultExtension(&HSTRING::from(extension)).ok()?;
+        }
         dialog.SetFileName(&HSTRING::from(suggested)).ok()?;
         dialog
             .SetOptions(dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM)

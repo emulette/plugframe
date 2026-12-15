@@ -9,12 +9,15 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSAlert, NSModalResponseOK, NSOpenPanel, NSSavePanel, NSWorkspace};
 use objc2_foundation::{NSArray, NSFileManager, NSString, NSURL};
+use objc2_uniform_type_identifiers::UTType;
 
 use super::errors;
 
 /// Asks in a save panel opened on `folder`, or where the system last saved without one, saying `message`, its button
-/// `prompt`, for a file named as `suggested` at first, and returns the path chosen. The panel shows no type of file, as
-/// Windows' dialog does from `_extension`.
+/// `prompt`, for a file of `extension` named as `suggested` at first, and returns the path chosen, which ends in
+/// `extension`. The panel saves no other type: it adds `extension` to a name without it, a `suggested` name of another
+/// type's extension taking this one in its place, and asks before replacing the file of the name it saves. An empty
+/// `extension` saves any name as typed.
 ///
 /// # Panics
 ///
@@ -22,7 +25,7 @@ use super::errors;
 pub fn save_path(
     folder: Option<&Path>,
     suggested: &str,
-    _extension: &str,
+    extension: &str,
     message: &str,
     prompt: &str,
 ) -> Option<PathBuf> {
@@ -35,6 +38,15 @@ pub fn save_path(
     panel.setMessage(Some(&NSString::from_str(message)));
     panel.setPrompt(Some(&NSString::from_str(prompt)));
     panel.setCanCreateDirectories(true);
+    // The panel checks for and asks before replacing the file of the name it saves: with the extension, which the
+    // panel adds as the type's.
+    if let Some(kind) = (!extension.is_empty())
+        .then(|| UTType::typeWithFilenameExtension(&NSString::from_str(extension)))
+        .flatten()
+    {
+        panel.setAllowedContentTypes(&NSArray::from_retained_slice(&[kind]));
+        panel.setAllowsOtherFileTypes(false);
+    }
     if panel.runModal() != NSModalResponseOK {
         return None;
     }
