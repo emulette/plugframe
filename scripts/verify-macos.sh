@@ -4,6 +4,7 @@
 # examples' VST3, CLAP and AU bundles, runs the format validators on the probes' and `plughost check` on all of them,
 # checks the exports, local symbols and paths of their binaries, builds the editor without egui's fonts, then every test,
 # Clippy and documentation check. Stops at the first failure, and at a warning of `plughost check`.
+# `scripts/packages.txt` lists the packages and what is done with each.
 #
 # The format validators take the probes, each of which takes its own path through the formats, an effect's with every
 # feature, an instrument's, a MIDI effect's and a MIDI-controlled effect's, and leave out the examples and the
@@ -95,58 +96,72 @@ hygienic() {
         exports "$bundle" _GetPluginFactory _bundleEntry _bundleExit _clap_entry
         no_paths "$bundle"
     done
-    if [ "${2-}" != --no-au ]; then
-        exports "target/bundles/$name.component" _PF_AUFactory
-        no_paths "target/bundles/$name.component"
+    exports "target/bundles/$name.component" _PF_AUFactory
+    no_paths "target/bundles/$name.component"
+}
+# Calls `$1` with the package, the bundles' name and the words of each line of scripts/packages.txt.
+each_package() {
+    while IFS=: read -r package name words <&3; do
+        case "$package" in
+            "" | "#"*) continue ;;
+        esac
+        "$1" "$package" "$name" " $words "
+    done 3< scripts/packages.txt
+}
+has() {
+    case "$1" in
+        *" $2 "*) return 0 ;;
+    esac
+    return 1
+}
+probe() {
+    has "$3" probe || return 0
+    run cargo run --locked --package cargo-plugframe -- bundle --package "$1"
+    run cargo run --locked --package cargo-plugframe -- validate --package "$1"
+    run cargo run --locked --package cargo-plugframe -- au --package "$1"
+    run cargo run --locked --package cargo-plugframe -- validate-au --package "$1"
+    check "target/bundles/$2.vst3"
+    check "target/bundles/$2.clap"
+    if has "$3" aumi; then
+        echo "plughost check asks a MIDI processor (aumi) for a main audio input, which it lacks: skipping $2's AU"
+    else
+        check "target/bundles/$2.component"
     fi
+    hygienic "$2"
+}
+aax() {
+    has "$3" aax || return 0
+    run cargo run --locked --package cargo-plugframe -- aax --package "$1"
+}
+# The examples' VST3, CLAP and AU bundles, checked, or with --examples the examples' and the templates' validated.
+example() {
+    if has "$3" template; then
+        $examples_only || return 0
+    elif ! has "$3" example; then
+        return 0
+    fi
+    run cargo run --locked --package cargo-plugframe -- bundle --package "$1"
+    run cargo run --locked --package cargo-plugframe -- au --package "$1"
+    if $examples_only; then
+        run cargo run --locked --package cargo-plugframe -- validate --package "$1"
+        run cargo run --locked --package cargo-plugframe -- validate-au --package "$1"
+        return 0
+    fi
+    check "target/bundles/$2.vst3"
+    check "target/bundles/$2.clap"
+    has "$3" aumi || check "target/bundles/$2.component"
+    hygienic "$2"
 }
 if ! $examples_only; then
     # The checks that take seconds, first.
     run cargo fmt --all -- --check
     run cargo deny --locked --all-features check licenses bans sources
     run cargo install --locked --quiet plughost-cli --version "$plughost_version" --root target/plughost
-    # The probe, which has every feature: every format and every check.
-    probe="plugframe Probe"
-    run cargo run --locked --package cargo-plugframe -- bundle --package plugframe-probe
-    run cargo run --locked --package cargo-plugframe -- validate --package plugframe-probe
-    check "target/bundles/$probe.vst3"
-    check "target/bundles/$probe.clap"
-    run cargo run --locked --package cargo-plugframe -- au --package plugframe-probe
-    run cargo run --locked --package cargo-plugframe -- validate-au --package plugframe-probe
-    check "target/bundles/$probe.component"
-    hygienic "$probe"
-    # The MIDI effect, instrument and MIDI-controlled effect probes, each package and its bundles' name.
-    for other in \
-        "plugframe-probe-midi:plugframe Probe MIDI" \
-        "plugframe-probe-instrument:plugframe Probe Instrument" \
-        "plugframe-probe-wide:plugframe Probe Wide"; do
-        package=${other%%:*}
-        name=${other#*:}
-        run cargo run --locked --package cargo-plugframe -- bundle --package "$package"
-        run cargo run --locked --package cargo-plugframe -- validate --package "$package"
-        run cargo run --locked --package cargo-plugframe -- au --package "$package"
-        run cargo run --locked --package cargo-plugframe -- validate-au --package "$package"
-        check "target/bundles/$name.vst3"
-        check "target/bundles/$name.clap"
-        if [ "$package" = plugframe-probe-midi ]; then
-            echo "plughost check asks a MIDI processor (aumi) for a main audio input, which it lacks: skipping its AU"
-        else
-            check "target/bundles/$name.component"
-        fi
-        hygienic "$name"
-    done
+    each_package probe
     # The AAX SDK is the developer's own download from Avid; without it the AAX builds are left out.
     if [ -n "${AAX_SDK_DIR:-}" ]; then
         rm -rf target/bundles/*.aaxplugin
-        run cargo run --locked --package cargo-plugframe -- aax --package plugframe-probe
-        run cargo run --locked --package cargo-plugframe -- aax --package plugframe-probe-midi
-        run cargo run --locked --package cargo-plugframe -- aax --package plugframe-probe-instrument
-        run cargo run --locked --package cargo-plugframe -- aax --package plugframe-probe-wide
-        run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-analysis
-        run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-ducker
-        run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-lookahead
-        run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-synth
-        run cargo run --locked --package cargo-plugframe -- aax --package plugframe-example-chords
+        each_package aax
         echo "> the exports and paths of the AAX binaries"
         for bundle in target/bundles/*.aaxplugin; do
             exports "$bundle" _ACFCanUnloadNow _ACFGetClassFactory _ACFGetSDKVersion _ACFRegisterComponent \
@@ -157,52 +172,10 @@ if ! $examples_only; then
         echo "AAX_SDK_DIR is unset: skipping the AAX builds"
     fi
 fi
-# The examples and the templates, each package and its bundles' name: their VST3 and CLAP bundles, which the examples'
-# own tests load, and their AU, of the kind each manifest names, checked, the templates' left out, or with --examples
-# validated.
-for example in \
-    "plugframe-example-gain:plugframe Gain" \
-    "plugframe-example-meter:plugframe Meter" \
-    "plugframe-example-lookahead:plugframe Lookahead" \
-    "plugframe-example-analysis:plugframe Clips" \
-    "plugframe-example-ducker:plugframe Ducker" \
-    "plugframe-example-presets:plugframe Presets" \
-    "plugframe-example-window:plugframe Window" \
-    "plugframe-example-synth:plugframe Synth" \
-    "plugframe-template:My Effect" \
-    "plugframe-template-instrument:My Instrument"; do
-    package=${example%%:*}
-    name=${example#*:}
-    case "$package" in
-        plugframe-template*) $examples_only || continue ;;
-    esac
-    run cargo run --locked --package cargo-plugframe -- bundle --package "$package"
-    if $examples_only; then
-        run cargo run --locked --package cargo-plugframe -- validate --package "$package"
-        run cargo run --locked --package cargo-plugframe -- au --package "$package"
-        run cargo run --locked --package cargo-plugframe -- validate-au --package "$package"
-    else
-        check "target/bundles/$name.vst3"
-        check "target/bundles/$name.clap"
-        run cargo run --locked --package cargo-plugframe -- au --package "$package"
-        check "target/bundles/$name.component"
-    fi
-    hygienic "$name"
-done
-# The MIDI effect: its VST3 and CLAP bundles, which its own tests load with the synth's and `plughost check` checks by
-# the events they send, or with --examples those and its AU, a MIDI processor, validated.
-run cargo run --locked --package cargo-plugframe -- bundle --package plugframe-example-chords
-if ! $examples_only; then
-    check "target/bundles/plugframe Chords.vst3"
-    check "target/bundles/plugframe Chords.clap"
-fi
+each_package example
 if $examples_only; then
-    run cargo run --locked --package cargo-plugframe -- validate --package plugframe-example-chords
-    run cargo run --locked --package cargo-plugframe -- au --package plugframe-example-chords
-    run cargo run --locked --package cargo-plugframe -- validate-au --package plugframe-example-chords
     exit 0
 fi
-hygienic "plugframe Chords" --no-au
 # A release build of an example's bundles, AAX among them given the SDK, as a plugin ships them.
 run cargo run --locked --package cargo-plugframe -- bundle --release --package plugframe-example-gain
 run cargo run --locked --package cargo-plugframe -- au --release --package plugframe-example-gain

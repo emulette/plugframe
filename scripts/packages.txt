@@ -1,0 +1,23 @@
+# The packages whose bundles the verify scripts and the packaged crates' check build, one a line: the package, its
+# bundles' name and, separated by colons, the words that say what is done with it.
+#
+#   probe     the format validators run on its bundles on every run
+#   example   the format validators run on its bundles with --examples alone
+#   template  built with --examples alone, and by the packaged crates' check
+#   aax       its AAX is built, given the AAX SDK
+#   aumi      its AU is a MIDI processor, which plughost check does not load: it asks for a main audio input
+plugframe-probe:plugframe Probe:probe aax
+plugframe-probe-midi:plugframe Probe MIDI:probe aax aumi
+plugframe-probe-instrument:plugframe Probe Instrument:probe aax
+plugframe-probe-wide:plugframe Probe Wide:probe aax
+plugframe-example-gain:plugframe Gain:example
+plugframe-example-meter:plugframe Meter:example
+plugframe-example-lookahead:plugframe Lookahead:example aax
+plugframe-example-analysis:plugframe Clips:example aax
+plugframe-example-ducker:plugframe Ducker:example aax
+plugframe-example-presets:plugframe Presets:example
+plugframe-example-window:plugframe Window:example
+plugframe-example-synth:plugframe Synth:example aax
+plugframe-example-chords:plugframe Chords:example aax aumi
+plugframe-template:My Effect:template
+plugframe-template-instrument:My Instrument:template

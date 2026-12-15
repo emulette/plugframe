@@ -19,38 +19,24 @@ function Invoke-Step {
 
 Push-Location $root
 try {
-    # The packages whose bundles the tests load, or with -Examples are validated, the templates' only then.
-    $packages = @(
-        'plugframe-probe',
-        'plugframe-probe-midi',
-        'plugframe-probe-instrument',
-        'plugframe-probe-wide',
-        'plugframe-example-gain',
-        'plugframe-example-meter',
-        'plugframe-example-lookahead',
-        'plugframe-example-analysis',
-        'plugframe-example-ducker',
-        'plugframe-example-presets',
-        'plugframe-example-window',
-        'plugframe-example-synth',
-        'plugframe-example-chords',
-        'plugframe-template',
-        'plugframe-template-instrument'
-    )
+    # The packages and what is done with each, as scripts/packages.txt lists them: the templates' bundles are built
+    # with -Examples alone.
+    $packages = Get-Content 'scripts/packages.txt' | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object {
+        $package, $null, $words = $_ -split ':', 3
+        [pscustomobject]@{ Package = $package; Words = -split $words }
+    }
     if ($Examples) {
         foreach ($package in $packages) {
-            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package)
-            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'validate', '--package', $package)
+            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package.Package)
+            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'validate', '--package', $package.Package)
         }
         exit 0
     }
     # The plughost the bundle tests use; its helpers must be of the same version.
     $plughostVersion = '0.4.0'
     Invoke-Step 'cargo' @('install', '--locked', '--quiet', 'plughost-cli', '--version', $plughostVersion, '--root', 'target/plughost')
-    foreach ($package in $packages) {
-        if ($package -notlike 'plugframe-template*') {
-            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package)
-        }
+    foreach ($package in ($packages | Where-Object { $_.Words -notcontains 'template' })) {
+        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package.Package)
     }
     # The library each VST3 and CLAP bundle holds exports the formats' entry points alone, as dumpbin, of Visual
     # Studio's C++ tools, lists them.
@@ -68,15 +54,9 @@ try {
     }
     # The AAX SDK is the developer's own download from Avid; without it the AAX builds are left out.
     if ($env:AAX_SDK_DIR) {
-        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-probe')
-        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-probe-midi')
-        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-probe-instrument')
-        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-probe-wide')
-        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-analysis')
-        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-ducker')
-        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-lookahead')
-        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-synth')
-        Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', 'plugframe-example-chords')
+        foreach ($package in ($packages | Where-Object { $_.Words -contains 'aax' })) {
+            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'aax', '--package', $package.Package)
+        }
     } else {
         Write-Output 'AAX_SDK_DIR is unset: skipping the AAX builds'
     }

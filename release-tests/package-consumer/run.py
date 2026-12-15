@@ -24,9 +24,19 @@ MACOS = sys.platform == "darwin"
 EXE = ".exe" if os.name == "nt" else ""
 # The plughost the verify scripts and the templates' CI install.
 PLUGHOST_VERSION = "0.4.0"
-# The templates, each its folder and its bundles' name.
-EFFECT = ("template", "My Effect")
-INSTRUMENT = ("template-instrument", "My Instrument")
+
+
+def templates() -> list[tuple[str, str]]:
+    """The templates, as `scripts/packages.txt` lists them: each its folder, the package's name after `plugframe-`, and
+    its bundles' name."""
+    listed = []
+    for line in (ROOT / "scripts" / "packages.txt").read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        package, name, words = line.split(":", 2)
+        if "template" in words.split():
+            listed.append((package.removeprefix("plugframe-"), name))
+    return listed
 
 
 def run(command: list[str], cwd: Path, env: dict[str, str] | None = None) -> None:
@@ -110,7 +120,7 @@ def packaged() -> None:
         if line.startswith("channel")
     )
     env = dict(tools_env(tools), RUSTUP_TOOLCHAIN=toolchain)
-    for template, name in (EFFECT, INSTRUMENT):
+    for template, name in templates():
         project = make_project(template, f"={release}", unpacked)
         run(["cargo", "plugframe", "bundle"], project, env)
         bundles = project / "target" / "bundles"
