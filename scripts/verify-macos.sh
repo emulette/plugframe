@@ -29,8 +29,9 @@ run() {
 # The plughost the bundle tests use; its helpers must be of the same version.
 plughost_version=0.4.0
 plughost=target/plughost/bin/plughost
+# A warning on plugframe's own bundles, as output that goes on after the tail the plugin reports, is a defect.
 check() {
-    run python3 scripts/plughost_check.py "$plughost" "$@"
+    run "$plughost" check --strict "$@"
 }
 # The binaries of a plugin's bundles as `cargo plugframe` builds them: the VST3 and CLAP binary exports the formats'
 # entry points alone, the AU's its factory alone and the AAX's the ACF entry points alone, and no string of theirs
