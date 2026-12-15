@@ -6,7 +6,7 @@ of the user's own, and how a setting of the view stays out of all of them. It as
 [`examples/gain`](../gain/README.md) and does not repeat it.
 
 Code: [`src/lib.rs`](src/lib.rs) and [`src/editor.rs`](src/editor.rs). Bundle tests: [`tests/it`](tests/it).
-Integration test: [`tests/default.rs`](tests/default.rs).
+Integration tests: [`tests/sound.rs`](tests/sound.rs) and [`tests/default.rs`](tests/default.rs).
 
 ## 1. Factory presets
 
@@ -115,8 +115,8 @@ cargo plugframe validate -p plugframe-example-presets    # Steinberg's validator
 cargo test -p plugframe-example-presets                  # the tests, once the bundles are built
 ```
 
-The bundle tests in `tests/it` load the bundles with plughost: a hot input stays below full scale, no mix passes the
-input, and the state a host saves as a preset or as the project brings the sound back, the preset's without the view
-setting where the host says it is a preset. `tests/default.rs` checks with `plugframe::testing::TestHost` that a new
-instance starts from a `Default.preset` in a home folder of the test's own; it is alone in its file because it sets the
-process's environment.
+The bundle tests in `tests/it` load the bundles with plughost: the state a host saves as a preset or as the project
+brings the sound back, the preset's without the view setting where the host says it is a preset. `tests/sound.rs`
+checks with `plugframe::testing::TestHost` that a hot input stays below full scale and that no mix passes the input.
+`tests/default.rs` checks that a new instance starts from a `Default.preset` in a home folder of the test's own; it is
+alone in its file because it sets the process's environment.
