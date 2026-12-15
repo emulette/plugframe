@@ -9,7 +9,7 @@ use plugframe_probe::{
 use plugframe_test_host::errors;
 use plugframe_test_host::plughost::Layout;
 use plugframe_test_host::{
-    Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, eventually, skip, state,
+    BLOCK, Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, eventually, skip, state,
 };
 
 use crate::skipped;
@@ -631,7 +631,7 @@ fn told_nothing_yet(plugin: &mut Hosted) {
 
 /// The probe with Measure on, the host told of the latency its processor measured: Measure on, it measures as it
 /// processes, and tells the host on the audio thread; the host hears of it on its main thread, between its requests.
-/// The input played until then.
+/// The input to play next.
 fn measured(format: Format) -> (Hosted, Vec<f32>) {
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     // Before Measure is on: for a CLAP plugin the host learns of a latency by playing a frame, which Measure measures.
@@ -639,7 +639,9 @@ fn measured(format: Format) -> (Hosted, Vec<f32>) {
     let measure = parameter(MEASURE);
     plugin.set(measure.numeric_id(), 1.0);
     let input = ramp();
-    plugin.play(&input);
+    // One block, which measures: a CLAP host that hears of the latency before a next block refuses to process it until
+    // the plugin is prepared again, as `latency_told` asks.
+    plugin.play(&input[..BLOCK]);
     eventually("the host is told of the measured latency", || {
         plugin.latency_told().then_some(())
     });
