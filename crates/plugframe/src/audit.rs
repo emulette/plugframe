@@ -17,20 +17,19 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 thread_local! {
     static COUNTING: Cell<bool> = const { Cell::new(false) };
+    // Each thread's own, so that threads counting at the same time, as tests do, do not count each other's calls.
+    static CALLS: Cell<u64> = const { Cell::new(0) };
 }
-
-static CALLS: AtomicU64 = AtomicU64::new(0);
 
 /// The system allocator, counting the calls made on a thread while it is counting.
 pub struct CountingAllocator;
 
 fn count() {
     if COUNTING.get() {
-        CALLS.fetch_add(1, Ordering::Relaxed);
+        CALLS.set(CALLS.get() + 1);
     }
 }
 
@@ -64,9 +63,9 @@ unsafe impl GlobalAlloc for CountingAllocator {
 /// The allocations, reallocations and frees `run` makes on this thread, while [`CountingAllocator`] is the global
 /// allocator.
 pub fn allocator_calls(run: impl FnOnce()) -> u64 {
-    let before = CALLS.load(Ordering::Relaxed);
+    let before = CALLS.get();
     COUNTING.set(true);
     run();
     COUNTING.set(false);
-    CALLS.load(Ordering::Relaxed) - before
+    CALLS.get() - before
 }

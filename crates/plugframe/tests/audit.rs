@@ -228,3 +228,27 @@ fn parameter_edits_allocate_nothing() {
     assert_eq!(calls, 0);
     assert_eq!(wakes.load(Ordering::Relaxed), 100);
 }
+
+#[test]
+fn another_thread_counting_at_the_same_time_is_not_counted() {
+    // The other thread waits to be told to go, allocates while it counts, and says it is done, while this thread
+    // counts too: each counts its own calls alone. Waiting allocates nothing.
+    static STEP: AtomicU32 = AtomicU32::new(0);
+    let other = std::thread::spawn(|| {
+        audit::allocator_calls(|| {
+            while STEP.load(Ordering::Acquire) == 0 {
+                std::hint::spin_loop();
+            }
+            drop(std::hint::black_box(vec![0u8; 16]));
+            STEP.store(2, Ordering::Release);
+        })
+    });
+    let here = audit::allocator_calls(|| {
+        STEP.store(1, Ordering::Release);
+        while STEP.load(Ordering::Acquire) != 2 {
+            std::hint::spin_loop();
+        }
+    });
+    assert_eq!(here, 0);
+    assert_eq!(other.join().expect("the other thread counts"), 2);
+}

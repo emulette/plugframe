@@ -11,6 +11,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The templates' CI runs on pushes to `main` and on pull requests, no longer twice for a pull request's branch, and keeps the format validators `cargo plugframe validate` builds between runs. The instrument template uses the effect template's workflow, which its start guide copies in.
 
+### Fixed
+
+- `audit::allocator_calls` counts the calls made on its own thread alone, as it says. Tests that counted at the same time on other threads, as `cargo test` runs them, added their calls to it.
+
 ## [0.3.2] - 2026-12-14
 
 ### Added
