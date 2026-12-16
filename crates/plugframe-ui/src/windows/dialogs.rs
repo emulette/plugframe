@@ -15,10 +15,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
     FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOS_ALLOWMULTISELECT,
-    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog,
-    IFileDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName,
-    SHFILEINFOW, SHFILEOPSTRUCTW, SHFileOperationW, SHGFI_TYPENAME, SHGFI_USEFILEATTRIBUTES,
-    SHGetFileInfoW, SIGDN_FILESYSPATH, ShellExecuteW,
+    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FOS_STRICTFILETYPES, FileOpenDialog,
+    FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog, IShellItem,
+    SHCreateItemFromParsingName, SHFILEINFOW, SHFILEOPSTRUCTW, SHFileOperationW, SHGFI_TYPENAME,
+    SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW, SIGDN_FILESYSPATH, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW, SW_SHOWNORMAL};
 use windows::core::{HSTRING, Interface, PCWSTR, w};
@@ -50,8 +50,10 @@ impl Drop for Com {
 
 /// Asks in a save dialog opened on `folder`, or where the system last saved without one, titled `message`, its button
 /// `prompt`, its type box showing files of `extension` by the system's name for them, named as `suggested` at first,
-/// and returns the path chosen. The dialog adds `extension` to a name without it and asks before replacing the file of
-/// the name it adds it to. An empty `extension` saves any name as typed.
+/// and returns the path chosen, which ends in `extension`. The dialog adds `extension` to a name without it, one that
+/// ends in another type's extension included, and asks before replacing the file of the name it saves. An `extension` of
+/// more than one part, as `tar.gz`, is not added to a name that ends in an extension Windows knows. An empty `extension`
+/// saves any name as typed.
 pub fn save_path(
     folder: Option<&Path>,
     suggested: &str,
@@ -78,14 +80,18 @@ pub fn save_path(
                 pszSpec: PCWSTR(type_pattern.as_ptr()),
             }])
             .ok()?;
+        let mut options = dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM;
         // The dialog checks for and asks before replacing the file of the name it saves: with the extension it adds.
         if !extension.is_empty() {
             dialog.SetDefaultExtension(&HSTRING::from(extension)).ok()?;
         }
+        // Only with strict types does it add it to a name that ends in an extension Windows knows, as `x.txt`. They
+        // compare a name's last part alone, and would add an extension of more parts to a name that has it.
+        if !extension.is_empty() && !extension.contains('.') {
+            options |= FOS_STRICTFILETYPES;
+        }
         dialog.SetFileName(&HSTRING::from(suggested)).ok()?;
-        dialog
-            .SetOptions(dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM)
-            .ok()?;
+        dialog.SetOptions(options).ok()?;
         chosen_path(&dialog.cast().ok()?, message, prompt)
     }
 }
