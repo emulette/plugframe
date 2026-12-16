@@ -9,15 +9,15 @@ use std::slice;
 use std::sync::atomic::Ordering;
 
 use plugframe::wrapper::MAX_CHANNELS;
-use plugframe::{Buses, Transport, panics};
+use plugframe::{Buses, Layout, Transport, panics};
 
 use super::layout;
 use super::plugin::{PfPlugin, glued};
 use crate::glued::Glued;
 
 /// How the glue reads the clip a render processes: `read` writes up to `frames` frames from `location`, in frames from
-/// the clip's start, into each of `channels` pointers, and returns how many it wrote: fewer, or none, past the clip's
-/// end.
+/// the clip's start, into each of `channels` pointers, and as many of the key's, at the same location, to `key` where
+/// it is not null, and returns how many it wrote: fewer, or none, past the clip's end.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PfClipReader {
@@ -29,6 +29,7 @@ pub struct PfClipReader {
         location: i64,
         frames: u32,
         channels: *const *mut f32,
+        key: *mut f32,
     ) -> u32,
 }
 
@@ -53,10 +54,11 @@ pub unsafe extern "C" fn plugframe_render_begin(
         // SAFETY: the caller passes a live instance.
         let (instance, glued) = unsafe { (&*plugin, glued(plugin)) };
         let prepared = layout::layout(layout).is_some_and(|layout| {
+            // Pro Tools gives an AudioSuite render's key in mono, as an insert's.
             glued.prepare(
                 sample_rate,
                 Buses::effect(layout),
-                None,
+                glued.sidechain().then_some(Layout::Mono),
                 max_frames as usize,
             )
         });
@@ -70,7 +72,8 @@ pub unsafe extern "C" fn plugframe_render_begin(
 
 /// Renders the window of `frames` frames at `location` of the clip, in frames from its start, into `outputs`: the
 /// processor's output for them, read from `reader` as far ahead as its latency; the clip's first frames, as many, go to
-/// the processor before the first window's. Past the clip's end the processor is given silence. Whether it rendered:
+/// the processor before the first window's. Past the clip's end the processor is given silence. With `keyed`, the
+/// reader gives the key too, which the processor reads as the block's key, in step with the clip. Whether it rendered:
 /// not for `channels` other than the layout's `plugframe_render_begin` set up, which writes nothing. Without `outputs`
 /// or `frames` it writes nothing, and returns true.
 ///
@@ -84,6 +87,7 @@ pub unsafe extern "C" fn plugframe_render(
     reader: PfClipReader,
     outputs: *const *mut f32,
     channels: u32,
+    keyed: bool,
     location: i64,
     frames: u32,
 ) -> bool {
@@ -117,6 +121,7 @@ pub unsafe extern "C" fn plugframe_render(
                     glued,
                     reader,
                     pointers,
+                    keyed,
                     latency - i64::from(unprimed),
                     part as usize,
                 )
@@ -124,13 +129,23 @@ pub unsafe extern "C" fn plugframe_render(
             instance.unprimed.store(unprimed - part, Ordering::Relaxed);
         }
         // SAFETY: each output holds `frames` writable samples.
-        unsafe { window(glued, reader, pointers, location + latency, frames as usize) };
+        unsafe {
+            window(
+                glued,
+                reader,
+                pointers,
+                keyed,
+                location + latency,
+                frames as usize,
+            )
+        };
         true
     })
 }
 
-/// Reads `frames` frames of the clip from `location` into `outputs`, silence past what the reader gave, and processes
-/// them in place.
+/// Reads `frames` frames of the clip from `location` into `outputs`, and with `keyed` the key's into a block's key,
+/// silence past what the reader gave, and processes them in place. An offline render, so the key's buffer is made for
+/// the window.
 ///
 /// # Safety
 ///
@@ -139,16 +154,35 @@ unsafe fn window(
     glued: &dyn Glued,
     reader: PfClipReader,
     outputs: &[*mut f32],
+    keyed: bool,
     location: i64,
     frames: usize,
 ) {
-    let read = ((reader.read)(reader.context, location, frames as u32, outputs.as_ptr()) as usize)
+    let mut key = if keyed { vec![0.0; frames] } else { Vec::new() };
+    let key_pointer = if keyed {
+        key.as_mut_ptr()
+    } else {
+        ptr::null_mut()
+    };
+    let read = ((reader.read)(
+        reader.context,
+        location,
+        frames as u32,
+        outputs.as_ptr(),
+        key_pointer,
+    ) as usize)
         .min(frames);
+    if let Some(past) = key.get_mut(read..) {
+        past.fill(0.0);
+    }
     let mut buffers: [&mut [f32]; MAX_CHANNELS] = std::array::from_fn(|_| <&mut [f32]>::default());
     for (buffer, &output) in buffers.iter_mut().zip(outputs) {
         // SAFETY: the caller passes `frames` writable samples, which nothing else refers to while the slice lives.
         *buffer = unsafe { slice::from_raw_parts_mut(output, frames) };
         buffer[read..].fill(0.0);
+    }
+    if keyed {
+        glued.hold_key(Some(&[&key[..]]));
     }
     // A clip has no playback: its transport says nothing.
     glued.process(frames, &mut buffers[..outputs.len()], Transport::default());
@@ -175,6 +209,7 @@ mod tests {
         location: i64,
         frames: u32,
         channels: *const *mut f32,
+        _key: *mut f32,
     ) -> u32 {
         CLIP_FRAMES.with(|clip| {
             let clip = clip.borrow();
@@ -214,6 +249,7 @@ mod tests {
                         reader,
                         [window.as_mut_ptr()].as_ptr(),
                         1,
+                        false,
                         location as i64,
                         WINDOW as u32,
                     ));
@@ -228,6 +264,115 @@ mod tests {
         const { assert!(LATENCY > WINDOW) };
         assert_eq!(rendered[..CLIP], clip[..]);
         assert!(rendered[CLIP..].iter().all(|&sample| sample == 0.0));
+    }
+
+    /// The key the keyed test reads: each frame its number from 1, negated.
+    fn key_at(location: usize) -> f32 {
+        -((location + 1) as f32)
+    }
+
+    extern "C" fn read_keyed(
+        context: *mut c_void,
+        location: i64,
+        frames: u32,
+        channels: *const *mut f32,
+        key: *mut f32,
+    ) -> u32 {
+        let read = read(context, location, frames, channels, ptr::null_mut());
+        if !key.is_null() {
+            // SAFETY: the render passes a key of `frames` writable samples.
+            let key = unsafe { slice::from_raw_parts_mut(key, frames as usize) };
+            for (frame, sample) in key.iter_mut().enumerate().take(read as usize) {
+                *sample = key_at(location as usize + frame);
+            }
+        }
+        read
+    }
+
+    /// Writes the key over its output, delayed by the latency as the bypass delays the input.
+    struct KeyEchoing(Vec<f32>);
+
+    impl plugframe::Processor for KeyEchoing {
+        fn process(&mut self, block: &mut plugframe::Block<'_, '_>) {
+            let key = block.key().map(|key| key[0].to_vec());
+            for (frame, sample) in block.channels()[0].iter_mut().enumerate() {
+                self.0.push(key.as_ref().map_or(0.0, |key| key[frame]));
+                *sample = if self.0.len() > LATENCY {
+                    self.0[self.0.len() - 1 - LATENCY]
+                } else {
+                    0.0
+                };
+            }
+        }
+
+        fn reset(&mut self) {
+            self.0.clear();
+        }
+    }
+
+    struct Keyed;
+
+    impl plugframe::Plugin for Keyed {
+        const NAME: &'static str = "Keyed";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [plugframe::Parameter] = &[];
+        const SIDECHAIN: bool = true;
+        type Processor = KeyEchoing;
+
+        fn new() -> Self {
+            Keyed
+        }
+
+        fn processor(
+            &self,
+            _setup: &plugframe::Setup,
+            _parameters: &plugframe::Parameters,
+        ) -> Result<KeyEchoing, plugframe::PluginError> {
+            Ok(KeyEchoing(Vec::new()))
+        }
+
+        fn latency(&self, _setup: &plugframe::Setup, _parameters: &plugframe::Parameters) -> u32 {
+            LATENCY as u32
+        }
+    }
+
+    #[test]
+    fn a_keyed_render_gives_the_processor_the_key_in_step_with_the_clip() {
+        let reader = PfClipReader {
+            context: ptr::null_mut(),
+            read: read_keyed,
+        };
+        let mut rendered = Vec::new();
+        let mut window = [0.0f32; WINDOW];
+        // SAFETY: as above.
+        unsafe {
+            let plugin = new::<Keyed>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(plugframe_render_begin(
+                plugin,
+                48_000.0,
+                plugframe_layout_of(plugin, 1),
+                WINDOW as u32
+            ));
+            for location in (0..CLIP).step_by(WINDOW) {
+                assert!(plugframe_render(
+                    plugin,
+                    reader,
+                    [window.as_mut_ptr()].as_ptr(),
+                    1,
+                    true,
+                    location as i64,
+                    WINDOW as u32,
+                ));
+                rendered.extend_from_slice(&window);
+            }
+            plugframe_free(plugin);
+        }
+        // The key at each frame of the clip, aligned as the clip is, and silence past its end.
+        for (frame, &sample) in rendered.iter().enumerate() {
+            let expected = if frame < CLIP { key_at(frame) } else { 0.0 };
+            assert_eq!(sample, expected, "frame {frame}");
+        }
     }
 
     #[test]
@@ -252,6 +397,7 @@ mod tests {
                 reader,
                 [left.as_mut_ptr(), right.as_mut_ptr()].as_ptr(),
                 2,
+                false,
                 0,
                 WINDOW as u32,
             ));
@@ -260,6 +406,7 @@ mod tests {
                 reader,
                 [].as_ptr(),
                 0,
+                false,
                 0,
                 WINDOW as u32
             ));

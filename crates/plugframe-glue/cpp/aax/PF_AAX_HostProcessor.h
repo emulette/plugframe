@@ -48,8 +48,9 @@ private:
 	bool AnalysisPlugin() const;
 	/// The layout of the plugin's input stem, and in order, its channels' order; PF_LAYOUT_NONE for none.
 	uint32_t StemLayout(uint32_t* order) const;
-	/// The clip as the Rust side reads it: the host's audio from the timeline, through the render's input buffers.
-	static uint32_t Read(void* context, int64_t location, uint32_t frames, float* const* channels);
+	/// The clip as the Rust side reads it: the host's audio from the timeline, through the render's input buffers, and
+	/// the key's, where key is not null.
+	static uint32_t Read(void* context, int64_t location, uint32_t frames, float* const* channels, float* key);
 
 	/// The clip under way is analysed: it began in the plugin.
 	bool mAnalysing = false;
@@ -62,4 +63,6 @@ private:
 	const float* const* mInputs = nullptr;
 	int32_t mInputCount = 0;
 	int32_t mChannels = 0;
+	/// The index among the input buffers of the key the user routes, -1 for none.
+	int32_t mKey = -1;
 };

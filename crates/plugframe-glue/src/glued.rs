@@ -28,6 +28,8 @@ pub(crate) trait Glued {
         key: Option<Layout>,
         max_frames: usize,
     ) -> bool;
+    /// Whether the plugin has a key input (`Plugin::SIDECHAIN`).
+    fn sidechain(&self) -> bool;
     /// The main output's layout, mono for a plugin without audio: the plugin's default until processing is set up in
     /// another.
     fn layout(&self) -> Layout;
@@ -70,6 +72,8 @@ pub(crate) trait Glued {
     /// while the processing is not active, leaving `channels` as they are, or is being set up or reset, making them
     /// silence.
     fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport) -> bool;
+    /// On the audio thread: holds the key's channels `key` for the next `process`, as `AudioSlot::hold_key` does.
+    fn hold_key(&self, key: Option<&[&[f32]]>);
     /// On the audio thread: processes a block of `frames` frames of the host's `buffers`, its key and an input apart
     /// from the outputs (`input_apart`) among them, in spans of up to the most frames processing was set up for, as
     /// `AudioSlot::process_host` does; whether it did, which it does not while the processing is not active, the
@@ -276,6 +280,14 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn take_events_held(&self) -> bool {
         self.events_held.swap(false, Ordering::Relaxed)
+    }
+
+    fn sidechain(&self) -> bool {
+        P::SIDECHAIN
+    }
+
+    fn hold_key(&self, key: Option<&[&[f32]]>) {
+        self.audio.hold_key(key);
     }
 
     fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport) -> bool {

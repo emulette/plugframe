@@ -297,7 +297,7 @@ public:
 		, mAuxInputLayouts(AuxLayouts(true))
 		, mAuxOutputLayouts(AuxLayouts(false))
 	{
-		plugframe_glue_abi_15();
+		plugframe_glue_abi_16();
 		// The host fails to open the unit, rather than stopping, when the plugin panicked as it was made, or is another
 		// kind of plugin than the bundle.
 		ausdk::ThrowExceptionIf(mPlugin == nullptr, kAudioUnitErr_FailedInitialization);

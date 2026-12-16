@@ -94,7 +94,7 @@ AAX_Result PF_AAX_HostProcessor::PostAnalyze()
 	return AAX_SUCCESS;
 }
 
-AAX_Result PF_AAX_HostProcessor::PreRender(int32_t inAudioInCount, int32_t /*iAudioOutCount*/, int32_t iWindowSize)
+AAX_Result PF_AAX_HostProcessor::PreRender(int32_t /*inAudioInCount*/, int32_t iAudioOutCount, int32_t iWindowSize)
 {
 	const PfPlugin* const plugin = Plugin();
 	if (!plugin)
@@ -106,8 +106,9 @@ AAX_Result PF_AAX_HostProcessor::PreRender(int32_t inAudioInCount, int32_t /*iAu
 	// From the first clip the host renders through it, the instance leaves the processing to the host processor.
 	if (AAX_IEffectParameters* const parameters = GetEffectParameters())
 		parameters->SetCustomData(cPF_HostRendersDataID, 0, nullptr);
-	// Each clip, and each loop of a preview, from a fresh processor, in blocks as long as the host's windows.
-	if (!plugframe_render_begin(plugin, sampleRate, ClipLayout(plugin, inAudioInCount),
+	// Each clip, and each loop of a preview, from a fresh processor, in blocks as long as the host's windows. The clip
+	// has as many channels as the outputs: the inputs may have the key besides.
+	if (!plugframe_render_begin(plugin, sampleRate, ClipLayout(plugin, iAudioOutCount),
 	                            static_cast<uint32_t>(iWindowSize > 0 ? iWindowSize : 1)))
 		return AAX_ERROR_INVALID_ARGUMENT;
 	return AAX_SUCCESS;
@@ -143,7 +144,8 @@ int64_t PF_AAX_HostProcessor::ClipTail(const PfPlugin* plugin, AAX_CSampleRate s
 	return plugframe_tail_at(plugin, sampleRate, StemLayout(order.data()));
 }
 
-uint32_t PF_AAX_HostProcessor::Read(void* context, int64_t location, uint32_t frames, float* const* channels)
+uint32_t PF_AAX_HostProcessor::Read(void* context, int64_t location, uint32_t frames, float* const* channels,
+                                    float* key)
 {
 	auto* const self = static_cast<PF_AAX_HostProcessor*>(context);
 	const int64_t left = self->GetInputRange() - location;
@@ -156,6 +158,8 @@ uint32_t PF_AAX_HostProcessor::Read(void* context, int64_t location, uint32_t fr
 	for (int32_t channel = 0; channel < self->mChannels; channel++)
 		std::memcpy(channels[channel], self->mInputs[self->mOrder[static_cast<size_t>(channel)]],
 		            sizeof(float) * static_cast<size_t>(read));
+	if (key && self->mKey >= 0)
+		std::memcpy(key, self->mInputs[self->mKey], sizeof(float) * static_cast<size_t>(read));
 	return static_cast<uint32_t>(read);
 }
 
@@ -163,10 +167,12 @@ AAX_Result PF_AAX_HostProcessor::RenderAudio(const float* const inAudioIns[], in
                                              float* const iAudioOuts[], int32_t iAudioOutCount, int32_t* ioWindowSize)
 {
 	// The outputs are taken in the order of the inputs' layout: as many of each, which the render checks is the
-	// layout's.
-	if (inAudioInCount != iAudioOutCount || inAudioInCount < 0 || inAudioInCount > static_cast<int32_t>(PF_MAX_CHANNELS))
+	// layout's. The inputs may have the key besides, past the clip's channels, as on the insert.
+	if (inAudioInCount < iAudioOutCount || iAudioOutCount < 0 || iAudioOutCount > static_cast<int32_t>(PF_MAX_CHANNELS))
 		return AAX_ERROR_INVALID_ARGUMENT;
-	const int32_t channels = inAudioInCount;
+	const int32_t channels = iAudioOutCount;
+	const int32_t key = plugframe_sidechain() && !AnalysisPlugin() ? GetSideChainInputNum() : -1;
+	mKey = key >= channels && key < inAudioInCount && inAudioIns[key] ? key : -1;
 	const PfPlugin* const plugin = Plugin();
 	if (!plugin)
 		return AAX_ERROR_NULL_OBJECT;
@@ -179,7 +185,8 @@ AAX_Result PF_AAX_HostProcessor::RenderAudio(const float* const inAudioIns[], in
 	// Past the input's range the reader gives silence, for the tail: the range is the selection's without handles, and
 	// has the handles' audio in it with them.
 	if (!plugframe_render(plugin, PfClipReader{ this, &PF_AAX_HostProcessor::Read }, outputs.data(),
-	                      static_cast<uint32_t>(channels), GetLocation(), static_cast<uint32_t>(*ioWindowSize)))
+	                      static_cast<uint32_t>(channels), mKey >= 0, GetLocation(),
+	                      static_cast<uint32_t>(*ioWindowSize)))
 		return AAX_ERROR_INVALID_ARGUMENT;
 	return AAX_SUCCESS;
 }

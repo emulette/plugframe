@@ -110,7 +110,7 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_15();
+void plugframe_glue_abi_16();
 
 /// The kind of plugin a bundle is built as, which plugframe_new takes: an effect, an effect that takes notes and MIDI,
 /// an instrument, and a MIDI effect.
@@ -387,18 +387,19 @@ void plugframe_analysis_end_run(const PfPlugin* plugin);
 /// clip's start, into each of channels, and returns how many it wrote: fewer, or none, past the clip's end.
 struct PfClipReader {
 	void* context;
-	uint32_t (*read)(void* context, int64_t location, uint32_t frames, float* const* channels);
+	uint32_t (*read)(void* context, int64_t location, uint32_t frames, float* const* channels, float* key);
 };
 /// An AudioSuite render through the processing, as each AudioSuite plugin, the processing one and the analysis one,
 /// runs it: before each clip, plugframe_render_begin with its layout, which sets processing up afresh as
 /// plugframe_prepare does and returns whether the plugin can run so; then plugframe_render for each window of the clip,
 /// at its location in frames from the clip's start, which writes the processor's output for it, aligned: the processor
-/// reads ahead of the window by its latency. The reader and the outputs have the channels in plugframe's order.
+/// reads ahead of the window by its latency. The reader and the outputs have the channels in plugframe's order. With
+/// keyed, the reader gives the key too, which the processor reads as its block's key, in step with the clip.
 /// plugframe_render returns whether it rendered: not for channels other than the layout's, which it writes nothing to;
 /// without outputs or frames it writes nothing, and returns true.
 bool plugframe_render_begin(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t max_frames);
 bool plugframe_render(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels,
-                      int64_t location, uint32_t frames);
+                      bool keyed, int64_t location, uint32_t frames);
 
 /// Whether the plugin has an editor, which it makes the first time; on the host's main thread.
 bool plugframe_has_editor(const PfPlugin* plugin);
