@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
-#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -112,16 +110,6 @@ AAX_Result PF_AAX_HostProcessor::PreRender(int32_t inAudioInCount, int32_t /*iAu
 	if (!plugframe_render_begin(plugin, sampleRate, ClipLayout(plugin, inAudioInCount),
 	                            static_cast<uint32_t>(iWindowSize > 0 ? iWindowSize : 1)))
 		return AAX_ERROR_INVALID_ARGUMENT;
-	mRendered = false;
-	mLocationOffset = 0;
-	char message[256];
-	std::snprintf(message, sizeof message,
-	              "PreRender: channels %d, window %d, input range %lld, src %lld..%lld, dst %lld..%lld, output range %lld",
-	              inAudioInCount, iWindowSize, static_cast<long long>(GetInputRange()),
-	              static_cast<long long>(GetSrcStart()), static_cast<long long>(GetSrcEnd()),
-	              static_cast<long long>(GetDstStart()), static_cast<long long>(GetDstEnd()),
-	              static_cast<long long>(GetOutputRange()));
-	SpikeLog(message);
 	return AAX_SUCCESS;
 }
 
@@ -137,39 +125,7 @@ AAX_Result PF_AAX_HostProcessor::TranslateOutputBounds(int64_t iSrcStart, int64_
 	const int64_t tail = ClipTail(plugin, sampleRate);
 	if (tail > 0)
 		oDstEnd = iSrcEnd + tail;
-	const int64_t head = ClipHead(plugin, sampleRate);
-	if (head > 0)
-		oDstStart = iSrcStart - head;
-	char message[200];
-	std::snprintf(message, sizeof message, "TranslateOutputBounds: src %lld..%lld, dst %lld..%lld (head %lld, tail %lld)",
-	              static_cast<long long>(iSrcStart), static_cast<long long>(iSrcEnd),
-	              static_cast<long long>(oDstStart), static_cast<long long>(oDstEnd), static_cast<long long>(head),
-	              static_cast<long long>(tail));
-	SpikeLog(message);
 	return AAX_SUCCESS;
-}
-
-void PF_AAX_HostProcessor::SpikeLog(const char* message) const
-{
-	AAX_CString effect;
-	if (Controller()->GetEffectID(&effect) != AAX_SUCCESS)
-		effect = AAX_CString("?");
-	char line[320];
-	std::snprintf(line, sizeof line, "%s: %s", effect.Get(), message);
-	plugframe_spike_log(line);
-}
-
-int64_t PF_AAX_HostProcessor::ClipHead(const PfPlugin* plugin, AAX_CSampleRate sampleRate) const
-{
-	if (AnalysisPlugin())
-	{
-		int64_t longest = 0;
-		for (const uint32_t layout : PF_AAX_Layouts())
-			longest = std::max(longest, plugframe_head_at(plugin, sampleRate, layout));
-		return longest;
-	}
-	std::array<uint32_t, PF_MAX_CHANNELS> order{};
-	return plugframe_head_at(plugin, sampleRate, StemLayout(order.data()));
 }
 
 int64_t PF_AAX_HostProcessor::ClipTail(const PfPlugin* plugin, AAX_CSampleRate sampleRate) const
@@ -218,35 +174,9 @@ AAX_Result PF_AAX_HostProcessor::RenderAudio(const float* const inAudioIns[], in
 	std::array<float*, PF_MAX_CHANNELS> outputs{};
 	for (int32_t channel = 0; channel < channels; channel++)
 		outputs[static_cast<size_t>(channel)] = iAudioOuts[mOrder[static_cast<size_t>(channel)]];
-	if (!mRendered)
-	{
-		// Spike: the first window is at the output's start, whatever GetLocation() counts from; what comes before the
-		// selection, if the host gives any, is logged and not rendered.
-		mRendered = true;
-		mLocationOffset = GetDstStart() - GetLocation();
-		char message[256];
-		std::snprintf(message, sizeof message, "first RenderAudio: GetLocation %lld, GetDstStart %lld, offset %lld",
-		              static_cast<long long>(GetLocation()), static_cast<long long>(GetDstStart()),
-		              static_cast<long long>(mLocationOffset));
-		SpikeLog(message);
-		if (GetDstStart() < 0 && channels > 0)
-		{
-			int32_t ahead = static_cast<int32_t>(std::min<int64_t>(-GetDstStart(), *ioWindowSize));
-			const AAX_Result result = GetAudio(inAudioIns, inAudioInCount, GetDstStart(), &ahead);
-			float peak = 0.0f;
-			for (int32_t channel = 0; result == AAX_SUCCESS && channel < inAudioInCount; channel++)
-				for (int32_t frame = 0; frame < ahead; frame++)
-					peak = std::max(peak, std::fabs(inAudioIns[channel][frame]));
-			std::snprintf(message, sizeof message, "GetAudio ahead of the selection at %lld: result %d, read %d, peak %g",
-			              static_cast<long long>(GetDstStart()), static_cast<int>(result), static_cast<int>(ahead),
-			              static_cast<double>(peak));
-			SpikeLog(message);
-		}
-	}
 	// Past the selection the reader gives silence, not the handle's audio, for the tail.
 	if (!plugframe_render(plugin, PfClipReader{ this, &PF_AAX_HostProcessor::Read }, outputs.data(),
-	                      static_cast<uint32_t>(channels), GetLocation() + mLocationOffset,
-	                      static_cast<uint32_t>(*ioWindowSize)))
+	                      static_cast<uint32_t>(channels), GetLocation(), static_cast<uint32_t>(*ioWindowSize)))
 		return AAX_ERROR_INVALID_ARGUMENT;
 	return AAX_SUCCESS;
 }

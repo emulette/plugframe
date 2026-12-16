@@ -85,8 +85,6 @@ pub struct PfPlugin {
     /// The frames of the clip an AudioSuite render is yet to give the processor ahead of its first window: as many as
     /// its latency. On the render's thread alone.
     pub(crate) unprimed: AtomicU32,
-    /// Spike: how far ahead of the clip the render under way starts, at most the latency. On the render's thread alone.
-    pub(crate) head: AtomicU32,
 }
 
 impl PfPlugin {
@@ -249,7 +247,6 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
             #[cfg(target_os = "macos")]
             gestures: Rc::default(),
             unprimed: AtomicU32::new(0),
-            head: AtomicU32::new(0),
         }))
     })
 }
@@ -948,42 +945,6 @@ pub unsafe extern "C" fn plugframe_tail_at(
         // SAFETY: the caller passes a live instance.
         tail_samples(unsafe { glued(plugin) }.tail_before_set_up(sample_rate, layout))
     })
-}
-
-/// Spike: the head in samples processing set up at `sample_rate` in `layout` would have, before it is, as an AudioSuite
-/// host asks: at most the latency, 0 for no layout.
-///
-/// # Safety
-///
-/// `plugin` is a live instance from `plugframe_new`.
-#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_head_at(
-    plugin: *const PfPlugin,
-    sample_rate: f64,
-    layout: u32,
-) -> i64 {
-    panics::caught(0, || {
-        let Some(layout) = layout::layout(layout) else {
-            return 0;
-        };
-        // SAFETY: the caller passes a live instance.
-        i64::from(unsafe { glued(plugin) }.head_before_set_up(sample_rate, layout))
-    })
-}
-
-/// Spike: logs `message`, a nul-terminated string, as the glue's C++ wrote it; null logs nothing.
-///
-/// # Safety
-///
-/// `message` is null or a nul-terminated string.
-#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_spike_log(message: *const std::ffi::c_char) {
-    if message.is_null() {
-        return;
-    }
-    // SAFETY: the caller passes a nul-terminated string.
-    let message = unsafe { std::ffi::CStr::from_ptr(message) };
-    log::info!("spike: {}", message.to_string_lossy());
 }
 
 /// On the host's main thread: notes the tail now as the one the host is told of; whether it changed, which the glue

@@ -111,9 +111,6 @@ pub(crate) struct Aax {
     /// Whether the page table lays the parameters out by their groups on pages of the sizes control surfaces show, as
     /// the manifest's `group-pages = true` asks; one control a page alone unless it does.
     pub(crate) group_pages: bool,
-    /// Spike: whether the processing AudioSuite plugin renders without handles, as the manifest's
-    /// `disable-handles = true` asks.
-    pub(crate) disable_handles: bool,
 }
 
 /// One layout's ids, as the manifest names the layout.
@@ -265,7 +262,6 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
                     short_names: names(&aax["short-names"]).unwrap_or_default(),
                     multi_mono: multi_mono(&aax["multi-mono"])?,
                     group_pages: group_pages(&aax["group-pages"])?,
-                    disable_handles: aax["disable-handles"].as_bool().unwrap_or(false),
                 })
             }
             _ => None,
@@ -427,7 +423,6 @@ pub(crate) mod tests {
             short_names: Vec::new(),
             multi_mono: true,
             group_pages: false,
-            disable_handles: false,
         }
     }
 

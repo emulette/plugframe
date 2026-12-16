@@ -279,10 +279,6 @@ pub(crate) fn build(
                 "PF_AAX_GROUP_PAGES",
                 if aax.group_pages { "1" } else { "0" },
             ))
-            .arg(define(
-                "PF_AAX_DISABLE_HANDLES",
-                if aax.disable_handles { "1" } else { "0" },
-            ))
             .arg(define("PF_EFFECT_ID", &aax.effect_id))
             .arg(define("PF_ANALYSIS_EFFECT_ID", &aax.analysis_effect_id))
             .arg(define("PF_AAX_SHORT_NAMES_C", &c_strings(&aax.short_names)))
@@ -366,7 +362,6 @@ mod tests {
             short_names: Vec::new(),
             multi_mono: true,
             group_pages: false,
-            disable_handles: false,
         }
     }
 

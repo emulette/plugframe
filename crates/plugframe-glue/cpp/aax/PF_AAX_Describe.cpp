@@ -273,9 +273,6 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 	// AudioSuite instance tells the host no latency, which would have it shift the aligned render again.
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_HostProcessor::Create), kAAX_ProcPtrID_Create_HostProcessor);
 	err = properties->AddProperty(AAX_eProperty_UsesRandomAccess, true);
-#if PF_AAX_DISABLE_HANDLES
-	err = properties->AddProperty(AAX_eProperty_DisableHandles, true);
-#endif
 #endif
 	if (plugframe_sidechain())
 		err = properties->AddProperty(AAX_eProperty_SupportsSideChainInput, true);

@@ -102,8 +102,6 @@ pub(crate) trait Glued {
     fn tail(&self) -> Tail;
     /// The tail offline processing set up at `sample_rate` in `layout` would have, before it is.
     fn tail_before_set_up(&self, sample_rate: f64, layout: Layout) -> Tail;
-    /// Spike: the head offline processing set up at `sample_rate` in `layout` would have, at most its latency.
-    fn head_before_set_up(&self, sample_rate: f64, layout: Layout) -> u32;
     /// On the host's main thread: notes the tail now as the one the host is told of; whether it changed.
     fn update_tail(&self) -> bool;
     /// On the host's main thread: the notices the plugin gave since the last time.
@@ -361,10 +359,6 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn tail_before_set_up(&self, sample_rate: f64, layout: Layout) -> Tail {
         self.instance.tail_before_set_up(sample_rate, layout)
-    }
-
-    fn head_before_set_up(&self, sample_rate: f64, layout: Layout) -> u32 {
-        self.instance.head_before_set_up(sample_rate, layout)
     }
 
     fn update_tail(&self) -> bool {

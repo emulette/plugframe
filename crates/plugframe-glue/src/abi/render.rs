@@ -38,8 +38,6 @@ const _: () = assert!(size_of::<PfClipReader>() == 16 && offset_of!(PfClipReader
 /// A render of a clip in the layout numbered `layout` starts (`plugframe_layout_of` gives a clip's): processing is set
 /// up afresh in it, as `plugframe_prepare` sets it up, and the processor is to be given the clip's first frames, as
 /// many as its latency, before the first window; whether the plugin can run so. Not called during `plugframe_render`.
-/// Spike: with a head (`plugframe_head_at`), the render starts that many frames ahead of the clip, at a negative
-/// location, and the processor is given as many fewer frames ahead.
 ///
 /// # Safety
 ///
@@ -62,18 +60,10 @@ pub unsafe extern "C" fn plugframe_render_begin(
                 max_frames as usize,
             )
         });
-        // The render starts `head` frames ahead of the clip: the processor has heard the clip as far as `latency -
-        // head` by then, and what it says of the frames before is unprimed.
-        let latency = if prepared { glued.latency() } else { 0 };
-        let head = if prepared {
-            layout::layout(layout).map_or(0, |layout| {
-                glued.head_before_set_up(sample_rate, layout).min(latency)
-            })
-        } else {
-            0
-        };
-        instance.head.store(head, Ordering::Relaxed);
-        instance.unprimed.store(latency - head, Ordering::Relaxed);
+        instance.unprimed.store(
+            if prepared { glued.latency() } else { 0 },
+            Ordering::Relaxed,
+        );
         prepared
     })
 }
@@ -108,7 +98,6 @@ pub unsafe extern "C" fn plugframe_render(
             return true;
         }
         let latency = i64::from(glued.latency());
-        let head = i64::from(instance.head.load(Ordering::Relaxed));
         let mut pointers = [ptr::null_mut(); MAX_CHANNELS];
         for (channel, pointer) in pointers.iter_mut().enumerate().take(channels) {
             // SAFETY: the caller passes `channels` pointers.
@@ -128,7 +117,7 @@ pub unsafe extern "C" fn plugframe_render(
                     glued,
                     reader,
                     pointers,
-                    latency - head - i64::from(unprimed),
+                    latency - i64::from(unprimed),
                     part as usize,
                 )
             };
@@ -239,111 +228,6 @@ mod tests {
         const { assert!(LATENCY > WINDOW) };
         assert_eq!(rendered[..CLIP], clip[..]);
         assert!(rendered[CLIP..].iter().all(|&sample| sample == 0.0));
-    }
-
-    /// The test plugin's head, shorter than its latency.
-    const HEAD: usize = 1_500;
-
-    /// Delays its input by the latency and adds the input undelayed at half its level: each sound starts `HEAD`
-    /// frames early, and so does its render.
-    struct Headed;
-
-    impl plugframe::Plugin for Headed {
-        const NAME: &'static str = "Headed";
-        const VENDOR: &'static str = "plugframe";
-        const VERSION: &'static str = "0";
-        const PARAMETERS: &'static [plugframe::Parameter] = &[];
-        type Processor = PreEchoing;
-
-        fn new() -> Self {
-            Headed
-        }
-
-        fn processor(
-            &self,
-            _setup: &plugframe::Setup,
-            _parameters: &plugframe::Parameters,
-        ) -> Result<PreEchoing, plugframe::PluginError> {
-            Ok(PreEchoing)
-        }
-
-        fn latency(&self, _setup: &plugframe::Setup, _parameters: &plugframe::Parameters) -> u32 {
-            LATENCY as u32
-        }
-
-        fn head(&self, _setup: &plugframe::Setup, _parameters: &plugframe::Parameters) -> u32 {
-            HEAD as u32
-        }
-    }
-
-    struct PreEchoing;
-
-    impl plugframe::Processor for PreEchoing {
-        fn process(&mut self, block: &mut plugframe::Block<'_, '_>) {
-            for channel in 0..block.channels().len() {
-                let delayed = block.delayed_input(channel).to_vec();
-                for (sample, delayed) in block.channels()[channel].iter_mut().zip(delayed) {
-                    *sample = delayed + 0.5 * *sample;
-                }
-            }
-        }
-
-        fn reset(&mut self) {}
-    }
-
-    #[test]
-    fn a_render_with_a_head_starts_that_far_ahead_of_the_clip() {
-        let reader = PfClipReader {
-            context: ptr::null_mut(),
-            read,
-        };
-        let mut rendered = Vec::new();
-        let mut window = [0.0f32; WINDOW];
-        // SAFETY: as above.
-        unsafe {
-            let plugin = new::<Headed>(c"test".as_ptr(), PF_KIND_EFFECT);
-            let mono = plugframe_layout_of(plugin, 1);
-            assert_eq!(
-                crate::abi::plugin::plugframe_head_at(plugin, 48_000.0, mono),
-                HEAD as i64
-            );
-            assert!(plugframe_render_begin(
-                plugin,
-                48_000.0,
-                mono,
-                WINDOW as u32
-            ));
-            for location in (-(HEAD as i64)..CLIP as i64).step_by(WINDOW) {
-                assert!(plugframe_render(
-                    plugin,
-                    reader,
-                    [window.as_mut_ptr()].as_ptr(),
-                    1,
-                    location,
-                    WINDOW as u32,
-                ));
-                rendered.extend_from_slice(&window);
-            }
-            plugframe_free(plugin);
-        }
-        // Each rendered frame, from `HEAD` frames ahead of the clip: the clip's frame there and half the frame a
-        // latency later, silence outside the clip.
-        let clip: Vec<f32> = CLIP_FRAMES.with(|clip| clip.borrow().clone());
-        let at = |frame: i64| {
-            usize::try_from(frame)
-                .ok()
-                .and_then(|frame| clip.get(frame))
-                .copied()
-                .unwrap_or(0.0)
-        };
-        for (index, &sample) in rendered.iter().enumerate() {
-            let frame = index as i64 - HEAD as i64;
-            assert_eq!(
-                sample,
-                at(frame) + 0.5 * at(frame + LATENCY as i64),
-                "frame {frame}"
-            );
-        }
     }
 
     #[test]
