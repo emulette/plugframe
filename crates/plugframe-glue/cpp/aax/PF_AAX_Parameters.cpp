@@ -483,9 +483,11 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	{
 		const auto* const state = static_cast<const AAX_TransportStateInfo_V1*>(inNotificationData);
 		mRecording.store(state->mIsRecording != 0, std::memory_order_relaxed);
-		mScrubbing.store(state->mTransportState == AAX_eTransportState_Scrub ||
-		                     state->mTransportState == AAX_eTransportState_Shuttle,
-		                 std::memory_order_relaxed);
+		// As a scrub stops, the host still says for a block or two that it plays at 0: they are the scrub's.
+		if (state->mTransportState != AAX_eTransportState_Stopping)
+			mScrubbing.store(state->mTransportState == AAX_eTransportState_Scrub ||
+			                     state->mTransportState == AAX_eTransportState_Shuttle,
+			                 std::memory_order_relaxed);
 	}
 	// Pro Tools 11.2 and later tell the track's name.
 	if (inNotificationType == AAX_eNotificationEvent_TrackNameChanged && inNotificationData)
