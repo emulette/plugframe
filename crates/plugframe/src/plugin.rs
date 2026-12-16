@@ -206,9 +206,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// offers such overlapping notes plays the key as one note.
     const VOICES: u32 = 0;
     /// The version of the bytes `save` gives, which plugframe saves with them: a plugin raises it when it changes how
-    /// it lays them out, and `migrate` takes the bytes of an earlier version to this one. 0 by default, a state of which
-    /// plugframe saves as it did before there was a version. A state saved with a higher version, by a newer version of
-    /// the plugin, is refused (`state::StateError::NewerPluginVersion`).
+    /// it lays them out, and `migrate` takes the bytes of an earlier version to this one. 0 by default, a state of
+    /// which plugframe saves in a format with no field for the version. A state saved with a higher version, by a newer
+    /// version of the plugin, is refused (`state::StateError::NewerPluginVersion`).
     const STATE_VERSION: u32 = 0;
 
     /// The processor the audio thread runs.
@@ -396,8 +396,9 @@ pub trait Processor: Send + 'static {
     fn reset(&mut self);
 
     /// How far the processor lowered the gain over the block it last processed, at most, in decibels: 0 for none, 6 for a
-    /// gain 6 dB down. Read after each block, on the audio thread, for a plugin with `Plugin::GAIN_REDUCTION_METER`; a
-    /// block split at the host's automation gives the most of its parts. 0 by default.
+    /// gain 6 dB down. Read on the audio thread after each part of a block processed unbypassed, and shown by the host
+    /// for a plugin with `Plugin::GAIN_REDUCTION_METER`; a block split at the host's automation gives the most of its
+    /// parts. 0 by default.
     fn gain_reduction(&self) -> f32 {
         0.0
     }

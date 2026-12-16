@@ -1,8 +1,8 @@
 //! The C ABI that the Audio Unit and AAX C++ glue links against, and that glue's sources, which build a plugin of every
 //! kind (an effect, a MIDI-controlled effect, an instrument or a MIDI effect) as an AU v2 unit of the kind's type, with
-//! Apple's AudioUnitSDK, and as an AAX plugin: an effect's with its AudioSuite plugin, which analyses too for a plugin
-//! with an `Analysis`. `cargo plugframe au` and `aax` build a plugin's bundles from them, of
-//! the kind its manifest names.
+//! Apple's AudioUnitSDK, and as an AAX plugin: an effect's with an AudioSuite plugin where its manifest gives
+//! AudioSuite or analysis ids, which analyses too for a plugin with an `Analysis`. `cargo plugframe au` and `aax` build
+//! a plugin's bundles from them, of the kind its manifest names.
 //!
 //! The plugin's crate builds as a static library too, and exports the one function that knows its type with
 //! `plugframe_glue::export!(MyPlugin);`. The AAX SDK is not part of this crate: an AAX build takes the path of an SDK

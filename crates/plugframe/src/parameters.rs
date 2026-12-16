@@ -16,10 +16,10 @@ pub const BYPASS: Parameter =
 
 /// Panics if two of the parameters `list` describes and the bypass have one numeric id (the same id, or ids whose
 /// hashes are the same), which hosts could not tell apart, or if a range cannot map its values: a logarithmic one not
-/// above 0, a skewed one's factor not above 0, a continuous one whose least is not below its most, a taper whose least
-/// or most is not finite, one of segments not in order, not rising or not ending at 1, or a slotted choice without
-/// labels or with more labels than slots; or if a parameter's function does not fit it, or two parameters have one
-/// function. Evaluated as a constant, it stops the plugin's build. `ids` are `Hashes::ids(list)`.
+/// above 0, a skewed one's factor not above 0, a continuous or stepped one whose least is not below its most, a taper
+/// whose least or most is not finite, one of segments not in order, not rising or not ending at 1, or a slotted choice
+/// without labels or with more labels than slots; or if a parameter's function does not fit it, or two parameters have
+/// one function. Evaluated as a constant, it stops the plugin's build. `ids` are `Hashes::ids(list)`.
 pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
     let shared = if list.len() <= hashes::CAPACITY {
         first_shared(ids)

@@ -53,7 +53,8 @@ pub(crate) const MAX_METERS: usize = 16;
 /// The longest name of a meter, in bytes, which the glue's C++ takes the name in room for.
 const MAX_NAME_BYTES: usize = 255;
 
-/// Checks a plugin's meters as it builds: at most `MAX_METERS`, each with a name of at most `MAX_NAME_BYTES`.
+/// Checks a plugin's meters as it builds: at most `MAX_METERS`, each with a name that is not empty and of at most
+/// `MAX_NAME_BYTES`.
 pub(crate) const fn check(meters: &[Meter]) {
     if meters.len() > MAX_METERS {
         panic!("{}", errors::METERS_TOO_MANY);

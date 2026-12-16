@@ -3,7 +3,7 @@
 //! The format, little-endian: the magic `PFST`, the format version (`u16`), the count of parameters (`u32`), each
 //! parameter's id (`u16` length, UTF-8 bytes) and plain value (`f64`), then, from format version 2, the version of the
 //! plugin's bytes (`u32`, `Plugin::STATE_VERSION`), then the plugin's bytes (`u32` length, bytes). A state whose
-//! plugin's bytes are of version 0 is written in format version 1, without it, as before there was one.
+//! plugin's bytes are of version 0 is written in format version 1, which has no field for it.
 //! Restoring keeps the parameters a state does not name at their defaults and skips the ids it does not know, so that
 //! a plugin may add and remove parameters between versions.
 //!
@@ -154,7 +154,8 @@ pub(crate) fn encode_versioned(
 /// it holds.
 pub fn decode(bytes: &[u8]) -> Result<Saved, StateError> {
     let mut reader = Reader(bytes);
-    if reader.take(MAGIC.len())? != MAGIC {
+    // Bytes too short for the magic are no state either.
+    if reader.take(MAGIC.len()).ok() != Some(MAGIC.as_slice()) {
         return Err(StateError::NotPlugframe);
     }
     let version = u16::from_le_bytes(reader.array()?);
@@ -362,6 +363,8 @@ mod tests {
     #[test]
     fn other_bytes_are_refused() {
         assert_eq!(decode(b"nope"), Err(StateError::NotPlugframe));
+        assert_eq!(decode(b""), Err(StateError::NotPlugframe));
+        assert_eq!(decode(b"PF"), Err(StateError::NotPlugframe));
         assert_eq!(decode(b"PFST\x01"), Err(StateError::Truncated));
         assert_eq!(decode(b"PFST\x09\x00"), Err(StateError::NewerVersion(9)));
     }

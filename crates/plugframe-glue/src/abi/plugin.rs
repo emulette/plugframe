@@ -154,7 +154,7 @@ pub struct PfTransport {
     pub timecode_pulled_down: bool,
     /// The timecode drops frame numbers.
     pub timecode_drop: bool,
-    /// The host gives `beats`, `bar_start`, the loop's quarter notes.
+    /// The host gives `beats`.
     pub has_beats: bool,
     /// The host gives `bar_start`.
     pub has_bar_start: bool,
@@ -168,7 +168,7 @@ pub struct PfTransport {
     pub beats: f64,
     /// Where the bar the block starts in began, in quarter notes.
     pub bar_start: f64,
-    /// The loop's start and end, in quarter notes, when the host is set to loop.
+    /// The loop's start, in quarter notes, when `has_loop_range`.
     pub loop_start: f64,
     /// The loop's end, in quarter notes, when `has_loop_range`.
     pub loop_end: f64,
@@ -713,7 +713,8 @@ pub unsafe extern "C" fn plugframe_output_midi(plugin: *const PfPlugin, sender: 
 }
 
 /// The number of the layout of a clip of `channels` channels, as a host that tells only how many gives it: the first of
-/// the plugin's `LAYOUTS` with as many; `PF_LAYOUT_NONE` where none has.
+/// the plugin's layouts that are the same in and out (its `BUSES`, or else its `LAYOUTS`) with as many;
+/// `PF_LAYOUT_NONE` where none has.
 ///
 /// # Safety
 ///
@@ -969,7 +970,8 @@ pub const PF_NOTICE_TAIL: u32 = 2;
 pub const PF_NOTICE_STATE: u32 = 4;
 
 /// On the host's main thread: the notices the plugin gave since the last call, each once, as `PF_NOTICE_*` bits; none
-/// are left. The glue tells its host of them, the latency through `plugframe_update_latency`.
+/// are left. The glue tells its host of those its format has a call for, the latency through
+/// `plugframe_update_latency`; AAX has none for the tail, which it reads at each AudioSuite render without handles.
 ///
 /// # Safety
 ///

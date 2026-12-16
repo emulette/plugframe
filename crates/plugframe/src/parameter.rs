@@ -575,8 +575,9 @@ impl Parameter {
     }
 
     /// How many steps a control surface's knob takes over the whole range, at most 2,048: a stepped parameter's steps,
-    /// and a continuous one's range counted in its text's last decimal, from 1 (a gain from -24 to 12 dB at one decimal
-    /// takes 360). A stepped parameter of more steps keeps its whole values; the knob moves over more than one a step.
+    /// and a continuous one's range counted in its text's last decimal, no finer than the fourth, from 1 (a gain from
+    /// -24 to 12 dB at one decimal takes 360). A stepped parameter of more steps keeps its whole values; the knob moves
+    /// over more than one a step.
     pub fn surface_steps(&self) -> u32 {
         match self.range {
             Range::Linear { min, max }
@@ -599,8 +600,8 @@ impl Parameter {
         }
     }
 
-    /// The least and the most plain value, as the formats give them to their hosts: a taper's least below which its
-    /// values are −∞, for one that has it.
+    /// The least and the most plain value, as the formats give them to their hosts: a taper's least at or below which
+    /// its values are −∞, for one that has it.
     pub fn bounds(&self) -> (f64, f64) {
         match self.range {
             Range::Linear { min, max }
@@ -754,12 +755,14 @@ impl Parameter {
                     .is_finite()
                     .then(|| self.plain(self.normalized(plain)))
             }
-            Range::Toggle if text.eq_ignore_ascii_case(ON) => Some(1.0),
-            Range::Toggle if text.eq_ignore_ascii_case(OFF) => Some(0.0),
+            // A label is matched as typed first, as one may end in the unit's text itself.
+            Range::Toggle if is(text, ON) || is(number, ON) => Some(1.0),
+            Range::Toggle if is(text, OFF) || is(number, OFF) => Some(0.0),
             Range::Toggle => None,
             Range::Choice(labels) | Range::SlottedChoice { labels, .. } => labels
                 .iter()
-                .position(|label| label.eq_ignore_ascii_case(text))
+                .position(|label| is(text, label))
+                .or_else(|| labels.iter().position(|label| is(number, label)))
                 .map(|index| index as f64),
         }
     }
@@ -790,6 +793,11 @@ impl Parameter {
     pub fn changes_latency(&self) -> bool {
         self.automation == Automation::ChangesLatency
     }
+}
+
+/// Whether `text` is `label`, in any case.
+fn is(text: &str, label: &str) -> bool {
+    text.eq_ignore_ascii_case(label)
 }
 
 /// Whether `text` is −∞ as a user types it: `-inf`, `-infinity` or `-∞`, with an ASCII hyphen or a minus sign, in any
@@ -983,6 +991,14 @@ mod tests {
         assert_eq!(GAIN.parse("-3.5 dB"), Some(-3.5));
         assert_eq!(GAIN.parse("-3.5"), Some(-3.5));
         assert_eq!(GAIN.parse("loud"), None);
+        let toggle = Parameter::new("mute", "Mute", Range::Toggle, 0.0).with_unit("dB");
+        assert_eq!(toggle.parse("On dB"), Some(1.0));
+        assert_eq!(toggle.parse("off"), Some(0.0));
+        let choice =
+            Parameter::new("slope", "Slope", Range::Choice(&["12", "24 dB"]), 0.0).with_unit("dB");
+        assert_eq!(choice.parse("12 dB"), Some(0.0));
+        assert_eq!(choice.parse("24 dB"), Some(1.0));
+        assert_eq!(choice.parse("24"), None);
     }
 
     const FREQUENCY: Parameter = Parameter::new(

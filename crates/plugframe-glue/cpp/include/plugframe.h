@@ -38,7 +38,7 @@ struct PfTransport {
 	bool timecode_pulled_down;
 	/// The timecode drops frame numbers.
 	bool timecode_drop;
-	/// The host gives beats, bar_start, the loop's quarter notes.
+	/// The host gives beats.
 	bool has_beats;
 	bool has_bar_start;
 	bool has_loop_range;
@@ -49,7 +49,7 @@ struct PfTransport {
 	double beats;
 	/// Where the bar the block starts in began, in quarter notes.
 	double bar_start;
-	/// The loop's start and end, in quarter notes, when the host is set to loop.
+	/// The loop's start and end, in quarter notes, when has_loop_range.
 	double loop_start;
 	double loop_end;
 };
@@ -274,7 +274,7 @@ uint32_t plugframe_layout(const PfPlugin* plugin);
 /// another.
 uint32_t plugframe_input_layout(const PfPlugin* plugin);
 /// The layout of a clip of channels channels, as a host that tells only how many gives it: the first of the plugin's
-/// with as many; PF_LAYOUT_NONE where none has.
+/// layouts that are the same in and out (its BUSES, or else its LAYOUTS) with as many; PF_LAYOUT_NONE where none has.
 uint32_t plugframe_layout_of(const PfPlugin* plugin, uint32_t channels);
 /// Ends processing until it is set up again. Not called during plugframe_process.
 void plugframe_stop(const PfPlugin* plugin);
@@ -348,7 +348,8 @@ const uint32_t PF_NOTICE_LATENCY = 1;
 const uint32_t PF_NOTICE_TAIL = 2;
 const uint32_t PF_NOTICE_STATE = 4;
 /// On the host's main thread: the notices the plugin gave since the last call, each once, as PF_NOTICE_* bits. The glue
-/// tells its host of them, the latency through plugframe_update_latency.
+/// tells its host of those its format has a call for, the latency through plugframe_update_latency; AAX has none for
+/// the tail, which it reads at each AudioSuite render without handles.
 uint32_t plugframe_take_notices(const PfPlugin* plugin);
 
 struct PfTimer;
@@ -384,7 +385,8 @@ void plugframe_analysis_end(const PfPlugin* plugin);
 void plugframe_analysis_end_run(const PfPlugin* plugin);
 
 /// How the glue reads the clip a render processes: read writes up to frames frames from location, in frames from the
-/// clip's start, into each of channels, and returns how many it wrote: fewer, or none, past the clip's end.
+/// clip's start, into each of channels, and as many of the key's, at the same location, to key where it is not null,
+/// and returns how many it wrote: fewer, or none, past the clip's end.
 struct PfClipReader {
 	void* context;
 	uint32_t (*read)(void* context, int64_t location, uint32_t frames, float* const* channels, float* key);

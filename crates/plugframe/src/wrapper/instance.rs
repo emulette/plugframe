@@ -67,8 +67,9 @@ impl<P: Plugin> Instance<P> {
     /// The plugin's parameters' numeric ids, sorted once for the checks its build makes.
     const IDS: Hashes = Hashes::ids(P::PARAMETERS);
 
-    /// A new instance, in the layout a host that chooses none gets, its parameters where the plugin's `initial_values` sets them, the plugin given its `HostNotifier` and its `ParameterEdits` before. A plugin two of whose parameters hosts could not tell
-    /// apart does not build.
+    /// A new instance, in the layout a host that chooses none gets, its parameters where the plugin's `initial_values`
+    /// sets them, the plugin given its `HostNotifier` and its `ParameterEdits` before. A plugin whose declarations fail
+    /// the checks its build makes, of its parameters, layouts, buses, meters and presets, does not build.
     pub fn new() -> Self {
         let instance = Self::at_defaults();
         instance.plugin.initial_values(&instance.parameters);
