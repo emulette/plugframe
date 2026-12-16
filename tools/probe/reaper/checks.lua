@@ -160,18 +160,24 @@ end
 
 -- The probe listening to its key: another track's noise sent to channels 3 and 4 of the probe's track, wired to the
 -- key's first two pins, summed with that track inverted, is silent; with nothing sent, the probe's output is silent.
--- Its main input, a constant on channels 1 and 2, would show in either if the probe played it. REAPER gives the probe
--- the track's channels as its main input and as many pins for the key after them, so on this track of 4 the probe
--- takes quad, its key's pins the fifth to the eighth: the wiring puts the noise there and nothing else.
+-- Its main input, a constant on channels 1 and 2, would show in either if the probe played it. The key's pins come after
+-- as many as the main input's layout has channels and before Return's, so they are found by the name plugframe gives
+-- the key's bus: the wiring puts the noise on the first two of them and nothing else.
 local function key(format)
   clear()
   local track = track_with(work .. "/dc.wav")
   reaper.SetMediaTrackInfo_Value(track, "I_NCHAN", 4)
   local fx = add_probe(track, format)
   reaper.TrackFX_SetParamNormalized(track, fx, parameter(track, fx, "Key"), KEY_LISTEN)
-  local _, inputs, outputs = reaper.TrackFX_GetIOSize(track, fx)
+  local _, inputs = reaper.TrackFX_GetIOSize(track, fx)
+  local key_pins = 0
   for pin = 0, inputs - 1 do
-    local channel = pin < 2 and pin or (pin == outputs or pin == outputs + 1) and pin - outputs + 2 or nil
+    local _, name = reaper.TrackFX_GetNamedConfigParm(track, fx, "in_pin_" .. pin)
+    local channel = pin < 2 and pin or nil
+    if name:find("^Sidechain") then
+      channel = key_pins < 2 and 2 + key_pins or nil
+      key_pins = key_pins + 1
+    end
     reaper.TrackFX_SetPinMappings(track, fx, 0, pin, channel and 1 << channel or 0, 0)
   end
   local keyed = track_with(work .. "/noise.wav")
