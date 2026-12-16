@@ -284,7 +284,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// When a setting it holds changes, the plugin tells the host (`Notice::State` through its `HostNotifier`), so that
     /// the host sees the session or the preset as changed and not saved; it does not for what changes alone beside the
     /// settings, as measurements or how the editor was left, nor within `restore` or `initial_values`. The settings are those
-    /// `state_matches` compares.
+    /// `state_matches` compares. Pro Tools sees no other change: state that `state_matches` leaves out, as a value the
+    /// plugin learns as it plays, is saved only when the session is saved for another change. To keep such a value with
+    /// the session, `state_matches` compares it too, and Compare then lights as it changes.
     fn save(&self, _kind: StateKind) -> Vec<u8> {
         Vec::new()
     }

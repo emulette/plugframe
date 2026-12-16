@@ -7,7 +7,8 @@ use crate::layout::Layout;
 /// A plugin's analysis of clips.
 pub trait Analysis {
     /// The host starts a run over the clips selected: AAX's start of a pass group, before any of its passes. One
-    /// Analyze, Render or preview is one run, its analysis and render passes alike.
+    /// Analyze, Render or preview is one run. Pro Tools' Render renders without analysing first: its run begins no
+    /// clip.
     fn begin_run(&mut self) {}
 
     /// A clip of `layout` at `sample_rate` starts; whether it is analysed. A clip that is not gets no frames. Pro Tools
@@ -22,9 +23,9 @@ pub trait Analysis {
     fn end_clip(&mut self);
 
     /// The host ended the run: AAX's end of a pass group, which Pro Tools tells the analysis AudioSuite instance's data
-    /// model of, as it tells it of the start, after the group's last pass, analysis or render. So a Render that
-    /// analyses first renders every clip before its run ends: what this sets takes effect from the next run on. Where
-    /// its results set parameters, this is where an analysis hands them over, as through the context
+    /// model of, as it tells it of the start, after the group's last pass, analysis or render. A host that analyses
+    /// and renders in one run renders every clip before it ends: what this sets takes effect from the next run on.
+    /// Where its results set parameters, this is where an analysis hands them over, as through the context
     /// `Plugin::host_context` gave, on the host's main thread if the host tells it there.
     fn end_run(&mut self) {}
 }

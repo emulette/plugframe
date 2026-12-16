@@ -17,7 +17,8 @@ pub enum Notice {
     /// the tail when it will, and a CLAP host is told after the next block the plugin processes.
     Tail,
     /// The settings the plugin keeps beside its parameters (`Plugin::save`) changed: the host marks the session or the
-    /// preset as changed and not saved.
+    /// preset as changed and not saved. Pro Tools first compares the state with the one it saved
+    /// (`Plugin::state_matches`) and, while they match, marks neither Compare nor the session.
     State,
 }
 

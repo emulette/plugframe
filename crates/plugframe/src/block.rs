@@ -208,7 +208,8 @@ impl Transport {
         self.looping
     }
 
-    /// The timeline position of the block's first frame, in samples.
+    /// The timeline position of the block's first frame, in samples. In Pro Tools' half-speed playback it moves on by
+    /// each block's frames, twice as fast as the timeline.
     pub const fn position(&self) -> Option<i64> {
         self.position
     }

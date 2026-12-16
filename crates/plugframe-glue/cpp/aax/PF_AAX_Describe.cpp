@@ -174,8 +174,8 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 
 #if PF_AAX_HAS_ANALYSIS
 /// The analysis AudioSuite plugin, the plugin's one AudioSuite plugin: clips of as many channels as one of the plugin's
-/// layouts, analysed by its Analyze button (the host enables the button only for an optional analysis; it analyses
-/// before rendering too), without handles, so that only the clip itself is analysed, and rendered through the
+/// layouts, analysed by its Analyze button (the host enables the button only for an optional analysis; Pro Tools'
+/// Render does not analyse first), without handles, so that only the clip itself is analysed, and rendered through the
 /// processing; its data model and window are the plugin's. Pro Tools shows any AudioSuite plugin's Render button, so the
 /// analysis plugin renders as a processing one does.
 AAX_Result DescribeAnalysis(AAX_ICollection* outCollection)

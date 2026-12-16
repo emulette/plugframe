@@ -20,6 +20,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The docs of `Analysis`, `Notice::State`, `Plugin::save` and `Transport::position` say what Pro Tools does: its Render does not analyse first, it takes a state that `Plugin::state_matches` finds unchanged as no change, neither lighting Compare nor asking to save the session, and its half-speed playback gives a position that moves twice as fast as the timeline.
 - `ring::Writer::write` is `#[must_use]`: a call that leaves out whether the block fit, and so drops a block that did not without a word, warns.
 - `cargo-plugframe`: `validate` and `validate-au` refuse `--features` and `--locked`, which they took and ignored, as they refuse `--release`: they build nothing of the package.
 
