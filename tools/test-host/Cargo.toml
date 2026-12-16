@@ -13,4 +13,4 @@ publish = false
 workspace = true
 
 [dependencies]
-plughost = "=0.4.2"
+plughost = "=0.5.0"

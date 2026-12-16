@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The templates' CI and start guides install plughost-cli 0.5.0, whose `check` measures `reset` on a fresh instance, edits each parameter in turn until a saved state restores one, and passes a continuous parameter that reads back on a grid as coarse as 128 steps, which plughost's changelog lists.
+
 ## [0.3.4] - 2026-12-16
 
 ### Added
