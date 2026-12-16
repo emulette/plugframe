@@ -14,10 +14,12 @@ use objc2_uniform_type_identifiers::UTType;
 use super::errors;
 
 /// Asks in a save panel opened on `folder`, or where the system last saved without one, saying `message`, its button
-/// `prompt`, for a file of `extension` named as `suggested` at first, and returns the path chosen, which ends in
-/// `extension`. The panel saves no other type: it adds `extension` to a name without it, a `suggested` name of another
-/// type's extension taking this one in its place, and asks before replacing the file of the name it saves. An empty
-/// `extension` saves any name as typed.
+/// `prompt`, for a file of `extension` named as `suggested` at first, and returns the path chosen. The panel saves the
+/// type the system knows by `extension` and no other: the path ends in one of that type's extensions, which it adds as
+/// the type's own to a name without one, as `jpeg` for `jpg`, a `suggested` name of another type's extension taking the
+/// type's in its place, and it asks before replacing the file of the name it saves. An extension the system has not
+/// heard of is a type of its own, which the panel adds as it is. An `extension` of more than one part, as `tar.gz`,
+/// which names no type, or an empty one saves any name as typed.
 ///
 /// # Panics
 ///

@@ -14,11 +14,12 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOS_ALLOWMULTISELECT,
-    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FOS_STRICTFILETYPES, FileOpenDialog,
-    FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog, IShellItem,
-    SHCreateItemFromParsingName, SHFILEINFOW, SHFILEOPSTRUCTW, SHFileOperationW, SHGFI_TYPENAME,
-    SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW, SIGDN_FILESYSPATH, ShellExecuteW,
+    FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
+    FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
+    FOS_STRICTFILETYPES, FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog,
+    IFileSaveDialog, IShellItem, SHCreateItemFromParsingName, SHFILEINFOW, SHFILEOPSTRUCTW,
+    SHFileOperationW, SHGFI_TYPENAME, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW, SIGDN_FILESYSPATH,
+    ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW, SW_SHOWNORMAL};
 use windows::core::{HSTRING, Interface, PCWSTR, w};
@@ -228,12 +229,17 @@ unsafe fn chosen_path(dialog: &IFileDialog, message: &str, prompt: &str) -> Opti
     }
 }
 
-/// Moves the file at `path` to the Recycle Bin, from where it can be put back; the reason when it was not moved.
+/// Moves the file at `path` to the Recycle Bin, from where it can be put back; the reason when it was not moved. A file
+/// the Recycle Bin cannot take, as one on a drive without one, is deleted for good only if the user agrees when the
+/// system asks.
 ///
 /// # Errors
 ///
-/// The reason, with the shell's error code, when the file was not moved.
+/// The reason, with the shell's error code, when the file was not moved or deleted, as when the user declines.
 pub fn trash(path: &Path) -> Result<(), String> {
+    // The shell puts in the Recycle Bin only a file named by its whole path.
+    let path =
+        std::path::absolute(path).map_err(|error| format!("{} {error}", errors::RECYCLE_FAILED))?;
     // The operation takes a list of paths, each ended by a nul, the list by another.
     let mut from: Vec<u16> = HSTRING::from(path.as_os_str()).to_vec();
     from.extend([0, 0]);
@@ -241,7 +247,13 @@ pub fn trash(path: &Path) -> Result<(), String> {
         hwnd: owner(),
         wFunc: FO_DELETE,
         pFrom: PCWSTR(from.as_ptr()),
-        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        // Asking nothing but before deleting for good a file the Recycle Bin cannot take.
+        fFlags: (FOF_ALLOWUNDO
+            | FOF_NOCONFIRMATION
+            | FOF_WANTNUKEWARNING
+            | FOF_NOERRORUI
+            | FOF_SILENT)
+            .0 as u16,
         ..SHFILEOPSTRUCTW::default()
     };
     // SAFETY: the operation's list of paths is nul-ended twice and outlives the call.

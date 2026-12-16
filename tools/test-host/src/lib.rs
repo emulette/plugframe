@@ -116,7 +116,8 @@ pub fn eventually<T>(what: &str, mut poll: impl FnMut() -> Option<T>) -> T {
 }
 
 /// The tests the command line selects, as libtest's: those whose names hold one of the names it gives, or with
-/// `--exact` are one, all when it gives none, less those whose names hold one given with `--skip`.
+/// `--exact` are one, all when it gives none, less those whose names hold one given with `--skip`, or with `--exact`
+/// are one.
 pub(crate) struct Selection {
     names: Vec<String>,
     skipped: Vec<String>,
@@ -429,7 +430,8 @@ impl<'a> Play<'a> {
         }
     }
 
-    /// The key: a channel for each of the key's, each `frames` long, for a plugin made with a key.
+    /// The key: a channel for each of the key's, each `frames` long, for a plugin made with a key; silence where a play
+    /// gives none.
     pub fn key(self, channels: &'a [Vec<f32>]) -> Self {
         Self {
             key: channels,
@@ -881,9 +883,9 @@ impl Plugin {
     ///
     /// # Panics
     ///
-    /// If a block fails, as one whose events plughost cannot take; if `play`'s input or key is not a channel as long as
-    /// the play for each of the buses', an event or a change of its automation is at or past its frames, or the blocks
-    /// it names do not add up to its frames or one is longer than `BLOCK`.
+    /// If a block fails, as one whose events plughost cannot take; if `play`'s input, key or auxiliary input, where it
+    /// gives one, is not a channel as long as the play for each of the bus's, an event or a change of its automation is
+    /// at or past its frames, or the blocks it names do not add up to its frames or one is longer than `BLOCK`.
     pub fn play_with(&mut self, play: Play<'_>) -> Played {
         self.try_play_with(play).expect(errors::PLUGIN_PROCESSES)
     }
@@ -899,6 +901,13 @@ impl Plugin {
         } else {
             play.input
         };
+        let key_silence;
+        let key = if play.key.is_empty() && self.key != 0 {
+            key_silence = vec![vec![0.0; frames]; self.key];
+            &key_silence
+        } else {
+            play.key
+        };
         let aux_silence;
         let aux = if play.aux.is_empty() && self.aux != 0 {
             aux_silence = vec![vec![0.0; frames]; self.aux];
@@ -908,10 +917,11 @@ impl Plugin {
         };
         assert!(
             input.len() == self.inputs
+                && key.len() == self.key
                 && aux.len() == self.aux
                 && input
                     .iter()
-                    .chain(play.key)
+                    .chain(key)
                     .chain(aux)
                     .all(|channel| channel.len() == frames),
             "{}",
@@ -943,7 +953,7 @@ impl Plugin {
             let end = start + length;
             let block: Vec<&[f32]> = input
                 .iter()
-                .chain(play.key)
+                .chain(key)
                 .chain(aux)
                 .map(|channel| &channel[start..end])
                 .collect();
