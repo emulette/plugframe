@@ -199,13 +199,13 @@ pub struct Frame<'a, S> {
 /// taken as moved onto it, so that a window that fits the work area has room for at least its size; less what the
 /// window takes around the view, its frame and title bar, or a host's toolbar. The room a host leaves on both sides of
 /// an editor narrower than its window's least width, as Pro Tools does, is the editor's: the window grows no wider
-/// until the editor is as wide. A view with more room on its right than on its left is in a window the host left larger
-/// than it, its corner where the platform keeps a view (AppKit's bottom left, Windows' top left), as an AU host's
-/// window stays at the size the editor had as it opened when the editor shrinks: all of the content is the editor's to
-/// grow into, a host putting its bars above the view and to its left. None of it below 0. A view reaching past the
-/// window's content, in a window smaller than it, has around it the window's frame and title bar and what the host puts
-/// above it and to its left: a host's window opens at a size of its own, smaller than the view, as REAPER's does,
-/// before it grows around it, and the user can make a host's window smaller than the editor, which cuts it.
+/// until the editor is as wide. A view with over a point more room on its right than on its left is in a window the host
+/// left larger than it, its corner where the platform keeps a view (AppKit's bottom left, Windows' top left), as an AU
+/// host's window stays at the size the editor had as it opened when the editor shrinks: all of the content is the
+/// editor's to grow into, a host putting its bars above the view and to its left. None of it below 0. A view reaching
+/// past the window's content, in a window smaller than it, has around it the window's frame and title bar and what the
+/// host puts above it and to its left: a host's window opens at a size of its own, smaller than the view, as REAPER's
+/// does, before it grows around it, and the user can make a host's window smaller than the editor, which cuts it.
 pub(crate) fn fit_size(work: Rect, outer: Rect, content: Rect, view: Rect) -> Vec2 {
     let corner = outer.min.min(work.max - outer.size()).max(work.min);
     let room = work.max - corner;
@@ -213,7 +213,9 @@ pub(crate) fn fit_size(work: Rect, outer: Rect, content: Rect, view: Rect) -> Ve
     let around = if content.expand(0.5).contains_rect(view) {
         let left = view.min.x - content.min.x;
         let right = content.max.x - view.max.x;
-        if right > left.max(0.0) + 0.5 {
+        // A host that puts the editor in the middle in whole points leaves up to a point more on one side; half a point
+        // more for the rounding.
+        if right > left.max(0.0) + 1.5 {
             outer.size() - content.size()
         } else {
             outer.size() - view.size() - vec2(2.0 * left.min(right).max(0.0), 0.0)
@@ -1258,6 +1260,21 @@ mod tests {
                 vec2(800.0, 600.0)
             ),
             vec2(1140.0, 772.0)
+        );
+    }
+
+    #[test]
+    fn an_editor_a_point_off_its_window_s_middle_leaves_the_host_its_header() {
+        // Pro Tools' window on Windows at 200%, 469 points wide around an editor of 360 with 46 points on its left and
+        // 47 on its right, 115 points from the window's top with the header above it.
+        assert_eq!(
+            fit_size(
+                rect(0.0, 0.0, 1440.0, 852.0),
+                rect(644.0, 129.0, 469.0, 643.0),
+                rect(652.0, 160.0, 453.0, 604.0),
+                rect(698.0, 244.0, 360.0, 520.0)
+            ),
+            vec2(779.0, 600.0)
         );
     }
 
