@@ -20,13 +20,20 @@ are the source of truth: where they say something more specific than this file, 
 - Run the narrowest relevant test first, then widen to the crate and the workspace.
 - Take every failure and warning to come from your change. Say one was there before only after reproducing it on
   the base branch.
+- If two different fixes for the same failure have not worked, stop and report what you tried.
 
 ## Changes
 
 - Make one logical change. Leave unrelated renames, reformatting, refactors and fixes out, and
   report what you noticed instead.
+- Do not move code and change its behavior in one step. Move first with no behavior change, then
+  change. Report the two apart and, when asked to commit, commit them apart.
 - Read the surrounding code first and follow its patterns. Reuse an existing helper or test
   utility before writing a new one.
+- Read a definition before you call it.
+- Confirm a bug's cause in the code before fixing it, even when you were told where it is.
+- Before removing or loosening a check, find out what it prevents. If the check stays and the code
+  does not say why, add a comment that does.
 - Add nothing speculative: no abstraction, option, fallback or compatibility path without a
   demonstrated need.
 - Formatting and style are whatever the project's formatter and linter enforce.
@@ -53,8 +60,18 @@ are the source of truth: where they say something more specific than this file, 
 
 ## Rust code
 
+- A crate depends only on crates in lower layers. Layers, lowest first: `plugframe`,
+  `plugframe-test-host`; `plugframe-clap`, `plugframe-vst3`, `plugframe-glue`, `plugframe-ui`; the
+  examples, probes and templates. `cargo-plugframe` depends on none of them. Only `plugframe-clap`
+  uses clack, only `plugframe-vst3` vst3, and only `plugframe-ui` egui and baseview.
 - Return `Result` for failures a caller can cause or handle. Panic only on bugs, and keep
   `unwrap` and `expect` off paths that input can reach.
+- Treat numbers from files, hosts and users as hostile: `get()` over `[i]`, checked or saturating
+  arithmetic for lengths and counts, a cap before allocating, and a finite check before casting a
+  float. A number that fails becomes a returned error or a clamped value, never an `unwrap` or
+  `expect`.
+- Name limits and tuning values by purpose and unit, and state beside a non-obvious number how it
+  was chosen or derived.
 - Library crates do not print and do not install a logger; they log through the `log` or
   `tracing` facade.
 - Avoid `unsafe`. Where it is needed, each `unsafe` block has a `// SAFETY:` comment, each
@@ -62,16 +79,18 @@ are the source of truth: where they say something more specific than this file, 
 
 ## Tests
 
-- A behavior change comes with tests. A bug fix comes with a regression test that fails
-  without the fix.
+- A behavior change comes with tests. A bug fix comes with a regression test that fails without the
+  fix; run it once with the fix reverted to see it fail.
 - Test observable behavior through the public API where practical, in the style of the
   neighboring tests.
 - Keep tests deterministic: no network, no fixed sleeps, no reliance on test order or timing.
-- Do not add trivial tests for coverage.
+- Add a test only if you can name a plausible change that breaks it and that no other test catches.
 - Test each behavior once, at the level closest to it. Do not assert it again in another test
   file, layer, language binding or the package consumer check.
 - Test what this project does, not the platform, a dependency or the CI configuration.
 - Assert error kinds or codes, not message text, unless the text is the contract.
+- Assert relations ("louder than", "within", "unchanged"), not exact values that are tuning choices.
+  Exact values are for specifications and deliberate output locks.
 - A performance claim needs benchmark results from before and after the change.
 
 ## Documentation and changelog
