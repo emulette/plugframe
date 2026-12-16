@@ -145,13 +145,16 @@ fn check_layouts(aax: &Aax) -> Result<(), String> {
 }
 
 /// An error for AudioSuite plugins the manifest cannot have: an analysis one beside a processing one, which it replaces,
-/// or the `analysis-renders` key.
+/// the `analysis-renders` key, or `disable-handles` without a processing one, the one plugin it turns handles off for.
 fn check_audiosuite(aax: &Aax) -> Result<(), &'static str> {
     if aax.analysis_renders {
         return Err(errors::AAX_ANALYSIS_RENDERS_REMOVED);
     }
     if aax.analysis.is_some() && has_audiosuite(aax) {
         return Err(errors::AAX_ANALYSIS_WITH_AUDIOSUITE);
+    }
+    if aax.disable_handles && !has_audiosuite(aax) {
+        return Err(errors::AAX_HANDLES_WITHOUT_AUDIOSUITE);
     }
     Ok(())
 }
@@ -279,6 +282,10 @@ pub(crate) fn build(
                 "PF_AAX_GROUP_PAGES",
                 if aax.group_pages { "1" } else { "0" },
             ))
+            .arg(define(
+                "PF_AAX_DISABLE_HANDLES",
+                if aax.disable_handles { "1" } else { "0" },
+            ))
             .arg(define("PF_EFFECT_ID", &aax.effect_id))
             .arg(define("PF_ANALYSIS_EFFECT_ID", &aax.analysis_effect_id))
             .arg(define("PF_AAX_SHORT_NAMES_C", &c_strings(&aax.short_names)))
@@ -362,6 +369,7 @@ mod tests {
             short_names: Vec::new(),
             multi_mono: true,
             group_pages: false,
+            disable_handles: false,
         }
     }
 
@@ -377,6 +385,21 @@ mod tests {
             check_audiosuite(&aax(false, true, true)),
             Err(errors::AAX_ANALYSIS_RENDERS_REMOVED)
         );
+    }
+
+    #[test]
+    fn handles_are_turned_off_only_for_a_processing_audiosuite_plugin() {
+        let without_handles = |audiosuite, analysis| Aax {
+            disable_handles: true,
+            ..aax(audiosuite, analysis, false)
+        };
+        assert_eq!(check_audiosuite(&without_handles(true, false)), Ok(()));
+        for analysis in [false, true] {
+            assert_eq!(
+                check_audiosuite(&without_handles(false, analysis)),
+                Err(errors::AAX_HANDLES_WITHOUT_AUDIOSUITE)
+            );
+        }
     }
 
     #[test]

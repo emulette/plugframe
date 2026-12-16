@@ -3,7 +3,7 @@
 // processing AudioSuite plugin's clips are in its stem's layout. The analysis plugin takes clips of any of the plugin's
 // layouts, and Pro Tools tells a clip's channels and not its stem: the clip is in the plugin's first layout of as many
 // channels. The channels come in the layout's stem's order. A render processes each clip from a fresh start, aligned
-// with it, and goes on past its end for the plugin's tail, over silence.
+// with it, and, where the plugin renders without handles, goes on past its end for the plugin's tail, over silence.
 
 #pragma once
 
@@ -27,8 +27,10 @@ public:
 	                       int32_t iAudioOutCount, int32_t* ioWindowSize) AAX_OVERRIDE;
 
 protected:
-	/// The rendered clip ends the plugin's tail after the selection's end: the render reads ahead by the latency, which
-	/// the tail does not count. An infinite tail does not lengthen it.
+	/// The rendered clip of a plugin without handles, the analysis plugin and a processing one the manifest turns them
+	/// off for, ends the plugin's tail after the selection's end: the render reads ahead by the latency, which the tail
+	/// does not count. An infinite tail does not lengthen it. With handles, the input's range has them in it and the
+	/// output's is the same: the tail goes on into the handle after the selection, beyond the rendered clip's end.
 	AAX_Result TranslateOutputBounds(int64_t iSrcStart, int64_t iSrcEnd, int64_t& oDstStart,
 	                                 int64_t& oDstEnd) AAX_OVERRIDE;
 

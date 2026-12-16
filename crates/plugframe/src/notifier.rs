@@ -13,8 +13,8 @@ pub enum Notice {
     /// again, and the processing takes it with a new processor (`Plugin::latency`).
     Latency,
     /// The tail `Plugin::tail` gives changed with the plugin's own state, not a parameter's. An AU host is told, and
-    /// AAX reads the tail at each AudioSuite render; VST3 has no call that tells it, its host reading the tail when it
-    /// will, and a CLAP host is told after the next block the plugin processes.
+    /// AAX reads the tail at each AudioSuite render without handles; VST3 has no call that tells it, its host reading
+    /// the tail when it will, and a CLAP host is told after the next block the plugin processes.
     Tail,
     /// The settings the plugin keeps beside its parameters (`Plugin::save`) changed: the host marks the session or the
     /// preset as changed and not saved.

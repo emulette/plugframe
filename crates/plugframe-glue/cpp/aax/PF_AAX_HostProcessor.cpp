@@ -118,6 +118,8 @@ AAX_Result PF_AAX_HostProcessor::TranslateOutputBounds(int64_t iSrcStart, int64_
 {
 	oDstStart = iSrcStart;
 	oDstEnd = iSrcEnd;
+	if (!PF_AAX_DISABLE_HANDLES && !AnalysisPlugin())
+		return AAX_SUCCESS;
 	const PfPlugin* const plugin = Plugin();
 	AAX_CSampleRate sampleRate = 0;
 	if (!plugin || Controller()->GetSampleRate(&sampleRate) != AAX_SUCCESS)
@@ -174,7 +176,8 @@ AAX_Result PF_AAX_HostProcessor::RenderAudio(const float* const inAudioIns[], in
 	std::array<float*, PF_MAX_CHANNELS> outputs{};
 	for (int32_t channel = 0; channel < channels; channel++)
 		outputs[static_cast<size_t>(channel)] = iAudioOuts[mOrder[static_cast<size_t>(channel)]];
-	// Past the selection the reader gives silence, not the handle's audio, for the tail.
+	// Past the input's range the reader gives silence, for the tail: the range is the selection's without handles, and
+	// has the handles' audio in it with them.
 	if (!plugframe_render(plugin, PfClipReader{ this, &PF_AAX_HostProcessor::Read }, outputs.data(),
 	                      static_cast<uint32_t>(channels), GetLocation(), static_cast<uint32_t>(*ioWindowSize)))
 		return AAX_ERROR_INVALID_ARGUMENT;

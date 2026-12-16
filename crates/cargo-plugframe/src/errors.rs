@@ -72,6 +72,9 @@ pub(crate) const AAX_MULTI_MONO_NOT_BOOL: &str =
     "[package.metadata.plugframe.aax] multi-mono is neither true nor false";
 pub(crate) const AAX_GROUP_PAGES_NOT_BOOL: &str =
     "[package.metadata.plugframe.aax] group-pages is neither true nor false";
+pub(crate) const AAX_DISABLE_HANDLES_NOT_BOOL: &str =
+    "[package.metadata.plugframe.aax] disable-handles is neither true nor false";
+pub(crate) const AAX_HANDLES_WITHOUT_AUDIOSUITE: &str = "disable-handles turns off the processing AudioSuite plugin's handles, and the plugin has none: give its layouts audiosuite ids, or leave the key out (the analysis AudioSuite plugin renders without handles already)";
 pub(crate) const AAX_SDK_MISSING: &str = "no AAX SDK: download it from Avid's developer site, and pass its folder with --aax-sdk or AAX_SDK_DIR";
 pub(crate) const AAX_NOT_BUILT: &str = "CMake did not build the AAX plugin";
 pub(crate) const AAX_NOTICE_NOT_COPIED: &str =

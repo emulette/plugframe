@@ -118,6 +118,17 @@ an empty delay and no gain reduction, whatever was processed before it, and goes
 neither playing nor at a position, whatever Pro Tools says of its transport. The plugin needs no code for that; `starts_over`
 is for the insert, where playback starts without a reset.
 
+The render reads each clip ahead by the latency, so it lines up with the original. The tail needs room. Pro Tools renders
+the selection with its handles, the audio around it, 2 seconds by default (Preferences > Processing > AudioSuite), and
+places the clip at the selection: the release goes on into the handle after it, which dragging the clip's end shows. A
+selection that takes in the empty space after the clip keeps the release in the clip itself. A plugin whose tail should
+always end its clips turns the handles off in the manifest, and then each clip ends its tail after the selection:
+
+```toml
+[package.metadata.plugframe.aax]
+disable-handles = true
+```
+
 ## 7. Build and check
 
 From the workspace root, with cargo-plugframe installed:

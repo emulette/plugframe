@@ -23,8 +23,9 @@
 //!   each of the plugin's layouts' insert ids, and their `audiosuite` ids for a processing AudioSuite plugin, in its
 //!   `layouts` table, `analysis` for an analysis AudioSuite plugin, which renders too as the plugin's one AudioSuite
 //!   plugin, `multi-mono = false` for a plugin Pro Tools is not to offer in multi-mono, `group-pages = true` for a
-//!   control surface's pages by the parameters' groups, and optional `short-names`, `effect-id` and
-//!   `analysis-effect-id`. Check it with Avid's AAX Validator and Pro Tools Developer;
+//!   control surface's pages by the parameters' groups, `disable-handles = true` for a processing AudioSuite plugin
+//!   that renders without handles, its clips then ending its tail after the selection, and optional `short-names`,
+//!   `effect-id` and `analysis-effect-id`. Check it with Avid's AAX Validator and Pro Tools Developer;
 //!   cargo-plugframe does not run them.
 //!
 //! `au` and `aax` build the plugin as the kind `[package.metadata.plugframe] kind` names: `effect`, where it names

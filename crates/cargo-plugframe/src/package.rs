@@ -111,6 +111,10 @@ pub(crate) struct Aax {
     /// Whether the page table lays the parameters out by their groups on pages of the sizes control surfaces show, as
     /// the manifest's `group-pages = true` asks; one control a page alone unless it does.
     pub(crate) group_pages: bool,
+    /// Whether the processing AudioSuite plugin renders without handles, and so ends its clips the plugin's tail after
+    /// the selection, as the manifest's `disable-handles = true` asks; with handles, the tail in the one after, unless it
+    /// does.
+    pub(crate) disable_handles: bool,
 }
 
 /// One layout's ids, as the manifest names the layout.
@@ -156,6 +160,17 @@ fn group_pages(value: &Value) -> Result<bool, String> {
     value
         .as_bool()
         .ok_or_else(|| format!("{}: {value}", errors::AAX_GROUP_PAGES_NOT_BOOL))
+}
+
+/// Whether the manifest's `disable-handles` turns off the processing AudioSuite plugin's handles: where it is `true`;
+/// an error for a value other than `true` and `false`.
+fn disable_handles(value: &Value) -> Result<bool, String> {
+    if value.is_null() {
+        return Ok(false);
+    }
+    value
+        .as_bool()
+        .ok_or_else(|| format!("{}: {value}", errors::AAX_DISABLE_HANDLES_NOT_BOOL))
 }
 
 /// The workspace's plugin package named `name`, or its one plugin package.
@@ -262,6 +277,7 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
                     short_names: names(&aax["short-names"]).unwrap_or_default(),
                     multi_mono: multi_mono(&aax["multi-mono"])?,
                     group_pages: group_pages(&aax["group-pages"])?,
+                    disable_handles: disable_handles(&aax["disable-handles"])?,
                 })
             }
             _ => None,
@@ -423,6 +439,7 @@ pub(crate) mod tests {
             short_names: Vec::new(),
             multi_mono: true,
             group_pages: false,
+            disable_handles: false,
         }
     }
 
@@ -466,6 +483,17 @@ pub(crate) mod tests {
         assert_eq!(
             group_pages(&Value::from(8)),
             Err(format!("{}: 8", errors::AAX_GROUP_PAGES_NOT_BOOL))
+        );
+    }
+
+    #[test]
+    fn handles_are_off_only_where_the_manifest_says_true_and_take_no_other_value() {
+        assert_eq!(disable_handles(&Value::Null), Ok(false));
+        assert_eq!(disable_handles(&Value::from(true)), Ok(true));
+        assert_eq!(disable_handles(&Value::from(false)), Ok(false));
+        assert_eq!(
+            disable_handles(&Value::from(0)),
+            Err(format!("{}: 0", errors::AAX_DISABLE_HANDLES_NOT_BOOL))
         );
     }
 

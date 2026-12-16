@@ -266,13 +266,19 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 		return AAX_ERROR_NULL_OBJECT;
 	err = properties->AddProperty(AAX_eProperty_ObservesTransportState, true);
 #if PF_AAX_HAS_AUDIOSUITE
-	// AudioSuite renders through the host processor, which reads ahead by the latency and lengthens the clip by the
-	// tail: Pro Tools compensates no host processor's latency, nor renders past the selection by itself. The algorithm,
+	// AudioSuite renders through the host processor, which reads ahead by the latency: Pro Tools compensates no host
+	// processor's latency. Without handles it lengthens the clip by the tail, as Pro Tools renders past the selection
+	// by itself only into the handle after it. With handles, as Pro Tools has them by default, it keeps the clip's
+	// length: Pro Tools takes an output longer than the input, the handles' range included, as that range stretched,
+	// and moves the rendered clip ahead and shortens what shows of it in proportion, cutting its start. The algorithm,
 	// which the versions' AudioSuite ids name too, processes as an insert's until the host processor renders a clip,
 	// and lets the audio pass from then on, so that the clip is processed once however the host combines the two. An
 	// AudioSuite instance tells the host no latency, which would have it shift the aligned render again.
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_HostProcessor::Create), kAAX_ProcPtrID_Create_HostProcessor);
 	err = properties->AddProperty(AAX_eProperty_UsesRandomAccess, true);
+#if PF_AAX_DISABLE_HANDLES
+	err = properties->AddProperty(AAX_eProperty_DisableHandles, true);
+#endif
 #endif
 	if (plugframe_sidechain())
 		err = properties->AddProperty(AAX_eProperty_SupportsSideChainInput, true);
