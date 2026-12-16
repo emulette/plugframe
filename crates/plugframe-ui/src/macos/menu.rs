@@ -108,7 +108,7 @@ fn menu_item(mtm: MainThreadMarker, label: &str, action: Option<Sel>) -> Retaine
 fn target_class() -> &'static AnyClass {
     static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
-        let address = choose as extern "C-unwind" fn(_, _, _) as usize;
+        let address = choose as unsafe extern "C-unwind" fn(_, _, _) as usize;
         let name =
             CString::new(format!("{CLASS_PREFIX}{address:x}")).expect(errors::MENU_CLASS_NAME);
         let Some(mut builder) = ClassBuilder::new(&name, NSObject::class()) else {
@@ -117,16 +117,23 @@ fn target_class() -> &'static AnyClass {
         };
         // SAFETY: `choose` has the signature of an action method: the receiver, the selector and the sender.
         unsafe {
-            builder.add_method(sel!(choose:), choose as extern "C-unwind" fn(_, _, _));
+            builder.add_method(
+                sel!(choose:),
+                choose as unsafe extern "C-unwind" fn(_, _, _),
+            );
         }
         builder.register()
     })
 }
 
 /// The items' action: notes the tag of the item chosen.
-extern "C-unwind" fn choose(_this: &AnyObject, _cmd: Sel, sender: *mut NSMenuItem) {
+///
+/// # Safety
+///
+/// `sender` is null or a menu item alive for the call, as AppKit sends the action with the item chosen.
+unsafe extern "C-unwind" fn choose(_this: &AnyObject, _cmd: Sel, sender: *mut NSMenuItem) {
     panics::caught((), || {
-        // SAFETY: AppKit sends the action with the item chosen, alive for the call.
+        // SAFETY: the caller passes null or an item alive for the call.
         let Some(item) = (unsafe { sender.as_ref() }) else {
             return;
         };

@@ -153,7 +153,7 @@ fn factory_class() -> &'static AnyClass {
                 );
                 builder.add_method(
                     sel!(uiViewForAudioUnit:withSize:),
-                    view_for_unit as extern "C-unwind" fn(_, _, _, _) -> _,
+                    view_for_unit as unsafe extern "C-unwind" fn(_, _, _, _) -> _,
                 );
             }
         })
@@ -195,14 +195,18 @@ extern "C-unwind" fn interface_version(_this: &AnyObject, _cmd: Sel) -> c_uint {
 
 /// A new view of the editor of `unit`, autoreleased; null when the unit is not a plugframe plugin, the plugin has no
 /// editor, or it does not open.
-extern "C-unwind" fn view_for_unit(
+///
+/// # Safety
+///
+/// `unit` is an AU instance the host made, alive for the call, as the host passes it to the view factory.
+unsafe extern "C-unwind" fn view_for_unit(
     _this: &AnyObject,
     _cmd: Sel,
     unit: *mut c_void,
     _size: NSSize,
 ) -> *mut AnyObject {
     panics::caught(ptr::null_mut(), || {
-        // SAFETY: the host passes its live unit.
+        // SAFETY: the caller passes its live unit.
         let (Some(plugin), Some(_)) = (unsafe { plugin_of(unit) }, MainThreadMarker::new()) else {
             return ptr::null_mut();
         };

@@ -62,6 +62,9 @@ that do not run on every push:
 - Public items have rustdoc that states the contract. Update the docs and examples that describe what you changed, and
   add a line under `## [Unreleased]` in `CHANGELOG.md` for a user-visible change.
 - Discuss a new dependency in an issue first. Every `unsafe` block has a `// SAFETY:` comment.
+- A plugin's library is the binary in its host's process, so the format adapters start plugframe's log and its panic
+  hook as the plugin loads (`logging::init`), as an app does with `logging::start`. Other code logs through the `log`
+  facade and prints nothing.
 
 Commit messages follow the history: an imperative, capitalized summary of at most 72 characters with no trailing period
 and no type prefix, then, when needed, a body wrapped at 72 characters that says what changed and why. Trailers go last.

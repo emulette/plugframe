@@ -111,12 +111,12 @@ mod platform {
     struct CFRunLoopTimerContext {
         version: isize,
         info: *mut c_void,
-        retain: Option<extern "C" fn(*const c_void) -> *const c_void>,
-        release: Option<extern "C" fn(*const c_void)>,
-        copy_description: Option<extern "C" fn(*const c_void) -> *const c_void>,
+        retain: Option<unsafe extern "C" fn(*const c_void) -> *const c_void>,
+        release: Option<unsafe extern "C" fn(*const c_void)>,
+        copy_description: Option<unsafe extern "C" fn(*const c_void) -> *const c_void>,
     }
 
-    type Callout = extern "C" fn(timer: *mut c_void, info: *const c_void);
+    type Callout = unsafe extern "C" fn(timer: *mut c_void, info: *const c_void);
 
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
@@ -143,7 +143,12 @@ mod platform {
         thread: ThreadId,
     }
 
-    extern "C" fn fired(timer: *mut c_void, info: *const c_void) {
+    /// The run loop calls it as the timer fires.
+    ///
+    /// # Safety
+    ///
+    /// `timer` is the timer `start` made, firing, and `info` the `Rc<Ticking>` its context holds.
+    unsafe extern "C" fn fired(timer: *mut c_void, info: *const c_void) {
         let info = info.cast::<Ticking>();
         // SAFETY: `info` is the `Rc<Ticking>` the timer holds until it is invalidated, which only this thread does
         // while it fires; the firing holds its own count of it, so that a drop within the callback frees it after.
@@ -164,9 +169,14 @@ mod platform {
 
     /// CoreFoundation calls it as the timer is invalidated: the timer's count of the `Ticking` goes, on its own thread,
     /// or is left where the timer is invalidated on another, as an `Rc` is its thread's.
-    extern "C" fn release(info: *const c_void) {
+    ///
+    /// # Safety
+    ///
+    /// `info` is the `Rc<Ticking>` the timer's context holds, and the call is the one CoreFoundation makes as it lets
+    /// it go.
+    unsafe extern "C" fn release(info: *const c_void) {
         let info = info.cast::<Ticking>();
-        // SAFETY: `info` is the `Rc<Ticking>` the timer holds, alive until this, called once, lets it go.
+        // SAFETY: the caller passes the `Rc<Ticking>` the timer holds, alive until this, called once, lets it go.
         if unsafe { &*info }.on_its_thread() {
             // SAFETY: as above, on the `Rc`'s thread.
             drop(unsafe { Rc::from_raw(info) });
