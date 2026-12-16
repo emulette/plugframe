@@ -476,12 +476,17 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 		plugframe_analysis_run(mPlugin);
 	if (mAnalysis && processingState == AAX_eProcessingState_EndPassGroup)
 		plugframe_analysis_end_run(mPlugin);
-	// Pro Tools 2021.10 and later tell a plugin that observes the transport state whether it records; the render
-	// call's transport does not.
+	// Pro Tools 2021.10 and later tell a plugin that observes the transport state whether it records and whether it
+	// scrubs or shuttles; the render call's transport does not.
 	if (inNotificationType == AAX_eNotificationEvent_TransportStateChanged && inNotificationData &&
 	    inNotificationDataSize >= sizeof(AAX_TransportStateInfo_V1))
-		mRecording.store(static_cast<const AAX_TransportStateInfo_V1*>(inNotificationData)->mIsRecording != 0,
+	{
+		const auto* const state = static_cast<const AAX_TransportStateInfo_V1*>(inNotificationData);
+		mRecording.store(state->mIsRecording != 0, std::memory_order_relaxed);
+		mScrubbing.store(state->mTransportState == AAX_eTransportState_Scrub ||
+		                     state->mTransportState == AAX_eTransportState_Shuttle,
 		                 std::memory_order_relaxed);
+	}
 	// Pro Tools 11.2 and later tell the track's name.
 	if (inNotificationType == AAX_eNotificationEvent_TrackNameChanged && inNotificationData)
 	{
@@ -527,9 +532,11 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		if (host->IsTransportPlaying(&playing) == AAX_SUCCESS)
 			transport.playing = playing;
 		// Pro Tools gives the position only during playback: stopped, it answers 0. In AudioSuite it says it plays from
-		// a position that does not move, which the Rust side leaves out.
+		// a position that does not move, which the Rust side leaves out. Scrubbing, it says it plays and gives 0 for
+		// every block, which would start each block over: the blocks have no position then, and follow on.
 		int64_t position = 0;
-		if (transport.playing && host->GetCurrentNativeSampleLocation(&position) == AAX_SUCCESS)
+		if (transport.playing && !mScrubbing.load(std::memory_order_relaxed) &&
+		    host->GetCurrentNativeSampleLocation(&position) == AAX_SUCCESS)
 		{
 			transport.has_position = true;
 			transport.position = position;

@@ -33,6 +33,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe-ui`: on Windows, `dialogs::trash` takes a relative path to the Recycle Bin too, and asks before deleting for good a file the Recycle Bin cannot take, as one on a drive without one; it deleted such a file without a word and returned `Ok`. A user who has Windows confirm every delete is asked before a move to the Recycle Bin too. Call it from `Frame::after`, as the other dialogs that wait for the user.
 - `state::decode` refuses bytes too short to hold a state's start, an empty state among them, with `StateError::NotPlugframe`, as other bytes that are no state; it gave `StateError::Truncated`.
 - `Parameter::parse` reads a toggle's and a choice's text with the unit after it too, as it reads a number's: `"On dB"` is on for a toggle whose unit is dB.
+- AAX: a block while Pro Tools scrubs or shuttles has no position, and follows on from the one before. Pro Tools says it plays then and gives each block the position 0, so every block started over (`Block::starts_over`), and a processor that resets as a block starts over, and the bypass's delay line, were emptied for as long as the scrub lasted; now only the block the scrub starts at starts over.
 - `plugframe-ui`: `Frame::fit_size` leaves out the header Pro Tools shows above an editor narrower than its window, where Pro Tools puts the editor a point off the window's middle, as on Windows at 200%. Since 0.3.1 it counted the header as the editor's room there, so an editor zoomed to fit the screen went off its bottom edge.
 
 ## [0.3.3] - 2026-12-15

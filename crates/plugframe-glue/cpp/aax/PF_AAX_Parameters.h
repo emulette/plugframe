@@ -121,6 +121,8 @@ private:
 	mutable std::mutex mStateChunkLock;
 	/// Whether the host records, as its transport state notifications say, for the audio thread to read.
 	std::atomic<bool> mRecording{ false };
+	/// Whether the host scrubs or shuttles, as its transport state notifications say, for the audio thread to read.
+	std::atomic<bool> mScrubbing{ false };
 	/// The track's name the host told last, and whether the plugin is yet to be told of it, by the timer: the SDK does
 	/// not say which thread notifications come on.
 	std::mutex mTrackLock;

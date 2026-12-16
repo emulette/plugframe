@@ -209,7 +209,7 @@ impl Transport {
     }
 
     /// The timeline position of the block's first frame, in samples. In Pro Tools' half-speed playback it moves on by
-    /// each block's frames, twice as fast as the timeline.
+    /// each block's frames, twice as fast as the timeline; while Pro Tools scrubs or shuttles, playing, there is none.
     pub const fn position(&self) -> Option<i64> {
         self.position
     }
