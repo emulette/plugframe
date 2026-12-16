@@ -382,9 +382,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
 
 /// The plugin's processing on the host's audio thread.
 ///
-/// `process` and `reset` must not allocate, free, lock, block, log or do I/O. In `ProcessMode::Offline` a block may wait,
-/// as for a worker thread to make room in a ring rather than drop what it hands on: the host renders as fast as the
-/// plugin goes, not to an audio device.
+/// `process`, `reset`, `gain_reduction` and `meters` must not allocate, free, lock, block, log or do I/O. In
+/// `ProcessMode::Offline` a block may wait, as for a worker thread to make room in a ring rather than drop what it hands
+/// on: the host renders as fast as the plugin goes, not to an audio device.
 ///
 /// A processor is made on the host's main thread, as the host sets processing up, and dropped there too, as it ends
 /// processing or a new processor replaces it: never in a process call, which plugframe lets finish first. Dropping it

@@ -57,8 +57,8 @@ that do not run on every push:
 - plugframe follows [Semantic Versioning](https://semver.org/); while it is 0.x, a breaking change raises the minor
   version. Sessions and presets saved with an older version must keep restoring: a parameter's `id` and the state format
   are part of the contract.
-- Code that runs in `Processor::process`, `reset` or `gain_reduction` does not allocate, free, lock, block, log or do
-  I/O.
+- Code that runs in `Processor::process`, `reset`, `gain_reduction` or `meters` does not allocate, free, lock, block,
+  log or do I/O.
 - Public items have rustdoc that states the contract. Update the docs and examples that describe what you changed, and
   add a line under `## [Unreleased]` in `CHANGELOG.md` for a user-visible change.
 - Discuss a new dependency in an issue first. Every `unsafe` block has a `// SAFETY:` comment.
