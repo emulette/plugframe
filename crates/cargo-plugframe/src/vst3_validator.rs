@@ -1,5 +1,5 @@
-//! Steinberg's VST3 validator, built from the VST3 SDK (MIT) at a fixed commit into `vst3sdk` in the target folder the
-//! first time it is needed, then run on the bundle.
+//! Steinberg's VST3 validator, built from the VST3 SDK (MIT) at a fixed commit into `vst3sdk/<commit>` in the target
+//! folder the first time it is needed, then run on the bundle.
 
 use std::env::consts::EXE_SUFFIX;
 use std::fs;
@@ -42,7 +42,7 @@ pub(crate) fn validate(package: &Package, bundle: &Path) -> Result<(), String> {
 
 /// The validator, built if it is not yet.
 fn build(package: &Package) -> Result<PathBuf, String> {
-    let sdk = package.target_directory.join("vst3sdk");
+    let sdk = package.target_directory.join("vst3sdk").join(SDK_COMMIT);
     let validator = sdk
         .join("build/bin/Release")
         .join(format!("validator{EXE_SUFFIX}"));

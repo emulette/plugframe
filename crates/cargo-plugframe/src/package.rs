@@ -130,7 +130,10 @@ pub(crate) struct AaxLayout {
 const AAX_REPLACED: [&str; 4] = ["mono", "stereo", "audiosuite-mono", "audiosuite-stereo"];
 
 /// What the AU registry knows a plugin by, from `[package.metadata.plugframe.au]`.
-#[cfg_attr(windows, expect(dead_code))]
+#[cfg_attr(
+    windows,
+    expect(dead_code, reason = "Audio Units are built on macOS only")
+)]
 pub(crate) struct Au {
     /// Four characters each.
     pub(crate) subtype: String,
@@ -302,8 +305,14 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
             aax,
         });
     }
-    let [package] =
-        <[Package; 1]>::try_from(found).map_err(|_| errors::PACKAGE_NOT_FOUND.to_owned())?;
+    let [package] = <[Package; 1]>::try_from(found).map_err(|found| {
+        if found.is_empty() {
+            errors::PACKAGE_NOT_FOUND
+        } else {
+            errors::PACKAGES_SEVERAL
+        }
+        .to_owned()
+    })?;
     package.check_codes()?;
     Ok(package)
 }

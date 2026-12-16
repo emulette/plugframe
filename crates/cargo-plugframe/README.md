@@ -8,7 +8,7 @@ cargo install --locked cargo-plugframe --version 0.3.3
 
 ```text
 cargo plugframe <bundle | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked]
-cargo plugframe <validate | validate-au> [-p <package>] [--features <features>] [--locked]
+cargo plugframe <validate | validate-au> [-p <package>]
 ```
 
 | Command | Platform | Makes |
@@ -20,8 +20,9 @@ cargo plugframe <validate | validate-au> [-p <package>] [--features <features>] 
 | `validate-au` | macOS | Runs auval and pluginval on the AU |
 
 Flags go after the command. `-p`/`--package` names the plugin package and is needed when the workspace has more than
-one. `--release` applies to `bundle`, `au` and `aax`; `validate` and `validate-au` refuse it, and every command but
-`aax` refuses `--aax-sdk`. `-F`/`--features` and `--locked` pass to the package's build.
+one. `--release`, `-F`/`--features` and `--locked` apply to `bundle`, `au` and `aax`, which pass them to the package's
+build; `validate` and `validate-au`, which build nothing, refuse them, and every command but `aax` refuses
+`--aax-sdk`. `cargo plugframe --help` prints the usage.
 
 What the bundles hold of the build:
 
@@ -30,8 +31,9 @@ What the bundles hold of the build:
   and the plugin's crate build again as `bundle` and `au` take turns. On macOS the library is named by the bundle's
   name, not by the path cargo built it at.
 - The AU exports its factory alone and the AAX on macOS the ACF entry points alone. Built with `--release`, their
-  binaries have no local symbols: `au` and `aax` take them out with `strip -x` before signing, as cargo's `strip`
-  does not reach a library CMake links. A development build keeps them, and its debug map, for a debugger.
+  binaries have no local symbols: `au` and `aax` take them out with `strip -x`, `au` before signing ad hoc, as cargo's
+  `strip` does not reach a library CMake links. A development build keeps the symbols, and its debug map, for a
+  debugger. The AAX is not signed: PACE signing is the distributor's.
 - The paths of the sources the binaries hold start at `.` for the workspace's and at `cargo` for those in cargo's home
   folder, in place of the folders of the machine that builds: all of them in a release build, and in a development
   build those the code names, as a panic's location does, its debug information left as it is for a debugger
@@ -52,7 +54,7 @@ In `[package.metadata.plugframe]`:
 | `name`, `bundle-id` | Required: the bundles' name and identifier |
 | `kind` | The kind of plugin the AU and AAX are built as, which must be the kind its buses and MIDI make it: `effect` (by default), `midi-controlled-effect`, `instrument` or `midi-effect`. The AU is an `aufx`, `aumf`, `aumu` or `aumi` unit |
 | `formats` | The bundles `bundle` makes; `["vst3", "clap"]` by default |
-| `copyright` | The copyright the bundles show |
+| `copyright` | The copyright the bundles show: the macOS VST3, CLAP and AU in their `Info.plist`, and the AAX on both systems, which shows `aax.vendor` where the manifest gives none |
 | `resources` | Files every bundle but the Windows CLAP file, which is one file, carries, such as third-party notices |
 
 In `[package.metadata.plugframe.au]`: `subtype`, `manufacturer` and `vendor`.

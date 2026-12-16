@@ -3,7 +3,8 @@
 //! - `bundle [--release] [-p <package>]`: the package's library, wrapped as `target/bundles/<name>.vst3` and
 //!   `<name>.clap`, and on macOS signed ad hoc for loading on this machine. `<name>` and the bundle identifier come
 //!   from the package's `[package.metadata.plugframe]` (`name`, `bundle-id`); `formats` (`["vst3", "clap"]` when it
-//!   names none) chooses the bundles, `copyright` is the one the macOS bundles show, and `resources` names files, from
+//!   names none) chooses the bundles, `copyright` is the one the macOS bundles show (and the AAX on both systems, its
+//!   vendor where there is none), and `resources` names files, from
 //!   the package's folder, that every bundle carries in `Contents/Resources` (the Windows CLAP file carries none).
 //! - `validate [-p <package>]`: Steinberg's VST3 validator and clap-validator on the bundles `formats` chooses, each
 //!   built from its source at a fixed commit the first time, and Tracktion's pluginval on the VST3, its release
@@ -32,9 +33,10 @@
 //! none, `midi-controlled-effect`, `instrument` or `midi-effect`, which must be the kind the plugin's buses and MIDI
 //! make it, as a bundle of another kind does not load.
 //!
-//! `--features` and `--locked` reach the package's build as cargo takes them. Without `-p`, the package is the
-//! workspace's one plugin package. Signing for distribution and notarization are the
-//! distributor's; cargo-plugframe signs ad hoc only.
+//! `--features` and `--locked` reach the package's build as cargo takes them; `validate` and `validate-au`, which build
+//! nothing, refuse them, as they refuse `--release`. `cargo plugframe --help` prints the usage. Without `-p`, the
+//! package is the workspace's one plugin package. Signing for distribution and notarization are the distributor's;
+//! cargo-plugframe signs the VST3, CLAP and AU ad hoc on macOS, and the AAX not at all.
 
 mod aax;
 #[cfg(target_os = "macos")]
@@ -76,7 +78,11 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), String> {
-    let arguments = parse(env::args().skip(1).collect())?;
+    let Some(arguments) = parse(env::args().skip(1).collect())? else {
+        // A failure to write the usage leaves nothing else to report it.
+        let _ = writeln!(io::stdout(), "{}", errors::USAGE);
+        return Ok(());
+    };
     let package = package::find(arguments.package.as_deref())?;
     match arguments.command.as_str() {
         "bundle" => {
@@ -89,9 +95,9 @@ fn run() -> Result<(), String> {
         #[cfg(target_os = "macos")]
         "au" => au::build(&package, &arguments.build)?,
         #[cfg(target_os = "macos")]
-        "validate-au" if !arguments.build.release => au::validate(&package)?,
+        "validate-au" => au::validate(&package)?,
         "aax" => aax::build(&package, &arguments.build, arguments.aax_sdk.as_deref())?,
-        "validate" if !arguments.build.release => {
+        "validate" => {
             for format in bundle::formats(&package)? {
                 let path = bundle::path(&package, format);
                 match format {
@@ -108,14 +114,30 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// The arguments after the program's name; cargo passes `plugframe` first when run as `cargo plugframe`. Any argument
-/// not known, or `--aax-sdk` for a command other than `aax`, is refused, not ignored: `--relase` would build for debug.
-fn parse(arguments: Vec<String>) -> Result<Arguments, String> {
+/// The commands this system runs.
+#[cfg(target_os = "macos")]
+const COMMANDS: [&str; 5] = ["bundle", "au", "aax", "validate", "validate-au"];
+#[cfg(not(target_os = "macos"))]
+const COMMANDS: [&str; 3] = ["bundle", "aax", "validate"];
+/// The commands that build nothing, which the build's flags would not reach.
+const VALIDATIONS: [&str; 2] = ["validate", "validate-au"];
+
+/// The arguments after the program's name; cargo passes `plugframe` first when run as `cargo plugframe`. `None` for
+/// `--help` or `-h`, which asks for the usage. A command not known, any argument not known, `--aax-sdk` for a command
+/// other than `aax`, or a build's flag for a command that builds nothing, is refused, not ignored: `--relase` would
+/// build for debug. The command is checked before the package is looked for, so that its error is the usage.
+fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, String> {
     let mut rest = arguments.into_iter().peekable();
     if rest.peek().is_some_and(|first| first == "plugframe") {
         rest.next();
     }
     let command = rest.next().ok_or(errors::USAGE)?;
+    if command == "--help" || command == "-h" {
+        return Ok(None);
+    }
+    if !COMMANDS.contains(&command.as_str()) {
+        return Err(errors::USAGE.to_owned());
+    }
     let mut parsed = Arguments {
         command,
         build: cargo::Build::default(),
@@ -132,8 +154,70 @@ fn parse(arguments: Vec<String>) -> Result<Arguments, String> {
             _ => return Err(errors::USAGE.to_owned()),
         }
     }
-    if parsed.aax_sdk.is_some() && parsed.command != "aax" {
+    let builds = !VALIDATIONS.contains(&parsed.command.as_str());
+    let build = &parsed.build;
+    if (parsed.aax_sdk.is_some() && parsed.command != "aax")
+        || (!builds && (build.release || build.locked || build.features.is_some()))
+    {
         return Err(errors::USAGE.to_owned());
     }
-    Ok(parsed)
+    Ok(Some(parsed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(arguments: &[&str]) -> Result<Option<Arguments>, String> {
+        parse(
+            arguments
+                .iter()
+                .map(|&argument| argument.to_owned())
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn help_asks_for_the_usage_and_an_unknown_command_is_refused_before_the_package_is_looked_for()
+    {
+        assert!(matches!(parsed(&["plugframe", "--help"]), Ok(None)));
+        assert!(matches!(parsed(&["-h"]), Ok(None)));
+        assert_eq!(
+            parsed(&["plugframe", "bundel"]).err(),
+            Some(errors::USAGE.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_command_that_builds_nothing_refuses_the_build_s_flags() {
+        for flags in [
+            &["--release"][..],
+            &["--locked"],
+            &["--features", "x"],
+            &["-F", "x"],
+        ] {
+            let arguments: Vec<&str> = ["validate"].iter().chain(flags).copied().collect();
+            assert_eq!(
+                parsed(&arguments).err(),
+                Some(errors::USAGE.to_owned()),
+                "{flags:?}"
+            );
+        }
+        let arguments = ["bundle", "--release", "--locked", "-F", "x", "-p", "y"];
+        let Ok(Some(bundle)) = parsed(&arguments) else {
+            panic!("bundle takes the build's flags");
+        };
+        assert!(bundle.build.release && bundle.build.locked);
+        assert_eq!(bundle.build.features.as_deref(), Some("x"));
+        assert_eq!(bundle.package.as_deref(), Some("y"));
+    }
+
+    #[test]
+    fn only_aax_takes_the_sdk_s_folder() {
+        assert!(matches!(parsed(&["aax", "--aax-sdk", "sdk"]), Ok(Some(_))));
+        assert_eq!(
+            parsed(&["bundle", "--aax-sdk", "sdk"]).err(),
+            Some(errors::USAGE.to_owned())
+        );
+    }
 }

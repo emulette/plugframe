@@ -1,9 +1,11 @@
 //! The error messages cargo-plugframe ends with, and the usage.
 
-pub(crate) const USAGE: &str = "usage: cargo plugframe <bundle | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked], or cargo plugframe <validate | validate-au> [-p <package>] [--features <features>] [--locked]";
+pub(crate) const USAGE: &str = "usage: cargo plugframe <bundle | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked], or cargo plugframe <validate | validate-au> [-p <package>]";
 pub(crate) const METADATA_RUNS: &str = "cargo metadata runs";
 pub(crate) const METADATA_READS: &str = "cargo metadata gives JSON of its format version 1";
 pub(crate) const PACKAGE_NOT_FOUND: &str = "no plugin package: name one with -p, whose library is a cdylib and whose manifest has [package.metadata.plugframe] with name and bundle-id";
+pub(crate) const PACKAGES_SEVERAL: &str =
+    "the workspace has more than one plugin package: name one with -p";
 pub(crate) const KIND_UNKNOWN: &str = "[package.metadata.plugframe] kind is none of effect, midi-controlled-effect, instrument and midi-effect";
 pub(crate) const CARGO_FAILED: &str = "cargo build failed";
 pub(crate) const LIBRARY_NOT_BUILT: &str = "cargo built the package without the library its crate types name: make it a cdylib and a staticlib";

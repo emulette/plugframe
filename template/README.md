@@ -91,8 +91,9 @@ cargo plugframe au --release        # macOS: target/bundles/<name>.component
 cargo plugframe aax --release --aax-sdk <folder>    # <name>.aaxplugin; or set AAX_SDK_DIR
 ```
 
-Without `--release` the plugin is built for debugging, which is too slow to use in a session. On macOS the bundles are
-signed ad hoc, so they load on the machine that built them; signing for distribution and notarization are yours.
+Without `--release` the plugin is built for debugging, which is too slow to use in a session. On macOS the VST3, CLAP
+and AU are signed ad hoc, so they load on the machine that built them; the AAX is not signed, and loads in Pro Tools
+Developer until it is signed with PACE. Signing for distribution and notarization are yours.
 
 ## 6. Check what you built
 

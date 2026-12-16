@@ -1,9 +1,10 @@
 //! The AAX bundle: the package's library built as a static library, then linked by CMake with plugframe-glue's C++ AAX
 //! glue against the developer's Avid AAX SDK, into `target/bundles/<name>.aaxplugin`, for the machine it is built on:
 //! arm64 on macOS, x64 on Windows. The SDK is not part of plugframe: its folder is `--aax-sdk`, or `AAX_SDK_DIR`. The
-//! bundle carries the SDK's notice, which Avid's license asks every copy of its code to keep.
+//! bundle carries the SDK's notice file.
 //!
-//! An AAX plugin unsigned by PACE loads only in Pro Tools Developer; signing is the distributor's.
+//! The bundle is not signed: an AAX plugin unsigned by PACE loads only in Pro Tools Developer, and signing is the
+//! distributor's.
 
 use std::env;
 use std::fs;
@@ -224,8 +225,9 @@ pub(crate) fn build(
     let category = category(&aax.category)
         .ok_or_else(|| format!("{}: {:?}", errors::AAX_CATEGORY_UNKNOWN, aax.category))?;
     check_layouts(aax)?;
-    check_audiosuite(aax)?;
+    // An instrument's or a MIDI effect's AudioSuite keys are refused as such before what the effect's would need.
     check_kind(aax, package.kind)?;
+    check_audiosuite(aax)?;
     let sdk = match sdk {
         Some(sdk) => sdk.to_path_buf(),
         None => PathBuf::from(env::var_os(SDK_VARIABLE).ok_or(errors::AAX_SDK_MISSING)?),
