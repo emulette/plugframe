@@ -1,7 +1,8 @@
 //! The system's dialogs on Windows: Explorer's save dialog that asks where to save a file, its open dialogs that pick
 //! files or folders, moving a file to the Recycle Bin, the Explorer window that shows a folder or a file, and a message
-//! box that tells the user something failed. Each runs on the window's thread. The dialogs and the message box are
-//! modal to its active window and wait for the user as menus do; moving a file and showing one ask the user nothing.
+//! box that tells the user something failed. Each runs on the window's thread. The dialogs, the message box and what
+//! the system asks before deleting a file are modal to its active window and wait for the user as menus do; showing a
+//! folder or a file asks the user nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -14,12 +15,11 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
-    FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
-    FOS_STRICTFILETYPES, FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog,
-    IFileSaveDialog, IShellItem, SHCreateItemFromParsingName, SHFILEINFOW, SHFILEOPSTRUCTW,
-    SHFileOperationW, SHGFI_TYPENAME, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW, SIGDN_FILESYSPATH,
-    ShellExecuteW,
+    FO_DELETE, FOF_ALLOWUNDO, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FOS_ALLOWMULTISELECT,
+    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FOS_STRICTFILETYPES, FileOpenDialog,
+    FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog, IShellItem,
+    SHCreateItemFromParsingName, SHFILEINFOW, SHFILEOPSTRUCTW, SHFileOperationW, SHGFI_TYPENAME,
+    SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW, SIGDN_FILESYSPATH, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW, SW_SHOWNORMAL};
 use windows::core::{HSTRING, Interface, PCWSTR, w};
@@ -231,7 +231,7 @@ unsafe fn chosen_path(dialog: &IFileDialog, message: &str, prompt: &str) -> Opti
 
 /// Moves the file at `path` to the Recycle Bin, from where it can be put back; the reason when it was not moved. A file
 /// the Recycle Bin cannot take, as one on a drive without one, is deleted for good only if the user agrees when the
-/// system asks.
+/// system asks. A user who has Windows confirm every delete is asked before a move to the Recycle Bin too.
 ///
 /// # Errors
 ///
@@ -247,13 +247,9 @@ pub fn trash(path: &Path) -> Result<(), String> {
         hwnd: owner(),
         wFunc: FO_DELETE,
         pFrom: PCWSTR(from.as_ptr()),
-        // Asking nothing but before deleting for good a file the Recycle Bin cannot take.
-        fFlags: (FOF_ALLOWUNDO
-            | FOF_NOCONFIRMATION
-            | FOF_WANTNUKEWARNING
-            | FOF_NOERRORUI
-            | FOF_SILENT)
-            .0 as u16,
+        // Without `FOF_NOCONFIRMATION`, with which the shell deletes for good a file on a network drive without asking,
+        // `FOF_WANTNUKEWARNING` or not.
+        fFlags: (FOF_ALLOWUNDO | FOF_WANTNUKEWARNING | FOF_NOERRORUI | FOF_SILENT).0 as u16,
         ..SHFILEOPSTRUCTW::default()
     };
     // SAFETY: the operation's list of paths is nul-ended twice and outlives the call.
