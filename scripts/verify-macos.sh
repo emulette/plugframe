@@ -1,9 +1,10 @@
 #!/bin/sh
 # Checks the formatting and the dependencies, installs plughost's command, which checks the bundles and is the
-# helper the bundle tests load them with, builds the probes' bundles (the AU and, given the AAX SDK, the AAX among
-# them) and the examples' VST3 and CLAP bundles, and the AUs of the examples no test of their own loads, runs the
-# format validators on the probes' and `plughost check` on the probes' and those examples', checks the exports and
-# paths of the probes', the AAX and a release build's binaries, and the local symbols of the release build's, builds
+# helper the bundle tests load them with, builds the probes' bundles, their AUs among them, and the examples' VST3 and
+# CLAP bundles, and the AUs of the examples no test of their own loads, and given the AAX SDK the AAX of the packages
+# `scripts/packages.txt` marks `aax`, runs the format validators on the probes' and `plughost check` on the probes' and
+# those examples', builds Gain in release, its AAX too given the SDK, checks the exports and paths of the probes', the
+# AAX and that release build's binaries, and the local symbols of the release build's, builds
 # the editor without egui's fonts, then every test, Clippy and documentation check. Stops at the first failure, and at
 # a warning of `plughost check`. `scripts/packages.txt` lists the packages and what is done with each.
 #

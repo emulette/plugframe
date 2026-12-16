@@ -1,12 +1,13 @@
 //! plugframe's probe: a plugin with every feature plugframe has, to check plugframe in hosts and in its bundle tests,
 //! not to learn from (the examples are for that). It is a gain with a lookahead: the output is the input times the
 //! gain, ramped over 10 ms as it changes, delayed by the lookahead, which is the plugin's latency. The lookahead is not
-//! automatable, and changing it tells the host the new latency. Each parameter is in a group of its own, but the checks, Move Gain, Measure,
-//! Fine Steps and Threshold, share one. It has factory presets, one AudioSuite plugin that both processes the clips and notes the peak of each, and an editor that shows
-//! what the processor last saw of the host, to check a host against. It takes a key input: its Key parameter set to
-//! Listen, the output is the key, a mono key on every channel, in place of the input, and no key is silence. It takes
-//! every layout plugframe has, and its Solo parameter silences every channel but the one that feeds the speaker chosen.
-//! A project's state keeps the editor's zoom, which the editor opens at; the process mode and the transport the
+//! automatable, and changing it tells the host the new latency. Each parameter is in a group of its own, but the
+//! checks, Move Gain, Measure, Fine Steps and Threshold, share one, and Lookahead and Low Latency share Timing. It has
+//! factory presets, one AudioSuite plugin that both processes the clips and notes the peak of each, and an editor that
+//! shows what the processor last saw of the host, to check a host against. It takes a key input: its Key parameter set
+//! to Listen, the output is the key, a mono key on every channel, in place of the input, and no key is silence. It
+//! takes every layout plugframe has, and its Solo parameter silences every channel but the one that feeds the speaker
+//! chosen. A project's state keeps the editor's zoom, which the editor opens at; the process mode and the transport the
 //! processor last saw, for a host's test to read; and the Name typed in the editor, a setting, which the plugin tells
 //! the host of as it changes. Its Echo repeats the output once, at half its level, which is its tail. Its Measure
 //! stands for a measurement made on the audio thread: turned on, the processor adds to the latency and tells the host

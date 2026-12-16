@@ -204,17 +204,21 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
 - **Instruments and MIDI.** Instruments, MIDI effects and effects that take notes, in every format: the host's notes
   and MIDI at their frames in each block, the plugin's own sent back, in room made before processing.
 - **Pro Tools.** An insert, and a processing AudioSuite plugin or one that analyses too, from one crate, with Pro
-  Tools' gain-reduction meter and its other meters (input, output, expander and gate, analysis), a key input and
-  Compare.
+  Tools' gain-reduction meter and its other meters (input, output, compressor and gate reduction, analysis, other), a
+  key input and Compare.
 - **egui editors.** The editor is [egui](https://github.com/emilk/egui) itself, drawn with Metal on macOS and
   Direct3D 11 on Windows: widgets bound to parameters, resizing, zoom, system menus and file dialogs. Text fields take
   input methods such as Korean. The same editor also opens in an app window of its own.
 - **Parameters.** Typed handles (`Param<f64>`, `Param<bool>`, …) with linear, logarithmic and stepped ranges, tapers
   of the plugin's own with −∞ and a named end, choices, units and groups. In VST3, CLAP and AU an automation change
-  inside a block takes effect where it happens.
+  inside a block takes effect where it happens. A low-latency switch that VST3 hosts find, as Cubase does to record, and
+  pages of remote controls that CLAP hosts map their controllers' knobs to.
 - **Bypass, latency and tail.** Every plugin gets a host bypass that stays in time with its latency, and every format
-  hears about its latency and tail, AudioSuite's render included. A plugin whose own state changes its latency, its
-  tail or its settings tells the host from any thread, and the session shows unsaved changes.
+  hears about its latency and tail. AudioSuite's render reads each clip ahead by the latency, and goes on for the tail
+  where the plugin renders without handles. A plugin whose own state changes its latency, its tail or its settings
+  tells the host from any thread, and the session shows unsaved changes.
+- **The track.** The plugin hears of the track the host has it on: its name, its colour where the host gives it, and in
+  CLAP whether it is a return track, a bus or the master.
 - **Presets and state.** Factory presets show in VST3, CLAP and AU preset menus; the editor can offer user presets and
   A/B. A session saved with an older version of the plugin restores the parameters it knows, and the plugin's own state
   comes through its `migrate` when it raised `STATE_VERSION` since.

@@ -1,8 +1,8 @@
 #requires -Version 7.0
-# Installs plughost's command, the helper the bundle tests load the bundles with, builds the probes' bundles (and, given
-# the AAX SDK, their AAX) and the examples' VST3 and CLAP bundles, which the tests load, checks that their VST3 and CLAP
-# libraries export the formats' entry points alone, builds the editor without egui's fonts, then every test and Clippy
-# check. Stops at the first failure.
+# Installs plughost's command, the helper the bundle tests load the bundles with, builds the probes' bundles and the
+# examples' VST3 and CLAP bundles, which the tests load, and given the AAX SDK the AAX of the packages
+# `scripts/packages.txt` marks `aax`, checks that their VST3 and CLAP libraries export the formats' entry points alone,
+# builds the editor without egui's fonts, then every test and Clippy check. Stops at the first failure.
 #
 # -Examples runs the format validators on the probes', the examples' and the templates' bundles, and nothing else: CI
 # runs it when started by hand with `examples`, the check before a release.

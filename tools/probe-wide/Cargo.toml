@@ -27,7 +27,7 @@ category = "dynamics"
 short-names = ["Pf Wide", "PfWi"]
 group-pages = true
 
-# AAX versions have a stem of one layout in and out: the stereo pair alone.
+# AAX versions of the stereo pair, a stem of one layout in and out, and of mono in to stereo out for a mono track.
 [package.metadata.plugframe.aax.layouts]
 stereo = { insert = "PfV2" }
 "mono-stereo" = { insert = "PfV1" }

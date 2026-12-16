@@ -15,7 +15,8 @@ local FORMATS = {
 -- The probe's gain runs from -24 to 12 dB.
 local GAIN_0_DB = 24 / 36
 local GAIN_MINUS_12_DB = 12 / 36
--- Where the gain steps, in frames: shorter apart than a block, and on no block's boundary.
+-- Where the gain steps, in frames: 701 apart from 4801, so that no step falls on the boundary of a block of a power of
+-- two from 64 frames.
 local FIRST_STEP = 4801
 local STEP_FRAMES = 701
 local STEPS = 24

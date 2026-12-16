@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       examples:
-        description: Validate the examples' and the templates' bundles alone, the check before a release
+        description: Validate the examples' and the templates' bundles alone (on Windows the probes' too), the check before a release
         type: boolean
         default: false
 

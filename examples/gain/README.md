@@ -113,6 +113,7 @@ edits, so the host records automation and undo:
 ```rust
 fn update(ui: &mut Ui, _state: &mut (), frame: &mut Frame<'_, ()>) {
     egui::CentralPanel::default().show(ui, |ui| {
+        ui.heading("plugframe Gain");
         widgets::slider(ui, frame, GAIN);
         widgets::toggle(ui, frame, BYPASS);
     });

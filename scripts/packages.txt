@@ -1,7 +1,7 @@
 # The packages whose bundles the verify scripts and the packaged crates' check build, one a line: the package, its
 # bundles' name and, separated by colons, the words that say what is done with it.
 #
-#   probe     the format validators run on its bundles on every run
+#   probe     the format validators run on its bundles on every run on macOS, and with -Examples on Windows
 #   example   the format validators run on its bundles with --examples alone
 #   template  built with --examples alone, and by the packaged crates' check
 #   aax       its AAX is built, given the AAX SDK

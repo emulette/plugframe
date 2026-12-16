@@ -12,7 +12,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Templates made into projects of their own, on the packaged crates, before anything is uploaded.
+  # The tag checked against the version, then templates made into projects of their own, on the packaged crates, before
+  # anything is uploaded.
   package-consumer:
     name: Build plugins from the packaged crates alone
     runs-on: macos-15
@@ -21,6 +22,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # Publishing reads the version from the manifests, not from the tag.
+      - name: Require the tag to match the workspace version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          declared="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$RELEASE_TAG" != "v$declared" ]; then
+            printf '::error::tag %s does not match the workspace version %s\n' "$RELEASE_TAG" "$declared"
+            exit 1
+          fi
       - name: Install the pinned toolchain
         run: rustup show
       # The plughost command CI builds on main, under the key CI gives it, rather than built from source again.
@@ -54,17 +65,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-
-      # Publishing reads the version from the manifests, not from the tag.
-      - name: Require the tag to match the workspace version
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          declared="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          if [ "$RELEASE_TAG" != "v$declared" ]; then
-            printf '::error::tag %s does not match the workspace version %s\n' "$RELEASE_TAG" "$declared"
-            exit 1
-          fi
 
       - name: Install the pinned toolchain
         run: rustup show

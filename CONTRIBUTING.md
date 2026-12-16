@@ -7,7 +7,7 @@ public API or a change in behavior in an issue before writing the code, and repo
 
 ## Setting up
 
-- The toolchain in `rust-toolchain.toml`, with rustfmt and Clippy, `cargo-deny` 0.20.2 and Python 3.11 or later.
+- The toolchain in `rust-toolchain.toml`, with rustfmt and Clippy, `cargo-deny` 0.20.2 and Python 3.11.4 or later.
 - macOS on Apple Silicon: Xcode and CMake. Windows x64: the MSVC Rust toolchain, Visual Studio's C++ tools, CMake and
   PowerShell 7.
 - For the AAX builds, the AAX SDK from Avid, named by `AAX_SDK_DIR`. Without it the verify scripts leave them out.
@@ -76,10 +76,9 @@ the assistance with a `Co-Authored-By:` trailer and in the pull request, and pos
 
 The maintainer runs `scripts/bump-version.sh X.Y.Z`, which moves the workspace version and every place that names it
 and dates the `Unreleased` changelog section as `## [X.Y.Z] - YYYY-MM-DD`, then tags `vX.Y.Z` on a `main` commit CI
-passed. The Release workflow builds the
-templates from the packaged crates, checks that the tag matches the workspace version, publishes the crates to
-crates.io and creates the GitHub release from the changelog section. A published version is never reused: a fix ships
-as the next patch.
+passed. The Release workflow checks that the tag matches the workspace version, builds the templates from the
+packaged crates, publishes the crates to crates.io and creates the GitHub release from the changelog section. A
+published version is never reused: a fix ships as the next patch.
 
 ## License
 
