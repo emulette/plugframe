@@ -339,6 +339,11 @@ int64_t plugframe_tail(const PfPlugin* plugin);
 /// The tail in samples processing set up at sample_rate in layout would have, before it is, as an AudioSuite host asks;
 /// -1 for an infinite one, 0 for no layout.
 int64_t plugframe_tail_at(const PfPlugin* plugin, double sample_rate, uint32_t layout);
+/// Spike: the head in samples processing set up at sample_rate in layout would have, before it is: how far ahead of the
+/// selection an AudioSuite render starts, at most the latency; 0 for no layout.
+int64_t plugframe_head_at(const PfPlugin* plugin, double sample_rate, uint32_t layout);
+/// Spike: logs message, a nul-terminated string, in the plugin's log.
+void plugframe_spike_log(const char* message);
 /// On the host's main thread: notes the tail now as the one the host is told of; whether it changed, which the glue
 /// tells its host.
 bool plugframe_update_tail(const PfPlugin* plugin);

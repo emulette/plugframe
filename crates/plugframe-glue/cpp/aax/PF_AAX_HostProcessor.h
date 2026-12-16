@@ -28,7 +28,8 @@ public:
 
 protected:
 	/// The rendered clip ends the plugin's tail after the selection's end: the render reads ahead by the latency, which
-	/// the tail does not count. An infinite tail does not lengthen it.
+	/// the tail does not count. An infinite tail does not lengthen it. Spike: it starts the plugin's head before the
+	/// selection's start.
 	AAX_Result TranslateOutputBounds(int64_t iSrcStart, int64_t iSrcEnd, int64_t& oDstStart,
 	                                 int64_t& oDstEnd) AAX_OVERRIDE;
 
@@ -39,6 +40,11 @@ private:
 	/// processing AudioSuite plugin's clips are in its stem's layout, and the analysis plugin's, in any of the plugin's
 	/// layouts, take the longest finite one of theirs. -1 for an infinite one.
 	int64_t ClipTail(const PfPlugin* plugin, AAX_CSampleRate sampleRate) const;
+	/// Spike: the head of a clip's render, asked as ClipTail is: the processing plugin's stem's, the analysis plugin's
+	/// longest.
+	int64_t ClipHead(const PfPlugin* plugin, AAX_CSampleRate sampleRate) const;
+	/// Spike: logs message after the effect's id, which tells apart builds of one plugin that share its log.
+	void SpikeLog(const char* message) const;
 	/// The layout of a clip of count channels, and in mOrder, its channels' order; PF_LAYOUT_NONE for none, as for a
 	/// processing AudioSuite plugin's clip of other channels than its stem's.
 	uint32_t ClipLayout(const PfPlugin* plugin, int32_t count);
@@ -60,4 +66,8 @@ private:
 	const float* const* mInputs = nullptr;
 	int32_t mInputCount = 0;
 	int32_t mChannels = 0;
+	/// Spike: whether the clip under way has rendered a window, and what is added to GetLocation() to count from the
+	/// selection's start: the first window is at the output's start, GetDstStart().
+	bool mRendered = false;
+	int64_t mLocationOffset = 0;
 };

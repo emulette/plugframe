@@ -41,6 +41,8 @@ const PF_AAX_PairIDs cPF_PairIDs[] = { @PF_AAX_PAIRS_C@{ PF_LAYOUT_NONE, PF_LAYO
 #define PF_AAX_HAS_AUDIOSUITE @PF_AAX_HAS_AUDIOSUITE@
 /// PF_AAX_GROUP_PAGES is 1 when the page table lays the parameters out by their groups on pages of several controls.
 #define PF_AAX_GROUP_PAGES @PF_AAX_GROUP_PAGES@
+/// Spike: PF_AAX_DISABLE_HANDLES is 1 when the processing AudioSuite plugin renders without handles.
+#define PF_AAX_DISABLE_HANDLES @PF_AAX_DISABLE_HANDLES@
 
 /// The analysis AudioSuite plugin, an effect of its own and the plugin's one AudioSuite plugin; PF_AAX_HAS_ANALYSIS is
 /// 1 when the plugin has one.

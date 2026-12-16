@@ -31,6 +31,10 @@ endif()
 if(NOT PF_AAX_GROUP_PAGES)
 	set(PF_AAX_GROUP_PAGES 0)
 endif()
+# Spike: PF_AAX_DISABLE_HANDLES, 1 for a processing AudioSuite plugin that renders without handles.
+if(NOT PF_AAX_DISABLE_HANDLES)
+	set(PF_AAX_DISABLE_HANDLES 0)
+endif()
 
 set(PF_GLUE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # PF_AAX_SHORT_NAMES_C, the shorter names as C string literals each followed by a comma, may be empty.

@@ -294,6 +294,29 @@ impl<P: Plugin> Instance<P> {
         self.plugin.tail(&setup, &self.parameters)
     }
 
+    /// Spike: the head offline processing set up at `sample_rate` in `layout` would have, as `tail_before_set_up` finds
+    /// the tail, at most its latency; 0 for a layout the plugin does not take.
+    pub fn head_before_set_up(&self, sample_rate: f64, layout: Layout) -> u32 {
+        if !self.takes_layout(layout) {
+            return 0;
+        }
+        let prepared = self.prepared();
+        let setup = crate::plugin::Setup {
+            sample_rate,
+            max_frames: prepared
+                .processing
+                .map_or(1, |processing| processing.max_frames.max(1)),
+            layout,
+            input: Some(layout),
+            key: prepared.bus.key,
+            mode: crate::plugin::ProcessMode::Offline,
+            role: prepared.role,
+        };
+        self.plugin
+            .head(&setup, &self.parameters)
+            .min(self.plugin.latency(&setup, &self.parameters))
+    }
+
     /// Notes the tail now as the one the host is told of; whether it is another than the host was last told of. Call it
     /// on the main thread, for a format that tells the host the tail changed.
     pub fn update_tail(&self) -> bool {

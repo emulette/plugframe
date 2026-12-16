@@ -279,6 +279,13 @@ pub trait Plugin: Send + Sync + Sized + 'static {
         Tail::None
     }
 
+    /// Spike: how many samples before its input the processor made with these arguments starts sounding, using its
+    /// latency as lookahead; none by default, and at most the latency. An AudioSuite render starts that much ahead of
+    /// the selection.
+    fn head(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
+        0
+    }
+
     /// The state the instance keeps beside its parameters, for `kind`; plugframe saves the parameters itself.
     ///
     /// When a setting it holds changes, the plugin tells the host (`Notice::State` through its `HostNotifier`), so that
