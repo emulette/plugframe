@@ -7,6 +7,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-16
+
 ### Added
 
 - `Plugin::METERS` and `Processor::meters`: up to 16 meters the plugin shows the host besides the gain reduction's, each a `Meter` of a name and a `MeterKind` (input, output, a compressor's or a limiter's gain reduction, an expander's or a gate's, analysis, other), their values written after each block, the most of a block's parts heard. AAX shows them in Pro Tools' meters on the insert and in the mixer; VST3, CLAP and AU hosts show none. `testing::TestHost::meters` reads them in a plugin's tests.
@@ -482,7 +484,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.4...HEAD
+[0.3.4]: https://github.com/emulette/plugframe/releases/tag/v0.3.4
 [0.3.3]: https://github.com/emulette/plugframe/releases/tag/v0.3.3
 [0.3.2]: https://github.com/emulette/plugframe/releases/tag/v0.3.2
 [0.3.1]: https://github.com/emulette/plugframe/releases/tag/v0.3.1
