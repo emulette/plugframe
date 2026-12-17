@@ -77,10 +77,12 @@ impl<P: ClapPlugin> Presets<P> {
 
 impl<P: ClapPlugin> PresetDiscoveryFactoryImpl for Presets<P> {
     fn provider_count(&self) -> u32 {
+        crate::survey::line!(0, "preset-discovery provider_count");
         1
     }
 
     fn provider_descriptor(&self, index: u32) -> Option<&ProviderDescriptor> {
+        crate::survey::line!(0, "preset-discovery provider_descriptor {index}");
         (index == 0).then_some(&self.descriptor)
     }
 
@@ -89,6 +91,7 @@ impl<P: ClapPlugin> PresetDiscoveryFactoryImpl for Presets<P> {
         indexer: IndexerInfo<'a>,
         provider_id: &CStr,
     ) -> Option<ProviderInstance<'a>> {
+        crate::survey::line!(0, "preset-discovery create_provider {provider_id:?}");
         if self.descriptor.id() != Some(provider_id) {
             return None;
         }
@@ -101,6 +104,12 @@ impl<P: ClapPlugin> PresetDiscoveryFactoryImpl for Presets<P> {
                         name: LOCATION_NAME,
                         flags: Flags::IS_FACTORY_CONTENT,
                         location: Location::Plugin,
+                    })
+                    .inspect(|()| {
+                        crate::survey::line!(0, "preset-discovery declare_location: taken")
+                    })
+                    .inspect_err(|_| {
+                        crate::survey::line!(0, "preset-discovery declare_location: refused")
                     })
                     .map_err(|_| PluginError::Message(errors::PRESET_LOCATION_REFUSED))?;
                 Provider::<P>::new()
@@ -131,6 +140,11 @@ impl<'a, P: ClapPlugin> ProviderImpl<'a> for Provider<P> {
         location: Location,
         receiver: &mut MetadataReceiver,
     ) -> Result<(), PluginError> {
+        crate::survey::line!(
+            0,
+            "preset-discovery get_metadata, plugin location {}",
+            location == Location::Plugin
+        );
         if location != Location::Plugin {
             return Ok(());
         }

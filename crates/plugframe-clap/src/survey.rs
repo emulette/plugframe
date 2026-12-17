@@ -177,9 +177,27 @@ pub(crate) fn reaper(instance: usize, host: HostSharedHandle<'_>, when: &str) {
                 .into_owned()
         })
     };
+    // 'u' instantiating via undo, 'U' updating via undo, 'P' loading a preset, 0 otherwise
+    // (reaper_plugin_functions.h, get_config_var).
+    let load_context = {
+        let found = function(c"get_config_var");
+        if found.is_null() {
+            None
+        } else {
+            type GetConfigVar = unsafe extern "C" fn(*const c_char, *mut c_int) -> *mut c_void;
+            // SAFETY: `get_config_var` has this signature (reaper_plugin_functions.h).
+            let get: GetConfigVar = unsafe { std::mem::transmute(found) };
+            let mut size: c_int = 0;
+            // SAFETY: a nul-terminated name and a place for the size.
+            let value = unsafe { get(c"__fx_loadstate_ctx".as_ptr(), &mut size) };
+            // SAFETY: REAPER answers with a pointer to `size` bytes, a char here.
+            (!value.is_null() && size >= 1).then(|| unsafe { *value.cast::<u8>() })
+        }
+    };
     line!(
         instance,
-        "reaper {when}: track {:?} {:?}, take {:?} {:?}, project {:?} {:?}, track channels {}, chain index {}",
+        "reaper {when}: load context {:?}, track {:?} {:?}, take {:?} {:?}, project {:?} {:?}, track channels {}, chain index {}",
+        load_context.map(char::from),
         text(c"GetSetMediaTrackInfo_String", track, c"P_NAME"),
         text(c"GetSetMediaTrackInfo_String", track, c"GUID"),
         text(c"GetSetMediaItemTakeInfo_String", take, c"P_NAME"),
