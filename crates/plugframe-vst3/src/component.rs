@@ -312,11 +312,18 @@ impl<P: Vst3Plugin> Shared<P> {
             // SAFETY: the host's handler is alive while it is held, and is called on the UI thread.
             unsafe { handler.restartComponent(kLatencyChanged) };
         }
-        if notices.contains(Notice::State)
-            && let Some(handler) = handler.cast::<IComponentHandler2>()
-        {
-            // SAFETY: as above.
-            unsafe { handler.setDirty(1) };
+        if notices.contains(Notice::State) {
+            let handler2 = handler.cast::<IComponentHandler2>();
+            crate::survey::line!(
+                self as *const Self as usize,
+                "Notice::State: IComponentHandler2 {}",
+                handler2.is_some()
+            );
+            if let Some(handler) = handler2 {
+                // SAFETY: as above.
+                let result = unsafe { handler.setDirty(1) };
+                crate::survey::line!(self as *const Self as usize, "setDirty(1): {result}");
+            }
         }
         self.instance.take_edits(&HandlerEdits(self));
     }

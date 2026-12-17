@@ -278,10 +278,15 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
             });
         }
         self.restart_if_latency_changed();
-        if notices.contains(Notice::State)
-            && let Some(state) = &self.state
-        {
-            state.mark_dirty(&self.host);
+        if notices.contains(Notice::State) {
+            crate::survey::line!(
+                self.shared.survey_id(),
+                "Notice::State: host state extension {}",
+                self.state.is_some()
+            );
+            if let Some(state) = &self.state {
+                state.mark_dirty(&self.host);
+            }
         }
     }
 }

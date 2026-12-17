@@ -390,6 +390,7 @@ impl Plugin for Probe {
             notifier: self.notifier.get().cloned(),
             survey: None,
             survey_id: self.id as usize,
+            survey_playing: false,
         })
     }
 
@@ -559,6 +560,10 @@ pub struct GainProcessor {
     survey: Option<(ProcessMode, bool, bool)>,
     /// The instance's id, in the survey's lines.
     survey_id: usize,
+    /// Whether the transport played in the last block. On the survey branch the transport starting tells the host the
+    /// state changed, as the editor's name field does: no parameter changes with it, so a host that saves the state
+    /// afterwards does so for the notice alone, and the editor's window need not be reached.
+    survey_playing: bool,
 }
 
 impl Processor for GainProcessor {
@@ -586,6 +591,19 @@ impl Processor for GainProcessor {
             self.survey = Some(shown);
         }
         self.seen.see(block);
+        let playing = block.transport().playing();
+        if playing
+            && !self.survey_playing
+            && let Some(notifier) = &self.notifier
+        {
+            plugframe::survey::line(
+                "probe",
+                self.survey_id,
+                format_args!("transport started: notify State"),
+            );
+            notifier.notify(Notice::State);
+        }
+        self.survey_playing = playing;
         // The measurement is the processor's own: it tells the host as it changes, and the next processor has it.
         let measured = if block.value(MEASURE) {
             MEASURED_SAMPLES
