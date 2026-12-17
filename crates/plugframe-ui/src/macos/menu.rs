@@ -121,9 +121,19 @@ fn target_class() -> &'static AnyClass {
                 sel!(choose:),
                 choose as unsafe extern "C-unwind" fn(_, _, _),
             );
+            builder.add_method(
+                sel!(worksWhenModal),
+                works_when_modal as unsafe extern "C-unwind" fn(_, _) -> _,
+            );
         }
         builder.register()
     })
+}
+
+/// AppKit sends a menu item's action in a host's modal window, as Audacity's effect dialog is, only to a target that
+/// answers yes.
+unsafe extern "C-unwind" fn works_when_modal(_this: &AnyObject, _cmd: Sel) -> objc2::runtime::Bool {
+    objc2::runtime::Bool::YES
 }
 
 /// The items' action: notes the tag of the item chosen.

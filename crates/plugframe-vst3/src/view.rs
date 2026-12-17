@@ -111,6 +111,10 @@ impl<P: Vst3Plugin> Class for View<P> {
 }
 
 impl<P: Vst3Plugin> View<P> {
+    fn survey_id(&self) -> usize {
+        Arc::as_ptr(&self.shared) as usize
+    }
+
     /// A view of `editor`, editing the instance in `shared`, with one reference, for the host.
     pub(crate) fn create(editor: KeptEditor, shared: Arc<Shared<P>>) -> *mut IPlugView {
         let (width, height) = editor.borrow().size();
@@ -153,6 +157,12 @@ impl<P: Vst3Plugin> View<P> {
 impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
     unsafe fn isPlatformTypeSupported(&self, platform_type: FIDString) -> tresult {
         panics::caught(kInternalError, || {
+            crate::survey::line!(
+                self.survey_id(),
+                "view isPlatformTypeSupported {:?}: {}",
+                survey_platform(platform_type),
+                is_platform_type(platform_type)
+            );
             if is_platform_type(platform_type) {
                 kResultTrue
             } else {
@@ -163,6 +173,12 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
 
     unsafe fn attached(&self, parent: *mut c_void, platform_type: FIDString) -> tresult {
         panics::caught(kInternalError, || {
+            crate::survey::line!(
+                self.survey_id(),
+                "view attached {:?}, parent null: {}",
+                survey_platform(platform_type),
+                parent.is_null()
+            );
             let Some(parent) = NonNull::new(parent) else {
                 return kInvalidArgument;
             };
@@ -184,6 +200,7 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
                     kResultOk
                 }
                 Err(error) => {
+                    crate::survey::line!(self.survey_id(), "view attached failed: {error}");
                     log::error!("{error}");
                     kResultFalse
                 }
@@ -193,6 +210,7 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
 
     unsafe fn removed(&self) -> tresult {
         panics::caught(kInternalError, || {
+            crate::survey::line!(self.survey_id(), "view removed");
             self.open.borrow_mut().take();
             kResultOk
         })
@@ -220,6 +238,12 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
                 return kInvalidArgument;
             };
             *size = self.frame.size.get().rect();
+            crate::survey::line!(
+                self.survey_id(),
+                "view getSize: {}x{}",
+                size.right - size.left,
+                size.bottom - size.top
+            );
             kResultOk
         })
     }
@@ -230,6 +254,12 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
             let Some(new_size) = (unsafe { new_size.as_ref() }) else {
                 return kInvalidArgument;
             };
+            crate::survey::line!(
+                self.survey_id(),
+                "view onSize: {}x{}",
+                new_size.right - new_size.left,
+                new_size.bottom - new_size.top
+            );
             let size = Size::from_rect(new_size);
             self.frame.size.set(size);
             if let Some(open) = self.open.borrow().as_ref() {
@@ -248,6 +278,7 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
 
     unsafe fn setFrame(&self, frame: *mut IPlugFrame) -> tresult {
         panics::caught(kInternalError, || {
+            crate::survey::line!(self.survey_id(), "view setFrame, null: {}", frame.is_null());
             // SAFETY: the host passes a valid frame or null.
             *self.frame.frame.borrow_mut() =
                 unsafe { ComRef::from_raw(frame) }.map(|frame| frame.to_com_ptr());
@@ -317,6 +348,16 @@ impl<P: Vst3Plugin> IPlugViewContentScaleSupportTrait for View<P> {
             kResultOk
         })
     }
+}
+
+/// The platform type the host names, for the survey.
+fn survey_platform(platform_type: FIDString) -> Option<String> {
+    if platform_type.is_null() {
+        return None;
+    }
+    // SAFETY: the host passes a nul-terminated string, checked not null above.
+    let name = unsafe { CStr::from_ptr(platform_type) };
+    Some(name.to_string_lossy().into_owned())
 }
 
 /// Whether `platform_type` names the kind of view the editor opens in.
