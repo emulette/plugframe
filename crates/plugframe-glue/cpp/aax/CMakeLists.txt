@@ -80,7 +80,8 @@ if(APPLE)
 		objc
 		iconv)
 elseif(WIN32)
-	set(PF_RUST_SYSTEM_LIBRARIES kernel32 ntdll userenv ws2_32 dbghelp)
+	# Rust lists synchronization from 1.100 on; linking it does an older Rust's library no harm.
+	set(PF_RUST_SYSTEM_LIBRARIES kernel32 ntdll userenv ws2_32 dbghelp synchronization)
 endif()
 
 # The page table, which only the Rust library can list the parameters for.
