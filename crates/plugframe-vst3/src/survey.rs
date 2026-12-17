@@ -85,34 +85,33 @@ pub(crate) fn host(instance: usize, context: *mut FUnknown) {
     line!(instance, "initialize: interface support{answers}");
 }
 
-/// What `list` holds under `key`, tried as each kind an attribute list keeps; none for a key it does not hold.
+/// What `list` holds under `key`, as each kind an attribute list keeps that it answers for: some hosts answer a string
+/// for an integer key, empty. None for a key it does not hold.
 fn attribute(list: &ComRef<'_, IAttributeList>, key: *const c_char) -> Option<String> {
+    let ok = |result| result == kResultOk || result == kResultTrue;
+    let mut kinds = Vec::new();
     let mut text = [0u16; 1024];
     // SAFETY: the key is nul-terminated, and the buffer is writable for the bytes passed.
-    let result = unsafe { list.getString(key, text.as_mut_ptr(), size_of_val(&text) as u32) };
-    if result == kResultOk || result == kResultTrue {
-        return Some(format!("string {:?}", strings::read_utf16(&text)));
+    if ok(unsafe { list.getString(key, text.as_mut_ptr(), size_of_val(&text) as u32) }) {
+        kinds.push(format!("string {:?}", strings::read_utf16(&text)));
     }
     let mut int = 0i64;
     // SAFETY: as above, the value writable.
-    let result = unsafe { list.getInt(key, &mut int) };
-    if result == kResultOk || result == kResultTrue {
-        return Some(format!("int {int} ({int:#x})"));
+    if ok(unsafe { list.getInt(key, &mut int) }) {
+        kinds.push(format!("int {int} ({int:#x})"));
     }
     let mut float = 0f64;
     // SAFETY: as above.
-    let result = unsafe { list.getFloat(key, &mut float) };
-    if result == kResultOk || result == kResultTrue {
-        return Some(format!("float {float}"));
+    if ok(unsafe { list.getFloat(key, &mut float) }) {
+        kinds.push(format!("float {float}"));
     }
     let mut data: *const c_void = std::ptr::null();
     let mut size = 0u32;
     // SAFETY: as above, both writable.
-    let result = unsafe { list.getBinary(key, &mut data, &mut size) };
-    if result == kResultOk || result == kResultTrue {
-        return Some(format!("binary of {size} bytes"));
+    if ok(unsafe { list.getBinary(key, &mut data, &mut size) }) {
+        kinds.push(format!("binary of {size} bytes"));
     }
-    None
+    (!kinds.is_empty()).then(|| kinds.join(" / "))
 }
 
 /// Every key of `list` the SDK names, as `what` gives them.
