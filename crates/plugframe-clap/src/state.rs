@@ -44,10 +44,13 @@ impl<P: ClapPlugin> MainThread<'_, P> {
 
 impl<P: ClapPlugin> PluginStateImpl for MainThread<'_, P> {
     fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
+        crate::survey::line!(self.shared.survey_id(), "state.save");
         self.save_as(output, StateKind::Project)
     }
 
     fn load(&self, input: &mut InputStream) -> Result<(), PluginError> {
+        crate::survey::line!(self.shared.survey_id(), "state.load");
+        crate::survey::reaper(self.shared.survey_id(), *self.host, "state.load");
         self.load_as(input, StateKind::Project)
     }
 }
@@ -58,6 +61,10 @@ impl<P: ClapPlugin> PluginStateContextImpl for MainThread<'_, P> {
         output: &mut OutputStream,
         context_type: StateContextType,
     ) -> Result<(), PluginError> {
+        crate::survey::line!(
+            self.shared.survey_id(),
+            "state-context.save {context_type:?}"
+        );
         self.save_as(output, kind(context_type))
     }
 
@@ -66,6 +73,11 @@ impl<P: ClapPlugin> PluginStateContextImpl for MainThread<'_, P> {
         input: &mut InputStream,
         context_type: StateContextType,
     ) -> Result<(), PluginError> {
+        crate::survey::line!(
+            self.shared.survey_id(),
+            "state-context.load {context_type:?}"
+        );
+        crate::survey::reaper(self.shared.survey_id(), *self.host, "state-context.load");
         self.load_as(input, kind(context_type))
     }
 }
@@ -230,6 +242,7 @@ mod tests {
             key: Default::default(),
             aux: Default::default(),
             edits: Arc::new(crate::edits::Edits::new(0)),
+            survey: crate::survey::Seen::new(),
         };
         // SAFETY: as above.
         let host = unsafe { HostMainThreadHandle::from_raw(raw) };

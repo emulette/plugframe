@@ -75,12 +75,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 #include "plugframe.h"
@@ -279,6 +281,131 @@ std::string Utf8(CFStringRef text)
 	return utf8.data();
 }
 
+/// Logs a line of the host survey for the unit at instance: on the temporary host-survey branch only.
+template <typename... Args>
+void Survey(const void* instance, const char* format, Args... args)
+{
+	std::array<char, 2048> line{};
+	if constexpr (sizeof...(Args) == 0)
+		std::snprintf(line.data(), line.size(), "%s", format);
+	else
+		std::snprintf(line.data(), line.size(), format, args...);
+	plugframe_survey_log("AU", instance, line.data());
+}
+
+/// A string the host gave, for the survey's log.
+std::string SurveyText(CFStringRef text)
+{
+	if (!text)
+		return "(null)";
+	if (CFGetTypeID(text) != CFStringGetTypeID())
+		return "(not a string)";
+	return "\"" + Utf8(text) + "\"";
+}
+
+/// The keys of a class info and the values of its names, for the survey's log.
+std::string SurveyClassInfo(CFPropertyListRef plist)
+{
+	if (!plist || CFGetTypeID(plist) != CFDictionaryGetTypeID())
+		return "(not a dictionary)";
+	const auto dictionary = static_cast<CFDictionaryRef>(plist);
+	const CFIndex count = CFDictionaryGetCount(dictionary);
+	std::vector<const void*> keys(static_cast<size_t>(count));
+	std::vector<const void*> values(static_cast<size_t>(count));
+	CFDictionaryGetKeysAndValues(dictionary, keys.data(), values.data());
+	std::string text;
+	for (CFIndex index = 0; index < count; index++)
+	{
+		const auto key = static_cast<CFStringRef>(keys[static_cast<size_t>(index)]);
+		const CFTypeRef value = values[static_cast<size_t>(index)];
+		text += " " + SurveyText(key) + "=";
+		if (CFGetTypeID(value) == CFStringGetTypeID())
+			text += SurveyText(static_cast<CFStringRef>(value));
+		else if (CFGetTypeID(value) == CFNumberGetTypeID())
+		{
+			SInt64 number = 0;
+			CFNumberGetValue(static_cast<CFNumberRef>(value), kCFNumberSInt64Type, &number);
+			text += std::to_string(number);
+		}
+		else if (CFGetTypeID(value) == CFDataGetTypeID())
+			text += "data(" + std::to_string(CFDataGetLength(static_cast<CFDataRef>(value))) + ")";
+		else
+			text += "(other)";
+	}
+	return text;
+}
+
+/// What the host set a property to, where the survey reads it: the strings and numbers it gives.
+std::string SurveyValue(AudioUnitPropertyID id, const void* data, UInt32 size)
+{
+	if (!data)
+		return "(no data)";
+	switch (id)
+	{
+		case kAudioUnitProperty_ContextName:
+		case kAudioUnitProperty_NickName:
+			if (size >= sizeof(CFStringRef))
+			{
+				CFStringRef text = nullptr;
+				std::memcpy(&text, data, sizeof(text));
+				return SurveyText(text);
+			}
+			break;
+		case kAudioUnitProperty_AUHostIdentifier:
+			if (size >= sizeof(AUHostVersionIdentifier))
+			{
+				AUHostVersionIdentifier host{};
+				std::memcpy(&host, data, sizeof(host));
+				char version[32];
+				std::snprintf(version, sizeof(version), " version %#x", static_cast<unsigned>(host.hostVersion));
+				return SurveyText(host.hostName) + version;
+			}
+			break;
+		case kAudioUnitProperty_PresentPreset:
+			if (size >= sizeof(AUPreset))
+			{
+				AUPreset preset{};
+				std::memcpy(&preset, data, sizeof(preset));
+				return std::to_string(preset.presetNumber) + " " + SurveyText(preset.presetName);
+			}
+			break;
+		case kAudioUnitProperty_ClassInfo:
+		case kAudioUnitProperty_ClassInfoFromDocument:
+			if (size >= sizeof(CFPropertyListRef))
+			{
+				CFPropertyListRef plist = nullptr;
+				std::memcpy(&plist, data, sizeof(plist));
+				return SurveyClassInfo(plist);
+			}
+			break;
+		case kAudioUnitProperty_StreamFormat:
+			if (size >= sizeof(AudioStreamBasicDescription))
+			{
+				AudioStreamBasicDescription format{};
+				std::memcpy(&format, data, sizeof(format));
+				return std::to_string(format.mSampleRate) + " Hz, " + std::to_string(format.mChannelsPerFrame) +
+				       " channels";
+			}
+			break;
+		case kAudioUnitProperty_HostCallbacks:
+			return std::to_string(size) + " bytes of callbacks";
+		default: break;
+	}
+	if (size == sizeof(UInt32))
+	{
+		UInt32 number = 0;
+		std::memcpy(&number, data, sizeof(number));
+		return std::to_string(number);
+	}
+	if (size == sizeof(Float64))
+	{
+		Float64 number = 0;
+		std::memcpy(&number, data, sizeof(number));
+		return std::to_string(number);
+	}
+	return std::to_string(size) + " bytes";
+}
+
 } // namespace
 
 AUSDK_BEGIN_NO_RT_WARNINGS
@@ -360,10 +487,12 @@ public:
 		}
 		mNotices->owner = this;
 		OnMain(mNotices, &Notices::Start);
+		Survey(this, "made");
 	}
 
 	~PF_Unit() override
 	{
+		Survey(this, "freed");
 		{
 			const std::lock_guard<std::recursive_mutex> held(mNotices->lock);
 			mNotices->owner = nullptr;
@@ -417,6 +546,9 @@ public:
 
 	OSStatus Initialize() override
 	{
+		Survey(this, "Initialize: offline %d, max frames %u, output %.0f Hz", mOffline ? 1 : 0,
+		       static_cast<unsigned>(this->GetMaxFramesPerSlice()), SampleRate());
+		mSurveyTransport.store(UINT64_MAX, std::memory_order_relaxed);
 		const OSStatus result = Base::Initialize();
 		if (result != noErr)
 			return result;
@@ -428,6 +560,7 @@ public:
 
 	void Cleanup() override
 	{
+		Survey(this, "Uninitialize");
 		{
 			const std::lock_guard<std::recursive_mutex> work(mNotices->work);
 			plugframe_stop(mPlugin);
@@ -441,6 +574,8 @@ public:
 	/// The host's next render does not follow on from the last: the processor forgets what it holds.
 	OSStatus Reset(AudioUnitScope inScope, AudioUnitElement inElement) override
 	{
+		Survey(this, "Reset scope %u element %u", static_cast<unsigned>(inScope), static_cast<unsigned>(inElement));
+		mSurveyTransport.store(UINT64_MAX, std::memory_order_relaxed);
 		const OSStatus result = Base::Reset(inScope, inElement);
 		const std::lock_guard<std::recursive_mutex> work(mNotices->work);
 		plugframe_reset(mPlugin);
@@ -884,6 +1019,7 @@ public:
 
 	OSStatus SaveState(CFPropertyListRef* outData) override
 	{
+		Survey(this, "SaveState");
 		const OSStatus result = Base::SaveState(outData);
 		if (result != noErr)
 			return result;
@@ -904,6 +1040,7 @@ public:
 	/// class info, the preset's name, the element names and the render quality.
 	OSStatus RestoreState(CFPropertyListRef plist) override
 	{
+		Survey(this, "RestoreState:%s", SurveyClassInfo(plist).c_str());
 		if (!plist || CFGetTypeID(plist) != CFDictionaryGetTypeID() || !IsOwn(static_cast<CFDictionaryRef>(plist)))
 			return kAudioUnitErr_InvalidPropertyValue;
 		// The base class reads the parameters' values from the class info's data without checking its length, so broken
@@ -953,6 +1090,7 @@ public:
 	/// each.
 	OSStatus NewFactoryPresetSet(const AUPreset& inNewFactoryPreset) override
 	{
+		Survey(this, "NewFactoryPresetSet %d", static_cast<int>(inNewFactoryPreset.presetNumber));
 		const SInt32 index = inNewFactoryPreset.presetNumber;
 		if (index < 0 || static_cast<size_t>(index) >= mPresets.size() ||
 		    !plugframe_apply_preset(mPlugin, static_cast<uint32_t>(index)))
@@ -1005,6 +1143,8 @@ protected:
 	OSStatus RenderBus(AudioUnitRenderActionFlags& ioActionFlags, const AudioTimeStamp& inTimeStamp,
 	                   UInt32 inBusNumber, UInt32 inNumberFrames) AUSDK_RTSAFE override
 	{
+		mSurveySampleTime = (inTimeStamp.mFlags & kAudioTimeStampSampleTimeValid) != 0 ? inTimeStamp.mSampleTime : -1.0;
+		mSurveyFrames = inNumberFrames;
 		if (mAuxOutputLayouts.empty())
 			return Base::RenderBus(ioActionFlags, inTimeStamp, inBusNumber, inNumberFrames);
 		const UInt32 elements = 1 + static_cast<UInt32>(mAuxOutputLayouts.size());
@@ -1591,6 +1731,36 @@ private:
 		else if (callbacks.transportStateProc)
 			result = callbacks.transportStateProc(callbacks.hostUserData, &playing, &changed, &sample, &cycling,
 			                                      &cycleStart, &cycleEnd);
+		{
+			const uint64_t key = (playing ? 1U : 0U) | (recording ? 2U : 0U) | (changed ? 4U : 0U) |
+			                     (cycling ? 8U : 0U) | (result != noErr ? 16U : 0U) | (mOffline ? 32U : 0U) |
+			                     (callbacks.beatAndTempoProc ? 64U : 0U) | (callbacks.musicalTimeLocationProc ? 128U : 0U) |
+			                     (callbacks.transportStateProc2 ? 256U : 0U) | (callbacks.transportStateProc ? 512U : 0U);
+			if (mSurveyTransport.exchange(key, std::memory_order_relaxed) != key)
+			{
+				UInt32 toNextBeat = 0;
+				Float32 numerator = 0.0F;
+				UInt32 denominator = 0;
+				Float64 downBeat = 0.0;
+				const OSStatus musical =
+					callbacks.musicalTimeLocationProc
+						? callbacks.musicalTimeLocationProc(callbacks.hostUserData, &toNextBeat, &numerator,
+					                                        &denominator, &downBeat)
+						: kAudioUnitErr_CannotDoInCurrentContext;
+				Survey(this,
+				       "render: sample time %.0f, %u frames, offline %d; callbacks beat/tempo %d, musical %d, "
+				       "transport2 %d, transport %d; transport result %d playing %d recording %d changed %d sample "
+				       "%.0f cycling %d %.3f..%.3f; beat %.4f tempo %.3f; musical result %d to next beat %u signature "
+				       "%.2f/%u down beat %.4f",
+				       mSurveySampleTime, static_cast<unsigned>(mSurveyFrames), mOffline ? 1 : 0,
+				       callbacks.beatAndTempoProc ? 1 : 0, callbacks.musicalTimeLocationProc ? 1 : 0,
+				       callbacks.transportStateProc2 ? 1 : 0, callbacks.transportStateProc ? 1 : 0,
+				       static_cast<int>(result), playing ? 1 : 0, recording ? 1 : 0, changed ? 1 : 0, sample,
+				       cycling ? 1 : 0, cycleStart, cycleEnd, transport.has_beats ? transport.beats : -1.0,
+				       transport.tempo, static_cast<int>(musical), static_cast<unsigned>(toNextBeat),
+				       static_cast<double>(numerator), static_cast<unsigned>(denominator), downBeat);
+			}
+		}
 		if (result != noErr)
 			return transport;
 		transport.playing = playing;
@@ -1635,6 +1805,10 @@ private:
 	std::vector<AUPreset> mPresets;
 	/// The host renders offline.
 	bool mOffline{ false };
+	/// What the survey's log last showed of the transport; the time stamp and frames of the render being made.
+	std::atomic<uint64_t> mSurveyTransport{ UINT64_MAX };
+	Float64 mSurveySampleTime{ -1.0 };
+	UInt32 mSurveyFrames{ 0 };
 	/// The host bypasses the unit.
 	std::atomic<bool> mBypassed{ false };
 	/// The plugin sends notes and MIDI: the unit has a MIDI output.
@@ -1844,7 +2018,80 @@ struct PF_Lookup
 		if (selector == kMusicDeviceMIDIEventListSelect)
 			return nullptr;
 #endif
-		return SDKLookup::Lookup(selector);
+		switch (selector)
+		{
+			case kAudioUnitGetPropertyInfoSelect: return reinterpret_cast<AudioComponentMethod>(SurveyGetPropertyInfo);
+			case kAudioUnitGetPropertySelect: return reinterpret_cast<AudioComponentMethod>(SurveyGetProperty);
+			case kAudioUnitSetPropertySelect: return reinterpret_cast<AudioComponentMethod>(SurveySetProperty);
+			default: return SDKLookup::Lookup(selector);
+		}
+	}
+
+	/// The unit a call is for, as the SDK keeps it in the plug-in instance: the address the unit's own lines name.
+	static const void* Unit(void* self)
+	{
+		return &static_cast<ausdk::AudioComponentPlugInInstance*>(self)->mInstanceStorage;
+	}
+
+	/// Logs a property ask of the host's, but one that repeats the instance's last.
+	static void Ask(void* self, const char* what, AudioUnitPropertyID id, AudioUnitScope scope, AudioUnitElement element,
+	                OSStatus result, const std::string& value)
+	{
+		static std::mutex lock;
+		static std::unordered_map<const void*, std::string> last;
+		char key[128];
+		std::snprintf(key, sizeof(key), "%s %u %u %u %d", what, static_cast<unsigned>(id), static_cast<unsigned>(scope),
+		              static_cast<unsigned>(element), static_cast<int>(result));
+		{
+			const std::lock_guard<std::mutex> held(lock);
+			std::string& previous = last[Unit(self)];
+			if (previous == key && value.empty())
+				return;
+			previous = key;
+		}
+		Survey(Unit(self), "%s %u scope %u element %u: %d%s%s", what, static_cast<unsigned>(id),
+		       static_cast<unsigned>(scope), static_cast<unsigned>(element), static_cast<int>(result),
+		       value.empty() ? "" : " = ", value.c_str());
+	}
+
+	static OSStatus SurveyGetPropertyInfo(void* self, AudioUnitPropertyID id, AudioUnitScope scope,
+	                                      AudioUnitElement element, UInt32* size, Boolean* writable)
+	{
+		using Method = OSStatus (*)(void*, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement, UInt32*, Boolean*);
+		const auto method = reinterpret_cast<Method>(SDKLookup::Lookup(kAudioUnitGetPropertyInfoSelect));
+		const OSStatus result = method(self, id, scope, element, size, writable);
+		Ask(self, "GetPropertyInfo", id, scope, element, result, {});
+		return result;
+	}
+
+	static OSStatus SurveyGetProperty(void* self, AudioUnitPropertyID id, AudioUnitScope scope, AudioUnitElement element,
+	                                  void* data, UInt32* size)
+	{
+		using Method = OSStatus (*)(void*, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement, void*, UInt32*);
+		const auto method = reinterpret_cast<Method>(SDKLookup::Lookup(kAudioUnitGetPropertySelect));
+		const OSStatus result = method(self, id, scope, element, data, size);
+		// The values a host reads back that say what it learns: the latency and the tail, in seconds.
+		std::string value;
+		if (result == noErr && data && size && *size == sizeof(Float64) &&
+		    (id == kAudioUnitProperty_Latency || id == kAudioUnitProperty_TailTime))
+		{
+			Float64 seconds = 0.0;
+			std::memcpy(&seconds, data, sizeof(seconds));
+			value = std::to_string(seconds);
+		}
+		Ask(self, "GetProperty", id, scope, element, result, value);
+		return result;
+	}
+
+	static OSStatus SurveySetProperty(void* self, AudioUnitPropertyID id, AudioUnitScope scope, AudioUnitElement element,
+	                                  const void* data, UInt32 size)
+	{
+		using Method = OSStatus (*)(void*, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement, const void*, UInt32);
+		const auto method = reinterpret_cast<Method>(SDKLookup::Lookup(kAudioUnitSetPropertySelect));
+		const std::string value = SurveyValue(id, data, size);
+		const OSStatus result = method(self, id, scope, element, data, size);
+		Ask(self, "SetProperty", id, scope, element, result, value);
+		return result;
 	}
 };
 

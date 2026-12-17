@@ -42,6 +42,7 @@ pub mod ring;
 mod smoothed;
 pub mod state;
 pub mod support_folder;
+pub mod survey;
 pub mod testing;
 mod track;
 mod worker;

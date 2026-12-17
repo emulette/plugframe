@@ -356,6 +356,22 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
         num_outs: i32,
     ) -> tresult {
         panics::caught(kInternalError, || {
+            let arrangements = |pointer: *mut SpeakerArrangement, count: i32| -> Vec<String> {
+                if pointer.is_null() || !(0..=16).contains(&count) {
+                    return Vec::new();
+                }
+                // SAFETY: the host passes `count` arrangements at a pointer checked not null.
+                unsafe { std::slice::from_raw_parts(pointer, count as usize) }
+                    .iter()
+                    .map(|arrangement| format!("{arrangement:#x}"))
+                    .collect()
+            };
+            crate::survey::line!(
+                self.survey_id(),
+                "setBusArrangements: inputs {:?}, outputs {:?}",
+                arrangements(inputs, num_ins),
+                arrangements(outputs, num_outs)
+            );
             let shape = Shape::of::<P>();
             let main_ins = i32::from(shape.input);
             let main_outs = i32::from(shape.output);
@@ -446,7 +462,11 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
     }
 
     unsafe fn getLatencySamples(&self) -> u32 {
-        panics::caught(0, || self.shared.instance.latency())
+        panics::caught(0, || {
+            let latency = self.shared.instance.latency();
+            crate::survey::line!(self.survey_id(), "getLatencySamples: {latency}");
+            latency
+        })
     }
 
     unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
@@ -456,6 +476,14 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             }
             // SAFETY: the host passes a valid setup, checked not null above.
             let setup = unsafe { &*setup };
+            crate::survey::line!(
+                self.survey_id(),
+                "setupProcessing: mode {}, size {}, max {}, rate {}",
+                setup.processMode,
+                setup.symbolicSampleSize,
+                setup.maxSamplesPerBlock,
+                setup.sampleRate
+            );
             if !(setup.sampleRate >= 1.0 && setup.sampleRate.is_finite())
                 || setup.maxSamplesPerBlock <= 0
                 || setup.symbolicSampleSize != enums::as_i32(SymbolicSampleSizes_::kSample32)
@@ -474,6 +502,8 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
     /// Processing stops: what comes when it starts again does not follow on, so the processor forgets what it holds.
     unsafe fn setProcessing(&self, state: TBool) -> tresult {
         panics::caught(kInternalError, || {
+            crate::survey::line!(self.survey_id(), "setProcessing {state}");
+            self.survey.forget();
             if state == 0 {
                 self.shared.audio.reset();
                 self.restart_incoming();
@@ -489,6 +519,13 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             }
             // SAFETY: the host passes valid process data for the call, checked not null above.
             let data = unsafe { &mut *data };
+            self.survey.process(
+                self.survey_id(),
+                data.processMode,
+                data.numSamples,
+                // SAFETY: the host passes a valid process context for the call, or null.
+                unsafe { data.processContext.as_ref() },
+            );
             // A processor made for a new latency takes over between calls; the notes the host gave ids and its
             // controllers' values end with the processor they played in, as when processing starts.
             if self.shared.audio.take_handed_over() {
@@ -627,7 +664,9 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
 
     unsafe fn getTailSamples(&self) -> u32 {
         panics::caught(0, || {
-            wrapper::tail_samples(self.shared.instance.tail()).unwrap_or(kInfiniteTail)
+            let tail = wrapper::tail_samples(self.shared.instance.tail()).unwrap_or(kInfiniteTail);
+            crate::survey::line!(self.survey_id(), "getTailSamples: {tail}");
+            tail
         })
     }
 }

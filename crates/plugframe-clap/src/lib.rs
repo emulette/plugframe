@@ -31,6 +31,7 @@ mod presets;
 mod processor;
 mod remote_controls;
 mod state;
+mod survey;
 #[cfg(test)]
 mod testing;
 mod track;

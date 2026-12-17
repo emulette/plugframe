@@ -49,6 +49,16 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         shared: &'a Shared<'a, P>,
         config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
+        crate::survey::line!(
+            shared.survey_id(),
+            "activate: rate {}, frames {}..{}, offline {}",
+            config.sample_rate,
+            config.min_frames_count,
+            config.max_frames_count,
+            shared.offline.load(Ordering::Acquire)
+        );
+        crate::survey::reaper(shared.survey_id(), *main_thread.host, "activate");
+        shared.survey.forget();
         let mode = shared.mode();
         let before = shared.instance.latency();
         shared.instance.set_up(Processing {
@@ -85,11 +95,14 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
     }
 
     fn deactivate(self, _main_thread: &MainThread<'a, P>) {
+        crate::survey::line!(self.shared.survey_id(), "deactivate");
         self.shared.active.store(false, Ordering::Release);
     }
 
     /// The processor starts over, holding no note.
     fn reset(&mut self) {
+        crate::survey::line!(self.shared.survey_id(), "reset");
+        self.shared.survey.forget();
         self.active.reset();
         self.held.clear();
     }
@@ -97,6 +110,8 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
     /// The host stopped processing, as it does to let a quiet plugin sleep: the next block does not follow on from the
     /// last, so the processor starts over, holding no note.
     fn stop_processing(&mut self) {
+        crate::survey::line!(self.shared.survey_id(), "stop_processing");
+        self.shared.survey.forget();
         self.active.reset();
         self.held.clear();
     }
@@ -107,6 +122,13 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         audio: ProcessAudio,
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
+        self.shared.survey.process(
+            self.shared.survey_id(),
+            audio.frames_count(),
+            process.steady_time,
+            process.transport,
+            events.input,
+        );
         let processed = self.process_audio(process, audio, events);
         // After the call's changes, which a call without audio takes too.
         self.tell_tail();

@@ -33,6 +33,7 @@ mod processor;
 mod programs;
 mod stream;
 mod strings;
+mod survey;
 mod track;
 mod units;
 mod view;

@@ -41,7 +41,9 @@ impl<P: ClapPlugin> MainThread<'_, P> {
         };
         let mut host = self.host;
         let mut buffer = TrackInfoBuffer::new();
-        let Some(info) = track_info.get(&mut host, &mut buffer) else {
+        let got = track_info.get(&mut host, &mut buffer);
+        crate::survey::track(self.shared.survey_id(), got.as_ref());
+        let Some(info) = got else {
             return;
         };
         let track = track(&info);
@@ -51,6 +53,7 @@ impl<P: ClapPlugin> MainThread<'_, P> {
 
 impl<P: ClapPlugin> PluginTrackInfoImpl for MainThread<'_, P> {
     fn changed(&self) {
+        crate::survey::line!(self.shared.survey_id(), "track-info.changed");
         self.tell_track();
     }
 }

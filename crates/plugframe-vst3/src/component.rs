@@ -126,6 +126,8 @@ pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) editor: RefCell<Option<KeptEditor>>,
     /// What tells the host the plugin's notices, on its UI thread, from `initialize` to `terminate`.
     notices: RefCell<Option<MainTimer>>,
+    /// What the host survey's log last showed of the process calls.
+    pub(crate) survey: crate::survey::Seen,
 }
 
 /// Every interface the class has, those for notes and MIDI last.
@@ -207,7 +209,13 @@ impl<P: Vst3Plugin> Component<P> {
             controllers,
             editor: RefCell::new(None),
             notices: RefCell::new(None),
+            survey: crate::survey::Seen::new(),
         }
+    }
+
+    /// The instance, in the host survey's log.
+    pub(crate) fn survey_id(&self) -> usize {
+        Arc::as_ptr(&self.shared) as usize
     }
 }
 
@@ -227,6 +235,11 @@ impl<P: Vst3Plugin> Shared<P> {
 
     /// Tells the host, on its UI thread, to read again what `flags` name.
     pub(crate) fn restart(&self, flags: i32) {
+        crate::survey::line!(
+            self as *const Self as usize,
+            "restartComponent {flags:#x}, to a handler: {}",
+            self.handler().is_some()
+        );
         if let Some(handler) = self.handler() {
             // SAFETY: the host's handler is alive while it is held, and is called on the UI thread.
             unsafe { handler.restartComponent(flags) };
@@ -500,8 +513,9 @@ impl<P: Vst3Plugin> Component<P> {
 
 impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
     /// On the host's UI thread, as the SDK calls it.
-    unsafe fn initialize(&self, _context: *mut FUnknown) -> tresult {
+    unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {
         panics::caught(kInternalError, || {
+            crate::survey::host(self.survey_id(), context);
             let shared = Arc::clone(&self.shared);
             let timer = MainTimer::start(NOTICE_PERIOD, Box::new(move || shared.tell_notices()));
             if timer.is_none() {
@@ -514,6 +528,7 @@ impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
 
     unsafe fn terminate(&self) -> tresult {
         panics::caught(kInternalError, || {
+            crate::survey::line!(self.survey_id(), "terminate");
             self.notices.borrow_mut().take();
             self.shared.set_handler(None);
             kResultOk
@@ -529,8 +544,14 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
         })
     }
 
-    unsafe fn setIoMode(&self, _mode: IoMode) -> tresult {
-        panics::caught(kInternalError, || kResultOk)
+    unsafe fn setIoMode(&self, mode: IoMode) -> tresult {
+        panics::caught(kInternalError, || {
+            crate::survey::line!(
+                self.survey_id(),
+                "setIoMode {mode} (0 simple, 1 advanced, 2 offline)"
+            );
+            kResultOk
+        })
     }
 
     unsafe fn getBusCount(&self, media_type: MediaType, dir: BusDirection) -> i32 {
@@ -650,6 +671,7 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
 
     unsafe fn setActive(&self, state: TBool) -> tresult {
         panics::caught(kInternalError, || {
+            crate::survey::line!(self.survey_id(), "setActive {state}");
             self.shared.set_active(false);
             if state == 0 {
                 return kResultOk;
@@ -675,6 +697,7 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
                 return kInvalidArgument;
             };
             let bytes = stream::read_all(state);
+            crate::survey::stream(self.survey_id(), "component setState", state, bytes.len());
             // The host learns the values the state set, though the plugin did not take back its own part of it.
             let plugin = match self.shared.instance.take_back(&bytes, stream::kind(state)) {
                 Restored::Nothing(_) => return kResultFalse,
@@ -701,7 +724,9 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
             let Some(state) = (unsafe { ComRef::from_raw(state) }) else {
                 return kInvalidArgument;
             };
-            stream::write_all(state, &self.shared.instance.save(stream::kind(state)))
+            let bytes = self.shared.instance.save(stream::kind(state));
+            crate::survey::stream(self.survey_id(), "component getState", state, bytes.len());
+            stream::write_all(state, &bytes)
         })
     }
 }

@@ -32,8 +32,9 @@ use seen::Seen;
 
 use plugframe::{
     Analysis, Automation, AuxBus, Block, Editor, EditorContext, Function, HostNotifier, Layout,
-    Meter, MeterKind, Notice, Param, Parameter, Parameters, Plugin, PluginError, Preset, Processor,
-    Range, Segment, Setup, Smoothed, Speaker, StateKind, Tail, Taper, Track,
+    Meter, MeterKind, Notice, Param, Parameter, Parameters, Plugin, PluginError, Preset,
+    ProcessMode, Processor, Range, Segment, Setup, Smoothed, Speaker, StateKind, Tail, Taper,
+    Track,
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
@@ -344,6 +345,21 @@ impl Plugin for Probe {
         setup: &Setup,
         parameters: &Parameters,
     ) -> Result<GainProcessor, PluginError> {
+        // The host survey's line (temporary `host-survey` branch): the setup plugframe gives.
+        plugframe::survey::line(
+            "probe",
+            self.id as usize,
+            format_args!(
+                "processor: rate {}, max frames {}, layout {:?}, input {:?}, key {:?}, mode {:?}, role {:?}",
+                setup.sample_rate,
+                setup.max_frames,
+                setup.layout,
+                setup.input,
+                setup.key,
+                setup.mode,
+                setup.role
+            ),
+        );
         let latency = self.latency(setup, parameters);
         self.seen.made(
             setup.sample_rate,
@@ -372,6 +388,8 @@ impl Plugin for Probe {
             output_peak: 0.0,
             measured: Arc::clone(&self.measured),
             notifier: self.notifier.get().cloned(),
+            survey: None,
+            survey_id: self.id as usize,
         })
     }
 
@@ -396,6 +414,7 @@ impl Plugin for Probe {
     /// A project keeps the editor's zoom, then `SEEN_MARK`, the process mode and the transport the processor last saw,
     /// then the Name; a preset keeps nothing beside the parameters.
     fn save(&self, kind: StateKind) -> Vec<u8> {
+        plugframe::survey::line("probe", self.id as usize, format_args!("save {kind:?}"));
         if kind != StateKind::Project {
             return Vec::new();
         }
@@ -413,6 +432,15 @@ impl Plugin for Probe {
     /// zoom, which the processor saw, is not taken back; the Name is, a .tfx's too, and a state without one leaves it
     /// as it is.
     fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
+        plugframe::survey::line(
+            "probe",
+            self.id as usize,
+            format_args!(
+                "restore {kind:?}, {} bytes, Name {:?}",
+                bytes.len(),
+                saved_name(bytes)
+            ),
+        );
         if bytes.is_empty() {
             return Ok(());
         }
@@ -526,10 +554,37 @@ pub struct GainProcessor {
     /// The latency measured beside the lookahead's, which Measure sets.
     measured: Arc<AtomicU32>,
     notifier: Option<HostNotifier>,
+    /// What the host survey's line (temporary `host-survey` branch) last showed: the mode, whether the transport played
+    /// and whether the block had frames; none before the first block.
+    survey: Option<(ProcessMode, bool, bool)>,
+    /// The instance's id, in the survey's lines.
+    survey_id: usize,
 }
 
 impl Processor for GainProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
+        // The host survey's line, written only as what it shows changes or the processor starts over, which keeps the
+        // audio thread's lines rare.
+        let shown = (
+            block.mode(),
+            block.transport().playing(),
+            block.frames() > 0,
+        );
+        if self.survey != Some(shown) || block.starts_over() {
+            plugframe::survey::line(
+                "probe",
+                self.survey_id,
+                format_args!(
+                    "block: {} frames, mode {:?}, starts over {}, bypassed {}, transport {:?}",
+                    block.frames(),
+                    block.mode(),
+                    block.starts_over(),
+                    block.bypassed(),
+                    block.transport()
+                ),
+            );
+            self.survey = Some(shown);
+        }
         self.seen.see(block);
         // The measurement is the processor's own: it tells the host as it changes, and the next processor has it.
         let measured = if block.value(MEASURE) {

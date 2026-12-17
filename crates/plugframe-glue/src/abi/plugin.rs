@@ -410,6 +410,29 @@ pub unsafe extern "C" fn plugframe_set_offline(plugin: *const PfPlugin, offline:
     });
 }
 
+/// Logs a line of the host survey for the glue's instance at `instance`, as `format`: on the temporary `host-survey`
+/// branch only.
+///
+/// # Safety
+///
+/// `format` and `line` are nul-terminated strings.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub unsafe extern "C" fn plugframe_survey_log(
+    format: *const c_char,
+    instance: *const c_void,
+    line: *const c_char,
+) {
+    panics::caught((), || {
+        // SAFETY: the caller passes nul-terminated strings.
+        let (format, line) = unsafe { (CStr::from_ptr(format), CStr::from_ptr(line)) };
+        plugframe::survey::line(
+            &format.to_string_lossy(),
+            instance as usize,
+            format_args!("{}", line.to_string_lossy()),
+        );
+    });
+}
+
 /// Tells the plugin the name of the track the host has the instance on, as UTF-8 up to its nul; null for a track the
 /// host gives no name. On the host's main thread.
 ///

@@ -495,6 +495,7 @@ mod tests {
             key: Default::default(),
             aux: Default::default(),
             edits: Arc::new(crate::edits::Edits::new(0)),
+            survey: crate::survey::Seen::new(),
         };
         let main_thread = MainThread {
             shared: &shared,

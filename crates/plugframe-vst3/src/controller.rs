@@ -69,6 +69,7 @@ pub(crate) unsafe fn host_text(string: *const TChar) -> Option<String> {
 
 impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
     unsafe fn setComponentState(&self, _state: *mut IBStream) -> tresult {
+        crate::survey::line!(self.survey_id(), "controller setComponentState");
         panics::caught(kInternalError, || {
             // The component state is this object's own, already applied by `setState`.
             kResultOk
@@ -77,10 +78,12 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
 
     /// The controller keeps no state of its own: the parameters are the component's.
     unsafe fn setState(&self, _state: *mut IBStream) -> tresult {
+        crate::survey::line!(self.survey_id(), "controller setState");
         panics::caught(kInternalError, || kResultOk)
     }
 
     unsafe fn getState(&self, _state: *mut IBStream) -> tresult {
+        crate::survey::line!(self.survey_id(), "controller getState");
         panics::caught(kInternalError, || kResultOk)
     }
 
@@ -288,6 +291,11 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
 
     unsafe fn setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
         panics::caught(kInternalError, || {
+            crate::survey::line!(
+                self.survey_id(),
+                "setComponentHandler, null: {}",
+                handler.is_null()
+            );
             // SAFETY: the host passes a valid handler or null.
             let handler =
                 unsafe { ComRef::from_raw(handler) }.map(|handler| Handler(handler.to_com_ptr()));
@@ -298,6 +306,7 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
 
     unsafe fn createView(&self, name: FIDString) -> *mut IPlugView {
         panics::caught(ptr::null_mut(), || {
+            crate::survey::line!(self.survey_id(), "createView");
             if name.is_null() {
                 return ptr::null_mut();
             }

@@ -50,6 +50,7 @@ impl<P: Vst3Plugin> IInfoListenerTrait for Component<P> {
             let Some(list) = (unsafe { ComRef::from_raw(list) }) else {
                 return kInvalidArgument;
             };
+            crate::survey::channel_context(self.survey_id(), &list);
             self.shared.instance.plugin.set_track(&track(&list));
             kResultOk
         })

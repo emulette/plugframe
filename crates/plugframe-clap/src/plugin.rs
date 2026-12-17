@@ -144,6 +144,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             key: KeyPort::default(),
             aux: AuxPorts::default(),
             edits,
+            survey: crate::survey::Seen::new(),
         })
     }
 
@@ -155,6 +156,8 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
         let params = host.get_extension::<HostParams>();
         let state = host.get_extension::<HostState>();
         let track_info = host.get_extension::<HostTrackInfo>();
+        crate::survey::host(shared.survey_id(), *host);
+        crate::survey::reaper(shared.survey_id(), *host, "init");
         let main_thread = MainThread {
             shared,
             host,
@@ -186,6 +189,8 @@ pub struct Shared<'a, P: ClapPlugin> {
     pub(crate) aux: AuxPorts,
     /// The editor's edits on their way to the host.
     pub(crate) edits: Arc<Edits>,
+    /// What the host survey's log last showed of the process calls.
+    pub(crate) survey: crate::survey::Seen,
 }
 
 impl<'a, P: ClapPlugin> PluginShared<'a> for Shared<'a, P> {}
@@ -197,6 +202,11 @@ impl<P: ClapPlugin> Drop for Shared<'_, P> {
 }
 
 impl<P: ClapPlugin> Shared<'_, P> {
+    /// The instance, in the host survey's log.
+    pub(crate) fn survey_id(&self) -> usize {
+        std::ptr::from_ref(self) as usize
+    }
+
     pub(crate) fn mode(&self) -> ProcessMode {
         if self.offline.load(Ordering::Acquire) {
             ProcessMode::Offline
@@ -282,6 +292,11 @@ impl<P: ClapPlugin> PluginRenderImpl for MainThread<'_, P> {
     }
 
     fn set(&self, mode: RenderMode) -> Result<(), PluginError> {
+        crate::survey::line!(
+            self.shared.survey_id(),
+            "render.set {mode:?}, active {}",
+            self.shared.active.load(Ordering::Acquire)
+        );
         self.shared
             .offline
             .store(mode == RenderMode::Offline, Ordering::Release);
@@ -291,7 +306,9 @@ impl<P: ClapPlugin> PluginRenderImpl for MainThread<'_, P> {
 
 impl<P: ClapPlugin> PluginLatencyImpl for MainThread<'_, P> {
     fn get(&self) -> u32 {
-        self.shared.instance.latency()
+        let latency = self.shared.instance.latency();
+        crate::survey::line!(self.shared.survey_id(), "latency.get: {latency}");
+        latency
     }
 }
 
