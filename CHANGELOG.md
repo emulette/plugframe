@@ -9,6 +9,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Track::uid`, `Track::index`, `Track::index_namespace` and `Track::slot`, with the `TrackSlot` enum: the track's identifier, its place among the host's tracks of its kind and where on it the instance is, as VST3 hosts tell them. As they take part in `Track`'s equality, a track that moves to another place is another `Track`.
 - `Transport::pre_roll` and `Transport::with_pre_roll`: whether the host plays its pre-roll, as a CLAP host says with `IS_WITHIN_PRE_ROLL`; `None` in the other formats.
 - `Setup::offline_edit`: whether the host processes with the instance offline as an edit, as Cubase's and Nuendo's Direct Offline Processing does a clip, which VST3 hosts say by setting the I/O mode to offline processing (`setIoMode`) before setting processing up. Cubase's Export, Render in Place and Freeze, which process offline without it, are not offline edits, so a plugin can tell them apart. Always `false` in CLAP, AU and AAX. `testing::TestHost::with_offline_edit` sets it in a plugin's tests.
 

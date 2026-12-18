@@ -1,45 +1,71 @@
-//! The channel the host has the plugin on (`IInfoListener`), as a `plugframe::Track` the plugin is told: its name and
-//! colour.
+//! The channel the host has the plugin on (`IInfoListener`), as a `plugframe::Track` the plugin is told: its name,
+//! colour, identifier, place in the host's order and the plugin's slot on it.
 
-use plugframe::{Track, panics};
+use plugframe::{Track, TrackSlot, panics};
 use vst3::ComRef;
-use vst3::Steinberg::Vst::ChannelContext::{IInfoListenerTrait, kChannelColorKey, kChannelNameKey};
+use vst3::Steinberg::Vst::ChannelContext::ChannelPluginLocation_::{
+    kPostVolumeFader, kPreVolumeFader, kUsedAsPanner,
+};
+use vst3::Steinberg::Vst::ChannelContext::{
+    IInfoListenerTrait, kChannelColorKey, kChannelIndexKey, kChannelIndexNamespaceKey,
+    kChannelNameKey, kChannelPluginLocationKey, kChannelUIDKey,
+};
 use vst3::Steinberg::Vst::{IAttributeList, IAttributeListTrait, TChar};
 use vst3::Steinberg::{int64, kInternalError, kInvalidArgument, kResultOk, kResultTrue, tresult};
 
 use crate::Vst3Plugin;
 use crate::component::Component;
+use crate::enums;
 
-/// The longest name read, in UTF-16 units, its nul among them.
-const NAME_UNITS: usize = 1_024;
+/// The longest text read, in UTF-16 units, its nul among them.
+const TEXT_UNITS: usize = 1_024;
 
-/// The track `list` holds: the name and the colour it has.
-fn track(list: &ComRef<'_, IAttributeList>) -> Track {
-    let mut track = Track::default();
-    let mut name = [0 as TChar; NAME_UNITS];
-    // SAFETY: the key is the SDK's nul-terminated constant, and the buffer holds as many bytes as are given.
-    let result = unsafe {
-        list.getString(
-            kChannelNameKey,
-            name.as_mut_ptr(),
-            size_of_val(&name) as u32,
-        )
-    };
-    if result == kResultOk || result == kResultTrue {
-        let length = name
+/// The text `list` holds at `key`, the SDK's nul-terminated constant, if it holds any.
+fn text(list: &ComRef<'_, IAttributeList>, key: *const std::ffi::c_char) -> Option<String> {
+    let mut units = [0 as TChar; TEXT_UNITS];
+    // SAFETY: the key is nul-terminated, and the buffer holds as many bytes as are given.
+    let result = unsafe { list.getString(key, units.as_mut_ptr(), size_of_val(&units) as u32) };
+    (result == kResultOk || result == kResultTrue).then(|| {
+        let length = units
             .iter()
             .position(|&unit| unit == 0)
-            .unwrap_or(NAME_UNITS);
-        track.name = Some(String::from_utf16_lossy(&name[..length]));
-    }
-    let mut color: int64 = 0;
-    // SAFETY: as above, the value writable.
-    let result = unsafe { list.getInt(kChannelColorKey, &mut color) };
-    if result == kResultOk || result == kResultTrue {
+            .unwrap_or(TEXT_UNITS);
+        String::from_utf16_lossy(&units[..length])
+    })
+}
+
+/// The integer `list` holds at `key`, the SDK's nul-terminated constant, if it holds one.
+fn integer(list: &ComRef<'_, IAttributeList>, key: *const std::ffi::c_char) -> Option<int64> {
+    let mut value: int64 = 0;
+    // SAFETY: the key is nul-terminated, and the value writable.
+    let result = unsafe { list.getInt(key, &mut value) };
+    (result == kResultOk || result == kResultTrue).then_some(value)
+}
+
+/// The track `list` holds: what it has of the name, the colour, the identifier, the place and the plugin's slot.
+fn track(list: &ComRef<'_, IAttributeList>) -> Track {
+    let mut track = Track::default();
+    track.name = text(list, kChannelNameKey);
+    track.color = integer(list, kChannelColorKey).map(|color| {
         // A colour spec: alpha, red, green and blue, from the high byte down.
         let [alpha, red, green, blue] = (color as u32).to_be_bytes();
-        track.color = Some([red, green, blue, alpha]);
-    }
+        [red, green, blue, alpha]
+    });
+    track.uid = text(list, kChannelUIDKey);
+    track.index = integer(list, kChannelIndexKey)
+        .and_then(|index| u32::try_from(index).ok())
+        .filter(|&index| index > 0);
+    track.index_namespace = text(list, kChannelIndexNamespaceKey);
+    track.slot = integer(list, kChannelPluginLocationKey).and_then(|slot| {
+        [
+            (kPreVolumeFader, TrackSlot::PreFader),
+            (kPostVolumeFader, TrackSlot::PostFader),
+            (kUsedAsPanner, TrackSlot::Panner),
+        ]
+        .into_iter()
+        .find(|&(location, _)| int64::from(enums::as_i32(location)) == slot)
+        .map(|(_, slot)| slot)
+    });
     track
 }
 
@@ -70,10 +96,11 @@ mod tests {
     use crate::errors::TEST_PANICS;
     use crate::stream::tests::Passing;
 
-    /// A host's attribute list of a channel's name, if any, and colour, if any.
+    /// A host's attribute list of a channel: the texts and the integers it holds, by key.
+    #[derive(Default)]
     struct Attributes {
-        name: Option<&'static str>,
-        color: Option<u32>,
+        texts: Vec<(AttrID, &'static str)>,
+        integers: Vec<(AttrID, int64)>,
     }
 
     impl Class for Attributes {
@@ -92,13 +119,13 @@ mod tests {
         }
 
         unsafe fn getInt(&self, id: AttrID, value: *mut int64) -> tresult {
-            match self.color {
+            match self.integers.iter().find(|&&(key, _)| is(id, key)) {
                 // SAFETY: the plugin passes a writable value.
-                Some(color) if is(id, kChannelColorKey) => unsafe {
-                    *value = int64::from(color);
+                Some(&(_, integer)) => unsafe {
+                    *value = integer;
                     kResultTrue
                 },
-                _ => kResultFalse,
+                None => kResultFalse,
             }
         }
 
@@ -120,9 +147,9 @@ mod tests {
             string: *mut TChar,
             size_in_bytes: uint32,
         ) -> tresult {
-            match self.name {
-                Some(name) if is(id, kChannelNameKey) => {
-                    let units: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            match self.texts.iter().find(|&&(key, _)| is(id, key)) {
+                Some(&(_, text)) => {
+                    let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
                     assert!(units.len() * 2 <= size_in_bytes as usize, "{TEST_PANICS}");
                     // SAFETY: the plugin passes a buffer of `size_in_bytes`, which holds the name and its nul.
                     unsafe {
@@ -130,7 +157,7 @@ mod tests {
                     };
                     kResultTrue
                 }
-                _ => kResultFalse,
+                None => kResultFalse,
             }
         }
 
@@ -193,17 +220,30 @@ mod tests {
     }
 
     #[test]
-    fn the_plugin_is_told_the_channel_s_name_and_colour() {
+    fn the_plugin_is_told_the_channel_s_name_colour_identifier_place_and_its_slot() {
         let component = Component::<Tracked>::new();
+        let place = |index, slot| Attributes {
+            integers: vec![(kChannelIndexKey, index), (kChannelPluginLocationKey, slot)],
+            ..Attributes::default()
+        };
         for attributes in [
             Attributes {
-                name: Some("Vocals"),
-                color: Some(0xFF_C8_1E_0A),
+                texts: vec![
+                    (kChannelNameKey, "Vocals"),
+                    (kChannelUIDKey, "2F1A"),
+                    (kChannelIndexNamespaceKey, "Channel"),
+                ],
+                integers: vec![
+                    (kChannelColorKey, 0xFF_C8_1E_0A),
+                    (kChannelIndexKey, 3),
+                    (kChannelPluginLocationKey, 1),
+                ],
             },
-            Attributes {
-                name: None,
-                color: None,
-            },
+            Attributes::default(),
+            // Cubase's first index as it opens a project; a slot the SDK does not name.
+            place(0, 7),
+            place(-1, 2),
+            place(int64::from(u32::MAX) + 1, 0),
         ] {
             let list = ComWrapper::new(attributes)
                 .to_com_ptr::<IAttributeList>()
@@ -222,10 +262,26 @@ mod tests {
             .clone();
         assert_eq!(told[0].name.as_deref(), Some("Vocals"));
         assert_eq!(told[0].color, Some([0xC8, 0x1E, 0x0A, 0xFF]));
+        assert_eq!(told[0].uid.as_deref(), Some("2F1A"));
+        assert_eq!(told[0].index, Some(3));
+        assert_eq!(told[0].index_namespace.as_deref(), Some("Channel"));
+        assert_eq!(told[0].slot, Some(TrackSlot::PostFader));
         assert_eq!(
             told[1],
             Track::default(),
             "a host that tells nothing of the channel"
+        );
+        let places: Vec<_> = told[2..]
+            .iter()
+            .map(|track| (track.index, track.slot))
+            .collect();
+        assert_eq!(
+            places,
+            [
+                (None, None),
+                (None, Some(TrackSlot::Panner)),
+                (None, Some(TrackSlot::PreFader)),
+            ]
         );
     }
 }

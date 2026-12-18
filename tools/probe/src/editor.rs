@@ -419,6 +419,19 @@ fn report(shown: &Shown) -> Vec<String> {
         ),
         None => "Track: none told".to_owned(),
     });
+    if let Some(track) = seen.track()
+        && (track.uid.is_some() || track.index.is_some() || track.slot.is_some())
+    {
+        lines.push(format!(
+            "Track id {}, {} {}, slot {:?}",
+            track.uid.as_deref().unwrap_or("none"),
+            track.index_namespace.as_deref().unwrap_or("index"),
+            track
+                .index
+                .map_or_else(|| "none".to_owned(), |index| index.to_string()),
+            track.slot
+        ));
+    }
     lines.push(match seen.last_restored() {
         Some(kind) => format!("Last state taken back: {kind:?}"),
         None => "No state taken back".to_owned(),

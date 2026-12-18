@@ -195,6 +195,8 @@ Cubase (VST3):
 - Low Latency: with Lookahead at 256 and Constrain Delay Compensation on, arm the track and record: Low Latency turns
   on, the delay compensation of the track drops by 256 samples, and Low Latency turns off again once Constrain Delay
   Compensation is off.
+- Track: the probe's panel shows the track's id, its place among the Channels and its slot, Pre-fader in a slot above
+  the fader and Post-fader below it; Move to Post-Fader Slot changes the slot, and a duplicated track has another id.
 - Direct Offline Processing: add the probe to a clip's Direct Offline Processing; its editor's panel says it was made
   for an offline edit. In Export Audio Mixdown with the probe on a track, it does not.
 
