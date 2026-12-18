@@ -271,6 +271,14 @@ impl HostEdits for GlueHost {
         self.resizer
             .is_some_and(|resizer| (resizer.resize)(resizer.context, PfSize { width, height }))
     }
+
+    fn request_analysis(&self) {
+        if let Some(edits) = self.edits.get()
+            && let Some(request) = edits.request_analysis
+        {
+            request(edits.context);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -318,6 +326,10 @@ mod tests {
         EDITS.with(|edits| edits.borrow_mut().push(("end", index)));
     }
 
+    extern "C" fn request_analysis(_context: *mut c_void) {
+        EDITS.with(|edits| edits.borrow_mut().push(("analysis", 0)));
+    }
+
     struct Connected;
 
     impl Plugin for Connected {
@@ -345,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn edits_outside_the_editor_reach_the_host_as_the_editor_s_do() {
+    fn edits_and_a_request_for_analysis_outside_the_editor_reach_the_host_as_the_editor_s_do() {
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
         unsafe {
             let plugin = new::<Connected>(c"test".as_ptr(), PF_KIND_EFFECT);
@@ -356,6 +368,7 @@ mod tests {
                     begin,
                     perform,
                     end,
+                    request_analysis: Some(request_analysis),
                 },
             );
             plugframe_host_connected(plugin);
@@ -364,6 +377,7 @@ mod tests {
                 let context = kept.as_ref().expect(crate::errors::TEST_CONTEXT_GIVEN);
                 context.edit(GAIN, -6.0);
                 assert_eq!(context.value(GAIN), -6.0);
+                context.request_analysis();
             });
             plugframe_free(plugin);
         }
@@ -371,10 +385,14 @@ mod tests {
         CONTEXT.with(|kept| {
             if let Some(context) = kept.borrow_mut().take() {
                 context.edit(GAIN, 3.0);
+                context.request_analysis();
             }
         });
         EDITS.with(|edits| {
-            assert_eq!(*edits.borrow(), [("begin", 0), ("perform", 0), ("end", 0)]);
+            assert_eq!(
+                *edits.borrow(),
+                [("begin", 0), ("perform", 0), ("end", 0), ("analysis", 0)]
+            );
         });
     }
 
@@ -421,6 +439,7 @@ mod tests {
                     begin,
                     perform,
                     end,
+                    request_analysis: None,
                 },
             );
             EDITS.with(|edits| assert!(edits.borrow().is_empty(), "not before a call"));

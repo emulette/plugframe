@@ -264,7 +264,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	if (mTakesMIDI)
 		mSysEx.resize(cPF_MaxSysEx);
 	plugframe_set_edits(mPlugin, PfEdits{ this, &PF_AAX_Parameters::Begin, &PF_AAX_Parameters::Perform,
-	                                      &PF_AAX_Parameters::End });
+	                                      &PF_AAX_Parameters::End, &PF_AAX_Parameters::RequestAnalysis });
 	const uint32_t count = plugframe_parameter_count(mPlugin);
 	for (uint32_t index = 0; index < count; index++)
 	{
@@ -849,8 +849,23 @@ AAX_Result PF_AAX_Parameters::CompareActiveChunk(const AAX_SPlugInChunk* iChunkP
 	return AAX_SUCCESS;
 }
 
+void PF_AAX_Parameters::RequestAnalysis(void* context)
+{
+	auto* const self = static_cast<PF_AAX_Parameters*>(context);
+	if (AAX_IHostProcessorDelegate* const analyser = self->mAnalyser.load(std::memory_order_acquire))
+		analyser->ForceAnalyze();
+}
+
 AAX_Result PF_AAX_Parameters::SetCustomData(AAX_CTypeID iDataBlockID, uint32_t inDataSize, const void* iData)
 {
+	if (iDataBlockID == cPF_AnalyserDataID)
+	{
+		AAX_IHostProcessorDelegate* analyser = nullptr;
+		if (iData && inDataSize == sizeof(analyser))
+			std::memcpy(&analyser, iData, sizeof(analyser));
+		mAnalyser.store(analyser, std::memory_order_release);
+		return AAX_SUCCESS;
+	}
 	if (iDataBlockID != cPF_HostRendersDataID)
 		return AAX_CMonolithicParameters::SetCustomData(iDataBlockID, inDataSize, iData);
 	mRendersClips.store(true, std::memory_order_release);

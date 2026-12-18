@@ -9,6 +9,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `EditorContext::request_analysis` and `HostEdits::request_analysis`: an editor asks the host to analyse the clips selected without rendering them, which Pro Tools does for the analysis AudioSuite plugin while its window is open.
 - `Analysis::end_analysis`: an analysis AudioSuite run's analysis ended and its renders come next, so that an analysis hands its results to the same run's processing.
 - The AAX manifest's `analysis-required = true`: Pro Tools runs the analysis AudioSuite plugin's analysis before each render, its window then offering Render alone.
 - `Transport::scrubbing` and `Transport::with_scrubbing`: whether Pro Tools scrubs or shuttles, which an AAX insert's blocks now say, telling a scrub apart from playback without a position.

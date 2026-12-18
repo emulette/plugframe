@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "AAX_CMonolithicParameters.h"
+#include "AAX_IHostProcessorDelegate.h"
 #include "plugframe.h"
 
 /// The render context: the SDK's monolithic one, and after it, for a plugin with a key input the side-chain field,
@@ -68,6 +69,9 @@ private:
 	static void Begin(void* context, uint32_t index);
 	static void Perform(void* context, uint32_t index, double normalized);
 	static void End(void* context, uint32_t index);
+	/// The plugin's request to analyse the clips selected, which reaches the analysis plugin's host processor while
+	/// there is one, its window open, and is dropped while there is none.
+	static void RequestAnalysis(void* context);
 
 	/// The index of the plugin's parameter the host calls id; -1 for none, as the master bypass.
 	int IndexOf(AAX_CParamID id) const;
@@ -145,6 +149,9 @@ private:
 	/// the first clip its host processor renders. Until then a processing AudioSuite plugin's instance processes as an
 	/// insert's, as a host that renders through the algorithm has it do.
 	std::atomic<bool> mRendersClips{ false };
+	/// The analysis plugin's host processor's delegate, from its initialization to its teardown; null otherwise. Pro
+	/// Tools makes the data model first as the AudioSuite window opens.
+	std::atomic<AAX_IHostProcessorDelegate*> mAnalyser{ nullptr };
 	/// The host is told the latency: an insert's. An AudioSuite instance tells it none from the start, as its host
 	/// processor aligns each clip and the algorithm then delays nothing; a latency told before the first render would
 	/// have the host shift the render a second time.

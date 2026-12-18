@@ -18,6 +18,11 @@ class PF_AAX_HostProcessor : public AAX_CHostProcessor
 public:
 	static AAX_CHostProcessor* AAX_CALLBACK Create();
 
+	/// The analysis plugin's host processor gives the data model its delegate from here to its teardown, for the
+	/// plugin's requests to analyse.
+	AAX_Result Initialize(IACFUnknown* iController) AAX_OVERRIDE;
+	AAX_Result Uninitialize() AAX_OVERRIDE;
+
 	AAX_Result PreAnalyze(int32_t inAudioInCount, int32_t iWindowSize) AAX_OVERRIDE;
 	AAX_Result AnalyzeAudio(const float* const inAudioIns[], int32_t inAudioInCount,
 	                        int32_t* ioWindowSize) AAX_OVERRIDE;

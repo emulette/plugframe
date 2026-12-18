@@ -51,6 +51,9 @@ pub trait HostEdits {
     fn preset_applied(&self, _preset: &Preset) {}
     /// The editor's resize limits changed, so that a host that asked for them asks again. Nothing by default.
     fn resize_limits_changed(&self) {}
+    /// Asks the host to run the analysis over the clips selected, without rendering them, as the analysis AudioSuite
+    /// plugin's Analyze does. Nothing by default.
+    fn request_analysis(&self) {}
 }
 
 /// No host: it takes no edits, which set the parameters alone, and refuses every resize. For an editor's tests, which
@@ -312,6 +315,13 @@ impl EditorContext {
     /// Tells the host the editor's resize limits changed, as `Editor::resize_limits` gives them now.
     pub fn resize_limits_changed(&self) {
         self.host.resize_limits_changed();
+    }
+
+    /// Asks the host to run the plugin's analysis (`Plugin::analysis`) over the clips selected, without rendering them,
+    /// as Analyze does: Pro Tools does so for the analysis AudioSuite plugin while its window is open, telling the user
+    /// where nothing is selected. Nothing happens in an insert, in the other formats, or while the window is closed.
+    pub fn request_analysis(&self) {
+        self.host.request_analysis();
     }
 }
 

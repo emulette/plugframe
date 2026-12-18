@@ -245,6 +245,11 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
             if ui.button("Panel").clicked() {
                 shown.panel = true;
             }
+            // Pro Tools analyses the clips selected for the analysis AudioSuite plugin's editor; elsewhere, nothing.
+            if ui.button("Analyze").clicked() {
+                log::info!("analysis requested");
+                frame.context().request_analysis();
+            }
             popup_menu::button(ui, shown, frame);
         });
         ui.label(format!(

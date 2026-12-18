@@ -83,11 +83,13 @@ struct PfParameterInfo {
 
 /// How the editor's edits reach the glue's host: each is called with context and the parameter's index, the host
 /// bypass's being plugframe_parameter_count, perform with its normalized value too, on the host's main thread.
+/// request_analysis, null where the host cannot, asks the host to run the analysis over the clips selected.
 struct PfEdits {
 	void* context;
 	void (*begin)(void* context, uint32_t index);
 	void (*perform)(void* context, uint32_t index, double normalized);
 	void (*end)(void* context, uint32_t index);
+	void (*request_analysis)(void* context);
 };
 
 /// A size in logical pixels.
@@ -426,8 +428,8 @@ void plugframe_editor_close(PfEditor* editor);
 }
 
 // The Rust side asserts the same layouts, so that a field changed on one side only stops the build.
-static_assert(sizeof(PfEdits) == 32 && offsetof(PfEdits, begin) == 8 && offsetof(PfEdits, perform) == 16 &&
-                  offsetof(PfEdits, end) == 24,
+static_assert(sizeof(PfEdits) == 40 && offsetof(PfEdits, begin) == 8 && offsetof(PfEdits, perform) == 16 &&
+                  offsetof(PfEdits, end) == 24 && offsetof(PfEdits, request_analysis) == 32,
               "PfEdits as the Rust side lays it out");
 static_assert(sizeof(PfSize) == 16 && offsetof(PfSize, height) == 8, "PfSize as the Rust side lays it out");
 static_assert(sizeof(PfResizer) == 16 && offsetof(PfResizer, resize) == 8, "PfResizer as the Rust side lays it out");

@@ -119,6 +119,8 @@ pub struct PfEdits {
     pub perform: extern "C" fn(context: *mut c_void, index: u32, normalized: f64),
     /// Ends the change `begin` started.
     pub end: extern "C" fn(context: *mut c_void, index: u32),
+    /// Asks the host to run the analysis over the clips selected; null where the host cannot.
+    pub request_analysis: Option<extern "C" fn(context: *mut c_void)>,
 }
 
 /// Bytes handed to the glue, which it gives back to `plugframe_bytes_free`.
@@ -183,10 +185,11 @@ const SUBFRAMES: i64 = 80;
 const _: () = assert!(size_of::<PfBytes>() == 16 && offset_of!(PfBytes, len) == 8);
 const _: () = assert!(size_of::<PfMidiSender>() == 16 && offset_of!(PfMidiSender, send) == 8);
 const _: () = assert!(
-    size_of::<PfEdits>() == 32
+    size_of::<PfEdits>() == 40
         && offset_of!(PfEdits, begin) == 8
         && offset_of!(PfEdits, perform) == 16
         && offset_of!(PfEdits, end) == 24
+        && offset_of!(PfEdits, request_analysis) == 32
 );
 const _: () = assert!(
     size_of::<PfTransport>() == 80
