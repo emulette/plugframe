@@ -70,6 +70,10 @@ What the formats and hosts leave out:
   alone, and an effect's for each pair of another layout in than out it names, as mono in and stereo out: an insert
   only, without AudioSuite or multi-mono.
 - Audio Unit: an instrument that takes a key input takes it on its only input element.
+- Transport and track: no format tells a plugin whether its track is armed to record or monitors its input, or that the
+  host plays at half speed. VST3 and Audio Unit do not tell that the host scrubs. AAX tells the track's name but no
+  identifier, place or slot (`Track`); only VST3 tells those, and an AU host tells the name alone. Each format tells the
+  host (`Host`) in its own form, and an AU host may not tell it at all.
 - Auxiliary buses: Pro Tools has no auxiliary inputs, and takes only mono and stereo auxiliary outputs, as auxiliary
   output stems, on an insert and not in AudioSuite; a plugin with auxiliary outputs never runs in multi-mono. The host
   decides whether it gives an auxiliary bus: a VST3 host turns one on once the user routes it, and a CLAP host may turn

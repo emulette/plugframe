@@ -20,11 +20,14 @@ use crate::track::Track;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ProcessMode {
-    /// In real time, as the host plays or records.
+    /// In real time, as the host plays or records. A host may say real time yet process faster than playback, off its
+    /// audio thread, as it renders a take's effects into the take: a plugin that learns from what it hears learns then
+    /// too.
     Realtime,
     /// Ahead of playback, as fast as the plugin can: a host's prefetch.
     Prefetch,
-    /// Faster than real time: a bounce or an export.
+    /// Faster than real time: a bounce or an export. Not every host says so as it exports: a plugin may be told real
+    /// time while the host exports.
     Offline,
 }
 
@@ -90,6 +93,9 @@ pub enum Tail {
 }
 
 /// What the host keeps a state for.
+///
+/// Hosts do not all tell the two apart: some give a preset as `Project`, and some neither save nor restore a state,
+/// keeping the parameters' values alone. Keep what makes the sound in parameters, and the state for what a session adds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StateKind {
