@@ -22,6 +22,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AU: a unit reads and takes back its state through `kAudioUnitProperty_ClassInfoFromDocument`, which Logic and REAPER set first as they open a project, duplicate a track or undo, as through the class info, restored as `StateKind::Project`. The unit refused the property, and the hosts set the class info again.
 - AU: a stereo auxiliary input also takes mono, which the processor gets on both channels, and a mono one stereo, which it gets as the two channels' mean. Logic sets every input of an insert to the track's channels and left a unit that refused them uninitialized and silent, as a plugin with a stereo `AUX_INPUTS` bus on a mono track.
 - macOS editor: it opens in hosts built with an SDK older than macOS 10.14's, as Audacity 3.7 is. Metal compiled its shaders at the language version of the host's SDK, below 2.1 for those hosts, which does not compile them, and the host showed its generic interface instead; the shaders are now compiled at version 2.1, and a compile error is logged.
+- macOS editor: a choice in its menus takes effect in a host's modal window, as Audacity's effect dialog is. AppKit sent the item's action only to a target that works when modal, which the menus' target did not say it did, so the menu opened and a choice changed nothing.
 
 ## [0.3.4] - 2026-12-16
 

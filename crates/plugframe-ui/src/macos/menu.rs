@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use egui::Pos2;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObject, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, NSObject, Sel};
 use objc2::{ClassType, MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem, NSView};
 use objc2_foundation::{NSInteger, NSPoint, NSString};
@@ -115,11 +115,16 @@ fn target_class() -> &'static AnyClass {
             // This image was loaded at the same address before and registered the class then.
             return AnyClass::get(&name).expect(errors::MENU_CLASS_REGISTERED);
         };
-        // SAFETY: `choose` has the signature of an action method: the receiver, the selector and the sender.
+        // SAFETY: `choose` has the signature of an action method: the receiver, the selector and the sender;
+        // `works_when_modal` that of `worksWhenModal`, which takes no argument and gives a BOOL.
         unsafe {
             builder.add_method(
                 sel!(choose:),
                 choose as unsafe extern "C-unwind" fn(_, _, _),
+            );
+            builder.add_method(
+                sel!(worksWhenModal),
+                works_when_modal as extern "C-unwind" fn(_, _) -> _,
             );
         }
         builder.register()
@@ -139,4 +144,26 @@ unsafe extern "C-unwind" fn choose(_this: &AnyObject, _cmd: Sel, sender: *mut NS
         };
         CHOSEN.set(Some(item.tag()));
     })
+}
+
+/// Whether the target takes the items' action while a window is modal: yes, as the editor may be in one, as Audacity's
+/// effect dialog is, where AppKit sends an action only to a target that says so.
+extern "C-unwind" fn works_when_modal(_this: &AnyObject, _cmd: Sel) -> Bool {
+    Bool::YES
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_items_target_works_in_a_modal_window() {
+        let target: Retained<AnyObject> = {
+            // SAFETY: the class derives from NSObject, whose `new` makes an initialised instance.
+            unsafe { msg_send![target_class(), new] }
+        };
+        // SAFETY: the target answers `worksWhenModal` with a BOOL.
+        let works: bool = unsafe { msg_send![&*target, worksWhenModal] };
+        assert!(works);
+    }
 }
