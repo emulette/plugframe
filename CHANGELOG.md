@@ -20,6 +20,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: `cargo plugframe aax` builds on Windows with Rust 1.100 and newer. Their standard library needs `synchronization.lib`, which the glue did not link, so a plugin without a `plugframe-ui` editor failed to link, with `__imp_WakeByAddressSingle` unresolved.
 - AAX: an insert that Pro Tools switches to offline processing, for Commit, an offline bounce or Freeze, sets its processing up again in that mode, so its `Setup::mode` is `ProcessMode::Offline` and the host is told the latency `Plugin::latency` gives offline; back in real time, its set-up and latency are real time's again. The mode reached the blocks alone before, and the processor and latency stayed real time's.
 - AU: a unit reads and takes back its state through `kAudioUnitProperty_ClassInfoFromDocument`, which Logic and REAPER set first as they open a project, duplicate a track or undo, as through the class info, restored as `StateKind::Project`. The unit refused the property, and the hosts set the class info again.
+- AU: a stereo auxiliary input also takes mono, which the processor gets on both channels, and a mono one stereo, which it gets as the two channels' mean. Logic sets every input of an insert to the track's channels and left a unit that refused them uninitialized and silent, as a plugin with a stereo `AUX_INPUTS` bus on a mono track.
 
 ## [0.3.4] - 2026-12-16
 

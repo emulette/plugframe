@@ -351,8 +351,10 @@ impl Buses {
 }
 
 /// An auxiliary input or output of a plugin, beside its main input and output and its key: a band an effect sends out
-/// on an output of its own, or a signal a plugin takes beside its main input. Its layout is fixed: hosts get that
-/// layout alone for it.
+/// on an output of its own, or a signal a plugin takes beside its main input. Its layout is fixed: VST3 and CLAP hosts
+/// get that layout alone for it, and the processor gets its channels in it. An AU input of mono or stereo also takes the
+/// other, as Logic sets every input to its track's channels: a mono signal on a stereo input reaches the processor on
+/// both channels, and a stereo signal on a mono input as the two channels' mean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AuxBus {
     name: &'static str,

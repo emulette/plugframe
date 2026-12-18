@@ -73,6 +73,11 @@ const TESTS: &[Test] = &[
         "a_5_1_key_listened_to_is_the_output_of_5_1",
         probe::a_5_1_key_listened_to_is_the_output_of_5_1,
     ),
+    #[cfg(target_os = "macos")]
+    (
+        "a_mono_return_on_its_stereo_input_reaches_both_channels",
+        probe::a_mono_return_on_its_stereo_input_reaches_both_channels,
+    ),
     (
         "without_a_return_the_send_carries_the_main_input",
         probe::without_a_return_the_send_carries_the_main_input,

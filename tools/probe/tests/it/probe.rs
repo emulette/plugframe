@@ -490,6 +490,30 @@ pub fn the_send_carries_the_return(format: Format) {
     assert_eq!(output[2..], returned[..]);
 }
 
+/// An AU host may set the probe's stereo Return to mono, as Logic does on a mono track: the Send carries it on both
+/// channels.
+#[cfg(target_os = "macos")]
+pub fn a_mono_return_on_its_stereo_input_reaches_both_channels(format: Format) {
+    if !matches!(format, Format::Au) {
+        skip(skipped::AU_AUX_CHANNELS);
+    }
+    let mut plugin = Hosted::with_aux(
+        &BUNDLE,
+        format,
+        Layout::Stereo,
+        Some(("Return", Layout::Mono)),
+        ("Send", Layout::Stereo),
+    );
+    let (input, returned) = (channels(Layout::Stereo), key(Layout::Mono));
+    let output = plugin
+        .play_with(Play::new(LENGTH).input(&input).aux(&returned))
+        .channels;
+    assert_eq!(output.len(), 4);
+    assert_eq!(output[..2], input[..]);
+    assert_eq!(output[2], returned[0]);
+    assert_eq!(output[3], returned[0]);
+}
+
 /// The probe's Send carries the input before the gain, delayed by the lookahead as the main output is.
 pub fn the_send_carries_the_input_before_the_gain_delayed_by_the_lookahead(format: Format) {
     let mut plugin = Hosted::with_aux(

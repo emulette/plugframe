@@ -19,7 +19,10 @@
 //   an instrument with a key reports each of the key's layouts with each output layout, as it initializes with any
 //   of them, one without a key its first auxiliary input's layout, and one without either no input.
 // - Each auxiliary input of the plugin is an input element after the key's, or after the main input's, and each
-//   auxiliary output an output element after the main one's, named as the plugin names it and of its layout alone.
+//   auxiliary output an output element after the main one's, named as the plugin names it and of its layout alone,
+//   but that a stereo input's element also takes mono, which the plugin gets on both channels, and a mono input's
+//   stereo, which it gets as the two channels' mean: Logic sets every input element to the track's channels, and does
+//   not initialize a unit that refuses them.
 //   Each render pulls the auxiliary inputs with the key, and hands the plugin those the host feeds; it renders every
 //   output element once, whichever the host pulls first, and keeps the others' audio for the host's pulls of them at
 //   the same time. An output element the host gives no buffer of the unit's is silence when pulled after another.
@@ -985,12 +988,14 @@ public:
 		return noErr;
 	}
 
-	/// The key's element, in as many channels as one of its layouts, and an auxiliary one in its layout's.
+	/// The key's element, in as many channels as one of its layouts, and an auxiliary one in its layout's, or an
+	/// auxiliary input in mono or stereo where its layout is the other.
 	bool ValidFormat(AudioUnitScope inScope, AudioUnitElement inElement,
 	                 const AudioStreamBasicDescription& inNewFormat) override
 	{
 		if (const uint32_t aux = AuxLayout(inScope, inElement);
-		    aux != PF_LAYOUT_NONE && plugframe_layout_channels(aux) != inNewFormat.mChannelsPerFrame)
+		    aux != PF_LAYOUT_NONE && plugframe_layout_channels(aux) != inNewFormat.mChannelsPerFrame &&
+		    !(inScope == kAudioUnitScope_Input && MonoOrStereo(aux, inNewFormat.mChannelsPerFrame)))
 			return false;
 		if (mSidechain && inScope == kAudioUnitScope_Input && inElement == cPF_KeyElement &&
 		    std::none_of(mKeyLayouts.begin(), mKeyLayouts.end(), [&inNewFormat](uint32_t layout) {
@@ -1008,6 +1013,12 @@ protected:
 	[[nodiscard]] AudioUnitElement AuxInputElement(UInt32 index) const
 	{
 		return (cPF_Effect ? 1 : 0) + (mSidechain ? 1 : 0) + index;
+	}
+
+	/// Whether channels are mono's or stereo's, and layout the other.
+	[[nodiscard]] static bool MonoOrStereo(uint32_t layout, UInt32 channels)
+	{
+		return (layout == PF_LAYOUT_STEREO && channels == 1) || (layout == PF_LAYOUT_MONO && channels == 2);
 	}
 
 	/// The layout of the auxiliary element of scope; none for an element that is not an auxiliary one.
@@ -1088,11 +1099,27 @@ protected:
 				continue;
 			const AudioBufferList& buffers = input.GetBufferList();
 			const UInt32 channels = plugframe_layout_channels(mAuxInputLayouts[index]);
-			if (buffers.mNumberBuffers != channels)
+			const auto from = [&buffers](UInt32 channel) {
+				return static_cast<const float*>(buffers.mBuffers[channel].mData);
+			};
+			if (buffers.mNumberBuffers == channels)
+			{
+				// Copied in the element's order; mAuxInputs has them in plugframe's.
+				for (UInt32 channel = 0; channel < channels; channel++)
+					std::memcpy(mAuxCopies[index][channel].data(), from(channel), nFrames * sizeof(float));
+			}
+			else if (buffers.mNumberBuffers == 1 && channels == 2)
+			{
+				for (UInt32 channel = 0; channel < channels; channel++)
+					std::memcpy(mAuxCopies[index][channel].data(), from(0), nFrames * sizeof(float));
+			}
+			else if (buffers.mNumberBuffers == 2 && channels == 1)
+			{
+				for (UInt32 frame = 0; frame < nFrames; frame++)
+					mAuxCopies[index][0][frame] = 0.5F * (from(0)[frame] + from(1)[frame]);
+			}
+			else
 				continue;
-			// Copied in the element's order; mAuxInputs has them in plugframe's.
-			for (UInt32 channel = 0; channel < channels; channel++)
-				std::memcpy(mAuxCopies[index][channel].data(), buffers.mBuffers[channel].mData, nFrames * sizeof(float));
 			mAuxInputsGiven[index] = mAuxInputs[index].data();
 		}
 		if (!mSidechain)
@@ -1256,12 +1283,20 @@ private:
 					break;
 			}
 		}
-		// Each auxiliary element as its layout, which alone it takes.
+		// Each auxiliary element as its layout, which alone it takes, but for an input in mono or stereo where its layout is
+		// the other, which the render makes its layout as it copies it, in plugframe's order.
 		bool auxMatch = true;
 		for (UInt32 index = 0; index < mAuxInputLayouts.size(); index++)
 		{
-			mAuxInputOrders[index] =
-				ElementOf(kAudioUnitScope_Input, AuxInputElement(index)).As(mAuxInputLayouts[index]);
+			const uint32_t layout = mAuxInputLayouts[index];
+			const PF_Element element = ElementOf(kAudioUnitScope_Input, AuxInputElement(index));
+			mAuxInputOrders[index] = element.As(layout);
+			if (mAuxInputOrders[index].layout == PF_LAYOUT_NONE && MonoOrStereo(layout, element.channels))
+			{
+				mAuxInputOrders[index].layout = layout;
+				for (UInt32 channel = 0; channel < plugframe_layout_channels(layout); channel++)
+					mAuxInputOrders[index].order[channel] = channel;
+			}
 			auxMatch = auxMatch && mAuxInputOrders[index].layout != PF_LAYOUT_NONE;
 		}
 		for (UInt32 index = 0; index < mAuxOutputLayouts.size(); index++)

@@ -161,8 +161,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// that does not turn the port off, and an AU host that keeps the element connected, give silence. Not by default.
     const SIDECHAIN: bool = false;
     /// The plugin's auxiliary inputs, beyond its main input and its key: signals it takes beside them, as a mixer's
-    /// returns, each of its own fixed layout, the only one hosts get for it; none by default. `Block::aux_input` gives
-    /// each one's channels, by its index here, in step with the block and not delayed by the latency, as the key is.
+    /// returns, each of its own fixed layout, the only one VST3 and CLAP hosts get for it, and the one the processor gets
+    /// it in, though an AU host may give a mono one stereo and a stereo one mono (`AuxBus`); none by default.
+    /// `Block::aux_input` gives each one's channels, by its index here, in step with the block and not delayed by the
+    /// latency, as the key is.
     /// A VST3 host has each as a bus off until the user routes it, and a CLAP host may turn its port off: the processor
     /// then gets none, as from an AU host that feeds its element nothing. AAX has no input beyond its one sidechain:
     /// there the processor gets none of them. A plugin without audio (`Buses::NONE`), one that lists more than 8, and
