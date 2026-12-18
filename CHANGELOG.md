@@ -9,6 +9,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Plugin::head`: how far ahead of its input a processor sounds, using its latency as lookahead. An AAX AudioSuite render of the analysis plugin, or of a processing plugin the manifest turns handles off for, starts that far ahead of the selection, keeping the sound ahead of a clip's first sample, as an insert plays it.
 - `EditorContext::request_analysis` and `HostEdits::request_analysis`: an editor asks the host to analyse the clips selected without rendering them, which Pro Tools does for the analysis AudioSuite plugin while its window is open.
 - `Analysis::end_analysis`: an analysis AudioSuite run's analysis ended and its renders come next, so that an analysis hands its results to the same run's processing.
 - The AAX manifest's `analysis-required = true`: Pro Tools runs the analysis AudioSuite plugin's analysis before each render, its window then offering Render alone.

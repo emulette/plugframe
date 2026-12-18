@@ -36,9 +36,10 @@ pub struct PfClipReader {
 // The C header asserts the same layout, so that a field changed on one side only stops the build.
 const _: () = assert!(size_of::<PfClipReader>() == 16 && offset_of!(PfClipReader, read) == 8);
 
-/// A render of a clip in the layout numbered `layout` starts (`plugframe_layout_of` gives a clip's): processing is set
-/// up afresh in it, as `plugframe_prepare` sets it up, and the processor is to be given the clip's first frames, as
-/// many as its latency, before the first window; whether the plugin can run so. The first render of a run of the
+/// A render of a clip in the layout numbered `layout` starts (`plugframe_layout_of` gives a clip's), `ahead` frames
+/// ahead of the clip, at that negative location: processing is set up afresh in it, as `plugframe_prepare` sets it up,
+/// and the processor is to be given the clip's first frames, as many as its latency less `ahead`, before the first
+/// window; whether the plugin can run so. The first render of a run of the
 /// analysis tells the analysis its analysis ended (`Analysis::end_analysis`) before processing is set up. Not called
 /// during `plugframe_render`.
 ///
@@ -51,6 +52,7 @@ pub unsafe extern "C" fn plugframe_render_begin(
     sample_rate: f64,
     layout: u32,
     max_frames: u32,
+    ahead: u32,
 ) -> bool {
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
@@ -65,17 +67,20 @@ pub unsafe extern "C" fn plugframe_render_begin(
                 max_frames as usize,
             )
         });
-        instance.unprimed.store(
-            if prepared { glued.latency() } else { 0 },
-            Ordering::Relaxed,
-        );
+        // By the first window, at `-ahead`, the processor has heard the clip as far as `latency - ahead`. A render
+        // further ahead than the latency gives it none.
+        let latency = if prepared { glued.latency() } else { 0 };
+        instance.ahead.store(ahead, Ordering::Relaxed);
+        instance
+            .unprimed
+            .store(latency.saturating_sub(ahead), Ordering::Relaxed);
         prepared
     })
 }
 
-/// Renders the window of `frames` frames at `location` of the clip, in frames from its start, into `outputs`: the
-/// processor's output for them, read from `reader` as far ahead as its latency; the clip's first frames, as many, go to
-/// the processor before the first window's. Past the clip's end the processor is given silence. With `keyed`, the
+/// Renders the window of `frames` frames at `location` of the clip, in frames from its start, negative ahead of it, into
+/// `outputs`: the processor's output for them, read from `reader` as far ahead as its latency; the clip's first frames,
+/// as many less how far ahead of the clip the render started, go to the processor before the first window's. Past the clip's end the processor is given silence. With `keyed`, the
 /// reader gives the key too, which the processor reads as the block's key, in step with the clip. Whether it rendered:
 /// not for `channels` other than the layout's `plugframe_render_begin` set up, which writes nothing. Without `outputs`
 /// or `frames` it writes nothing, and returns true.
@@ -105,6 +110,7 @@ pub unsafe extern "C" fn plugframe_render(
             return true;
         }
         let latency = i64::from(glued.latency());
+        let ahead = i64::from(instance.ahead.load(Ordering::Relaxed));
         let mut pointers = [ptr::null_mut(); MAX_CHANNELS];
         for (channel, pointer) in pointers.iter_mut().enumerate().take(channels) {
             // SAFETY: the caller passes `channels` pointers.
@@ -125,7 +131,7 @@ pub unsafe extern "C" fn plugframe_render(
                     reader,
                     pointers,
                     keyed,
-                    latency - i64::from(unprimed),
+                    latency - ahead - i64::from(unprimed),
                     part as usize,
                 )
             };
@@ -196,8 +202,11 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
+    use crate::abi::layout::PF_LAYOUT_NONE;
     use crate::abi::plugin::tests::{Delayed, LATENCY};
-    use crate::abi::plugin::{PF_KIND_EFFECT, new, plugframe_free, plugframe_layout_of};
+    use crate::abi::plugin::{
+        PF_KIND_EFFECT, new, plugframe_free, plugframe_head_at, plugframe_layout_of,
+    };
 
     const CLIP: usize = 5_000;
     const WINDOW: usize = 1_024;
@@ -216,12 +225,15 @@ mod tests {
     ) -> u32 {
         CLIP_FRAMES.with(|clip| {
             let clip = clip.borrow();
-            let start = (location as usize).min(clip.len());
-            let read = (frames as usize).min(clip.len() - start);
             // SAFETY: the render passes one channel of `frames` writable samples.
             let channel = unsafe { slice::from_raw_parts_mut(*channels, frames as usize) };
-            channel[..read].copy_from_slice(&clip[start..start + read]);
-            read as u32
+            // Ahead of the clip, silence, as Pro Tools gives ahead of the selection.
+            let silent = usize::try_from(-location).unwrap_or(0).min(channel.len());
+            channel[..silent].fill(0.0);
+            let start = usize::try_from(location).unwrap_or(0).min(clip.len());
+            let read = (channel.len() - silent).min(clip.len() - start);
+            channel[silent..silent + read].copy_from_slice(&clip[start..start + read]);
+            (silent + read) as u32
         })
     }
 
@@ -244,7 +256,8 @@ mod tests {
                     plugin,
                     48_000.0,
                     plugframe_layout_of(plugin, 1),
-                    WINDOW as u32
+                    WINDOW as u32,
+                    0
                 ));
                 for location in (0..CLIP).step_by(WINDOW) {
                     assert!(plugframe_render(
@@ -267,6 +280,129 @@ mod tests {
         const { assert!(LATENCY > WINDOW) };
         assert_eq!(rendered[..CLIP], clip[..]);
         assert!(rendered[CLIP..].iter().all(|&sample| sample == 0.0));
+    }
+
+    /// How far ahead of its input the test plugin sounds, less than its latency.
+    const HEAD: u32 = 1_500;
+
+    /// Delays its input by the latency and adds the input undelayed at half its level: each sound starts a latency
+    /// early. It asks for a head of `ASKED`.
+    struct Headed<const ASKED: u32>;
+
+    impl<const ASKED: u32> plugframe::Plugin for Headed<ASKED> {
+        const NAME: &'static str = "Headed";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [plugframe::Parameter] = &[];
+        type Processor = PreEchoing;
+
+        fn new() -> Self {
+            Headed
+        }
+
+        fn processor(
+            &self,
+            _setup: &plugframe::Setup,
+            _parameters: &plugframe::Parameters,
+        ) -> Result<PreEchoing, plugframe::PluginError> {
+            Ok(PreEchoing)
+        }
+
+        fn latency(&self, _setup: &plugframe::Setup, _parameters: &plugframe::Parameters) -> u32 {
+            LATENCY as u32
+        }
+
+        fn head(&self, _setup: &plugframe::Setup, _parameters: &plugframe::Parameters) -> u32 {
+            ASKED
+        }
+    }
+
+    struct PreEchoing;
+
+    impl plugframe::Processor for PreEchoing {
+        fn process(&mut self, block: &mut plugframe::Block<'_, '_>) {
+            let delayed = block.delayed_input(0).to_vec();
+            for (sample, delayed) in block.channels()[0].iter_mut().zip(delayed) {
+                *sample = delayed + 0.5 * *sample;
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn a_plugin_s_head_is_at_most_its_latency() {
+        // SAFETY: the formats are nul-terminated strings; each instance is freed below and used only before.
+        unsafe {
+            for (plugin, head) in [
+                (new::<Headed<HEAD>>(c"test".as_ptr(), PF_KIND_EFFECT), HEAD),
+                (
+                    new::<Headed<{ u32::MAX }>>(c"test".as_ptr(), PF_KIND_EFFECT),
+                    LATENCY as u32,
+                ),
+            ] {
+                let mono = plugframe_layout_of(plugin, 1);
+                assert_eq!(plugframe_head_at(plugin, 48_000.0, mono), head);
+                assert_eq!(plugframe_head_at(plugin, 48_000.0, PF_LAYOUT_NONE), 0);
+                plugframe_free(plugin);
+            }
+        }
+    }
+
+    #[test]
+    fn a_render_ahead_of_the_clip_keeps_the_sound_ahead_of_it() {
+        let reader = PfClipReader {
+            context: ptr::null_mut(),
+            read,
+        };
+        let clip: Vec<f32> = CLIP_FRAMES.with(|clip| clip.borrow().clone());
+        let at = |frame: i64| {
+            usize::try_from(frame)
+                .ok()
+                .and_then(|frame| clip.get(frame))
+                .copied()
+                .unwrap_or(0.0)
+        };
+        // As far ahead as the plugin's head, and, as for the analysis plugin's clip in a layout of a shorter head than
+        // its longest, further ahead than its latency.
+        for ahead in [HEAD, LATENCY as u32 + 700] {
+            let mut rendered = Vec::new();
+            let mut window = [0.0f32; WINDOW];
+            // SAFETY: as above.
+            unsafe {
+                let plugin = new::<Headed<HEAD>>(c"test".as_ptr(), PF_KIND_EFFECT);
+                assert!(plugframe_render_begin(
+                    plugin,
+                    48_000.0,
+                    plugframe_layout_of(plugin, 1),
+                    WINDOW as u32,
+                    ahead
+                ));
+                for location in (-i64::from(ahead)..CLIP as i64).step_by(WINDOW) {
+                    assert!(plugframe_render(
+                        plugin,
+                        reader,
+                        [window.as_mut_ptr()].as_ptr(),
+                        1,
+                        false,
+                        location,
+                        WINDOW as u32,
+                    ));
+                    rendered.extend_from_slice(&window);
+                }
+                plugframe_free(plugin);
+            }
+            // Each frame from `ahead` frames ahead of the clip: the clip's frame there and half the frame a latency
+            // later, silence outside the clip.
+            for (index, &sample) in rendered.iter().enumerate() {
+                let frame = index as i64 - i64::from(ahead);
+                assert_eq!(
+                    sample,
+                    at(frame) + 0.5 * at(frame + LATENCY as i64),
+                    "ahead {ahead}, frame {frame}"
+                );
+            }
+        }
     }
 
     /// The key the keyed test reads: each frame its number from 1, negated.
@@ -355,7 +491,8 @@ mod tests {
                 plugin,
                 48_000.0,
                 plugframe_layout_of(plugin, 1),
-                WINDOW as u32
+                WINDOW as u32,
+                0
             ));
             for location in (0..CLIP).step_by(WINDOW) {
                 assert!(plugframe_render(
@@ -393,7 +530,8 @@ mod tests {
                 plugin,
                 48_000.0,
                 plugframe_layout_of(plugin, 1),
-                WINDOW as u32
+                WINDOW as u32,
+                0
             ));
             assert!(!plugframe_render(
                 plugin,
@@ -411,7 +549,7 @@ mod tests {
                 0,
                 false,
                 0,
-                WINDOW as u32
+                WINDOW as u32,
             ));
             plugframe_free(plugin);
         }

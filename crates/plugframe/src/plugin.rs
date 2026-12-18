@@ -295,6 +295,20 @@ pub trait Plugin: Send + Sync + Sized + 'static {
         Tail::None
     }
 
+    /// How many samples before its input the processor made with these arguments starts sounding, using its latency as
+    /// lookahead: the squelch ahead of a word, a reverse reverb's pre-verb, a linear-phase filter's pre-ringing. None by
+    /// default; plugframe takes at most the latency.
+    ///
+    /// Only an AAX AudioSuite render uses it: the clip it renders starts that far ahead of the selection, so that the
+    /// sound ahead of the clip's first sample is kept, as an insert plays it. Only a processing plugin rendering without
+    /// handles (the manifest's `disable-handles = true`) and the analysis plugin, which takes the longest head of its
+    /// layouts, start ahead: with handles, Pro Tools takes a longer output as longer handles and the clip slips, so the
+    /// head is left out. The clip rendered covers that much of the end of a clip just before it, and starts before the
+    /// session does for a selection at its start. Like the tail, it is asked before processing is set up for the clip.
+    fn head(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
+        0
+    }
+
     /// The state the instance keeps beside its parameters, for `kind`; plugframe saves the parameters itself.
     ///
     /// When a setting it holds changes, the plugin tells the host (`Notice::State` through its `HostNotifier`), so that

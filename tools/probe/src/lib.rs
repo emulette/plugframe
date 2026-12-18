@@ -401,6 +401,16 @@ impl Plugin for Probe {
         lookahead + self.measured.load(Ordering::Relaxed)
     }
 
+    /// The lookahead, so that an AudioSuite render shows where a head starts the clip: the probe's sound starts at its
+    /// input, so the clip starts with the lookahead's silence, the sound in place.
+    fn head(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
+        if parameters.value(LOW_LATENCY) {
+            0
+        } else {
+            LOOKAHEAD_SAMPLES[parameters.value(LOOKAHEAD)]
+        }
+    }
+
     /// Echo's repeat, after the output's end.
     fn tail(&self, setup: &Setup, parameters: &Parameters) -> Tail {
         if parameters.value(ECHO) {

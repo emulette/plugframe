@@ -280,15 +280,19 @@ impl<P: Plugin> Instance<P> {
         tail
     }
 
-    /// The tail offline processing set up at `sample_rate` in `layout` would have, in blocks as long as those set up, or
-    /// of one frame where none were, with the key and role as they are: for an AudioSuite host, which renders offline and
-    /// asks before it sets processing up. None for a layout the plugin does not take.
-    pub fn tail_before_set_up(&self, sample_rate: f64, layout: Layout) -> Tail {
+    /// The set-up offline processing at `sample_rate` in `layout` would have, in blocks as long as those set up, or of one
+    /// frame where none were, with the key and role as they are: for an AudioSuite host, which renders offline and asks
+    /// before it sets processing up. None for a layout the plugin does not take.
+    fn setup_before_set_up(
+        &self,
+        sample_rate: f64,
+        layout: Layout,
+    ) -> Option<crate::plugin::Setup> {
         if !self.takes_layout(layout) {
-            return Tail::None;
+            return None;
         }
         let prepared = self.prepared();
-        let setup = crate::plugin::Setup {
+        Some(crate::plugin::Setup {
             sample_rate,
             max_frames: prepared
                 .processing
@@ -299,8 +303,27 @@ impl<P: Plugin> Instance<P> {
             mode: crate::plugin::ProcessMode::Offline,
             role: prepared.role,
             offline_edit: prepared.offline_edit,
-        };
-        self.plugin.tail(&setup, &self.parameters)
+        })
+    }
+
+    /// The tail offline processing set up at `sample_rate` in `layout` would have (`setup_before_set_up`). None for a
+    /// layout the plugin does not take.
+    pub fn tail_before_set_up(&self, sample_rate: f64, layout: Layout) -> Tail {
+        self.setup_before_set_up(sample_rate, layout)
+            .map_or(Tail::None, |setup| {
+                self.plugin.tail(&setup, &self.parameters)
+            })
+    }
+
+    /// The head offline processing set up at `sample_rate` in `layout` would have (`setup_before_set_up`), at most its
+    /// latency. 0 for a layout the plugin does not take.
+    pub fn head_before_set_up(&self, sample_rate: f64, layout: Layout) -> u32 {
+        self.setup_before_set_up(sample_rate, layout)
+            .map_or(0, |setup| {
+                self.plugin
+                    .head(&setup, &self.parameters)
+                    .min(self.plugin.latency(&setup, &self.parameters))
+            })
     }
 
     /// Notes the tail now as the one the host is told of; whether it is another than the host was last told of. Call it

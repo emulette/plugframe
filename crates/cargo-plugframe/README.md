@@ -85,8 +85,9 @@ In `[package.metadata.plugframe.aax]`:
   5, 6, 8 and 16 controls, the sizes Avid asks for, each group from a page of its own and the parameters of none as
   one more, a group longer than a page going on over the next, and the master bypass on the last page
 - `disable-handles = true`, for a processing AudioSuite plugin that renders without handles, its clips then ending the
-  plugin's tail after the selection; with handles, as Pro Tools has them by default, a rendered clip has the selection's
-  place and length, and the tail goes on into the handle after it, which dragging the clip's end shows
+  plugin's tail after the selection and starting its head (`Plugin::head`) ahead of it; with handles, as Pro Tools has
+  them by default, a rendered clip has the selection's place and length, and the tail goes on into the handle after it,
+  which dragging the clip's end shows
 - `short-names`, `effect-id` and `analysis-effect-id`
 
 `validate-au` installs a copy of the AU in `~/Library/Audio/Plug-Ins/Components` while it runs, named

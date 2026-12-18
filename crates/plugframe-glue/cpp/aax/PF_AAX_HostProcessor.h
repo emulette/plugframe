@@ -35,7 +35,9 @@ protected:
 	/// The rendered clip of a plugin without handles, the analysis plugin and a processing one the manifest turns them
 	/// off for, ends the plugin's tail after the selection's end: the render reads ahead by the latency, which the tail
 	/// does not count. An infinite tail does not lengthen it. With handles, the input's range has them in it and the
-	/// output's is the same: the tail goes on into the handle after the selection, beyond the rendered clip's end.
+	/// output's is the same: the tail goes on into the handle after the selection, beyond the rendered clip's end. The
+	/// rendered clip without handles starts the plugin's head ahead of the selection's start; with them Pro Tools takes
+	/// the longer output as longer handles and the clip slips, so it starts at the selection's start.
 	AAX_Result TranslateOutputBounds(int64_t iSrcStart, int64_t iSrcEnd, int64_t& oDstStart,
 	                                 int64_t& oDstEnd) AAX_OVERRIDE;
 
@@ -46,6 +48,9 @@ private:
 	/// processing AudioSuite plugin's clips are in its stem's layout, and the analysis plugin's, in any of the plugin's
 	/// layouts, take the longest finite one of theirs. -1 for an infinite one.
 	int64_t ClipTail(const PfPlugin* plugin, AAX_CSampleRate sampleRate) const;
+	/// The head of a clip's render, asked as ClipTail asks the tail: a processing plugin's stem's, the analysis plugin's
+	/// longest.
+	int64_t ClipHead(const PfPlugin* plugin, AAX_CSampleRate sampleRate) const;
 	/// The layout of a clip of count channels, and in mOrder, its channels' order; PF_LAYOUT_NONE for none, as for a
 	/// processing AudioSuite plugin's clip of other channels than its stem's.
 	uint32_t ClipLayout(const PfPlugin* plugin, int32_t count);

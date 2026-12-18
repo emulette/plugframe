@@ -148,6 +148,10 @@ Pro Tools (AAX, Pro Tools Developer):
 - AudioSuite tail: with Echo on, Render on a clip with a clip after it renders 50 ms past the selection, the echo of the
   clip's end in it, where it overlaps the clip after; with a lookahead too, the render stays aligned and no longer. The
   log names its processing Offline from the first render on.
+- AudioSuite head: at Lookahead 64, Analyze's plugin (the analysis one, which renders without handles) renders a clip
+  that starts 64 samples ahead of the selection, in silence, its sound on the same sample as the insert's bounce, in
+  Clip by Clip and Entire Selection; a clip just before the selection loses its last 64 samples under it. Built with
+  `disable-handles = true`, the processing plugin does the same; with handles, its clip starts at the selection.
 - Scrub: the panel shows scrubbing while the Scrubber drags across the track and while shuttling, and not while
   playing or stopped.
 - Measure: turned on, the insert's latency in the track's delay compensation grows by 32 samples.

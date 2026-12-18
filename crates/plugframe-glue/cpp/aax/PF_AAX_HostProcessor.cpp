@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
@@ -125,9 +126,11 @@ AAX_Result PF_AAX_HostProcessor::PreRender(int32_t /*inAudioInCount*/, int32_t i
 	if (AAX_IEffectParameters* const parameters = GetEffectParameters())
 		parameters->SetCustomData(cPF_HostRendersDataID, 0, nullptr);
 	// Each clip, and each loop of a preview, from a fresh processor, in blocks as long as the host's windows. The clip
-	// has as many channels as the outputs: the inputs may have the key besides.
+	// has as many channels as the outputs: the inputs may have the key besides. The render starts as far ahead of the
+	// clip as TranslateOutputBounds moved the output's start.
+	const int64_t ahead = std::clamp<int64_t>(GetSrcStart() - GetDstStart(), 0, UINT32_MAX);
 	if (!plugframe_render_begin(plugin, sampleRate, ClipLayout(plugin, iAudioOutCount),
-	                            static_cast<uint32_t>(iWindowSize > 0 ? iWindowSize : 1)))
+	                            static_cast<uint32_t>(iWindowSize > 0 ? iWindowSize : 1), static_cast<uint32_t>(ahead)))
 		return AAX_ERROR_INVALID_ARGUMENT;
 	return AAX_SUCCESS;
 }
@@ -146,7 +149,21 @@ AAX_Result PF_AAX_HostProcessor::TranslateOutputBounds(int64_t iSrcStart, int64_
 	const int64_t tail = ClipTail(plugin, sampleRate);
 	if (tail > 0)
 		oDstEnd = iSrcEnd + tail;
+	oDstStart = iSrcStart - ClipHead(plugin, sampleRate);
 	return AAX_SUCCESS;
+}
+
+int64_t PF_AAX_HostProcessor::ClipHead(const PfPlugin* plugin, AAX_CSampleRate sampleRate) const
+{
+	if (AnalysisPlugin())
+	{
+		uint32_t longest = 0;
+		for (const uint32_t layout : PF_AAX_Layouts())
+			longest = std::max(longest, plugframe_head_at(plugin, sampleRate, layout));
+		return longest;
+	}
+	std::array<uint32_t, PF_MAX_CHANNELS> order{};
+	return plugframe_head_at(plugin, sampleRate, StemLayout(order.data()));
 }
 
 int64_t PF_AAX_HostProcessor::ClipTail(const PfPlugin* plugin, AAX_CSampleRate sampleRate) const

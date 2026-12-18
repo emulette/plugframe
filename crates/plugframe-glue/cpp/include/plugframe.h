@@ -352,6 +352,9 @@ int64_t plugframe_tail(const PfPlugin* plugin);
 /// The tail in samples processing set up at sample_rate in layout would have, before it is, as an AudioSuite host asks;
 /// -1 for an infinite one, 0 for no layout.
 int64_t plugframe_tail_at(const PfPlugin* plugin, double sample_rate, uint32_t layout);
+/// The head in samples processing set up at sample_rate in layout would have, before it is, as an AudioSuite host asks:
+/// how far ahead of the selection its render may start, at most the latency; 0 for no layout.
+uint32_t plugframe_head_at(const PfPlugin* plugin, double sample_rate, uint32_t layout);
 /// On the host's main thread: notes the tail now as the one the host is told of; whether it changed, which the glue
 /// tells its host.
 bool plugframe_update_tail(const PfPlugin* plugin);
@@ -405,14 +408,16 @@ struct PfClipReader {
 	uint32_t (*read)(void* context, int64_t location, uint32_t frames, float* const* channels, float* key);
 };
 /// An AudioSuite render through the processing, as each AudioSuite plugin, the processing one and the analysis one,
-/// runs it: before each clip, plugframe_render_begin with its layout, which sets processing up afresh as
-/// plugframe_prepare does and returns whether the plugin can run so; then plugframe_render for each window of the clip,
-/// at its location in frames from the clip's start, which writes the processor's output for it, aligned: the processor
-/// reads ahead of the window by its latency. The reader and the outputs have the channels in plugframe's order. With
+/// runs it: before each clip, plugframe_render_begin with its layout and how far ahead of the clip the render starts,
+/// which sets processing up afresh as plugframe_prepare does and returns whether the plugin can run so; then
+/// plugframe_render for each window of the clip, at its location in frames from the clip's start, negative ahead of
+/// it, which writes the processor's output for it, aligned: the processor reads ahead of the window by its latency.
+/// Ahead of the clip the reader gives what the host gives there. The reader and the outputs have the channels in plugframe's order. With
 /// keyed, the reader gives the key too, which the processor reads as its block's key, in step with the clip.
 /// plugframe_render returns whether it rendered: not for channels other than the layout's, which it writes nothing to;
 /// without outputs or frames it writes nothing, and returns true.
-bool plugframe_render_begin(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t max_frames);
+bool plugframe_render_begin(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t max_frames,
+                            uint32_t ahead);
 bool plugframe_render(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels,
                       bool keyed, int64_t location, uint32_t frames);
 

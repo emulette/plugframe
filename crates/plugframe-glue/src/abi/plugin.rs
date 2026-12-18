@@ -83,8 +83,10 @@ pub struct PfPlugin {
     #[cfg(target_os = "macos")]
     pub(crate) gestures: Rc<Cell<u32>>,
     /// The frames of the clip an AudioSuite render is yet to give the processor ahead of its first window: as many as
-    /// its latency. On the render's thread alone.
+    /// its latency, less how far ahead of the clip the render starts. On the render's thread alone.
     pub(crate) unprimed: AtomicU32,
+    /// How far ahead of the clip the AudioSuite render under way starts. On the render's thread alone.
+    pub(crate) ahead: AtomicU32,
 }
 
 impl PfPlugin {
@@ -253,6 +255,7 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
             #[cfg(target_os = "macos")]
             gestures: Rc::default(),
             unprimed: AtomicU32::new(0),
+            ahead: AtomicU32::new(0),
         }))
     })
 }
@@ -1003,6 +1006,26 @@ pub unsafe extern "C" fn plugframe_tail_at(
         };
         // SAFETY: the caller passes a live instance.
         tail_samples(unsafe { glued(plugin) }.tail_before_set_up(sample_rate, layout))
+    })
+}
+
+/// The head in samples processing set up at `sample_rate` in `layout` would have, before it is, as an AudioSuite host
+/// asks: how far ahead of the selection its render may start (`Plugin::head`), at most the latency; 0 for no layout.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub unsafe extern "C" fn plugframe_head_at(
+    plugin: *const PfPlugin,
+    sample_rate: f64,
+    layout: u32,
+) -> u32 {
+    panics::caught(0, || {
+        layout::layout(layout).map_or(0, |layout| {
+            // SAFETY: the caller passes a live instance.
+            unsafe { glued(plugin) }.head_before_set_up(sample_rate, layout)
+        })
     })
 }
 
