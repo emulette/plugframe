@@ -70,7 +70,7 @@ pub enum Format {
 /// Every format the platform loads: the probe's.
 #[cfg(target_os = "macos")]
 pub const ALL_FORMATS: &[Format] = &[Format::Vst3, Format::Clap, Format::Au];
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 pub const ALL_FORMATS: &[Format] = &[Format::Vst3, Format::Clap];
 /// The formats an example's tests load: its VST3 and CLAP bundles, which `cargo plugframe bundle` builds.
 pub const BUNDLE_FORMATS: &[Format] = &[Format::Vst3, Format::Clap];

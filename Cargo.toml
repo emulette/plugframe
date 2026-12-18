@@ -32,3 +32,9 @@ print_stdout = "deny"
 todo = "deny"
 undocumented_unsafe_blocks = "deny"
 unimplemented = "deny"
+
+# The test host's plughost from its Linux branch, checked out beside this repository: the released plughost does not
+# build on Linux.
+[patch.crates-io]
+plughost = { path = "../plughost/crates/plughost" }
+plughost-core = { path = "../plughost/crates/plughost-core" }
