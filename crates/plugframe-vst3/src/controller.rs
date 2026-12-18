@@ -147,7 +147,10 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             let Some((_, parameter)) = parameters.by_id(id) else {
                 return kInvalidArgument;
             };
-            strings::copy_utf16(&parameter.text(parameter.plain(value_normalized)), string);
+            strings::copy_utf16(
+                &parameter.text_in(parameter.plain(value_normalized), &parameters.values()),
+                string,
+            );
             kResultOk
         })
     }
@@ -192,7 +195,7 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             let Some((_, parameter)) = parameters.by_id(id) else {
                 return kInvalidArgument;
             };
-            match parameter.parse(&text) {
+            match parameter.parse_in(&text, &parameters.values()) {
                 Some(plain) => {
                     *value_normalized = parameter.normalized(plain);
                     kResultOk

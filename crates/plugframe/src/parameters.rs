@@ -320,6 +320,41 @@ impl Parameters {
     pub fn bypassed(&self) -> bool {
         self.normalized(self.bypass_index()) >= 0.5
     }
+
+    /// The parameters' values as they are now, as a parameter's text reads them (`Parameter::text_in`).
+    pub fn values(&self) -> Values<'_> {
+        Values {
+            parameters: Some(self),
+        }
+    }
+}
+
+/// The plugin's parameter values as a parameter's text and parse read them (`Parameter::with_text_of`): borrowed, as
+/// they are when the host asks, or each at its default where no values are given (`Parameter::text`).
+#[derive(Clone, Copy)]
+pub struct Values<'a> {
+    parameters: Option<&'a Parameters>,
+}
+
+impl std::fmt::Debug for Values<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Values")
+            .field("defaults", &self.parameters.is_none())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Values<'_> {
+    /// Each parameter at its default.
+    pub(crate) const DEFAULTS: Values<'static> = Values { parameters: None };
+
+    /// The value of the parameter `param`: its value now, or its default.
+    pub fn value<T: Value>(&self, param: Param<T>) -> T {
+        match self.parameters {
+            Some(parameters) => parameters.value(param),
+            None => T::from_plain(param.default_plain()),
+        }
+    }
 }
 
 #[cfg(test)]

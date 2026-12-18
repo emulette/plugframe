@@ -14,7 +14,8 @@
 //! stands for a measurement made on the audio thread: turned on, the processor adds to the latency and tells the host
 //! so, as a plugin whose own state sets its latency does. Fine Steps has 4,096 steps over 4,097 values, more than a
 //! control surface takes. Threshold, which changes nothing of the sound either, is a level along a taper of segments,
-//! −∞ at its least and Auto at its most. Its stereo Send, an auxiliary output, carries its stereo Return, an auxiliary
+//! −∞ at its least and Auto at its most. Drive, which changes nothing of the sound, reads as decibels of gain or of
+//! reduction as Drive Kind says, a text that reads another parameter. Its stereo Send, an auxiliary output, carries its stereo Return, an auxiliary
 //! input, where the host gives one, and the main input otherwise, a mono input on both channels, each delayed by the
 //! lookahead and not changed by the gain. An AAX instance keeps its context outside the editor on the main thread,
 //! through which its analysis, as a run of clips ends, sets the gain that would bring the last clip's peak to -6 dBFS;
@@ -35,7 +36,7 @@ pub use seen::SeenRecord;
 use plugframe::{
     Analysis, Automation, AuxBus, Block, Editor, EditorContext, Function, Host, HostNotifier,
     Layout, Meter, MeterKind, Notice, Param, Parameter, Parameters, Plugin, PluginError, Preset,
-    Processor, Range, Segment, Setup, Smoothed, Speaker, StateKind, Tail, Taper, Track,
+    Processor, Range, Segment, Setup, Smoothed, Speaker, StateKind, Tail, Taper, Track, Values,
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
@@ -129,7 +130,7 @@ pub(crate) fn abbreviation(speaker: Speaker) -> &'static str {
         .map_or("?", |index| SOLO_CHOICES[index + 1])
 }
 
-const PARAMETERS: [Parameter; 11] = [
+const PARAMETERS: [Parameter; 13] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -196,7 +197,45 @@ const PARAMETERS: [Parameter; 11] = [
         .with_function(Function::LowLatencyMode)
         .excluded_from_presets()
         .with_group("Timing"),
+    Parameter::new(
+        "drive_kind",
+        "Drive Kind",
+        Range::Choice(&["Gain", "Reduction"]),
+        0.0,
+    )
+    .with_group("Checks"),
+    Parameter::new(
+        "drive",
+        "Drive",
+        Range::Linear {
+            min: 0.0,
+            max: 24.0,
+        },
+        0.0,
+    )
+    .with_text_of(drive_text, drive_parse)
+    .with_group("Checks"),
 ];
+/// Drive's text: decibels of gain, "+6.0 dB", or of reduction, "6.0 dB less", as Drive Kind says.
+fn drive_text(plain: f64, values: &Values<'_>) -> String {
+    match values.value(DRIVE_KIND) {
+        0 => format!("+{plain:.1} dB"),
+        _ => format!("{plain:.1} dB less"),
+    }
+}
+/// Drive's value of text as `drive_text` writes it for Drive Kind as it is, with or without the dB.
+fn drive_parse(text: &str, values: &Values<'_>) -> Option<f64> {
+    let number = match values.value(DRIVE_KIND) {
+        0 => text.strip_prefix('+').unwrap_or(text),
+        _ => text.strip_suffix("less")?.trim_end(),
+    };
+    number
+        .strip_suffix("dB")
+        .unwrap_or(number)
+        .trim()
+        .parse()
+        .ok()
+}
 /// Threshold's segments: -60 to -24 dB over the first half, -24 to -0.1 dB up to 0.9, and Auto, 0 dB, above.
 const THRESHOLD_SEGMENTS: [Segment; 3] = [
     Segment::linear(0.5, -60.0, -24.0),
@@ -232,6 +271,10 @@ pub const THRESHOLD: Param<f64> = Param::new(&PARAMETERS, 9);
 /// While on, the lookahead adds no latency: the switch a VST3 host finds by its function, `LowLatencyMode`, and turns on
 /// while it records with delay compensation constrained.
 pub const LOW_LATENCY: Param<bool> = Param::new(&PARAMETERS, 10);
+/// Whether Drive reads as gain or as reduction: it changes nothing of the sound, only Drive's text.
+pub const DRIVE_KIND: Param<usize> = Param::new(&PARAMETERS, 11);
+/// A level whose text follows Drive Kind, which changes nothing of the sound either.
+pub const DRIVE: Param<f64> = Param::new(&PARAMETERS, 12);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.

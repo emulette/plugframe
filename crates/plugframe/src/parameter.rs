@@ -3,6 +3,8 @@
 //! value from 0 to 1; the range maps it to the plain value the plugin and its text use, along its taper: a
 //! frequency's or a time's control gives each doubling as much travel as the last.
 
+use crate::parameters::Values;
+
 /// The plain values a parameter takes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
@@ -376,6 +378,19 @@ pub(crate) type Format = fn(f64) -> String;
 /// The plain value of text a user types, without the unit; `None` if it is not one. The plugin's own in place of
 /// plugframe's.
 pub(crate) type Parse = fn(&str) -> Option<f64>;
+/// `Format` reading the plugin's other parameters' values besides.
+pub(crate) type FormatOf = fn(f64, &Values<'_>) -> String;
+/// `Parse` reading the plugin's other parameters' values besides.
+pub(crate) type ParseOf = fn(&str, &Values<'_>) -> Option<f64>;
+
+/// The plugin's own text and parse of a parameter's values, in place of plugframe's.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum OwnText {
+    /// Of the value alone (`Parameter::with_text`).
+    Alone(Format, Parse),
+    /// Of the value and the other parameters' values (`Parameter::with_text_of`).
+    Of(FormatOf, ParseOf),
+}
 
 /// A parameter of the plugin. Made with `new` and the `with_*` builders, and read with the accessor of each property's
 /// name, all but the plugin's own text and parse.
@@ -389,8 +404,7 @@ pub struct Parameter {
     pub(crate) default: f64,
     pub(crate) automation: Automation,
     pub(crate) decimals: usize,
-    pub(crate) format: Option<Format>,
-    pub(crate) parse: Option<Parse>,
+    pub(crate) own_text: Option<OwnText>,
     pub(crate) in_presets: bool,
     pub(crate) group: &'static str,
     pub(crate) function: Option<Function>,
@@ -438,8 +452,7 @@ impl Parameter {
             default,
             automation: Automation::Automatable,
             decimals: 1,
-            format: None,
-            parse: None,
+            own_text: None,
             in_presets: true,
             group: "",
             function: None,
@@ -493,8 +506,23 @@ impl Parameter {
     /// plugframe's; values and parsed text are still clamped to the range and snapped to its steps.
     pub const fn with_text(self, format: Format, parse: Parse) -> Self {
         Self {
-            format: Some(format),
-            parse: Some(parse),
+            own_text: Some(OwnText::Alone(format, parse)),
+            ..self
+        }
+    }
+
+    /// Reads values as `format` writes them and typed text as `parse` reads it, both without the unit, as `with_text`
+    /// does, each given the plugin's other parameter values too (`Values`): for a parameter whose meaning or unit
+    /// follows another's, as a drive that reads in decibels of gain or of reduction as a choice says. Leave its unit
+    /// empty and put the unit in the text where it changes.
+    ///
+    /// The formats ask for a value's text with the values the parameters have as they ask: a host shows a past point of
+    /// an automation lane with the other parameters' values now, and may not ask again when another parameter
+    /// changes, keeping the text it showed until the parameter itself changes. Where no values are given
+    /// (`text`, `parse`), the other parameters are at their defaults.
+    pub const fn with_text_of(self, format: FormatOf, parse: ParseOf) -> Self {
+        Self {
+            own_text: Some(OwnText::Of(format, parse)),
             ..self
         }
     }
@@ -702,11 +730,18 @@ impl Parameter {
 
     /// `plain` as hosts show it, without the unit: the plugin's own text, or a continuous value to its decimals, a
     /// step's number, `On` or `Off`, the choice's label, a taper's `-inf` or its top label; plugframe's number for a
-    /// value that rounds to 0 has no sign.
+    /// value that rounds to 0 has no sign. A text that reads other parameters (`with_text_of`) reads their defaults.
     pub fn text(&self, plain: f64) -> String {
+        self.text_in(plain, &Values::DEFAULTS)
+    }
+
+    /// `plain` as `text` gives it, a text that reads other parameters (`with_text_of`) reading them in `values`.
+    pub fn text_in(&self, plain: f64, values: &Values<'_>) -> String {
         let plain = self.plain(self.normalized(plain));
-        if let Some(format) = self.format {
-            return format(plain);
+        match self.own_text {
+            Some(OwnText::Alone(format, _)) => return format(plain),
+            Some(OwnText::Of(format, _)) => return format(plain, values),
+            None => {}
         }
         match self.range {
             Range::Linear { .. } | Range::Logarithmic { .. } | Range::Skewed { .. } => {
@@ -727,12 +762,24 @@ impl Parameter {
     }
 
     /// The plain value of `text` as a user types it, with or without the unit, read by the plugin's own parse or
-    /// plugframe's, which reads a taper's `-inf` or `-∞` and its top label too; `None` if it is not one.
+    /// plugframe's, which reads a taper's `-inf` or `-∞` and its top label too; `None` if it is not one. A parse that
+    /// reads other parameters (`with_text_of`) reads their defaults.
     pub fn parse(&self, text: &str) -> Option<f64> {
+        self.parse_in(text, &Values::DEFAULTS)
+    }
+
+    /// The plain value of `text` as `parse` reads it, a parse that reads other parameters (`with_text_of`) reading them
+    /// in `values`.
+    pub fn parse_in(&self, text: &str, values: &Values<'_>) -> Option<f64> {
         let text = text.trim();
         let number = text.strip_suffix(self.unit).unwrap_or(text).trim();
-        if let Some(parse) = self.parse {
-            return parse(number)
+        let own = match self.own_text {
+            Some(OwnText::Alone(_, parse)) => Some(parse(number)),
+            Some(OwnText::Of(_, parse)) => Some(parse(number, values)),
+            None => None,
+        };
+        if let Some(parsed) = own {
+            return parsed
                 .filter(|plain| !plain.is_nan())
                 .map(|plain| self.plain(self.normalized(plain)));
         }
@@ -770,10 +817,16 @@ impl Parameter {
     /// `plain` as `text` gives it and the unit after a space, as a host or a widget shows a value in one text, but for
     /// a taper's top label, which names a value of its own ("Auto", not "Auto dB").
     pub fn text_with_unit(&self, plain: f64) -> String {
-        let text = self.text(plain);
+        self.text_with_unit_in(plain, &Values::DEFAULTS)
+    }
+
+    /// `plain` as `text_with_unit` gives it, a text that reads other parameters (`with_text_of`) reading them in
+    /// `values`.
+    pub fn text_with_unit_in(&self, plain: f64, values: &Values<'_>) -> String {
+        let text = self.text_in(plain, values);
         let top = match self.range {
             Range::Tapered(taper) if taper.top_label.is_some() => {
-                self.format.is_none() && taper.at_most(self.plain(self.normalized(plain)))
+                self.own_text.is_none() && taper.at_most(self.plain(self.normalized(plain)))
             }
             _ => false,
         };
@@ -1366,5 +1419,56 @@ mod tests {
         let copy = LEVEL;
         assert_eq!(copy.range(), LEVEL.range());
         assert_ne!(THRESHOLD.range(), LEVEL.range());
+    }
+
+    /// A drive that reads as decibels of gain or of reduction, as `DRIVE_KIND` says, reduction by default.
+    const DRIVE_PARAMETERS: [Parameter; 2] = [
+        Parameter::new("kind", "Kind", Range::Choice(&["Gain", "Reduction"]), 1.0),
+        Parameter::new(
+            "drive",
+            "Drive",
+            Range::Linear {
+                min: 0.0,
+                max: 24.0,
+            },
+            0.0,
+        )
+        .with_text_of(drive_text, drive_parse),
+    ];
+    const DRIVE_KIND: crate::Param<usize> = crate::Param::new(&DRIVE_PARAMETERS, 0);
+
+    fn drive_text(plain: f64, values: &Values<'_>) -> String {
+        match values.value(DRIVE_KIND) {
+            0 => format!("+{plain:.1} dB"),
+            _ => format!("{plain:.1} dB less"),
+        }
+    }
+
+    fn drive_parse(text: &str, values: &Values<'_>) -> Option<f64> {
+        let number = match values.value(DRIVE_KIND) {
+            0 => text.strip_prefix('+')?.strip_suffix(" dB")?,
+            _ => text.strip_suffix(" dB less")?,
+        };
+        number.parse().ok()
+    }
+
+    #[test]
+    fn a_text_of_other_values_reads_them_as_given_or_at_their_defaults() {
+        static LIST: [Parameter; 2] = DRIVE_PARAMETERS;
+        let drive = LIST[1];
+        let parameters = crate::Parameters::new(&LIST);
+        // At the kind's default without values, and as the values have it with them.
+        assert_eq!(drive.text(6.0), "6.0 dB less");
+        assert_eq!(drive.text_with_unit(6.0), "6.0 dB less");
+        assert_eq!(drive.parse("3.0 dB less"), Some(3.0));
+        parameters.set_value(DRIVE_KIND, 0);
+        let values = parameters.values();
+        assert_eq!(drive.text_in(6.0, &values), "+6.0 dB");
+        assert_eq!(drive.text_with_unit_in(6.0, &values), "+6.0 dB");
+        assert_eq!(drive.parse_in("+3.0 dB", &values), Some(3.0));
+        assert_eq!(drive.parse_in("3.0 dB less", &values), None);
+        // Clamped to the range, as the plugin's own text alone is.
+        assert_eq!(drive.text_in(30.0, &values), "+24.0 dB");
+        assert_eq!(drive.parse_in("+30 dB", &values), Some(24.0));
     }
 }

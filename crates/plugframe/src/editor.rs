@@ -10,7 +10,7 @@ use crate::bypass::ResetRequest;
 use crate::edits;
 use crate::param::{Param, Value};
 use crate::parameter::Parameter;
-use crate::parameters::Parameters;
+use crate::parameters::{Parameters, Values};
 use crate::plugin::{PluginError, Role, Setup};
 use crate::preset::{FactoryPresets, Preset, Settings};
 use crate::wrapper::Configured;
@@ -180,6 +180,11 @@ impl EditorContext {
     /// The value of the parameter `param`.
     pub fn value<T: Value>(&self, param: Param<T>) -> T {
         self.parameters.value(param)
+    }
+
+    /// The parameters' values as they are now, for a parameter's text that reads others (`Parameter::text_in`).
+    pub fn values(&self) -> Values<'_> {
+        self.parameters.values()
     }
 
     /// Starts a change of the parameter at `index`, as a drag does; end it with `end`.

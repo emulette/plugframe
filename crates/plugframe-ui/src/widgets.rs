@@ -44,11 +44,17 @@ pub fn choice<S: 'static>(ui: &mut Ui, frame: &mut Frame<'_, S>, param: Param<us
     let response = ui.button(format!(
         "{}: {}",
         parameter.name(),
-        parameter.text(current as f64)
+        parameter.text_in(current as f64, &context.values())
     ));
     if response.clicked() {
         let items = (0..parameter.choices().map_or(0, <[_]>::len))
-            .map(|index| Item::choice(parameter.text(index as f64), index == current, index))
+            .map(|index| {
+                Item::choice(
+                    parameter.text_in(index as f64, &context.values()),
+                    index == current,
+                    index,
+                )
+            })
             .collect();
         frame.menu(response.rect, items, move |chosen, _: &mut S, context| {
             context.edit(param, chosen)
@@ -90,10 +96,10 @@ fn along_taper(ui: &mut Ui, context: &EditorContext, index: usize) -> Response {
     let mut normalized = context.normalized(index);
     let mut slider = Slider::new(&mut normalized, 0.0..=1.0)
         .text(parameter.name())
-        .custom_formatter(|normalized, _| text(parameter, normalized))
+        .custom_formatter(|normalized, _| text(parameter, normalized, context))
         .custom_parser(|text| {
             parameter
-                .parse(text)
+                .parse_in(text, &context.values())
                 .map(|plain| parameter.normalized(plain))
         });
     let steps = parameter.step_count();
@@ -119,9 +125,9 @@ fn along_taper(ui: &mut Ui, context: &EditorContext, index: usize) -> Response {
     response
 }
 
-/// The text of `normalized`'s plain value, with the unit.
-fn text(parameter: &Parameter, normalized: f64) -> String {
-    parameter.text_with_unit(parameter.plain(normalized))
+/// The text of `normalized`'s plain value, with the unit, reading the other parameters as they are now.
+fn text(parameter: &Parameter, normalized: f64, context: &EditorContext) -> String {
+    parameter.text_with_unit_in(parameter.plain(normalized), &context.values())
 }
 
 /// No widget, for a handle the instance has no parameter at: one made from another plugin's parameters.

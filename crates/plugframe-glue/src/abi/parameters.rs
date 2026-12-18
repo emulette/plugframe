@@ -286,7 +286,13 @@ pub unsafe extern "C" fn plugframe_parameter_text(
             return false;
         };
         // SAFETY: the caller passes `capacity` writable bytes.
-        unsafe { write(&parameter.text(value), buffer, capacity) }
+        unsafe {
+            write(
+                &parameter.text_in(value, &parameters.values()),
+                buffer,
+                capacity,
+            )
+        }
     })
 }
 
@@ -312,7 +318,13 @@ pub unsafe extern "C" fn plugframe_parameter_text_with_unit(
             return false;
         };
         // SAFETY: the caller passes `capacity` writable bytes.
-        unsafe { write(&parameter.text_with_unit(value), buffer, capacity) }
+        unsafe {
+            write(
+                &parameter.text_with_unit_in(value, &parameters.values()),
+                buffer,
+                capacity,
+            )
+        }
     })
 }
 
@@ -339,7 +351,7 @@ pub unsafe extern "C" fn plugframe_parameter_parse(
         }
         // SAFETY: the caller passes a nul-terminated string.
         let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
-        match parameter.parse(&text) {
+        match parameter.parse_in(&text, &parameters.values()) {
             Some(plain) => {
                 // SAFETY: the caller passes a writable value, checked not null above.
                 unsafe { *value = wrapper::host_plain(parameter, plain) };

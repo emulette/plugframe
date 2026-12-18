@@ -150,6 +150,10 @@ const TESTS: &[Test] = &[
         "the_remote_control_pages_are_the_probe_s_in_order",
         probe::the_remote_control_pages_are_the_probe_s_in_order,
     ),
+    (
+        "a_text_that_reads_another_parameter_follows_it_in_every_format",
+        probe::a_text_that_reads_another_parameter_follows_it_in_every_format,
+    ),
 ];
 
 fn main() -> ExitCode {

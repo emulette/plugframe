@@ -2,9 +2,9 @@
 
 use plugframe::{Parameter, Plugin};
 use plugframe_probe::{
-    ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN, LOOKAHEAD, LOW_LATENCY, MEASURE,
-    MEASURED_SAMPLES, Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, SeenRecord, THRESHOLD,
-    echo_samples,
+    DRIVE, DRIVE_KIND, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN, LOOKAHEAD,
+    LOW_LATENCY, MEASURE, MEASURED_SAMPLES, Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS,
+    SeenRecord, THRESHOLD, echo_samples,
 };
 
 use plugframe_test_host::errors;
@@ -937,4 +937,33 @@ pub fn the_remote_control_pages_are_the_probe_s_in_order(format: Format) {
             ),
         ]
     );
+}
+
+pub fn a_text_that_reads_another_parameter_follows_it_in_every_format(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let drive = u64::from(parameter(DRIVE).numeric_id());
+    let kind = parameter(DRIVE_KIND).numeric_id();
+    let text = |plugin: &mut Hosted| {
+        let normalized = plugin
+            .chain
+            .parameter_to_normalized(0, drive, 6.0)
+            .expect(errors::PARAMETER_TEXT);
+        let text = plugin
+            .chain
+            .parameter_text(0, drive, normalized)
+            .expect(errors::PARAMETER_TEXT);
+        let read = plugin
+            .chain
+            .parameter_from_text(0, drive, &text)
+            .expect(errors::PARAMETER_TEXT);
+        assert!((read - normalized).abs() < 1e-6, "{text}: {read}");
+        text
+    };
+    assert_eq!(text(&mut plugin), "+6.0 dB");
+    let reduction = plugin
+        .chain
+        .parameter_to_normalized(0, u64::from(kind), 1.0)
+        .expect(errors::PARAMETER_TEXT);
+    plugin.set(kind, reduction);
+    assert_eq!(text(&mut plugin), "6.0 dB less");
 }

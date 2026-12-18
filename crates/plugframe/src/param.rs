@@ -104,6 +104,8 @@ impl Value for usize {
 #[derive(Debug)]
 pub struct Param<T: Value> {
     index: usize,
+    /// The parameter's default plain value, which a text read without the plugin's values reads (`Values`).
+    default: f64,
     value: PhantomData<fn() -> T>,
 }
 
@@ -128,6 +130,7 @@ impl<T: Value> Param<T> {
         }
         Self {
             index,
+            default: parameters[index].default,
             value: PhantomData,
         }
     }
@@ -136,6 +139,11 @@ impl<T: Value> Param<T> {
     pub const fn index(self) -> usize {
         self.index
     }
+
+    /// The parameter's default plain value.
+    pub(crate) const fn default_plain(self) -> f64 {
+        self.default
+    }
 }
 
 impl Param<bool> {
@@ -143,6 +151,7 @@ impl Param<bool> {
     pub const fn bypass(parameters: &[Parameter]) -> Self {
         Self {
             index: parameters.len(),
+            default: 0.0,
             value: PhantomData,
         }
     }

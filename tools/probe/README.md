@@ -11,14 +11,15 @@ carries the ambisonic component, it names; a key input that its Key parameter se
 input, Return, where the host gives one, and the main input otherwise (a mono input on both channels), delayed by the
 lookahead and not changed by the gain; a frequency that changes nothing of the sound, on a logarithmic range finer than
 a control surface's knob steps; Fine Steps, 4,097 whole values, more than a control surface takes; a Threshold that
-changes nothing of the sound either, a level along a taper of segments, −∞ at its least and Auto at its most; an Echo
-that repeats the output 50 ms later at half its level, which is its tail; a Measure that stands for a measurement the
-processor makes, adding 32 samples to the latency and telling the host so from the audio thread; each parameter in a
-group of its own but the checks, Move Gain, Measure, Fine Steps and Threshold, which share one, and Lookahead and Low
-Latency, which share Timing; factory presets, one AudioSuite plugin that both processes the clips and notes each clip's
-peak, an editor with zoom, resize limits and presets, and a panel of what the instance last saw: the track the host
-told, the kind of the last state taken back, the sample rate, the latency, whether the host processes it as an offline
-edit, the bypass, how many blocks started over,
+changes nothing of the sound either, a level along a taper of segments, −∞ at its least and Auto at its most; a Drive
+that changes nothing of the sound, whose text reads Drive Kind, "+6.0 dB" of gain or "6.0 dB less"; an Echo that repeats
+the output 50 ms later at half its level, which is its tail; a Measure that stands for a measurement the processor
+makes, adding 32 samples to the latency and telling the host so from the audio thread; each parameter in a group of its
+own but the checks, Move Gain, Measure, Fine Steps, Threshold, Drive Kind and Drive, which share one, and Lookahead and
+Low Latency, which share Timing; factory presets, one AudioSuite plugin that both processes the clips and notes each
+clip's peak, an editor with zoom, resize limits and presets, and a panel of what the instance last saw: the track the
+host told, the kind of the last state taken back, the sample rate, the latency, whether the host processes it as an
+offline edit, the bypass, how many blocks started over,
 the layout and the speaker each channel feeds, the key, the transport, the musical position, the time signature, the
 loop and the timecode. A project keeps the editor's zoom, which it opens at; the process mode, the offline edit, the
 transport, the
@@ -63,6 +64,9 @@ Every host:
 - Presets: the editor's Presets menu sets the gain or the lookahead, and the host records the change as automation.
 - Threshold: at its least the host shows -inf and automation drawn there reads back as -inf; at its most it shows
   Auto, which CLAP and AAX hosts show without dB.
+- Drive: with Drive Kind at Gain the host shows Drive as "+6.0 dB" and at Reduction as "6.0 dB less", typing either
+  sets it; after Drive Kind changes the host may keep the old text until Drive itself changes, as plugframe tells it
+  nothing.
 - Key: route a track to the probe's sidechain (REAPER: the key's pins, after as many as the track has channels, 3 and 4
   on a stereo track; Logic: the Side Chain menu; Pro Tools: the key input, mono) and set Key to Listen: the output is
   that track, delayed by the lookahead, and the panel shows "Key: mono" or "Key: stereo"; with no key routed Listen is
