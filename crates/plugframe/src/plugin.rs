@@ -66,6 +66,12 @@ pub struct Setup {
     /// What the instance is to its host, as `Plugin::set_role` learned it: `Role::Insert` unless Pro Tools made it as
     /// its AudioSuite plugin.
     pub role: Role,
+    /// Whether the host processes with the instance offline as an edit, as Cubase's and Nuendo's Direct Offline
+    /// Processing does a clip, both with the instance whose editor auditions the edit and with the one that applies it:
+    /// a VST3 host that set the instance's I/O mode to offline processing before setting processing up. Always `false`
+    /// in CLAP, AU and AAX, and in a VST3 host that does not set the I/O mode, as for Cubase's Export, Render in Place
+    /// and Freeze, which process offline too.
+    pub offline_edit: bool,
 }
 
 /// How long the plugin goes on sounding after its input falls silent: on the output's timeline, how long the output

@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Setup::offline_edit`: whether the host processes with the instance offline as an edit, as Cubase's and Nuendo's Direct Offline Processing does a clip, which VST3 hosts say by setting the I/O mode to offline processing (`setIoMode`) before setting processing up. Cubase's Export, Render in Place and Freeze, which process offline without it, are not offline edits, so a plugin can tell them apart. Always `false` in CLAP, AU and AAX. `testing::TestHost::with_offline_edit` sets it in a plugin's tests.
+
 ### Changed
 
 - The templates' CI and start guides install plughost-cli 0.5.0, whose `check` measures `reset` on a fresh instance, edits each parameter in turn until a saved state restores one, and passes a continuous parameter that reads back on a grid as coarse as 128 steps, which plughost's changelog lists.

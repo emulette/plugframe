@@ -443,6 +443,9 @@ fn report(shown: &Shown) -> Vec<String> {
             "active"
         }
     ));
+    if seen.offline_edit() {
+        lines.push("Made for an offline edit".to_owned());
+    }
     lines.push(format!("Blocks that started over: {}", seen.starts_over()));
     lines.push(format!("Layout: {}", layout_text(layout)));
     lines.push(match (seen.key_channels(), seen.key()) {

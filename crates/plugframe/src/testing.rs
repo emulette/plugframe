@@ -260,6 +260,13 @@ impl<P: Plugin> TestHost<P> {
         self
     }
 
+    /// The instance as a host that processes with it offline as an edit sets it up, or not: `Setup::offline_edit`, as
+    /// Cubase's Direct Offline Processing gives it. Not one until then.
+    pub fn with_offline_edit(self, offline_edit: bool) -> Self {
+        self.instance.set_offline_edit(offline_edit);
+        self
+    }
+
     /// The instance with its editor's edits, and those through the context outside it, reaching `host`, as a test that
     /// records them gives.
     pub fn with_host(mut self, host: Rc<dyn HostEdits>) -> Self {
@@ -1253,6 +1260,22 @@ mod tests {
         fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
             Err(crate::errors::TEST_STATE_REFUSED.into())
         }
+    }
+
+    #[test]
+    fn a_test_host_sets_processing_up_as_an_offline_edit_once_told() {
+        let offline_edit = |host: TestHost<Started>| {
+            assert!(host.activate(48_000.0, 64, ProcessMode::Offline).is_ok());
+            host.editor_context()
+                .setup()
+                .map(|setup| setup.offline_edit)
+        };
+        let plain = TestHost::<Started>::at_defaults().with_layout(Layout::Mono);
+        assert_eq!(offline_edit(plain), Some(false));
+        let edit = TestHost::<Started>::at_defaults()
+            .with_layout(Layout::Mono)
+            .with_offline_edit(true);
+        assert_eq!(offline_edit(edit), Some(true));
     }
 
     #[test]

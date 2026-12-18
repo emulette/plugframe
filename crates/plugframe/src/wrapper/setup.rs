@@ -50,6 +50,8 @@ pub struct Prepared {
     pub role: Role,
     /// The processing the host set up; `None` until it does.
     pub processing: Option<Processing>,
+    /// Whether the host processes with the instance offline as an edit (`Setup::offline_edit`).
+    pub offline_edit: bool,
 }
 
 /// The most channels a bus has: fourth-order ambisonics'.
@@ -79,6 +81,7 @@ impl Configured {
                 bus,
                 role: Role::Insert,
                 processing: None,
+                offline_edit: false,
             }),
             latency: AtomicU32::new(0),
             tail: AtomicU64::new(encode_tail(Tail::None)),
@@ -157,6 +160,7 @@ impl Prepared {
             key: self.bus.key,
             mode: processing.mode,
             role: self.role,
+            offline_edit: self.offline_edit,
         })
     }
 }

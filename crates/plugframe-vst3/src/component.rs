@@ -25,7 +25,7 @@ use vst3::Steinberg::Vst::{
     IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
     IComponentTrait, IEditController, IMidiMapping, INoteExpressionController,
     INoteExpressionPhysicalUIMapping, IParameterFunctionName, IProcessContextRequirements,
-    IUnitInfo, IoMode, MediaType, MediaTypes_, RoutingInfo,
+    IUnitInfo, IoMode, IoModes_, MediaType, MediaTypes_, RoutingInfo,
 };
 use vst3::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, kInternalError, kInvalidArgument,
@@ -65,6 +65,8 @@ pub(crate) struct Shared<P: Vst3Plugin> {
     /// The factory preset chosen last, by the host or the editor, by index; `NO_PROGRAM` before one is chosen or a
     /// state restored.
     program: AtomicUsize,
+    /// Whether the host set the I/O mode to offline processing, which the next set-up's `Setup::offline_edit` takes.
+    pub(crate) offline_io: AtomicBool,
 }
 
 /// What `Shared::program` holds before a factory preset is chosen or a state restored: the program change parameter is
@@ -198,6 +200,7 @@ impl<P: Vst3Plugin> Component<P> {
                 active: Mutex::new(false),
                 handler: Mutex::new(None),
                 program: AtomicUsize::new(NO_PROGRAM),
+                offline_io: AtomicBool::new(false),
             }),
             key: KeyBus::default(),
             aux: AuxBuses::default(),
@@ -529,8 +532,16 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
         })
     }
 
-    unsafe fn setIoMode(&self, _mode: IoMode) -> tresult {
-        panics::caught(kInternalError, || kResultOk)
+    /// Cubase's Direct Offline Processing sets offline processing before `initialize`; a mode set later is held for
+    /// the next `setupProcessing` too. The advanced mode is real time.
+    unsafe fn setIoMode(&self, mode: IoMode) -> tresult {
+        panics::caught(kInternalError, || {
+            self.shared.offline_io.store(
+                mode == enums::as_i32(IoModes_::kOfflineProcessing),
+                Ordering::Relaxed,
+            );
+            kResultOk
+        })
     }
 
     unsafe fn getBusCount(&self, media_type: MediaType, dir: BusDirection) -> i32 {

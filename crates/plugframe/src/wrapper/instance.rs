@@ -157,6 +157,13 @@ impl<P: Plugin> Instance<P> {
         self.plugin.set_role(role);
     }
 
+    /// Notes whether the host processes with the instance offline as an edit (`Setup::offline_edit`), for the set-up
+    /// of the processors made from now on. Call it before setting processing up.
+    pub fn set_offline_edit(&self, offline_edit: bool) {
+        self.configured
+            .change(|prepared| prepared.offline_edit = offline_edit);
+    }
+
     /// Whether the plugin's main input and output take `layout`, the same in and out: one of its `LAYOUTS`, for a
     /// plugin that lists no `BUSES`.
     pub fn takes_layout(&self, layout: Layout) -> bool {
@@ -291,6 +298,7 @@ impl<P: Plugin> Instance<P> {
             key: prepared.bus.key,
             mode: crate::plugin::ProcessMode::Offline,
             role: prepared.role,
+            offline_edit: prepared.offline_edit,
         };
         self.plugin.tail(&setup, &self.parameters)
     }
@@ -722,6 +730,7 @@ mod tests {
                 key: None,
                 mode: ProcessMode::Realtime,
                 role: Role::Insert,
+                offline_edit: false,
             })
         );
         assert_eq!(context.latency(), Some(0));

@@ -17,9 +17,11 @@ processor makes, adding 32 samples to the latency and telling the host so from t
 group of its own but the checks, Move Gain, Measure, Fine Steps and Threshold, which share one, and Lookahead and Low
 Latency, which share Timing; factory presets, one AudioSuite plugin that both processes the clips and notes each clip's
 peak, an editor with zoom, resize limits and presets, and a panel of what the instance last saw: the track the host
-told, the kind of the last state taken back, the sample rate, the latency, the bypass, how many blocks started over,
+told, the kind of the last state taken back, the sample rate, the latency, whether the host processes it as an offline
+edit, the bypass, how many blocks started over,
 the layout and the speaker each channel feeds, the key, the transport, the musical position, the time signature, the
-loop and the timecode. A project keeps the editor's zoom, which it opens at; the process mode, the transport, the
+loop and the timecode. A project keeps the editor's zoom, which it opens at; the process mode, the offline edit, the
+transport, the
 blocks that started over, the track and the last state's kind, which the bundle tests read; and the Name field's text,
 a setting, which the
 plugin tells the host of as it changes; the editor shows the size that fits the screen and asks for no more, and whether
@@ -193,6 +195,8 @@ Cubase (VST3):
 - Low Latency: with Lookahead at 256 and Constrain Delay Compensation on, arm the track and record: Low Latency turns
   on, the delay compensation of the track drops by 256 samples, and Low Latency turns off again once Constrain Delay
   Compensation is off.
+- Direct Offline Processing: add the probe to a clip's Direct Offline Processing; its editor's panel says it was made
+  for an offline edit. In Export Audio Mixdown with the probe on a track, it does not.
 
 The editor in a window of its own, [`examples/window`](../../examples/window)'s app (`cargo run -p
 plugframe-example-window --bin plugframe-window`), on macOS and Windows:

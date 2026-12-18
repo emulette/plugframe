@@ -8,7 +8,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use plugframe::{
-    Block, Layout, ProcessMode, StateKind, TimeSignature, Timecode, Track, TrackKind, Transport,
+    Block, Layout, ProcessMode, Setup, StateKind, TimeSignature, Timecode, Track, TrackKind,
+    Transport,
 };
 
 use crate::LAYOUTS;
@@ -65,6 +66,8 @@ pub struct Seen {
     key: AtomicU8,
     /// The process mode the processor was made for, as `mode_byte` gives it.
     mode: AtomicU8,
+    /// Whether the processor was made for an offline edit (`Setup::offline_edit`).
+    offline_edit: AtomicBool,
     /// How many blocks started over (`Block::starts_over`), counted over the instance's processors.
     starts_over: AtomicU32,
     /// The kind of the last state taken back, as `kind_byte` gives it.
@@ -88,6 +91,8 @@ pub struct SeenRecord {
     pub restored: Option<StateKind>,
     /// The track the host last told.
     pub track: Option<Track>,
+    /// Whether the processor was made for an offline edit.
+    pub offline_edit: bool,
 }
 
 /// `mode` as a byte: 1 for real time, 2 for prefetch, 3 for offline; 0 before a processor was made, and for a mode the
@@ -200,6 +205,7 @@ impl SeenRecord {
                 Some(track)
             }
         };
+        let offline_edit = reader.byte()? != 0;
         Some(Self {
             mode,
             playing,
@@ -207,6 +213,7 @@ impl SeenRecord {
             starts_over,
             restored,
             track,
+            offline_edit,
         })
     }
 }
@@ -236,6 +243,7 @@ impl Default for Seen {
             layout: AtomicU8::new(0),
             key: AtomicU8::new(0),
             mode: AtomicU8::new(0),
+            offline_edit: AtomicBool::new(false),
             starts_over: AtomicU32::new(0),
             restored: AtomicU8::new(0),
             track: Mutex::new(None),
@@ -244,16 +252,19 @@ impl Default for Seen {
 }
 
 impl Seen {
-    /// Notes the sample rate, latency, layouts and process mode a processor was made with.
-    pub fn made(
-        &self,
-        sample_rate: f64,
-        latency: u32,
-        layout: Layout,
-        key: Option<Layout>,
-        mode: ProcessMode,
-    ) {
+    /// Notes the latency a processor was made with and its set-up's sample rate, layouts, process mode and whether it is
+    /// for an offline edit.
+    pub fn made(&self, setup: &Setup, latency: u32) {
+        let Setup {
+            sample_rate,
+            layout,
+            key,
+            mode,
+            offline_edit,
+            ..
+        } = *setup;
         self.mode.store(mode_byte(mode), Ordering::Relaxed);
+        self.offline_edit.store(offline_edit, Ordering::Relaxed);
         self.sample_rate
             .store(sample_rate.to_bits(), Ordering::Relaxed);
         self.latency.store(latency, Ordering::Relaxed);
@@ -395,7 +406,8 @@ impl Seen {
     /// (1) or not (0), the last block's position (`i64::MIN` for none), how many blocks started over, the kind of the
     /// last state taken back as `kind_byte` gives it, then 0 for no track, or 1 and the track's name (its length, all
     /// lengths two bytes, `u16::MAX` for none, at most `TEXT_BYTES_MAX` bytes kept), 0 for no colour or 1 and its four bytes, and its kind, as
-    /// `track_kind_byte` gives it. Numbers are little-endian.
+    /// `track_kind_byte` gives it, then whether the processor was made for an offline edit (1) or not (0). Numbers are
+    /// little-endian.
     pub fn record(&self) -> Vec<u8> {
         let mut bytes = vec![
             self.mode.load(Ordering::Relaxed),
@@ -419,7 +431,13 @@ impl Seen {
                 bytes.push(track_kind_byte(track.kind));
             }
         }
+        bytes.push(u8::from(self.offline_edit.load(Ordering::Relaxed)));
         bytes
+    }
+
+    /// Whether the processor was made for an offline edit.
+    pub fn offline_edit(&self) -> bool {
+        self.offline_edit.load(Ordering::Relaxed)
     }
 
     /// The sample rate and latency the processor was made with; `None` before one was.

@@ -462,6 +462,9 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             {
                 return kResultFalse;
             }
+            self.shared
+                .instance
+                .set_offline_edit(self.shared.offline_io.load(Ordering::Relaxed));
             self.shared.instance.set_up(Processing {
                 sample_rate: setup.sampleRate,
                 max_frames: setup.maxSamplesPerBlock as usize,
@@ -650,7 +653,7 @@ impl<P: Vst3Plugin> IProcessContextRequirementsTrait for Component<P> {
 
 #[cfg(test)]
 mod tests {
-    use vst3::Steinberg::Vst::IComponentTrait;
+    use vst3::Steinberg::Vst::{IComponentTrait, IoModes_};
 
     use super::*;
     use crate::stream::tests::Kinds;
@@ -724,6 +727,39 @@ mod tests {
             assert_eq!(super::layout(arrangement), Some(layout));
             assert_eq!(super::arrangement(layout), Some(arrangement));
         }
+    }
+
+    #[test]
+    fn processing_set_up_after_the_offline_i_o_mode_is_an_offline_edit() {
+        let set_up = |component: &Component<Kinds>| {
+            let mut setup = ProcessSetup {
+                processMode: enums::as_i32(ProcessModes_::kOffline),
+                symbolicSampleSize: enums::as_i32(SymbolicSampleSizes_::kSample32),
+                maxSamplesPerBlock: 64,
+                sampleRate: 48_000.0,
+            };
+            // SAFETY: the setup lives for the call.
+            assert_eq!(unsafe { component.setupProcessing(&mut setup) }, kResultOk);
+            let setup = component.shared.instance.prepared().setup();
+            setup.map(|setup| setup.offline_edit)
+        };
+        // Cubase's Export sets processing up offline alone.
+        let exported = Component::<Kinds>::new();
+        assert_eq!(set_up(&exported), Some(false));
+        // Its Direct Offline Processing sets the I/O mode first.
+        let edited = Component::<Kinds>::new();
+        // SAFETY: a plain call on a component.
+        let mode = unsafe { edited.setIoMode(enums::as_i32(IoModes_::kOfflineProcessing)) };
+        assert_eq!(mode, kResultOk);
+        assert_eq!(set_up(&edited), Some(true));
+        // SAFETY: a plain call on a component.
+        let mode = unsafe { edited.setIoMode(enums::as_i32(IoModes_::kAdvanced)) };
+        assert_eq!(mode, kResultOk);
+        assert_eq!(
+            set_up(&edited),
+            Some(false),
+            "the advanced mode is real time"
+        );
     }
 
     #[test]

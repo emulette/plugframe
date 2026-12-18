@@ -8,8 +8,8 @@
 //! to Listen, the output is the key, a mono key on every channel, in place of the input, and no key is silence. It
 //! takes every layout plugframe has, and its Solo parameter silences every channel but the one that feeds the speaker
 //! chosen. A project's state keeps the editor's zoom, which the editor opens at; what the instance last saw, for a
-//! host's test to read (`seen_in`): the process mode and the transport, how many blocks started over, the track and the
-//! kind of the last state taken back; and the Name typed in the editor, a setting, which the plugin tells the host of
+//! host's test to read (`seen_in`): the process mode and whether processing is an offline edit, the transport, how many
+//! blocks started over, the track and the kind of the last state taken back; and the Name typed in the editor, a setting, which the plugin tells the host of
 //! as it changes. Its Echo repeats the output once, at half its level, which is its tail. Its Measure
 //! stands for a measurement made on the audio thread: turned on, the processor adds to the latency and tells the host
 //! so, as a plugin whose own state sets its latency does. Fine Steps has 4,096 steps over 4,097 values, more than a
@@ -362,13 +362,7 @@ impl Plugin for Probe {
         parameters: &Parameters,
     ) -> Result<GainProcessor, PluginError> {
         let latency = self.latency(setup, parameters);
-        self.seen.made(
-            setup.sample_rate,
-            latency,
-            setup.layout,
-            setup.key,
-            setup.mode,
-        );
+        self.seen.made(setup, latency);
         let latency = latency as usize;
         let channels = setup.layout.channels();
         Ok(GainProcessor {
@@ -841,7 +835,9 @@ mod tests {
 
     #[test]
     fn a_project_keeps_the_track_the_restore_s_kind_and_the_blocks_that_started_over() {
-        let host = TestHost::<Probe>::new().with_layout(Layout::Mono);
+        let host = TestHost::<Probe>::new()
+            .with_layout(Layout::Mono)
+            .with_offline_edit(true);
         let nothing = seen_in(&host.plugin().save(StateKind::Project)).expect(errors::TEST_RECORD);
         assert_eq!(
             (nothing.track, nothing.restored, nothing.starts_over),
@@ -860,6 +856,7 @@ mod tests {
         assert_eq!(seen.track, Some(track));
         assert_eq!(seen.restored, Some(StateKind::Preset));
         assert_eq!(seen.starts_over, 1);
+        assert!(seen.offline_edit);
     }
 
     #[test]
