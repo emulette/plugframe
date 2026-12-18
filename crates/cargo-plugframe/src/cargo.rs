@@ -49,7 +49,7 @@ pub(crate) fn build_library(package: &Package, build: &Build) -> Result<PathBuf,
 
 /// Builds the package's library as `build` says; returns the path of its static library, which the C++ glue links.
 pub(crate) fn build_static_library(package: &Package, build: &Build) -> Result<PathBuf, String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     let name = format!("lib{}.a", package.library);
     #[cfg(windows)]
     let name = format!("{}.lib", package.library);

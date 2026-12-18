@@ -24,6 +24,9 @@ const NOTICE: &str = "AAX_SDK_NOTICE.txt";
 const ARCHITECTURE: [&str; 1] = ["-DCMAKE_OSX_ARCHITECTURES=arm64"];
 #[cfg(windows)]
 const ARCHITECTURE: [&str; 2] = ["-A", "x64"];
+/// None: Linux builds no AAX, which `build` refuses before CMake runs.
+#[cfg(target_os = "linux")]
+const ARCHITECTURE: [&str; 0] = [];
 
 /// The SDK's name for the category the manifest names: an instrument's are the generators', and a MIDI effect's the
 /// MIDI effects', which its glue adds to any.
@@ -228,6 +231,10 @@ pub(crate) fn build(
     // An instrument's or a MIDI effect's AudioSuite keys are refused as such before what the effect's would need.
     check_kind(aax, package.kind)?;
     check_audiosuite(aax)?;
+    // Pro Tools, the one AAX host, runs on macOS and Windows; the manifest is checked all the same.
+    if cfg!(target_os = "linux") {
+        return Err(errors::AAX_ON_LINUX.to_owned());
+    }
     let sdk = match sdk {
         Some(sdk) => sdk.to_path_buf(),
         None => PathBuf::from(env::var_os(SDK_VARIABLE).ok_or(errors::AAX_SDK_MISSING)?),

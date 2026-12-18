@@ -1,8 +1,9 @@
 //! The VST3 and CLAP bundles, both the one plugin library, which carries either format's entry points.
 //!
 //! - VST3: on macOS the library as `Contents/MacOS/<name>`, with its `Info.plist` and `PkgInfo`, signed ad hoc; on
-//!   Windows as `Contents/x86_64-win/<name>.vst3`.
-//! - CLAP: on macOS a bundle laid out as the VST3's; on Windows the library itself, renamed `<name>.clap`.
+//!   Windows as `Contents/x86_64-win/<name>.vst3`; on Linux as `Contents/<architecture>-linux/<name>.so`, the
+//!   architecture as `uname -m` names it.
+//! - CLAP: on macOS a bundle laid out as the VST3's; on Windows and Linux the library itself, renamed `<name>.clap`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -98,11 +99,11 @@ pub(crate) fn write(package: &Package, format: Format, library: &Path) -> Result
     sign(&bundle)
 }
 
-/// Where the bundle of `format` keeps its resources; none for a Windows CLAP plugin, which is one file.
+/// Where the bundle of `format` keeps its resources; none for a CLAP plugin outside macOS, which is one file.
 fn resources(format: Format, bundle: &Path) -> Option<PathBuf> {
     let folder = bundle.join("Contents").join("Resources");
     match format {
-        Format::Clap if cfg!(windows) => None,
+        Format::Clap if cfg!(not(target_os = "macos")) => None,
         Format::Vst3 | Format::Clap => Some(folder),
     }
 }
@@ -135,6 +136,35 @@ fn lay_out(
             fs::copy(
                 library,
                 binaries.join(format!("{}.vst3", package.bundle_name)),
+            )?;
+        }
+        Format::Clap => {
+            if let Some(parent) = bundle.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::copy(library, bundle)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn lay_out(
+    package: &Package,
+    format: Format,
+    bundle: &Path,
+    library: &Path,
+) -> std::io::Result<()> {
+    match format {
+        Format::Vst3 => {
+            // Rust's names for the architectures cargo-plugframe builds on are the ones `uname -m` gives.
+            let binaries = bundle
+                .join("Contents")
+                .join(format!("{}-linux", std::env::consts::ARCH));
+            fs::create_dir_all(&binaries)?;
+            fs::copy(
+                library,
+                binaries.join(format!("{}.so", package.bundle_name)),
             )?;
         }
         Format::Clap => {
@@ -194,7 +224,7 @@ pub(crate) fn sign(bundle: &Path) -> Result<(), String> {
     )
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 fn sign(_bundle: &Path) -> Result<(), String> {
     Ok(())
 }

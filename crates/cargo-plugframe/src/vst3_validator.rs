@@ -15,11 +15,13 @@ const SDK_REPOSITORY: &str = "https://github.com/steinbergmedia/vst3sdk.git";
 const SDK_COMMIT: &str = "9fad9770f2ae8542ab1a548a68c1ad1ac690abe0";
 /// The SDK's parts the validator is built from.
 const SDK_PARTS: [&str; 4] = ["base", "pluginterfaces", "public.sdk", "cmake"];
-/// The CMake generator the validator is built with: Xcode, or Visual Studio for x64.
+/// The CMake generator the validator is built with: Xcode, Visual Studio for x64, or Makefiles.
 #[cfg(target_os = "macos")]
 const GENERATOR: [&str; 2] = ["-G", "Xcode"];
 #[cfg(windows)]
 const GENERATOR: [&str; 2] = ["-A", "x64"];
+#[cfg(target_os = "linux")]
+const GENERATOR: [&str; 2] = ["-G", "Unix Makefiles"];
 
 /// The macOS the validator is built for: 12.0, which Xcode builds for from Xcode 14 on. The SDK's own default, 10.13,
 /// is older than recent Xcode builds for.
@@ -27,6 +29,10 @@ const GENERATOR: [&str; 2] = ["-A", "x64"];
 const PLATFORM: &[&str] = &["-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0"];
 #[cfg(windows)]
 const PLATFORM: &[&str] = &[];
+/// The configuration Makefiles build, which they take when CMake generates them, not as they build; the SDK puts the
+/// validator in the folder of its name.
+#[cfg(target_os = "linux")]
+const PLATFORM: &[&str] = &["-DCMAKE_BUILD_TYPE=Release"];
 
 /// Runs the validator on `bundle`; an error unless every test passes.
 pub(crate) fn validate(package: &Package, bundle: &Path) -> Result<(), String> {
