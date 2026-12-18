@@ -500,14 +500,25 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 			                     state->mTransportState == AAX_eTransportState_Shuttle,
 			                 std::memory_order_relaxed);
 	}
-	// Pro Tools 11.2 and later tell the track's name.
+	// Pro Tools 11.2 and later tell the track's name, before the chunk as they open a session or duplicate the track:
+	// told at once, it reaches the plugin before its restore.
 	if (inNotificationType == AAX_eNotificationEvent_TrackNameChanged && inNotificationData)
 	{
+		const char* const name = static_cast<const AAX_IString*>(inNotificationData)->Get();
+		if (OnTimerThread())
 		{
-			const std::lock_guard<std::mutex> held(mTrackLock);
-			mTrackName = static_cast<const AAX_IString*>(inNotificationData)->Get();
+			// A name told before off the main thread is older.
+			mTrackToTell.store(false, std::memory_order_relaxed);
+			plugframe_set_track_name(mPlugin, name);
 		}
-		mTrackToTell.store(true, std::memory_order_release);
+		else
+		{
+			{
+				const std::lock_guard<std::mutex> held(mTrackLock);
+				mTrackName = name;
+			}
+			mTrackToTell.store(true, std::memory_order_release);
+		}
 	}
 	// Commit, an offline bounce and Freeze process with the insert's instance, which the host does not set up again: the
 	// glue sets its processing up in the mode, whose latency the host takes before the first block. The processing is

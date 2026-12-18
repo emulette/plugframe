@@ -302,8 +302,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
 
     /// Tells the instance the track the host has it on, on the host's main thread, each time the host tells it: CLAP
     /// hosts as the instance is set up, and hosts of every format as the track changes. The same track may be
-    /// told again, and a host that tells nothing of the track either gives an empty `Track` or never calls it. Nothing
-    /// by default.
+    /// told again, and a host that tells nothing of the track either gives an empty `Track` or never calls it. Most
+    /// hosts tell it after `restore` as they open a project; Pro Tools tells an AAX instance before, so `restore` there
+    /// knows the track's name, though as it duplicates a track the name it tells first is a passing one, the duplicate's
+    /// own coming after the restore. Nothing by default.
     fn set_track(&self, _track: &Track) {}
 
     /// Gives the instance's context outside its editor, on the host's main thread: edits made through it reach the host
