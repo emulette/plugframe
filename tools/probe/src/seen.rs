@@ -1,11 +1,15 @@
 //! What the processor last saw of its host, for the editor to show beside what the host says it does: its transport,
-//! its musical time, its timecode, whether it bypasses the plugin, the key's channels, and the set-up, layouts and
-//! latency the processor was made with. The processor
-//! writes it each block, field by field, without allocating; the editor reads what is there.
+//! its musical time, its timecode, whether it bypasses the plugin, the key's channels, how many blocks started over,
+//! and the set-up, layouts and latency the processor was made with. The processor writes it each block, field by
+//! field, without allocating; the editor reads what is there. Beside it, what the instance was told on the main thread:
+//! the track and the kind of the last state taken back.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
-use plugframe::{Block, Layout, ProcessMode, TimeSignature, Timecode, Transport};
+use plugframe::{
+    Block, Layout, ProcessMode, StateKind, TimeSignature, Timecode, Track, TrackKind, Transport,
+};
 
 use crate::LAYOUTS;
 
@@ -61,6 +65,29 @@ pub struct Seen {
     key: AtomicU8,
     /// The process mode the processor was made for, as `mode_byte` gives it.
     mode: AtomicU8,
+    /// How many blocks started over (`Block::starts_over`), counted over the instance's processors.
+    starts_over: AtomicU32,
+    /// The kind of the last state taken back, as `kind_byte` gives it.
+    restored: AtomicU8,
+    /// The track the host last told; `None` before it told one.
+    track: Mutex<Option<Track>>,
+}
+
+/// What a project's state keeps of `Seen`, as `Seen::record` writes it and `SeenRecord::read` reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeenRecord {
+    /// The process mode the processor was made for, as `mode_byte` gives it.
+    pub mode: u8,
+    /// Whether the transport played at the last block.
+    pub playing: bool,
+    /// The last block's position.
+    pub position: Option<i64>,
+    /// How many blocks started over.
+    pub starts_over: u32,
+    /// The kind of the last state taken back; `None` before one was.
+    pub restored: Option<StateKind>,
+    /// The track the host last told.
+    pub track: Option<Track>,
 }
 
 /// `mode` as a byte: 1 for real time, 2 for prefetch, 3 for offline; 0 before a processor was made, and for a mode the
@@ -71,6 +98,116 @@ pub fn mode_byte(mode: ProcessMode) -> u8 {
         ProcessMode::Prefetch => 2,
         ProcessMode::Offline => 3,
         _ => 0,
+    }
+}
+
+/// `kind` as a byte: 1 for a project, 2 for a preset, 3 for a kind the probe does not know; 0 stands for none.
+fn kind_byte(kind: StateKind) -> u8 {
+    match kind {
+        StateKind::Project => 1,
+        StateKind::Preset => 2,
+        _ => 3,
+    }
+}
+
+/// `kind` as a byte, 0 for the plain track.
+fn track_kind_byte(kind: TrackKind) -> u8 {
+    match kind {
+        TrackKind::Return => 1,
+        TrackKind::Bus => 2,
+        TrackKind::Master => 3,
+        _ => 0,
+    }
+}
+
+/// The length a string's bytes are written after, little-endian, that stands for no string.
+const NO_STRING: u16 = u16::MAX;
+
+/// The most bytes of a string a record keeps: hosts' names are tens of characters, and a few strings of this many keep a
+/// record well within the two bytes of its length.
+const TEXT_BYTES_MAX: usize = 1024;
+
+/// Writes `text` after its length; none as `NO_STRING`. Text longer than `TEXT_BYTES_MAX` is cut at a character.
+fn write_text(bytes: &mut Vec<u8>, text: Option<&str>) {
+    let Some(text) = text else {
+        bytes.extend_from_slice(&NO_STRING.to_le_bytes());
+        return;
+    };
+    let mut end = text.len().min(TEXT_BYTES_MAX);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    bytes.extend_from_slice(&(end as u16).to_le_bytes());
+    bytes.extend_from_slice(&text.as_bytes()[..end]);
+}
+
+/// Reads what a record holds, field after field.
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
+        let (taken, rest) = self.0.split_at_checked(count)?;
+        self.0 = rest;
+        Some(taken)
+    }
+
+    fn byte(&mut self) -> Option<u8> {
+        self.take(1).map(|bytes| bytes[0])
+    }
+
+    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
+        self.take(N)?.try_into().ok()
+    }
+
+    fn text(&mut self) -> Option<Option<String>> {
+        let length = u16::from_le_bytes(self.array()?);
+        if length == NO_STRING {
+            return Some(None);
+        }
+        let bytes = self.take(usize::from(length))?;
+        Some(Some(std::str::from_utf8(bytes).ok()?.to_owned()))
+    }
+}
+
+impl SeenRecord {
+    /// The record `bytes` hold, as `Seen::record` wrote them; `None` for bytes it did not write.
+    pub fn read(bytes: &[u8]) -> Option<Self> {
+        let mut reader = Reader(bytes);
+        let mode = reader.byte()?;
+        let playing = reader.byte()? != 0;
+        let position = i64::from_le_bytes(reader.array()?);
+        let starts_over = u32::from_le_bytes(reader.array()?);
+        let restored = match reader.byte()? {
+            1 => Some(StateKind::Project),
+            2 => Some(StateKind::Preset),
+            _ => None,
+        };
+        let track = match reader.byte()? {
+            0 => None,
+            _ => {
+                let mut track = Track::default();
+                track.name = reader.text()?;
+                track.color = match reader.byte()? {
+                    0 => None,
+                    _ => Some(reader.array()?),
+                };
+                track.kind = match reader.byte()? {
+                    1 => TrackKind::Return,
+                    2 => TrackKind::Bus,
+                    3 => TrackKind::Master,
+                    _ => TrackKind::Plain,
+                };
+                Some(track)
+            }
+        };
+        Some(Self {
+            mode,
+            playing,
+            position: (position != NO_POSITION).then_some(position),
+            starts_over,
+            restored,
+            track,
+        })
     }
 }
 
@@ -99,6 +236,9 @@ impl Default for Seen {
             layout: AtomicU8::new(0),
             key: AtomicU8::new(0),
             mode: AtomicU8::new(0),
+            starts_over: AtomicU32::new(0),
+            restored: AtomicU8::new(0),
+            track: Mutex::new(None),
         }
     }
 }
@@ -129,6 +269,9 @@ impl Seen {
             .store(transport.recording(), Ordering::Relaxed);
         self.looping.store(transport.looping(), Ordering::Relaxed);
         self.bypassed.store(block.bypassed(), Ordering::Relaxed);
+        if block.starts_over() {
+            self.starts_over.fetch_add(1, Ordering::Relaxed);
+        }
         self.key_channels.store(
             block.key().map_or(0, |key| key.len() as u32),
             Ordering::Relaxed,
@@ -217,13 +360,65 @@ impl Seen {
         loaded(&self.key)
     }
 
-    /// What a project's state keeps of it: the process mode's byte, whether the transport played (1) or not (0), and the
-    /// last block's position, little-endian, `i64::MIN` for none.
-    pub fn saved(&self) -> [u8; 10] {
-        let mut bytes = [0; 10];
-        bytes[0] = self.mode.load(Ordering::Relaxed);
-        bytes[1] = u8::from(self.playing.load(Ordering::Relaxed));
-        bytes[2..].copy_from_slice(&self.position.load(Ordering::Relaxed).to_le_bytes());
+    /// Notes, on the main thread, the track the host told.
+    pub fn told_track(&self, track: &Track) {
+        if let Ok(mut told) = self.track.lock() {
+            *told = Some(track.clone());
+        }
+    }
+
+    /// Notes, on the main thread, the kind of a state taken back.
+    pub fn restored(&self, kind: StateKind) {
+        self.restored.store(kind_byte(kind), Ordering::Relaxed);
+    }
+
+    /// How many blocks started over.
+    pub fn starts_over(&self) -> u32 {
+        self.starts_over.load(Ordering::Relaxed)
+    }
+
+    /// The kind of the last state taken back; `None` before one was.
+    pub fn last_restored(&self) -> Option<StateKind> {
+        match self.restored.load(Ordering::Relaxed) {
+            1 => Some(StateKind::Project),
+            2 => Some(StateKind::Preset),
+            _ => None,
+        }
+    }
+
+    /// The track the host last told.
+    pub fn track(&self) -> Option<Track> {
+        self.track.lock().ok().and_then(|track| track.clone())
+    }
+
+    /// What a project's state keeps of it, on the main thread: the process mode's byte, whether the transport played
+    /// (1) or not (0), the last block's position (`i64::MIN` for none), how many blocks started over, the kind of the
+    /// last state taken back as `kind_byte` gives it, then 0 for no track, or 1 and the track's name (its length, all
+    /// lengths two bytes, `u16::MAX` for none, at most `TEXT_BYTES_MAX` bytes kept), 0 for no colour or 1 and its four bytes, and its kind, as
+    /// `track_kind_byte` gives it. Numbers are little-endian.
+    pub fn record(&self) -> Vec<u8> {
+        let mut bytes = vec![
+            self.mode.load(Ordering::Relaxed),
+            u8::from(self.playing.load(Ordering::Relaxed)),
+        ];
+        bytes.extend_from_slice(&self.position.load(Ordering::Relaxed).to_le_bytes());
+        bytes.extend_from_slice(&self.starts_over().to_le_bytes());
+        bytes.push(self.restored.load(Ordering::Relaxed));
+        match self.track() {
+            None => bytes.push(0),
+            Some(track) => {
+                bytes.push(1);
+                write_text(&mut bytes, track.name.as_deref());
+                match track.color {
+                    None => bytes.push(0),
+                    Some(color) => {
+                        bytes.push(1);
+                        bytes.extend_from_slice(&color);
+                    }
+                }
+                bytes.push(track_kind_byte(track.kind));
+            }
+        }
         bytes
     }
 

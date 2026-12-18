@@ -7,9 +7,10 @@
 //! shows what the processor last saw of the host, to check a host against. It takes a key input: its Key parameter set
 //! to Listen, the output is the key, a mono key on every channel, in place of the input, and no key is silence. It
 //! takes every layout plugframe has, and its Solo parameter silences every channel but the one that feeds the speaker
-//! chosen. A project's state keeps the editor's zoom, which the editor opens at; the process mode and the transport the
-//! processor last saw, for a host's test to read; and the Name typed in the editor, a setting, which the plugin tells
-//! the host of as it changes. Its Echo repeats the output once, at half its level, which is its tail. Its Measure
+//! chosen. A project's state keeps the editor's zoom, which the editor opens at; what the instance last saw, for a
+//! host's test to read (`seen_in`): the process mode and the transport, how many blocks started over, the track and the
+//! kind of the last state taken back; and the Name typed in the editor, a setting, which the plugin tells the host of
+//! as it changes. Its Echo repeats the output once, at half its level, which is its tail. Its Measure
 //! stands for a measurement made on the audio thread: turned on, the processor adds to the latency and tells the host
 //! so, as a plugin whose own state sets its latency does. Fine Steps has 4,096 steps over 4,097 values, more than a
 //! control surface takes. Threshold, which changes nothing of the sound either, is a level along a taper of segments,
@@ -29,6 +30,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use analysis::{ClipPeak, LastPeak};
 use seen::Seen;
+pub use seen::SeenRecord;
 
 use plugframe::{
     Analysis, Automation, AuxBus, Block, Editor, EditorContext, Function, HostNotifier, Layout,
@@ -242,14 +244,28 @@ pub const PRESETS: [Preset; 2] = [
 pub const ECHO_SECONDS: f64 = 0.05;
 /// What Measure adds to the latency.
 pub const MEASURED_SAMPLES: u32 = 32;
-/// What a project's state holds after the zoom: then the process mode and the transport the processor last saw, 10
-/// bytes, then the Name, UTF-8.
+/// What a project's state holds after the zoom: then the length of the record of what the instance last saw, two
+/// bytes, little-endian, the record (`SeenRecord`), then the Name, UTF-8.
 pub const SEEN_MARK: &[u8; 6] = b"PfSeen";
+
+/// The record of what the instance last saw a project's state `bytes` holds, and what follows it; `None` for a state
+/// without one, as one of the zoom alone.
+fn saved_record(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let seen = bytes.get(4..)?.strip_prefix(&SEEN_MARK[..])?;
+    let (length, rest) = seen.split_at_checked(2)?;
+    let length = u16::from_le_bytes(length.try_into().ok()?);
+    rest.split_at_checked(usize::from(length))
+}
 
 /// The Name a project's state `bytes` holds; `None` for a state without one, as one of the zoom alone.
 fn saved_name(bytes: &[u8]) -> Option<&str> {
-    let seen = bytes.get(4..)?.strip_prefix(&SEEN_MARK[..])?;
-    std::str::from_utf8(seen.get(10..)?).ok()
+    std::str::from_utf8(saved_record(bytes)?.1).ok()
+}
+
+/// What the instance last saw, as a project's state `bytes` keeps it: for a host's test to read. `None` for a state
+/// without it.
+pub fn seen_in(bytes: &[u8]) -> Option<SeenRecord> {
+    SeenRecord::read(saved_record(bytes)?.0)
 }
 
 /// `ECHO_SECONDS` in samples at `sample_rate`.
@@ -325,8 +341,9 @@ impl Plugin for Probe {
         }
     }
 
-    /// Logs the track, for a host check to read.
+    /// Notes the track, which the editor shows and a project's state keeps, and logs it.
     fn set_track(&self, track: &Track) {
+        self.seen.told_track(track);
         log::info!(
             "track told: {:?}, colour {:?}, {:?}",
             track.name,
@@ -393,15 +410,22 @@ impl Plugin for Probe {
         }
     }
 
-    /// A project keeps the editor's zoom, then `SEEN_MARK`, the process mode and the transport the processor last saw,
-    /// then the Name; a preset keeps nothing beside the parameters.
+    /// A project keeps the editor's zoom, then `SEEN_MARK` and the record of what the instance last saw, then the Name;
+    /// a preset keeps nothing beside the parameters.
     fn save(&self, kind: StateKind) -> Vec<u8> {
         if kind != StateKind::Project {
             return Vec::new();
         }
         let mut bytes = self.zoom.load(Ordering::Relaxed).to_le_bytes().to_vec();
         bytes.extend_from_slice(SEEN_MARK);
-        bytes.extend_from_slice(&self.seen.saved());
+        let record = self.seen.record();
+        // The record keeps its strings short, so its length fits two bytes; one that did not would read as cut short.
+        bytes.extend_from_slice(
+            &u16::try_from(record.len())
+                .unwrap_or(u16::MAX)
+                .to_le_bytes(),
+        );
+        bytes.extend_from_slice(&record);
         if let Ok(name) = self.name.lock() {
             bytes.extend_from_slice(name.as_bytes());
         }
@@ -413,6 +437,7 @@ impl Plugin for Probe {
     /// zoom, which the processor saw, is not taken back; the Name is, a .tfx's too, and a state without one leaves it
     /// as it is.
     fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
+        self.seen.restored(kind);
         if bytes.is_empty() {
             return Ok(());
         }
@@ -754,9 +779,11 @@ mod tests {
         let host = TestHost::<Probe>::new();
         let mut cut = 2f32.to_le_bytes().to_vec();
         cut.extend_from_slice(SEEN_MARK);
+        cut.extend_from_slice(&10u16.to_le_bytes());
         cut.extend_from_slice(&[0; 9]);
         let mut garbled = 2f32.to_le_bytes().to_vec();
         garbled.extend_from_slice(SEEN_MARK);
+        garbled.extend_from_slice(&10u16.to_le_bytes());
         garbled.extend_from_slice(&[0; 10]);
         garbled.push(0xff);
         for bytes in [cut, garbled] {
@@ -810,6 +837,29 @@ mod tests {
         }
         assert!(host.plugin().restore(&project, StateKind::Preset).is_ok());
         assert!(host.plugin().state_matches(&project, StateKind::Project));
+    }
+
+    #[test]
+    fn a_project_keeps_the_track_the_restore_s_kind_and_the_blocks_that_started_over() {
+        let host = TestHost::<Probe>::new().with_layout(Layout::Mono);
+        let nothing = seen_in(&host.plugin().save(StateKind::Project)).expect(errors::TEST_RECORD);
+        assert_eq!(
+            (nothing.track, nothing.restored, nothing.starts_over),
+            (None, None, 0)
+        );
+        let mut track = Track::default();
+        track.name = Some("Vocal 한".to_owned());
+        track.color = Some([1, 2, 3, 255]);
+        track.kind = plugframe::TrackKind::Bus;
+        host.plugin().set_track(&track);
+        assert!(host.plugin().restore(&[], StateKind::Preset).is_ok());
+        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
+        // The first block after the processor is made starts over, the next follows on.
+        played(&host, &[], 128);
+        let seen = seen_in(&host.plugin().save(StateKind::Project)).expect(errors::TEST_RECORD);
+        assert_eq!(seen.track, Some(track));
+        assert_eq!(seen.restored, Some(StateKind::Preset));
+        assert_eq!(seen.starts_over, 1);
     }
 
     #[test]

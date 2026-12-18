@@ -3,7 +3,7 @@
 use plugframe::{Parameter, Plugin};
 use plugframe_probe::{
     ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN, LOOKAHEAD, MEASURE, MEASURED_SAMPLES,
-    Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, THRESHOLD, echo_samples,
+    Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
 };
 
 use plugframe_test_host::errors;
@@ -755,6 +755,20 @@ pub fn a_taper_s_ends_read_as_negative_infinity_and_its_label_in_every_format(fo
     }
 }
 
+/// What the probe last saw, as `state`, a project's, keeps it: the probe's own bytes start four bytes, its zoom, before
+/// `SEEN_MARK`, wherever the format puts them.
+fn seen(state: &plughost::PluginState) -> SeenRecord {
+    let component = state.component();
+    let mark = component
+        .windows(SEEN_MARK.len())
+        .position(|bytes| bytes == SEEN_MARK)
+        .expect(errors::STATE_READ);
+    component
+        .get(mark.saturating_sub(4)..)
+        .and_then(plugframe_probe::seen_in)
+        .expect(errors::STATE_READ)
+}
+
 pub fn a_project_keeps_the_mode_and_transport_the_processor_last_saw(format: Format) {
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     plugin.play(&ramp());
@@ -762,15 +776,11 @@ pub fn a_project_keeps_the_mode_and_transport_the_processor_last_saw(format: For
         .chain
         .save_state(0, plughost::StatePurpose::Project)
         .expect(errors::STATE_SAVES);
-    let component = state.component();
-    let at = component
-        .windows(SEEN_MARK.len())
-        .position(|bytes| bytes == SEEN_MARK)
-        .expect(errors::STATE_READ)
-        + SEEN_MARK.len();
+    let seen = seen(&state);
     // Offline, as plughost processes unless told otherwise, playing, at the last block's start.
     let last_block = (LENGTH - 1) / plugframe_test_host::BLOCK * plugframe_test_host::BLOCK;
-    let mut expected = vec![3, 1];
-    expected.extend_from_slice(&(last_block as i64).to_le_bytes());
-    assert_eq!(component.get(at..at + 10), Some(&expected[..]));
+    assert_eq!(
+        (seen.mode, seen.playing, seen.position),
+        (3, true, Some(last_block as i64))
+    );
 }

@@ -407,6 +407,22 @@ fn report(shown: &Shown) -> Vec<String> {
         None => "No clip analysed".to_owned(),
     }];
     let seen = &shown.seen;
+    lines.push(match seen.track() {
+        Some(track) => format!(
+            "Track: {}, colour {}, {:?}",
+            track.name.as_deref().unwrap_or("no name"),
+            track.color.map_or_else(
+                || "none".to_owned(),
+                |[red, green, blue, alpha]| format!("#{red:02x}{green:02x}{blue:02x}{alpha:02x}")
+            ),
+            track.kind
+        ),
+        None => "Track: none told".to_owned(),
+    });
+    lines.push(match seen.last_restored() {
+        Some(kind) => format!("Last state taken back: {kind:?}"),
+        None => "No state taken back".to_owned(),
+    });
     let (Some((sample_rate, latency)), Some(layout)) = (seen.made_with(), seen.layout()) else {
         lines.push("Not processing yet".to_owned());
         return lines;
@@ -427,6 +443,7 @@ fn report(shown: &Shown) -> Vec<String> {
             "active"
         }
     ));
+    lines.push(format!("Blocks that started over: {}", seen.starts_over()));
     lines.push(format!("Layout: {}", layout_text(layout)));
     lines.push(match (seen.key_channels(), seen.key()) {
         (Some(_), Some(key)) => format!("Key: {}", layout_name(key)),

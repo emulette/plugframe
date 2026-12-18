@@ -16,10 +16,12 @@ that repeats the output 50 ms later at half its level, which is its tail; a Meas
 processor makes, adding 32 samples to the latency and telling the host so from the audio thread; each parameter in a
 group of its own but the checks, Move Gain, Measure, Fine Steps and Threshold, which share one, and Lookahead and Low
 Latency, which share Timing; factory presets, one AudioSuite plugin that both processes the clips and notes each clip's
-peak, an editor with zoom, resize limits and presets, and a panel of what the processor last saw: the sample rate, the
-latency, the bypass, the layout and the speaker each channel feeds, the key, the transport, the musical position, the
-time signature, the loop and the timecode. A project keeps the editor's zoom, which it opens at; the process mode and
-the transport the processor last saw, which the bundle tests read; and the Name field's text, a setting, which the
+peak, an editor with zoom, resize limits and presets, and a panel of what the instance last saw: the track the host
+told, the kind of the last state taken back, the sample rate, the latency, the bypass, how many blocks started over,
+the layout and the speaker each channel feeds, the key, the transport, the musical position, the time signature, the
+loop and the timecode. A project keeps the editor's zoom, which it opens at; the process mode, the transport, the
+blocks that started over, the track and the last state's kind, which the bundle tests read; and the Name field's text,
+a setting, which the
 plugin tells the host of as it changes; the editor shows the size that fits the screen and asks for no more, and whether
 the host last refused its size or the user dragged it; its Name field takes typing, an input method's included, and logs
 its text as it changes; its About button opens a window beside the host's, its Panel button a panel over the editor that
