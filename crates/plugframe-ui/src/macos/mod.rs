@@ -1,5 +1,7 @@
 //! The editor's macOS side: AppKit for its view, menus, panels and pasteboard, and Metal to draw with.
 
+pub(crate) mod accessibility;
+mod accesskit;
 pub(crate) mod clipboard;
 pub(crate) mod dialogs;
 mod errors;

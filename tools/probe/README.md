@@ -60,6 +60,9 @@ Every host:
 - Null: a copy of the track with its polarity inverted, summed with the probe's, is silent at every lookahead, and stays
   silent after the lookahead changes during playback.
 - Presets: the editor's Presets menu sets the gain or the lookahead, and the host records the change as automation.
+- Accessibility: with VoiceOver and Accessibility Inspector on macOS, and Narrator on Windows, the editor's controls
+  and fields are read and can be worked; a host with the probe's VST3 and AU in one project (REAPER) opens both
+  editors.
 - Threshold: at its least the host shows -inf and automation drawn there reads back as -inf; at its most it shows
   Auto, which CLAP and AAX hosts show without dB.
 - Drive: with Drive Kind at Gain the host shows Drive as "+6.0 dB" and at Reduction as "6.0 dB less", typing either

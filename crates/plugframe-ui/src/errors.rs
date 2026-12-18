@@ -8,6 +8,7 @@ pub(crate) const EDITOR_NOT_OPENED: &str = "the editor did not open";
 pub(crate) const EDITOR_NOT_DRAWN: &str = "the editor could not draw a frame";
 pub(crate) const EDITOR_NOT_RESIZED: &str = "the editor's window did not resize";
 pub(crate) const CURSOR_NOT_SHOWN: &str = "the editor's cursor is not shown";
+pub(crate) const NO_ACCESSIBILITY: &str = "screen readers do not see the editor's window: the platform's accessibility adapter could not take it";
 pub(crate) const TEXTURE_REFUSED: &str =
     "the GPU refused an editor texture for good, which is drawn without";
 pub(crate) const SCALING_RANGE: &str = "an editor scales within a zoom range whose least and most are finite and above 0, the least no more than the most";

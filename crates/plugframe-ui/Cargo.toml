@@ -24,6 +24,8 @@ default = ["default-fonts"]
 default-fonts = ["egui/default_fonts"]
 
 [dependencies]
+# egui's accessibility tree, which the platform's adapter gives screen readers.
+accesskit = "0.25.2"
 baseview = "0.4.2"
 egui = { version = "0.38.0", default-features = false, features = ["bytemuck"] }
 keyboard-types = { version = "0.8.3", default-features = false }
@@ -33,6 +35,26 @@ raw-window-handle = "0.6.2"
 
 # AppKit and Metal, for the editor on macOS.
 [target.'cfg(target_os = "macos")'.dependencies]
+# AccessKit's macOS adapter, copied into `src/macos/accesskit`, and the objc2 it is written for, older than the editor's.
+accesskit_consumer = "0.39.3"
+objc2-v05 = { package = "objc2", version = "0.5.2" }
+objc2-app-kit-v02 = { package = "objc2-app-kit", version = "0.2.2", features = [
+    "NSAccessibility",
+    "NSAccessibilityConstants",
+    "NSAccessibilityElement",
+    "NSAccessibilityProtocols",
+    "NSColor",
+    "NSResponder",
+    "NSText",
+    "NSView",
+    "NSWindow",
+] }
+objc2-foundation-v02 = { package = "objc2-foundation", version = "0.2.2", features = [
+    "NSArray",
+    "NSDictionary",
+    "NSValue",
+    "NSThread",
+] }
 block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
@@ -115,6 +137,7 @@ objc2-metal = { version = "0.3.2", default-features = false, features = [
 
 # Win32 and Direct3D 11, for the editor on Windows.
 [target.'cfg(windows)'.dependencies]
+accesskit_windows = "0.35.3"
 windows = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",

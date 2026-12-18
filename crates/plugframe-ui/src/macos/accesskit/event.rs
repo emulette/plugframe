@@ -5,13 +5,13 @@
 
 use accesskit::{Live, Role};
 use accesskit_consumer::{FilterResult, FullNodeId, NodeRef, TreeChangeHandler};
-use hashbrown::HashSet;
-use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2_app_kit::*;
-use objc2_foundation::{NSMutableDictionary, NSNumber, NSString};
+use objc2_app_kit_v02::*;
+use objc2_foundation_v02::{NSMutableDictionary, NSNumber, NSString};
+use objc2_v05::runtime::{AnyObject, ProtocolObject};
+use std::collections::HashSet;
 use std::{collections::VecDeque, rc::Rc};
 
-use crate::{
+use super::{
     context::Context,
     filters::filter,
     node::{NodeWrapper, Value},
@@ -50,10 +50,13 @@ impl QueuedEvent {
                 notification,
             } => {
                 let platform_node = context.get_or_create_platform_node(node_id);
+                // SAFETY: the node is an accessibility element, and the notification one of AppKit's constant names.
                 unsafe { NSAccessibilityPostNotification(&platform_node, notification) };
             }
             Self::NodeDestroyed(node_id) => {
                 if let Some(platform_node) = context.remove_platform_node(node_id) {
+                    // SAFETY: the node is an accessibility element, and the notification AppKit's constant name for a
+                    // destroyed one.
                     unsafe {
                         NSAccessibilityPostNotification(
                             &platform_node,
@@ -79,6 +82,8 @@ impl QueuedEvent {
 
                 let mut user_info = NSMutableDictionary::<_, AnyObject>::new();
                 let text = NSString::from_str(&text);
+                // SAFETY: the key is AppKit's constant string for an announcement's text, which the dictionary copies;
+                // it retains the text.
                 unsafe {
                     user_info.setObject_forKey(
                         &*text,
@@ -86,6 +91,8 @@ impl QueuedEvent {
                     )
                 };
                 let priority = NSNumber::new_isize(priority.0);
+                // SAFETY: the key is AppKit's constant string for an announcement's priority; the dictionary retains
+                // the number.
                 unsafe {
                     user_info.setObject_forKey(
                         &*priority,
@@ -93,6 +100,8 @@ impl QueuedEvent {
                     )
                 };
 
+                // SAFETY: the window is alive, the notification AppKit's constant name for an announcement, and the
+                // user info holds the keys an announcement takes.
                 unsafe {
                     NSAccessibilityPostNotificationWithUserInfo(
                         &window,
@@ -133,6 +142,7 @@ impl QueuedEvents {
 pub(crate) fn focus_event(node_id: FullNodeId) -> QueuedEvent {
     QueuedEvent::Generic {
         node_id,
+        // SAFETY: the name is a constant string AppKit defines.
         notification: unsafe { NSAccessibilityFocusedUIElementChangedNotification },
     }
 }
@@ -186,6 +196,7 @@ impl EventGenerator {
             0,
             QueuedEvent::Generic {
                 node_id: id,
+                // SAFETY: the name is a constant string AppKit defines.
                 notification: unsafe { NSAccessibilityValueChangedNotification },
             },
         );
@@ -208,6 +219,7 @@ impl EventGenerator {
         }
         self.events.push(QueuedEvent::Generic {
             node_id: id,
+            // SAFETY: the name is a constant string AppKit defines.
             notification: unsafe { NSAccessibilitySelectedRowsChangedNotification },
         });
         self.selected_rows_changed.insert(id);
@@ -233,11 +245,11 @@ impl TreeChangeHandler for EventGenerator {
         if let Some(true) = node.is_selected() {
             self.enqueue_selected_rows_change_if_needed(node);
         }
-        if let Some(label) = NodeWrapper(node).label() {
-            if node.live() != Live::Off {
-                self.events
-                    .push(QueuedEvent::live_region_announcement(label, node.live()));
-            }
+        if let Some(label) = NodeWrapper(node).label()
+            && node.live() != Live::Off
+        {
+            self.events
+                .push(QueuedEvent::live_region_announcement(label, node.live()));
         }
     }
 
@@ -264,6 +276,7 @@ impl TreeChangeHandler for EventGenerator {
         if old_wrapper.title() != new_wrapper.title() {
             self.events.push(QueuedEvent::Generic {
                 node_id,
+                // SAFETY: the name is a constant string AppKit defines.
                 notification: unsafe { NSAccessibilityTitleChangedNotification },
             });
         }
@@ -278,12 +291,14 @@ impl TreeChangeHandler for EventGenerator {
                     0,
                     QueuedEvent::Generic {
                         node_id,
+                        // SAFETY: the name is a constant string AppKit defines.
                         notification: unsafe { NSAccessibilityValueChangedNotification },
                     },
                 );
             } else {
                 self.events.push(QueuedEvent::Generic {
                     node_id,
+                    // SAFETY: the name is a constant string AppKit defines.
                     notification: unsafe { NSAccessibilityValueChangedNotification },
                 });
             }
@@ -294,20 +309,20 @@ impl TreeChangeHandler for EventGenerator {
         {
             self.events.push(QueuedEvent::Generic {
                 node_id,
+                // SAFETY: the name is a constant string AppKit defines.
                 notification: unsafe { NSAccessibilitySelectedTextChangedNotification },
             });
         }
-        if let Some(new_label) = new_wrapper.label() {
-            if new_node.live() != Live::Off
-                && (Some(&new_label) != old_wrapper.label().as_ref()
-                    || new_node.live() != old_node.live()
-                    || old_filter_result != FilterResult::Include)
-            {
-                self.events.push(QueuedEvent::live_region_announcement(
-                    new_label,
-                    new_node.live(),
-                ));
-            }
+        if let Some(new_label) = new_wrapper.label()
+            && new_node.live() != Live::Off
+            && (Some(&new_label) != old_wrapper.label().as_ref()
+                || new_node.live() != old_node.live()
+                || old_filter_result != FilterResult::Include)
+        {
+            self.events.push(QueuedEvent::live_region_announcement(
+                new_label,
+                new_node.live(),
+            ));
         }
         if new_node.is_selected() != old_node.is_selected()
             || (old_filter_result != FilterResult::Include && new_node.is_selected() == Some(true))

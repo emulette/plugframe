@@ -1,7 +1,8 @@
 //! A plugin's editor drawn with egui: egui lays it out, the system's renderer draws it (Metal on macOS, Direct3D 11 on
 //! Windows), and baseview gives it a view in the host's window, or a window of its own, and its input. The editor can
 //! open windows beside it, and popups outside it that it draws with egui, as its own menus; the system's menus open
-//! over the host's windows, and its dialogs ask for files.
+//! over the host's windows, and its dialogs ask for files. Screen readers see the editor's widgets as egui describes
+//! them, and work them, once one asks for them (VoiceOver on macOS, Narrator on Windows).
 //!
 //! A plugin returns `plugframe_ui::editor(size, state, update)` from `Plugin::editor`; an app opens the same editor in a
 //! window of its own with `EguiEditor::run`. egui is not wrapped:
@@ -10,6 +11,7 @@
 
 #![warn(missing_docs)]
 
+mod accessibility;
 mod drawing;
 mod edges;
 mod editor;

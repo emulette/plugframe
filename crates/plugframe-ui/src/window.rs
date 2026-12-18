@@ -47,6 +47,7 @@ use egui::{
 use keyboard_types::{Key, KeyState, KeyboardEvent, NamedKey};
 use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits, panics};
 
+use crate::accessibility::Accessibility;
 use crate::drawing::{Drawing, Drawn, Framed, Pass};
 use crate::edges;
 use crate::errors;
@@ -443,6 +444,9 @@ struct EditorWindow<S> {
     /// The executable's icons an app's window shows, kept while it lives.
     #[cfg(windows)]
     _icons: Option<view::Icons>,
+    /// What screen readers see of the window; none where the platform's adapter could not take it. Before the input
+    /// method, as on Windows its procedure goes before the input method's, and is put back before.
+    accessibility: RefCell<Option<Accessibility>>,
     /// What the window does with its input method; none if the system refused it one.
     composer: Option<Rc<typing::Composer>>,
     /// The editor's waker, which wakes this window while it is open; none for a window beside the editor or a popup.
@@ -507,6 +511,7 @@ impl<S: 'static> EditorWindow<S> {
         let renderer = Renderer::new(&window)?;
         let input = Rc::new(RefCell::new(RawInput::default()));
         let composer = typing::take_text_input(&window, Rc::clone(&input));
+        let accessibility = Accessibility::new(&window);
         #[cfg(target_os = "macos")]
         if host_menus(&kind) {
             view::take_edit_shortcuts(&window);
@@ -548,6 +553,7 @@ impl<S: 'static> EditorWindow<S> {
             _timer: timer,
             #[cfg(windows)]
             _icons: icons,
+            accessibility: RefCell::new(accessibility),
             composer,
             waker,
         };
@@ -693,6 +699,9 @@ impl<S: 'static> EditorWindow<S> {
             .entry(ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(size.scale_factor as f32);
+        if let Some(accessibility) = &*self.accessibility.borrow() {
+            accessibility.before_frame(&self.egui, &mut input);
+        }
         {
             let mut shown = self.shown.borrow_mut();
             shown.clear();
@@ -721,7 +730,7 @@ impl<S: 'static> EditorWindow<S> {
             popups_closed: None,
             keys: false,
         };
-        let output = {
+        let mut output = {
             let mut content = self.content.borrow_mut();
             let content = &mut *content;
             if self.is_editor() {
@@ -807,6 +816,10 @@ impl<S: 'static> EditorWindow<S> {
             .viewport_output
             .get(&ViewportId::ROOT)
             .map(|viewport| viewport.repaint_delay);
+        let accesskit_update = output.platform_output.accesskit_update.take();
+        if let Some(accessibility) = self.accessibility.borrow_mut().as_mut() {
+            accessibility.after_frame(accesskit_update);
+        }
         for command in &output.platform_output.commands {
             if let egui::OutputCommand::CopyText(text) = command {
                 clipboard::set_text(text);
@@ -1464,6 +1477,9 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
             }
             Event::Window(WindowEvent::Focused) => {
                 self.input.borrow_mut().focused = true;
+                if let Some(accessibility) = self.accessibility.borrow_mut().as_mut() {
+                    accessibility.focus(true);
+                }
                 // A frame gives the keyboard back to the host's window if nothing of the editor takes the keys.
                 #[cfg(windows)]
                 if matches!(self.kind, Kind::Hosted { .. }) {
@@ -1473,6 +1489,9 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
             }
             Event::Window(WindowEvent::Unfocused) => {
                 self.input.borrow_mut().focused = false;
+                if let Some(accessibility) = self.accessibility.borrow_mut().as_mut() {
+                    accessibility.focus(false);
+                }
                 // The host has taken the keyboard back: the typing ends, and a click on a field starts it again.
                 #[cfg(windows)]
                 if matches!(self.kind, Kind::Hosted { .. }) {

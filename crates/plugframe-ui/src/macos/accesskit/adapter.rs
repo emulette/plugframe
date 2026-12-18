@@ -3,7 +3,7 @@
 // the LICENSE-APACHE file) or the MIT license (found in
 // the LICENSE-MIT file), at your option.
 
-use crate::{
+use super::{
     context::{ActionHandlerNoMut, ActionHandlerWrapper, Context},
     event::{EventGenerator, QueuedEvents, focus_event},
     filters::filter,
@@ -15,11 +15,11 @@ use accesskit::{
     TreeUpdate,
 };
 use accesskit_consumer::{FilterResult, Tree};
-use objc2::rc::{Id, WeakId};
-use objc2_app_kit::NSView;
-use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSPoint};
+use objc2_app_kit_v02::NSView;
+use objc2_foundation_v02::{MainThreadMarker, NSArray, NSObject, NSPoint};
+use objc2_v05::rc::{Id, WeakId};
 use std::fmt::{Debug, Formatter};
-use std::{ffi::c_void, ptr::null_mut, rc::Rc};
+use std::{ptr::null_mut, rc::Rc};
 
 const PLACEHOLDER_ROOT_ID: NodeId = NodeId(0);
 
@@ -78,22 +78,16 @@ pub struct Adapter {
 }
 
 impl Adapter {
-    /// Create a new macOS adapter. This function must be called on
-    /// the main thread.
+    /// Create a new macOS adapter for `view`, on the main thread.
     ///
     /// The action handler will always be called on the main thread.
-    ///
-    /// # Safety
-    ///
-    /// `view` must be a valid, unreleased pointer to an `NSView`.
-    pub unsafe fn new(
-        view: *mut c_void,
+    pub(crate) fn new(
+        view: &Id<NSView>,
         is_view_focused: bool,
         action_handler: impl 'static + ActionHandler,
+        mtm: MainThreadMarker,
     ) -> Self {
-        let view = unsafe { Id::retain(view as *mut NSView) }.unwrap();
-        let view = WeakId::from_id(&view);
-        let mtm = MainThreadMarker::new().unwrap();
+        let view = WeakId::from_id(view);
         let state = State::Inactive {
             view,
             is_view_focused,
@@ -252,11 +246,11 @@ impl Adapter {
         let context = self.get_or_init_context(activation_handler);
         let tree = context.tree.borrow();
         let state = tree.state();
-        if let Some(node) = state.focus() {
-            if can_be_focused(&node) {
-                return Id::autorelease_return(context.get_or_create_platform_node(node.id()))
-                    as *mut _;
-            }
+        if let Some(node) = state.focus()
+            && can_be_focused(&node)
+        {
+            return Id::autorelease_return(context.get_or_create_platform_node(node.id()))
+                as *mut _;
         }
         null_mut()
     }

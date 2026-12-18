@@ -7,6 +7,9 @@ pub(crate) const PANEL_ON_MAIN_THREAD: &str = "the editor opens panels on the ma
 pub(crate) const MENU_CLASS_NAME: &str = "the menu target's class name has no nul byte";
 pub(crate) const MENU_CLASS_REGISTERED: &str =
     "a menu target class that could not be registered again was registered before";
+pub(crate) const ACCESSIBILITY_CLASS: &str = "the runtime registers an accessibility class under a random name, with its state's instance variable";
+pub(crate) const ACCESSIBILITY_STATE: &str =
+    "an accessibility object is given its state as it is made";
 
 const NO_METAL: &str = "the editor could not set up Metal to draw with";
 pub(crate) const SHADERS_UNCOMPILED: &str = "Metal did not compile the editor's shaders";

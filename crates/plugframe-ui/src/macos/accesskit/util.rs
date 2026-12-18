@@ -5,10 +5,10 @@
 
 use accesskit::{Color, Point, Rect};
 use accesskit_consumer::{NodeRef, TextPosition, TextRange};
-use objc2::encode::{Encoding, RefEncode};
-use objc2::{msg_send, rc::Id, runtime::AnyObject};
-use objc2_app_kit::*;
-use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize};
+use objc2_app_kit_v02::*;
+use objc2_foundation_v02::{NSPoint, NSRange, NSRect, NSSize};
+use objc2_v05::encode::{Encoding, RefEncode};
+use objc2_v05::{msg_send, rc::Id, runtime::AnyObject};
 
 pub(crate) fn from_ns_range<'a>(node: &'a NodeRef<'a>, ns_range: NSRange) -> Option<TextRange<'a>> {
     let pos = node.text_position_from_global_utf16_index(ns_range.location)?;
@@ -90,11 +90,13 @@ struct CGColor {
     _private: [u8; 0],
 }
 
+// SAFETY: a `CGColorRef` is a pointer to an opaque struct named CGColor, as the encoding says.
 unsafe impl RefEncode for CGColor {
     const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGColor", &[]));
 }
 
 pub(crate) fn to_color_attribute(color: Color) -> Id<AnyObject> {
+    // SAFETY: each channel is within 0 to 1, as `color_channel_to_f64` gives it.
     let ns_color = unsafe {
         NSColor::colorWithSRGBRed_green_blue_alpha(
             color_channel_to_f64(color.red),
@@ -103,6 +105,9 @@ pub(crate) fn to_color_attribute(color: Color) -> Id<AnyObject> {
             color_channel_to_f64(color.alpha),
         )
     };
+    // SAFETY: NSColor's `CGColor` takes nothing and gives a `CGColorRef` that the color owns.
     let cg_color: *const CGColor = unsafe { msg_send![&ns_color, CGColor] };
+    // SAFETY: a `CGColorRef` is a Core Foundation object, which an Objective-C retain retains, from the color, still
+    // alive.
     unsafe { Id::retain(cg_color as *mut AnyObject).unwrap() }
 }

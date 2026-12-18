@@ -3,13 +3,13 @@
 // the LICENSE-APACHE file) or the MIT license (found in
 // the LICENSE-MIT file), at your option.
 
-use crate::node::PlatformNode;
+use super::node::PlatformNode;
 use accesskit::{ActionHandler, ActionRequest};
 use accesskit_consumer::{FullNodeId, Tree};
-use hashbrown::HashMap;
-use objc2::rc::{Id, WeakId};
-use objc2_app_kit::*;
-use objc2_foundation::MainThreadMarker;
+use objc2_app_kit_v02::*;
+use objc2_foundation_v02::MainThreadMarker;
+use objc2_v05::rc::{Id, WeakId};
+use std::collections::HashMap;
 use std::fmt::Debug;
 use std::{cell::RefCell, rc::Rc};
 
@@ -92,6 +92,8 @@ impl Drop for Context {
     fn drop(&mut self) {
         let platform_nodes = self.platform_nodes.borrow();
         for platform_node in platform_nodes.values() {
+            // SAFETY: the node is an accessibility element, and the notification AppKit's constant name for a destroyed
+            // one.
             unsafe {
                 NSAccessibilityPostNotification(
                     platform_node,
