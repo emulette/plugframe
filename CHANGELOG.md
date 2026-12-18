@@ -25,6 +25,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The glue's C ABI is `plugframe_glue_abi_17`, as it gained the host, the track, the scrub, the analysis's end and request, the head and the clip scan: the glue's C++ and Rust of one version go together, as before.
 - The templates' CI and start guides install plughost-cli 0.5.0, whose `check` measures `reset` on a fresh instance, edits each parameter in turn until a saved state restores one, and passes a continuous parameter that reads back on a grid as coarse as 128 steps, which plughost's changelog lists.
 
 ### Fixed
