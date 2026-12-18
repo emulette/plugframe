@@ -81,6 +81,8 @@ private:
 	static void PostMIDI(void* context, uint32_t offset, const uint8_t* data, size_t len);
 	/// Asks the host for the latency the parameters give, if it is not the one it has.
 	void RequestLatency();
+	/// Sets the processing up in the offline mode the host switched to, and tells the host the latency it then has.
+	void SwitchOffline(bool offline);
 	/// On the main thread, at each tick of the timer: tells the host the plugin's edits outside its editor, and what
 	/// it told.
 	void TellNotices();
@@ -128,6 +130,10 @@ private:
 	std::mutex mTrackLock;
 	std::string mTrackName;
 	std::atomic<bool> mTrackToTell{ false };
+	/// The offline mode the host switched the instance to off the main thread, for the timer to set the processing up
+	/// in: cPF_NoSwitch, or whether it is offline.
+	std::atomic<int> mOfflineToSwitch{ cPF_NoSwitch };
+	static constexpr int cPF_NoSwitch = -1;
 	/// The instance is the analysis AudioSuite plugin's, whose runs end in its analysis, and whose host processor sets
 	/// up any processing.
 	bool mAnalysis = false;

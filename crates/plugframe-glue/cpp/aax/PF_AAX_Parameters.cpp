@@ -233,7 +233,7 @@ AAX_IParameter* MakeParameter(const PfPlugin* plugin, uint32_t index, AAX_CParam
 /// Whether this is the thread the first data model's timer was made on, taken for the host's main thread, where the
 /// timers fire: the SDK does not say which thread makes and destroys a data model, which Pro Tools does on its main
 /// thread. The Rust side logs a timer started or stopped elsewhere.
-[[maybe_unused]] bool OnTimerThread()
+bool OnTimerThread()
 {
 	static const std::thread::id timerThread = std::this_thread::get_id();
 	return std::this_thread::get_id() == timerThread;
@@ -301,6 +301,9 @@ void PF_AAX_Parameters::TellNotices()
 		}
 		plugframe_set_track_name(mPlugin, name.c_str());
 	}
+	const int offline = mOfflineToSwitch.exchange(cPF_NoSwitch, std::memory_order_acq_rel);
+	if (offline != cPF_NoSwitch)
+		SwitchOffline(offline != 0);
 	const uint32_t notices = plugframe_take_notices(mPlugin);
 	if ((notices & PF_NOTICE_STATE) != 0)
 		mStateChanges.fetch_add(1, std::memory_order_relaxed);
@@ -356,8 +359,10 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 
 	// The host calls the data model on its main thread, where the timer that takes the plugin's notices runs: the
 	// latency's, which TimerWakeup's thread is not for, and the state's, which the count of changes gives. A timer made
-	// on another thread may never fire.
-	assert(OnTimerThread());
+	// on another thread may never fire. The first call, made here where asserts are off too, takes this thread for the
+	// main one.
+	[[maybe_unused]] const bool onTimerThread = OnTimerThread();
+	assert(onTimerThread);
 	mNotices = plugframe_timer_start(this, &PF_AAX_Parameters::Tick);
 	// The analysis AudioSuite plugin hands the clips it analyses to the plugin, and processes those it renders, through
 	// the host processor, which sets the processing up for each clip.
@@ -433,6 +438,12 @@ void PF_AAX_Parameters::PushValues()
 		                            plugframe_parameter_normalized(mPlugin, static_cast<uint32_t>(index)));
 }
 
+void PF_AAX_Parameters::SwitchOffline(bool offline)
+{
+	if (plugframe_switch_offline(mPlugin, offline) && mTellsLatency)
+		RequestLatency();
+}
+
 void PF_AAX_Parameters::RequestLatency()
 {
 	const auto latency = static_cast<int32_t>(plugframe_latency(mPlugin));
@@ -498,10 +509,18 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 		}
 		mTrackToTell.store(true, std::memory_order_release);
 	}
-	if (inNotificationType == AAX_eNotificationEvent_EnteringOfflineMode)
-		plugframe_set_offline(mPlugin, true);
-	else if (inNotificationType == AAX_eNotificationEvent_ExitingOfflineMode)
-		plugframe_set_offline(mPlugin, false);
+	// Commit, an offline bounce and Freeze process with the insert's instance, which the host does not set up again: the
+	// glue sets its processing up in the mode, whose latency the host takes before the first block. The processing is
+	// set up on the main thread, where the timer is.
+	if (inNotificationType == AAX_eNotificationEvent_EnteringOfflineMode ||
+	    inNotificationType == AAX_eNotificationEvent_ExitingOfflineMode)
+	{
+		const bool offline = inNotificationType == AAX_eNotificationEvent_EnteringOfflineMode;
+		if (OnTimerThread())
+			SwitchOffline(offline);
+		else
+			mOfflineToSwitch.store(offline ? 1 : 0, std::memory_order_release);
+	}
 	// The chunks a .tfx preset gives come next. Pasted settings, a duplicated track and an undo come without a word, as
 	// a session's chunks do: the word is for the next chunk of plugframe's alone.
 	// A .tfx preset without plugframe's chunk, as one saved before the plugin was plugframe's, leaves the word unused: a

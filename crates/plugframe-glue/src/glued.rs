@@ -52,6 +52,12 @@ pub(crate) trait Glued {
     fn restart(&self) -> bool;
     /// Processes offline from now, or in real time again.
     fn set_offline(&self, offline: bool);
+    /// On the host's main thread, for an insert's instance, which the host switches to offline processing and back
+    /// without setting it up again: processes offline from now, or in real time again, and sets the processing up again
+    /// in that mode with the same buses and blocks, so that the set-up's latency is the mode's; whether it did. It does
+    /// not for an AudioSuite instance, where the mode is already `offline`'s, or before processing is set up, which then
+    /// takes the mode.
+    fn switch_offline(&self, offline: bool) -> bool;
     /// Tells the plugin the track the host has the instance on.
     fn set_track(&self, track: &Track);
     /// Tells the plugin what the instance is to its host; an AudioSuite one processes offline, without playback, from
@@ -245,6 +251,22 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn set_offline(&self, offline: bool) {
         self.offline.store(offline, Ordering::Release);
+    }
+
+    fn switch_offline(&self, offline: bool) -> bool {
+        if self.audiosuite.load(Ordering::Acquire)
+            || self.offline.swap(offline, Ordering::AcqRel) == offline
+        {
+            return false;
+        }
+        let Some(processing) = self.instance.prepared().processing else {
+            return false;
+        };
+        self.instance.set_up(Processing {
+            mode: self.mode(),
+            ..processing
+        });
+        self.restart()
     }
 
     fn set_track(&self, track: &Track) {

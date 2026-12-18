@@ -410,6 +410,23 @@ pub unsafe extern "C" fn plugframe_set_offline(plugin: *const PfPlugin, offline:
     });
 }
 
+/// On the host's main thread, for an insert's instance, which the host switches to offline processing and back
+/// without setting it up again: processes offline from now, or in real time again, as `offline` says, and sets the
+/// processing up again in that mode with the same buses and blocks, so that the latency is the mode's; whether it did,
+/// after which the glue tells the host the latency. It does not for an AudioSuite instance, where the mode is already
+/// `offline`'s, or before processing is set up, which then takes the mode.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub unsafe extern "C" fn plugframe_switch_offline(plugin: *const PfPlugin, offline: bool) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.switch_offline(offline)
+    })
+}
+
 /// Tells the plugin the name of the track the host has the instance on, as UTF-8 up to its nul; null for a track the
 /// host gives no name. On the host's main thread.
 ///
@@ -1851,6 +1868,91 @@ pub(crate) mod tests {
             assert!(plugframe_update_latency(plugin));
             assert_eq!(plugframe_latency(plugin), 20);
             assert!(!plugframe_update_latency(plugin));
+            plugframe_free(plugin);
+        }
+    }
+
+    /// A plugin with a latency offline alone, as a leveler that looks further ahead where it need not keep up.
+    struct Offline;
+
+    /// `Offline`'s latency, offline.
+    const OFFLINE_LATENCY: u32 = 480;
+
+    impl Plugin for Offline {
+        const NAME: &'static str = "Offline";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        type Processor = Delaying;
+
+        fn new() -> Self {
+            Offline
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Delaying, PluginError> {
+            Ok(Delaying)
+        }
+
+        fn latency(&self, setup: &Setup, _parameters: &Parameters) -> u32 {
+            match setup.mode {
+                plugframe::ProcessMode::Offline => OFFLINE_LATENCY,
+                _ => 0,
+            }
+        }
+    }
+
+    #[test]
+    fn an_insert_switched_offline_is_set_up_again_in_that_mode() {
+        // SAFETY: the format is a nul-terminated string; each instance is freed below and used only before.
+        unsafe {
+            let plugin = new::<Offline>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                mono(),
+                mono(),
+                PF_LAYOUT_NONE,
+                64
+            ));
+            assert_eq!(plugframe_latency(plugin), 0);
+            assert!(plugframe_switch_offline(plugin, true));
+            assert_eq!(plugframe_latency(plugin), OFFLINE_LATENCY);
+            assert!(!plugframe_switch_offline(plugin, true), "already offline");
+            assert!(plugframe_switch_offline(plugin, false));
+            assert_eq!(plugframe_latency(plugin), 0);
+            plugframe_free(plugin);
+
+            // Before processing is set up, the set-up takes the mode.
+            let plugin = new::<Offline>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(!plugframe_switch_offline(plugin, true));
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                mono(),
+                mono(),
+                PF_LAYOUT_NONE,
+                64
+            ));
+            assert_eq!(plugframe_latency(plugin), OFFLINE_LATENCY);
+            plugframe_free(plugin);
+
+            // An AudioSuite instance renders offline whatever the host says.
+            let plugin = new::<Offline>(c"test".as_ptr(), PF_KIND_EFFECT);
+            plugframe_set_role(plugin, PF_ROLE_AUDIOSUITE);
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                mono(),
+                mono(),
+                PF_LAYOUT_NONE,
+                64
+            ));
+            assert!(!plugframe_switch_offline(plugin, false));
+            assert_eq!(plugframe_latency(plugin), OFFLINE_LATENCY);
             plugframe_free(plugin);
         }
     }

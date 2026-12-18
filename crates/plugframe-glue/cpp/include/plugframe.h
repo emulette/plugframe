@@ -284,6 +284,12 @@ bool plugframe_restart(const PfPlugin* plugin);
 /// Clears what the processor holds of the audio, keeping its set-up; on any thread, allocating nothing.
 void plugframe_reset(const PfPlugin* plugin);
 void plugframe_set_offline(const PfPlugin* plugin, bool offline);
+/// On the host's main thread, for an insert's instance, which the host switches to offline processing and back without
+/// setting it up again: processes offline from now, or in real time again, and sets the processing up again in that
+/// mode with the same buses and blocks, so that the latency is the mode's; whether it did, after which the glue tells
+/// the host the latency. It does not for an AudioSuite instance, where the mode is already so, or before processing is
+/// set up, which then takes the mode.
+bool plugframe_switch_offline(const PfPlugin* plugin, bool offline);
 /// Tells the plugin the name of the track the host has the instance on, as UTF-8; null for a track the host gives no
 /// name. On the host's main thread.
 void plugframe_set_track_name(const PfPlugin* plugin, const char* name);
