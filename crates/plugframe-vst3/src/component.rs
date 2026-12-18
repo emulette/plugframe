@@ -17,19 +17,20 @@ use plugframe::panics;
 use plugframe::wrapper::{
     Active, AudioSlot, Instance, MAX_AUX, MainTimer, NOTICE_PERIOD, Restored, Shape,
 };
-use plugframe::{AuxBus, HostEdits, Layout, Notice, Plugin, Preset};
+use plugframe::{AuxBus, Host, HostEdits, Layout, Notice, Plugin, Preset};
 use vst3::Steinberg::Vst::ChannelContext::IInfoListener;
 use vst3::Steinberg::Vst::RestartFlags_::{kLatencyChanged, kParamValuesChanged};
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
     IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
-    IComponentTrait, IEditController, IMidiMapping, INoteExpressionController,
-    INoteExpressionPhysicalUIMapping, IParameterFunctionName, IProcessContextRequirements,
-    IUnitInfo, IoMode, IoModes_, MediaType, MediaTypes_, RoutingInfo,
+    IComponentTrait, IEditController, IHostApplication, IHostApplicationTrait, IMidiMapping,
+    INoteExpressionController, INoteExpressionPhysicalUIMapping, IParameterFunctionName,
+    IProcessContextRequirements, IUnitInfo, IoMode, IoModes_, MediaType, MediaTypes_, RoutingInfo,
+    String128,
 };
 use vst3::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, kInternalError, kInvalidArgument,
-    kNotImplemented, kResultFalse, kResultOk, tresult,
+    kNotImplemented, kResultFalse, kResultOk, kResultTrue, tresult,
 };
 use vst3::com_scrape_types::{Guid, InterfaceList, MakeHeader, Wrapper};
 use vst3::{Class, ComPtr, ComRef, Interface};
@@ -503,8 +504,21 @@ impl<P: Vst3Plugin> Component<P> {
 
 impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
     /// On the host's UI thread, as the SDK calls it.
-    unsafe fn initialize(&self, _context: *mut FUnknown) -> tresult {
+    unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {
         panics::caught(kInternalError, || {
+            // SAFETY: the host passes its live context, or null.
+            if let Some(context) = unsafe { ComRef::from_raw(context) }
+                && let Some(application) = context.cast::<IHostApplication>()
+            {
+                let mut name: String128 = [0; 128];
+                // SAFETY: the host's application is alive for the call, and the name writable.
+                let result = unsafe { application.getName(&mut name) };
+                if result == kResultOk || result == kResultTrue {
+                    let mut host = Host::default();
+                    host.name = Some(strings::read_utf16(&name));
+                    self.shared.instance.plugin.set_host(&host);
+                }
+            }
             let shared = Arc::clone(&self.shared);
             let timer = MainTimer::start(NOTICE_PERIOD, Box::new(move || shared.tell_notices()));
             if timer.is_none() {
@@ -719,8 +733,9 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::OnceLock;
+    use std::ptr;
     use std::sync::atomic::{AtomicI32, AtomicU32};
+    use std::sync::{Mutex, OnceLock};
 
     use plugframe::{
         HostNotifier, Parameter, ParameterEdits, Parameters, PluginError, Range, Setup, StateKind,
@@ -1252,5 +1267,93 @@ mod tests {
         assert_eq!(component.shared.program(), None);
         component.shared.preset_applied(&Remote::PRESETS[1]);
         assert_eq!(component.shared.program(), Some(1));
+    }
+
+    /// A host application of a name.
+    struct Application(&'static str);
+
+    impl Class for Application {
+        type Interfaces = (IHostApplication,);
+    }
+
+    impl IHostApplicationTrait for Application {
+        unsafe fn getName(&self, name: *mut String128) -> tresult {
+            // SAFETY: the plugin passes a writable name.
+            strings::copy_utf16(self.0, unsafe { &mut *name });
+            kResultOk
+        }
+
+        unsafe fn createInstance(
+            &self,
+            _cid: *mut TUID,
+            _iid: *mut TUID,
+            _obj: *mut *mut std::ffi::c_void,
+        ) -> tresult {
+            kNotImplemented
+        }
+    }
+
+    /// Notes each host it is told.
+    struct Hosted(Mutex<Vec<Host>>);
+
+    impl Plugin for Hosted {
+        const NAME: &'static str = "Hosted";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &GAIN;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Hosted(Mutex::default())
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn set_host(&self, host: &Host) {
+            self.0.lock().expect(errors::TEST_PANICS).push(host.clone());
+        }
+    }
+
+    impl Vst3Plugin for Hosted {
+        const CLASS_ID: [u32; 4] = [1, 2, 3, 4];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    #[test]
+    fn the_plugin_is_told_the_host_application_s_name_as_it_is_initialized() {
+        let application = ComWrapper::new(Application("Cubase"))
+            .to_com_ptr::<FUnknown>()
+            .expect(errors::TEST_PANICS);
+        for context in [application.as_ptr(), ptr::null_mut()] {
+            let component = Component::<Hosted>::new();
+            // SAFETY: the context is alive for the calls, or null.
+            unsafe {
+                assert_eq!(component.initialize(context), kResultOk);
+                assert_eq!(component.terminate(), kResultOk);
+            }
+            let told = component
+                .shared
+                .instance
+                .plugin
+                .0
+                .lock()
+                .expect(errors::TEST_PANICS)
+                .clone();
+            let names: Vec<_> = told
+                .iter()
+                .map(|host| (host.name.clone(), host.version.clone()))
+                .collect();
+            if context.is_null() {
+                assert_eq!(names, [], "a host that gives no context");
+            } else {
+                assert_eq!(names, [(Some("Cubase".to_owned()), None)]);
+            }
+        }
     }
 }

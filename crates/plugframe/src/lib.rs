@@ -28,6 +28,7 @@ mod edits;
 mod errors;
 mod event;
 mod hashes;
+mod host;
 mod layout;
 pub mod logging;
 mod meter;
@@ -58,6 +59,7 @@ pub use event::{
     Event, EventBuffer, Events, EventsIter, Expression, MAX_BLOCK_EVENTS, MAX_BLOCK_SYSEX, Message,
     Note, NoteExpression,
 };
+pub use host::Host;
 pub use layout::{AuxBus, Buses, Layout, Speaker};
 pub use meter::{Meter, MeterKind};
 pub use notifier::{HostNotifier, Notice};

@@ -52,6 +52,7 @@ use crate::bypass::{Bypassable, spans};
 use crate::editor::{EditorContext, HostEdits, NoHost};
 use crate::errors;
 use crate::event::{Event, EventBuffer, Events};
+use crate::host::Host;
 use crate::layout::{Buses, Layout};
 use crate::notifier::Notice;
 use crate::parameters::Parameters;
@@ -264,6 +265,12 @@ impl<P: Plugin> TestHost<P> {
     /// Cubase's Direct Offline Processing gives it. Not one until then.
     pub fn with_offline_edit(self, offline_edit: bool) -> Self {
         self.instance.set_offline_edit(offline_edit);
+        self
+    }
+
+    /// The instance told it runs in `host` (`Plugin::set_host`), as a format tells it once it knows.
+    pub fn with_host_info(self, host: &Host) -> Self {
+        self.instance.plugin.set_host(host);
         self
     }
 

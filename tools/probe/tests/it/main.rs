@@ -135,8 +135,8 @@ const TESTS: &[Test] = &[
         probe::a_taper_s_ends_read_as_negative_infinity_and_its_label_in_every_format,
     ),
     (
-        "a_project_keeps_the_mode_and_transport_the_processor_last_saw",
-        probe::a_project_keeps_the_mode_and_transport_the_processor_last_saw,
+        "a_project_keeps_the_mode_transport_and_host_the_processor_last_saw",
+        probe::a_project_keeps_the_mode_transport_and_host_the_processor_last_saw,
     ),
 ];
 

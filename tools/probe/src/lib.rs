@@ -33,9 +33,9 @@ use seen::Seen;
 pub use seen::SeenRecord;
 
 use plugframe::{
-    Analysis, Automation, AuxBus, Block, Editor, EditorContext, Function, HostNotifier, Layout,
-    Meter, MeterKind, Notice, Param, Parameter, Parameters, Plugin, PluginError, Preset, Processor,
-    Range, Segment, Setup, Smoothed, Speaker, StateKind, Tail, Taper, Track,
+    Analysis, Automation, AuxBus, Block, Editor, EditorContext, Function, Host, HostNotifier,
+    Layout, Meter, MeterKind, Notice, Param, Parameter, Parameters, Plugin, PluginError, Preset,
+    Processor, Range, Segment, Setup, Smoothed, Speaker, StateKind, Tail, Taper, Track,
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
@@ -350,6 +350,12 @@ impl Plugin for Probe {
             track.color,
             track.kind
         );
+    }
+
+    /// Notes the host, which the editor shows and a project's state keeps, and logs it.
+    fn set_host(&self, host: &Host) {
+        self.seen.told_host(host);
+        log::info!("host told: {:?}, version {:?}", host.name, host.version);
     }
 
     fn set_host_notifier(&self, notifier: HostNotifier) {
@@ -834,15 +840,23 @@ mod tests {
     }
 
     #[test]
-    fn a_project_keeps_the_track_the_restore_s_kind_and_the_blocks_that_started_over() {
+    fn a_project_keeps_the_track_the_host_the_restore_s_kind_and_the_blocks_that_started_over() {
+        let nothing = seen_in(&Probe::new().save(StateKind::Project)).expect(errors::TEST_RECORD);
+        assert_eq!(
+            (
+                nothing.track,
+                nothing.host,
+                nothing.restored,
+                nothing.starts_over
+            ),
+            (None, None, None, 0)
+        );
+        let mut told = Host::default();
+        told.name = Some("Cubase".to_owned());
         let host = TestHost::<Probe>::new()
             .with_layout(Layout::Mono)
-            .with_offline_edit(true);
-        let nothing = seen_in(&host.plugin().save(StateKind::Project)).expect(errors::TEST_RECORD);
-        assert_eq!(
-            (nothing.track, nothing.restored, nothing.starts_over),
-            (None, None, 0)
-        );
+            .with_offline_edit(true)
+            .with_host_info(&told);
         let mut track = Track::default();
         track.name = Some("Vocal 한".to_owned());
         track.color = Some([1, 2, 3, 255]);
@@ -854,6 +868,7 @@ mod tests {
         played(&host, &[], 128);
         let seen = seen_in(&host.plugin().save(StateKind::Project)).expect(errors::TEST_RECORD);
         assert_eq!(seen.track, Some(track));
+        assert_eq!(seen.host, Some(told));
         assert_eq!(seen.restored, Some(StateKind::Preset));
         assert_eq!(seen.starts_over, 1);
         assert!(seen.offline_edit);

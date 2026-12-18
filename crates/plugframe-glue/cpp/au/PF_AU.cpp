@@ -282,6 +282,15 @@ std::string Utf8(CFStringRef text)
 	return utf8.data();
 }
 
+/// `version`, a host's, as its numbers joined by dots: "13.0.1" for Logic's 0x13018000. Its first number is two
+/// binary-coded decimal digits, and its second and third a digit each; the stage and the revision are left out.
+std::string VersionText(AUNumVersion version)
+{
+	const unsigned major = (version.majorRev >> 4) * 10U + (version.majorRev & 0xFU);
+	return std::to_string(major) + "." + std::to_string(version.minorAndBugRev >> 4) + "." +
+	       std::to_string(version.minorAndBugRev & 0xFU);
+}
+
 } // namespace
 
 AUSDK_BEGIN_NO_RT_WARNINGS
@@ -681,6 +690,12 @@ public:
 					outDataSize = sizeof(CFPropertyListRef);
 					outWritable = true;
 					return noErr;
+				// The host's bundle identifier and version, which Logic sets as it makes the unit and other hosts leave
+				// unset.
+				case kAudioUnitProperty_AUHostIdentifier:
+					outDataSize = sizeof(AUHostIdentifier);
+					outWritable = true;
+					return noErr;
 				case kAudioUnitProperty_CocoaUI:
 					// A host that finds the property opens a view, which a plugin without an editor leaves empty.
 					if (!plugframe_has_editor(mPlugin))
@@ -844,6 +859,21 @@ public:
 		plugframe_set_track_name(mPlugin, name ? name->c_str() : nullptr);
 	}
 
+	/// Tells the plugin the host the host identified last, where it is yet to be told of it; on the main thread.
+	void TellHost()
+	{
+		if (!mHostToTell.exchange(false, std::memory_order_acq_rel))
+			return;
+		std::optional<std::string> name;
+		std::string version;
+		{
+			const std::lock_guard<std::mutex> held(mHostLock);
+			name = mHostName;
+			version = mHostVersion;
+		}
+		plugframe_set_host(mPlugin, name ? name->c_str() : nullptr, version.c_str());
+	}
+
 	OSStatus SetProperty(AudioUnitPropertyID inID, AudioUnitScope inScope, AudioUnitElement inElement,
 	                     const void* inData, UInt32 inDataSize) override
 	{
@@ -864,6 +894,22 @@ public:
 			CFPropertyListRef classInfo = nullptr;
 			std::memcpy(&classInfo, inData, sizeof(classInfo));
 			return RestoreState(classInfo);
+		}
+		if (inScope == kAudioUnitScope_Global && inID == kAudioUnitProperty_AUHostIdentifier)
+		{
+			if (inDataSize < sizeof(AUHostIdentifier))
+				return kAudioUnitErr_InvalidPropertyValue;
+			AUHostIdentifier identifier{};
+			std::memcpy(&identifier, inData, sizeof(identifier));
+			{
+				const std::lock_guard<std::mutex> held(mHostLock);
+				mHostName = identifier.hostName ? std::optional<std::string>(Utf8(identifier.hostName)) : std::nullopt;
+				mHostVersion = VersionText(identifier.hostVersion);
+			}
+			mHostToTell.store(true, std::memory_order_release);
+			if (pthread_main_np() != 0)
+				TellHost();
+			return noErr;
 		}
 		// The bypass is set here rather than by the effect base, which resets the unit as the bypass ends and which a
 		// music device does not have: plugframe's processor runs while bypassed, so that it is ready, with its audio,
@@ -1414,6 +1460,7 @@ private:
 		if (notices.owner != this)
 			return;
 		TellTrack();
+		TellHost();
 		std::array<AudioUnitPropertyID, 4> changed{};
 		size_t count = 0;
 		PropertyListeners listeners;
@@ -1717,6 +1764,11 @@ private:
 	std::mutex mTrackLock;
 	std::optional<std::string> mTrackName;
 	std::atomic<bool> mTrackToTell{ false };
+	/// The host's bundle identifier and version the host set last, and whether the plugin is yet to be told of them.
+	std::mutex mHostLock;
+	std::optional<std::string> mHostName;
+	std::string mHostVersion;
+	std::atomic<bool> mHostToTell{ false };
 	/// The plugin told of a changed state that the host is yet to be told of; under the work lock.
 	bool mStateToTell{ false };
 	/// Processing is set up, from a set-up the plugin took to the cleanup; under the work lock.

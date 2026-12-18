@@ -432,6 +432,14 @@ fn report(shown: &Shown) -> Vec<String> {
             track.slot
         ));
     }
+    lines.push(match seen.host() {
+        Some(host) => format!(
+            "Host: {}, version {}",
+            host.name.as_deref().unwrap_or("no name"),
+            host.version.as_deref().unwrap_or("none")
+        ),
+        None => "Host: none told".to_owned(),
+    });
     lines.push(match seen.last_restored() {
         Some(kind) => format!("Last state taken back: {kind:?}"),
         None => "No state taken back".to_owned(),

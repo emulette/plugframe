@@ -364,6 +364,10 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	[[maybe_unused]] const bool onTimerThread = OnTimerThread();
 	assert(onTimerThread);
 	mNotices = plugframe_timer_start(this, &PF_AAX_Parameters::Tick);
+	// The host's name, its version within it, as Pro Tools gives it: "Pro Tools Ultimate 26.4.0.175".
+	AAX_CString hostName;
+	if (Controller()->GetHostName(&hostName) == AAX_SUCCESS)
+		plugframe_set_host(mPlugin, hostName.Get(), nullptr);
 	// The analysis AudioSuite plugin hands the clips it analyses to the plugin, and processes those it renders, through
 	// the host processor, which sets the processing up for each clip.
 	// The plugin's edits outside its editor reach the parameters just added, as the editor's do; it gets their context

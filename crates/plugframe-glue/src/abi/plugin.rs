@@ -15,8 +15,8 @@ use plugframe::wrapper::{
     from_midi,
 };
 use plugframe::{
-    AuxBus, Buses, Editor, Event, FrameRate, Message, Notice, Role, StateKind, Tail, TimeSignature,
-    Timecode, Track, Transport, logging, panics,
+    AuxBus, Buses, Editor, Event, FrameRate, Host, Message, Notice, Role, StateKind, Tail,
+    TimeSignature, Timecode, Track, Transport, logging, panics,
 };
 
 use super::layout::{self, PF_LAYOUT_NONE};
@@ -437,14 +437,48 @@ pub unsafe extern "C" fn plugframe_switch_offline(plugin: *const PfPlugin, offli
 pub unsafe extern "C" fn plugframe_set_track_name(plugin: *const PfPlugin, name: *const c_char) {
     panics::caught((), || {
         let mut track = Track::default();
-        track.name = (!name.is_null()).then(|| {
-            // SAFETY: the caller passes null, checked above, or a nul-terminated name.
-            unsafe { CStr::from_ptr(name) }
-                .to_string_lossy()
-                .into_owned()
-        });
+        // SAFETY: the caller passes null or a nul-terminated name.
+        track.name = unsafe { text_or_none(name) };
         // SAFETY: the caller passes a live instance.
         unsafe { glued(plugin) }.set_track(&track);
+    });
+}
+
+/// The text of `text`, UTF-8 up to its nul, or none for null.
+///
+/// # Safety
+///
+/// `text` is null or a nul-terminated string.
+unsafe fn text_or_none(text: *const c_char) -> Option<String> {
+    (!text.is_null()).then(|| {
+        // SAFETY: the caller passes null, checked above, or a nul-terminated string.
+        unsafe { CStr::from_ptr(text) }
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
+/// Tells the plugin the host it runs in, its name and version as UTF-8 up to their nuls, each null where the host
+/// does not tell it. On the host's main thread.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`, and `name` and `version` each null or a nul-terminated string.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub unsafe extern "C" fn plugframe_set_host(
+    plugin: *const PfPlugin,
+    name: *const c_char,
+    version: *const c_char,
+) {
+    panics::caught((), || {
+        let mut host = Host::default();
+        // SAFETY: the caller passes null or nul-terminated strings.
+        unsafe {
+            host.name = text_or_none(name);
+            host.version = text_or_none(version);
+        }
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.set_host(&host);
     });
 }
 
@@ -1440,7 +1474,10 @@ pub(crate) mod tests {
     /// The names of the tracks `Tracked` was told, in order.
     static TRACK_NAMES: std::sync::Mutex<Vec<Option<String>>> = std::sync::Mutex::new(Vec::new());
 
-    /// Notes the name of each track it is told.
+    /// The hosts `Tracked` was told, in order.
+    static HOSTS: std::sync::Mutex<Vec<Host>> = std::sync::Mutex::new(Vec::new());
+
+    /// Notes the name of each track, and each host, it is told.
     struct Tracked;
 
     impl Plugin for Tracked {
@@ -1467,6 +1504,12 @@ pub(crate) mod tests {
                 names.push(track.name.clone());
             }
         }
+
+        fn set_host(&self, host: &Host) {
+            if let Ok(mut hosts) = HOSTS.lock() {
+                hosts.push(host.clone());
+            }
+        }
     }
 
     #[test]
@@ -1481,6 +1524,40 @@ pub(crate) mod tests {
         assert_eq!(
             *TRACK_NAMES.lock().expect(crate::errors::TEST_PANICKED),
             [Some("Vocals".to_owned()), None]
+        );
+    }
+
+    #[test]
+    fn a_host_s_name_and_version_reach_the_plugin_and_null_tells_none() {
+        // SAFETY: the format, the name and the version are nul-terminated strings; the instance is freed below and used
+        // only before.
+        unsafe {
+            let plugin = new::<Tracked>(c"test".as_ptr(), PF_KIND_EFFECT);
+            plugframe_set_host(plugin, c"com.apple.logic.pro".as_ptr(), c"13.0.1".as_ptr());
+            plugframe_set_host(
+                plugin,
+                c"Pro Tools Ultimate 26.4.0.175".as_ptr(),
+                ptr::null(),
+            );
+            plugframe_set_host(plugin, ptr::null(), ptr::null());
+            plugframe_free(plugin);
+        }
+        let hosts: Vec<_> = HOSTS
+            .lock()
+            .expect(crate::errors::TEST_PANICKED)
+            .iter()
+            .map(|host| (host.name.clone(), host.version.clone()))
+            .collect();
+        assert_eq!(
+            hosts,
+            [
+                (
+                    Some("com.apple.logic.pro".to_owned()),
+                    Some("13.0.1".to_owned())
+                ),
+                (Some("Pro Tools Ultimate 26.4.0.175".to_owned()), None),
+                (None, None),
+            ]
         );
     }
 

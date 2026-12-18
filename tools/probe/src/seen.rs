@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use plugframe::{
-    Block, Layout, ProcessMode, Setup, StateKind, TimeSignature, Timecode, Track, TrackKind,
+    Block, Host, Layout, ProcessMode, Setup, StateKind, TimeSignature, Timecode, Track, TrackKind,
     Transport,
 };
 
@@ -74,6 +74,8 @@ pub struct Seen {
     restored: AtomicU8,
     /// The track the host last told; `None` before it told one.
     track: Mutex<Option<Track>>,
+    /// The host the format last told; `None` before it told one.
+    host: Mutex<Option<Host>>,
 }
 
 /// What a project's state keeps of `Seen`, as `Seen::record` writes it and `SeenRecord::read` reads it.
@@ -93,6 +95,8 @@ pub struct SeenRecord {
     pub track: Option<Track>,
     /// Whether the processor was made for an offline edit.
     pub offline_edit: bool,
+    /// The host the format last told.
+    pub host: Option<Host>,
 }
 
 /// `mode` as a byte: 1 for real time, 2 for prefetch, 3 for offline; 0 before a processor was made, and for a mode the
@@ -206,6 +210,15 @@ impl SeenRecord {
             }
         };
         let offline_edit = reader.byte()? != 0;
+        let host = match reader.byte()? {
+            0 => None,
+            _ => {
+                let mut host = Host::default();
+                host.name = reader.text()?;
+                host.version = reader.text()?;
+                Some(host)
+            }
+        };
         Some(Self {
             mode,
             playing,
@@ -214,6 +227,7 @@ impl SeenRecord {
             restored,
             track,
             offline_edit,
+            host,
         })
     }
 }
@@ -247,6 +261,7 @@ impl Default for Seen {
             starts_over: AtomicU32::new(0),
             restored: AtomicU8::new(0),
             track: Mutex::new(None),
+            host: Mutex::new(None),
         }
     }
 }
@@ -378,6 +393,18 @@ impl Seen {
         }
     }
 
+    /// Notes, on the main thread, the host the format told.
+    pub fn told_host(&self, host: &Host) {
+        if let Ok(mut told) = self.host.lock() {
+            *told = Some(host.clone());
+        }
+    }
+
+    /// The host the format last told.
+    pub fn host(&self) -> Option<Host> {
+        self.host.lock().ok().and_then(|host| host.clone())
+    }
+
     /// Notes, on the main thread, the kind of a state taken back.
     pub fn restored(&self, kind: StateKind) {
         self.restored.store(kind_byte(kind), Ordering::Relaxed);
@@ -406,8 +433,8 @@ impl Seen {
     /// (1) or not (0), the last block's position (`i64::MIN` for none), how many blocks started over, the kind of the
     /// last state taken back as `kind_byte` gives it, then 0 for no track, or 1 and the track's name (its length, all
     /// lengths two bytes, `u16::MAX` for none, at most `TEXT_BYTES_MAX` bytes kept), 0 for no colour or 1 and its four bytes, and its kind, as
-    /// `track_kind_byte` gives it, then whether the processor was made for an offline edit (1) or not (0). Numbers are
-    /// little-endian.
+    /// `track_kind_byte` gives it, then whether the processor was made for an offline edit (1) or not (0), then 0 for no
+    /// host, or 1 and the host's name and version, as the track's name. Numbers are little-endian.
     pub fn record(&self) -> Vec<u8> {
         let mut bytes = vec![
             self.mode.load(Ordering::Relaxed),
@@ -432,6 +459,14 @@ impl Seen {
             }
         }
         bytes.push(u8::from(self.offline_edit.load(Ordering::Relaxed)));
+        match self.host() {
+            None => bytes.push(0),
+            Some(host) => {
+                bytes.push(1);
+                write_text(&mut bytes, host.name.as_deref());
+                write_text(&mut bytes, host.version.as_deref());
+            }
+        }
         bytes
     }
 

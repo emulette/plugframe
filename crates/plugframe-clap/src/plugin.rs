@@ -33,7 +33,7 @@ use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
 use clack_plugin::plugin::features;
 use clack_plugin::plugin::{Plugin, PluginDescriptor, PluginError, PluginMainThread, PluginShared};
 use plugframe::wrapper::{Instance, Kind, MAX_AUX, Shape};
-use plugframe::{Layout, Notice, ProcessMode, logging};
+use plugframe::{Host, Layout, Notice, ProcessMode, logging, panics};
 
 use crate::ClapPlugin;
 use crate::edits::{Edits, Queued};
@@ -164,6 +164,13 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             track_info,
             gui: Gui::default(),
         };
+        let info = host.info();
+        let mut told = Host::default();
+        told.name = info.name().map(|name| name.to_string_lossy().into_owned());
+        told.version = info
+            .version()
+            .map(|version| version.to_string_lossy().into_owned());
+        panics::caught((), || shared.instance.plugin.set_host(&told));
         main_thread.tell_track();
         Ok(main_thread)
     }
@@ -505,5 +512,72 @@ mod tests {
         assert_eq!(feature_list::<Synth>(), [INSTRUMENT, STEREO, SURROUND]);
         assert_eq!(feature_list::<Arpeggiator>(), [NOTE_EFFECT]);
         assert_eq!(feature_list::<Field>(), [AUDIO_EFFECT, STEREO, AMBISONIC]);
+    }
+
+    /// Notes each host it is told.
+    struct Hosted(std::sync::Mutex<Vec<Host>>);
+
+    impl plugframe::Plugin for Hosted {
+        const NAME: &'static str = "Hosted";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Hosted(std::sync::Mutex::default())
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, plugframe::PluginError> {
+            Ok(Passing)
+        }
+
+        fn set_host(&self, host: &Host) {
+            self.0
+                .lock()
+                .expect(crate::errors::TEST_PANICS)
+                .push(host.clone());
+        }
+    }
+
+    impl ClapPlugin for Hosted {
+        const ID: &'static str = "dev.plugframe.test.hosted";
+        const DESCRIPTION: &'static str = "";
+        const FEATURES: &'static [&'static CStr] = &[];
+    }
+
+    #[test]
+    fn the_plugin_is_told_the_host_s_name_and_version_as_it_is_made() {
+        static NAMED: clap_host = clap_host {
+            name: c"Bitwig Studio".as_ptr(),
+            version: c"6.1.10".as_ptr(),
+            ..BARE_HOST
+        };
+        let raw = NonNull::from(&NAMED);
+        // SAFETY: the host is a static, valid for the test.
+        let shared = Clap::<Hosted>::new_shared(unsafe { HostSharedHandle::from_raw(raw) })
+            .expect(crate::errors::TEST_PANICS);
+        // SAFETY: as above.
+        let _main_thread = Clap::<Hosted>::new_main_thread(
+            unsafe { HostMainThreadHandle::from_raw(raw) },
+            &shared,
+        )
+        .expect(crate::errors::TEST_PANICS);
+        let told = shared
+            .instance
+            .plugin
+            .0
+            .lock()
+            .expect(crate::errors::TEST_PANICS)
+            .clone();
+        let hosts: Vec<_> = told
+            .iter()
+            .map(|host| (host.name.as_deref(), host.version.as_deref()))
+            .collect();
+        assert_eq!(hosts, [(Some("Bitwig Studio"), Some("6.1.10"))]);
     }
 }

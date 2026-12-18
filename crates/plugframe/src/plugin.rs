@@ -7,6 +7,7 @@ use crate::analysis::Analysis;
 use crate::block::Block;
 use crate::editor::{Editor, EditorContext};
 use crate::edits::ParameterEdits;
+use crate::host::Host;
 use crate::layout::{AuxBus, Buses, Layout};
 use crate::meter::Meter;
 use crate::notifier::HostNotifier;
@@ -307,6 +308,12 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// knows the track's name, though as it duplicates a track the name it tells first is a passing one, the duplicate's
     /// own coming after the restore. Nothing by default.
     fn set_track(&self, _track: &Track) {}
+
+    /// Tells the instance the host it runs in (`Host`), on the host's main thread, once its format tells it: a VST3
+    /// instance as it is initialized, a CLAP and an AAX one as it is made, and an AU one as the host sets its host
+    /// identifier, which not every AU host does. A host may tell it again, and one that tells nothing never calls it.
+    /// Nothing by default.
+    fn set_host(&self, _host: &Host) {}
 
     /// Gives the instance's context outside its editor, on the host's main thread: edits made through it reach the host
     /// as the editor's do (`begin`, `set_value`, `end`, or `edit`), for what sets the parameters without the editor, as

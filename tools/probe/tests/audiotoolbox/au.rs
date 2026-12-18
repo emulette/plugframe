@@ -8,7 +8,9 @@ use std::thread;
 use std::time::Duration;
 
 use plugframe::Plugin;
-use plugframe_probe::{ECHO, LOOKAHEAD, LOOKAHEAD_SAMPLES, Probe, echo_samples};
+use plugframe_probe::{
+    ECHO, LOOKAHEAD, LOOKAHEAD_SAMPLES, Probe, SEEN_MARK, echo_samples, seen_in,
+};
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
     self, AudioComponentInstanceDispose, AudioComponentInstanceNew, AudioUnit,
@@ -45,6 +47,7 @@ const INPUT_SCOPE: u32 = 1;
 const OUTPUT_SCOPE: u32 = 2;
 const CLASS_INFO: u32 = 0;
 const CLASS_INFO_FROM_DOCUMENT: u32 = 50;
+const HOST_IDENTIFIER: u32 = 46;
 const ELEMENT_NAME: u32 = 30;
 const LATENCY: u32 = 12;
 const TAIL_TIME: u32 = 20;
@@ -101,6 +104,9 @@ unsafe extern "C" {
     fn CFNumberCreate(allocator: *const c_void, kind: isize, value: *const c_void)
     -> *const c_void;
     fn CFEqual(first: *const c_void, second: *const c_void) -> u8;
+    fn CFDictionaryGetValue(dictionary: *const c_void, key: *const c_void) -> *const c_void;
+    fn CFDataGetLength(data: *const c_void) -> isize;
+    fn CFDataGetBytePtr(data: *const c_void) -> *const u8;
     fn CFRelease(object: *const c_void);
     fn CFNotificationCenterGetLocalCenter() -> *const c_void;
     fn CFNotificationCenterAddObserver(
@@ -471,6 +477,62 @@ fn the_class_info_from_a_document_is_the_class_info_and_is_taken_back(component:
     assert_eq!(echo(unit.raw()), 1.0);
 }
 
+/// An `AUHostIdentifier`: the host's name, and its version as an `AUNumVersion`, whose bytes in memory read as this
+/// little-endian number.
+#[repr(C)]
+struct HostIdentifier {
+    name: CfStringRef,
+    version: u32,
+}
+
+fn the_host_s_identifier_reaches_the_plugin_as_its_bundle_identifier_and_dotted_version(
+    component: Component,
+) {
+    let unit = Unit::new(component);
+    let name = cf_string(c"com.apple.logic.pro");
+    // Logic 13.0.1's: 13 in binary-coded decimal, then 0 and 1, then the final stage.
+    let identifier = HostIdentifier {
+        name,
+        version: 0x1301_8000,
+    };
+    // SAFETY: the unit is alive; the identifier is of the size given and outlives the call; the name is released once,
+    // after its last use, and the class info after the bytes read from it.
+    let seen = unsafe {
+        let status = AudioUnitSetProperty(
+            unit.raw(),
+            HOST_IDENTIFIER,
+            GLOBAL_SCOPE,
+            0,
+            (&raw const identifier).cast(),
+            size_of::<HostIdentifier>() as u32,
+        );
+        CFRelease(name);
+        assert_eq!(status, 0, "{}", errors::HOST_IDENTIFIED);
+        let info = class_info(unit.raw(), CLASS_INFO)
+            .unwrap_or_else(|status| panic!("{}: {status}", errors::STATE_SAVES));
+        let key = cf_string(c"PlugframeState");
+        let data = CFDictionaryGetValue(info, key);
+        CFRelease(key);
+        assert!(!data.is_null(), "{}", errors::SEEN_KEPT);
+        let length = usize::try_from(CFDataGetLength(data)).expect(errors::SEEN_KEPT);
+        let bytes = std::slice::from_raw_parts(CFDataGetBytePtr(data), length).to_vec();
+        CFRelease(info);
+        let mark = bytes
+            .windows(SEEN_MARK.len())
+            .position(|window| window == SEEN_MARK)
+            .expect(errors::SEEN_KEPT);
+        bytes
+            .get(mark.saturating_sub(4)..)
+            .and_then(seen_in)
+            .expect(errors::SEEN_KEPT)
+    };
+    let host = seen.host.expect(errors::SEEN_KEPT);
+    assert_eq!(
+        (host.name.as_deref(), host.version.as_deref()),
+        (Some("com.apple.logic.pro"), Some("13.0.1"))
+    );
+}
+
 /// The sample rate an AU starts at.
 const SAMPLE_RATE: f64 = 44_100.0;
 
@@ -630,6 +692,10 @@ const TESTS: &[Test] = &[
     (
         "the_class_info_from_a_document_is_the_class_info_and_is_taken_back",
         the_class_info_from_a_document_is_the_class_info_and_is_taken_back,
+    ),
+    (
+        "the_host_s_identifier_reaches_the_plugin_as_its_bundle_identifier_and_dotted_version",
+        the_host_s_identifier_reaches_the_plugin_as_its_bundle_identifier_and_dotted_version,
     ),
     (
         "a_state_s_element_names_keyed_other_than_by_text_are_left_out",

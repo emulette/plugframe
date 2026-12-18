@@ -8,3 +8,5 @@ pub const STATE_RESTORES: &str = "the AU takes back its class info with element 
 pub const DOCUMENT_STATE_SAVES: &str = "the AU gives its class info from a document";
 pub const DOCUMENT_STATE_RESTORES: &str = "the AU takes back its class info from a document";
 pub const PARAMETER_READS: &str = "the AU gives the parameter";
+pub const HOST_IDENTIFIED: &str = "the AU takes the host identifier";
+pub const SEEN_KEPT: &str = "the AU's class info keeps what the probe saw";

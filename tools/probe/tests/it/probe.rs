@@ -793,7 +793,7 @@ fn seen(state: &plughost::PluginState) -> SeenRecord {
         .expect(errors::STATE_READ)
 }
 
-pub fn a_project_keeps_the_mode_and_transport_the_processor_last_saw(format: Format) {
+pub fn a_project_keeps_the_mode_transport_and_host_the_processor_last_saw(format: Format) {
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     plugin.play(&ramp());
     let state = plugin
@@ -807,4 +807,11 @@ pub fn a_project_keeps_the_mode_and_transport_the_processor_last_saw(format: For
         (seen.mode, seen.playing, seen.position),
         (3, true, Some(last_block as i64))
     );
+    // plughost names itself to a VST3 and a CLAP plugin, and sets no AU host identifier.
+    let named = seen
+        .host
+        .as_ref()
+        .and_then(|host| host.name.as_deref())
+        .is_some_and(|name| !name.is_empty());
+    assert_eq!(named, !matches!(format, Format::Au), "{seen:?}");
 }

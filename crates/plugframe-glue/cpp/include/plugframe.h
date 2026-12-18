@@ -293,6 +293,9 @@ bool plugframe_switch_offline(const PfPlugin* plugin, bool offline);
 /// Tells the plugin the name of the track the host has the instance on, as UTF-8; null for a track the host gives no
 /// name. On the host's main thread.
 void plugframe_set_track_name(const PfPlugin* plugin, const char* name);
+/// Tells the plugin the host it runs in, its name and version as UTF-8, each null where the host does not tell it. On
+/// the host's main thread.
+void plugframe_set_host(const PfPlugin* plugin, const char* name, const char* version);
 /// What plugframe_set_role takes.
 const uint32_t PF_ROLE_AUDIOSUITE = 1;
 /// Tells the plugin what the instance is to its host, before processing is set up or the editor opens; an AudioSuite
