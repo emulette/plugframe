@@ -9,6 +9,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Analysis::end_analysis`: an analysis AudioSuite run's analysis ended and its renders come next, so that an analysis hands its results to the same run's processing.
 - The AAX manifest's `analysis-required = true`: Pro Tools runs the analysis AudioSuite plugin's analysis before each render, its window then offering Render alone.
 - `Transport::scrubbing` and `Transport::with_scrubbing`: whether Pro Tools scrubs or shuttles, which an AAX insert's blocks now say, telling a scrub apart from playback without a position.
 - `Host` and `Plugin::set_host`: the host an instance runs in, its name and version as its format tells them, from VST3's host application, CLAP's host, an AU host's identifier where the host sets it, as Logic does, and Pro Tools' host name. `TestHost::with_host_info` tells a plugin under test.

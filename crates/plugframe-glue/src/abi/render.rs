@@ -38,7 +38,9 @@ const _: () = assert!(size_of::<PfClipReader>() == 16 && offset_of!(PfClipReader
 
 /// A render of a clip in the layout numbered `layout` starts (`plugframe_layout_of` gives a clip's): processing is set
 /// up afresh in it, as `plugframe_prepare` sets it up, and the processor is to be given the clip's first frames, as
-/// many as its latency, before the first window; whether the plugin can run so. Not called during `plugframe_render`.
+/// many as its latency, before the first window; whether the plugin can run so. The first render of a run of the
+/// analysis tells the analysis its analysis ended (`Analysis::end_analysis`) before processing is set up. Not called
+/// during `plugframe_render`.
 ///
 /// # Safety
 ///
@@ -53,6 +55,7 @@ pub unsafe extern "C" fn plugframe_render_begin(
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
         let (instance, glued) = unsafe { (&*plugin, glued(plugin)) };
+        glued.end_analysis();
         let prepared = layout::layout(layout).is_some_and(|layout| {
             // Pro Tools gives an AudioSuite render's key in mono, as an insert's.
             glued.prepare(

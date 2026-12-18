@@ -87,6 +87,10 @@ impl Analysis for ClipPeak {
         self.last.set(20.0 * f64::from(self.peak).log10());
     }
 
+    fn end_analysis(&mut self) {
+        log::info!("analysis ended, the run rendering next");
+    }
+
     fn end_run(&mut self) {
         log::info!(
             "analysis run ended on thread {:?}",

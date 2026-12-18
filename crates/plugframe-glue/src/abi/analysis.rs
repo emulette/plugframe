@@ -19,7 +19,9 @@ use super::plugin::{PfPlugin, glued};
 pub unsafe extern "C" fn plugframe_analysis_run(plugin: *const PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
-        if let Some(analysis) = unsafe { glued(plugin) }.analysis().as_mut() {
+        let glued = unsafe { glued(plugin) };
+        glued.analysis_run(true);
+        if let Some(analysis) = glued.analysis().as_mut() {
             analysis.begin_run();
         }
     });
@@ -87,7 +89,9 @@ pub unsafe extern "C" fn plugframe_analysis_add(
 pub unsafe extern "C" fn plugframe_analysis_end_run(plugin: *const PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
-        if let Some(analysis) = unsafe { glued(plugin) }.analysis().as_mut() {
+        let glued = unsafe { glued(plugin) };
+        glued.analysis_run(false);
+        if let Some(analysis) = glued.analysis().as_mut() {
             analysis.end_run();
         }
     });
@@ -120,8 +124,9 @@ mod tests {
     use crate::abi::plugin::tests::Passing;
     use crate::abi::plugin::{PF_KIND_EFFECT, new, plugframe_free, plugframe_layout_of};
 
-    /// What the test plugin's analysis saw: each clip's layout and frames, and the runs begun and ended.
-    type Seen = (Vec<(Layout, usize)>, usize, usize);
+    /// What the test plugin's analysis saw: each clip's layout and frames, the runs begun and ended, and the analyses
+    /// ended.
+    type Seen = (Vec<(Layout, usize)>, usize, usize, usize);
 
     thread_local! {
         static SEEN: Rc<RefCell<Seen>> = Rc::default();
@@ -148,6 +153,10 @@ mod tests {
         }
 
         fn end_clip(&mut self) {}
+
+        fn end_analysis(&mut self) {
+            SEEN.with(|seen| seen.borrow_mut().3 += 1);
+        }
 
         fn end_run(&mut self) {
             SEEN.with(|seen| seen.borrow_mut().2 += 1);
@@ -218,8 +227,38 @@ mod tests {
         SEEN.with(|seen| {
             assert_eq!(
                 *seen.borrow(),
-                (vec![(Layout::Stereo, 74), (Layout::Surround71, 0)], 1, 1)
+                (vec![(Layout::Stereo, 74), (Layout::Surround71, 0)], 1, 1, 0)
             );
         });
+    }
+
+    #[test]
+    fn the_analysis_ends_once_a_run_before_its_first_render() {
+        let stereo = layout::number(Layout::Stereo);
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
+        let ended = unsafe {
+            let plugin = new::<Analysed>(c"test".as_ptr(), PF_KIND_EFFECT);
+            let render = || {
+                assert!(crate::abi::render::plugframe_render_begin(
+                    plugin, 48_000.0, stereo, 64
+                ));
+            };
+            let ended = || SEEN.with(|seen| seen.borrow().3);
+            plugframe_analysis_run(plugin);
+            assert!(plugframe_analysis_begin(plugin, 48_000.0, stereo));
+            plugframe_analysis_end(plugin);
+            let before_render = ended();
+            render();
+            render();
+            plugframe_analysis_end_run(plugin);
+            // An Analyze, which renders nothing; then a render outside a run.
+            plugframe_analysis_run(plugin);
+            plugframe_analysis_end_run(plugin);
+            render();
+            let ended = (before_render, ended());
+            plugframe_free(plugin);
+            ended
+        };
+        assert_eq!(ended, (0, 1));
     }
 }

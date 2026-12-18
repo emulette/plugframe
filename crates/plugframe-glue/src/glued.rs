@@ -140,6 +140,11 @@ pub(crate) trait Glued {
     fn host_context(&self, host: Rc<dyn HostEdits>);
     /// The instance's analysis, made the first time; `None` for a plugin without one.
     fn analysis(&self) -> RefMut<'_, Option<Box<dyn Analysis>>>;
+    /// A run of the analysis begins (`begin` true) or ends: the analysis is yet to be told its analysis ended from the
+    /// one until the run's first render, or until the run ends.
+    fn analysis_run(&self, begin: bool);
+    /// The run's analysis ended where it is yet to be told so in the run: before its first render.
+    fn end_analysis(&self);
     /// The layout of a clip of `channels` channels: the first of the plugin's with as many; `None` where none has.
     fn layout_of(&self, channels: usize) -> Option<Layout>;
 }
@@ -160,6 +165,8 @@ pub(crate) struct Glue<P: Plugin> {
     processed: AtomicBool,
     /// The analysis, once a run asked for it.
     analysis: RefCell<Option<Box<dyn Analysis>>>,
+    /// A run of the analysis is under way that has rendered nothing yet.
+    analysis_unended: AtomicBool,
 }
 
 impl<P: Plugin> Glue<P> {
@@ -173,6 +180,7 @@ impl<P: Plugin> Glue<P> {
             events_held: AtomicBool::new(false),
             processed: AtomicBool::new(false),
             analysis: RefCell::new(None),
+            analysis_unended: AtomicBool::new(false),
         }
     }
 
@@ -446,6 +454,18 @@ impl<P: Plugin> Glued for Glue<P> {
         self.instance
             .plugin
             .host_context(self.instance.editor_context(host));
+    }
+
+    fn analysis_run(&self, begin: bool) {
+        self.analysis_unended.store(begin, Ordering::Release);
+    }
+
+    fn end_analysis(&self) {
+        if self.analysis_unended.swap(false, Ordering::AcqRel)
+            && let Some(analysis) = self.analysis().as_mut()
+        {
+            analysis.end_analysis();
+        }
     }
 
     fn analysis(&self) -> RefMut<'_, Option<Box<dyn Analysis>>> {

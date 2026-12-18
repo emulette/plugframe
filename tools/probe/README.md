@@ -132,7 +132,7 @@ Pro Tools (AAX, Pro Tools Developer):
   would bring that peak to -6 dBFS, which its window shows. The log's "analysis run ended on thread" names the thread
   "context outside the editor given on thread" does, the main thread, or the analysis may not set parameters there. A
   Render's "analysis run ended" comes after its clips' "processing set up", so the gain it sets does not change that
-  render.
+  render; its "analysis ended, the run rendering next" comes before them, and an Analyze logs none.
 - Surround AudioSuite: in multi-input mode, Render on a 5.1 clip renders it as the 5.1 insert does, each channel in
   place, Solo included; Analyze on a 5.1 clip logs "analysis clip begun in Surround51". A surround insert's key is
   mono, and Listen plays it on every channel.
