@@ -840,16 +840,11 @@ mod tests {
     }
 
     #[test]
-    fn a_project_keeps_the_track_the_host_the_restore_s_kind_and_the_blocks_that_started_over() {
+    fn a_project_keeps_the_track_the_host_and_the_blocks_that_started_over() {
         let nothing = seen_in(&Probe::new().save(StateKind::Project)).expect(errors::TEST_RECORD);
         assert_eq!(
-            (
-                nothing.track,
-                nothing.host,
-                nothing.restored,
-                nothing.starts_over
-            ),
-            (None, None, None, 0)
+            (nothing.track, nothing.host, nothing.starts_over),
+            (None, None, 0)
         );
         let mut told = Host::default();
         told.name = Some("Cubase".to_owned());
@@ -869,9 +864,21 @@ mod tests {
         let seen = seen_in(&host.plugin().save(StateKind::Project)).expect(errors::TEST_RECORD);
         assert_eq!(seen.track, Some(track));
         assert_eq!(seen.host, Some(told));
-        assert_eq!(seen.restored, Some(StateKind::Preset));
         assert_eq!(seen.starts_over, 1);
         assert!(seen.offline_edit);
+    }
+
+    /// A host that checks its plugins' states, as clap-validator does, saves a project, takes it back into a new
+    /// instance and saves again: the record keeps nothing the restore itself changes.
+    #[test]
+    fn a_project_taken_back_saves_the_same_bytes() {
+        let saved = Probe::new();
+        saved.set_track(&Track::default());
+        let project = saved.save(StateKind::Project);
+        let taken_back = Probe::new();
+        taken_back.set_track(&Track::default());
+        assert!(taken_back.restore(&project, StateKind::Project).is_ok());
+        assert_eq!(taken_back.save(StateKind::Project), project);
     }
 
     #[test]

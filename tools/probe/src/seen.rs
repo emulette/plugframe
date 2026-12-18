@@ -89,8 +89,6 @@ pub struct SeenRecord {
     pub position: Option<i64>,
     /// How many blocks started over.
     pub starts_over: u32,
-    /// The kind of the last state taken back; `None` before one was.
-    pub restored: Option<StateKind>,
     /// The track the host last told.
     pub track: Option<Track>,
     /// Whether the processor was made for an offline edit.
@@ -186,11 +184,6 @@ impl SeenRecord {
         let playing = reader.byte()? != 0;
         let position = i64::from_le_bytes(reader.array()?);
         let starts_over = u32::from_le_bytes(reader.array()?);
-        let restored = match reader.byte()? {
-            1 => Some(StateKind::Project),
-            2 => Some(StateKind::Preset),
-            _ => None,
-        };
         let track = match reader.byte()? {
             0 => None,
             _ => {
@@ -224,7 +217,6 @@ impl SeenRecord {
             playing,
             position: (position != NO_POSITION).then_some(position),
             starts_over,
-            restored,
             track,
             offline_edit,
             host,
@@ -430,8 +422,7 @@ impl Seen {
     }
 
     /// What a project's state keeps of it, on the main thread: the process mode's byte, whether the transport played
-    /// (1) or not (0), the last block's position (`i64::MIN` for none), how many blocks started over, the kind of the
-    /// last state taken back as `kind_byte` gives it, then 0 for no track, or 1 and the track's name (its length, all
+    /// (1) or not (0), the last block's position (`i64::MIN` for none), how many blocks started over, then 0 for no track, or 1 and the track's name (its length, all
     /// lengths two bytes, `u16::MAX` for none, at most `TEXT_BYTES_MAX` bytes kept), 0 for no colour or 1 and its four bytes, and its kind, as
     /// `track_kind_byte` gives it, then whether the processor was made for an offline edit (1) or not (0), then 0 for no
     /// host, or 1 and the host's name and version, as the track's name. Numbers are little-endian.
@@ -442,7 +433,6 @@ impl Seen {
         ];
         bytes.extend_from_slice(&self.position.load(Ordering::Relaxed).to_le_bytes());
         bytes.extend_from_slice(&self.starts_over().to_le_bytes());
-        bytes.push(self.restored.load(Ordering::Relaxed));
         match self.track() {
             None => bytes.push(0),
             Some(track) => {
