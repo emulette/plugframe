@@ -816,7 +816,11 @@ pub fn a_project_keeps_the_mode_transport_and_host_the_processor_last_saw(format
         .as_ref()
         .and_then(|host| host.name.as_deref())
         .is_some_and(|name| !name.is_empty());
-    assert_eq!(named, !matches!(format, Format::Au), "{seen:?}");
+    #[cfg(target_os = "macos")]
+    let au = matches!(format, Format::Au);
+    #[cfg(not(target_os = "macos"))]
+    let au = false;
+    assert_eq!(named, !au, "{seen:?}");
 }
 
 pub fn the_track_the_host_tells_reaches_the_plugin_as_its_format_carries_it(format: Format) {
