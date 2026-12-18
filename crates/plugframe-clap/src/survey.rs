@@ -258,7 +258,7 @@ fn transport(transport: &TransportEvent) -> String {
 
 /// What the processor last logged of the host's calls, so that the audio thread logs only a change.
 pub(crate) struct Seen {
-    /// The transport's flags and whether the call had frames, packed; `u64::MAX` before a call.
+    /// The transport's flags, whether the call had frames and whether the tempo ramps, packed; `u64::MAX` before a call.
     last: AtomicU64,
 }
 
@@ -285,7 +285,9 @@ impl Seen {
         let flags = block_transport.map_or(u64::from(u32::MAX), |transport| {
             u64::from(transport.flags.bits())
         });
-        let packed = (u64::from(frames > 0) << 32) | flags;
+        // Whether the tempo ramps is packed too, so that a ramp's first block and the first after it are logged.
+        let ramping = block_transport.is_some_and(|transport| transport.tempo_inc != 0.0);
+        let packed = (u64::from(ramping) << 33) | (u64::from(frames > 0) << 32) | flags;
         if self.last.swap(packed, Ordering::Relaxed) != packed {
             line!(
                 instance,
