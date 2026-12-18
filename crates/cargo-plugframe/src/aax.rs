@@ -146,10 +146,14 @@ fn check_layouts(aax: &Aax) -> Result<(), String> {
 }
 
 /// An error for AudioSuite plugins the manifest cannot have: an analysis one beside a processing one, which it replaces,
-/// the `analysis-renders` key, or `disable-handles` without a processing one, the one plugin it turns handles off for.
+/// the `analysis-renders` key, `disable-handles` without a processing one, the one plugin it turns handles off for, or
+/// `analysis-required` without an analysis one.
 fn check_audiosuite(aax: &Aax) -> Result<(), &'static str> {
     if aax.analysis_renders {
         return Err(errors::AAX_ANALYSIS_RENDERS_REMOVED);
+    }
+    if aax.analysis_required && aax.analysis.is_none() {
+        return Err(errors::AAX_REQUIRED_WITHOUT_ANALYSIS);
     }
     if aax.analysis.is_some() && has_audiosuite(aax) {
         return Err(errors::AAX_ANALYSIS_WITH_AUDIOSUITE);
@@ -288,6 +292,10 @@ pub(crate) fn build(
                 "PF_AAX_DISABLE_HANDLES",
                 if aax.disable_handles { "1" } else { "0" },
             ))
+            .arg(define(
+                "PF_AAX_ANALYSIS_REQUIRED",
+                if aax.analysis_required { "1" } else { "0" },
+            ))
             .arg(define("PF_EFFECT_ID", &aax.effect_id))
             .arg(define("PF_ANALYSIS_EFFECT_ID", &aax.analysis_effect_id))
             .arg(define("PF_AAX_SHORT_NAMES_C", &c_strings(&aax.short_names)))
@@ -363,6 +371,7 @@ mod tests {
             ],
             replaced: Vec::new(),
             analysis: code(analysis, "PfT5"),
+            analysis_required: false,
             analysis_renders,
             vendor: "plugframe".to_owned(),
             category: "effect".to_owned(),
@@ -400,6 +409,21 @@ mod tests {
             assert_eq!(
                 check_audiosuite(&without_handles(false, analysis)),
                 Err(errors::AAX_HANDLES_WITHOUT_AUDIOSUITE)
+            );
+        }
+    }
+
+    #[test]
+    fn an_analysis_is_required_only_of_a_plugin_with_an_analysis_audiosuite_plugin() {
+        let required = |audiosuite, analysis| Aax {
+            analysis_required: true,
+            ..aax(audiosuite, analysis, false)
+        };
+        assert_eq!(check_audiosuite(&required(false, true)), Ok(()));
+        for audiosuite in [false, true] {
+            assert_eq!(
+                check_audiosuite(&required(audiosuite, false)),
+                Err(errors::AAX_REQUIRED_WITHOUT_ANALYSIS)
             );
         }
     }

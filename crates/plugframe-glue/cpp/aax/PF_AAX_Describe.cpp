@@ -196,7 +196,11 @@ AAX_Result DescribeAnalysis(AAX_ICollection* outCollection)
 		channels = std::max(channels, plugframe_layout_channels(layout));
 	err = properties->AddProperty(AAX_eProperty_NumberOfInputs, static_cast<int32_t>(channels));
 	err = properties->AddProperty(AAX_eProperty_NumberOfOutputs, static_cast<int32_t>(channels));
+#if PF_AAX_ANALYSIS_REQUIRED
+	err = properties->AddProperty(AAX_eProperty_RequiresAnalysis, true);
+#else
 	err = properties->AddProperty(AAX_eProperty_OptionalAnalysis, true);
+#endif
 	err = properties->AddProperty(AAX_eProperty_DisableHandles, true);
 	// Named and listed as the plugin is, with a preview; its render reads each window's input ahead by the processing's
 	// latency.

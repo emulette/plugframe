@@ -48,6 +48,9 @@ const PF_AAX_PairIDs cPF_PairIDs[] = { @PF_AAX_PAIRS_C@{ PF_LAYOUT_NONE, PF_LAYO
 /// The analysis AudioSuite plugin, an effect of its own and the plugin's one AudioSuite plugin; PF_AAX_HAS_ANALYSIS is
 /// 1 when the plugin has one.
 #define PF_AAX_HAS_ANALYSIS @PF_AAX_HAS_ANALYSIS@
+/// PF_AAX_ANALYSIS_REQUIRED is 1 when Pro Tools analyses before each render, its window then offering Render alone, and
+/// 0 when the user runs the analysis, with Analyze, and may preview.
+#define PF_AAX_ANALYSIS_REQUIRED @PF_AAX_ANALYSIS_REQUIRED@
 const AAX_CTypeID cPF_PlugInID_Analysis = '@PF_AAX_ANALYSIS@';
 
 const char* const cPF_Name = "@PF_NAME_C@";

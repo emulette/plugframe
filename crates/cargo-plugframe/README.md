@@ -77,6 +77,8 @@ In `[package.metadata.plugframe.aax]`:
   the build
 - `analysis`, required for a plugin with an analysis: its analysis AudioSuite plugin analyses and renders through the
   processing, as the plugin's one AudioSuite plugin, so the layouts then have no `audiosuite` ids
+- `analysis-required = true`, for an analysis AudioSuite plugin Pro Tools analyses with before each render, its window
+  then offering Render alone, without Analyze or a preview; without it the user runs the analysis with Analyze
 - `multi-mono = false`, for a plugin Pro Tools is not to offer in multi-mono, an instance a channel of a track of more
   than one; a plugin that takes or sends notes and MIDI never runs in multi-mono
 - `group-pages = true`, for a control surface's pages by the parameters' groups as well as one control a page: pages of

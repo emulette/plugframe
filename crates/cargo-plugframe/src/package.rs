@@ -92,6 +92,9 @@ pub(crate) struct Aax {
     pub(crate) replaced: Vec<&'static str>,
     /// The analysis AudioSuite plugin's id, for a plugin with an analysis.
     pub(crate) analysis: Option<String>,
+    /// Whether Pro Tools runs the analysis before every render, as the manifest's `analysis-required = true` asks; the
+    /// analysis is the user's to run, with Analyze, unless it does.
+    pub(crate) analysis_required: bool,
     /// Whether the manifest has the `analysis-renders` key, which is an error: an analysis AudioSuite plugin always
     /// renders through the processing, as the plugin's one AudioSuite plugin.
     pub(crate) analysis_renders: bool,
@@ -174,6 +177,17 @@ fn disable_handles(value: &Value) -> Result<bool, String> {
     value
         .as_bool()
         .ok_or_else(|| format!("{}: {value}", errors::AAX_DISABLE_HANDLES_NOT_BOOL))
+}
+
+/// Whether the manifest's `analysis-required` has Pro Tools analyse before every render: where it is `true`; an error
+/// for a value other than `true` and `false`.
+fn analysis_required(value: &Value) -> Result<bool, String> {
+    if value.is_null() {
+        return Ok(false);
+    }
+    value
+        .as_bool()
+        .ok_or_else(|| format!("{}: {value}", errors::AAX_ANALYSIS_REQUIRED_NOT_BOOL))
 }
 
 /// The workspace's plugin package named `name`, or its one plugin package.
@@ -271,6 +285,7 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
                         .filter(|key| !aax[*key].is_null())
                         .collect(),
                     analysis: field("analysis"),
+                    analysis_required: analysis_required(&aax["analysis-required"])?,
                     analysis_renders: !aax["analysis-renders"].is_null(),
                     vendor,
                     category,
@@ -440,6 +455,7 @@ pub(crate) mod tests {
                 .collect(),
             replaced: Vec::new(),
             analysis: analysis.map(str::to_owned),
+            analysis_required: false,
             analysis_renders: false,
             vendor: "Example".to_owned(),
             category: "effect".to_owned(),

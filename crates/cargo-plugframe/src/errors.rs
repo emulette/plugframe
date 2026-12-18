@@ -77,6 +77,9 @@ pub(crate) const AAX_GROUP_PAGES_NOT_BOOL: &str =
 pub(crate) const AAX_DISABLE_HANDLES_NOT_BOOL: &str =
     "[package.metadata.plugframe.aax] disable-handles is neither true nor false";
 pub(crate) const AAX_HANDLES_WITHOUT_AUDIOSUITE: &str = "disable-handles turns off the processing AudioSuite plugin's handles, and the plugin has none: give its layouts audiosuite ids, or leave the key out (the analysis AudioSuite plugin renders without handles already)";
+pub(crate) const AAX_ANALYSIS_REQUIRED_NOT_BOOL: &str =
+    "[package.metadata.plugframe.aax] analysis-required is neither true nor false";
+pub(crate) const AAX_REQUIRED_WITHOUT_ANALYSIS: &str = "analysis-required has Pro Tools run the analysis AudioSuite plugin's analysis before each render, and the plugin has none: give it an analysis id, or leave the key out";
 pub(crate) const AAX_SDK_MISSING: &str = "no AAX SDK: download it from Avid's developer site, and pass its folder with --aax-sdk or AAX_SDK_DIR";
 pub(crate) const AAX_NOT_BUILT: &str = "CMake did not build the AAX plugin";
 pub(crate) const AAX_NOTICE_NOT_COPIED: &str =

@@ -35,6 +35,11 @@ endif()
 if(NOT PF_AAX_DISABLE_HANDLES)
 	set(PF_AAX_DISABLE_HANDLES 0)
 endif()
+# PF_AAX_ANALYSIS_REQUIRED, 1 for an analysis AudioSuite plugin Pro Tools analyses with before each render, 0 or unset
+# for one whose analysis the user runs.
+if(NOT PF_AAX_ANALYSIS_REQUIRED)
+	set(PF_AAX_ANALYSIS_REQUIRED 0)
+endif()
 
 set(PF_GLUE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # PF_AAX_SHORT_NAMES_C, the shorter names as C string literals each followed by a comma, may be empty.
