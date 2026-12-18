@@ -19,6 +19,14 @@ macro_rules! line {
 }
 pub(crate) use line;
 
+/// Logs a CLAP survey line with no log installed too, for the factories a host's scanner calls.
+macro_rules! line_without_log {
+    ($instance:expr, $($what:tt)*) => {
+        plugframe::survey::line_without_log("CLAP", $instance, format_args!($($what)*))
+    };
+}
+pub(crate) use line_without_log;
+
 /// Every extension id clap-sys 0.6.0 names, the drafts' and the compatibility ids among them, and REAPER's.
 const EXTENSIONS: [&CStr; 57] = [
     c"clap.ambisonic/3",

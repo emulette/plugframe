@@ -60,6 +60,16 @@ pub fn line(format: &str, instance: usize, what: Arguments<'_>) {
     if !enabled() {
         return;
     }
+    write(format, instance, what);
+}
+
+/// Logs one survey line as [`line`] does, with no log installed too: a host's scanner can call a factory before any
+/// plugin, and so before the log, exists. Never on the audio thread.
+pub fn line_without_log(format: &str, instance: usize, what: Arguments<'_>) {
+    write(format, instance, what);
+}
+
+fn write(format: &str, instance: usize, what: Arguments<'_>) {
     let process = std::env::current_exe()
         .ok()
         .and_then(|exe| {
