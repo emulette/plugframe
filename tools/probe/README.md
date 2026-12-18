@@ -170,11 +170,10 @@ Logic Pro (AU):
 - Latency change: change the lookahead during playback; the log shows the processing set up with the new latency at
   once.
 
-Bitwig Studio (CLAP), or another CLAP host that shows remote controls:
+A CLAP host that shows remote controls, which none of the hosts above does:
 
-- Remote controls: the probe's pages are Main (Gain, Lookahead, Low Latency, Key, Solo, Echo) and, in the section
-  Checks, Checks (Frequency, an empty knob, Fine Steps, Threshold, Measure), in that order, each knob moving its
-  parameter.
+- Remote controls: each knob of the probe's pages moves its parameter. The bundle tests read the pages and their
+  order, as plughost does.
 
 REAPER (VST3 and CLAP):
 

@@ -2,8 +2,9 @@
 
 use plugframe::{Parameter, Plugin};
 use plugframe_probe::{
-    ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN, LOOKAHEAD, MEASURE, MEASURED_SAMPLES,
-    Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
+    ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN, LOOKAHEAD, LOW_LATENCY, MEASURE,
+    MEASURED_SAMPLES, Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, SeenRecord, THRESHOLD,
+    echo_samples,
 };
 
 use plugframe_test_host::errors;
@@ -816,4 +817,120 @@ pub fn a_project_keeps_the_mode_transport_and_host_the_processor_last_saw(format
         .and_then(|host| host.name.as_deref())
         .is_some_and(|name| !name.is_empty());
     assert_eq!(named, !matches!(format, Format::Au), "{seen:?}");
+}
+
+pub fn the_track_the_host_tells_reaches_the_plugin_as_its_format_carries_it(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    for (name, [red, green, blue], kind, told_kind) in [
+        (
+            "Vocals",
+            [200, 30, 10],
+            plughost::TrackKind::Return,
+            plugframe::TrackKind::Return,
+        ),
+        (
+            "Lead",
+            [1, 2, 3],
+            plughost::TrackKind::Bus,
+            plugframe::TrackKind::Bus,
+        ),
+    ] {
+        let track = plughost::TrackInfo::new(name)
+            .with_color(plughost::TrackColor::rgb(red, green, blue))
+            .with_kind(kind);
+        plugin
+            .chain
+            .set_track_info(Some(track))
+            .expect(errors::TRACK_TOLD);
+        let state = plugin
+            .chain
+            .save_state(0, plughost::StatePurpose::Project)
+            .expect(errors::STATE_SAVES);
+        let told = seen(&state).track.expect(errors::TRACK_TOLD);
+        // An AU is told the name alone; only CLAP tells what the track is.
+        #[cfg(target_os = "macos")]
+        let au = matches!(format, Format::Au);
+        #[cfg(not(target_os = "macos"))]
+        let au = false;
+        assert_eq!(told.name.as_deref(), Some(name));
+        assert_eq!(told.color, (!au).then_some([red, green, blue, 255]));
+        let clap = matches!(format, Format::Clap);
+        assert_eq!(
+            told.kind,
+            if clap {
+                told_kind
+            } else {
+                plugframe::TrackKind::Plain
+            }
+        );
+    }
+}
+
+pub fn a_vst3_host_finds_the_low_latency_switch_by_its_function(format: Format) {
+    if !matches!(format, Format::Vst3) {
+        skip(skipped::VST3_FUNCTIONS);
+    }
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let found = plugin
+        .chain
+        .parameter_for_function(0, plughost::ParameterFunction::LowLatencyMode)
+        .expect(errors::FUNCTION_FOUND);
+    assert_eq!(
+        found,
+        Some(u64::from(parameter(LOW_LATENCY.index()).numeric_id()))
+    );
+}
+
+pub fn the_remote_control_pages_are_the_probe_s_in_order(format: Format) {
+    if !matches!(format, Format::Clap) {
+        skip(skipped::CLAP_REMOTE_CONTROLS);
+    }
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let pages = plugin
+        .chain
+        .remote_control_pages(0)
+        .expect(errors::REMOTE_CONTROLS_READ);
+    let id = |name: &str| {
+        Probe::PARAMETERS
+            .iter()
+            .find(|parameter| parameter.id() == name)
+            .map(|parameter| u64::from(parameter.numeric_id()))
+    };
+    let read: Vec<_> = pages
+        .iter()
+        .map(|page| (page.section.as_str(), page.name.as_str(), page.parameters))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (
+                "",
+                "Main",
+                [
+                    id("gain"),
+                    id("lookahead"),
+                    id("low_latency"),
+                    id("key"),
+                    id("solo"),
+                    id("echo"),
+                    None,
+                    None
+                ]
+            ),
+            (
+                "Checks",
+                "Checks",
+                [
+                    id("frequency"),
+                    None,
+                    id("fine_steps"),
+                    id("threshold"),
+                    id("measure"),
+                    None,
+                    None,
+                    None
+                ]
+            ),
+        ]
+    );
 }

@@ -38,3 +38,6 @@ pub const AU_BUILT: &str = "the AU bundle is built, with its factory: run `cargo
 pub const AU_UNIT: &str = "the AU's unit is its type, subtype and manufacturer, joined by colons";
 pub const AU_OPENS: &str = "AudioToolbox opens and initializes the AU";
 pub const MAIN_THREAD: &str = "the test runs on the process's main thread";
+pub const TRACK_TOLD: &str = "plughost tells the plugin the track, which its state then keeps";
+pub const FUNCTION_FOUND: &str = "plughost asks the plugin for the parameter of a function";
+pub const REMOTE_CONTROLS_READ: &str = "plughost reads the plugin's remote control pages";

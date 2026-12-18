@@ -138,6 +138,18 @@ const TESTS: &[Test] = &[
         "a_project_keeps_the_mode_transport_and_host_the_processor_last_saw",
         probe::a_project_keeps_the_mode_transport_and_host_the_processor_last_saw,
     ),
+    (
+        "the_track_the_host_tells_reaches_the_plugin_as_its_format_carries_it",
+        probe::the_track_the_host_tells_reaches_the_plugin_as_its_format_carries_it,
+    ),
+    (
+        "a_vst3_host_finds_the_low_latency_switch_by_its_function",
+        probe::a_vst3_host_finds_the_low_latency_switch_by_its_function,
+    ),
+    (
+        "the_remote_control_pages_are_the_probe_s_in_order",
+        probe::the_remote_control_pages_are_the_probe_s_in_order,
+    ),
 ];
 
 fn main() -> ExitCode {
