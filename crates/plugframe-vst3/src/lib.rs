@@ -102,5 +102,17 @@ macro_rules! export {
         pub extern "system" fn ExitDll() -> bool {
             $crate::bundle_exit()
         }
+
+        #[cfg(target_os = "linux")]
+        #[unsafe(no_mangle)]
+        pub extern "system" fn ModuleEntry(_library: *mut ::std::ffi::c_void) -> bool {
+            $crate::bundle_entry()
+        }
+
+        #[cfg(target_os = "linux")]
+        #[unsafe(no_mangle)]
+        pub extern "system" fn ModuleExit() -> bool {
+            $crate::bundle_exit()
+        }
     };
 }
