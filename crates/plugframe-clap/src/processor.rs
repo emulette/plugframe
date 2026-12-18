@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 
 use clack_extensions::tail::{HostTail, PluginTailImpl, TailLength};
 use clack_plugin::events::event_types::{TransportEvent, TransportFlags};
+use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::host::HostAudioProcessorHandle;
 use clack_plugin::plugin::{PluginAudioProcessor, PluginError};
 use clack_plugin::process::audio::ChannelPair;
@@ -293,6 +294,14 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             Some(time) => self.transport(time),
             None => Transport::default(),
         };
+        // The transport events within the block split it, and one at its first frame is its transport.
+        for event in events.input {
+            if let Some(CoreEventSpace::Transport(time)) = event.as_core_event() {
+                let transport = self.transport(time);
+                self.active
+                    .transport_at(event.header().time() as usize, transport);
+            }
+        }
         // SAFETY: the pointers are the host's channels of the call, each of `frames` samples, the outputs' writable:
         // clack gave them as slices, an output's apart from the others and from every input but its own, which it is
         // in place, and the key's, an auxiliary input's and an input apart's at most the same buffers as an output's.
@@ -427,9 +436,10 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
     fn transport(&self, time: &TransportEvent) -> Transport {
         let flags = time.flags;
         let beats = flags.contains(TransportFlags::HAS_BEATS_TIMELINE);
-        // CLAP's transport has no timecode.
+        // CLAP's transport has no timecode. Its tempo increment is left out.
         Transport::new()
             .with_playing(flags.contains(TransportFlags::IS_PLAYING))
+            .with_pre_roll(Some(flags.contains(TransportFlags::IS_WITHIN_PRE_ROLL)))
             .with_recording(flags.contains(TransportFlags::IS_RECORDING))
             .with_looping(flags.contains(TransportFlags::IS_LOOP_ACTIVE))
             .with_position(
@@ -496,7 +506,6 @@ mod tests {
         MidiEvent, MidiSysExEvent, NoteChokeEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent,
     };
     use clack_plugin::events::io::EventBuffer;
-    use clack_plugin::events::spaces::CoreEventSpace;
     use clack_plugin::events::{Pckn, UnknownEvent};
     use clack_plugin::utils::ClapId;
     use plugframe::{Message, Note};
@@ -506,8 +515,10 @@ mod tests {
     use crate::errors::TEST_PANICS;
     use crate::testing::{
         Arpeggiator, Effect, GAIN, Heard, Part, Recorded, Synth, Vocoder, Widening, process,
-        process_in_place, with_processor,
+        process_at, process_in_place, with_processor,
     };
+    use clack_plugin::events::{EventFlags, EventHeader};
+    use clack_plugin::utils::{BeatTime, SecondsTime};
 
     const GAIN_ID: ClapId = ClapId::new(GAIN[0].numeric_id());
 
@@ -565,6 +576,7 @@ mod tests {
                 key,
                 gain,
                 events,
+                transport: Transport::new(),
             };
             let keyed = || vec![vec![0.125; 32], vec![0.25; 32]];
             let stopped = vec![
@@ -765,10 +777,68 @@ mod tests {
                 key: Vec::new(),
                 gain: 0.0,
                 events: Vec::new(),
+                transport: Transport::new(),
             };
             assert_eq!(
                 main_thread.shared.instance.plugin.parts(),
                 [processed.clone(), processed]
+            );
+        });
+    }
+
+    /// The host's transport at `time`, playing from `seconds` at 120 beats per minute in its pre-roll if `pre_roll`.
+    fn playing(time: u32, seconds: f64, pre_roll: bool) -> TransportEvent {
+        let mut flags = TransportFlags::IS_PLAYING
+            | TransportFlags::HAS_SECONDS_TIMELINE
+            | TransportFlags::HAS_TEMPO;
+        flags.set(TransportFlags::IS_WITHIN_PRE_ROLL, pre_roll);
+        TransportEvent {
+            header: EventHeader::new_core(time, EventFlags::empty()),
+            flags,
+            song_pos_beats: BeatTime::from_int(0),
+            song_pos_seconds: SecondsTime::from_float(seconds),
+            tempo: 120.0,
+            tempo_inc: 0.0,
+            loop_start_beats: BeatTime::from_int(0),
+            loop_end_beats: BeatTime::from_int(0),
+            loop_start_seconds: SecondsTime::from_int(0),
+            loop_end_seconds: SecondsTime::from_int(0),
+            bar_start: BeatTime::from_int(0),
+            bar_number: 0,
+            time_signature_numerator: 4,
+            time_signature_denominator: 4,
+        }
+    }
+
+    #[test]
+    fn a_transport_event_within_a_block_is_the_transport_from_its_frame() {
+        // 48 kHz: 1 s is sample 48 000.
+        let mut input = EventBuffer::new();
+        input.push(&playing(16, 2.0, false));
+        with_processor::<Effect, _>(|processor, main_thread| {
+            let mut ports = [vec![vec![0.25; 64]; 2]];
+            let (status, _) = process_at(processor, 64, &mut ports, &input, &playing(0, 1.0, true));
+            assert!(status.is_ok());
+            let transports: Vec<_> = main_thread
+                .shared
+                .instance
+                .plugin
+                .parts()
+                .iter()
+                .map(|part| {
+                    (
+                        part.frames,
+                        part.transport.position(),
+                        part.transport.pre_roll(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                transports,
+                [
+                    (16, Some(48_000), Some(true)),
+                    (48, Some(96_000), Some(false))
+                ]
             );
         });
     }

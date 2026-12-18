@@ -7,6 +7,7 @@ use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use clack_plugin::entry::DefaultPluginFactory as _;
+use clack_plugin::events::event_types::TransportEvent;
 use clack_plugin::events::io::EventBuffer;
 use clack_plugin::host::{
     HostAudioProcessorHandle, HostInfo, HostMainThreadHandle, HostSharedHandle,
@@ -21,7 +22,7 @@ use clap_sys::plugin::clap_plugin;
 use clap_sys::version::CLAP_VERSION;
 use plugframe::{
     Block, Buses, Layout, Message, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
-    Preset, Processor, Range, Setup, StateKind,
+    Preset, Processor, Range, Setup, StateKind, Transport,
 };
 
 use crate::ClapPlugin;
@@ -51,6 +52,8 @@ pub(crate) struct Part {
     /// The gain as the part read it.
     pub(crate) gain: f64,
     pub(crate) events: Vec<Heard>,
+    /// The transport as the part has it.
+    pub(crate) transport: Transport,
 }
 
 /// An event a part held, its system exclusive data copied.
@@ -103,6 +106,7 @@ impl Processor for Recording {
                 .collect(),
             gain: block.plain(0usize),
             events: heard,
+            transport: *block.transport(),
         };
         self.0.lock().expect(TEST_PANICS).push(part);
     }
@@ -404,6 +408,28 @@ pub(crate) fn process<P: ClapPlugin>(
         &input_buffers,
         &mut output_buffers,
         input,
+        None,
+    )
+}
+
+/// A process call as `process` makes it, at the host's transport `transport` as the block starts.
+pub(crate) fn process_at<P: ClapPlugin>(
+    processor: &mut AudioProcessor<'_, P>,
+    frames: u32,
+    ports: &mut [Vec<Vec<f32>>],
+    input: &EventBuffer,
+    transport: &TransportEvent,
+) -> (Result<ProcessStatus, ClapError>, EventBuffer) {
+    let mut pointers = pointers(ports);
+    let input_buffers = buffers(&mut pointers);
+    let mut output_buffers = buffers(&mut pointers);
+    call(
+        processor,
+        frames,
+        &input_buffers,
+        &mut output_buffers,
+        input,
+        Some(transport),
     )
 }
 
@@ -424,6 +450,7 @@ pub(crate) fn process_in_place<P: ClapPlugin>(
         &input_buffers,
         &mut output_buffers,
         input,
+        None,
     )
 }
 
@@ -453,13 +480,15 @@ fn buffers(pointers: &mut [Vec<*mut f32>]) -> Vec<clap_audio_buffer> {
         .collect()
 }
 
-/// A process call of `frames` frames with the ports `inputs` and `outputs` and the host's events `input`.
+/// A process call of `frames` frames with the ports `inputs` and `outputs`, the host's events `input` and its
+/// transport as the block starts, if any.
 fn call<P: ClapPlugin>(
     processor: &mut AudioProcessor<'_, P>,
     frames: u32,
     inputs: &[clap_audio_buffer],
     outputs: &mut [clap_audio_buffer],
     input: &EventBuffer,
+    transport: Option<&TransportEvent>,
 ) -> (Result<ProcessStatus, ClapError>, EventBuffer) {
     let mut sent = EventBuffer::new();
     let status = {
@@ -469,7 +498,7 @@ fn call<P: ClapPlugin>(
         let mut output = sent.as_output();
         processor.process(
             Process {
-                transport: None,
+                transport,
                 steady_time: None,
             },
             audio,

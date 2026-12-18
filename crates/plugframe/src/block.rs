@@ -120,6 +120,7 @@ pub struct Transport {
     pub(crate) time_signature: Option<TimeSignature>,
     pub(crate) loop_range: Option<(f64, f64)>,
     pub(crate) timecode: Option<Timecode>,
+    pub(crate) pre_roll: Option<bool>,
 }
 
 impl Transport {
@@ -137,6 +138,7 @@ impl Transport {
             time_signature: None,
             loop_range: None,
             timecode: None,
+            pre_roll: None,
         }
     }
 
@@ -193,6 +195,12 @@ impl Transport {
         Self { timecode, ..self }
     }
 
+    /// The transport, in the host's pre-roll if `pre_roll` is `Some(true)`, and not if `Some(false)`; saying neither if
+    /// `None`.
+    pub const fn with_pre_roll(self, pre_roll: Option<bool>) -> Self {
+        Self { pre_roll, ..self }
+    }
+
     /// Whether the host plays.
     pub const fn playing(&self) -> bool {
         self.playing
@@ -243,13 +251,21 @@ impl Transport {
     pub const fn timecode(&self) -> Option<Timecode> {
         self.timecode
     }
+
+    /// Whether the host plays its pre-roll, before where it was asked to start playing or recording from, as a CLAP
+    /// host says; `None` in the other formats, which do not say. `playing` is as the host says, whatever this is. A CLAP
+    /// host may pre-roll without saying so, as REAPER does, which then says `Some(false)`.
+    pub const fn pre_roll(&self) -> Option<bool> {
+        self.pre_roll
+    }
 }
 
 /// An auxiliary output's channels, or `None` while the host does not take it.
 type AuxChannels<'a, 'b> = Option<&'a mut [&'b mut [f32]]>;
 
-/// One block of audio: the host's, or a part of it, split where the block is longer than the processor was set up for
-/// or where the host changes a parameter within it, so that the values the block gives hold for all its frames. For a
+/// One block of audio: the host's, or a part of it, split where the block is longer than the processor was set up for,
+/// where the host changes a parameter within it, so that the values the block gives hold for all its frames, or where
+/// a CLAP host gives its transport within it, so that the transport is the one from the part's first frame. For a
 /// processor the format adapters run, they are the values as the block starts, held apart: a host or the editor
 /// changing a parameter meanwhile changes the next block's. plugframe makes it; a test makes one with
 /// `testing::BlockBuilder`.
@@ -491,8 +507,9 @@ impl<'a, 'b> Block<'a, 'b> {
     /// Whether the block does not follow on from the last one the processor got, so that what the processor holds of
     /// the audio before is of another place: the first block after the processor was made or reset, the first as the
     /// transport starts playing, and the first after the position jumped while playing, as a locate or a loop's wrap
-    /// makes it. A processor whose sound must not depend on where playback started resets itself here; hosts do not
-    /// all reset a plugin as their transport starts (Pro Tools does not reset an AAX plugin).
+    /// makes it, within a host's block too where a CLAP host gives its transport there. A processor whose sound must not
+    /// depend on where playback started resets itself here; hosts do not all reset a plugin as their transport starts
+    /// (Pro Tools does not reset an AAX plugin).
     pub fn starts_over(&self) -> bool {
         self.starts_over
     }

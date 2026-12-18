@@ -9,6 +9,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Transport::pre_roll` and `Transport::with_pre_roll`: whether the host plays its pre-roll, as a CLAP host says with `IS_WITHIN_PRE_ROLL`; `None` in the other formats.
 - `Setup::offline_edit`: whether the host processes with the instance offline as an edit, as Cubase's and Nuendo's Direct Offline Processing does a clip, which VST3 hosts say by setting the I/O mode to offline processing (`setIoMode`) before setting processing up. Cubase's Export, Render in Place and Freeze, which process offline without it, are not offline edits, so a plugin can tell them apart. Always `false` in CLAP, AU and AAX. `testing::TestHost::with_offline_edit` sets it in a plugin's tests.
 
 ### Changed
@@ -23,6 +24,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AU: a stereo auxiliary input also takes mono, which the processor gets on both channels, and a mono one stereo, which it gets as the two channels' mean. Logic sets every input of an insert to the track's channels and left a unit that refused them uninitialized and silent, as a plugin with a stereo `AUX_INPUTS` bus on a mono track.
 - macOS editor: it opens in hosts built with an SDK older than macOS 10.14's, as Audacity 3.7 is. Metal compiled its shaders at the language version of the host's SDK, below 2.1 for those hosts, which does not compile them, and the host showed its generic interface instead; the shaders are now compiled at version 2.1, and a compile error is logged.
 - macOS editor: a choice in its menus takes effect in a host's modal window, as Audacity's effect dialog is. AppKit sent the item's action only to a target that works when modal, which the menus' target did not say it did, so the menu opened and a choice changed nothing.
+- CLAP: a transport event within a block splits it there, the part from it with that transport, starting over where the position jumps or playback starts, as a parameter change splits a block, sharing its most splits; one at the block's first frame is the block's transport. The adapter read only the transport the process call gives at the block's start.
 
 ## [0.3.4] - 2026-12-16
 

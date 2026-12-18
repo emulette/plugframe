@@ -6,7 +6,9 @@
 //! output is silence.
 //!
 //! A host's parameter change at a frame within the block splits the block there: the processor gets the part before
-//! it with the values before, and the part from it with the change, reading the parameters once a part.
+//! it with the values before, and the part from it with the change, reading the parameters once a part. A transport
+//! the host gives at a frame within the block, as a CLAP host may, splits it so too, the part from it with that
+//! transport, which starts over where the transport jumps or starts; one at the block's first frame is the block's.
 //!
 //! The key input, a sidechain, is held before the block is processed, copied out of the host's buffers before the
 //! output is written, as a host may give the key in a buffer it gives for the output too; each part gets the key's same
@@ -15,8 +17,9 @@
 //! held anew for each from the host's buffers, which the spans before wrote only up to their own end. The auxiliary
 //! inputs are held as the key is. The auxiliary outputs are silent as each part starts; while bypassed they are
 //! silence, the processor's crossfaded out and in as the bypass switches, not delayed. A block splits
-//! at most `MAX_SPLITS` times; the changes after the last split take effect there, earlier than the host asked. Changes
-//! at the same frame are one split, and take effect in the order the host gave them.
+//! at most `MAX_SPLITS` times, at changes and transports alike; the changes and transports after the last split take
+//! effect there, earlier than the host asked. Changes and transports at the same frame are one split, and changes take
+//! effect in the order the host gave them, as the last transport at a frame does.
 //!
 //! The host's events go to the part of the block they fall in, their offsets from the part's start; those at or past
 //! the block's end go to its last part, at its last frame. The events the processor sends come back at their offsets
@@ -41,8 +44,11 @@ use crate::plugin::{ProcessMode, Processor};
 
 /// How long the crossfade takes when the bypass switches.
 const CROSSFADE_S: f64 = 0.01;
-/// The most times the host's parameter changes split one block.
+/// The most times the host's parameter changes and transports split one block.
 const MAX_SPLITS: usize = 32;
+/// The most transports within a block held for its process call: one more than splits, for the block's first frame.
+/// One more replaces the last.
+const TRANSPORTS: usize = MAX_SPLITS + 1;
 /// The most parameter changes within a block held for its process call; one more takes effect at once.
 const CHANGES: usize = 1024;
 /// How far a block's position may be from where the last one ended and still follow on: hosts that give the position in
@@ -100,6 +106,11 @@ struct Progress {
     parts: usize,
     /// Whether the next part starts over.
     starts_over: bool,
+    /// The transport the block has from the frame `transport_from` on, which a part starting later moves on.
+    transport: Transport,
+    transport_from: usize,
+    /// The block's transport to take effect next.
+    next_transport: usize,
 }
 
 /// The spans of a block of `frames` frames no longer than `max_frames` each, in order, from its first frame to its
@@ -141,6 +152,8 @@ pub struct Bypassable<T: Processor> {
     changes: Vec<Change>,
     /// How many changes the host gave for the next block, which orders those at one frame.
     given: usize,
+    /// The transports the host gave at frames of the next block, each with the order it gave it in.
+    transports: Vec<(usize, usize, Transport)>,
     /// The most the processor lowered the gain over the last block's parts it processed unbypassed, in decibels.
     reduction: f32,
     /// The most each of the plugin's meters read over the last block's parts processed unbypassed, and the room their
@@ -202,6 +215,20 @@ fn hold(buffers: &mut [Vec<f32>], given: &[&[f32]]) -> (usize, usize) {
         held[..frames].copy_from_slice(&given[..frames]);
     }
     (channels, frames)
+}
+
+/// Whether `transport` does not follow on from where the transport was `left`: it plays, and did not, or is elsewhere.
+fn jumps(left: Left, transport: &Transport) -> bool {
+    if !transport.playing {
+        return false;
+    }
+    if !left.playing {
+        return true;
+    }
+    match (transport.position, left.next) {
+        (Some(position), Some(next)) => (position - next).abs() > POSITION_SLACK,
+        _ => false,
+    }
 }
 
 /// The mix a frame after one at `mix` has, ramping toward `target` by `step`.
@@ -289,6 +316,7 @@ impl<T: Processor> Bypassable<T> {
             reset_request: None,
             changes: Vec::with_capacity(CHANGES),
             given: 0,
+            transports: Vec::with_capacity(TRANSPORTS),
             reduction: 0.0,
             meters: Vec::new(),
             part_meters: Vec::new(),
@@ -462,21 +490,19 @@ impl<T: Processor> Bypassable<T> {
         self.given += 1;
     }
 
+    /// Holds `transport` as the host's from `frame` of the next block on, as a CLAP host gives one within a block; at
+    /// the block's first frame, it is the block's in place of the one `process_span` is given. Allocates nothing.
+    pub fn transport_at(&mut self, frame: usize, transport: Transport) {
+        if self.transports.len() == self.transports.capacity() {
+            self.transports.pop();
+        }
+        self.transports
+            .push((frame, self.transports.len(), transport));
+    }
+
     /// Whether a block with `transport` does not follow on from the last block (`Block::starts_over`).
     fn starts_over(&self, transport: &Transport) -> bool {
-        let Some(left) = self.left else {
-            return true;
-        };
-        if !transport.playing {
-            return false;
-        }
-        if !left.playing {
-            return true;
-        }
-        match (transport.position, left.next) {
-            (Some(position), Some(next)) => (position - next).abs() > POSITION_SLACK,
-            _ => false,
-        }
+        self.left.is_none_or(|left| jumps(left, transport))
     }
 
     /// Processes `channels` in place, a block of the first channel's length, as `process_frames` does. Allocates
@@ -562,7 +588,7 @@ impl<T: Processor> Bypassable<T> {
             None => (&mut [][..], &mut [][..]),
         };
         if span.start == 0 {
-            self.begin(frames, &transport);
+            self.begin(frames, transport);
         }
         let count = channels.len().min(self.outputs).min(MAX_CHANNELS);
         let stop = channels[..count]
@@ -593,6 +619,9 @@ impl<T: Processor> Bypassable<T> {
             mut first_event,
             mut parts,
             mut starts_over,
+            transport: mut block_transport,
+            mut transport_from,
+            mut next_transport,
         } = self.progress;
         while start < stop || (parts == 0 && events > 0 && frames == 0) {
             // Past the last split, every change left takes effect here.
@@ -605,9 +634,32 @@ impl<T: Processor> Bypassable<T> {
                 parameters.set_normalized(change.index, change.normalized);
                 next += 1;
             }
+            // And every transport, the last of them the part's.
+            while let Some((frame, transport)) = self
+                .transports
+                .get(next_transport)
+                .map(|&(frame, _, transport)| (frame, transport))
+                .filter(|&(frame, _)| frame <= start || splits == MAX_SPLITS)
+            {
+                let at = frame.min(start);
+                let left = Left {
+                    playing: block_transport.playing,
+                    next: self.advanced(block_transport, at - transport_from).position,
+                };
+                starts_over |= jumps(left, &transport);
+                (block_transport, transport_from) = (transport, at);
+                next_transport += 1;
+            }
             let mut end = (start + self.max_frames).min(stop);
-            if let Some(change) = self.changes.get(next).filter(|change| change.frame < end) {
-                end = change.frame;
+            let next_change = self.changes.get(next).map(|change| change.frame);
+            let next_frame = self
+                .transports
+                .get(next_transport)
+                .map(|&(frame, _, _)| frame);
+            if let Some(frame) = next_change.into_iter().chain(next_frame).min()
+                && frame < end
+            {
+                end = frame;
                 splits += 1;
             }
             if let Some(values) = &self.values {
@@ -674,7 +726,7 @@ impl<T: Processor> Bypassable<T> {
                     channel.fill(0.0);
                 }
             }
-            let transport = self.advanced(transport, start);
+            let transport = self.advanced(block_transport, start - transport_from);
             let mut delayed: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
             for (slot, line) in delayed.iter_mut().zip(&self.delayed) {
                 *slot = &line[..length];
@@ -777,6 +829,9 @@ impl<T: Processor> Bypassable<T> {
             first_event,
             parts,
             starts_over,
+            transport: block_transport,
+            transport_from,
+            next_transport,
         };
         // What was held was the span's.
         self.held = None;
@@ -787,11 +842,24 @@ impl<T: Processor> Bypassable<T> {
         }
     }
 
-    /// Starts a block of `frames` frames with `transport`, before its first span.
-    fn begin(&mut self, frames: usize, transport: &Transport) {
+    /// Starts a block of `frames` frames with `transport`, or the one held at its first frame, before its first span.
+    fn begin(&mut self, frames: usize, transport: Transport) {
         if self.reset_request.as_ref().is_some_and(ResetRequest::take) {
             self.reset();
         }
+        // The transports in the order of their frames, the last given at a frame last.
+        self.transports
+            .sort_unstable_by_key(|&(frame, order, _)| (frame, order));
+        let first = self
+            .transports
+            .iter()
+            .take_while(|&&(frame, _, _)| frame == 0)
+            .count();
+        let transport = first
+            .checked_sub(1)
+            .and_then(|last| self.transports.get(last))
+            .map_or(transport, |&(_, _, transport)| transport);
+        let transport = &transport;
         // A block of no frames hands on events alone, and hosts may give it without their transport: it neither
         // starts over nor moves where the last block left the transport.
         let starts_over = frames > 0 && self.starts_over(transport);
@@ -841,12 +909,29 @@ impl<T: Processor> Bypassable<T> {
         self.meters.fill(0.0);
         self.progress = Progress {
             starts_over,
+            transport: *transport,
+            next_transport: first,
             ..Progress::default()
         };
     }
 
     /// Ends a block of `frames` frames, after its last span.
     fn finish(&mut self, frames: usize, parameters: &Parameters) {
+        // The block left the transport where its last transport took it.
+        let Progress {
+            transport,
+            transport_from,
+            ..
+        } = self.progress;
+        if frames > 0 {
+            self.left = Some(Left {
+                playing: transport.playing,
+                next: transport
+                    .position
+                    .map(|at| at + (frames - transport_from.min(frames)) as i64),
+            });
+        }
+        self.transports.clear();
         // Changes at or past the block's end are the next block's from its start.
         for change in &self.changes[self.progress.next.min(self.changes.len())..] {
             parameters.set_normalized(change.index, change.normalized);
@@ -957,8 +1042,10 @@ impl<T: Processor> Bypassable<T> {
 
     /// Sets the parameters as every change `change_at` holds for the next block says, at once, in the order of their
     /// frames: for a call that ends without processing a block, so that the changes do not take effect in a later block
-    /// after that block's own. Allocates nothing.
+    /// after that block's own. The transports `transport_at` holds are dropped, as a later block has its own. Allocates
+    /// nothing.
     pub fn apply_changes(&mut self, parameters: &Parameters) {
+        self.transports.clear();
         self.changes
             .sort_unstable_by_key(|change| (change.frame, change.order));
         for change in &self.changes {
@@ -1386,6 +1473,64 @@ mod tests {
         let mut long = [0.0; 10];
         process(&mut processor, &mut [&mut long], &parameters);
         assert_eq!(processor.processor.0[9..], [true, false, false]);
+    }
+
+    /// Notes each part's frames, where its transport plays from, and whether it started over.
+    struct Moving(Vec<(usize, Option<i64>, bool)>);
+
+    impl Processor for Moving {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let transport = block.transport();
+            let at = transport.playing().then(|| transport.position()).flatten();
+            self.0.push((block.frames(), at, block.starts_over()));
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn a_transport_within_a_block_splits_it_there_and_starts_over_where_it_jumps() {
+        let parameters = Parameters::new(&LIST);
+        let mut processor =
+            Bypassable::new(Moving(Vec::with_capacity(16)), 1, 0, 0, 64, 48_000.0, false);
+        let playing = |position| {
+            Transport::new()
+                .with_playing(true)
+                .with_position(Some(position))
+        };
+        let play = |processor: &mut Bypassable<Moving>, transport| {
+            let mut samples = [0.0; 16];
+            processor.process(
+                &mut [&mut samples[..]],
+                &parameters,
+                transport,
+                ProcessMode::Realtime,
+            );
+        };
+        // A locate within a block: the part from it plays from there, and starts over.
+        processor.transport_at(8, playing(108));
+        play(&mut processor, playing(0));
+        // The next block follows on from where the last transport left it.
+        play(&mut processor, playing(116));
+        // One at the block's first frame is the block's; one that follows on splits the block without starting over.
+        processor.transport_at(4, playing(504));
+        processor.transport_at(0, playing(500));
+        play(&mut processor, playing(132));
+        // Playback stopping within a block.
+        processor.transport_at(8, Transport::new());
+        play(&mut processor, playing(516));
+        assert_eq!(
+            processor.processor.0,
+            [
+                (8, Some(0), true),
+                (8, Some(108), true),
+                (16, Some(116), false),
+                (4, Some(500), true),
+                (12, Some(504), false),
+                (8, Some(516), false),
+                (8, None, false),
+            ]
+        );
     }
 
     #[test]
