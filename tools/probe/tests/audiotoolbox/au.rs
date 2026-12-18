@@ -44,6 +44,7 @@ struct ParameterEvent {
 const INPUT_SCOPE: u32 = 1;
 const OUTPUT_SCOPE: u32 = 2;
 const CLASS_INFO: u32 = 0;
+const CLASS_INFO_FROM_DOCUMENT: u32 = 50;
 const ELEMENT_NAME: u32 = 30;
 const LATENCY: u32 = 12;
 const TAIL_TIME: u32 = 20;
@@ -58,6 +59,13 @@ unsafe extern "C" {
         element: u32,
         data: *mut c_void,
         size: *mut u32,
+    ) -> OsStatus;
+    fn AudioUnitGetParameter(
+        unit: AudioUnit,
+        parameter: u32,
+        scope: u32,
+        element: u32,
+        value: *mut f32,
     ) -> OsStatus;
     fn AudioUnitSetParameter(
         unit: AudioUnit,
@@ -396,6 +404,73 @@ fn a_state_s_element_names_keyed_other_than_by_text_are_left_out(component: Comp
     }
 }
 
+/// The class info of `unit` as `property` gives it, which the caller releases.
+fn class_info(unit: AudioUnit, property: u32) -> Result<*const c_void, OsStatus> {
+    let mut info: *const c_void = std::ptr::null();
+    let mut size = size_of::<*const c_void>() as u32;
+    // SAFETY: the unit is alive; the property is a property list reference, of the size given.
+    let status = unsafe {
+        AudioUnitGetProperty(
+            unit,
+            property,
+            GLOBAL_SCOPE,
+            0,
+            (&raw mut info).cast(),
+            &raw mut size,
+        )
+    };
+    if status == 0 && !info.is_null() {
+        Ok(info)
+    } else {
+        Err(status)
+    }
+}
+
+/// The value of the probe's Echo on `unit`.
+fn echo(unit: AudioUnit) -> f32 {
+    let echo = &Probe::PARAMETERS[ECHO.index()];
+    let mut value = f32::NAN;
+    // SAFETY: the unit is alive; the value is written to a live f32.
+    let status =
+        unsafe { AudioUnitGetParameter(unit, echo.numeric_id(), GLOBAL_SCOPE, 0, &raw mut value) };
+    assert_eq!(status, 0, "{}", errors::PARAMETER_READS);
+    value
+}
+
+fn the_class_info_from_a_document_is_the_class_info_and_is_taken_back(component: Component) {
+    let unit = Unit::new(component);
+    let set_echo = |value: f32| {
+        let echo = &Probe::PARAMETERS[ECHO.index()];
+        // SAFETY: the unit is alive.
+        let status = unsafe {
+            AudioUnitSetParameter(unit.raw(), echo.numeric_id(), GLOBAL_SCOPE, 0, value, 0)
+        };
+        assert_eq!(status, 0, "{}", errors::PARAMETER_SETS);
+    };
+    set_echo(1.0);
+    let document = class_info(unit.raw(), CLASS_INFO_FROM_DOCUMENT)
+        .unwrap_or_else(|status| panic!("{}: {status}", errors::DOCUMENT_STATE_SAVES));
+    let info = class_info(unit.raw(), CLASS_INFO)
+        .unwrap_or_else(|status| panic!("{}: {status}", errors::STATE_SAVES));
+    set_echo(0.0);
+    // SAFETY: the unit is alive; each CF object is released once, after its last use.
+    unsafe {
+        assert_ne!(CFEqual(document, info), 0, "the same as the class info");
+        let status = AudioUnitSetProperty(
+            unit.raw(),
+            CLASS_INFO_FROM_DOCUMENT,
+            GLOBAL_SCOPE,
+            0,
+            (&raw const document).cast(),
+            size_of::<*const c_void>() as u32,
+        );
+        assert_eq!(status, 0, "{}", errors::DOCUMENT_STATE_RESTORES);
+        CFRelease(document);
+        CFRelease(info);
+    }
+    assert_eq!(echo(unit.raw()), 1.0);
+}
+
 /// The sample rate an AU starts at.
 const SAMPLE_RATE: f64 = 44_100.0;
 
@@ -551,6 +626,10 @@ const TESTS: &[Test] = &[
     (
         "a_listener_the_timer_tells_of_the_tail_may_wait_for_a_thread_that_reads_it",
         a_listener_the_timer_tells_of_the_tail_may_wait_for_a_thread_that_reads_it,
+    ),
+    (
+        "the_class_info_from_a_document_is_the_class_info_and_is_taken_back",
+        the_class_info_from_a_document_is_the_class_info_and_is_taken_back,
     ),
     (
         "a_state_s_element_names_keyed_other_than_by_text_are_left_out",

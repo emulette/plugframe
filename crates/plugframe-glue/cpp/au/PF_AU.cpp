@@ -671,6 +671,13 @@ public:
 					outDataSize = sizeof(UInt32);
 					outWritable = true;
 					return noErr;
+				// The class info as a document holds it, which Logic and REAPER set first as they open a project, falling
+				// back on the class info where a unit refuses it; the same as the class info, both ways, as Apple's
+				// header has it read and written.
+				case kAudioUnitProperty_ClassInfoFromDocument:
+					outDataSize = sizeof(CFPropertyListRef);
+					outWritable = true;
+					return noErr;
 				case kAudioUnitProperty_CocoaUI:
 					// A host that finds the property opens a view, which a plugin without an editor leaves empty.
 					if (!plugframe_has_editor(mPlugin))
@@ -726,6 +733,14 @@ public:
 					const UInt32 bypassed = mBypassed.load(std::memory_order_relaxed) ? 1 : 0;
 					std::memcpy(outData, &bypassed, sizeof(bypassed));
 					return noErr;
+				}
+				case kAudioUnitProperty_ClassInfoFromDocument:
+				{
+					CFPropertyListRef classInfo = nullptr;
+					const OSStatus result = SaveState(&classInfo);
+					if (result == noErr)
+						std::memcpy(outData, &classInfo, sizeof(classInfo));
+					return result;
 				}
 				case kAudioUnitProperty_CocoaUI:
 				{
@@ -838,6 +853,14 @@ public:
 			mOffline = offline != 0;
 			plugframe_set_offline(mPlugin, mOffline);
 			return noErr;
+		}
+		if (inScope == kAudioUnitScope_Global && inID == kAudioUnitProperty_ClassInfoFromDocument)
+		{
+			if (inDataSize != sizeof(CFPropertyListRef))
+				return kAudioUnitErr_InvalidPropertyValue;
+			CFPropertyListRef classInfo = nullptr;
+			std::memcpy(&classInfo, inData, sizeof(classInfo));
+			return RestoreState(classInfo);
 		}
 		// The bypass is set here rather than by the effect base, which resets the unit as the bypass ends and which a
 		// music device does not have: plugframe's processor runs while bypassed, so that it is ready, with its audio,
