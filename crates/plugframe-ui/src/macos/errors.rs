@@ -9,6 +9,7 @@ pub(crate) const MENU_CLASS_REGISTERED: &str =
     "a menu target class that could not be registered again was registered before";
 
 const NO_METAL: &str = "the editor could not set up Metal to draw with";
+pub(crate) const SHADERS_UNCOMPILED: &str = "Metal did not compile the editor's shaders";
 
 /// The editor could not get a Metal device, its queue, its shaders or its layer to draw with.
 #[derive(Debug)]

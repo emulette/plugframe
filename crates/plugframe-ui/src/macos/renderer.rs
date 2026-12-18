@@ -44,16 +44,16 @@ use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_metal::{
     MTLBlendFactor, MTLBlitCommandEncoder, MTLBuffer, MTLClearColor, MTLCommandBuffer,
-    MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable,
-    MTLIndexType, MTLLibrary, MTLLoadAction, MTLOrigin, MTLPixelFormat, MTLPrimitiveType,
-    MTLRegion, MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
-    MTLRenderPipelineState, MTLResourceOptions, MTLSamplerAddressMode, MTLSamplerDescriptor,
-    MTLSamplerMinMagFilter, MTLSamplerState, MTLScissorRect, MTLSize, MTLStoreAction, MTLTexture,
-    MTLTextureDescriptor,
+    MTLCommandEncoder, MTLCommandQueue, MTLCompileOptions, MTLCreateSystemDefaultDevice, MTLDevice,
+    MTLDrawable, MTLIndexType, MTLLanguageVersion, MTLLibrary, MTLLoadAction, MTLOrigin,
+    MTLPixelFormat, MTLPrimitiveType, MTLRegion, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
+    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLSamplerAddressMode,
+    MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerState, MTLScissorRect, MTLSize,
+    MTLStoreAction, MTLTexture, MTLTextureDescriptor,
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
 
-use super::errors::{NoMetal, Unmade};
+use super::errors::{NoMetal, SHADERS_UNCOMPILED, Unmade};
 use super::view;
 
 const SHADERS: &str = r"
@@ -117,6 +117,25 @@ struct Gpu {
     samplers: RefCell<HashMap<TextureOptions, Retained<ProtocolObject<dyn MTLSamplerState>>>>,
 }
 
+/// The version of the Metal Shading Language the shaders are compiled at, the lowest they compile at. Without one, Metal
+/// takes the version of the SDK the host was linked with: a version below 2.1 for a host linked with an SDK older than
+/// macOS 10.14's, as Audacity 3.7 is, in which reading a `packed_float2`'s components does not compile.
+const SHADER_LANGUAGE: MTLLanguageVersion = MTLLanguageVersion::Version2_1;
+
+/// The shaders, compiled for `device` at `SHADER_LANGUAGE`; a compile error is logged.
+fn library(
+    device: &ProtocolObject<dyn MTLDevice>,
+) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, NoMetal> {
+    let options = MTLCompileOptions::new();
+    options.setLanguageVersion(SHADER_LANGUAGE);
+    device
+        .newLibraryWithSource_options_error(&NSString::from_str(SHADERS), Some(&options))
+        .map_err(|error| {
+            log::error!("{}: {}", SHADERS_UNCOMPILED, error.localizedDescription());
+            NoMetal
+        })
+}
+
 impl Gpu {
     /// The process's, made now if no editor has made it yet.
     fn shared() -> Result<Rc<Self>, NoMetal> {
@@ -133,9 +152,7 @@ impl Gpu {
     fn new() -> Result<Self, NoMetal> {
         let device = MTLCreateSystemDefaultDevice().ok_or(NoMetal)?;
         let queue = device.newCommandQueue().ok_or(NoMetal)?;
-        let library = device
-            .newLibraryWithSource_options_error(&NSString::from_str(SHADERS), None)
-            .map_err(|_| NoMetal)?;
+        let library = library(&device)?;
         let vertex = library
             .newFunctionWithName(&NSString::from_str(VERTEX_FUNCTION))
             .ok_or(NoMetal)?;
@@ -689,5 +706,18 @@ impl Renderer {
 impl Drop for Renderer {
     fn drop(&mut self) {
         self.layer.removeFromSuperlayer();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Linked as a host built with an SDK older than macOS 10.14's is, with
+    /// `RUSTFLAGS="-C link-arg=-Wl,-platform_version,macos,10.13,10.13"`, the shaders compile only at a version set.
+    #[test]
+    fn the_shaders_compile_at_their_language_version() {
+        let device = MTLCreateSystemDefaultDevice().expect("the machine has a Metal device");
+        assert!(library(&device).is_ok());
     }
 }
