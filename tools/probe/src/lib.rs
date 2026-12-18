@@ -234,9 +234,11 @@ pub const LOW_LATENCY: Param<bool> = Param::new(&PARAMETERS, 10);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
-pub const PRESETS: [Preset; 2] = [
+pub const PRESETS: [Preset; 3] = [
     Preset::new("quiet", "Quiet", &[("gain", -12.0)]),
     Preset::new("look-ahead", "Look ahead", &[("lookahead", 2.0)]),
+    // The editor has no Echo control, so a host's preset menu is how the survey turns the tail on.
+    Preset::new("echo", "Echo", &[("echo", 1.0)]),
 ];
 
 /// How long after the output Echo repeats it.
