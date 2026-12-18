@@ -89,3 +89,12 @@ jobs:
         run: cargo deny --locked --all-features check advisories
       - name: Test, lint, document, check dependencies
         run: ${{ matrix.verify }} ${{ inputs.examples && matrix.examples || '' }}
+      # The pinned toolchain is newer than the `rust-version` the crates promise, so the workspace is also checked with
+      # that version; `+` overrides rust-toolchain.toml.
+      - name: Check with the minimum supported Rust version
+        if: ${{ !inputs.examples }}
+        shell: bash
+        run: |
+          msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --workspace --all-targets --all-features --locked

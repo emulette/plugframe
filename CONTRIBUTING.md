@@ -19,7 +19,8 @@ bundle tests load the bundles with, build the bundles the tests load and the edi
 every test and Clippy. The macOS script also builds the Audio Units it checks, runs the format validators on the probes'
 bundles, `plughost check` on the probes' bundles and the examples' that no test of their own loads, rustfmt, rustdoc and
 cargo-deny's license, ban and source checks. CI also runs cargo-deny's advisories check, which does not fail the run,
-as a new advisory can come at any time.
+as a new advisory can come at any time, and checks the workspace with the minimum supported Rust version, the
+`rust-version` of `Cargo.toml`: `cargo +<rust-version> check --workspace --all-targets --all-features --locked`.
 
 ```sh
 scripts/verify-macos.sh                              # macOS
