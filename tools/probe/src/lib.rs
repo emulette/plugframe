@@ -321,6 +321,8 @@ impl Plugin for Probe {
         Meter::new("Output", MeterKind::Output),
     ];
     const SIDECHAIN: bool = true;
+    /// So that a processing AudioSuite render logs the clip it scanned before rendering it.
+    const SCANS_CLIPS: bool = true;
     const LAYOUTS: &'static [Layout] = &LAYOUTS;
     /// Return, which Send carries where the host gives it.
     const AUX_INPUTS: &'static [AuxBus] = &[AuxBus::new("Return", Layout::Stereo)];
@@ -389,6 +391,7 @@ impl Plugin for Probe {
             output_peak: 0.0,
             measured: Arc::clone(&self.measured),
             notifier: self.notifier.get().cloned(),
+            scanned: None,
         })
     }
 
@@ -561,11 +564,20 @@ pub struct GainProcessor {
     /// The latency measured beside the lookahead's, which Measure sets.
     measured: Arc<AtomicU32>,
     notifier: Option<HostNotifier>,
+    /// The frames of the clip an AudioSuite render scanned and its peak, until the render's first block logs them.
+    scanned: Option<(usize, f32)>,
 }
 
 impl Processor for GainProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
         self.seen.see(block);
+        // Only after an AudioSuite render's scan, on its thread, which is not a real-time one.
+        if let Some((frames, peak)) = self.scanned.take() {
+            log::info!(
+                "clip scanned: {frames} frames, peak {:.1} dBFS",
+                20.0 * peak.log10()
+            );
+        }
         // The measurement is the processor's own: it tells the host as it changes, and the next processor has it.
         let measured = if block.value(MEASURE) {
             MEASURED_SAMPLES
@@ -647,6 +659,14 @@ impl Processor for GainProcessor {
 
     fn meters(&self, values: &mut [f32]) {
         values.copy_from_slice(&[self.input_peak, self.output_peak]);
+    }
+
+    fn scan_clip(&mut self, channels: &[&[f32]], _key: Option<&[&[f32]]>) {
+        let (frames, peak) = self.scanned.get_or_insert((0, 0.0));
+        *frames += channels.first().map_or(0, |channel| channel.len());
+        for &sample in channels.iter().copied().flatten() {
+            *peak = peak.max(sample.abs());
+        }
     }
 
     fn reset(&mut self) {

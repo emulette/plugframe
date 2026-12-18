@@ -39,7 +39,9 @@ const _: () = assert!(size_of::<PfClipReader>() == 16 && offset_of!(PfClipReader
 /// A render of a clip in the layout numbered `layout` starts (`plugframe_layout_of` gives a clip's), `ahead` frames
 /// ahead of the clip, at that negative location: processing is set up afresh in it, as `plugframe_prepare` sets it up,
 /// and the processor is to be given the clip's first frames, as many as its latency less `ahead`, before the first
-/// window; whether the plugin can run so. The first render of a run of the
+/// window; whether the plugin can run so. With `scan`, a plugin that scans clips (`Plugin::SCANS_CLIPS`) is given the
+/// clip to scan before the first window, as the processing AudioSuite plugin's renders do and the analysis plugin's do
+/// not. The first render of a run of the
 /// analysis tells the analysis its analysis ended (`Analysis::end_analysis`) before processing is set up. Not called
 /// during `plugframe_render`.
 ///
@@ -53,6 +55,7 @@ pub unsafe extern "C" fn plugframe_render_begin(
     layout: u32,
     max_frames: u32,
     ahead: u32,
+    scan: bool,
 ) -> bool {
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
@@ -71,6 +74,9 @@ pub unsafe extern "C" fn plugframe_render_begin(
         // further ahead than the latency gives it none.
         let latency = if prepared { glued.latency() } else { 0 };
         instance.ahead.store(ahead, Ordering::Relaxed);
+        instance
+            .unscanned
+            .store(prepared && scan && glued.scans_clips(), Ordering::Relaxed);
         instance
             .unprimed
             .store(latency.saturating_sub(ahead), Ordering::Relaxed);
@@ -117,6 +123,10 @@ pub unsafe extern "C" fn plugframe_render(
             *pointer = unsafe { *outputs.add(channel) };
         }
         let pointers = &pointers[..channels];
+        if instance.unscanned.swap(false, Ordering::Relaxed) {
+            // SAFETY: each output holds `frames` writable samples.
+            unsafe { scan(glued, reader, pointers, keyed, frames as usize) };
+        }
         // The processor's output for the frames ahead is not the clip's: the first window's writes over it.
         loop {
             let unprimed = instance.unprimed.load(Ordering::Relaxed);
@@ -150,6 +160,54 @@ pub unsafe extern "C" fn plugframe_render(
         };
         true
     })
+}
+
+/// Gives the processor the clip to scan, from its first frame to its last, as the reader gives it, read `frames` at a
+/// time into `outputs`, and with `keyed` the key's too, in step.
+///
+/// # Safety
+///
+/// Each of `outputs` points to `frames` writable samples, not overlapping another.
+unsafe fn scan(
+    glued: &dyn Glued,
+    reader: PfClipReader,
+    outputs: &[*mut f32],
+    keyed: bool,
+    frames: usize,
+) {
+    let mut key = if keyed { vec![0.0; frames] } else { Vec::new() };
+    let key_pointer = if keyed {
+        key.as_mut_ptr()
+    } else {
+        ptr::null_mut()
+    };
+    let mut location = 0;
+    loop {
+        let read = ((reader.read)(
+            reader.context,
+            location,
+            frames as u32,
+            outputs.as_ptr(),
+            key_pointer,
+        ) as usize)
+            .min(frames);
+        if read == 0 {
+            break;
+        }
+        let mut channels: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
+        for (channel, &output) in channels.iter_mut().zip(outputs) {
+            // SAFETY: the caller passes `frames` samples, of which the reader wrote `read`, which nothing writes while
+            // the slice lives.
+            *channel = unsafe { slice::from_raw_parts(output, read) };
+        }
+        let keys = [&key[..read.min(key.len())]];
+        glued.scan_clip(&channels[..outputs.len()], keyed.then_some(&keys[..]));
+        // Fewer than asked: the clip's end.
+        if read < frames {
+            break;
+        }
+        location += read as i64;
+    }
 }
 
 /// Reads `frames` frames of the clip from `location` into `outputs`, and with `keyed` the key's into a block's key,
@@ -199,7 +257,7 @@ unsafe fn window(
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use super::*;
     use crate::abi::layout::PF_LAYOUT_NONE;
@@ -257,7 +315,8 @@ mod tests {
                     48_000.0,
                     plugframe_layout_of(plugin, 1),
                     WINDOW as u32,
-                    0
+                    0,
+                    false
                 ));
                 for location in (0..CLIP).step_by(WINDOW) {
                     assert!(plugframe_render(
@@ -376,7 +435,8 @@ mod tests {
                     48_000.0,
                     plugframe_layout_of(plugin, 1),
                     WINDOW as u32,
-                    ahead
+                    ahead,
+                    false
                 ));
                 for location in (-i64::from(ahead)..CLIP as i64).step_by(WINDOW) {
                     assert!(plugframe_render(
@@ -403,6 +463,127 @@ mod tests {
                 );
             }
         }
+    }
+
+    thread_local! {
+        /// What the scanning test's processors scanned: the frames, and the clip's and the key's peaks.
+        static SCANNED: Cell<(usize, f32, f32)> = const { Cell::new((0, 0.0, 0.0)) };
+    }
+
+    /// Scans its clips where `SCANS` says so.
+    struct Scanning<const SCANS: bool>;
+
+    impl<const SCANS: bool> plugframe::Plugin for Scanning<SCANS> {
+        const NAME: &'static str = "Scanning";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [plugframe::Parameter] = &[];
+        const SIDECHAIN: bool = true;
+        const SCANS_CLIPS: bool = SCANS;
+        type Processor = Scanner;
+
+        fn new() -> Self {
+            Scanning
+        }
+
+        fn processor(
+            &self,
+            _setup: &plugframe::Setup,
+            _parameters: &plugframe::Parameters,
+        ) -> Result<Scanner, plugframe::PluginError> {
+            Ok(Scanner(0.0))
+        }
+    }
+
+    /// Writes the peak of the clip it scanned over its output.
+    struct Scanner(f32);
+
+    impl plugframe::Processor for Scanner {
+        fn process(&mut self, block: &mut plugframe::Block<'_, '_>) {
+            block.channels()[0].fill(self.0);
+        }
+
+        fn reset(&mut self) {}
+
+        fn scan_clip(&mut self, channels: &[&[f32]], key: Option<&[&[f32]]>) {
+            let peak = |channel: &[f32]| {
+                channel
+                    .iter()
+                    .fold(0.0f32, |peak, &sample| peak.max(sample.abs()))
+            };
+            self.0 = self.0.max(peak(channels[0]));
+            let key_peak = key.map_or(0.0, |key| peak(key[0]));
+            SCANNED.with(|scanned| {
+                let (frames, clip, key) = scanned.get();
+                scanned.set((
+                    frames + channels[0].len(),
+                    clip.max(self.0),
+                    key.max(key_peak),
+                ));
+            });
+        }
+    }
+
+    /// Renders a clip with `P` from a render begun with `scan`, twice, as a preview loops; each render's first window.
+    fn first_windows<P: plugframe::Plugin>(scan: bool) -> Vec<[f32; WINDOW]> {
+        let reader = PfClipReader {
+            context: ptr::null_mut(),
+            read: read_keyed,
+        };
+        let mut first = Vec::new();
+        // SAFETY: as above.
+        unsafe {
+            let plugin = new::<P>(c"test".as_ptr(), PF_KIND_EFFECT);
+            for _ in 0..2 {
+                assert!(plugframe_render_begin(
+                    plugin,
+                    48_000.0,
+                    plugframe_layout_of(plugin, 1),
+                    WINDOW as u32,
+                    0,
+                    scan
+                ));
+                let mut window = [0.0f32; WINDOW];
+                for location in (0..CLIP).step_by(WINDOW) {
+                    assert!(plugframe_render(
+                        plugin,
+                        reader,
+                        [window.as_mut_ptr()].as_ptr(),
+                        1,
+                        true,
+                        location as i64,
+                        WINDOW as u32,
+                    ));
+                    if location == 0 {
+                        first.push(window);
+                    }
+                }
+            }
+            plugframe_free(plugin);
+        }
+        first
+    }
+
+    #[test]
+    fn a_plugin_that_scans_clips_processes_each_from_its_first_frame_with_what_it_scanned() {
+        SCANNED.with(|scanned| scanned.set((0, 0.0, 0.0)));
+        // Each render scans the whole clip and its key before processing: its first frame has the clip's peak.
+        for window in first_windows::<Scanning<true>>(true) {
+            assert!(window.iter().all(|&sample| sample == CLIP as f32));
+        }
+        assert_eq!(
+            SCANNED.with(Cell::get),
+            (2 * CLIP, CLIP as f32, key_at(CLIP - 1).abs())
+        );
+        // Neither a plugin that does not scan, nor the analysis plugin's render, scans.
+        SCANNED.with(|scanned| scanned.set((0, 0.0, 0.0)));
+        for window in first_windows::<Scanning<false>>(true)
+            .into_iter()
+            .chain(first_windows::<Scanning<true>>(false))
+        {
+            assert!(window.iter().all(|&sample| sample == 0.0));
+        }
+        assert_eq!(SCANNED.with(Cell::get).0, 0);
     }
 
     /// The key the keyed test reads: each frame its number from 1, negated.
@@ -492,7 +673,8 @@ mod tests {
                 48_000.0,
                 plugframe_layout_of(plugin, 1),
                 WINDOW as u32,
-                0
+                0,
+                false
             ));
             for location in (0..CLIP).step_by(WINDOW) {
                 assert!(plugframe_render(
@@ -531,7 +713,8 @@ mod tests {
                 48_000.0,
                 plugframe_layout_of(plugin, 1),
                 WINDOW as u32,
-                0
+                0,
+                false
             ));
             assert!(!plugframe_render(
                 plugin,

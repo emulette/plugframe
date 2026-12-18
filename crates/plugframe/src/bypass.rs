@@ -394,6 +394,12 @@ impl<T: Processor> Bypassable<T> {
         self
     }
 
+    /// Gives the processor the next frames of the clip it is about to render, `channels` and the `key`'s, as
+    /// `Processor::scan_clip` takes them.
+    pub(crate) fn scan_clip(&mut self, channels: &[&[f32]], key: Option<&[&[f32]]>) {
+        self.processor.scan_clip(channels, key);
+    }
+
     /// Holds `key`, the key input's channels, for the next block, or the next span of one (`process_span`), from its
     /// first frame, copied out of the host's buffers, which it may give for the output too: call it before writing the
     /// output. `None`, or no channels, for a block without a key. It holds as many frames as a part has

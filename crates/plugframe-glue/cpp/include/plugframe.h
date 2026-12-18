@@ -408,16 +408,18 @@ struct PfClipReader {
 	uint32_t (*read)(void* context, int64_t location, uint32_t frames, float* const* channels, float* key);
 };
 /// An AudioSuite render through the processing, as each AudioSuite plugin, the processing one and the analysis one,
-/// runs it: before each clip, plugframe_render_begin with its layout and how far ahead of the clip the render starts,
-/// which sets processing up afresh as plugframe_prepare does and returns whether the plugin can run so; then
-/// plugframe_render for each window of the clip, at its location in frames from the clip's start, negative ahead of
-/// it, which writes the processor's output for it, aligned: the processor reads ahead of the window by its latency.
-/// Ahead of the clip the reader gives what the host gives there. The reader and the outputs have the channels in plugframe's order. With
-/// keyed, the reader gives the key too, which the processor reads as its block's key, in step with the clip.
+/// runs it: before each clip, plugframe_render_begin with its layout, how far ahead of the clip the render starts and
+/// whether a plugin that scans clips scans it, which sets processing up afresh as plugframe_prepare does and returns
+/// whether the plugin can run so; then plugframe_render for each window of the clip, at its location in frames from
+/// the clip's start, negative ahead of it, which writes the processor's output for it, aligned: the processor reads
+/// ahead of the window by its latency. Ahead of the clip the reader gives what the host gives there. The first
+/// window's render reads the whole clip for the processor to scan first, where it scans. The reader and the outputs
+/// have the channels in plugframe's order. With keyed, the reader gives the key too, which the processor reads as its
+/// block's key, in step with the clip.
 /// plugframe_render returns whether it rendered: not for channels other than the layout's, which it writes nothing to;
 /// without outputs or frames it writes nothing, and returns true.
 bool plugframe_render_begin(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t max_frames,
-                            uint32_t ahead);
+                            uint32_t ahead, bool scan);
 bool plugframe_render(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels,
                       bool keyed, int64_t location, uint32_t frames);
 

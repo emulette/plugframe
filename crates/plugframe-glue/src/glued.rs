@@ -80,6 +80,11 @@ pub(crate) trait Glued {
     /// while the processing is not active, leaving `channels` as they are, or is being set up or reset, making them
     /// silence.
     fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport) -> bool;
+    /// Whether the plugin scans each clip an AudioSuite render renders first (`Plugin::SCANS_CLIPS`).
+    fn scans_clips(&self) -> bool;
+    /// On the render's thread: gives the processor the next frames of the clip it is about to render, as
+    /// `AudioSlot::scan_clip` does; whether it did.
+    fn scan_clip(&self, channels: &[&[f32]], key: Option<&[&[f32]]>) -> bool;
     /// On the audio thread: holds the key's channels `key` for the next `process`, as `AudioSlot::hold_key` does.
     fn hold_key(&self, key: Option<&[&[f32]]>);
     /// On the audio thread: processes a block of `frames` frames of the host's `buffers`, its key and an input apart
@@ -339,6 +344,14 @@ impl<P: Plugin> Glued for Glue<P> {
         );
         self.processed.store(processed, Ordering::Relaxed);
         processed
+    }
+
+    fn scans_clips(&self) -> bool {
+        P::SCANS_CLIPS
+    }
+
+    fn scan_clip(&self, channels: &[&[f32]], key: Option<&[&[f32]]>) -> bool {
+        self.audio.scan_clip(channels, key)
     }
 
     unsafe fn process_host(

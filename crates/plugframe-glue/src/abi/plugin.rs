@@ -87,6 +87,8 @@ pub struct PfPlugin {
     pub(crate) unprimed: AtomicU32,
     /// How far ahead of the clip the AudioSuite render under way starts. On the render's thread alone.
     pub(crate) ahead: AtomicU32,
+    /// Whether the AudioSuite render under way is yet to scan its clip. On the render's thread alone.
+    pub(crate) unscanned: AtomicBool,
 }
 
 impl PfPlugin {
@@ -256,6 +258,7 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
             gestures: Rc::default(),
             unprimed: AtomicU32::new(0),
             ahead: AtomicU32::new(0),
+            unscanned: AtomicBool::new(false),
         }))
     })
 }

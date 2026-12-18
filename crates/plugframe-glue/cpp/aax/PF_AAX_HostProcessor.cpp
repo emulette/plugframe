@@ -127,10 +127,12 @@ AAX_Result PF_AAX_HostProcessor::PreRender(int32_t /*inAudioInCount*/, int32_t i
 		parameters->SetCustomData(cPF_HostRendersDataID, 0, nullptr);
 	// Each clip, and each loop of a preview, from a fresh processor, in blocks as long as the host's windows. The clip
 	// has as many channels as the outputs: the inputs may have the key besides. The render starts as far ahead of the
-	// clip as TranslateOutputBounds moved the output's start.
+	// clip as TranslateOutputBounds moved the output's start. A processing plugin's render scans the clip first, for a
+	// plugin that does; the analysis plugin's has its analysis for that.
 	const int64_t ahead = std::clamp<int64_t>(GetSrcStart() - GetDstStart(), 0, UINT32_MAX);
 	if (!plugframe_render_begin(plugin, sampleRate, ClipLayout(plugin, iAudioOutCount),
-	                            static_cast<uint32_t>(iWindowSize > 0 ? iWindowSize : 1), static_cast<uint32_t>(ahead)))
+	                            static_cast<uint32_t>(iWindowSize > 0 ? iWindowSize : 1), static_cast<uint32_t>(ahead),
+	                            !AnalysisPlugin()))
 		return AAX_ERROR_INVALID_ARGUMENT;
 	return AAX_SUCCESS;
 }

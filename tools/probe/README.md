@@ -148,6 +148,9 @@ Pro Tools (AAX, Pro Tools Developer):
 - AudioSuite tail: with Echo on, Render on a clip with a clip after it renders 50 ms past the selection, the echo of the
   clip's end in it, where it overlaps the clip after; with a lookahead too, the render stays aligned and no longer. The
   log names its processing Offline from the first render on.
+- Clip scan: Render logs "clip scanned:" before each clip's first processing, the frames those of the selection, or with
+  handles of the selection and its handles, and the clip's peak as the clip's own meter shows it; Entire Selection logs
+  one scan over the whole selection, and a multi-mono render one for each channel. Analyze's plugin logs none.
 - AudioSuite head: at Lookahead 64, Analyze's plugin (the analysis one, which renders without handles) renders a clip
   that starts 64 samples ahead of the selection, in silence, its sound on the same sample as the insert's bounce, in
   Clip by Clip and Entire Selection; a clip just before the selection loses its last 64 samples under it. Built with

@@ -240,7 +240,7 @@ mod tests {
             let plugin = new::<Analysed>(c"test".as_ptr(), PF_KIND_EFFECT);
             let render = || {
                 assert!(crate::abi::render::plugframe_render_begin(
-                    plugin, 48_000.0, stereo, 64, 0
+                    plugin, 48_000.0, stereo, 64, 0, false
                 ));
             };
             let ended = || SEEN.with(|seen| seen.borrow().3);

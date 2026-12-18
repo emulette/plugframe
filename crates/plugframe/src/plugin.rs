@@ -214,6 +214,11 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// The processor takes each controller, the channel pressure and the pitch bend as 0 until an event says otherwise,
     /// at the start and after a reset: a VST3 host's first value of 0 is no change and does not reach it.
     const MIDI_INPUT: bool = false;
+    /// Whether the processor looks over each clip an AAX processing AudioSuite plugin renders before it renders it
+    /// (`Processor::scan_clip`): to measure the clip's level or other statistics and process it from its first sample
+    /// with them, with Render alone, no Analyze. The clip is read twice, so a plugin that does not scan leaves it off.
+    /// Not by default.
+    const SCANS_CLIPS: bool = false;
     /// Whether the plugin sends notes and MIDI, which its processor gives the host through `Block::send`. Not by
     /// default.
     const MIDI_OUTPUT: bool = false;
@@ -448,4 +453,19 @@ pub trait Processor: Send + 'static {
     /// a plugin with meters; a block split at the host's automation gives the most of its parts, and a part processed
     /// while bypassed, which takes the plugin out of the signal, none. Leaves them at 0 by default.
     fn meters(&self, _values: &mut [f32]) {}
+
+    /// The next frames of the clip an AudioSuite render is about to render, one slice per channel of its layout, in its
+    /// order, all as long, with the key's where the render has one: for a plugin with `Plugin::SCANS_CLIPS`, which an AAX
+    /// processing AudioSuite plugin's processor is given before it renders each clip, from the input's first frame to
+    /// its last, in blocks as long as the host's render windows. The render then processes the clip from
+    /// its start, with no `reset` or `process` between: what the processor changed of its signal state as it scanned,
+    /// it puts back itself. The analysis plugin's renders do not scan: `analysis-required` gives it an analysis before
+    /// each render.
+    ///
+    /// It is called on the render's thread, not a real-time one, and may allocate, as statistics as long as the clip
+    /// need. The input is what Pro Tools renders from: with handles on, they are in it. Entire Selection scans the
+    /// whole selection as one clip, and a multi-mono render each channel apart, as Pro Tools renders them. Scanning
+    /// happens as the render's first window is asked for, so the host's progress stands still for it. Nothing by
+    /// default.
+    fn scan_clip(&mut self, _channels: &[&[f32]], _key: Option<&[&[f32]]>) {}
 }

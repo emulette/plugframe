@@ -447,6 +447,19 @@ impl<T: Processor> AudioSlot<T> {
         }
     }
 
+    /// On the render's thread: gives the processor the next frames of the clip it is about to render, as
+    /// `Processor::scan_clip` takes them; whether it did, which it does not while processing is not active or another
+    /// thread sets it up or resets it.
+    pub fn scan_clip(&self, channels: &[&[f32]], key: Option<&[&[f32]]>) -> bool {
+        match self.slot.try_borrow_mut() {
+            Ok(mut slot) => slot.as_mut().is_some_and(|active| {
+                active.scan_clip(channels, key);
+                true
+            }),
+            Err(_) => false,
+        }
+    }
+
     /// On the audio thread: processes a block of `frames` frames, `channels` in place, as `Bypassable::process_frames`
     /// does, with what `hold_key`, `hold_input` and `push_event` held for it; whether it did. Gives false while
     /// processing is not active, leaving them as they are, and while another thread sets it up or resets it, the
