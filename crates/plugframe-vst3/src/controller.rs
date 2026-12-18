@@ -2,19 +2,14 @@
 //! change parameter that chooses a factory preset, the hidden parameters of the MIDI controllers, for a plugin that
 //! takes notes and MIDI, listed last, and the editor's view, for a plugin that has an editor.
 
-use std::ffi::CStr;
 use std::ptr;
-use std::rc::Rc;
 use std::slice;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use plugframe::wrapper::KeptEditor;
 use plugframe::{panics, wrapper};
 use vst3::ComRef;
 use vst3::Steinberg::Vst::{
     IComponentHandler, IEditControllerTrait, ParamID, ParamValue, ParameterInfo, String128, TChar,
-    ViewType,
 };
 use vst3::Steinberg::{
     FIDString, IBStream, IPlugView, kInternalError, kInvalidArgument, kResultFalse, kResultOk,
@@ -27,7 +22,6 @@ use crate::midi;
 use crate::parameters;
 use crate::programs;
 use crate::strings;
-use crate::view::View;
 
 /// The units a `String128` holds.
 const STRING_UNITS: usize = 128;
@@ -312,7 +306,23 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
         })
     }
 
+    #[cfg(target_os = "linux")]
+    unsafe fn createView(&self, _name: FIDString) -> *mut IPlugView {
+        ptr::null_mut()
+    }
+
+    #[cfg(not(target_os = "linux"))]
     unsafe fn createView(&self, name: FIDString) -> *mut IPlugView {
+        use std::cell::RefCell;
+        use std::ffi::CStr;
+        use std::rc::Rc;
+        use std::sync::Arc;
+
+        use plugframe::wrapper::KeptEditor;
+        use vst3::Steinberg::Vst::ViewType;
+
+        use crate::view::View;
+
         panics::caught(ptr::null_mut(), || {
             if name.is_null() {
                 return ptr::null_mut();

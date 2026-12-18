@@ -101,6 +101,7 @@ mod tests {
     use plugframe::{Parameter, Parameters, Plugin, Range, Setup, wrapper};
 
     use super::*;
+    #[cfg(not(target_os = "linux"))]
     use crate::gui::Gui;
     use crate::plugin::Shared;
     use crate::testing::{BARE_HOST, Passing};
@@ -265,6 +266,7 @@ mod tests {
             latency: None,
             state: None,
             track_info: None,
+            #[cfg(not(target_os = "linux"))]
             gui: Gui::default(),
         };
         shared.instance.parameters.set_plain(0usize, 3.0);
