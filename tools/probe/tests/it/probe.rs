@@ -25,9 +25,8 @@ const LENGTH: usize = 1_300;
 /// The crossfade the bypass switches over, with a margin.
 const CROSSFADE: usize = (SAMPLE_RATE * 0.01) as usize + 2;
 
-/// Each layout the probe takes as plughost asks for it and as plugframe gives it the probe, mono and stereo first and
-/// 9.1.6 last. 7.0.2 and 7.1.6 are not among them: plughost has neither.
-const LAYOUTS: [(Layout, plugframe::Layout); 16] = [
+/// Each layout the probe takes as plughost asks for it and as plugframe gives it the probe, mono and stereo first.
+const LAYOUTS: [(Layout, plugframe::Layout); 18] = [
     (Layout::Mono, plugframe::Layout::Mono),
     (Layout::Stereo, plugframe::Layout::Stereo),
     (Layout::Lcr, plugframe::Layout::Lcr),
@@ -38,22 +37,25 @@ const LAYOUTS: [(Layout, plugframe::Layout); 16] = [
     (Layout::Surround71, plugframe::Layout::Surround71),
     (Layout::Surround512, plugframe::Layout::Surround512),
     (Layout::Surround514, plugframe::Layout::Surround514),
+    (Layout::Surround702, plugframe::Layout::Surround702),
     (Layout::Surround712, plugframe::Layout::Surround712),
     (Layout::Surround714, plugframe::Layout::Surround714),
+    (Layout::Surround716, plugframe::Layout::Surround716),
     (Layout::Ambisonics1, plugframe::Layout::Ambisonics1),
     (Layout::Ambisonics3, plugframe::Layout::Ambisonics3),
     (Layout::Ambisonics4, plugframe::Layout::Ambisonics4),
     (Layout::Surround916, plugframe::Layout::Surround916),
 ];
 
-/// The layouts `format`'s adapter offers a host: CLAP's all but 9.1.6, whose wide speakers a CLAP surround port lacks.
-fn layouts(format: Format) -> &'static [(Layout, plugframe::Layout)] {
-    match format {
-        Format::Vst3 => &LAYOUTS,
-        Format::Clap => &LAYOUTS[..LAYOUTS.len() - 1],
+/// The layouts `format`'s adapter offers a host: CLAP's all but 9.1.6, whose wide speakers a CLAP surround port lacks,
+/// and AU's all as plughost asks for them but 7.0.2, which plughost refuses for an AU.
+fn layouts(format: Format) -> impl Iterator<Item = &'static (Layout, plugframe::Layout)> {
+    LAYOUTS.iter().filter(move |&&(layout, _)| match format {
+        Format::Vst3 => true,
+        Format::Clap => layout != Layout::Surround916,
         #[cfg(target_os = "macos")]
-        Format::Au => &LAYOUTS,
-    }
+        Format::Au => layout != Layout::Surround702,
+    })
 }
 
 fn parameter(index: impl Into<usize>) -> &'static Parameter {
