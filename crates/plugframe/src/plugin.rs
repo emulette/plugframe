@@ -110,8 +110,9 @@ pub type PluginError = Box<dyn Error + Send + Sync>;
 /// (`Block::send`): an instrument takes them, a MIDI-controlled effect takes them beside its audio, and a MIDI effect
 /// takes and sends them without audio.
 ///
-/// One value of the type is one instance. The host's threads share it: the main thread describes, saves and restores
-/// it, and makes its processor, which the audio thread runs.
+/// One value of the type is one instance. The host's threads share it: the main thread describes and saves it and makes
+/// its processor, which the audio thread runs, and a host restores it on the main thread or another one: Pro Tools
+/// restores an AAX plugin off the main thread as it opens a session, inserts it and duplicates its track.
 pub trait Plugin: Send + Sync + Sized + 'static {
     /// The plugin's name, as hosts list it.
     const NAME: &'static str;

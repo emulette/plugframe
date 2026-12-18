@@ -219,9 +219,10 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   tells the host from any thread, and the session shows unsaved changes.
 - **The track.** The plugin hears of the track the host has it on: its name, its colour where the host gives it, and in
   CLAP whether it is a return track, a bus or the master.
-- **Presets and state.** Factory presets show in VST3, CLAP and AU preset menus; the editor can offer user presets and
-  A/B. A session saved with an older version of the plugin restores the parameters it knows, and the plugin's own state
-  comes through its `migrate` when it raised `STATE_VERSION` since.
+- **Presets and state.** Factory presets reach hosts the way each format lists them: VST3's program list, CLAP's preset
+  discovery and AU's factory presets. Where they show differs from host to host, and some hosts show none. The editor
+  can offer user presets and A/B. A session saved with an older version of the plugin restores the parameters it knows,
+  and the plugin's own state comes through its `migrate` when it raised `STATE_VERSION` since.
 - **Permissive license.** MIT OR Apache-2.0, as are the [`vst3`](https://crates.io/crates/vst3) and
   [clack](https://github.com/prokopyl/clack) bindings it builds on.
 

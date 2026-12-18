@@ -132,6 +132,9 @@ Copy each bundle, whole, into the folder the DAW scans, then rescan:
 | Audio Unit | `~/Library/Audio/Plug-Ins/Components` | Not on Windows |
 | AAX | `/Library/Application Support/Avid/Audio/Plug-Ins` | `C:\Program Files\Common Files\Avid\Audio\Plug-Ins` |
 
+A host that does not scan the VST3 folder in your user folder takes the bundle in `/Library/Audio/Plug-Ins/VST3`, or in
+a folder added in its settings.
+
 An AAX plugin loads in Pro Tools Developer as built, and in commercial Pro Tools only once PACE has signed it, which
 your distributor arranges.
 
