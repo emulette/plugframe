@@ -1,7 +1,8 @@
 //! The plugin's log, for finding out why something went wrong where the host or the user is told only that it failed.
 //!
-//! Every format and host process writes to one file, `<name>.log` in `~/Library/Logs/<name>` on macOS and
-//! `%LOCALAPPDATA%\<name>\Logs` on Windows, each line whole in one append, with the time, the process, the format and
+//! Every format and host process writes to one file, `<name>.log` in `~/Library/Logs/<name>` on macOS,
+//! `%LOCALAPPDATA%\<name>\Logs` on Windows and `$XDG_STATE_HOME/<name>/Logs` (by default
+//! `~/.local/state/<name>/Logs`) on Linux, each line whole in one append, with the time, the process, the format and
 //! the level. A line that finds the file over 1 MiB moves it aside to `<name>.old.log` first, replacing the one before,
 //! so that a host left running does not fill the disk; a process whose file another moved aside goes on in the new
 //! one. The audio thread does not log. Without a log file (no such folder, or one the host's sandbox keeps out),
@@ -87,6 +88,15 @@ fn folder(name: &str) -> Option<PathBuf> {
 fn folder(name: &str) -> Option<PathBuf> {
     Some(
         PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+            .join(name)
+            .join("Logs"),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn folder(name: &str) -> Option<PathBuf> {
+    Some(
+        crate::support_folder::base("XDG_STATE_HOME", ".local/state")?
             .join(name)
             .join("Logs"),
     )
