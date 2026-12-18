@@ -29,6 +29,12 @@ const ARCHIVE: &str = "pluginval_Windows.zip";
 const ARCHIVE_SHA256: &str = "c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab";
 #[cfg(windows)]
 const EXECUTABLE: &str = "pluginval.exe";
+#[cfg(target_os = "linux")]
+const ARCHIVE: &str = "pluginval_Linux.zip";
+#[cfg(target_os = "linux")]
+const ARCHIVE_SHA256: &str = "c01c49d8063965c4c2dea8324468336768f5c9139e0b1caebde14c2400b55352";
+#[cfg(target_os = "linux")]
+const EXECUTABLE: &str = "pluginval";
 
 /// Runs pluginval on the plugin at `plugin`; an error unless every test passes.
 pub(crate) fn validate(package: &Package, plugin: &Path) -> Result<(), String> {
@@ -101,5 +107,13 @@ fn unzip(archive: &Path, folder: &Path) -> Command {
 fn unzip(archive: &Path, folder: &Path) -> Command {
     let mut command = Command::new("tar");
     command.arg("-xf").arg(archive).arg("-C").arg(folder);
+    command
+}
+
+/// The zip keeps the executable's mode, which `unzip` restores.
+#[cfg(target_os = "linux")]
+fn unzip(archive: &Path, folder: &Path) -> Command {
+    let mut command = Command::new("unzip");
+    command.arg("-q").arg(archive).arg("-d").arg(folder);
     command
 }

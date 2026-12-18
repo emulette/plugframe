@@ -134,7 +134,7 @@ const AAX_REPLACED: [&str; 4] = ["mono", "stereo", "audiosuite-mono", "audiosuit
 
 /// What the AU registry knows a plugin by, from `[package.metadata.plugframe.au]`.
 #[cfg_attr(
-    windows,
+    not(target_os = "macos"),
     expect(dead_code, reason = "Audio Units are built on macOS only")
 )]
 pub(crate) struct Au {
