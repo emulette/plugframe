@@ -206,6 +206,7 @@ pub struct Frame<'a, S> {
 /// past the window's content, in a window smaller than it, has around it the window's frame and title bar and what the
 /// host puts above it and to its left: a host's window opens at a size of its own, smaller than the view, as REAPER's
 /// does, before it grows around it, and the user can make a host's window smaller than the editor, which cuts it.
+#[cfg(any(target_os = "macos", windows, test))]
 pub(crate) fn fit_size(work: Rect, outer: Rect, content: Rect, view: Rect) -> Vec2 {
     let corner = outer.min.min(work.max - outer.size()).max(work.min);
     let room = work.max - corner;

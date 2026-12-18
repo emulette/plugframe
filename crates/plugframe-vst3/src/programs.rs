@@ -184,6 +184,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "linux"))]
     fn the_editor_s_preset_moves_the_program_so_the_host_can_choose_the_one_it_showed() {
         let component = Component::<Presetted>::new();
         let parameters = &component.shared.instance.parameters;

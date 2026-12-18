@@ -336,7 +336,7 @@ impl OpenEditor for Opened {
     fn take_key(&self) -> bool {
         #[cfg(target_os = "macos")]
         return self.keys.get() && view::pass_key(&self.parent);
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         self.keys.get()
     }
 }
@@ -823,7 +823,7 @@ impl<S: 'static> EditorWindow<S> {
             host_menus(&self.kind),
             self.egui.egui_wants_keyboard_input(),
         );
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         let (marks_typing, typing) = (
             matches!(self.kind, Kind::Hosted { .. }),
             self.egui.egui_wants_keyboard_input() || asked.keys,
@@ -840,7 +840,7 @@ impl<S: 'static> EditorWindow<S> {
         if let Some(composer) = &self.composer {
             #[cfg(target_os = "macos")]
             composer.follow(&self.window, output.platform_output.ime.as_ref(), zoom);
-            #[cfg(windows)]
+            #[cfg(not(target_os = "macos"))]
             composer.follow(
                 output.platform_output.ime.as_ref(),
                 zoom * size.scale_factor as f32,
@@ -1293,7 +1293,7 @@ impl<S: 'static> EditorWindow<S> {
                     if typing::interpret_key(&self.window).is_none() {
                         self.push(egui::Event::Text(text.clone()));
                     }
-                    #[cfg(windows)]
+                    #[cfg(not(target_os = "macos"))]
                     self.push(egui::Event::Text(text.clone()));
                 }
                 #[cfg(target_os = "macos")]
@@ -1319,7 +1319,7 @@ impl<S: 'static> EditorWindow<S> {
     }
 
     /// Whether a key that types nothing reaches egui: on Windows the input method takes its keys before the window.
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     fn key_passed(&self, _key: &Key, _pressed: bool) -> bool {
         true
     }
@@ -1355,7 +1355,7 @@ impl<S: 'static> EditorWindow<S> {
         let at = view::event_position(&self.window)
             .map(|logical| (logical.to_vec2() / self.egui.zoom_factor()).to_pos2())
             .or(self.pointer.get());
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         let at = self.pointer.get();
         let Some(pos) = at else {
             return;
@@ -1389,7 +1389,7 @@ impl<S: 'static> EditorWindow<S> {
     fn set_modifiers(&self, modifiers: &keyboard_types::Modifiers) {
         #[cfg(target_os = "macos")]
         let (mac_cmd, command) = (modifiers.meta(), modifiers.meta());
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         let (mac_cmd, command) = (false, modifiers.ctrl());
         let modifiers = Modifiers {
             alt: modifiers.alt(),

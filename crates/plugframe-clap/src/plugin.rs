@@ -14,6 +14,7 @@ use clack_extensions::ambisonic::PluginAmbisonic;
 use clack_extensions::audio_ports::PluginAudioPorts;
 use clack_extensions::audio_ports_activation::PluginAudioPortsActivation;
 use clack_extensions::configurable_audio_ports::PluginConfigurableAudioPorts;
+#[cfg(not(target_os = "linux"))]
 use clack_extensions::gui::PluginGui;
 use clack_extensions::latency::{HostLatency, PluginLatency, PluginLatencyImpl};
 use clack_extensions::note_ports::PluginNotePorts;
@@ -37,6 +38,7 @@ use plugframe::{Layout, Notice, ProcessMode, logging};
 
 use crate::ClapPlugin;
 use crate::edits::{Edits, Queued};
+#[cfg(not(target_os = "linux"))]
 use crate::gui::Gui;
 use crate::notices::Waking;
 use crate::ports;
@@ -60,10 +62,11 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
             .register::<PluginRender>()
             .register::<PluginLatency>()
             .register::<PluginTail>()
-            .register::<PluginGui>()
             .register::<PluginPresetLoad>()
             .register::<PluginSurround>()
             .register::<PluginAmbisonic>();
+        #[cfg(not(target_os = "linux"))]
+        builder.register::<PluginGui>();
         if ports::Ports::of::<P>().configurable() {
             builder.register::<PluginConfigurableAudioPorts>();
         }
@@ -162,6 +165,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             params,
             state,
             track_info,
+            #[cfg(not(target_os = "linux"))]
             gui: Gui::default(),
         };
         main_thread.tell_track();
@@ -249,6 +253,7 @@ pub struct MainThread<'a, P: ClapPlugin> {
     /// The host's track-info extension, which tells the track the plugin is on.
     pub(crate) track_info: Option<HostTrackInfo>,
     /// The editor while the host shows it; it closes when dropped, at the latest with this part.
+    #[cfg(not(target_os = "linux"))]
     pub(crate) gui: Gui,
 }
 

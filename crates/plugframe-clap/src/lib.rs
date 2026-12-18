@@ -21,6 +21,8 @@ use std::ffi::CStr;
 mod audit;
 mod edits;
 mod errors;
+// Linux hosts get no editor: plugframe-ui opens no windows there.
+#[cfg(not(target_os = "linux"))]
 mod gui;
 mod notes;
 mod notices;

@@ -17,7 +17,7 @@ use plugframe::panics;
 use plugframe::wrapper::{
     Active, AudioSlot, Instance, MAX_AUX, MainTimer, NOTICE_PERIOD, Restored, Shape,
 };
-use plugframe::{AuxBus, HostEdits, Layout, Notice, Plugin, Preset};
+use plugframe::{AuxBus, HostEdits, Layout, Notice, Plugin};
 use vst3::Steinberg::Vst::ChannelContext::IInfoListener;
 use vst3::Steinberg::Vst::RestartFlags_::{kLatencyChanged, kParamValuesChanged};
 use vst3::Steinberg::Vst::{
@@ -42,6 +42,7 @@ use crate::midi;
 use crate::programs;
 use crate::stream;
 use crate::strings;
+#[cfg(not(target_os = "linux"))]
 use crate::view::KeptEditor;
 
 /// The host's component handler.
@@ -123,6 +124,7 @@ pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) controllers: Box<[AtomicU64]>,
     /// The editor, made as the host first asks for a view and kept while the instance lives; on the host's UI thread
     /// alone, as the SDK makes and closes views.
+    #[cfg(not(target_os = "linux"))]
     pub(crate) editor: RefCell<Option<KeptEditor>>,
     /// What tells the host the plugin's notices, on its UI thread, from `initialize` to `terminate`.
     notices: RefCell<Option<MainTimer>>,
@@ -205,6 +207,7 @@ impl<P: Vst3Plugin> Component<P> {
             apart: AtomicBool::new(false),
             incoming: Mutex::new(Incoming::new(P::MIDI_INPUT)),
             controllers,
+            #[cfg(not(target_os = "linux"))]
             editor: RefCell::new(None),
             notices: RefCell::new(None),
         }
@@ -265,7 +268,8 @@ impl<P: Vst3Plugin> Shared<P> {
 
     /// On the host's UI thread, after the editor set the parameters to the factory preset `preset`: the program change
     /// parameter takes it, and the host reads it again.
-    pub(crate) fn preset_applied(&self, preset: &Preset) {
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn preset_applied(&self, preset: &plugframe::Preset) {
         let Some(index) = P::PRESETS
             .iter()
             .position(|factory| factory.id() == preset.id() && factory.values() == preset.values())
@@ -712,7 +716,8 @@ mod tests {
     use std::sync::atomic::{AtomicI32, AtomicU32};
 
     use plugframe::{
-        HostNotifier, Parameter, ParameterEdits, Parameters, PluginError, Range, Setup, StateKind,
+        HostNotifier, Parameter, ParameterEdits, Parameters, PluginError, Preset, Range, Setup,
+        StateKind,
     };
     use vst3::ComWrapper;
     use vst3::Steinberg::Vst::{IEditControllerTrait, ParamID, ParamValue};
@@ -1233,6 +1238,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "linux"))]
     fn the_editor_s_preset_is_the_factory_one_of_its_id_only_with_its_values() {
         let (component, _, _) = remote();
         component

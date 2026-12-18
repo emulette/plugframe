@@ -3,9 +3,12 @@
 pub(crate) const SAMPLES_NOT_F32: &str =
     "the host processes 64-bit samples, which the plugin does not take";
 pub(crate) const PROCESSING_SET_UP: &str = "processing is set up as the plugin activates";
+#[cfg(not(target_os = "linux"))]
 pub(crate) const GUI_API: &str =
     "the editor opens embedded in a Cocoa view on macOS, a Win32 window on Windows";
+#[cfg(not(target_os = "linux"))]
 pub(crate) const GUI_NONE: &str = "the plugin has no editor";
+#[cfg(not(target_os = "linux"))]
 pub(crate) const GUI_SCALE: &str = "the editor takes a scale only on Windows, a positive one";
 pub(crate) const EDITS_FULL: &str =
     "the editor's or the plugin's edits came faster than the host took them; one was lost";

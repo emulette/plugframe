@@ -17,7 +17,9 @@ mod errors;
 mod frame;
 mod input;
 mod menu;
+#[cfg(not(target_os = "linux"))]
 mod meshes;
+#[cfg(not(target_os = "linux"))]
 mod placing;
 #[cfg(target_os = "macos")]
 #[path = "macos/mod.rs"]
@@ -25,10 +27,14 @@ mod platform;
 #[cfg(windows)]
 #[path = "windows/mod.rs"]
 mod platform;
+#[cfg(target_os = "linux")]
+#[path = "linux/mod.rs"]
+mod platform;
 mod popups;
 mod resizing;
 mod scaling;
 mod standalone;
+#[cfg(not(target_os = "linux"))]
 mod textures;
 mod waker;
 pub mod widgets;

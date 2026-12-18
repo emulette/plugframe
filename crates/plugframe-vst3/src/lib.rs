@@ -35,6 +35,8 @@ mod stream;
 mod strings;
 mod track;
 mod units;
+// Linux hosts get no editor: plugframe-ui opens no windows there.
+#[cfg(not(target_os = "linux"))]
 mod view;
 
 /// Counts the allocations of the tests' process calls, which the events' tests find none of.
