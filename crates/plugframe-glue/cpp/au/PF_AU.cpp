@@ -1143,7 +1143,13 @@ protected:
 	OSStatus RenderBus(AudioUnitRenderActionFlags& ioActionFlags, const AudioTimeStamp& inTimeStamp,
 	                   UInt32 inBusNumber, UInt32 inNumberFrames) AUSDK_RTSAFE override
 	{
-		mSurveySampleTime = (inTimeStamp.mFlags & kAudioTimeStampSampleTimeValid) != 0 ? inTimeStamp.mSampleTime : -1.0;
+		const Float64 sampleTime =
+			(inTimeStamp.mFlags & kAudioTimeStampSampleTimeValid) != 0 ? inTimeStamp.mSampleTime : -1.0;
+		// A host without transport callbacks tells position only by the time stamp, so a jump in it is logged.
+		if (sampleTime != mSurveySampleTime + static_cast<Float64>(mSurveyFrames))
+			Survey(this, "sample time jumps from %.0f (+%u) to %.0f, %u frames", mSurveySampleTime,
+			       static_cast<unsigned>(mSurveyFrames), sampleTime, static_cast<unsigned>(inNumberFrames));
+		mSurveySampleTime = sampleTime;
 		mSurveyFrames = inNumberFrames;
 		if (mAuxOutputLayouts.empty())
 			return Base::RenderBus(ioActionFlags, inTimeStamp, inBusNumber, inNumberFrames);
