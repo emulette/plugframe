@@ -39,6 +39,7 @@ impl MaybeF64 {
 pub struct Seen {
     playing: AtomicBool,
     recording: AtomicBool,
+    scrubbing: AtomicBool,
     looping: AtomicBool,
     bypassed: AtomicBool,
     position: AtomicI64,
@@ -229,6 +230,7 @@ impl Default for Seen {
         Self {
             playing: AtomicBool::new(false),
             recording: AtomicBool::new(false),
+            scrubbing: AtomicBool::new(false),
             looping: AtomicBool::new(false),
             bypassed: AtomicBool::new(false),
             position: AtomicI64::new(NO_POSITION),
@@ -285,6 +287,8 @@ impl Seen {
         self.playing.store(transport.playing(), Ordering::Relaxed);
         self.recording
             .store(transport.recording(), Ordering::Relaxed);
+        self.scrubbing
+            .store(transport.scrubbing(), Ordering::Relaxed);
         self.looping.store(transport.looping(), Ordering::Relaxed);
         self.bypassed.store(block.bypassed(), Ordering::Relaxed);
         if block.starts_over() {
@@ -337,6 +341,7 @@ impl Seen {
         Transport::new()
             .with_playing(self.playing.load(Ordering::Relaxed))
             .with_recording(self.recording.load(Ordering::Relaxed))
+            .with_scrubbing(self.scrubbing.load(Ordering::Relaxed))
             .with_looping(self.looping.load(Ordering::Relaxed))
             .with_position((position != NO_POSITION).then_some(position))
             .with_tempo(self.tempo.load())

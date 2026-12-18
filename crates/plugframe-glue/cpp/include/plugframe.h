@@ -42,6 +42,8 @@ struct PfTransport {
 	bool has_beats;
 	bool has_bar_start;
 	bool has_loop_range;
+	/// The host scrubs or shuttles; it then plays, and gives no position.
+	bool scrubbing;
 	/// The time signature; 0 when the host gives none.
 	uint32_t time_signature_numerator;
 	uint32_t time_signature_denominator;
@@ -439,6 +441,7 @@ static_assert(sizeof(PfTransport) == 80 && offsetof(PfTransport, has_position) =
                   offsetof(PfTransport, tempo) == 16 && offsetof(PfTransport, timecode_start) == 24 &&
                   offsetof(PfTransport, timecode_pulled_down) == 32 && offsetof(PfTransport, timecode_drop) == 33 &&
                   offsetof(PfTransport, has_beats) == 34 && offsetof(PfTransport, has_loop_range) == 36 &&
+                  offsetof(PfTransport, scrubbing) == 37 &&
                   offsetof(PfTransport, time_signature_numerator) == 40 && offsetof(PfTransport, beats) == 48 &&
                   offsetof(PfTransport, bar_start) == 56 && offsetof(PfTransport, loop_end) == 72,
               "PfTransport as the Rust side lays it out");

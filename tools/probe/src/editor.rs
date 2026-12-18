@@ -474,9 +474,10 @@ fn report(shown: &Shown) -> Vec<String> {
         _ => "Key: none".to_owned(),
     });
     lines.push(format!(
-        "{}, {}, {}",
+        "{}, {}, {}, {}",
         flag(transport.playing(), "playing"),
         flag(transport.recording(), "recording"),
+        flag(transport.scrubbing(), "scrubbing"),
         flag(transport.looping(), "looping")
     ));
     lines.push(match transport.position() {

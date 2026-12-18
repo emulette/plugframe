@@ -186,11 +186,12 @@ impl<P: Plugin> Glue<P> {
 
     /// The transport a block is processed with, where the host gives `transport`. Pro Tools says an AudioSuite clip
     /// plays from a position that does not move, which would start every block over: a clip is processed without
-    /// playback, and starts over only as its pass does.
+    /// playback or a scrub, and starts over only as its pass does.
     fn block_transport(&self, transport: Transport) -> Transport {
         if self.audiosuite.load(Ordering::Acquire) {
             transport
                 .with_playing(false)
+                .with_scrubbing(false)
                 .with_position(None)
                 .with_beats(None)
                 .with_bar_start(None)

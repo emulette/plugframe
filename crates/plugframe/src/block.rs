@@ -121,6 +121,7 @@ pub struct Transport {
     pub(crate) loop_range: Option<(f64, f64)>,
     pub(crate) timecode: Option<Timecode>,
     pub(crate) pre_roll: Option<bool>,
+    pub(crate) scrubbing: bool,
 }
 
 impl Transport {
@@ -139,6 +140,7 @@ impl Transport {
             loop_range: None,
             timecode: None,
             pre_roll: None,
+            scrubbing: false,
         }
     }
 
@@ -201,6 +203,11 @@ impl Transport {
         Self { pre_roll, ..self }
     }
 
+    /// The transport, scrubbing if `scrubbing`.
+    pub const fn with_scrubbing(self, scrubbing: bool) -> Self {
+        Self { scrubbing, ..self }
+    }
+
     /// Whether the host plays.
     pub const fn playing(&self) -> bool {
         self.playing
@@ -257,6 +264,14 @@ impl Transport {
     /// host may pre-roll without saying so, as REAPER does, which then says `Some(false)`.
     pub const fn pre_roll(&self) -> Option<bool> {
         self.pre_roll
+    }
+
+    /// Whether the host scrubs or shuttles, as Pro Tools says to an AAX insert; false in the other formats and in
+    /// AudioSuite, which do not say. Scrubbing, the transport plays and has no `position`, as a CLAP host's ordinary
+    /// playback without a timeline in seconds may too: this tells the two apart, for a plugin that leaves scrubbed audio
+    /// out of what it measures or learns.
+    pub const fn scrubbing(&self) -> bool {
+        self.scrubbing
     }
 }
 

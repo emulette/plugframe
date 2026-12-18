@@ -570,8 +570,9 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		// Pro Tools gives the position only during playback: stopped, it answers 0. In AudioSuite it says it plays from
 		// a position that does not move, which the Rust side leaves out. Scrubbing, it says it plays and gives 0 for
 		// every block, which would start each block over: the blocks have no position then, and follow on.
+		transport.scrubbing = transport.playing && mScrubbing.load(std::memory_order_relaxed);
 		int64_t position = 0;
-		if (transport.playing && !mScrubbing.load(std::memory_order_relaxed) &&
+		if (transport.playing && !transport.scrubbing &&
 		    host->GetCurrentNativeSampleLocation(&position) == AAX_SUCCESS)
 		{
 			transport.has_position = true;

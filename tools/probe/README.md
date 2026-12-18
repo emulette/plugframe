@@ -146,6 +146,8 @@ Pro Tools (AAX, Pro Tools Developer):
 - AudioSuite tail: with Echo on, Render on a clip with a clip after it renders 50 ms past the selection, the echo of the
   clip's end in it, where it overlaps the clip after; with a lookahead too, the render stays aligned and no longer. The
   log names its processing Offline from the first render on.
+- Scrub: the panel shows scrubbing while the Scrubber drags across the track and while shuttling, and not while
+  playing or stopped.
 - Measure: turned on, the insert's latency in the track's delay compensation grows by 32 samples.
 - Dirty: type in the Name field only and close the session; Pro Tools asks to save it. Changing the zoom alone, or
   Analyze, a measurement, does not.

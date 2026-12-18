@@ -160,6 +160,8 @@ pub struct PfTransport {
     pub has_bar_start: bool,
     /// The host gives `loop_start` and `loop_end`.
     pub has_loop_range: bool,
+    /// The host scrubs or shuttles; it then plays, and gives no position.
+    pub scrubbing: bool,
     /// The time signature; 0 when the host gives none.
     pub time_signature_numerator: u32,
     /// The note value of a beat, as the 8 of 6/8; 0 when the host gives none.
@@ -198,6 +200,7 @@ const _: () = assert!(
         && offset_of!(PfTransport, has_beats) == 34
         && offset_of!(PfTransport, has_bar_start) == 35
         && offset_of!(PfTransport, has_loop_range) == 36
+        && offset_of!(PfTransport, scrubbing) == 37
         && offset_of!(PfTransport, time_signature_numerator) == 40
         && offset_of!(PfTransport, time_signature_denominator) == 44
         && offset_of!(PfTransport, beats) == 48
@@ -557,6 +560,7 @@ pub unsafe extern "C" fn plugframe_process(
         let transport = Transport::new()
             .with_playing(transport.playing)
             .with_recording(transport.recording)
+            .with_scrubbing(transport.scrubbing)
             .with_looping(transport.looping)
             .with_position(transport.has_position.then_some(transport.position))
             .with_tempo((transport.tempo > 0.0).then_some(transport.tempo))
@@ -1258,6 +1262,7 @@ pub(crate) mod tests {
             has_beats: false,
             has_bar_start: false,
             has_loop_range: false,
+            scrubbing: false,
             time_signature_numerator: 4,
             time_signature_denominator: 4,
             beats: 0.0,
@@ -1309,6 +1314,95 @@ pub(crate) mod tests {
         // The clip comes out delayed by the latency, and from there whole.
         assert!(heard[..LATENCY].iter().all(|&sample| sample == 0.0));
         assert!(heard[LATENCY..].iter().all(|&sample| sample == 0.5));
+    }
+
+    /// Writes 1 where the block's transport scrubs, and 0 where it does not.
+    struct Scrubbed;
+
+    impl Processor for Scrubbed {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let scrubbing = f32::from(u8::from(block.transport().scrubbing()));
+            for channel in block.channels() {
+                channel.fill(scrubbing);
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    struct Scrubbing;
+
+    impl Plugin for Scrubbing {
+        const NAME: &'static str = "Scrubbing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        type Processor = Scrubbed;
+
+        fn new() -> Self {
+            Scrubbing
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Scrubbed, PluginError> {
+            Ok(Scrubbed)
+        }
+    }
+
+    /// What `Scrubbing` writes for each of `scrubs`, an instance of `role` (none for an insert) told each in turn.
+    fn scrubbed(role: Option<u32>, scrubs: &[bool]) -> Vec<f32> {
+        let input = [0.0f32; BLOCK];
+        let mut output = [-1.0f32; BLOCK];
+        let mut written = Vec::new();
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
+        // buffer holds a block.
+        unsafe {
+            let plugin = new::<Scrubbing>(c"test".as_ptr(), PF_KIND_EFFECT);
+            if let Some(role) = role {
+                plugframe_set_role(plugin, role);
+            }
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                mono(),
+                mono(),
+                PF_LAYOUT_NONE,
+                4_096
+            ));
+            for &scrubbing in scrubs {
+                plugframe_process(
+                    plugin,
+                    [input.as_ptr()].as_ptr(),
+                    1,
+                    [output.as_mut_ptr()].as_ptr(),
+                    1,
+                    BLOCK as u32,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    PfTransport {
+                        has_position: false,
+                        scrubbing,
+                        ..transport()
+                    },
+                );
+                written.push(output[0]);
+            }
+            plugframe_free(plugin);
+        }
+        written
+    }
+
+    #[test]
+    fn a_block_scrubs_as_the_glue_says_except_in_audiosuite() {
+        assert_eq!(scrubbed(None, &[true, false]), [1.0, 0.0]);
+        assert_eq!(scrubbed(Some(PF_ROLE_AUDIOSUITE), &[true]), [0.0]);
     }
 
     /// Writes its key, the first channel's, to every output: the key a host gave in the output's own buffer as well.
