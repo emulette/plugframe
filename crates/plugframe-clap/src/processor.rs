@@ -503,7 +503,8 @@ impl<P: ClapPlugin> PluginTailImpl for AudioProcessor<'_, P> {
 #[cfg(test)]
 mod tests {
     use clack_plugin::events::event_types::{
-        MidiEvent, MidiSysExEvent, NoteChokeEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent,
+        MidiEvent, MidiSysExEvent, NoteChokeEvent, NoteOffEvent, NoteOnEvent, ParamModEvent,
+        ParamValueEvent,
     };
     use clack_plugin::events::io::EventBuffer;
     use clack_plugin::events::{Pckn, UnknownEvent};
@@ -514,8 +515,8 @@ mod tests {
     use crate::edits::Edit;
     use crate::errors::TEST_PANICS;
     use crate::testing::{
-        Arpeggiator, Effect, GAIN, Heard, Part, Recorded, Synth, Vocoder, Widening, process,
-        process_at, process_in_place, with_processor,
+        Arpeggiator, Effect, GAIN, Heard, Modulated, Part, Recorded, Synth, Vocoder, Widening,
+        process, process_at, process_in_place, with_processor,
     };
     use clack_plugin::events::{EventFlags, EventHeader};
     use clack_plugin::utils::{BeatTime, SecondsTime};
@@ -536,6 +537,42 @@ mod tests {
                 value: 0.0,
             },
         )
+    }
+
+    /// The gain after `P` processed a block of 64 frames with the host's events `input`, and each part's frames and the
+    /// gain it read.
+    fn gains<P: ClapPlugin + Recorded>(input: &EventBuffer) -> (f64, Vec<(usize, f64)>) {
+        with_processor::<P, _>(|processor, main_thread| {
+            let mut channels = [vec![vec![0.0; 64]; 2]];
+            let _ = process_in_place(processor, 64, &mut channels, input);
+            let instance = &main_thread.shared.instance;
+            let parts = instance.plugin.parts();
+            (
+                instance.parameters.plain(0usize),
+                parts.iter().map(|part| (part.frames, part.gain)).collect(),
+            )
+        })
+    }
+
+    #[test]
+    fn a_modulation_of_a_modulatable_parameter_reaches_the_blocks_from_its_frame() {
+        let mut input = EventBuffer::new();
+        input.push(&ParamValueEvent::new(0, GAIN_ID, Pckn::match_all(), 0.25));
+        input.push(&ParamModEvent::new(32, GAIN_ID, Pckn::match_all(), 0.5));
+        // A note's modulation is not the parameter's.
+        input.push(&ParamModEvent::new(
+            48,
+            GAIN_ID,
+            Pckn::from_raw(0, 0, 60, -1),
+            -0.25,
+        ));
+        assert_eq!(
+            gains::<Modulated>(&input),
+            (0.25, vec![(32, 0.25), (32, 0.75)]),
+            "the value itself stays"
+        );
+        // A parameter that is not modulatable takes none.
+        assert_eq!(gains::<Effect>(&input), (0.25, vec![(64, 0.25)]));
     }
 
     #[test]

@@ -90,7 +90,16 @@ struct Change {
     /// The order the host gave it in, among the block's changes.
     order: usize,
     index: usize,
-    normalized: f64,
+    to: To,
+}
+
+/// What a change sets.
+#[derive(Clone, Copy)]
+enum To {
+    /// The parameter's normalized value.
+    Value(f64),
+    /// The amount of the parameter's modulation, in plain units (`Bypassable::modulate_at`).
+    Modulation(f64),
 }
 
 /// How far the processing of a block in spans got, for the span after.
@@ -150,6 +159,11 @@ pub struct Bypassable<T: Processor> {
     reset_request: Option<ResetRequest>,
     /// The host's parameter changes within the next block.
     changes: Vec<Change>,
+    /// Each parameter's modulation, in plain units, which its blocks add to its value (`Block::plain`); none for a
+    /// processor whose blocks read the parameters themselves.
+    modulation: Box<[f64]>,
+    /// How many states the parameters had taken back (`Parameters::taken_back`) as the modulation was last cleared.
+    taken_back: u32,
     /// How many changes the host gave for the next block, which orders those at one frame.
     given: usize,
     /// The transports the host gave at frames of the next block, each with the order it gave it in.
@@ -315,6 +329,8 @@ impl<T: Processor> Bypassable<T> {
             left: None,
             reset_request: None,
             changes: Vec::with_capacity(CHANGES),
+            modulation: Box::default(),
+            taken_back: 0,
             given: 0,
             transports: Vec::with_capacity(TRANSPORTS),
             reduction: 0.0,
@@ -344,6 +360,8 @@ impl<T: Processor> Bypassable<T> {
     /// Gives each part's block the values the parameters `process` is given have as the part starts, held apart in
     /// `values`, a snapshot of them.
     pub(crate) fn holding_values(mut self, values: Parameters) -> Self {
+        self.modulation = vec![0.0; values.count()].into();
+        self.taken_back = values.taken_back();
         self.values = Some(values);
         self
     }
@@ -483,7 +501,9 @@ impl<T: Processor> Bypassable<T> {
             return;
         }
         if self.changes.len() == self.changes.capacity() {
-            self.changes.retain(|change| change.index != index);
+            // The parameter's modulations stay: they are not overtaken by its value.
+            self.changes
+                .retain(|change| change.index != index || matches!(change.to, To::Modulation(_)));
             parameters.set_normalized(index, normalized);
             return;
         }
@@ -491,9 +511,54 @@ impl<T: Processor> Bypassable<T> {
             frame,
             order: self.given,
             index,
-            normalized,
+            to: To::Value(normalized),
         });
         self.given += 1;
+    }
+
+    /// Modulates the parameter at `index` by `amount`, in plain units, from `frame` of the next block on, as a CLAP
+    /// host's modulation does: the blocks read the parameter's value plus `amount`, within its range, until the next
+    /// modulation, a reset or a state taken back; the value itself stays as it is. For a parameter past those the
+    /// blocks are given values of, or an amount that is not finite, nothing. Splits the block as `change_at` does, at
+    /// once at frame 0 and past the block's end once it is processed. Allocates nothing; once the block holds as many
+    /// changes as it can, the modulation takes effect at once and the parameter's earlier modulations in the block are
+    /// dropped.
+    pub fn modulate_at(&mut self, index: usize, frame: usize, amount: f64) {
+        if index >= self.modulation.len() || !amount.is_finite() {
+            return;
+        }
+        if frame == 0 {
+            self.modulation[index] = amount;
+            return;
+        }
+        if self.changes.len() == self.changes.capacity() {
+            // The parameter's changes of its value stay: they are not overtaken by its modulation.
+            self.changes
+                .retain(|change| change.index != index || matches!(change.to, To::Value(_)));
+            self.modulation[index] = amount;
+            return;
+        }
+        self.changes.push(Change {
+            frame,
+            order: self.given,
+            index,
+            to: To::Modulation(amount),
+        });
+        self.given += 1;
+    }
+
+    /// Sets what `change` sets.
+    fn apply(&mut self, change: Change, parameters: &Parameters) {
+        match change.to {
+            To::Value(normalized) => {
+                parameters.set_normalized(change.index, normalized);
+            }
+            To::Modulation(amount) => {
+                if let Some(modulation) = self.modulation.get_mut(change.index) {
+                    *modulation = amount;
+                }
+            }
+        }
     }
 
     /// Holds `transport` as the host's from `frame` of the next block on, as a CLAP host gives one within a block; at
@@ -594,6 +659,12 @@ impl<T: Processor> Bypassable<T> {
             None => (&mut [][..], &mut [][..]),
         };
         if span.start == 0 {
+            // A state taken back ends the modulation, as the processor's own reset does.
+            let taken_back = parameters.taken_back();
+            if taken_back != self.taken_back {
+                self.taken_back = taken_back;
+                self.modulation.fill(0.0);
+            }
             self.begin(frames, transport);
         }
         let count = channels.len().min(self.outputs).min(MAX_CHANNELS);
@@ -637,7 +708,7 @@ impl<T: Processor> Bypassable<T> {
                 .copied()
                 .filter(|change| change.frame <= start || splits == MAX_SPLITS)
             {
-                parameters.set_normalized(change.index, change.normalized);
+                self.apply(change, parameters);
                 next += 1;
             }
             // And every transport, the last of them the part's.
@@ -796,6 +867,7 @@ impl<T: Processor> Bypassable<T> {
                 bypassed,
                 starts_over,
             )
+            .with_modulation(&self.modulation)
             .with_key(held.map(|(channels, _)| &key[..channels]))
             .with_aux(&aux_inputs[..self.aux_inputs.len()], &mut aux[..aux_count])
             .with_frames(length)
@@ -939,8 +1011,8 @@ impl<T: Processor> Bypassable<T> {
         }
         self.transports.clear();
         // Changes at or past the block's end are the next block's from its start.
-        for change in &self.changes[self.progress.next.min(self.changes.len())..] {
-            parameters.set_normalized(change.index, change.normalized);
+        for at in self.progress.next.min(self.changes.len())..self.changes.len() {
+            self.apply(self.changes[at], parameters);
         }
         self.changes.clear();
         self.given = 0;
@@ -1054,8 +1126,8 @@ impl<T: Processor> Bypassable<T> {
         self.transports.clear();
         self.changes
             .sort_unstable_by_key(|change| (change.frame, change.order));
-        for change in &self.changes {
-            parameters.set_normalized(change.index, change.normalized);
+        for at in 0..self.changes.len() {
+            self.apply(self.changes[at], parameters);
         }
         self.changes.clear();
         self.given = 0;
@@ -1101,6 +1173,7 @@ impl<T: Processor> Bypassable<T> {
             pending.clear();
         }
         self.release = true;
+        self.modulation.fill(0.0);
         self.processor.reset();
     }
 
@@ -1239,6 +1312,86 @@ mod tests {
         play_levels(&mut processor, &parameters, 32);
         assert_eq!(processor.processor.0, [(32, 50.0)]);
         assert_eq!(parameters.plain(0usize), 100.0);
+    }
+
+    /// `LEVEL`, modulatable.
+    const MODULATED: [Parameter; 1] = [LEVEL[0].with_modulation()];
+    const MODULATED_LEVEL: crate::Param<f64> = crate::Param::new(&MODULATED, 0);
+
+    /// Notes each part's length and the level it read, with and without its modulation.
+    struct Modulated(Vec<(usize, f64, f64)>);
+
+    impl Processor for Modulated {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            self.0.push((
+                block.frames(),
+                block.plain(MODULATED_LEVEL),
+                block.unmodulated(MODULATED_LEVEL),
+            ));
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn a_modulation_adds_to_the_value_from_its_frame_until_a_reset_or_a_state_taken_back() {
+        let parameters = Parameters::new(&MODULATED);
+        parameters.set_plain(MODULATED_LEVEL, 50.0);
+        let mut processor = Bypassable::new(Modulated(Vec::new()), 1, 0, 0, 64, 48_000.0, false)
+            .holding_values(parameters.snapshot());
+        let play = |processor: &mut Bypassable<Modulated>, frames: usize| {
+            processor.processor.0.clear();
+            let mut samples = vec![0.0; frames];
+            process(processor, &mut [samples.as_mut_slice()], &parameters);
+            processor.processor.0.clone()
+        };
+        // Within the range, from each modulation's frame, the value itself unchanged.
+        processor.modulate_at(0, 10, 20.0);
+        processor.modulate_at(0, 20, 80.0);
+        assert_eq!(
+            play(&mut processor, 32),
+            [(10, 50.0, 50.0), (10, 70.0, 50.0), (12, 100.0, 50.0)]
+        );
+        // It holds in the blocks after.
+        assert_eq!(play(&mut processor, 8), [(8, 100.0, 50.0)]);
+        assert_eq!(parameters.plain(MODULATED_LEVEL), 50.0);
+        // A reset ends it, and a state taken back does.
+        processor.reset();
+        assert_eq!(play(&mut processor, 8), [(8, 50.0, 50.0)]);
+        processor.modulate_at(0, 0, -10.0);
+        assert_eq!(play(&mut processor, 8), [(8, 40.0, 50.0)]);
+        parameters.note_taken_back();
+        assert_eq!(play(&mut processor, 8), [(8, 50.0, 50.0)]);
+        // An amount that is not finite is none.
+        processor.modulate_at(0, 0, f64::NAN);
+        assert_eq!(play(&mut processor, 8), [(8, 50.0, 50.0)]);
+    }
+
+    #[test]
+    fn past_a_full_block_a_change_and_a_modulation_keep_each_other_s_changes() {
+        let parameters = Parameters::new(&MODULATED);
+        let mut processor = Bypassable::new(Modulated(Vec::new()), 1, 0, 0, 64, 48_000.0, false)
+            .holding_values(parameters.snapshot());
+        let play = |processor: &mut Bypassable<Modulated>| {
+            processor.processor.0.clear();
+            let mut samples = vec![0.0; 64];
+            process(processor, &mut [samples.as_mut_slice()], &parameters);
+            processor.processor.0.clone()
+        };
+        // Full, a modulation takes effect at once and drops the parameter's earlier modulations alone.
+        processor.change_at(&parameters, 0, 8, 0.5);
+        for _ in 1..CHANGES {
+            processor.modulate_at(0, 63, 30.0);
+        }
+        processor.modulate_at(0, 32, 20.0);
+        assert_eq!(play(&mut processor), [(8, 20.0, 0.0), (56, 70.0, 50.0)]);
+        // Full, a change does as much, the parameter's modulations kept.
+        processor.modulate_at(0, 16, 10.0);
+        for _ in 1..CHANGES {
+            processor.change_at(&parameters, 0, 63, 0.75);
+        }
+        processor.change_at(&parameters, 0, 40, 0.25);
+        assert_eq!(play(&mut processor), [(16, 45.0, 25.0), (48, 35.0, 25.0)]);
     }
 
     #[test]

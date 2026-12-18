@@ -405,6 +405,7 @@ pub struct Parameter {
     pub(crate) automation: Automation,
     pub(crate) decimals: usize,
     pub(crate) own_text: Option<OwnText>,
+    pub(crate) modulatable: bool,
     pub(crate) in_presets: bool,
     pub(crate) group: &'static str,
     pub(crate) function: Option<Function>,
@@ -453,6 +454,7 @@ impl Parameter {
             automation: Automation::Automatable,
             decimals: 1,
             own_text: None,
+            modulatable: false,
             in_presets: true,
             group: "",
             function: None,
@@ -490,6 +492,20 @@ impl Parameter {
     /// Shows `unit` after the value, as `dB`.
     pub const fn with_unit(self, unit: &'static str) -> Self {
         Self { unit, ..self }
+    }
+
+    /// Lets a CLAP host modulate the parameter (`CLAP_PARAM_IS_MODULATABLE`): add an amount to its value, in plain units,
+    /// as a modulator does, without changing the value itself. The processor's blocks read the value with the amount
+    /// added (`Block::plain`, `normalized`, `value`), within the range and on its steps, and `Block::unmodulated` reads
+    /// it without; a block splits at a modulation within it as at a change. The amount goes back to 0 as processing is
+    /// set up, after a reset and after a state is taken back. A modulatable parameter may change often, so read it in
+    /// each block, through `Smoothed` where it moves the sound. The other formats have no modulation. A parameter
+    /// that changes the latency (`Automation::ChangesLatency`) does not build modulatable.
+    pub const fn with_modulation(self) -> Self {
+        Self {
+            modulatable: true,
+            ..self
+        }
     }
 
     /// Lets hosts automate the parameter as `automation` says, in place of automatable.
@@ -840,6 +856,11 @@ impl Parameter {
     /// Whether hosts may automate the parameter.
     pub fn automatable(&self) -> bool {
         self.automation == Automation::Automatable
+    }
+
+    /// Whether a CLAP host may modulate the parameter (`with_modulation`).
+    pub const fn modulatable(&self) -> bool {
+        self.modulatable
     }
 
     /// Whether a change of the parameter changes the plugin's latency.

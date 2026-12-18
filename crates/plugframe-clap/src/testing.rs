@@ -38,6 +38,9 @@ pub(crate) const GAIN: [Parameter; 1] = [Parameter::new(
     0.0,
 )];
 
+/// `GAIN`, modulatable.
+pub(crate) const MODULATED_GAIN: [Parameter; 1] = [GAIN[0].with_modulation()];
+
 /// What one block, or part of one, held.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Part {
@@ -195,16 +198,19 @@ pub(crate) trait Recorded {
     fn parts(&self) -> Vec<Part>;
 }
 
-/// Declares a plugin `$name` of `Recording`, with the items `$items`.
+/// Declares a plugin `$name` of `Recording`, with the items `$items`, and the parameters `GAIN` or, after `@`, `$list`.
 macro_rules! shaped {
     ($name:ident, $($items:item)*) => {
+        shaped!(@ $name, GAIN, $($items)*);
+    };
+    (@ $name:ident, $list:ident, $($items:item)*) => {
         pub(crate) struct $name(Arc<Mutex<Vec<Part>>>);
 
         impl plugframe::Plugin for $name {
             const NAME: &'static str = stringify!($name);
             const VENDOR: &'static str = "plugframe";
             const VERSION: &'static str = "0";
-            const PARAMETERS: &'static [Parameter] = &GAIN;
+            const PARAMETERS: &'static [Parameter] = &$list;
             $($items)*
             type Processor = Recording;
 
@@ -237,6 +243,10 @@ macro_rules! shaped {
 
 shaped! {
     Effect,
+}
+
+shaped! {
+    @ Modulated, MODULATED_GAIN,
 }
 shaped! {
     Widening,

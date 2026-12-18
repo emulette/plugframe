@@ -3,7 +3,7 @@
 //!
 //! Hosts see the plugin's parameters followed by the host bypass, which plugframe adds and handles itself.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::errors;
 use crate::hashes::{self, Hashes};
@@ -47,6 +47,10 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
         }
         if let Some(function) = list[index].function {
             check_function(list, index, function);
+        }
+        // A latency the host is told of anew at each modulation would restart a CLAP plugin as often.
+        if list[index].modulatable && matches!(list[index].automation, Automation::ChangesLatency) {
+            panic!("{}", errors::PARAMETER_MODULATES_LATENCY);
         }
         index += 1;
     }
@@ -124,6 +128,8 @@ pub struct Parameters {
     /// hashing, in a time that grows with the logarithm of the parameters' count.
     ids: Box<[(u32, usize)]>,
     values: Box<[AtomicU64]>,
+    /// How many states the instance took back, so that the audio thread ends the parameters' modulation after one.
+    taken_back: AtomicU32,
     /// The groups the parameters are in, each once, in the order of the first parameter in each.
     groups: Box<[&'static str]>,
 }
@@ -143,6 +149,7 @@ impl Parameters {
             values: all()
                 .map(|parameter| AtomicU64::new(parameter.default_normalized().to_bits()))
                 .collect(),
+            taken_back: AtomicU32::new(0),
             groups: list
                 .iter()
                 .fold(Vec::new(), |mut groups: Vec<&'static str>, parameter| {
@@ -166,8 +173,19 @@ impl Parameters {
                 .iter()
                 .map(|value| AtomicU64::new(value.load(Ordering::Relaxed)))
                 .collect(),
+            taken_back: AtomicU32::new(self.taken_back()),
             groups: self.groups.clone(),
         }
+    }
+
+    /// Notes that the instance took a state back, its values now the state's.
+    pub(crate) fn note_taken_back(&self) {
+        self.taken_back.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How many states the instance took back (`note_taken_back`), wrapping.
+    pub(crate) fn taken_back(&self) -> u32 {
+        self.taken_back.load(Ordering::Relaxed)
     }
 
     /// Sets every value to `other`'s, a snapshot of the same parameters taking the values now. Allocates nothing.
@@ -434,6 +452,16 @@ mod tests {
         )
         .with_automation(Automation::ChangesLatency)
         .with_function(Function::LowLatencyMode)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a parameter that changes the latency is modulatable")]
+    fn a_modulatable_parameter_that_changes_the_latency_fails_the_check() {
+        checked(
+            &[Parameter::new("lookahead", "Lookahead", Range::Toggle, 0.0)
+                .with_automation(Automation::ChangesLatency)
+                .with_modulation()],
+        );
     }
 
     #[test]

@@ -469,6 +469,7 @@ impl<P: Plugin> Instance<P> {
             self.edits.supersede(index);
         }
         state::apply(&saved, &self.parameters, kind);
+        self.parameters.note_taken_back();
         Restored::Parameters(self.plugin.restore(&plugin, kind))
     }
 
@@ -671,6 +672,8 @@ mod tests {
             Restored::Parameters(Err(_))
         ));
         assert_eq!(instance.parameters.plain(0usize), 1.0);
+        // Taken back, so that the audio thread ends the modulation.
+        assert_eq!(instance.parameters.taken_back(), 1);
         assert!(instance.restore(&state, StateKind::Project).is_err());
         // Not a state plugframe saved: nothing changes.
         let instance = Instance::<Refusing>::new();
@@ -679,6 +682,7 @@ mod tests {
             Restored::Nothing(_)
         ));
         assert_eq!(instance.parameters.plain(0usize), 0.0);
+        assert_eq!(instance.parameters.taken_back(), 0);
     }
 
     #[test]

@@ -471,6 +471,15 @@ impl<P: Plugin> TestHost<P> {
         }
     }
 
+    /// Modulates the parameter at `index`, an index or a `Param`, by `amount` in plain units from frame `frame` of the
+    /// next block on, as a CLAP host's modulator does a modulatable parameter (`Parameter::with_modulation`): the blocks
+    /// read its value plus `amount`. Nothing while the instance is not active, as activation starts every amount at 0.
+    pub fn modulate_at(&self, index: impl Into<usize>, frame: usize, amount: f64) {
+        if let Some((active, _)) = &mut *self.active.borrow_mut() {
+            active.modulate_at(index.into(), frame, amount);
+        }
+    }
+
     /// How far the processor lowered the gain over the last block, in decibels; 0 while the instance is not active.
     pub fn gain_reduction(&self) -> f32 {
         self.active
@@ -813,7 +822,7 @@ mod tests {
     use crate::state::StateError;
 
     const PARAMETERS: [Parameter; 2] = [
-        Parameter::new("gain", "Gain", Range::Linear { min: 0.0, max: 1.0 }, 1.0),
+        Parameter::new("gain", "Gain", Range::Linear { min: 0.0, max: 1.0 }, 1.0).with_modulation(),
         Parameter::new("delay", "Delay", Range::Steps { min: 0, max: 4 }, 0.0)
             .with_automation(Automation::ChangesLatency),
     ];
@@ -1307,6 +1316,21 @@ mod tests {
         assert_eq!(parameters.value(GAIN), 0.5);
         host.deactivate();
         assert!(!host.is_active());
+    }
+
+    #[test]
+    fn a_test_host_modulates_a_modulatable_parameter_while_active() {
+        let host = TestHost::<Started>::at_defaults().with_layout(Layout::Mono);
+        // Not active, nothing is modulated.
+        host.modulate_at(GAIN, 0, -0.5);
+        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
+        let mut samples = [1.0f32; 4];
+        host.process(&mut [&mut samples], Transport::default());
+        assert_eq!(samples, [1.0; 4]);
+        host.modulate_at(GAIN, 2, -0.5);
+        host.process(&mut [&mut samples], Transport::default());
+        assert_eq!(samples, [1.0, 1.0, 0.5, 0.5]);
+        assert_eq!(host.parameters().value(GAIN), 1.0);
     }
 
     #[test]

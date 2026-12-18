@@ -21,19 +21,44 @@ use crate::ClapPlugin;
 use crate::plugin::{MainThread, Shared};
 use crate::processor::AudioProcessor;
 
-/// Takes the parameter changes in `events`, each as `change` gets it: the parameter's index, the event's frame within
-/// the block, and the normalized value. A parameter that changes the latency changes at once; whether one did.
-/// Allocates nothing.
+/// A change of a parameter the host sends.
+enum Taken {
+    /// To the normalized value.
+    Value(f64),
+    /// Of the modulation's amount, in plain units.
+    Modulation(f64),
+}
+
+/// Takes the parameter changes in `events`, each as `take` gets it: the parameter's index, the event's frame within the
+/// block, and the change; the modulations only of the modulatable parameters. A modulation of one note, key or channel
+/// is left out, as plugframe has no parameter of one note. A parameter that changes the latency changes at once;
+/// whether one did. Allocates nothing.
 fn take_changes<P: ClapPlugin>(
     events: &InputEvents,
     shared: &Shared<'_, P>,
-    mut change: impl FnMut(usize, usize, f64),
+    mut take: impl FnMut(usize, usize, Taken),
 ) -> bool {
     let instance = &shared.instance;
     let mut latency = false;
     for event in events {
-        let Some(CoreEventSpace::ParamValue(value)) = event.as_core_event() else {
-            continue;
+        let value = match event.as_core_event() {
+            Some(CoreEventSpace::ParamValue(value)) => value,
+            Some(CoreEventSpace::ParamMod(modulation)) => {
+                if let Some((index, parameter)) = modulation
+                    .param_id()
+                    .and_then(|id| instance.parameters.by_id(id.get()))
+                    && parameter.modulatable()
+                    && modulation.pckn().matches_all()
+                {
+                    take(
+                        index,
+                        event.header().time() as usize,
+                        Taken::Modulation(modulation.amount()),
+                    );
+                }
+                continue;
+            }
+            _ => continue,
         };
         let Some((index, parameter)) = value
             .param_id()
@@ -44,10 +69,10 @@ fn take_changes<P: ClapPlugin>(
         if parameter.changes_latency() {
             latency |= instance.parameters.set_plain(index, value.value());
         } else {
-            change(
+            take(
                 index,
                 event.header().time() as usize,
-                parameter.normalized(value.value()),
+                Taken::Value(parameter.normalized(value.value())),
             );
         }
     }
@@ -100,6 +125,9 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
         if index == parameters.bypass_index() {
             flags |= ParamInfoFlags::IS_BYPASS;
         }
+        if parameter.modulatable() {
+            flags |= ParamInfoFlags::IS_MODULATABLE;
+        }
         let (min, max) = parameter.bounds();
         info.set(&ParamInfo {
             id: ClapId::new(parameter.numeric_id()),
@@ -141,8 +169,11 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
     /// editor's edits go out.
     fn flush(&self, input: &InputEvents, output: &mut OutputEvents) {
         let parameters = &self.shared.instance.parameters;
-        take_changes(input, self.shared, |index, _, normalized| {
-            parameters.set_normalized(index, normalized);
+        // Inactive, nothing is modulated: activation starts every amount at 0.
+        take_changes(input, self.shared, |index, _, taken| {
+            if let Taken::Value(normalized) = taken {
+                parameters.set_normalized(index, normalized);
+            }
         });
         self.shared.edits.send(output, self.shared.host);
     }
@@ -155,8 +186,11 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
     pub(crate) fn take_changes(&mut self, input: &InputEvents) {
         let shared = self.shared;
         let active = &mut self.active;
-        if take_changes(input, shared, |index, frame, normalized| {
-            active.change_at(&shared.instance.parameters, index, frame, normalized);
+        if take_changes(input, shared, |index, frame, taken| match taken {
+            Taken::Value(normalized) => {
+                active.change_at(&shared.instance.parameters, index, frame, normalized);
+            }
+            Taken::Modulation(amount) => active.modulate_at(index, frame, amount),
         }) {
             shared.host.request_callback();
         }

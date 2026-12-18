@@ -58,7 +58,9 @@ Each format takes the kinds its own way:
 What the formats and hosts leave out:
 
 - CLAP: a note ends with its note off; plugframe sends no note end (`NOTE_END`) as a voice falls silent, and its
-  parameters take no modulation of a single note, so a CLAP host offers no polyphonic modulation.
+  parameters take no modulation of a single note, so a CLAP host offers no polyphonic modulation. A parameter made
+  modulatable (`Parameter::with_modulation`) takes a whole parameter's modulation, but REAPER 7.86 sends its parameter
+  modulation as changes of the value, which stays where the last left it once the modulation ends.
 - VST3: the 2,080 parameters that carry a host's controllers, pressure and pitch bend are hidden and not automatable;
   a host that ignores VST3's hidden flag lists them with the plugin's own. A plugin that takes notes and MIDI does not
   build if the id of one of its own parameters falls among theirs.

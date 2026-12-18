@@ -295,6 +295,8 @@ pub struct Block<'a, 'b> {
     events: Events<'a>,
     output: Output<'a>,
     parameters: &'a Parameters,
+    /// Each parameter's modulation, in plain units; none past its end.
+    modulation: &'a [f64],
     transport: Transport,
     mode: ProcessMode,
     bypassed: bool,
@@ -324,11 +326,18 @@ impl<'a, 'b> Block<'a, 'b> {
             events: Events::empty(),
             output: Output::None,
             parameters,
+            modulation: &[],
             transport,
             mode,
             bypassed,
             starts_over,
         }
+    }
+
+    /// The block, each parameter modulated by its amount in `modulation`, in plain units.
+    pub(crate) fn with_modulation(mut self, modulation: &'a [f64]) -> Self {
+        self.modulation = modulation;
+        self
     }
 
     /// The block, its key input's channels `key`, each as long as the block's; `None` while there is no key.
@@ -486,18 +495,39 @@ impl<'a, 'b> Block<'a, 'b> {
         }
     }
 
-    /// The plain value of the plugin's parameter at `index`, an index or a `Param`.
+    /// The plain value of the plugin's parameter at `index`, an index or a `Param`: for a parameter a CLAP host
+    /// modulates (`Parameter::modulatable`), its value plus the modulation's amount, within its range and on its steps.
     pub fn plain(&self, index: impl Into<usize>) -> f64 {
-        self.parameters.plain(index)
+        let index = index.into();
+        let plain = self.parameters.plain(index);
+        match (self.modulation.get(index), self.parameters.info(index)) {
+            (Some(&amount), Some(parameter)) if amount != 0.0 => {
+                // The amount is in the host's units, the value within the parameter's bounds.
+                let (min, max) = parameter.bounds();
+                parameter.plain(parameter.normalized(plain.clamp(min, max) + amount))
+            }
+            _ => plain,
+        }
     }
 
-    /// The normalized value of the plugin's parameter at `index`, an index or a `Param`.
+    /// The normalized value of the plugin's parameter at `index`, an index or a `Param`, modulated as `plain` is.
     pub fn normalized(&self, index: impl Into<usize>) -> f64 {
-        self.parameters.normalized(index)
+        let index = index.into();
+        match (self.modulation.get(index), self.parameters.info(index)) {
+            (Some(&amount), Some(parameter)) if amount != 0.0 => {
+                parameter.normalized(self.plain(index))
+            }
+            _ => self.parameters.normalized(index),
+        }
     }
 
-    /// The value of the plugin's parameter `param`.
+    /// The value of the plugin's parameter `param`, modulated as `plain` is.
     pub fn value<T: Value>(&self, param: Param<T>) -> T {
+        T::from_plain(self.plain(param))
+    }
+
+    /// The value of the plugin's parameter `param` without its modulation: the value the host and the editor show.
+    pub fn unmodulated<T: Value>(&self, param: Param<T>) -> T {
         self.parameters.value(param)
     }
 

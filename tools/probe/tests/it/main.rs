@@ -154,6 +154,10 @@ const TESTS: &[Test] = &[
         "a_text_that_reads_another_parameter_follows_it_in_every_format",
         probe::a_text_that_reads_another_parameter_follows_it_in_every_format,
     ),
+    (
+        "a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value",
+        probe::a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value,
+    ),
 ];
 
 fn main() -> ExitCode {

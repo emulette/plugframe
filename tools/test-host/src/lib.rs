@@ -404,6 +404,7 @@ pub struct Play<'a> {
     aux: &'a [Vec<f32>],
     events: Option<&'a Events>,
     automation: &'a [(u32, usize, f64)],
+    modulation: &'a [(u32, usize, f64)],
     blocks: Option<&'a [usize]>,
 }
 
@@ -417,6 +418,7 @@ impl<'a> Play<'a> {
             aux: &[],
             events: None,
             automation: &[],
+            modulation: &[],
             blocks: None,
         }
     }
@@ -462,6 +464,13 @@ impl<'a> Play<'a> {
     /// frames, those at one frame in the order given.
     pub fn automation(self, automation: &'a [(u32, usize, f64)]) -> Self {
         Self { automation, ..self }
+    }
+
+    /// The host's modulation of the first slot's parameters, as `automation` gives changes, each with its amount in
+    /// normalized units, -1 to 1, which a CLAP plugin takes times the parameter's range; after the automation at one
+    /// frame. plughost refuses it for a parameter that is not modulatable, and for every one of a VST3 plugin or an AU.
+    pub fn modulation(self, modulation: &'a [(u32, usize, f64)]) -> Self {
+        Self { modulation, ..self }
     }
 
     /// The blocks' lengths, adding up to `frames`, none over `BLOCK`, in place of blocks of `BLOCK`. A length may be 0,
@@ -879,6 +888,22 @@ impl Plugin {
         played.channels.swap_remove(0)
     }
 
+    /// Plays `samples` as `play` does, the host modulating the parameters as `modulation` says (`Play::modulation`), in
+    /// the order of their frames, each before `samples`' end.
+    pub fn play_modulated(
+        &mut self,
+        samples: &[f32],
+        modulation: &[(u32, usize, f64)],
+    ) -> Vec<f32> {
+        let input = vec![samples.to_vec(); self.inputs];
+        let mut played = self.play_with(
+            Play::new(samples.len())
+                .input(&input)
+                .modulation(modulation),
+        );
+        played.channels.swap_remove(0)
+    }
+
     /// Plays `play` block by block; what the chain gave back.
     ///
     /// # Panics
@@ -934,10 +959,20 @@ impl Plugin {
             "{}",
             errors::EVENTS_PLAYED
         );
-        let mut automation = play.automation.to_vec();
-        automation.sort_by_key(|&(_, frame, _)| frame);
+        // Each change with whether it is a modulation, in the order of their frames, stably.
+        let mut automation: Vec<_> = play
+            .automation
+            .iter()
+            .map(|&(id, frame, value)| (id, frame, value, false))
+            .chain(
+                play.modulation
+                    .iter()
+                    .map(|&(id, frame, amount)| (id, frame, amount, true)),
+            )
+            .collect();
+        automation.sort_by_key(|&(_, frame, _, _)| frame);
         assert!(
-            automation.iter().all(|&(_, frame, _)| frame < frames),
+            automation.iter().all(|&(_, frame, _, _)| frame < frames),
             "{}",
             errors::AUTOMATION_PLAYED
         );
@@ -960,15 +995,18 @@ impl Plugin {
             let mut buffers = vec![vec![0.0; length]; self.outputs];
             let mut out: Vec<&mut [f32]> = buffers.iter_mut().map(Vec::as_mut_slice).collect();
             let taken_changes =
-                automation[next_change..].partition_point(|&(_, frame, _)| frame < end);
+                automation[next_change..].partition_point(|&(_, frame, _, _)| frame < end);
             let changes: Vec<AutomationEvent> = automation
                 [next_change..next_change + taken_changes]
                 .iter()
-                .map(|&(id, frame, value)| {
-                    AutomationEvent::new(
-                        0,
-                        ParameterChange::new(u64::from(id), frame - start, value),
-                    )
+                .map(|&(id, frame, value, modulation)| {
+                    let id = u64::from(id);
+                    let change = if modulation {
+                        ParameterChange::modulation(id, frame - start, value)
+                    } else {
+                        ParameterChange::new(id, frame - start, value)
+                    };
+                    AutomationEvent::new(0, change)
                 })
                 .collect();
             next_change += taken_changes;

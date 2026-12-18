@@ -9,4 +9,5 @@ pub const AU_AUX_CHANNELS: &str =
     "an auxiliary input takes another layout than its own in an AU alone";
 pub const VST3_FUNCTIONS: &str = "only VST3 lets a host find a parameter by its function";
 pub const CLAP_REMOTE_CONTROLS: &str = "only CLAP has remote control pages";
+pub const CLAP_MODULATION: &str = "only CLAP has parameter modulation";
 pub const CLAP_PREPARED_ANEW: &str = "plughost prepares a CLAP plugin again only as a new instance, which has measured nothing, where a CLAP host activates the one that asked again";

@@ -967,3 +967,26 @@ pub fn a_text_that_reads_another_parameter_follows_it_in_every_format(format: Fo
     plugin.set(kind, reduction);
     assert_eq!(text(&mut plugin), "6.0 dB less");
 }
+
+pub fn a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value(format: Format) {
+    if !matches!(format, Format::Clap) {
+        skip(skipped::CLAP_MODULATION);
+    }
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let gain = parameter(GAIN);
+    // Past the first block, inside the second: -6 dB of the gain's 36 dB range.
+    let at = 700;
+    let input = vec![0.5; LENGTH];
+    let output = plugin.play_modulated(&input, &[(gain.numeric_id(), at, -6.0 / 36.0)]);
+    // Before the modulation the gain is 0 dB; from it, it ramps down to -6 dB, as automation to -6 dB moves it.
+    assert_close(&output[..at], &input[..at]);
+    assert!(output[at] < input[at], "frame {at}: {}", output[at]);
+    let ramped = at + (SAMPLE_RATE * RAMP_SECONDS) as usize;
+    assert_close(
+        &output[ramped..],
+        &delayed(&input, 0, 10f32.powf(-6.0 / 20.0))[ramped..],
+    );
+    // The value the host shows stays at 0 dB.
+    let value = plugin.value(gain.numeric_id()).expect(errors::VALUE_READ);
+    assert!((value - gain.normalized(0.0)).abs() < 1e-9, "{value}");
+}
