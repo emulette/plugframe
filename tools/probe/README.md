@@ -146,10 +146,11 @@ Pro Tools (AAX, Pro Tools Developer):
   place, Solo included; Analyze on a 5.1 clip logs "analysis clip begun in Surround51". A surround insert's key is
   mono, and Listen plays it on every channel.
 - Analysis required: build the probe with `analysis-required = true` under `[package.metadata.plugframe.aax]`; the
-  AudioSuite window offers Render alone. Render in Clip by Clip on two clips: Pro Tools analyses each clip and renders
-  it before the next in one run, and in the log each render's "processing set up" follows an "analysis ended, the run
-  rendering next" that comes after the "analysis clip begun" and "analysis clip ended" of the clip it renders. The
-  editor's Analyze analyses the clips selected without rendering them, and logs no "analysis ended".
+  AudioSuite window offers Render alone. Render in Clip by Clip on two clips, then in mono mode on a stereo clip: Pro
+  Tools analyses each clip or channel and renders it before the next in one run, and in the log each render's
+  "processing set up" follows an "analysis ended, the run rendering next" that comes after the "analysis clip begun"
+  and "analysis clip ended" of the clip or channel it renders. The editor's Analyze analyses the clips selected without
+  rendering them, and logs no "analysis ended".
 - Offline switch: commit the probe's insert, bounce offline and freeze its track; the log has no "the host told of a
   switch between offline and real-time processing off its main thread", which Pro Tools would make the glue switch at
   its next timer tick, the first blocks in real time.
@@ -157,7 +158,7 @@ Pro Tools (AAX, Pro Tools Developer):
   seconds as they start, the log saying "offline block waited 3 s", and render what they render with it off; Pro Tools
   reports no error. An insert's offline render shows "Preparing bounce plugin" for the wait. An AudioSuite Render runs
   on Pro Tools' main thread, so its window does not respond for the wait, and Cancel clicked then is taken after the
-  block, too late to stop the render. Playback does not wait.
+  block, too late to stop the render. Playback and a real-time Bounce Mix do not wait.
 - Track Commit: on a track of four clips or more with gaps of exact silence between them (1.2 s), commit the probe's
   insert with Consolidate Clips off, at the defaults, at Lookahead 64 and at Lookahead 256: the committed track has as
   many clips as before, each starting and ending on the same sample as its original, its end not cut.
@@ -197,7 +198,7 @@ Logic Pro (AU):
 - Latency change: change the lookahead during playback; the log shows the processing set up with the new latency at
   once.
 - Offline Wait: with Offline Wait on, an offline Bounce stands still for 3 seconds as it starts, the log saying
-  "offline block waited 3 s", and bounces what it bounces with it off. Playback does not wait.
+  "offline block waited 3 s", and bounces what it bounces with it off. Playback and a real-time Bounce do not wait.
 
 A CLAP host that shows remote controls, which none of the hosts above does:
 
