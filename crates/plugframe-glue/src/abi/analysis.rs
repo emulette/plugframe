@@ -97,7 +97,7 @@ pub unsafe extern "C" fn plugframe_analysis_end_run(plugin: *const PfPlugin) {
     });
 }
 
-/// The clip ends, after a begin that returned true.
+/// The clip ends, after a begin that returned true: the run's next render is told the analysis ended before it.
 ///
 /// # Safety
 ///
@@ -106,9 +106,11 @@ pub unsafe extern "C" fn plugframe_analysis_end_run(plugin: *const PfPlugin) {
 pub unsafe extern "C" fn plugframe_analysis_end(plugin: *const PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
-        if let Some(analysis) = unsafe { glued(plugin) }.analysis().as_mut() {
+        let glued = unsafe { glued(plugin) };
+        if let Some(analysis) = glued.analysis().as_mut() {
             analysis.end_clip();
         }
+        glued.clip_analysed();
     });
 }
 
@@ -233,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn the_analysis_ends_once_a_run_before_its_first_render() {
+    fn the_analysis_ends_before_a_run_s_first_render() {
         let stereo = layout::number(Layout::Stereo);
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
         let ended = unsafe {
@@ -260,5 +262,38 @@ mod tests {
             ended
         };
         assert_eq!(ended, (0, 1));
+    }
+
+    #[test]
+    fn the_analysis_ends_again_before_a_render_that_follows_another_analysis() {
+        let stereo = layout::number(Layout::Stereo);
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
+        let ended = unsafe {
+            let plugin = new::<Analysed>(c"test".as_ptr(), PF_KIND_EFFECT);
+            let render = || {
+                assert!(crate::abi::render::plugframe_render_begin(
+                    plugin, 48_000.0, stereo, 64, 0, false
+                ));
+            };
+            let analyse = || {
+                assert!(plugframe_analysis_begin(plugin, 48_000.0, stereo));
+                plugframe_analysis_end(plugin);
+            };
+            let ended = || SEEN.with(|seen| seen.borrow().3);
+            // A run that analyses and renders each clip in turn, then renders once more without analysing.
+            plugframe_analysis_run(plugin);
+            analyse();
+            render();
+            let after_first = ended();
+            analyse();
+            render();
+            let after_second = ended();
+            render();
+            plugframe_analysis_end_run(plugin);
+            let ended = (after_first, after_second, ended());
+            plugframe_free(plugin);
+            ended
+        };
+        assert_eq!(ended, (1, 2, 2));
     }
 }

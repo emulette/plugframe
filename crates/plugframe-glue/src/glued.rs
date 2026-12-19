@@ -150,7 +150,10 @@ pub(crate) trait Glued {
     /// A run of the analysis begins (`begin` true) or ends: the analysis is yet to be told its analysis ended from the
     /// one until the run's first render, or until the run ends.
     fn analysis_run(&self, begin: bool);
-    /// The run's analysis ended where it is yet to be told so in the run: before its first render.
+    /// A clip of the run was analysed: the analysis is yet to be told its analysis ended, before the run's next render.
+    fn clip_analysed(&self);
+    /// The run's analysis ended where it is yet to be told so in the run: before its first render, and before a render
+    /// that follows a clip analysed since the last.
     fn end_analysis(&self);
     /// The layout of a clip of `channels` channels: the first of the plugin's with as many; `None` where none has.
     fn layout_of(&self, channels: usize) -> Option<Layout>;
@@ -172,7 +175,9 @@ pub(crate) struct Glue<P: Plugin> {
     processed: AtomicBool,
     /// The analysis, once a run asked for it.
     analysis: RefCell<Option<Box<dyn Analysis>>>,
-    /// A run of the analysis is under way that has rendered nothing yet.
+    /// A run of the analysis is under way.
+    analysis_running: AtomicBool,
+    /// A run of the analysis is under way that has rendered nothing since it began or since a clip was last analysed.
     analysis_unended: AtomicBool,
 }
 
@@ -187,6 +192,7 @@ impl<P: Plugin> Glue<P> {
             events_held: AtomicBool::new(false),
             processed: AtomicBool::new(false),
             analysis: RefCell::new(None),
+            analysis_running: AtomicBool::new(false),
             analysis_unended: AtomicBool::new(false),
         }
     }
@@ -476,7 +482,16 @@ impl<P: Plugin> Glued for Glue<P> {
     }
 
     fn analysis_run(&self, begin: bool) {
+        self.analysis_running.store(begin, Ordering::Release);
         self.analysis_unended.store(begin, Ordering::Release);
+    }
+
+    fn clip_analysed(&self) {
+        // A host may analyse and render by turns within a run, each render after its own analysis: each such render
+        // follows the analysis it renders with.
+        if self.analysis_running.load(Ordering::Acquire) {
+            self.analysis_unended.store(true, Ordering::Release);
+        }
     }
 
     fn end_analysis(&self) {

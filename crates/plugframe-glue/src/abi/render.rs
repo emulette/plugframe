@@ -41,8 +41,8 @@ const _: () = assert!(size_of::<PfClipReader>() == 16 && offset_of!(PfClipReader
 /// and the processor is to be given the clip's first frames, as many as its latency less `ahead`, before the first
 /// window; whether the plugin can run so. With `scan`, a plugin that scans clips (`Plugin::SCANS_CLIPS`) is given the
 /// clip to scan before the first window, as the processing AudioSuite plugin's renders do and the analysis plugin's do
-/// not. The first render of a run of the
-/// analysis tells the analysis its analysis ended (`Analysis::end_analysis`) before processing is set up. Not called
+/// not. The first render of a run of the analysis, and one that follows a clip the run analysed since the last,
+/// tells the analysis its analysis ended (`Analysis::end_analysis`) before processing is set up. Not called
 /// during `plugframe_render`.
 ///
 /// # Safety
