@@ -14,9 +14,10 @@ a logarithmic range finer than a control surface's knob steps; Fine Steps, 4,097
 surface takes; a Threshold that changes nothing of the sound either, a level along a taper of segments, −∞ at its least
 and Auto at its most; a Drive that changes nothing of the sound, whose text reads Drive Kind, "+6.0 dB" of gain or "6.0
 dB less"; an Echo that repeats the output 50 ms later at half its level, which is its tail; a Measure that stands for a
-measurement the processor makes, adding 32 samples to the latency and telling the host so from the audio thread; each
-parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps, Threshold, Drive Kind and Drive, which
-share one, and Lookahead and Low Latency, which share Timing; factory presets, one AudioSuite plugin that both processes
+measurement the processor makes, adding 32 samples to the latency and telling the host so from the audio thread; an
+Offline Wait that has each processor's first offline block wait 3 seconds before it is processed, as a plugin waiting
+for its worker would; each parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps, Threshold,
+Drive Kind, Drive and Offline Wait, which share one, and Lookahead and Low Latency, which share Timing; factory presets, one AudioSuite plugin that both processes
 the clips and notes each clip's peak, an editor with zoom, resize limits and presets, and a panel of what the instance
 last saw: the track the host told, the kind of the last state taken back, the sample rate, the latency, whether the host
 processes it as an offline edit, the bypass, how many blocks started over, the layout and the speaker each channel
@@ -143,6 +144,18 @@ Pro Tools (AAX, Pro Tools Developer):
 - Surround AudioSuite: in multi-input mode, Render on a 5.1 clip renders it as the 5.1 insert does, each channel in
   place, Solo included; Analyze on a 5.1 clip logs "analysis clip begun in Surround51". A surround insert's key is
   mono, and Listen plays it on every channel.
+- Analysis required: build the probe with `analysis-required = true` under `[package.metadata.plugframe.aax]`; the
+  AudioSuite window offers Render alone. Render in Clip by Clip on two clips, then in mono mode on a stereo clip: in the
+  log, each render's "processing set up" follows an "analysis ended, the run rendering next" that comes after the
+  "analysis clip begun" and "analysis clip ended" of the clip or channel it renders, whether Pro Tools analyses every
+  clip or channel first or each in turn. The editor's Analyze analyses the clips selected without rendering them, as
+  without the key.
+- Offline switch: commit the probe's insert, bounce offline and freeze its track; the log has no "the host told of a
+  switch between offline and real-time processing off its main thread", which Pro Tools would make the glue switch at
+  its next timer tick, the first blocks in real time.
+- Offline Wait: with Offline Wait on, Commit, an offline Bounce Mix and an AudioSuite Render stand still for 3 seconds
+  as they start, the log saying "offline block waited 3 s", and render what they render with it off; Pro Tools reports
+  no error, and cancelling during the wait ends them. Playback and a real-time bounce do not wait.
 - Track Commit: on a track of four clips or more with gaps of exact silence between them (1.2 s), commit the probe's
   insert with Consolidate Clips off, at the defaults, at Lookahead 64 and at Lookahead 256: the committed track has as
   many clips as before, each starting and ending on the same sample as its original, its end not cut.
@@ -181,6 +194,8 @@ Logic Pro (AU):
 - Tail: with Echo on, the sound a bounce renders (Bounce in Place, Include Audio Tail) ends 50 ms later.
 - Latency change: change the lookahead during playback; the log shows the processing set up with the new latency at
   once.
+- Offline Wait: with Offline Wait on, an offline Bounce stands still for 3 seconds as it starts, the log saying
+  "offline block waited 3 s", and bounces what it bounces with it off. Playback does not wait.
 
 A CLAP host that shows remote controls, which none of the hosts above does:
 
@@ -216,6 +231,9 @@ Cubase (VST3):
   the fader and Post-fader below it; Move to Post-Fader Slot changes the slot, and a duplicated track has another id.
 - Direct Offline Processing: add the probe to a clip's Direct Offline Processing; its editor's panel says it was made
   for an offline edit. In Export Audio Mixdown with the probe on a track, it does not.
+- Offline Wait: with Offline Wait on, Export Audio Mixdown with real-time export off stands still for 3 seconds as it
+  starts, the log saying "offline block waited 3 s", and exports what it exports with it off. With real-time export on,
+  which Cubase gives the probe as prefetch, it does not wait.
 
 The editor in a window of its own, [`examples/window`](../../examples/window)'s app (`cargo run -p
 plugframe-example-window --bin plugframe-window`), on macOS and Windows:

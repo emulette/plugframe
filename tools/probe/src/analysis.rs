@@ -84,7 +84,9 @@ impl Analysis for ClipPeak {
     }
 
     fn end_clip(&mut self) {
-        self.last.set(20.0 * f64::from(self.peak).log10());
+        let db = 20.0 * f64::from(self.peak).log10();
+        log::info!("analysis clip ended, peak {db:.1} dBFS");
+        self.last.set(db);
     }
 
     fn end_analysis(&mut self) {

@@ -36,7 +36,8 @@ pub use seen::SeenRecord;
 use plugframe::{
     Analysis, Automation, AuxBus, Block, Editor, EditorContext, Function, Host, HostNotifier,
     Layout, Meter, MeterKind, Notice, Param, Parameter, Parameters, Plugin, PluginError, Preset,
-    Processor, Range, Segment, Setup, Smoothed, Speaker, StateKind, Tail, Taper, Track, Values,
+    ProcessMode, Processor, Range, Segment, Setup, Smoothed, Speaker, StateKind, Tail, Taper,
+    Track, Values,
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
@@ -130,7 +131,7 @@ pub(crate) fn abbreviation(speaker: Speaker) -> &'static str {
         .map_or("?", |index| SOLO_CHOICES[index + 1])
 }
 
-const PARAMETERS: [Parameter; 13] = [
+const PARAMETERS: [Parameter; 14] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -216,6 +217,9 @@ const PARAMETERS: [Parameter; 13] = [
     )
     .with_text_of(drive_text, drive_parse)
     .with_group("Checks"),
+    Parameter::new("offline_wait", "Offline Wait", Range::Toggle, 0.0)
+        .with_automation(Automation::NotAutomatable)
+        .with_group("Checks"),
 ];
 /// Drive's text: decibels of gain, "+6.0 dB", or of reduction, "6.0 dB less", as Drive Kind says.
 fn drive_text(plain: f64, values: &Values<'_>) -> String {
@@ -276,6 +280,9 @@ pub const LOW_LATENCY: Param<bool> = Param::new(&PARAMETERS, 10);
 pub const DRIVE_KIND: Param<usize> = Param::new(&PARAMETERS, 11);
 /// A level whose text follows Drive Kind, which changes nothing of the sound either.
 pub const DRIVE: Param<f64> = Param::new(&PARAMETERS, 12);
+/// While on, a processor's first offline block waits `OFFLINE_WAIT_SECONDS` before it is processed, as a plugin that
+/// waits for its worker before it processes an offline render: for a host's handling of a long offline block.
+pub const OFFLINE_WAIT: Param<bool> = Param::new(&PARAMETERS, 13);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
@@ -288,6 +295,9 @@ pub const PRESETS: [Preset; 2] = [
 pub const ECHO_SECONDS: f64 = 0.05;
 /// What Measure adds to the latency.
 pub const MEASURED_SAMPLES: u32 = 32;
+/// How long Offline Wait has a processor's first offline block wait: seconds longer than any real-time host would wait
+/// for a block, so that a host that times blocks out shows it.
+pub const OFFLINE_WAIT_SECONDS: u64 = 3;
 /// What a project's state holds after the zoom: then the length of the record of what the instance last saw, two
 /// bytes, little-endian, the record (`SeenRecord`), then the Name, UTF-8.
 pub const SEEN_MARK: &[u8; 6] = b"PfSeen";
@@ -436,6 +446,7 @@ impl Plugin for Probe {
             measured: Arc::clone(&self.measured),
             notifier: self.notifier.get().cloned(),
             scanned: None,
+            waited: false,
         })
     }
 
@@ -610,11 +621,19 @@ pub struct GainProcessor {
     notifier: Option<HostNotifier>,
     /// The frames of the clip an AudioSuite render scanned and its peak, until the render's first block logs them.
     scanned: Option<(usize, f32)>,
+    /// Offline Wait had an offline block of this processor wait.
+    waited: bool,
 }
 
 impl Processor for GainProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
         self.seen.see(block);
+        // Only offline, where a block may wait and log: the host renders as fast as the plugin goes.
+        if !self.waited && block.mode() == ProcessMode::Offline && block.value(OFFLINE_WAIT) {
+            self.waited = true;
+            std::thread::sleep(std::time::Duration::from_secs(OFFLINE_WAIT_SECONDS));
+            log::info!("offline block waited {OFFLINE_WAIT_SECONDS} s");
+        }
         // Only after an AudioSuite render's scan, on its thread, which is not a real-time one.
         if let Some((frames, peak)) = self.scanned.take() {
             log::info!(
