@@ -303,7 +303,7 @@ void PF_AAX_Parameters::TellNotices()
 	}
 	const int offline = mOfflineToSwitch.exchange(cPF_NoSwitch, std::memory_order_acq_rel);
 	if (offline != cPF_NoSwitch)
-		SwitchOffline(offline != 0);
+		SwitchOffline(offline != 0, true);
 	const uint32_t notices = plugframe_take_notices(mPlugin);
 	if ((notices & PF_NOTICE_STATE) != 0)
 		mStateChanges.fetch_add(1, std::memory_order_relaxed);
@@ -442,9 +442,9 @@ void PF_AAX_Parameters::PushValues()
 		                            plugframe_parameter_normalized(mPlugin, static_cast<uint32_t>(index)));
 }
 
-void PF_AAX_Parameters::SwitchOffline(bool offline)
+void PF_AAX_Parameters::SwitchOffline(bool offline, bool deferred)
 {
-	if (plugframe_switch_offline(mPlugin, offline) && mTellsLatency)
+	if (plugframe_switch_offline(mPlugin, offline, deferred) && mTellsLatency)
 		RequestLatency();
 }
 
@@ -532,7 +532,7 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	{
 		const bool offline = inNotificationType == AAX_eNotificationEvent_EnteringOfflineMode;
 		if (OnTimerThread())
-			SwitchOffline(offline);
+			SwitchOffline(offline, false);
 		else
 			mOfflineToSwitch.store(offline ? 1 : 0, std::memory_order_release);
 	}

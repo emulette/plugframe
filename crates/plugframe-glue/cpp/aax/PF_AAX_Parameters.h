@@ -85,8 +85,9 @@ private:
 	static void PostMIDI(void* context, uint32_t offset, const uint8_t* data, size_t len);
 	/// Asks the host for the latency the parameters give, if it is not the one it has.
 	void RequestLatency();
-	/// Sets the processing up in the offline mode the host switched to, and tells the host the latency it then has.
-	void SwitchOffline(bool offline);
+	/// Sets the processing up in the offline mode the host switched to, and tells the host the latency it then has;
+	/// deferred where the host told it on another thread, and the timer's tick does it.
+	void SwitchOffline(bool offline, bool deferred);
 	/// On the main thread, at each tick of the timer: tells the host the plugin's edits outside its editor, and what
 	/// it told.
 	void TellNotices();

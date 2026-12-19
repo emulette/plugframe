@@ -426,14 +426,22 @@ pub unsafe extern "C" fn plugframe_set_offline(plugin: *const PfPlugin, offline:
 /// without setting it up again: processes offline from now, or in real time again, as `offline` says, and sets the
 /// processing up again in that mode with the same buses and blocks, so that the latency is the mode's; whether it did,
 /// after which the glue tells the host the latency. It does not for an AudioSuite instance, where the mode is already
-/// `offline`'s, or before processing is set up, which then takes the mode.
+/// `offline`'s, or before processing is set up, which then takes the mode. `deferred` says the host told of the switch
+/// on another thread, and the glue switches only now: logged, as the blocks until now were in the mode before.
 ///
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_switch_offline(plugin: *const PfPlugin, offline: bool) -> bool {
+pub unsafe extern "C" fn plugframe_switch_offline(
+    plugin: *const PfPlugin,
+    offline: bool,
+    deferred: bool,
+) -> bool {
     panics::caught(false, || {
+        if deferred {
+            log::info!("{} {offline}", errors::OFFLINE_SWITCH_DEFERRED);
+        }
         // SAFETY: the caller passes a live instance.
         unsafe { glued(plugin) }.switch_offline(offline)
     })
@@ -2119,16 +2127,19 @@ pub(crate) mod tests {
                 64
             ));
             assert_eq!(plugframe_latency(plugin), 0);
-            assert!(plugframe_switch_offline(plugin, true));
+            assert!(plugframe_switch_offline(plugin, true, false));
             assert_eq!(plugframe_latency(plugin), OFFLINE_LATENCY);
-            assert!(!plugframe_switch_offline(plugin, true), "already offline");
-            assert!(plugframe_switch_offline(plugin, false));
+            assert!(
+                !plugframe_switch_offline(plugin, true, false),
+                "already offline"
+            );
+            assert!(plugframe_switch_offline(plugin, false, false));
             assert_eq!(plugframe_latency(plugin), 0);
             plugframe_free(plugin);
 
             // Before processing is set up, the set-up takes the mode.
             let plugin = new::<Offline>(c"test".as_ptr(), PF_KIND_EFFECT);
-            assert!(!plugframe_switch_offline(plugin, true));
+            assert!(!plugframe_switch_offline(plugin, true, false));
             assert!(plugframe_prepare(
                 plugin,
                 48_000.0,
@@ -2151,7 +2162,7 @@ pub(crate) mod tests {
                 PF_LAYOUT_NONE,
                 64
             ));
-            assert!(!plugframe_switch_offline(plugin, false));
+            assert!(!plugframe_switch_offline(plugin, false, false));
             assert_eq!(plugframe_latency(plugin), OFFLINE_LATENCY);
             plugframe_free(plugin);
         }
