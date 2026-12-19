@@ -24,10 +24,11 @@ pub trait Analysis {
 
     /// The host analysed what it analyses ahead of the render that comes next, on the thread the analysis runs on:
     /// before the run's first render, and again before a render that follows a clip the run analysed since, for a host
-    /// that analyses and renders by turns. Pro Tools' Render with the manifest's `analysis-required` analyses before it
-    /// renders; a Render without analysis or a preview calls it before its first render alone. A run that renders
-    /// nothing, an Analyze, does not. The run's renders each make their processor after this (`Plugin::processor`): this
-    /// is where an analysis hands what it found so far to the processing of the same run.
+    /// that analyses and renders by turns. Pro Tools' Render with the manifest's `analysis-required` analyses each clip
+    /// and renders it before the next, Clip by Clip, so calls it before each clip's render; a Render without analysis
+    /// or a preview calls it before its first render alone. A run that renders nothing, an Analyze, does not. The run's
+    /// renders each make their processor after this (`Plugin::processor`): this is where an analysis hands what it
+    /// found so far to the processing of the same run.
     fn end_analysis(&mut self) {}
 
     /// The host ended the run: AAX's end of a pass group, which Pro Tools tells the analysis AudioSuite instance's data

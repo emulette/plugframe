@@ -17,17 +17,18 @@ dB less"; an Echo that repeats the output 50 ms later at half its level, which i
 measurement the processor makes, adding 32 samples to the latency and telling the host so from the audio thread; an
 Offline Wait that has each processor's first offline block wait 3 seconds before it is processed, as a plugin waiting
 for its worker would; each parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps, Threshold,
-Drive Kind, Drive and Offline Wait, which share one, and Lookahead and Low Latency, which share Timing; factory presets, one AudioSuite plugin that both processes
-the clips and notes each clip's peak, an editor with zoom, resize limits and presets, and a panel of what the instance
-last saw: the track the host told, the kind of the last state taken back, the sample rate, the latency, whether the host
-processes it as an offline edit, the bypass, how many blocks started over, the layout and the speaker each channel
-feeds, the key, the transport, the musical position, the time signature, the loop and the timecode. A project keeps the
-editor's zoom, which it opens at; the process mode, the offline edit, the transport, the blocks that started over, the
-track and the last state's kind, which the bundle tests read; and the Name field's text, a setting, which the plugin
-tells the host of as it changes; the editor shows the size that fits the screen and asks for no more, and whether the
-host last refused its size or the user dragged it; its Name field takes typing, an input method's included, and logs its
-text as it changes; its About button opens a window beside the host's, its Panel button a panel over the editor that
-takes the keys, and its Menu button a menu of its own in popups outside the editor, with a submenu.
+Drive Kind, Drive and Offline Wait, which share one, and Lookahead and Low Latency, which share Timing; factory presets,
+one AudioSuite plugin that both processes the clips and notes each clip's peak, an editor with zoom, resize limits and
+presets, and a panel of what the instance last saw: the track the host told, the kind of the last state taken back, the
+sample rate, the latency, whether the host processes it as an offline edit, the bypass, how many blocks started over,
+the layout and the speaker each channel feeds, the key, the transport, the musical position, the time signature, the
+loop and the timecode. A project keeps the editor's zoom, which it opens at; the process mode, the offline edit, the
+transport, the blocks that started over, the track and the last state's kind, which the bundle tests read; and the Name
+field's text, a setting, which the plugin tells the host of as it changes; the editor shows the size that fits the
+screen and asks for no more, and whether the host last refused its size or the user dragged it; its Name field takes
+typing, an input method's included, and logs its text as it changes; its About button opens a window beside the host's,
+its Panel button a panel over the editor that takes the keys, and its Menu button a menu of its own in popups outside
+the editor, with a submenu.
 
 ## Building
 
@@ -145,17 +146,18 @@ Pro Tools (AAX, Pro Tools Developer):
   place, Solo included; Analyze on a 5.1 clip logs "analysis clip begun in Surround51". A surround insert's key is
   mono, and Listen plays it on every channel.
 - Analysis required: build the probe with `analysis-required = true` under `[package.metadata.plugframe.aax]`; the
-  AudioSuite window offers Render alone. Render in Clip by Clip on two clips, then in mono mode on a stereo clip: in the
-  log, each render's "processing set up" follows an "analysis ended, the run rendering next" that comes after the
-  "analysis clip begun" and "analysis clip ended" of the clip or channel it renders, whether Pro Tools analyses every
-  clip or channel first or each in turn. The editor's Analyze analyses the clips selected without rendering them, as
-  without the key.
+  AudioSuite window offers Render alone. Render in Clip by Clip on two clips: Pro Tools analyses each clip and renders
+  it before the next in one run, and in the log each render's "processing set up" follows an "analysis ended, the run
+  rendering next" that comes after the "analysis clip begun" and "analysis clip ended" of the clip it renders. The
+  editor's Analyze analyses the clips selected without rendering them, and logs no "analysis ended".
 - Offline switch: commit the probe's insert, bounce offline and freeze its track; the log has no "the host told of a
   switch between offline and real-time processing off its main thread", which Pro Tools would make the glue switch at
   its next timer tick, the first blocks in real time.
-- Offline Wait: with Offline Wait on, Commit, an offline Bounce Mix and an AudioSuite Render stand still for 3 seconds
-  as they start, the log saying "offline block waited 3 s", and render what they render with it off; Pro Tools reports
-  no error, and cancelling during the wait ends them. Playback and a real-time bounce do not wait.
+- Offline Wait: with Offline Wait on, Commit, Freeze, an offline Bounce Mix and an AudioSuite Render stand still for 3
+  seconds as they start, the log saying "offline block waited 3 s", and render what they render with it off; Pro Tools
+  reports no error. An insert's offline render shows "Preparing bounce plugin" for the wait. An AudioSuite Render runs
+  on Pro Tools' main thread, so its window does not respond for the wait, and Cancel clicked then is taken after the
+  block, too late to stop the render. Playback does not wait.
 - Track Commit: on a track of four clips or more with gaps of exact silence between them (1.2 s), commit the probe's
   insert with Consolidate Clips off, at the defaults, at Lookahead 64 and at Lookahead 256: the committed track has as
   many clips as before, each starting and ending on the same sample as its original, its end not cut.
@@ -233,7 +235,7 @@ Cubase (VST3):
   for an offline edit. In Export Audio Mixdown with the probe on a track, it does not.
 - Offline Wait: with Offline Wait on, Export Audio Mixdown with real-time export off stands still for 3 seconds as it
   starts, the log saying "offline block waited 3 s", and exports what it exports with it off. With real-time export on,
-  which Cubase gives the probe as prefetch, it does not wait.
+  which sets the probe up for real-time processing, it does not wait.
 
 The editor in a window of its own, [`examples/window`](../../examples/window)'s app (`cargo run -p
 plugframe-example-window --bin plugframe-window`), on macOS and Windows:

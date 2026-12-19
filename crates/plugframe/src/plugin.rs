@@ -433,8 +433,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
 ///
 /// A processor is made on the host's main thread, as the host sets processing up, and dropped there too, as it ends
 /// processing or a new processor replaces it: never in a process call, which plugframe lets finish first. An AAX
-/// AudioSuite render makes each clip's processor, and drops the one before, on the render's thread, which is not a
-/// real-time one. Dropping it may free and join what it holds.
+/// AudioSuite render makes each clip's processor, drops the one before and processes on the thread it renders on,
+/// which Pro Tools makes its main thread: an offline block that waits there holds Pro Tools' window up with it, which
+/// takes no cancel until the block returns, and what it waits for must not need the main thread. Dropping a processor
+/// may free and join what it holds.
 pub trait Processor: Send + 'static {
     /// Processes one block in place.
     fn process(&mut self, block: &mut Block<'_, '_>);
