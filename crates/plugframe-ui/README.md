@@ -1,6 +1,6 @@
 # plugframe-ui
 
-[egui](https://github.com/emilk/egui) editors for [plugframe](https://github.com/emulette/plugframe/blob/v0.3.4/README.md) plugins, drawn with Metal on macOS and
+[egui](https://github.com/emilk/egui) editors for [plugframe](https://github.com/emulette/plugframe/blob/v0.3.5/README.md) plugins, drawn with Metal on macOS and
 Direct3D 11 on Windows, in a host's window or in an app window of their own.
 
 A plugin returns an editor from `Plugin::editor`; its update lays out each frame with egui, which is egui itself, not a
@@ -26,7 +26,7 @@ fn editor(&self) -> Option<Box<dyn Editor>> {
 
 The default feature `default-fonts` carries egui's fonts.
 
-[plugframe](https://github.com/emulette/plugframe/blob/v0.3.4/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.3.4/template/README.md) · [API docs](https://docs.rs/plugframe-ui/0.3.4/plugframe_ui/)
+[plugframe](https://github.com/emulette/plugframe/blob/v0.3.5/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.3.5/template/README.md) · [API docs](https://docs.rs/plugframe-ui/0.3.5/plugframe_ui/)
 
-Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.3.4/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.3.4/LICENSE-MIT),
+Licensed under either the [Apache License, Version 2.0](https://github.com/emulette/plugframe/blob/v0.3.5/LICENSE-APACHE) or the [MIT license](https://github.com/emulette/plugframe/blob/v0.3.5/LICENSE-MIT),
 at your option.

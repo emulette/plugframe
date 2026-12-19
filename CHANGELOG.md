@@ -7,6 +7,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-20
+
 ### Added
 
 - The editor's widgets are in the platform's accessibility tree: VoiceOver on macOS and Narrator on Windows read the controls and fields of a `plugframe-ui` editor and act on them, as do the tools that work a screen through the accessibility API. The tree is built only while a screen reader or such a tool asks for it.
@@ -516,7 +518,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.5...HEAD
+[0.3.5]: https://github.com/emulette/plugframe/releases/tag/v0.3.5
 [0.3.4]: https://github.com/emulette/plugframe/releases/tag/v0.3.4
 [0.3.3]: https://github.com/emulette/plugframe/releases/tag/v0.3.3
 [0.3.2]: https://github.com/emulette/plugframe/releases/tag/v0.3.2
