@@ -355,8 +355,9 @@ impl<T: Processor> AudioSlot<T> {
         });
     }
 
-    /// Runs `change` on the slot once no process call holds it: those of the audio thread are short, and only another
-    /// thread waits for one.
+    /// Runs `change` on the slot once no process call holds it: only another thread waits for one. Those of a real-time
+    /// audio thread are short; an offline block may wait for as long as the plugin has it (`Processor`'s docs), and
+    /// this waits as long.
     fn once_free(&self, change: impl FnOnce(&mut Option<Bypassable<T>>)) {
         loop {
             if let Ok(mut slot) = self.slot.try_borrow_mut() {

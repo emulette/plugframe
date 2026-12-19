@@ -427,11 +427,14 @@ pub trait Plugin: Send + Sync + Sized + 'static {
 ///
 /// `process`, `reset`, `gain_reduction` and `meters` must not allocate, free, lock, block, log or do I/O. In
 /// `ProcessMode::Offline` a block may wait, as for a worker thread to make room in a ring rather than drop what it hands
-/// on: the host renders as fast as the plugin goes, not to an audio device.
+/// on: the host renders as fast as the plugin goes, not to an audio device. While it waits, a thread that sets the
+/// processing up again, ends it or resets the processor, as the host's main thread does, waits for the block to
+/// return: what the block waits for must not itself wait for that thread.
 ///
 /// A processor is made on the host's main thread, as the host sets processing up, and dropped there too, as it ends
-/// processing or a new processor replaces it: never in a process call, which plugframe lets finish first. Dropping it
-/// may free and join what it holds.
+/// processing or a new processor replaces it: never in a process call, which plugframe lets finish first. An AAX
+/// AudioSuite render makes each clip's processor, and drops the one before, on the render's thread, which is not a
+/// real-time one. Dropping it may free and join what it holds.
 pub trait Processor: Send + 'static {
     /// Processes one block in place.
     fn process(&mut self, block: &mut Block<'_, '_>);
