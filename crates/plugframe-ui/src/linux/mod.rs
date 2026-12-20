@@ -1,6 +1,34 @@
 //! The editor's Linux side, which opens no window: it has nothing to draw with, so a window fails as it opens, and the
 //! system's dialogs, menus and clipboard do nothing.
 
+pub(crate) mod accessibility {
+    //! The editor's accessibility, which no window of the editor's reaches on Linux.
+
+    use accesskit::{ActionHandler, ActivationHandler, TreeUpdate};
+    use raw_window_handle::HasWindowHandle;
+
+    /// Never made.
+    pub(crate) enum Adapter {}
+
+    impl Adapter {
+        pub(crate) fn new(
+            _window: &impl HasWindowHandle,
+            _activation: impl 'static + ActivationHandler,
+            _actions: impl 'static + ActionHandler + Send,
+        ) -> Option<Self> {
+            None
+        }
+
+        pub(crate) fn update(&mut self, _update: TreeUpdate) {
+            match *self {}
+        }
+
+        pub(crate) fn focus(&mut self, _focused: bool) {
+            match *self {}
+        }
+    }
+}
+
 pub(crate) mod clipboard {
     //! The system's clipboard, which has nothing in it for the editor.
 
