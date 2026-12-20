@@ -49,7 +49,8 @@ pub enum Role {
 pub struct Setup {
     /// The sample rate, in hertz.
     pub sample_rate: f64,
-    /// The most frames a block has.
+    /// The most frames a block has: the host's most, from 1 to 65,536, a host's longer blocks reaching the processor in
+    /// parts, and a host's most of none taken as 1.
     pub max_frames: usize,
     /// The layout of the main output, and of the input where they are the same: one of `Plugin::LAYOUTS`, or an output
     /// of `Plugin::BUSES` for a plugin that lists them. A block has its channels, in its order. `Layout::Mono` for a
