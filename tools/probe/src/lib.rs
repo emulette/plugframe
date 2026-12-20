@@ -204,7 +204,7 @@ const PARAMETERS: [Parameter; 14] = [
         "drive_kind",
         "Drive Kind",
         Range::Choice(&["Gain", "Reduction"]),
-        0.0,
+        DRIVE_KIND_DEFAULT as f64,
     )
     .with_group("Checks"),
     Parameter::new(
@@ -282,6 +282,8 @@ pub const DRIVE_KIND: Param<usize> = Param::new(&PARAMETERS, 11);
 /// A level whose text and name follow Drive Kind, which changes nothing of the sound either: named Drive for gain and
 /// `DRIVE_REDUCTION` for reduction.
 pub const DRIVE: Param<f64> = Param::new(&PARAMETERS, 12);
+/// Drive Kind's default, Gain.
+const DRIVE_KIND_DEFAULT: usize = 0;
 /// Drive's name while Drive Kind is Reduction.
 pub const DRIVE_REDUCTION: &str = "Reduction";
 /// While on, a processor's first offline block waits `OFFLINE_WAIT_SECONDS` before it is processed, as a plugin that
@@ -449,13 +451,13 @@ impl Plugin for Probe {
             output_peak: 0.0,
             measured: Arc::clone(&self.measured),
             notifier: self.notifier.get().cloned(),
-            drive_kind: parameters.value(DRIVE_KIND),
+            drive_kind: DRIVE_KIND_DEFAULT,
             scanned: None,
             waited: false,
         })
     }
 
-    /// Drive's name follows Drive Kind, which the processor tells the host of as it sees it change.
+    /// Drive's name follows Drive Kind, which the processor tells the host of as it sees it away from its default.
     fn parameter_name(&self, index: usize, parameters: &Parameters) -> Option<String> {
         (index == DRIVE.index() && parameters.value(DRIVE_KIND) != 0)
             .then(|| DRIVE_REDUCTION.to_owned())
@@ -630,7 +632,9 @@ pub struct GainProcessor {
     /// The latency measured beside the lookahead's, which Measure sets.
     measured: Arc<AtomicU32>,
     notifier: Option<HostNotifier>,
-    /// Drive Kind as the processor last saw it, which names Drive.
+    /// Drive Kind as the processor last saw it, which names Drive: from its default, which hosts read the names at as
+    /// they load the probe, so that a first block at another, as a state or a preset set before processing started,
+    /// tells the host.
     drive_kind: usize,
     /// The frames of the clip an AudioSuite render scanned and its peak, until the render's first block logs them.
     scanned: Option<(usize, f32)>,
@@ -858,6 +862,18 @@ mod tests {
             output.extend(block);
         }
         output
+    }
+
+    #[test]
+    fn a_drive_kind_set_before_processing_starts_tells_the_host_drive_s_name() {
+        let host = TestHost::<Probe>::new().with_layout(Layout::Mono);
+        host.parameters().set_value(DRIVE_KIND, 1);
+        assert_eq!(
+            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
+            Some(0)
+        );
+        played(&host, &[], 64);
+        assert_eq!(host.take_notices(), [Notice::ParameterNames]);
     }
 
     #[test]

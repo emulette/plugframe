@@ -320,7 +320,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// sessions save it by, stays.
     ///
     /// When what it gives changes, the plugin tells the host (`Notice::ParameterNames` through its `HostNotifier`),
-    /// which then reads the names again; a plugin whose names its state keeps tells it within `restore` too. Asked
+    /// which then reads the names again; a plugin whose names its state keeps tells it within `restore` too, and one
+    /// whose names follow a parameter's value tells it as a state or a preset sets the value too, even before
+    /// processing starts, as its processor can as it sees the value in its first block. Asked
     /// where the host asks for a parameter's info: on its main thread for VST3 and CLAP, and possibly on another for AU
     /// and AAX, but not on the audio thread. Hosts differ in where they show a new name, and some keep the name they
     /// read first in places; plugframe-ui's widgets show the parameter's own.
