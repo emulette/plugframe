@@ -29,6 +29,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AU: a host's time signature numerator or playback position that is not finite or past the range of an integer is left unsaid, where casting it was undefined behavior.
 - AU: a host that asks for the unit's view off the main thread no longer has the plugin make its editor there, which `Plugin::editor` promises it is not: the unit answers from what the main thread found, and says it has a view before the main thread asked.
 - AU: the timer calls the host's property listeners without the lock the unit's disposal takes, so that a host that disposes of the unit on another thread while a listener waits for that thread no longer deadlocks.
+- plugframe-ui on macOS: an editor field typed in no longer takes ⌘C, ⌘V, ⌘X and ⌘A once a host control in the same window has the keyboard; the typing ends there, as it does on Windows when the host takes the keyboard back, and goes on when the window comes back to the front.
 - Each published crate, `plugframe`, `plugframe-clap`, `plugframe-vst3`, `plugframe-glue`, `plugframe-ui` and `cargo-plugframe`, carries the texts of the MIT and Apache-2.0 licenses it is offered under, which its package on crates.io lacked.
 
 ## [0.3.5] - 2026-12-20

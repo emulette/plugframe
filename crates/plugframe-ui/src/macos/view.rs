@@ -289,9 +289,10 @@ pub(crate) fn set_typing(window: &impl HasWindowHandle, typing: bool) {
     });
 }
 
-/// The view's `performKeyEquivalent:`. While a field is typed in, an edit key with ⌘ goes to the view as a key, which
-/// passes it to the field, and the host's menu does not see it. Any other key, or any key while nothing is typed in, is
-/// left to the host: the view has no subviews to offer it to.
+/// The view's `performKeyEquivalent:`. While a field is typed in and the view has the keyboard in its window, an edit
+/// key with ⌘ goes to the view as a key, which passes it to the field, and the host's menu does not see it. Any other
+/// key, or any key while nothing is typed in or a host control has the keyboard, is left to the host: the view has no
+/// subviews to offer it to.
 extern "C-unwind" fn perform_key_equivalent(view: &NSView, _: Sel, event: &NSEvent) -> Bool {
     let object: *const NSView = view;
     // SAFETY: reads the mark `set_typing` keeps on the view.
@@ -302,7 +303,10 @@ extern "C-unwind" fn perform_key_equivalent(view: &NSView, _: Sel, event: &NSEve
         && event
             .charactersIgnoringModifiers()
             .is_some_and(|keys| EDIT_KEYS.contains(&keys.to_string().as_str()));
-    if mark.is_null() || !edit_key {
+    let responder = view.window().and_then(|window| window.firstResponder());
+    let has_keys = responder
+        .is_some_and(|responder| ptr::eq(Retained::as_ptr(&responder).cast::<NSView>(), object));
+    if mark.is_null() || !edit_key || !has_keys {
         return Bool::NO;
     }
     view.keyDown(event);
