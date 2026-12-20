@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- plugframe-ui: a slider pressed takes the keyboard focus, so that its arrow keys move it and a screen reader follows it; in a host's view the keys then go to the editor, as they do while a field is typed in, until the focus leaves it. On macOS a slider with the focus leaves the edit shortcuts (⌘C, ⌘V) to the host's menus, which only a field typed in takes.
+
 ### Fixed
 
 - An editor that sets a parameter to the value it has from the instance's `ParameterEdits`, before the host was told that value, tells the host the value. The host was told nothing and went on with the value before.

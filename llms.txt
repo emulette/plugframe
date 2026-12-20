@@ -143,8 +143,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
 - Edits reach the host through `frame.context()` (`begin`, `set_value`, `end`, or `edit`) or the `widgets`, which are
   bound to parameter handles. `frame.resize`, `menu`, `after`, `open_window` and `open_popup` take effect once the frame
   is drawn.
-- **Keys.** In a host's view the keys go to the host, except while an editor field is typed in or in frames that call
-  `frame.take_keys()`. A VST3 host that asks whether the editor took a key is told it did. A field gets an input method's
+- **Keys.** In a host's view the keys go to the host, except while an editor widget has the keyboard focus (a field
+  typed in, a slider pressed, whose arrows then move it) or in frames that call `frame.take_keys()`. A VST3 host that asks whether the editor took a key is told it did. A field gets an input method's
   composition as `egui::Event::Ime`, and text typed without one as `egui::Event::Text`; on Windows the window has no
   input method while no field is typed in, and on macOS the text an input method marks outside a field is not shown.
   egui's key events carry `physical_key`, include modifier, function and media keys, and on a keyboard of no Latin

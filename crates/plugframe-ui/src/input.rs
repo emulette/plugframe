@@ -11,7 +11,7 @@ use keyboard_types::{Code, Key, KeyState, KeyboardEvent, NamedKey};
 /// A key pressed or released, as the system gave it to the editor's window, before egui reads it: a frame gives the
 /// editor the keys its window took since the frame before (`Frame::raw_keys`). Every key the window takes comes so,
 /// those egui has no key for or takes as text, and those an input method takes as it composes, included: in a host's
-/// view, the keys a frame takes with `Frame::take_keys`, or while a field is typed in. Esc pressed in a popup is the
+/// view, the keys a frame takes with `Frame::take_keys`, or while a widget has the keyboard focus. Esc pressed in a popup is the
 /// one exception: it closes the popups and comes to no frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

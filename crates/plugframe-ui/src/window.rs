@@ -17,10 +17,11 @@
 //! size and the limits the zoom makes.
 //!
 //! In the host's view, keys go to the host, so that its shortcuts (the space bar) reach it with the editor open, except
-//! while a field of the editor is being typed in, or the editor asks for them with `Frame::take_keys`: then they go to
-//! egui. On Windows the window takes the keyboard from the host as the typing, or the asking, starts and gives it back
-//! as it ends, or as it has it without either, and the typing ends when the host takes the keyboard back. On macOS a field takes the edit shortcuts
-//! with ⌘ before the host's menus do. A field takes the edit shortcuts with ⌘ on macOS and with Ctrl on Windows. In a
+//! while a widget of the editor has the keyboard focus, a field typed in or a slider pressed, or the editor asks for
+//! them with `Frame::take_keys`: then they go to egui. On Windows the window takes the keyboard from the host as the
+//! focus, or the asking, starts and gives it back as it ends, or as it has it without either, and the focus ends when
+//! the host takes the keyboard back. On macOS a field typed in takes the edit shortcuts with ⌘ before the host's menus
+//! do; a slider leaves them to the host. A field takes the edit shortcuts with ⌘ on macOS and with Ctrl on Windows. In a
 //! window of the editor's own the keys go to egui, and on macOS the app's menus take their shortcuts first, as AppKit
 //! offers them; files dragged over it reach egui as `RawInput::hovered_files` and `dropped_files`.
 //!
@@ -331,7 +332,7 @@ impl OpenEditor for Opened {
         self.window.hide().map_err(failed)
     }
 
-    /// Takes the key while a field of the editor is typed in, or the editor took the keys with `Frame::take_keys`, as its
+    /// Takes the key while a widget of the editor has the keyboard focus, or the editor took the keys with `Frame::take_keys`, as its
     /// last frame said. On macOS the key's event goes to the editor's view, as AppKit would have sent it, if the view
     /// takes the keys in its window, and the key is not taken otherwise.
     fn take_key(&self) -> bool {
@@ -423,7 +424,8 @@ struct EditorWindow<S> {
     modifiers: Cell<Modifiers>,
     /// The cursor shown over the view.
     cursor: Cell<MouseCursor>,
-    /// A field of the editor is being typed in, or on Windows the editor takes the keys, as the view was last told.
+    /// A field of the editor is being typed in, or on Windows a widget of it has the keyboard focus or the editor takes
+    /// the keys, as the view was last told.
     typing: Cell<bool>,
     /// The editor took the keys in the last frame, with `Frame::take_keys`.
     keys: Cell<bool>,
@@ -829,13 +831,11 @@ impl<S: 'static> EditorWindow<S> {
         if let Kind::Hosted { keys } = &self.kind {
             keys.set(asked.keys || self.egui.egui_wants_keyboard_input());
         }
-        // On macOS the mark has a field take the edit shortcuts before a host's menus; on Windows the host's window
-        // gives the keyboard to the editor's view in it, for a field or for the editor that takes the keys.
+        // On macOS the mark has a field take the edit shortcuts before a host's menus, which a slider with the focus
+        // leaves to them; on Windows the host's window gives the keyboard to the editor's view in it, for the widget
+        // with the focus or for the editor that takes the keys.
         #[cfg(target_os = "macos")]
-        let (marks_typing, typing) = (
-            host_menus(&self.kind),
-            self.egui.egui_wants_keyboard_input(),
-        );
+        let (marks_typing, typing) = (host_menus(&self.kind), self.egui.text_edit_focused());
         #[cfg(windows)]
         let (marks_typing, typing) = (
             matches!(self.kind, Kind::Hosted { .. }),
@@ -1261,8 +1261,8 @@ impl<S: 'static> EditorWindow<S> {
         self.push(egui::Event::PointerMoved(position));
     }
 
-    /// Passes a key to egui: in the host's view only to the field being typed in, if there is one, or while the editor
-    /// takes the keys, and otherwise to the host.
+    /// Passes a key to egui: in the host's view only to the widget with the keyboard focus, if there is one, or while
+    /// the editor takes the keys, and otherwise to the host.
     fn on_key(&self, event: KeyboardEvent) -> EventStatus {
         // Esc closes the popups, from the deepest, which has the keys.
         if matches!(self.kind, Kind::Popup { .. })

@@ -108,6 +108,8 @@ fn along_taper(ui: &mut Ui, context: &EditorContext, index: usize) -> Response {
     }
     let response = ui.add(slider);
     if response.drag_started() {
+        // A slider takes no focus as it is pressed, which a keyboard's arrows and a screen reader's focus then miss.
+        response.request_focus();
         context.begin(index);
     }
     if response.changed() {
@@ -133,4 +135,69 @@ fn text(parameter: &Parameter, normalized: f64, context: &EditorContext) -> Stri
 /// No widget, for a handle the instance has no parameter at: one made from another plugin's parameters.
 fn nothing(ui: &mut Ui) -> Response {
     ui.allocate_response(Vec2::ZERO, Sense::hover())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use egui::{Context, Event, Key, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
+    use plugframe::{NoHost, Parameters, Range};
+
+    use super::*;
+
+    const LIST: [Parameter; 1] = [Parameter::new(
+        "mix",
+        "Mix",
+        Range::Linear {
+            min: 0.0,
+            max: 100.0,
+        },
+        50.0,
+    )];
+
+    #[test]
+    fn a_slider_pressed_takes_the_keyboard_and_its_arrows_move_it() {
+        let context = EditorContext::new(Arc::new(Parameters::new(&LIST)), Rc::new(NoHost));
+        let egui = Context::default();
+        let slider = Cell::new(Rect::NOTHING);
+        let run = |events: Vec<Event>| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 100.0))),
+                events,
+                ..RawInput::default()
+            };
+            let mut output = egui.run_ui(input, |ui| {
+                slider.set(along_taper(ui, &context, 0).rect);
+            });
+            // No renderer takes the font atlas.
+            output.textures_delta.clear();
+        };
+        let at = || slider.get().left_center() + vec2(4.0, 0.0);
+        let press = |pressed| Event::PointerButton {
+            pos: at(),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        run(Vec::new());
+        run(vec![Event::PointerMoved(at()), press(true)]);
+        run(vec![press(false)]);
+        assert!(
+            egui.egui_wants_keyboard_input(),
+            "the slider has the keyboard"
+        );
+        let pressed = context.normalized(0_usize);
+        let key = |pressed| Event::Key {
+            key: Key::ArrowRight,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        run(vec![key(true), key(false)]);
+        assert!(context.normalized(0_usize) > pressed, "the arrow moved it");
+    }
 }

@@ -628,7 +628,8 @@ impl<'a, S: 'static> Frame<'a, S> {
         })));
     }
 
-    /// Has the editor take the keys in a host's view until the next frame, as it does while a field of it is typed in:
+    /// Has the editor take the keys in a host's view until the next frame, as it does while a widget of it has the
+    /// keyboard focus, a field typed in or a slider pressed:
     /// Esc to close a panel it draws over itself, or keys of its own. Keys go to the host otherwise, so that its
     /// shortcuts (the space bar) reach it with the editor open. An editor asks in each frame it takes them in, and only
     /// while it must: the host's shortcuts do not reach the host meanwhile. On Windows the editor's view takes the

@@ -466,7 +466,8 @@ pub trait OpenEditor {
     /// An `Err` when the editor cannot hide itself; plugframe tells the host it failed.
     fn hide(&self) -> Result<(), PluginError>;
     /// Takes the key the host is handling, as a VST3 host offers it (`onKeyDown` and `onKeyUp`), while the editor takes
-    /// the keys, as while a field of it is typed in: whether it took it. A host sends a key the editor took no further,
+    /// the keys, as while a widget of it has the keyboard focus, a field typed in or a slider pressed: whether it took
+    /// it. A host sends a key the editor took no further,
     /// to its own shortcuts or to the editor's view, so the editor handles the key itself. Not by default.
     fn take_key(&self) -> bool {
         false

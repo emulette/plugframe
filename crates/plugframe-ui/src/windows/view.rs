@@ -1,11 +1,12 @@
 //! The editor's window on Windows, from the window's handle, for what baseview does not give: whether it can be seen,
-//! the keyboard while a field is typed in, the size that fits its monitor, the owner of a window beside it, and where an
+//! the keyboard while a widget has the focus, the size that fits its monitor, the owner of a window beside it, and where an
 //! app's window opens and its icon.
 //!
 //! baseview takes every key sent to its window and passes none on, so a host's shortcuts (the space bar) reach it only
-//! while one of its own windows has the keyboard focus. The editor's window takes the focus when a field of the editor
-//! starts being typed in, and gives it back to the host's window it is in when the typing ends, unless the user has
-//! moved it elsewhere already, and whenever it has it while nothing is typed in, as a host gives it as it is clicked.
+//! while one of its own windows has the keyboard focus. The editor's window takes the focus when a widget of the editor
+//! takes it, a field typed in or a slider pressed, and gives it back to the host's window it is in when the widget lets
+//! it go, unless the user has moved it elsewhere already, and whenever it has it while no widget has it, as a host
+//! gives it as it is clicked.
 
 use std::ffi::c_void;
 use std::num::NonZeroIsize;
@@ -85,7 +86,7 @@ pub(crate) fn window_shows(window: &impl HasWindowHandle) -> bool {
     })
 }
 
-/// Gives the window of `window` the keyboard while a field of the editor is typed in, and the host's window it is in
+/// Gives the window of `window` the keyboard while a widget of the editor has the focus, and the host's window it is in
 /// otherwise, if the editor's still has it.
 pub(crate) fn set_typing(window: &impl HasWindowHandle, typing: bool) {
     let Some(hwnd) = hwnd(window) else {
