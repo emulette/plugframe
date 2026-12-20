@@ -16,8 +16,8 @@ pub const BYPASS: Parameter =
 
 /// Panics if two of the parameters `list` describes and the bypass have one numeric id (the same id, or ids whose
 /// hashes are the same), which hosts could not tell apart, or if a range cannot map its values: a logarithmic one not
-/// above 0, a skewed one's factor not above 0, a continuous or stepped one whose least is not below its most, a taper
-/// whose least or most is not finite, one of segments not in order, not rising or not ending at 1, or a slotted choice
+/// above 0, a skewed one's factor not finite and above 0, a continuous or stepped one whose least is not below its
+/// most, a continuous one or a taper whose least or most is not finite, one of segments not in order, not rising or not ending at 1, or a slotted choice
 /// without labels or with more labels than slots; or if a parameter's function does not fit it, or two parameters have
 /// one function. Evaluated as a constant, it stops the plugin's build. `ids` are `Hashes::ids(list)`.
 pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
@@ -29,9 +29,18 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
     let mut index = 0;
     while index < list.len() {
         let range_maps = match list[index].range {
-            Range::Linear { min, max } => min < max,
-            Range::Logarithmic { min, max } => 0.0 < min && min < max,
-            Range::Skewed { min, max, factor } => min < max && factor > 0.0,
+            // An infinite end or factor makes the values not numbers, as an infinite span times 0 is.
+            Range::Linear { min, max } => min.is_finite() && max.is_finite() && min < max,
+            Range::Logarithmic { min, max } => {
+                0.0 < min && min.is_finite() && max.is_finite() && min < max
+            }
+            Range::Skewed { min, max, factor } => {
+                min.is_finite()
+                    && max.is_finite()
+                    && min < max
+                    && factor.is_finite()
+                    && factor > 0.0
+            }
             Range::Steps { min, max } => min < max,
             Range::Toggle | Range::Choice(_) => true,
             Range::SlottedChoice { labels, slots } => {
@@ -492,6 +501,35 @@ mod tests {
                 max: 20_000.0,
             },
             1_000.0,
+        )]);
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot map")]
+    fn a_linear_range_to_infinity_fails_the_check() {
+        checked(&[Parameter::new(
+            "gain",
+            "Gain",
+            Range::Linear {
+                min: 0.0,
+                max: f64::INFINITY,
+            },
+            0.0,
+        )]);
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot map")]
+    fn an_infinite_skew_fails_the_check() {
+        checked(&[Parameter::new(
+            "time",
+            "Time",
+            Range::Skewed {
+                min: 0.0,
+                max: 1.0,
+                factor: f64::INFINITY,
+            },
+            0.0,
         )]);
     }
 

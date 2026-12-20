@@ -9,14 +9,14 @@ use crate::parameters::Values;
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum Range {
-    /// Any value from `min` to `max`, linearly.
+    /// Any value from `min` to `max`, both finite, linearly.
     Linear {
         /// The lowest value.
         min: f64,
         /// The highest value.
         max: f64,
     },
-    /// Any value from `min` to `max`, both above 0, evenly in ratio: each doubling takes as much of the control, as a
+    /// Any value from `min` to `max`, both finite and above 0, evenly in ratio: each doubling takes as much of the control, as a
     /// frequency's or a time's does.
     Logarithmic {
         /// The lowest value.
@@ -24,8 +24,8 @@ pub enum Range {
         /// The highest value.
         max: f64,
     },
-    /// Any value from `min` to `max`, the normalized value being the linear position raised to `factor`, above 0: below
-    /// 1 the low end takes more of the control, above 1 the high end does.
+    /// Any value from `min` to `max`, both finite, the normalized value being the linear position raised to `factor`,
+    /// finite and above 0: below 1 the low end takes more of the control, above 1 the high end does.
     Skewed {
         /// The lowest value.
         min: f64,

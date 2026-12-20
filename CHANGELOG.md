@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - An editor that sets a parameter to the value it has from the instance's `ParameterEdits`, before the host was told that value, tells the host the value. The host was told nothing and went on with the value before.
+- A plugin whose continuous parameter range has an end that is not finite, or a skewed one an infinite factor, no longer builds, as one whose range cannot map its values does: its values were not numbers.
 - Each published crate, `plugframe`, `plugframe-clap`, `plugframe-vst3`, `plugframe-glue`, `plugframe-ui` and `cargo-plugframe`, carries the texts of the MIT and Apache-2.0 licenses it is offered under, which its package on crates.io lacked.
 
 ## [0.3.5] - 2026-12-20
