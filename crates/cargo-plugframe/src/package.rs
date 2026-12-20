@@ -201,6 +201,11 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
     }
     let metadata: Value = serde_json::from_slice(&output.stdout)
         .map_err(|error| format!("{}: {error}", errors::METADATA_READS))?;
+    read(&metadata, name)
+}
+
+/// The plugin package named `name` in `metadata`, as `cargo metadata` gives it, or its one plugin package.
+fn read(metadata: &Value, name: Option<&str>) -> Result<Package, String> {
     let text = |value: &Value| value.as_str().map(str::to_owned);
     let workspace_root = text(&metadata["workspace_root"]).ok_or(errors::METADATA_READS)?;
     let target_directory = text(&metadata["target_directory"]).ok_or(errors::METADATA_READS)?;
