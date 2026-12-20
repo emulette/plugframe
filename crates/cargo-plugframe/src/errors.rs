@@ -57,6 +57,7 @@ pub(crate) const AU_NOT_INSTALLED: &str =
 pub(crate) const AU_NOT_RECODED: &str =
     "the copy of the AU to validate could not be given the validation's codes";
 #[cfg(target_os = "macos")]
+pub(crate) const AU_COPY_NOT_REMOVED: &str = "the copy validated could not be removed, and hosts may find it in place of the release: remove it";
 pub(crate) const AUVAL_FAILED: &str = "the AU failed auval";
 pub(crate) const AAX_METADATA_MISSING: &str = "the package's [package.metadata.plugframe.aax] names no manufacturer, product, vendor and category";
 pub(crate) const AAX_KEYS_REPLACED: &str = "[package.metadata.plugframe.aax.layouts] replaced these keys of [package.metadata.plugframe.aax]: give each layout's ids there, as mono = { insert = \"<mono id>\", audiosuite = \"<audiosuite-mono id>\" }, and remove the keys";

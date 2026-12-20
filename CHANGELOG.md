@@ -32,6 +32,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui on macOS: an editor field typed in no longer takes ⌘C, ⌘V, ⌘X and ⌘A once a host control in the same window has the keyboard; the typing ends there, as it does on Windows when the host takes the keyboard back, and goes on when the window comes back to the front.
 - cargo-plugframe: `au` and `aax` build a package whose version has a pre-release or build metadata, as `1.0.0-beta.1`, with its numbers alone, which CMake's `project` takes, where the build failed after cargo's; and they refuse a version past what an AU's and an AAX plugin's version holds, a minor version or a patch past 255 or a major version past 65,535, which ran into the number beside it.
 - cargo-plugframe: `au` builds a package without a `description`, which Cargo has optional, with the plugin's name as the AU's description, where CMake stopped for the description it lacked.
+- cargo-plugframe: `validate-au` removes the copy it installs in `~/Library/Audio/Plug-Ins/Components` when recoding or signing it fails, where the copy stayed, with the release's codes if recoding had not happened, for hosts to find in place of the release.
 - Each published crate, `plugframe`, `plugframe-clap`, `plugframe-vst3`, `plugframe-glue`, `plugframe-ui` and `cargo-plugframe`, carries the texts of the MIT and Apache-2.0 licenses it is offered under, which its package on crates.io lacked.
 
 ## [0.3.5] - 2026-12-20

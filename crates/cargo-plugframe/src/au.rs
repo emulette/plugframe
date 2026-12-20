@@ -164,7 +164,8 @@ fn install(package: &Package) -> Result<PathBuf, String> {
 }
 
 /// Copies `bundle` to `installed`, in place of a copy there, with the validation's codes and `bundle_id` with the
-/// validation's suffix, signed.
+/// validation's suffix, signed. A copy that fails is removed: one left with the release's codes, as before it is
+/// recoded, is a unit hosts would find in place of the release.
 fn copy_validated(bundle: &Path, installed: &Path, bundle_id: &str) -> Result<(), String> {
     let installing = |result: std::io::Result<()>| {
         result.map_err(|error| format!("{}: {error}", errors::AU_NOT_INSTALLED))
@@ -175,12 +176,24 @@ fn copy_validated(bundle: &Path, installed: &Path, bundle_id: &str) -> Result<()
     if let Some(components) = installed.parent() {
         installing(fs::create_dir_all(components))?;
     }
-    command::run(
+    let copied = command::run(
         Command::new("ditto").arg(bundle).arg(installed),
         errors::AU_NOT_INSTALLED,
-    )?;
-    recode(installed, bundle_id)?;
-    bundle::sign(installed)
+    )
+    .and_then(|()| recode(installed, bundle_id))
+    .and_then(|()| bundle::sign(installed));
+    let Err(error) = copied else {
+        return Ok(());
+    };
+    match fs::remove_dir_all(installed) {
+        Ok(()) => Err(error),
+        Err(removal) if removal.kind() == std::io::ErrorKind::NotFound => Err(error),
+        Err(removal) => Err(format!(
+            "{error}; {}: {}: {removal}",
+            errors::AU_COPY_NOT_REMOVED,
+            installed.display()
+        )),
+    }
 }
 
 /// Gives the unit `bundle` declares the validation manufacturer, and the bundle the identifier `bundle_id` with the
@@ -297,6 +310,18 @@ mod tests {
         ] {
             assert_eq!(codes(&au, kind), [unit_type, "Prob", "PfVd"]);
         }
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_recoded_is_removed() {
+        let folder = tempfile::tempdir().expect(errors::TEST_FOLDER_WRITTEN);
+        let bundle = component(folder.path());
+        fs::remove_file(bundle.join("Contents/Info.plist")).expect(errors::TEST_FOLDER_WRITTEN);
+        let installed = folder
+            .path()
+            .join("Components/Probe (validation).component");
+        assert!(copy_validated(&bundle, &installed, "org.plugframe.probe").is_err());
+        assert!(!installed.exists());
     }
 
     #[test]
