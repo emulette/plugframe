@@ -17,6 +17,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - CLAP: a plugin with a finite tail and no latency asks the host to process it until its input has been quiet for the tail, and one with a latency is not let sleep. A host could let a plugin sleep as its output fell quiet, as an echo's does between its repeats, and that started the processor over and lost the rest of its tail; a latency could do the same to the delayed signal.
 - CLAP: a parameter's modulation stays through a reset, as through a sleep the host starts, where it went back to 0 though the host, which tells an amount only as it changes, went on showing it: a plugin played unmodulated after its host let it sleep. A state taken back still ends it.
 - CLAP: activation at a sample rate below 1 Hz or not finite, or for blocks of no frames, fails, as VST3's set-up does, where the plugin was set up with it and processed NaN.
+- CLAP: a parameter's name, group and value text, an auxiliary bus's name and a remote controls page's names that are longer than the host's buffer are cut before the character that does not fit, where they could be cut inside it and reach the host as invalid UTF-8.
 - Each published crate, `plugframe`, `plugframe-clap`, `plugframe-vst3`, `plugframe-glue`, `plugframe-ui` and `cargo-plugframe`, carries the texts of the MIT and Apache-2.0 licenses it is offered under, which its package on crates.io lacked.
 
 ## [0.3.5] - 2026-12-20

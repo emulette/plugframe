@@ -10,6 +10,7 @@ use plugframe::{BYPASS, Parameter};
 use crate::ClapPlugin;
 use crate::errors;
 use crate::plugin::MainThread;
+use crate::text;
 
 /// The knobs of a page.
 const KNOBS: usize = 8;
@@ -108,9 +109,9 @@ impl<P: ClapPlugin> PluginRemoteControlsImpl for MainThread<'_, P> {
                 parameter(P::PARAMETERS, id).map(|parameter| ClapId::new(parameter.numeric_id()));
         }
         writer.set(&RemoteControlsPage {
-            section_name: page.section.as_bytes(),
+            section_name: text::fitting(page.section, text::NAME_BYTES).as_bytes(),
             page_id: ClapId::new(index),
-            page_name: page.name.as_bytes(),
+            page_name: text::fitting(page.name, text::NAME_BYTES).as_bytes(),
             param_ids,
             is_for_preset: false,
         });

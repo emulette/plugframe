@@ -20,6 +20,7 @@ use plugframe::wrapper;
 use crate::ClapPlugin;
 use crate::plugin::{MainThread, Shared};
 use crate::processor::AudioProcessor;
+use crate::text;
 
 /// A change of a parameter the host sends.
 enum Taken {
@@ -133,8 +134,8 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
             id: ClapId::new(parameter.numeric_id()),
             flags,
             cookie: Cookie::empty(),
-            name: parameter.name().as_bytes(),
-            module: parameter.group().as_bytes(),
+            name: text::fitting(parameter.name(), text::NAME_BYTES).as_bytes(),
+            module: text::fitting(parameter.group(), text::PATH_BYTES).as_bytes(),
             min_value: min,
             max_value: max,
             default_value: wrapper::host_plain(parameter, parameter.default()),
@@ -155,7 +156,8 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
     ) -> fmt::Result {
         let parameters = &self.shared.instance.parameters;
         let (_, parameter) = parameters.by_id(param_id.get()).ok_or(fmt::Error)?;
-        writer.write_str(&parameter.text_with_unit_in(value, &parameters.values()))
+        let text = parameter.text_with_unit_in(value, &parameters.values());
+        writer.write_str(text::fitting(&text, writer.remaining_len()))
     }
 
     fn text_to_value(&self, param_id: ClapId, text: &CStr) -> Option<f64> {

@@ -35,6 +35,7 @@ use plugframe::{AuxBus, Buses, Layout, Speaker};
 use crate::ClapPlugin;
 use crate::plugin::{MainThread, Shared};
 use crate::processor::AudioProcessor;
+use crate::text;
 
 const PORT_ID: ClapId = ClapId::new(0);
 const KEY_ID: ClapId = ClapId::new(1);
@@ -153,7 +154,7 @@ impl Ports {
                 let aux_bus = self.aux(is_input)[aux];
                 AudioPortInfo {
                     id: ClapId::new(FIRST_AUX_ID + aux as u32),
-                    name: aux_bus.name().as_bytes(),
+                    name: text::fitting(aux_bus.name(), text::NAME_BYTES).as_bytes(),
                     channel_count: aux_bus.layout().channels() as u32,
                     flags: AudioPortFlags::empty(),
                     port_type: port_type(aux_bus.layout()),
