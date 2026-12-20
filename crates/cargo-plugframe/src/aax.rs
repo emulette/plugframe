@@ -316,10 +316,8 @@ pub(crate) fn build(
     // CMake builds into the bundle a build before left, so the resources are put back from nothing: the page table by
     // the build, which writes it every time, the SDK's notice and the manifest's resources after it, and no file the
     // manifest no longer names.
-    let resources = bundles
-        .join(format!("{}.aaxplugin", package.bundle_name))
-        .join("Contents")
-        .join("Resources");
+    let bundle = bundles.join(format!("{}.aaxplugin", package.bundle_name));
+    let resources = bundle.join("Contents/Resources");
     if resources.exists() {
         fs::remove_dir_all(&resources)
             .map_err(|error| format!("{}: {error}", errors::BUNDLE_NOT_WRITTEN))?;
@@ -332,19 +330,48 @@ pub(crate) fn build(
         errors::AAX_NOT_BUILT,
     )?;
     #[cfg(target_os = "macos")]
-    bundle::strip_locals(
-        &bundle::binary(
-            package,
-            &bundles.join(format!("{}.aaxplugin", package.bundle_name)),
-        ),
-        build,
-    )?;
+    {
+        let binary = bundle::binary(package, &bundle);
+        bundle::strip_locals(&binary, build)?;
+        set_minimum_macos(&binary, &bundle.join("Contents/Info.plist"))?;
+    }
     let notice = fs::read_to_string(sdk.join("LICENSE.txt"))
         .map_err(|error| format!("{}: {error}", errors::AAX_NOTICE_NOT_COPIED))?;
     fs::create_dir_all(&resources)
         .and_then(|()| fs::write(resources.join(NOTICE), notice))
         .map_err(|error| format!("{}: {error}", errors::AAX_NOTICE_NOT_COPIED))?;
     bundle::copy_resources(package, &resources)
+}
+
+/// The SDK's property list gives a fixed minimum macOS. Use the deployment target of the linked arm64 binary,
+/// including on an incremental build that recreated the property list without relinking.
+#[cfg(target_os = "macos")]
+fn set_minimum_macos(binary: &Path, plist: &Path) -> Result<(), String> {
+    let output = Command::new("vtool")
+        .arg("-show-build")
+        .arg(binary)
+        .output()
+        .map_err(|error| format!("{}: {error}", errors::AAX_MINIMUM_UNKNOWN))?;
+    if !output.status.success() {
+        return Err(format!(
+            "{}: {}",
+            errors::AAX_MINIMUM_UNKNOWN,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let build = String::from_utf8_lossy(&output.stdout);
+    let minimum = build
+        .lines()
+        .find_map(|line| line.trim_start().strip_prefix("minos "))
+        .map(str::trim)
+        .filter(|version| !version.is_empty())
+        .ok_or_else(|| format!("{}: {}", errors::AAX_MINIMUM_UNKNOWN, binary.display()))?;
+    command::run(
+        Command::new("plutil")
+            .args(["-replace", "LSMinimumSystemVersion", "-string", minimum])
+            .arg(plist),
+        errors::AAX_MINIMUM_NOT_SET,
+    )
 }
 
 #[cfg(test)]

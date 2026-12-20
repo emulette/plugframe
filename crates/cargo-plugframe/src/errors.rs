@@ -82,6 +82,12 @@ pub(crate) const AAX_ANALYSIS_REQUIRED_NOT_BOOL: &str =
 pub(crate) const AAX_REQUIRED_WITHOUT_ANALYSIS: &str = "analysis-required has Pro Tools run the analysis AudioSuite plugin's analysis before each render, and the plugin has none: give it an analysis id, or leave the key out";
 pub(crate) const AAX_SDK_MISSING: &str = "no AAX SDK: download it from Avid's developer site, and pass its folder with --aax-sdk or AAX_SDK_DIR";
 pub(crate) const AAX_NOT_BUILT: &str = "CMake did not build the AAX plugin";
+#[cfg(target_os = "macos")]
+pub(crate) const AAX_MINIMUM_UNKNOWN: &str =
+    "vtool did not give the AAX binary's minimum macOS version";
+#[cfg(target_os = "macos")]
+pub(crate) const AAX_MINIMUM_NOT_SET: &str =
+    "plutil did not set the AAX bundle's minimum macOS version";
 pub(crate) const AAX_NOTICE_NOT_COPIED: &str =
     "the AAX SDK's notice could not be copied into the bundle";
 #[cfg(test)]
