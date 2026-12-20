@@ -330,7 +330,7 @@ pub trait Plugin: Send + Sync + Sized + 'static {
         None
     }
 
-    /// The state the instance keeps beside its parameters, for `kind`; plugframe saves the parameters itself. At most 4
+    /// The state the instance keeps beside its parameters, for `kind`; plugframe saves the parameters itself. Less than 4
     /// GiB: a longer one is logged and left out of the state.
     ///
     /// When a setting it holds changes, the plugin tells the host (`Notice::State` through its `HostNotifier`), so that

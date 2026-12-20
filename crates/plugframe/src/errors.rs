@@ -19,8 +19,8 @@ pub(crate) const STATE_NEWER_PLUGIN_VERSION: &str =
 pub(crate) const STATE_NOT_MIGRATED: &str =
     "the plugin could not take its state from an older version, which was not restored";
 pub(crate) const STATE_TRUNCATED: &str = "the state ends early";
-pub(crate) const STATE_PLUGIN_TOO_LONG: &str =
-    "the plugin's own state is longer than a state holds, 4 GiB, and was saved without it";
+pub(crate) const STATE_PLUGIN_TOO_LONG: &str = "the plugin's own state is longer than a state holds, 4 GiB less a byte, and was saved without it";
+pub(crate) const STATE_ID_TOO_LONG: &str = "a parameter's id is longer than a state holds, 65,535 bytes, and was saved without the parameter";
 pub(crate) const STATE_NOT_COMPRESSED: &str = "not compressed state, or larger than its limit";
 pub(crate) const RING_WRITES_THROUGH: &str = "a new ring has room for every slot";
 pub(crate) const RING_FITS: &str = "a block is written only when it fits";

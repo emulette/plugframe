@@ -110,7 +110,9 @@ pub(crate) fn kept(
 }
 
 /// The state of `kind` of `parameters` and the plugin's own `plugin` bytes, of version 0: bytes of another version, as
-/// `Saved::plugin_version` gives it, are only written by the instance, which saves its plugin's `STATE_VERSION`.
+/// `Saved::plugin_version` gives it, are only written by the instance, which saves its plugin's `STATE_VERSION`. A
+/// state holds an id of at most 65,535 bytes, which a plugin's build checks, and at most 4 GiB less a byte of the
+/// plugin's own: a parameter of a longer id, or longer bytes, are logged and left out.
 pub fn encode(parameters: &Parameters, plugin: &[u8], kind: StateKind) -> Vec<u8> {
     encode_versioned(parameters, plugin, 0, kind)
 }
@@ -130,10 +132,21 @@ pub(crate) fn encode_versioned(
     let mut bytes = Vec::new();
     bytes.extend_from_slice(MAGIC);
     bytes.extend_from_slice(&version.to_le_bytes());
-    bytes.extend_from_slice(&(kept(parameters, kind).count() as u32).to_le_bytes());
-    for (index, parameter) in kept(parameters, kind) {
+    // A length past what the state gives in 16 bits would read back as a shorter one, and the rest of the id as what
+    // follows it: a plugin's build refuses such an id (`parameters::check`), but `Parameters::new` does not.
+    let fits = |&(_, parameter): &(usize, &Parameter)| {
+        let fits = u16::try_from(parameter.id.len()).is_ok();
+        if !fits {
+            log::error!("{}", errors::STATE_ID_TOO_LONG);
+        }
+        fits
+    };
+    let count = kept(parameters, kind)
+        .filter(|(_, parameter)| u16::try_from(parameter.id.len()).is_ok())
+        .count();
+    bytes.extend_from_slice(&(count as u32).to_le_bytes());
+    for (index, parameter) in kept(parameters, kind).filter(fits) {
         let id = parameter.id.as_bytes();
-        // The build checks that an id's length fits (`parameters::check`).
         bytes.extend_from_slice(&(id.len() as u16).to_le_bytes());
         bytes.extend_from_slice(id);
         bytes.extend_from_slice(&parameters.plain(index).to_le_bytes());
@@ -284,6 +297,22 @@ mod tests {
         assert_eq!(restored.plain(0usize), -6.0);
         assert_eq!(restored.plain(1usize), 1.0);
         assert_eq!(saved.plugin, b"own");
+    }
+
+    #[test]
+    fn a_parameter_whose_id_a_state_cannot_hold_is_left_out_and_the_rest_read_back() {
+        let id: &'static str = String::leak("i".repeat(usize::from(u16::MAX) + 1));
+        let list: &'static [Parameter] = Vec::leak(vec![
+            Parameter::new(id, "Long", Range::Toggle, 0.0),
+            LIST[1],
+        ]);
+        let parameters = Parameters::new(list);
+        parameters.set_plain(1usize, 1.0);
+        let saved = decode(&encode(&parameters, b"own", StateKind::Preset))
+            .expect(errors::TEST_STATE_DECODES);
+        let (values, plugin) = saved.into_parts();
+        assert_eq!(values, [("mode".to_owned(), 1.0)]);
+        assert_eq!(plugin, b"own");
     }
 
     #[test]
