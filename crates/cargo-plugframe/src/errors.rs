@@ -6,6 +6,7 @@ pub(crate) const METADATA_READS: &str = "cargo metadata gives JSON of its format
 pub(crate) const PACKAGE_NOT_FOUND: &str = "no plugin package: name one with -p, whose library is a cdylib and whose manifest has [package.metadata.plugframe] with name and bundle-id";
 pub(crate) const PACKAGES_SEVERAL: &str =
     "the workspace has more than one plugin package: name one with -p";
+pub(crate) const NAME_NOT_A_FILE_NAME: &str = "[package.metadata.plugframe] name is not a file name the bundles can have: give one without / \\ < > : \" | ? * or control characters, not . or .., and not ending in a dot or a space";
 pub(crate) const KIND_UNKNOWN: &str = "[package.metadata.plugframe] kind is none of effect, midi-controlled-effect, instrument and midi-effect";
 pub(crate) const CARGO_FAILED: &str = "cargo build failed";
 pub(crate) const LIBRARY_NOT_BUILT: &str = "cargo built the package without the library its crate types name: make it a cdylib and a staticlib";

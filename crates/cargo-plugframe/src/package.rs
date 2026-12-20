@@ -334,6 +334,7 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, String> {
         }
         .to_owned()
     })?;
+    package.check_name()?;
     package.check_codes()?;
     Ok(package)
 }
@@ -359,6 +360,25 @@ impl Package {
             }
             _ => Err(format!("{}: {}", errors::VERSION_UNPACKED, self.version)),
         }
+    }
+
+    /// An error for a `name` that is not one file name on every system the bundles are built on: the bundles' paths
+    /// join it, so a separator or `..` would put a bundle, and the build's removal of an old one, outside
+    /// `target/bundles`.
+    fn check_name(&self) -> Result<(), String> {
+        let name = &self.bundle_name;
+        let unfit = name.is_empty()
+            || name == "."
+            || name == ".."
+            || name.ends_with(['.', ' '])
+            || name.contains(|character: char| {
+                character.is_control()
+                    || ['/', '\\', '<', '>', ':', '"', '|', '?', '*'].contains(&character)
+            });
+        if unfit {
+            return Err(format!("{}: name = {name:?}", errors::NAME_NOT_A_FILE_NAME));
+        }
+        Ok(())
     }
 
     /// An error naming the first of the AU's and AAX's codes that is not four ASCII characters, as the AU registry and
@@ -476,6 +496,27 @@ pub(crate) mod tests {
                 } },
             }],
         })
+    }
+
+    #[test]
+    fn a_name_that_is_no_file_name_is_refused() {
+        let read_named = |name| read(&metadata(name, None), None);
+        assert!(read_named("Gain").is_ok());
+        assert!(read_named("Gain 2.0").is_ok());
+        for name in [
+            "",
+            ".",
+            "..",
+            "../Gain",
+            "/tmp/Gain",
+            "Gain/Pro",
+            "Gain\\Pro",
+            "Gain:Pro",
+            "Gain.",
+            "Gain\n",
+        ] {
+            assert!(read_named(name).is_err(), "{name:?}");
+        }
     }
 
     #[test]

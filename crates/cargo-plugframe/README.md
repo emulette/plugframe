@@ -51,7 +51,7 @@ In `[package.metadata.plugframe]`:
 
 | Key | |
 |---|---|
-| `name`, `bundle-id` | Required: the bundles' name and identifier |
+| `name`, `bundle-id` | Required: the bundles' name, a file name on every system (no `/`, `\`, `:` and the like), and identifier |
 | `kind` | The kind of plugin the AU and AAX are built as, which must be the kind its buses and MIDI make it: `effect` (by default), `midi-controlled-effect`, `instrument` or `midi-effect`. The AU is an `aufx`, `aumf`, `aumu` or `aumi` unit |
 | `formats` | The bundles `bundle` makes; `["vst3", "clap"]` by default |
 | `copyright` | The copyright the bundles show: the macOS VST3, CLAP and AU in their `Info.plist`, and the AAX on both systems, which shows `aax.vendor` where the manifest gives none |
