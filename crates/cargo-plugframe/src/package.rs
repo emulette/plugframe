@@ -258,7 +258,8 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, String> {
                 subtype,
                 manufacturer,
                 vendor,
-                description: text(&package["description"]).unwrap_or_default(),
+                // Cargo has the description optional; the AU's names the plugin without one.
+                description: text(&package["description"]).unwrap_or_else(|| bundle_name.clone()),
             }),
             _ => None,
         };
@@ -455,6 +456,38 @@ pub(crate) mod tests {
             au,
             aax,
         }
+    }
+
+    /// `cargo metadata`'s JSON of one plugin package named `name` with `description`, if any, and an AU.
+    fn metadata(name: &str, description: Option<&str>) -> Value {
+        serde_json::json!({
+            "workspace_root": "/work",
+            "target_directory": "/work/target",
+            "packages": [{
+                "name": "plugin",
+                "version": "0.1.0",
+                "description": description,
+                "manifest_path": "/work/plugin/Cargo.toml",
+                "targets": [{ "name": "plugin", "crate_types": ["cdylib"] }],
+                "metadata": { "plugframe": {
+                    "name": name,
+                    "bundle-id": "com.example.plugin",
+                    "au": { "subtype": "Plug", "manufacturer": "Exmp", "vendor": "Example" },
+                } },
+            }],
+        })
+    }
+
+    #[test]
+    fn an_au_without_a_description_is_described_by_its_name() {
+        let described = |description| {
+            read(&metadata("Plugin", description), None)
+                .ok()
+                .and_then(|package| package.au)
+                .map(|au| au.description)
+        };
+        assert_eq!(described(None).as_deref(), Some("Plugin"));
+        assert_eq!(described(Some("A gain")).as_deref(), Some("A gain"));
     }
 
     #[test]
