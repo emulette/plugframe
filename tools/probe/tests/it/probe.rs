@@ -1005,6 +1005,23 @@ pub fn a_name_that_reads_another_parameter_reaches_the_host_as_it_changes(format
             .then_some(())
     });
     assert_eq!(name(&mut plugin), DRIVE_REDUCTION);
+    // And back as Drive Kind returns to its default.
+    let gain = plugin
+        .chain
+        .parameter_to_normalized(0, u64::from(kind), 0.0)
+        .expect(errors::PARAMETER_TEXT);
+    plugin.set(kind, gain);
+    plugin.play(&[0.0; BLOCK]);
+    eventually("the host is told the names changed back", || {
+        plugin
+            .chain
+            .take_parameter_events(0)
+            .expect(errors::EVENTS_READ)
+            .events
+            .contains(&ParameterEvent::MetadataChanged)
+            .then_some(())
+    });
+    assert_eq!(name(&mut plugin), parameter(DRIVE).name());
 }
 
 pub fn a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value(format: Format) {
