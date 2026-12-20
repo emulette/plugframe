@@ -6,6 +6,10 @@ use std::path::PathBuf;
 
 /// The subfolder or file `entry` of the folder of the plugin named `name`, which may not exist yet.
 ///
+/// `entry` is joined as a path: one that is absolute, or that has a `..` component, leads out of the folder, as
+/// [`Path::join`](std::path::Path::join) does, and `name` is joined so too. A name the user typed, as a preset's, is
+/// checked before it is passed.
+///
 /// # Errors
 ///
 /// [`io::ErrorKind::NotFound`] when the environment does not name the user's application data: `HOME` on macOS,
