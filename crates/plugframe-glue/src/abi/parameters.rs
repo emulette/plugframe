@@ -142,7 +142,8 @@ fn plugin_parameter(parameters: &Parameters, index: u32) -> Option<&Parameter> {
 }
 
 /// Writes the parameter's name, unit, id or short name, as `kind` says (`PF_LABEL_*`), into `buffer`, `capacity` bytes,
-/// nul-terminated; whether it fit.
+/// nul-terminated; whether it fit. A name or a short name that does not fit, as one the plugin gives may not, is cut
+/// between characters to what does; a unit or an id is not written.
 ///
 /// # Safety
 ///
@@ -168,11 +169,13 @@ pub unsafe extern "C" fn plugframe_parameter_label(
                 let Some((name, short_name)) = glued.parameter_names(index as usize) else {
                     return false;
                 };
-                if kind == PF_LABEL_SHORT_NAME {
+                let name = if kind == PF_LABEL_SHORT_NAME {
                     short_name
                 } else {
                     name
-                }
+                };
+                // SAFETY: the caller passes `capacity` writable bytes.
+                return unsafe { write_cut(&name, buffer, capacity) };
             }
         };
         // SAFETY: the caller passes `capacity` writable bytes.
@@ -534,6 +537,21 @@ pub(crate) unsafe fn write(text: &str, buffer: *mut c_char, capacity: usize) -> 
     true
 }
 
+/// Writes as much of `text` as fits into `buffer`, `capacity` bytes, cut between characters, nul-terminated; whether
+/// all of it fit.
+///
+/// # Safety
+///
+/// `buffer` holds `capacity` writable bytes.
+unsafe fn write_cut(text: &str, buffer: *mut c_char, capacity: usize) -> bool {
+    let Some(room) = capacity.checked_sub(1) else {
+        return false;
+    };
+    let cut = &text[..text.floor_char_boundary(room)];
+    // SAFETY: the caller passes `capacity` writable bytes, more than the cut text and its nul.
+    unsafe { write(cut, buffer, capacity) && cut.len() == text.len() }
+}
+
 #[cfg(test)]
 mod tests {
     use plugframe::{Plugin, PluginError, Range, Segment, Setup, Taper};
@@ -592,6 +610,73 @@ mod tests {
             _parameters: &Parameters,
         ) -> Result<Delaying, PluginError> {
             Ok(Delaying)
+        }
+    }
+
+    const DRIVE: [Parameter; 1] =
+        [Parameter::new("drive", "Drive", Range::Toggle, 0.0).with_short_name("Drv")];
+
+    /// Its drive named, while on, in more bytes than hosts give a name, in characters of two bytes each.
+    struct Renamed;
+
+    impl Plugin for Renamed {
+        const NAME: &'static str = "Renamed";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &DRIVE;
+        type Processor = Delaying;
+
+        fn new() -> Self {
+            Renamed
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Delaying, PluginError> {
+            Ok(Delaying)
+        }
+
+        fn parameter_name(&self, index: usize, parameters: &Parameters) -> Option<String> {
+            (parameters.plain(index) > 0.0).then(|| "é".repeat(200))
+        }
+    }
+
+    /// The label of `kind` the glue writes into 256 bytes, the most it wrote, and whether all of it fit.
+    fn label(plugin: *const PfPlugin, index: u32, kind: u32) -> (String, bool) {
+        let mut buffer = [0 as c_char; 256];
+        // SAFETY: the test passes a live instance, and `buffer` holds its length in writable bytes.
+        let fit = unsafe {
+            plugframe_parameter_label(plugin, index, kind, buffer.as_mut_ptr(), buffer.len())
+        };
+        // SAFETY: the glue wrote a nul-terminated string into `buffer`, or left it zeroed.
+        let text = unsafe { CStr::from_ptr(buffer.as_ptr()) };
+        let text = text
+            .to_str()
+            .expect(crate::errors::TEST_TEXT_UTF8)
+            .to_owned();
+        (text, fit)
+    }
+
+    #[test]
+    fn a_name_the_plugin_gives_is_its_name_and_short_name_cut_to_what_fits() {
+        // SAFETY: the format is a nul-terminated string, and the instance is freed once, after its last use.
+        unsafe {
+            let plugin = new::<Renamed>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(!plugin.is_null());
+            assert_eq!(label(plugin, 0, PF_LABEL_NAME), ("Drive".to_owned(), true));
+            assert_eq!(
+                label(plugin, 0, PF_LABEL_SHORT_NAME),
+                ("Drv".to_owned(), true)
+            );
+            plugframe_set_normalized(plugin, 0, 1.0, false);
+            for kind in [PF_LABEL_NAME, PF_LABEL_SHORT_NAME] {
+                let (name, fit) = label(plugin, 0, kind);
+                assert!(!fit);
+                assert_eq!(name, "é".repeat(127), "as many whole characters as fit");
+            }
+            plugframe_free(plugin);
         }
     }
 

@@ -214,7 +214,8 @@ bool plugframe_meter(uint32_t index, uint32_t* kind, char* buffer, size_t capaci
 
 uint32_t plugframe_parameter_count(const PfPlugin* plugin);
 PfParameterInfo plugframe_parameter_info(const PfPlugin* plugin, uint32_t index);
-/// Writes the name, unit, id or short name, as kind says (PF_LABEL_*), nul-terminated; whether it fit.
+/// Writes the name, unit, id or short name, as kind says (PF_LABEL_*), nul-terminated; whether it fit. A name or a short
+/// name that does not fit is cut between characters to what does; a unit or an id is not written.
 bool plugframe_parameter_label(const PfPlugin* plugin, uint32_t index, uint32_t kind, char* buffer, size_t capacity);
 /// The number of the group the parameter is in, from 1 in the order of each group's first parameter; 0 for none.
 uint32_t plugframe_parameter_group(const PfPlugin* plugin, uint32_t index);
