@@ -3,6 +3,8 @@
 pub(crate) const SAMPLES_NOT_F32: &str =
     "the host processes 64-bit samples, which the plugin does not take";
 pub(crate) const AUDIO_CONFIGURATION: &str = "the host activates the plugin at a sample rate below 1 Hz or not finite, or for blocks of no frames";
+pub(crate) const STATE_TOO_LONG: &str =
+    "the host's stream holds more than 8 GiB, which no state plugframe saved holds";
 pub(crate) const PROCESSING_SET_UP: &str = "processing is set up as the plugin activates";
 pub(crate) const GUI_API: &str =
     "the editor opens embedded in a Cocoa view on macOS, a Win32 window on Windows";

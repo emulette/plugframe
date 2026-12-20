@@ -14,7 +14,22 @@ use plugframe::StateKind;
 use plugframe::wrapper::Restored;
 
 use crate::ClapPlugin;
+use crate::errors;
 use crate::plugin::MainThread;
+
+/// The most bytes a state read takes: a plugin's own part holds 4 GiB at most, and as much again leaves room for any
+/// parameter list's values. A stream longer than that holds no state plugframe saved, and would only take memory.
+const STATE_BYTES_MAX: u64 = 2 * u32::MAX as u64;
+
+/// The bytes of `input` to its end; an error for more than `most`.
+fn read_at_most(input: impl Read, most: u64) -> Result<Vec<u8>, PluginError> {
+    let mut bytes = Vec::new();
+    input.take(most.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > most {
+        return Err(PluginError::Message(errors::STATE_TOO_LONG));
+    }
+    Ok(bytes)
+}
 
 fn kind(context: StateContextType) -> StateKind {
     match context {
@@ -30,8 +45,7 @@ impl<P: ClapPlugin> MainThread<'_, P> {
     }
 
     fn load_as(&self, input: &mut InputStream, kind: StateKind) -> Result<(), PluginError> {
-        let mut bytes = Vec::new();
-        input.read_to_end(&mut bytes)?;
+        let bytes = read_at_most(input, STATE_BYTES_MAX)?;
         // The host reads the values the state set again, though the plugin did not take back its own part of it.
         let plugin = match self.shared.instance.take_back(&bytes, kind) {
             Restored::Nothing(error) => return Err(PluginError::Error(error)),
@@ -213,6 +227,16 @@ mod tests {
         // SAFETY: the stream and its context outlive the load.
         let input = unsafe { InputStream::from_raw_mut(&mut stream) };
         PluginStateImpl::load(main_thread, input)
+    }
+
+    #[test]
+    fn a_stream_longer_than_a_state_is_not_read() {
+        let bytes = [7u8; 64];
+        assert_eq!(
+            read_at_most(&bytes[..], 64).ok().as_deref(),
+            Some(&bytes[..])
+        );
+        assert!(read_at_most(&bytes[..], 63).is_err());
     }
 
     #[test]

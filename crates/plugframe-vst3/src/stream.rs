@@ -45,10 +45,19 @@ pub(super) fn kind(stream: ComRef<'_, IBStream>) -> StateKind {
 
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 
-/// The bytes from the stream's position to its end. The end is the first read that returns fewer bytes than asked
-/// for, whatever result it gives with them: some hosts answer a read at the end with an error. A state cut short by a
-/// real error fails to decode.
-pub(super) fn read_all(stream: ComRef<'_, IBStream>) -> Vec<u8> {
+/// The most bytes a state read takes: what `write_all` writes at most, past which a stream holds no state plugframe
+/// saved and would only take memory.
+const STATE_BYTES_MAX: usize = i32::MAX as usize;
+
+/// The bytes from the stream's position to its end; `None` for more than a state holds. The end is the first read
+/// that returns fewer bytes than asked for, whatever result it gives with them: some hosts answer a read at the end
+/// with an error. A state cut short by a real error fails to decode.
+pub(super) fn read_all(stream: ComRef<'_, IBStream>) -> Option<Vec<u8>> {
+    read_at_most(stream, STATE_BYTES_MAX)
+}
+
+/// The bytes from the stream's position to its end, as `read_all` reads them; `None` for more than `most`.
+fn read_at_most(stream: ComRef<'_, IBStream>, most: usize) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut chunk = vec![0u8; READ_CHUNK_BYTES];
     loop {
@@ -62,9 +71,13 @@ pub(super) fn read_all(stream: ComRef<'_, IBStream>) -> Vec<u8> {
             )
         };
         let read = (read.max(0) as usize).min(chunk.len());
+        if bytes.len() + read > most {
+            log::error!("{}", errors::STATE_TOO_LONG);
+            return None;
+        }
         bytes.extend_from_slice(&chunk[..read]);
         if read < chunk.len() {
-            return bytes;
+            return Some(bytes);
         }
     }
 }
@@ -276,6 +289,15 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_stream_longer_than_a_state_is_not_read() {
+        let bytes: Vec<u8> = (0..=u8::MAX).cycle().take(3 * READ_CHUNK_BYTES).collect();
+        let read = |most| read_at_most(Stream::host(None, bytes.clone()).as_com_ref(), most);
+        assert_eq!(read(bytes.len()).as_deref(), Some(bytes.as_slice()));
+        assert_eq!(read(bytes.len() - 1), None);
+        assert_eq!(read(READ_CHUNK_BYTES), None, "a full chunk at the most");
+    }
+
+    #[test]
     fn a_stream_s_state_type_says_whether_it_is_a_preset() {
         let kind_of = |state_type| kind(Stream::host(state_type, Vec::new()).as_com_ref());
         assert_eq!(kind_of(Some("Project")), StateKind::Project);
@@ -309,7 +331,10 @@ pub(crate) mod tests {
         parameters.set_plain(0usize, 0.0);
         parameters.set_plain(1usize, 0.0);
         let read_from = |stream: vst3::ComPtr<IBStream>, state_type| {
-            Stream::host(state_type, read_all(stream.as_com_ref()))
+            Stream::host(
+                state_type,
+                read_all(stream.as_com_ref()).expect(errors::TEST_STATE_READ),
+            )
         };
         restore(&read_from(preset, Some("Default")));
         assert_eq!(

@@ -3,6 +3,8 @@
 pub(crate) const VST3_INTERFACE: &str = "the class implements the interface it is cast to";
 pub(crate) const STATE_TOO_LARGE: &str =
     "the state is not saved: it is 2 GiB or more, which a VST3 stream does not take";
+pub(crate) const STATE_TOO_LONG: &str =
+    "the state is not restored: the host's stream holds 2 GiB or more, which no VST3 state saved";
 pub(crate) const ACTIVE_LOCK: &str =
     "no thread panicked while turning processing on or off or handing a processor over";
 pub(crate) const HANDLER_LOCK: &str =
@@ -36,5 +38,7 @@ pub(crate) const TEST_EXPRESSION_TAKEN: &str =
     "the note expression is one VST3 hosts give the plugin";
 #[cfg(test)]
 pub(crate) const TEST_EVENT_IN_RANGE: &str = "an event within MIDI's range goes to the host";
+#[cfg(test)]
+pub(crate) const TEST_STATE_READ: &str = "a test state is shorter than a state holds";
 #[cfg(test)]
 pub(crate) const TEST_ID_TEXT: &str = "a test parameter's id is hexadecimal digits, which are text";

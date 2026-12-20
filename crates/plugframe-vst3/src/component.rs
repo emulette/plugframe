@@ -699,7 +699,9 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
             let Some(state) = (unsafe { ComRef::from_raw(state) }) else {
                 return kInvalidArgument;
             };
-            let bytes = stream::read_all(state);
+            let Some(bytes) = stream::read_all(state) else {
+                return kResultFalse;
+            };
             // The host learns the values the state set, though the plugin did not take back its own part of it.
             let plugin = match self.shared.instance.take_back(&bytes, stream::kind(state)) {
                 Restored::Nothing(_) => return kResultFalse,
