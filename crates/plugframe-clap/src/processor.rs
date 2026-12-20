@@ -123,6 +123,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         }
         Ok(status(
             self.ports.output,
+            P::MIDI_INPUT,
             self.tail,
             self.shared.instance.latency(),
             self.held.any(),
@@ -493,18 +494,22 @@ fn pointers<'s>(
     count
 }
 
-/// What the host is told of a processed call, for a plugin with an audio output or not, of `tail` and `latency`,
-/// holding notes or not. A host stops processing a plugin it lets sleep, which starts the processor over and loses
-/// what it still holds. Where the tail is finite, the host keeps processing until the input has been quiet for the
-/// tail (`Tail`), rather than until the output is quiet, which an echo is between its repeats. A latency, which the
-/// tail leaves out, delays the output past that: such a plugin, and one whose tail is infinite, is not let sleep. Nor
-/// is one that holds a note, which may sound later, as a gate's opens, or one without an audio output, which is always
-/// quiet while it may still have notes to send.
-fn status(output: bool, tail: Tail, latency: u32, holding: bool) -> ProcessStatus {
-    if output && latency == 0 && !holding && wrapper::tail_samples(tail).is_some() {
-        ProcessStatus::Tail
-    } else {
+/// What the host is told of a processed call, for a plugin with an audio output or not, taking notes or not, of
+/// `tail` and `latency`, holding notes or not. A host stops processing a plugin it lets sleep, which starts the
+/// processor over and loses what it still holds. Where the tail is finite, the host keeps processing until the input
+/// has been quiet for the tail (`Tail`), rather than until the output is quiet, which an echo is between its repeats. A
+/// latency, which the tail leaves out, delays the output past that: such a plugin, and one whose tail is infinite, is
+/// not let sleep. Nor is one that holds a note, which may sound later, as a gate's opens, or one without an audio
+/// output, which is always quiet while it may still have notes to send. A plugin that takes notes sleeps only once its
+/// output is quiet: the tail leaves out a release after the last note ends, and notes the sustain pedal holds, which
+/// are not counted as held.
+fn status(output: bool, notes: bool, tail: Tail, latency: u32, holding: bool) -> ProcessStatus {
+    if !output || latency > 0 || holding || wrapper::tail_samples(tail).is_none() {
         ProcessStatus::Continue
+    } else if notes {
+        ProcessStatus::ContinueIfNotQuiet
+    } else {
+        ProcessStatus::Tail
     }
 }
 
@@ -529,7 +534,6 @@ mod tests {
     use plugframe::{Message, Note};
 
     use super::*;
-
     use crate::edits::Edit;
     use crate::errors::TEST_PANICS;
     use crate::testing::{
@@ -563,18 +567,23 @@ mod tests {
     #[test]
     fn only_a_plugin_whose_output_ends_with_its_tail_may_sleep_after_it() {
         assert_eq!(
-            status(true, Tail::Samples(48_000), 0, false),
+            status(true, false, Tail::Samples(48_000), 0, false),
             ProcessStatus::Tail,
             "an echo sleeps after its tail, not as its output falls quiet between repeats"
         );
         assert_eq!(
-            status(true, Tail::None, 64, false),
+            status(true, false, Tail::None, 64, false),
             ProcessStatus::Continue,
             "a latency delays the output past the tail"
         );
         assert_eq!(
-            status(true, Tail::Infinite, 0, false),
+            status(true, false, Tail::Infinite, 0, false),
             ProcessStatus::Continue
+        );
+        assert_eq!(
+            status(true, true, Tail::None, 0, false),
+            ProcessStatus::ContinueIfNotQuiet,
+            "a release after the last note, or notes the pedal holds, sound past the tail"
         );
     }
 
@@ -661,7 +670,7 @@ mod tests {
             input.push(&NoteOffEvent::new(2, Pckn::from_raw(0, 0, 61, -1), 0.0));
             let mut outputs = [vec![vec![0.0; 16]; 2]];
             let (status, _) = process(processor, 16, &mut [], &mut outputs, &input);
-            assert_eq!(status.ok(), Some(ProcessStatus::Tail));
+            assert_eq!(status.ok(), Some(ProcessStatus::ContinueIfNotQuiet));
             let part = |frames, key: Vec<Vec<f32>>, gain, events| Part {
                 frames,
                 channels: 2,
@@ -951,7 +960,7 @@ mod tests {
             let (status, _) = process(processor, 64, &mut [], &mut [], &input);
             assert_eq!(status.ok(), Some(ProcessStatus::Continue));
             let (status, _) = process_in_place(processor, 64, &mut ports, &EventBuffer::new());
-            assert_eq!(status.ok(), Some(ProcessStatus::Tail));
+            assert_eq!(status.ok(), Some(ProcessStatus::ContinueIfNotQuiet));
             let parts = main_thread.shared.instance.plugin.parts();
             assert_eq!(
                 parts
