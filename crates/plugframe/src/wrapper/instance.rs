@@ -736,6 +736,31 @@ mod tests {
     }
 
     #[test]
+    fn an_editor_s_value_the_parameter_has_from_a_handle_is_told() {
+        use crate::testing::HostEdit;
+        let instance = Instance::<Lookahead>::new();
+        let edits = ParameterEdits::of(&instance.edits);
+        edits.edit(0usize, 1.0);
+        // The editor sets the value the handle gave before the host was told it.
+        let editor_host = Rc::new(crate::testing::RecordingHost::default());
+        let context = instance.editor_context(editor_host.clone());
+        context.begin(0usize);
+        context.set_normalized(0usize, 1.0);
+        context.end(0usize);
+        assert_eq!(
+            editor_host.take(),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 1.0),
+                HostEdit::End(0)
+            ]
+        );
+        let host = crate::testing::RecordingHost::default();
+        instance.take_edits(&host);
+        assert!(host.take().is_empty(), "the handle's value is the editor's");
+    }
+
+    #[test]
     fn an_editor_reads_the_set_up_and_the_latency_the_host_was_told() {
         let instance = Instance::<Lookahead>::new();
         let context = instance.editor_context(Rc::new(crate::editor::NoHost));

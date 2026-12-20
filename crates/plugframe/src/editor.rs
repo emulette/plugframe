@@ -212,10 +212,13 @@ impl EditorContext {
     /// Sets the parameter at `index` to `normalized`, telling the host, between `begin` and `end`.
     pub fn set_normalized(&self, index: impl Into<usize>, normalized: f64) {
         let index = index.into();
-        if let Some(gestures) = &self.gestures {
-            gestures.supersede(index);
-        }
-        if self.parameters.set_normalized(index, normalized) {
+        // A value the instance's `ParameterEdits` set and the host was not told is the parameter's now: the host,
+        // which knows the one before, is told this one though it is the same.
+        let superseded = self
+            .gestures
+            .as_ref()
+            .is_some_and(|gestures| gestures.supersede(index));
+        if self.parameters.set_normalized(index, normalized) || superseded {
             self.host.perform(index, self.parameters.normalized(index));
         }
     }

@@ -261,12 +261,13 @@ impl Shared {
 
     /// On the main thread, as the editor, a state or a preset sets the parameter at `index`: a value the handles set
     /// before, which waits to be told, is older than that one, and is neither told nor taken again. A value they set
-    /// after this is newer, and is.
-    pub(crate) fn supersede(&self, index: usize) {
-        if let Some(slot) = self.slots.get(index) {
-            let sets = slot.sets.load(Ordering::Acquire);
-            slot.told_sets.store(sets, Ordering::Release);
-        }
+    /// after this is newer, and is. Whether a value waited: the host, which was not told it, may know of another.
+    pub(crate) fn supersede(&self, index: usize) -> bool {
+        let Some(slot) = self.slots.get(index) else {
+            return false;
+        };
+        let sets = slot.sets.load(Ordering::Acquire);
+        slot.told_sets.swap(sets, Ordering::AcqRel) != sets
     }
 
     /// On the main thread: tells `host` what the handles did since the last time, parameter by parameter: a begin, for
@@ -408,10 +409,11 @@ impl EditorGestures {
     }
 
     /// The context sets the parameter at `index`: a value the handles set before is older (`Shared::supersede`).
-    pub(crate) fn supersede(&self, index: usize) {
-        if let Some(shared) = self.shared.upgrade() {
-            shared.supersede(index);
-        }
+    /// Whether such a value waited to be told.
+    pub(crate) fn supersede(&self, index: usize) -> bool {
+        self.shared
+            .upgrade()
+            .is_some_and(|shared| shared.supersede(index))
     }
 
     /// The context begins a gesture on the parameter at `index`: the host is told unless it knows of one on it.
