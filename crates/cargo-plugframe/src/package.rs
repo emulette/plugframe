@@ -364,12 +364,26 @@ impl Package {
 
     /// An error for a `name` that is not one file name on every system the bundles are built on: the bundles' paths
     /// join it, so a separator or `..` would put a bundle, and the build's removal of an old one, outside
-    /// `target/bundles`.
+    /// `target/bundles`. A name Windows keeps for a device, with an extension or not, names the device, and one that
+    /// starts with a dot hides the bundle on macOS, where hosts scanning for plugins pass it by.
     fn check_name(&self) -> Result<(), String> {
         let name = &self.bundle_name;
+        let stem = name.split('.').next().unwrap_or_default().trim_end();
+        let device = ["CON", "PRN", "AUX", "NUL"]
+            .iter()
+            .any(|device| stem.eq_ignore_ascii_case(device))
+            || ["COM", "LPT"].iter().any(|port| {
+                stem.len() == 4
+                    && stem
+                        .get(..3)
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(port))
+                    && stem
+                        .get(3..)
+                        .is_some_and(|digit| ('1'..='9').any(|one| digit.starts_with(one)))
+            });
         let unfit = name.is_empty()
-            || name == "."
-            || name == ".."
+            || name.starts_with('.')
+            || device
             || name.ends_with(['.', ' '])
             || name.contains(|character: char| {
                 character.is_control()
@@ -503,6 +517,8 @@ pub(crate) mod tests {
         let read_named = |name| read(&metadata(name, None), None);
         assert!(read_named("Gain").is_ok());
         assert!(read_named("Gain 2.0").is_ok());
+        assert!(read_named("Console").is_ok());
+        assert!(read_named("COM10").is_ok());
         for name in [
             "",
             ".",
@@ -514,6 +530,11 @@ pub(crate) mod tests {
             "Gain:Pro",
             "Gain.",
             "Gain\n",
+            ".Gain",
+            "nul",
+            "Con.Gain",
+            "COM1",
+            "lpt9",
         ] {
             assert!(read_named(name).is_err(), "{name:?}");
         }
