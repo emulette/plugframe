@@ -46,6 +46,7 @@ pub(crate) const GLUE_NOT_FOUND: &str = "the package does not depend on plugfram
 pub(crate) const CMAKE_BUILD_NOT_REMOVED: &str =
     "the CMake build folder, configured from another plugframe-glue, could not be removed";
 #[cfg(target_os = "macos")]
+pub(crate) const VERSION_UNPACKED: &str = "the package's version is past what an AU's and an AAX plugin's version holds: a major version up to 65535, and a minor version and a patch up to 255 each";
 pub(crate) const AU_NOT_BUILT: &str = "CMake did not build the AU";
 #[cfg(target_os = "macos")]
 pub(crate) const AU_BUNDLE_NOT_BUILT: &str = "the AU is not built; run cargo plugframe au first";

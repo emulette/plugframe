@@ -225,6 +225,8 @@ pub(crate) fn build(
     build: &cargo::Build,
     sdk: Option<&Path>,
 ) -> Result<(), String> {
+    // Before the build, which a version CMake does not take would fail after.
+    let version = package.glue_version()?;
     let aax = package.aax.as_ref().ok_or(errors::AAX_METADATA_MISSING)?;
     let category = category(&aax.category)
         .ok_or_else(|| format!("{}: {:?}", errors::AAX_CATEGORY_UNKNOWN, aax.category))?;
@@ -269,7 +271,7 @@ pub(crate) fn build(
             ))
             .arg(define("PF_VENDOR", &aax.vendor))
             .arg(define("PF_BUNDLE_ID", &package.bundle_id))
-            .arg(define("PF_VERSION", &package.version))
+            .arg(define("PF_VERSION", &version))
             .arg(define("PF_KIND", package.kind.name()))
             .arg(define("PF_AAX_MANUFACTURER", &aax.manufacturer))
             .arg(define("PF_AAX_PRODUCT", &aax.product))

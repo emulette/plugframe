@@ -49,6 +49,8 @@ fn au(package: &Package) -> Result<&Au, String> {
 /// Builds the static library and the bundle, and signs it.
 pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), String> {
     let au = au(package)?;
+    // Before the build, which a version CMake does not take would fail after.
+    let version = package.glue_version()?;
     let glue = glue::folder(package, build)?;
     let library = cargo::build_static_library(package, build)?;
     let cmake_build = package
@@ -82,7 +84,7 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Strin
                 package.copyright.as_deref().unwrap_or_default(),
             ))
             .arg(define("PF_BUNDLE_ID", &package.bundle_id))
-            .arg(define("PF_VERSION", &package.version))
+            .arg(define("PF_VERSION", &version))
             .arg(define("PF_KIND", package.kind.name()))
             .arg(define("PF_SUBTYPE", &au.subtype))
             .arg(define("PF_MANUFACTURER", &au.manufacturer))

@@ -333,6 +333,28 @@ pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
 }
 
 impl Package {
+    /// The version the AU and the AAX plugin are built with: the package's numbers alone, without a pre-release or build
+    /// metadata, which CMake's `project` does not take, as `1.2.3` of `1.2.3-beta.1`.
+    ///
+    /// # Errors
+    ///
+    /// An error for a version past what AU's and AAX's version numbers hold, a byte for the minor version and for the
+    /// patch and two for the major version, which would run into the number beside it.
+    pub(crate) fn glue_version(&self) -> Result<String, String> {
+        let core = self.version.split(['-', '+']).next().unwrap_or_default();
+        let numbers: Vec<Option<u64>> = core.split('.').map(|number| number.parse().ok()).collect();
+        match numbers[..] {
+            [Some(major), Some(minor), Some(patch)]
+                if major <= u64::from(u16::MAX)
+                    && minor <= u64::from(u8::MAX)
+                    && patch <= u64::from(u8::MAX) =>
+            {
+                Ok(format!("{major}.{minor}.{patch}"))
+            }
+            _ => Err(format!("{}: {}", errors::VERSION_UNPACKED, self.version)),
+        }
+    }
+
     /// An error naming the first of the AU's and AAX's codes that is not four ASCII characters, as the AU registry and
     /// Pro Tools take a code: a longer or shorter one would build into another code, or none; or that has a character
     /// the AAX build's C character literal or the AU's property list would take for another; or the first AAX plugin id,
@@ -428,6 +450,24 @@ pub(crate) mod tests {
             au,
             aax,
         }
+    }
+
+    #[test]
+    fn the_glue_s_version_is_the_numbers_alone_within_a_byte_each() {
+        let version = |version: &str| {
+            Package {
+                version: version.to_owned(),
+                ..package(None, None)
+            }
+            .glue_version()
+        };
+        assert_eq!(version("1.2.3").as_deref(), Ok("1.2.3"));
+        assert_eq!(version("1.0.0-beta.1").as_deref(), Ok("1.0.0"));
+        assert_eq!(version("2.5.0+build.7").as_deref(), Ok("2.5.0"));
+        assert_eq!(version("65535.255.255").as_deref(), Ok("65535.255.255"));
+        assert!(version("1.256.0").is_err(), "a minor version past a byte");
+        assert!(version("1.0.256").is_err());
+        assert!(version("65536.0.0").is_err());
     }
 
     fn au(subtype: &str) -> Au {
