@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "AAX_CMonolithicParameters.h"
@@ -63,6 +64,13 @@ public:
 	/// The host's count of changes, with one more for each time the plugin said its state changed beside its
 	/// parameters: Pro Tools polls it, and compares the state with the preset's as it changes.
 	AAX_Result GetNumberOfChanges(int32_t* oNumChanges) const AAX_OVERRIDE;
+	/// The names, read while the timer does not rename the parameter: the SDK does not say which thread asks.
+	AAX_Result GetParameterName(AAX_CParamID iParameterID, AAX_IString* oName) const AAX_OVERRIDE;
+	AAX_Result GetParameterNameOfLength(AAX_CParamID iParameterID, AAX_IString* oName,
+	                                    int32_t iNameLength) const AAX_OVERRIDE;
+
+	/// A parameter's name and short name, the short name empty where there is none of its own.
+	using Names = std::pair<std::string, std::string>;
 
 private:
 	/// The editor's edits, which go to the host as a control surface's do.
@@ -96,6 +104,11 @@ private:
 	PfPlugin* mPlugin;
 	/// Each parameter's id, by index.
 	std::vector<std::string> mIds;
+	/// Each of the plugin's parameters' names as its host's parameter has them, by index, and the lock its renaming and
+	/// the host's reading of the names hold: recursive, as a rename tells Pro Tools, which may read the name as it is
+	/// told.
+	std::vector<Names> mNames;
+	mutable std::recursive_mutex mNamesLock;
 	/// The input and output stems' channels, which differ for a pair's version.
 	uint32_t mInputChannels;
 	uint32_t mOutputChannels;

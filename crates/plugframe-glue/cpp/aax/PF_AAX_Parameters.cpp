@@ -230,18 +230,27 @@ AAX_IParameter* MakeParameter(const PfPlugin* plugin, uint32_t index, AAX_CParam
 	return parameter;
 }
 
-/// Names the host's parameter for the plugin's parameter at index again, as the plugin names it now: its short name
-/// first, so that Pro Tools, which the new name is told through the parameter's automation delegate, reads both.
-void Rename(const PfPlugin* plugin, uint32_t index, AAX_IParameter& parameter)
+/// The plugin's parameter at index's name and short name as its host's parameter has them: the short name empty where
+/// it is the name, or does not fit.
+PF_AAX_Parameters::Names NamesOf(const PfPlugin* plugin, uint32_t index)
 {
 	std::array<char, cPF_TextBytes> name{};
 	std::array<char, cPF_TextBytes> shortName{};
 	plugframe_parameter_label(plugin, index, PF_LABEL_NAME, name.data(), name.size());
+	const bool shortened =
+		plugframe_parameter_label(plugin, index, PF_LABEL_SHORT_NAME, shortName.data(), shortName.size()) &&
+		std::strcmp(shortName.data(), name.data()) != 0;
+	return { name.data(), shortened ? shortName.data() : "" };
+}
+
+/// Names the host's parameter names: its short name first, so that Pro Tools, which the new name is told through the
+/// parameter's automation delegate, reads both.
+void Rename(AAX_IParameter& parameter, const PF_AAX_Parameters::Names& names)
+{
 	parameter.ClearShortenedNames();
-	if (plugframe_parameter_label(plugin, index, PF_LABEL_SHORT_NAME, shortName.data(), shortName.size()) &&
-	    std::strcmp(shortName.data(), name.data()) != 0)
-		parameter.AddShortenedName(AAX_CString(shortName.data()));
-	parameter.SetName(AAX_CString(name.data()));
+	if (!names.second.empty())
+		parameter.AddShortenedName(AAX_CString(names.second.c_str()));
+	parameter.SetName(AAX_CString(names.first.c_str()));
 }
 
 /// Whether this is the thread the first data model's timer was made on, taken for the host's main thread, where the
@@ -323,10 +332,33 @@ void PF_AAX_Parameters::TellNotices()
 		mStateChanges.fetch_add(1, std::memory_order_relaxed);
 	if ((notices & PF_NOTICE_LATENCY) != 0 && mTellsLatency && plugframe_update_latency(mPlugin))
 		RequestLatency();
+	// Only the parameters whose names changed, each of which Pro Tools is told of.
 	if ((notices & PF_NOTICE_PARAMETER_NAMES) != 0)
-		for (size_t index = 0; index < mIds.size(); index++)
-			if (AAX_IParameter* parameter = mParameterManager.GetParameterByID(mIds[index].c_str()))
-				Rename(mPlugin, static_cast<uint32_t>(index), *parameter);
+		for (size_t index = 0; index < mNames.size(); index++)
+		{
+			Names names = NamesOf(mPlugin, static_cast<uint32_t>(index));
+			if (names == mNames[index])
+				continue;
+			AAX_IParameter* parameter = mParameterManager.GetParameterByID(mIds[index].c_str());
+			if (!parameter)
+				continue;
+			const std::lock_guard<std::recursive_mutex> naming(mNamesLock);
+			Rename(*parameter, names);
+			mNames[index] = std::move(names);
+		}
+}
+
+AAX_Result PF_AAX_Parameters::GetParameterName(AAX_CParamID iParameterID, AAX_IString* oName) const
+{
+	const std::lock_guard<std::recursive_mutex> naming(mNamesLock);
+	return AAX_CMonolithicParameters::GetParameterName(iParameterID, oName);
+}
+
+AAX_Result PF_AAX_Parameters::GetParameterNameOfLength(AAX_CParamID iParameterID, AAX_IString* oName,
+                                                       int32_t iNameLength) const
+{
+	const std::lock_guard<std::recursive_mutex> naming(mNamesLock);
+	return AAX_CMonolithicParameters::GetParameterNameOfLength(iParameterID, oName, iNameLength);
 }
 
 AAX_Result PF_AAX_Parameters::GetNumberOfChanges(int32_t* oNumChanges) const
@@ -359,6 +391,7 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	for (size_t index = 0; index < mIds.size(); index++)
 	{
 		mParameterManager.AddParameter(MakeParameter(mPlugin, static_cast<uint32_t>(index), mIds[index].c_str()));
+		mNames.push_back(NamesOf(mPlugin, static_cast<uint32_t>(index)));
 		// The SDK's chunk, which a .tfx preset sets as a session does, leaves out what presets leave out; plugframe's
 		// chunk keeps it for the session.
 		if (!plugframe_parameter_info(mPlugin, static_cast<uint32_t>(index)).in_presets)
