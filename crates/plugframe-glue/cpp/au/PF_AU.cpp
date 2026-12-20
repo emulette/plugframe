@@ -309,7 +309,7 @@ public:
 		, mAuxInputLayouts(AuxLayouts(true))
 		, mAuxOutputLayouts(AuxLayouts(false))
 	{
-		plugframe_glue_abi_17();
+		plugframe_glue_abi_18();
 		// The host fails to open the unit, rather than stopping, when the plugin panicked as it was made, or is another
 		// kind of plugin than the bundle.
 		ausdk::ThrowExceptionIf(mPlugin == nullptr, kAudioUnitErr_FailedInitialization);
@@ -1437,11 +1437,7 @@ private:
 	bool UpdateLatency()
 	{
 		const std::lock_guard<std::recursive_mutex> work(mNotices->work);
-		if (!plugframe_update_latency(mPlugin))
-			return false;
-		if (mPrepared)
-			plugframe_restart(mPlugin);
-		return true;
+		return mPrepared ? plugframe_restart_for_latency(mPlugin) : plugframe_update_latency(mPlugin);
 	}
 
 	struct Notices;

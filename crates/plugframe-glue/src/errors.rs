@@ -22,6 +22,9 @@ pub(crate) const TEST_EDITS_GIVEN: &str = "the instance gave the plugin its para
 #[cfg(test)]
 pub(crate) const TEST_STATE_REFUSED: &str = "the test plugin takes back no state of its own";
 #[cfg(test)]
+pub(crate) const TEST_PROCESSOR_REFUSED: &str =
+    "the test plugin makes no processor at that latency";
+#[cfg(test)]
 pub(crate) const TEST_PANICKED: &str = "the test plugin panics as it is made";
 #[cfg(test)]
 pub(crate) const TEST_NOTIFIER_GIVEN: &str = "the instance gave the plugin its notifier";

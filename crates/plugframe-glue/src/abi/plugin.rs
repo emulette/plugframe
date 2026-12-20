@@ -26,7 +26,7 @@ use crate::glued::{Glue, Glued};
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub extern "C" fn plugframe_glue_abi_17() {}
+pub extern "C" fn plugframe_glue_abi_18() {}
 
 /// The kind of plugin a bundle is built as, from its manifest's `kind`, which `plugframe_new` takes: an effect.
 pub const PF_KIND_EFFECT: u32 = 0;
@@ -293,7 +293,8 @@ pub(super) unsafe fn glued<'a>(plugin: *const PfPlugin) -> &'a dyn Glued {
 }
 
 /// Makes the processor again for the processing set up, as at a new AudioSuite pass or once the host took a new
-/// latency; whether it could. Not called during `plugframe_process`.
+/// latency, in place of the one there; whether it could. One that cannot be made leaves the one there. Not called
+/// during `plugframe_process`.
 ///
 /// # Safety
 ///
@@ -303,6 +304,21 @@ pub unsafe extern "C" fn plugframe_restart(plugin: *const PfPlugin) -> bool {
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
         unsafe { glued(plugin) }.restart()
+    })
+}
+
+/// On the host's main thread, while processing is set up: where the parameters give another latency than the host was
+/// told, makes the processor with it in place of the one there, the latency then the one told; whether it changed. One
+/// that cannot be made leaves the processor and the latency as they are. Not called during `plugframe_process`.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub unsafe extern "C" fn plugframe_restart_for_latency(plugin: *const PfPlugin) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.restart_for_latency()
     })
 }
 
@@ -2076,6 +2092,105 @@ pub(crate) mod tests {
             assert!(plugframe_update_latency(plugin));
             assert_eq!(plugframe_latency(plugin), 20);
             assert!(!plugframe_update_latency(plugin));
+            plugframe_free(plugin);
+        }
+    }
+
+    /// Halves each block.
+    struct Halving;
+
+    impl Processor for Halving {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            for channel in block.channels() {
+                channel.iter_mut().for_each(|sample| *sample *= 0.5);
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// `Looking`'s parameters, with a halving processor that cannot be made at the last step's latency.
+    struct Fragile;
+
+    impl Plugin for Fragile {
+        const NAME: &'static str = "Fragile";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LOOKING_PARAMETERS;
+        type Processor = Halving;
+
+        fn new() -> Self {
+            Fragile
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            parameters: &Parameters,
+        ) -> Result<Halving, PluginError> {
+            if parameters.plain(0_usize) == 3.0 {
+                return Err(crate::errors::TEST_PROCESSOR_REFUSED.into());
+            }
+            Ok(Halving)
+        }
+
+        fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
+            parameters.plain(0_usize) as u32 * 10
+        }
+    }
+
+    #[test]
+    fn a_processor_that_cannot_be_made_for_a_new_latency_leaves_the_one_there_and_its_latency() {
+        let input = [1.0f32; 8];
+        let mut output = [0.0f32; 8];
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
+        // buffer holds the block's 8 frames.
+        unsafe {
+            let plugin = new::<Fragile>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                mono(),
+                mono(),
+                PF_LAYOUT_NONE,
+                8
+            ));
+            let mut play = || {
+                plugframe_process(
+                    plugin,
+                    [input.as_ptr()].as_ptr(),
+                    1,
+                    [output.as_mut_ptr()].as_ptr(),
+                    1,
+                    8,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    transport(),
+                );
+                output[7]
+            };
+            assert_eq!(play(), 0.5);
+            assert!(
+                !plugframe_restart_for_latency(plugin),
+                "the latency is the same"
+            );
+            assert!(plugframe_set_parameter_at(plugin, 0, 2.0, 0));
+            assert!(plugframe_restart_for_latency(plugin));
+            assert_eq!(plugframe_latency(plugin), 20);
+            assert!(plugframe_set_parameter_at(plugin, 0, 3.0, 0));
+            assert!(!plugframe_restart_for_latency(plugin));
+            assert_eq!(
+                plugframe_latency(plugin),
+                20,
+                "the latency the host was told"
+            );
+            assert_eq!(play(), 0.5, "the processor there goes on");
+            assert!(!plugframe_restart(plugin));
+            assert_eq!(play(), 0.5);
             plugframe_free(plugin);
         }
     }

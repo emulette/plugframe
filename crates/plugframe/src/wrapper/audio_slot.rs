@@ -280,6 +280,21 @@ impl<T: Processor> AudioSlot<T> {
         self.once_free(|slot| *slot = active);
     }
 
+    /// Puts `active` in place of the processor there once a process call running now has returned, as `set` does, and
+    /// ends in its first block the notes the other's output left playing, as a processor handed over does. What was
+    /// taken out is dropped here, off the audio thread.
+    pub fn replace(&self, mut active: Bypassable<T>) {
+        self.drop_handed_over();
+        let mut old = None;
+        self.once_free(|slot| {
+            if let Some(there) = slot.as_mut() {
+                active.take_over(there);
+            }
+            old = slot.replace(active);
+        });
+        drop(old);
+    }
+
     /// On the main thread, while processing is active: hands `active` over for the audio thread to put in place of the
     /// processor as its next call starts (`take_handed_over`), so that no call runs part with one and part with the
     /// other, and the audio thread neither waits nor frees. One handed over before and not yet taken is dropped, as is

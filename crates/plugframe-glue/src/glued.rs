@@ -48,7 +48,7 @@ pub(crate) trait Glued {
     /// Clears what the processor holds of the audio, keeping its set-up; on any thread.
     fn reset(&self);
     /// Makes the processor again for the processing set up, as at a new AudioSuite pass or once the host took a new
-    /// latency; whether it could.
+    /// latency, in place of the one there; whether it could. One that cannot be made leaves the one there.
     fn restart(&self) -> bool;
     /// Processes offline from now, or in real time again.
     fn set_offline(&self, offline: bool);
@@ -113,6 +113,10 @@ pub(crate) trait Glued {
     fn latency(&self) -> u32;
     /// Notes the latency the parameters give now; whether it changed.
     fn update_latency(&self) -> bool;
+    /// On the host's main thread, while processing is set up: where the parameters give another latency than the host
+    /// was told, makes the processor with it in place of the one there, the latency then the one told; whether it
+    /// changed. One that cannot be made leaves the processor and the latency as they are.
+    fn restart_for_latency(&self) -> bool;
     /// Whether a change of the parameter at `index` changes the latency.
     fn changes_latency(&self, index: usize) -> bool;
     /// How long the plugin goes on sounding after its input falls silent, for the processing set up.
@@ -252,10 +256,9 @@ impl<P: Plugin> Glued for Glue<P> {
     }
 
     fn restart(&self) -> bool {
-        self.audio.set(None);
         match self.instance.activate() {
             Ok((active, _latency)) => {
-                self.audio.set(Some(active));
+                self.audio.replace(active);
                 true
             }
             Err(error) => {
@@ -417,6 +420,14 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn update_latency(&self) -> bool {
         self.instance.update_latency()
+    }
+
+    fn restart_for_latency(&self) -> bool {
+        if !self.instance.latency_changes() {
+            return false;
+        }
+        let told = self.instance.latency();
+        self.restart() && self.instance.latency() != told
     }
 
     fn changes_latency(&self, index: usize) -> bool {

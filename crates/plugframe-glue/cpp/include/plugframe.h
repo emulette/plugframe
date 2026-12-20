@@ -114,7 +114,7 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_17();
+void plugframe_glue_abi_18();
 
 /// The kind of plugin a bundle is built as, which plugframe_new takes: an effect, an effect that takes notes and MIDI,
 /// an instrument, and a MIDI effect.
@@ -283,8 +283,13 @@ uint32_t plugframe_layout_of(const PfPlugin* plugin, uint32_t channels);
 /// Ends processing until it is set up again. Not called during plugframe_process.
 void plugframe_stop(const PfPlugin* plugin);
 /// Makes the processor again for the processing set up, as at a new AudioSuite pass or once the host took a new
-/// latency; whether it could. Not called during plugframe_process.
+/// latency, in place of the one there; whether it could. One that cannot be made leaves the one there. Not called during
+/// plugframe_process.
 bool plugframe_restart(const PfPlugin* plugin);
+/// On the host's main thread, while processing is set up: where the parameters give another latency than the host was
+/// told, makes the processor with it in place of the one there, the latency then the one told; whether it changed. One
+/// that cannot be made leaves the processor and the latency as they are. Not called during plugframe_process.
+bool plugframe_restart_for_latency(const PfPlugin* plugin);
 /// Clears what the processor holds of the audio, keeping its set-up; on any thread, allocating nothing.
 void plugframe_reset(const PfPlugin* plugin);
 void plugframe_set_offline(const PfPlugin* plugin, bool offline);

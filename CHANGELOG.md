@@ -21,6 +21,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3 and CLAP: a host's state stream longer than any state plugframe saves, 2 GiB in VST3 and 8 GiB in CLAP, is refused as it is read, where it was read whole into memory however long it was.
 - VST3: a plugin that panics making or dropping a processor leaves the component able to turn processing on again, restore a state and update its latency, where every such call after failed.
 - VST3: an editor rectangle whose sides are further apart than `i32` reaches, or a size that would place them so, is taken at its ends, where the arithmetic overflowed.
+- AU and AAX: a processor that cannot be made again for a new latency, or for a new AudioSuite pass, leaves the one there processing, which ends the notes it left playing only once another takes its place. The glue dropped it first, so the plugin processed nothing until the host set it up again, and AU told the host the new latency all the same. The glue's C ABI is `plugframe_glue_abi_18`, as it gained `plugframe_restart_for_latency`: the glue's C++ and Rust of one version go together, as before.
 - Each published crate, `plugframe`, `plugframe-clap`, `plugframe-vst3`, `plugframe-glue`, `plugframe-ui` and `cargo-plugframe`, carries the texts of the MIT and Apache-2.0 licenses it is offered under, which its package on crates.io lacked.
 
 ## [0.3.5] - 2026-12-20
