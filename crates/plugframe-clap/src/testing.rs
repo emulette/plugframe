@@ -4,6 +4,7 @@
 use std::ffi::CStr;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use clack_plugin::entry::DefaultPluginFactory as _;
@@ -396,6 +397,28 @@ pub(crate) fn with_processor<P: ClapPlugin, R>(
         let result = test(&mut processor, main_thread);
         processor.deactivate(main_thread);
         result
+    })
+}
+
+/// Whether `P` activates with `config`, and so is active, deactivated again after.
+pub(crate) fn activates<P: ClapPlugin>(config: PluginAudioConfiguration) -> bool {
+    with_main_thread::<P, _>(|main_thread| {
+        let raw = NonNull::from(&HOST);
+        // SAFETY: the host is a static, valid for the test.
+        let activated = AudioProcessor::activate(
+            unsafe { HostAudioProcessorHandle::from_raw(raw) },
+            main_thread,
+            main_thread.shared,
+            config,
+        );
+        assert_eq!(
+            activated.is_ok(),
+            main_thread.shared.active.load(Ordering::Acquire),
+            "active once activated alone"
+        );
+        activated
+            .map(|processor| processor.deactivate(main_thread))
+            .is_ok()
     })
 }
 

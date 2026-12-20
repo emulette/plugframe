@@ -50,6 +50,12 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         shared: &'a Shared<'a, P>,
         config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
+        // A rate the processor cannot run at, or blocks of no frames, as VST3's set-up refuses them.
+        if !(config.sample_rate >= 1.0 && config.sample_rate.is_finite())
+            || config.max_frames_count == 0
+        {
+            return Err(PluginError::Message(errors::AUDIO_CONFIGURATION));
+        }
         let mode = shared.mode();
         let before = shared.instance.latency();
         shared.instance.set_up(Processing {
@@ -528,10 +534,31 @@ mod tests {
     use crate::errors::TEST_PANICS;
     use crate::testing::{
         Arpeggiator, Effect, GAIN, Heard, Modulated, Part, Recorded, Synth, Vocoder, Widening,
-        process, process_at, process_in_place, with_processor,
+        activates, process, process_at, process_in_place, with_processor,
     };
     use clack_plugin::events::{EventFlags, EventHeader};
     use clack_plugin::utils::{BeatTime, SecondsTime};
+
+    #[test]
+    fn an_activation_at_no_rate_or_for_no_frames_fails() {
+        let config = |sample_rate, max_frames_count| PluginAudioConfiguration {
+            sample_rate,
+            min_frames_count: 1,
+            max_frames_count,
+        };
+        assert!(activates::<Effect>(config(48_000.0, 64)));
+        for (sample_rate, frames) in [
+            (f64::NAN, 64),
+            (0.0, 64),
+            (f64::INFINITY, 64),
+            (48_000.0, 0),
+        ] {
+            assert!(
+                !activates::<Effect>(config(sample_rate, frames)),
+                "{sample_rate} Hz, {frames} frames"
+            );
+        }
+    }
 
     #[test]
     fn only_a_plugin_whose_output_ends_with_its_tail_may_sleep_after_it() {
