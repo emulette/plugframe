@@ -60,7 +60,8 @@ pub unsafe extern "C" fn plugframe_has_editor(plugin: *const PfPlugin) -> bool {
     })
 }
 
-/// The size the plugin's editor opens at; zero for a plugin without one.
+/// The size the plugin's editor opens at, and as it opens the size it has or asks the glue for; zero for a plugin
+/// without one.
 ///
 /// # Safety
 ///
@@ -73,7 +74,7 @@ pub unsafe extern "C" fn plugframe_editor_size(plugin: *const PfPlugin) -> PfSiz
     };
     panics::caught(none, || {
         // SAFETY: the caller passes a live instance.
-        let Some((width, height)) = unsafe { &*plugin }.with_editor(|editor| editor.size()) else {
+        let Some((width, height)) = unsafe { &*plugin }.editor_size() else {
             return none;
         };
         PfSize { width, height }
@@ -103,11 +104,18 @@ pub unsafe extern "C" fn plugframe_editor_open(
         let host = Rc::new(GlueHost {
             edits: Rc::clone(&plugin.edits),
             resizer: Some(resizer),
+            opening: Rc::clone(&plugin.opening),
         });
         let context = plugin.glued().editor_context(host);
         // SAFETY: the caller passes the host's view, alive until it closes the editor, on the main thread.
         let parent = unsafe { ParentWindow::new(parent) };
-        match plugin.with_editor(|editor| editor.open(parent, None, context)) {
+        let opened = plugin.with_editor(|editor| {
+            plugin.opening.set(Some(editor.size()));
+            let opened = editor.open(parent, None, context);
+            plugin.opening.set(None);
+            opened
+        });
+        match opened {
             Some(Ok(open)) => Box::into_raw(Box::new(PfEditor { _open: open })),
             Some(Err(error)) => {
                 log::error!("{error}");
@@ -147,6 +155,7 @@ pub unsafe extern "C" fn plugframe_host_connected(plugin: *const PfPlugin) {
         let host = Rc::new(GlueHost {
             edits: Rc::clone(&plugin.edits),
             resizer: None,
+            opening: Rc::default(),
         });
         plugin.glued().host_context(host);
     });
@@ -170,6 +179,7 @@ pub unsafe extern "C" fn plugframe_take_edits(plugin: *const PfPlugin) {
         plugin.glued().take_edits(&GlueHost {
             edits: Rc::clone(&plugin.edits),
             resizer: None,
+            opening: Rc::default(),
         });
     });
 }
@@ -246,6 +256,8 @@ impl HostEdits for Gathered {
 struct GlueHost {
     edits: Rc<Cell<Option<PfEdits>>>,
     resizer: Option<PfResizer>,
+    /// The instance's size of its editor while it opens (`PfPlugin::opening`).
+    opening: Rc<Cell<Option<(f64, f64)>>>,
 }
 
 impl HostEdits for GlueHost {
@@ -268,8 +280,20 @@ impl HostEdits for GlueHost {
     }
 
     fn resize(&self, width: f64, height: f64) -> bool {
-        self.resizer
-            .is_some_and(|resizer| (resizer.resize)(resizer.context, PfSize { width, height }))
+        let Some(resizer) = self.resizer else {
+            return false;
+        };
+        // While the editor opens, the host may ask the glue's view for its size within the request, which the AAX glue's
+        // view takes from the instance then: the size asked for while the host answers, kept if it takes it.
+        let before = self.opening.get();
+        if before.is_some() {
+            self.opening.set(Some((width, height)));
+        }
+        let resized = (resizer.resize)(resizer.context, PfSize { width, height });
+        if !resized {
+            self.opening.set(before);
+        }
+        resized
     }
 
     fn request_analysis(&self) {
@@ -286,8 +310,8 @@ mod tests {
     use std::cell::RefCell;
 
     use plugframe::{
-        EditorContext, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError, Range,
-        Setup,
+        Editor, EditorContext, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
+        Range, Setup,
     };
 
     use super::*;
@@ -312,6 +336,8 @@ mod tests {
         static HANDLE: RefCell<Option<ParameterEdits>> = const { RefCell::new(None) };
         /// What reached the glue's callbacks: each edit's kind and parameter.
         static EDITS: RefCell<Vec<(&'static str, u32)>> = const { RefCell::new(Vec::new()) };
+        /// The editor's size the instance gave within the glue's resize; none before it is asked.
+        static ASKED: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
     }
 
     extern "C" fn begin(_context: *mut c_void, index: u32) {
@@ -394,6 +420,101 @@ mod tests {
                 [("begin", 0), ("perform", 0), ("end", 0), ("analysis", 0)]
             );
         });
+    }
+
+    /// An editor that asks the host for a size of its own as it opens, as a view on macOS does as it takes the screen's
+    /// scale, and draws nothing.
+    struct Asking;
+
+    impl Editor for Asking {
+        fn size(&self) -> (f64, f64) {
+            (300.0, 200.0)
+        }
+
+        fn open(
+            &mut self,
+            _parent: ParentWindow,
+            _scale: Option<f64>,
+            context: EditorContext,
+        ) -> Result<Box<dyn OpenEditor>, PluginError> {
+            context.request_resize(600.0, 400.0);
+            Ok(Box::new(Shown))
+        }
+    }
+
+    struct Shown;
+
+    impl OpenEditor for Shown {
+        fn set_size(&self, _width: f64, _height: f64) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn set_scale(&self, _scale: f64) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn show(&self) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn hide(&self) -> Result<(), PluginError> {
+            Ok(())
+        }
+    }
+
+    /// A plugin with the editor `Asking`.
+    struct Resizing;
+
+    impl Plugin for Resizing {
+        const NAME: &'static str = "Resizing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Resizing
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn editor(&self) -> Option<Box<dyn Editor>> {
+            Some(Box::new(Asking))
+        }
+    }
+
+    /// Asks the instance in `context` for its editor's size within the request, as the AAX glue's view may be asked
+    /// for its size as it resizes, keeping it in `ASKED`, and takes the size.
+    extern "C" fn resize_asking_back(context: *mut c_void, _size: PfSize) -> bool {
+        // SAFETY: the test passes its live instance as the context.
+        let size = unsafe { plugframe_editor_size(context.cast()) };
+        ASKED.set(Some((size.width, size.height)));
+        true
+    }
+
+    #[test]
+    fn a_host_asking_for_the_editor_s_size_as_it_opens_and_resizes_is_given_the_size_asked_for() {
+        // SAFETY: the format is a nul-terminated string; the instance is freed below, after its editor is closed, and
+        // the editor takes any parent.
+        unsafe {
+            let plugin = new::<Resizing>(c"test".as_ptr(), PF_KIND_EFFECT);
+            let resizer = PfResizer {
+                context: plugin.cast(),
+                resize: resize_asking_back,
+            };
+            let parent = NonNull::<c_void>::dangling().as_ptr();
+            let editor = plugframe_editor_open(plugin, parent, resizer);
+            assert!(!editor.is_null());
+            plugframe_editor_close(editor);
+            plugframe_free(plugin);
+        }
+        assert_eq!(ASKED.get(), Some((600.0, 400.0)));
     }
 
     struct Remote;
