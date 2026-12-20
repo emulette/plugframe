@@ -17,6 +17,11 @@ use crate::errors;
 const MIN_AVERAGE_FRAMES: usize = 32;
 
 /// A ring of `channels` channels holding at least `frames` frames, and two blocks of `max_frames`.
+///
+/// # Panics
+///
+/// Where the samples would not fit in memory, as an allocation that fails does; `Setup::max_frames` is at most 65,536
+/// frames, so the frames a plugin asks for, and its channels, bound it.
 pub fn ring<H: Copy + Default>(
     channels: usize,
     frames: usize,
