@@ -164,6 +164,8 @@ pub(crate) struct Glue<P: Plugin> {
     instance: Instance<P>,
     audio: AudioSlot<P::Processor>,
     offline: AtomicBool,
+    /// AAX delivers the switch with the input it bypasses, before the effect's latency.
+    align_bypass: bool,
     /// The instance is an AudioSuite plugin's, whose clips are processed without playback.
     audiosuite: AtomicBool,
     /// The main input set up is apart from the channels processed in place.
@@ -182,8 +184,9 @@ pub(crate) struct Glue<P: Plugin> {
 }
 
 impl<P: Plugin> Glue<P> {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(align_bypass: bool) -> Self {
         Self {
+            align_bypass,
             instance: Instance::new(),
             audio: AudioSlot::default(),
             offline: AtomicBool::new(false),
@@ -254,7 +257,10 @@ impl<P: Plugin> Glued for Glue<P> {
     fn restart(&self) -> bool {
         self.audio.set(None);
         match self.instance.activate() {
-            Ok((active, _latency)) => {
+            Ok((mut active, _latency)) => {
+                if self.align_bypass && !self.audiosuite.load(Ordering::Acquire) {
+                    active.align_bypass();
+                }
                 self.audio.set(Some(active));
                 true
             }

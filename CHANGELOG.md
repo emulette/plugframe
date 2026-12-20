@@ -9,6 +9,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On AAX audio inserts the bypass crossfade follows the sound at the automation point. Effects with latency could switch early by their full delay.
+
 - On macOS, `cargo plugframe aax` sets the minimum system version in `Info.plist` to the version the AAX binary requires. The SDK's template could declare an older version.
 - Each published crate, `plugframe`, `plugframe-clap`, `plugframe-vst3`, `plugframe-glue`, `plugframe-ui` and `cargo-plugframe`, carries the texts of the MIT and Apache-2.0 licenses it is offered under, which its package on crates.io lacked.
 
