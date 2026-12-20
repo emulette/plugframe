@@ -128,6 +128,9 @@ Every host:
 
 Pro Tools (AAX, Pro Tools Developer):
 
+- Step the gain using the host controls and compare with typing that gain into the editor. Check both endpoints
+  and the midpoint of a linear range. The display and a bounce of the same signal should agree.
+
 - Bypass: automate the master bypass and an Avid plug-in's at the same place; the lane draws steps, and the switch
   lands where the Avid plug-in's does, on the first buffer starting at or after the step, not a buffer or more later.
 - Compare: change the gain after saving a setting; Compare lights, and goes dark when the gain is back.

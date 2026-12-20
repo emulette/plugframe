@@ -9,6 +9,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- AAX continuous controls count both endpoints. A control surface could land on a different value from a typed setting at the same step.
 - AAX inserts with up to 31 controls receive automation with the corresponding audio. A change could reach the previous buffer when the host prepared automation ahead of rendering.
 - On AAX audio inserts the bypass crossfade follows the sound at the automation point. Effects with latency could switch early by their full delay.
 

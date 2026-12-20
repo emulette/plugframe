@@ -31,7 +31,7 @@ namespace
 constexpr size_t cPF_TextBytes = 256;
 /// The most frames a block is taken to have; longer ones are processed in parts.
 constexpr uint32_t cPF_MaxFrames = 4096;
-/// The most steps a parameter has for a control surface, as plugframe's surface steps: AAX takes no more.
+/// The maximum number of positions AAX accepts for a parameter on a control surface.
 constexpr uint64_t cPF_MostSurfaceSteps = 2048;
 /// The longest system exclusive message the host's MIDI gives the plugin, as a block holds at most.
 constexpr size_t cPF_MaxSysEx = 65536;
@@ -40,6 +40,16 @@ constexpr size_t cPF_PacketBytes = 4;
 /// The ticks Pro Tools counts a quarter note in, for positions and for the ticks within a beat alike; the 960 it
 /// displays are a thousand of them each.
 constexpr double cPF_TicksPerQuarter = 960000.0;
+
+/// AAX divides by the number of positions minus one. The surface reports the intervals between them.
+constexpr uint32_t SurfacePositions(uint32_t intervals)
+{
+	return static_cast<uint32_t>(std::min<uint64_t>(uint64_t{ intervals } + 1, cPF_MostSurfaceSteps));
+}
+
+static_assert(SurfacePositions(1) == 2);
+static_assert(SurfacePositions(180) == 181);
+static_assert(SurfacePositions(2048) == 2048);
 
 /// Writes the timecode Pro Tools gives as frameRate and start, the session start in frames from 00:00:00:00, into
 /// transport; leaves it without timecode for an undeclared rate or one this does not know.
@@ -209,8 +219,7 @@ AAX_IParameter* MakeParameter(const PfPlugin* plugin, uint32_t index, AAX_CParam
 			AAX_CLinearTaperDelegate<int32_t, 1>(static_cast<int32_t>(info.min), static_cast<int32_t>(info.max)),
 			PF_DisplayDelegate<int32_t>(plugin, index), info.automatable);
 		// A stepped parameter of more steps keeps its whole values; a control surface's step moves over more than one.
-		parameter->SetNumberOfSteps(
-			static_cast<uint32_t>(std::min<uint64_t>(uint64_t{ info.surface_steps } + 1, cPF_MostSurfaceSteps)));
+		parameter->SetNumberOfSteps(SurfacePositions(info.surface_steps));
 		parameter->SetType(AAX_eParameterType_Discrete);
 	}
 	else
@@ -219,7 +228,7 @@ AAX_IParameter* MakeParameter(const PfPlugin* plugin, uint32_t index, AAX_CParam
 			id, AAX_CString(name.data()), static_cast<float>(info.default_value),
 			PF_TaperDelegate(plugin, index, static_cast<float>(info.min), static_cast<float>(info.max)),
 			PF_DisplayDelegate<float>(plugin, index), info.automatable);
-		parameter->SetNumberOfSteps(info.surface_steps);
+		parameter->SetNumberOfSteps(SurfacePositions(info.surface_steps));
 		parameter->SetType(AAX_eParameterType_Continuous);
 	}
 	// Control surfaces show the short name where the name does not fit.
