@@ -89,6 +89,10 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Strin
             .arg(define("PF_SUBTYPE", &au.subtype))
             .arg(define("PF_MANUFACTURER", &au.manufacturer))
             .arg(define("PF_RUST_LIBRARY", &library.to_string_lossy()))
+            .arg(define(
+                "PF_RELOAD_DYLIB",
+                &crate::glue::reload_dylib(&library).unwrap_or_default(),
+            ))
             .arg(define("PF_BUNDLE_DIRECTORY", &bundles.to_string_lossy()))
             .arg(define("CMAKE_OSX_ARCHITECTURES", ARCHITECTURES))
             .arg(define("CMAKE_BUILD_TYPE", "Release")),

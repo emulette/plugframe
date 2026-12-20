@@ -89,6 +89,16 @@ elseif(WIN32)
 	set(PF_RUST_SYSTEM_LIBRARIES kernel32 ntdll userenv ws2_32 dbghelp synchronization)
 endif()
 
+# PF_RELOAD_DYLIB: an experimental development build that links the reload forwarder in place of the Rust library, and
+# loads the library it names, again each time it changes.
+if(PF_RELOAD_DYLIB)
+	add_library(PF_Reload STATIC ${PF_GLUE_DIR}/reload/pf_reload.cpp)
+	target_include_directories(PF_Reload PRIVATE ${PF_GLUE_DIR}/include ${PF_GLUE_DIR}/reload)
+	target_compile_definitions(PF_Reload PRIVATE "PF_RELOAD_DYLIB=\"${PF_RELOAD_DYLIB}\"")
+	set_target_properties(PF_Reload PROPERTIES CXX_STANDARD 20)
+	set(PF_RUST_LIBRARY PF_Reload)
+endif()
+
 # The page table, which only the Rust library can list the parameters for.
 add_executable(PF_AAX_PageTable PF_AAX_PageTable.cpp)
 set_target_properties(PF_AAX_PageTable PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)

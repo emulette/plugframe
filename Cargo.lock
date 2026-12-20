@@ -1478,6 +1478,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugframe-reload-clap"
+version = "0.3.5"
+dependencies = [
+ "clap-sys",
+ "libloading",
+]
+
+[[package]]
+name = "plugframe-reload-vst3"
+version = "0.3.5"
+dependencies = [
+ "libloading",
+ "vst3",
+]
+
+[[package]]
 name = "plugframe-template"
 version = "0.1.0"
 dependencies = [

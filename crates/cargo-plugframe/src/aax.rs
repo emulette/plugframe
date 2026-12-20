@@ -306,6 +306,10 @@ pub(crate) fn build(
                 aax.analysis.as_deref().unwrap_or_default(),
             ))
             .arg(define("PF_RUST_LIBRARY", &library.to_string_lossy()))
+            .arg(define(
+                "PF_RELOAD_DYLIB",
+                &crate::glue::reload_dylib(&library).unwrap_or_default(),
+            ))
             .arg(define("AAX_SDK_DIR", &sdk.to_string_lossy()))
             .arg(define(
                 "AAX_SDK_PLUGIN_OUTPUT_DIRECTORY",

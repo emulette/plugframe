@@ -56,6 +56,22 @@ file(GLOB AU_SDK_SOURCES CONFIGURE_DEPENDS ${AU_SDK_DIR}/src/AudioUnitSDK/*.cpp)
 
 add_library(PlugframeAU MODULE PF_AU.cpp ${AU_SDK_SOURCES})
 
+# PF_RELOAD_DYLIB: an experimental development build that links the reload forwarder in place of the Rust library, and
+# loads the library it names, again each time it changes.
+if(PF_RELOAD_DYLIB)
+	enable_language(OBJCXX)
+	string(MAKE_C_IDENTIFIER "${PF_BUNDLE_ID}" PF_RELOAD_SUFFIX)
+	add_library(PF_Reload STATIC ${PF_GLUE_DIR}/reload/pf_reload.cpp ${PF_GLUE_DIR}/reload/pf_reload_au.mm)
+	target_include_directories(PF_Reload PRIVATE ${PF_GLUE_DIR}/include ${PF_GLUE_DIR}/reload)
+	target_compile_definitions(PF_Reload PRIVATE "PF_RELOAD_DYLIB=\"${PF_RELOAD_DYLIB}\""
+		PF_RELOAD_SUFFIX=${PF_RELOAD_SUFFIX})
+	set_target_properties(PF_Reload PROPERTIES CXX_STANDARD 20 OBJCXX_STANDARD 20)
+	set_source_files_properties(${PF_GLUE_DIR}/reload/pf_reload_au.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	target_compile_definitions(PlugframeAU PRIVATE PF_RELOAD)
+	target_include_directories(PlugframeAU PRIVATE ${PF_GLUE_DIR}/reload)
+	set(PF_RUST_LIBRARY PF_Reload)
+endif()
+
 set_target_properties(PlugframeAU PROPERTIES
 	BUNDLE TRUE
 	BUNDLE_EXTENSION component

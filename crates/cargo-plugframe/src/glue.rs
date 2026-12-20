@@ -336,3 +336,15 @@ mod tests {
         assert!(!build.exists());
     }
 }
+
+/// Where `PLUGFRAME_RELOAD` is set, the plugin's dynamic library beside its static `library`, which the bundle loads
+/// and loads again as it changes in place of linking the static one: an experimental build for development.
+pub(crate) fn reload_dylib(library: &Path) -> Option<String> {
+    std::env::var_os("PLUGFRAME_RELOAD")?;
+    Some(
+        library
+            .with_extension("dylib")
+            .to_string_lossy()
+            .into_owned(),
+    )
+}

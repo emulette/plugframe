@@ -1,0 +1,17 @@
+[package]
+name = "plugframe-reload-vst3"
+description = "An experimental VST3 shell that loads a plugframe plugin's library and loads it again as it changes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+libloading = "0.8.9"
+vst3 = "0.3.0"

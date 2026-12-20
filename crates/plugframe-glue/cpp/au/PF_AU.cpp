@@ -88,6 +88,9 @@
 
 #include "plugframe.h"
 #include "plugframe_au.h"
+#if defined(PF_RELOAD)
+#include "pf_reload.h"
+#endif
 
 #ifndef PF_KIND
 #error "PF_KIND must be defined: the PF_KIND_* number of the kind of plugin the bundle is built as"
@@ -774,8 +777,16 @@ public:
 					return noErr;
 				}
 				case PLUGFRAME_AU_PROPERTY_PLUGIN:
-					std::memcpy(outData, &mPlugin, sizeof(mPlugin));
+				{
+#if defined(PF_RELOAD)
+					// The Rust view takes the instance the forwarder's handle is bound to, of its own image.
+					const PfPlugin* const given = PF_ReloadInner(mPlugin);
+#else
+					const PfPlugin* const given = mPlugin;
+#endif
+					std::memcpy(outData, &given, sizeof(given));
 					return noErr;
+				}
 				case kAudioUnitProperty_ParameterStringFromValue:
 				{
 					AudioUnitParameterStringFromValue asked{};
