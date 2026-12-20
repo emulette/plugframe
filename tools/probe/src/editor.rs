@@ -224,8 +224,13 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     }
     egui::CentralPanel::default().show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label("Name");
-            if ui.text_edit_singleline(&mut shown.name).changed() {
+            // The field is read with its label, which a screen reader otherwise leaves out.
+            let label = ui.label("Name");
+            if ui
+                .text_edit_singleline(&mut shown.name)
+                .labelled_by(label.id)
+                .changed()
+            {
                 log::info!("The name field holds {:?}", shown.name);
                 // A setting the project keeps: the host is told it changed.
                 if let Ok(mut kept) = shown.kept_name.lock() {
