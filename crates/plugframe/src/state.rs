@@ -299,6 +299,23 @@ mod tests {
         assert_eq!(saved.plugin, b"own");
     }
 
+    // Zeroed memory is mapped only as it is first written, so these bytes, which a state that leaves them out never
+    // reads, take no memory where `calloc` maps them so, as macOS and Linux do; Windows commits them.
+    #[cfg(all(target_pointer_width = "64", not(windows)))]
+    #[test]
+    fn a_plugin_s_own_state_a_state_cannot_hold_is_left_out_and_the_parameters_read_back() {
+        let long = vec![0_u8; (1_usize << 32) + 1];
+        let parameters = Parameters::new(&LIST);
+        parameters.set_plain(0usize, -6.0);
+        let saved = decode(&encode(&parameters, &long, StateKind::Project))
+            .expect(errors::TEST_STATE_DECODES);
+        drop(long);
+        let restored = Parameters::new(&LIST);
+        apply(&saved, &restored, StateKind::Project);
+        assert_eq!(restored.plain(0usize), -6.0);
+        assert!(saved.plugin.is_empty());
+    }
+
     #[test]
     fn a_parameter_whose_id_a_state_cannot_hold_is_left_out_and_the_rest_read_back() {
         let id: &'static str = String::leak("i".repeat(usize::from(u16::MAX) + 1));
