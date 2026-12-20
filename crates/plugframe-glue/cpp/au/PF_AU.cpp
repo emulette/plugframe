@@ -698,7 +698,7 @@ public:
 					return noErr;
 				case kAudioUnitProperty_CocoaUI:
 					// A host that finds the property opens a view, which a plugin without an editor leaves empty.
-					if (!plugframe_has_editor(mPlugin))
+					if (!HasEditor())
 						return kAudioUnitErr_InvalidProperty;
 					outDataSize = sizeof(AudioUnitCocoaViewInfo);
 					outWritable = false;
@@ -762,7 +762,7 @@ public:
 				}
 				case kAudioUnitProperty_CocoaUI:
 				{
-					if (!plugframe_has_editor(mPlugin))
+					if (!HasEditor())
 						return kAudioUnitErr_InvalidProperty;
 					const PfCocoaView view = plugframe_au_cocoa_view();
 					if (!view.bundle || !view.class_name)
@@ -1642,6 +1642,20 @@ private:
 		       static_cast<UInt32>(manufacturer) == description.componentManufacturer;
 	}
 
+	/// Whether the plugin has an editor, for the view property. The plugin is asked on the main thread alone, the first
+	/// time it is, as its editor is made there; a host that asks on another thread before is told it has one, and a
+	/// plugin without one leaves the view it opens empty.
+	bool HasEditor()
+	{
+		if (pthread_main_np() != 0)
+		{
+			const bool has = plugframe_has_editor(mPlugin);
+			mHasEditor.store(has ? cPF_Yes : cPF_No, std::memory_order_relaxed);
+			return has;
+		}
+		return mHasEditor.load(std::memory_order_relaxed) != cPF_No;
+	}
+
 	/// 2^32 and 2^63, the first floats past the range of uint32_t and int64_t, which a cast to them takes only below.
 	static constexpr float kUInt32Past = 4294967296.0F;
 	static constexpr Float64 kInt64Past = 9223372036854775808.0;
@@ -1746,6 +1760,11 @@ private:
 	std::atomic<bool> mBypassed{ false };
 	/// The plugin sends notes and MIDI: the unit has a MIDI output.
 	bool mSendsMIDI{ false };
+	/// What `HasEditor` found on the main thread: cPF_Yes, cPF_No, or cPF_Unknown before it asked.
+	static constexpr int cPF_Unknown = -1;
+	static constexpr int cPF_No = 0;
+	static constexpr int cPF_Yes = 1;
+	std::atomic<int> mHasEditor{ cPF_Unknown };
 	/// The callback the host takes the MIDI output by, with what it is called with, the last the host set; none until it
 	/// sets one. Each it set stays until the unit ends.
 	std::atomic<const PF_MIDIOutput*> mMIDIOutput{ nullptr };

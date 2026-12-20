@@ -23,6 +23,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3: an editor rectangle whose sides are further apart than `i32` reaches, or a size that would place them so, is taken at its ends, where the arithmetic overflowed.
 - AU and AAX: a processor that cannot be made again for a new latency, or for a new AudioSuite pass, leaves the one there processing, which ends the notes it left playing only once another takes its place. The glue dropped it first, so the plugin processed nothing until the host set it up again, and AU told the host the new latency all the same. The glue's C ABI is `plugframe_glue_abi_18`, as it gained `plugframe_restart_for_latency`: the glue's C++ and Rust of one version go together, as before.
 - AU: a host's time signature numerator or playback position that is not finite or past the range of an integer is left unsaid, where casting it was undefined behavior.
+- AU: a host that asks for the unit's view off the main thread no longer has the plugin make its editor there, which `Plugin::editor` promises it is not: the unit answers from what the main thread found, and says it has a view before the main thread asked.
 - Each published crate, `plugframe`, `plugframe-clap`, `plugframe-vst3`, `plugframe-glue`, `plugframe-ui` and `cargo-plugframe`, carries the texts of the MIT and Apache-2.0 licenses it is offered under, which its package on crates.io lacked.
 
 ## [0.3.5] - 2026-12-20
