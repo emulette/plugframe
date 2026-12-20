@@ -15,6 +15,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - A playback position near either end of the 64-bit range no longer overflows as plugframe moves the transport on or compares it with the last block's end, which panicked in a debug build and could take a block as a jump.
 - A parameter id longer than 65,535 bytes, which a saved state cannot hold, stops the plugin's build. A saved state cut such an id's length short, so that the state read back as ended early. A plugin's own state longer than 4 GiB is logged and left out of the state, where its length was cut short and part of it read back as the whole.
 - CLAP: a plugin with a finite tail and no latency asks the host to process it until its input has been quiet for the tail, and one with a latency is not let sleep. A host could let a plugin sleep as its output fell quiet, as an echo's does between its repeats, and that started the processor over and lost the rest of its tail; a latency could do the same to the delayed signal.
+- CLAP: a parameter's modulation stays through a reset, as through a sleep the host starts, where it went back to 0 though the host, which tells an amount only as it changes, went on showing it: a plugin played unmodulated after its host let it sleep. A state taken back still ends it.
 - Each published crate, `plugframe`, `plugframe-clap`, `plugframe-vst3`, `plugframe-glue`, `plugframe-ui` and `cargo-plugframe`, carries the texts of the MIT and Apache-2.0 licenses it is offered under, which its package on crates.io lacked.
 
 ## [0.3.5] - 2026-12-20

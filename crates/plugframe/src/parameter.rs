@@ -498,7 +498,7 @@ impl Parameter {
     /// as a modulator does, without changing the value itself. The processor's blocks read the value with the amount
     /// added (`Block::plain`, `normalized`, `value`), within the range and on its steps, and `Block::unmodulated` reads
     /// it without; a block splits at a modulation within it as at a change. The amount goes back to 0 as processing is
-    /// set up, after a reset and after a state is taken back. A modulatable parameter may change often, so read it in
+    /// set up and after a state is taken back; a reset, as a CLAP host's sleep or its `reset` brings, keeps it. A modulatable parameter may change often, so read it in
     /// each block, through `Smoothed` where it moves the sound. The other formats have no modulation. A parameter
     /// that changes the latency (`Automation::ChangesLatency`) does not build modulatable.
     pub const fn with_modulation(self) -> Self {

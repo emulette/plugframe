@@ -518,7 +518,7 @@ impl<T: Processor> Bypassable<T> {
 
     /// Modulates the parameter at `index` by `amount`, in plain units, from `frame` of the next block on, as a CLAP
     /// host's modulation does: the blocks read the parameter's value plus `amount`, within its range, until the next
-    /// modulation, a reset or a state taken back; the value itself stays as it is. For a parameter past those the
+    /// modulation or a state taken back; the value itself stays as it is. For a parameter past those the
     /// blocks are given values of, or an amount that is not finite, nothing. Splits the block as `change_at` does, at
     /// once at frame 0 and past the block's end once it is processed. Allocates nothing; once the block holds as many
     /// changes as it can, the modulation takes effect at once and the parameter's earlier modulations in the block are
@@ -659,7 +659,7 @@ impl<T: Processor> Bypassable<T> {
             None => (&mut [][..], &mut [][..]),
         };
         if span.start == 0 {
-            // A state taken back ends the modulation, as the processor's own reset does.
+            // A state taken back ends the modulation: the values it sets are the host's whole.
             let taken_back = parameters.taken_back();
             if taken_back != self.taken_back {
                 self.taken_back = taken_back;
@@ -1166,7 +1166,7 @@ impl<T: Processor> Bypassable<T> {
     }
 
     /// Clears the delay lines and the events waiting to pass on, and resets the processor, as at the start; the bypass
-    /// stays as it is, and the next block's output first ends the notes the last left playing. Allocates nothing.
+    /// and the parameters' modulation stay as they are, and the next block's output first ends the notes the last left playing. Allocates nothing.
     pub fn reset(&mut self) {
         for line in &mut self.lines {
             line.fill(0.0);
@@ -1177,7 +1177,8 @@ impl<T: Processor> Bypassable<T> {
             pending.clear();
         }
         self.release = true;
-        self.modulation.fill(0.0);
+        // The modulation stays, as a parameter's value does: a CLAP host tells an amount only as it changes, and a
+        // reset or a sleep the host started is no change of it.
         self.processor.reset();
     }
 
@@ -1338,7 +1339,7 @@ mod tests {
     }
 
     #[test]
-    fn a_modulation_adds_to_the_value_from_its_frame_until_a_reset_or_a_state_taken_back() {
+    fn a_modulation_adds_to_the_value_from_its_frame_through_a_reset_until_a_state_taken_back() {
         let parameters = Parameters::new(&MODULATED);
         parameters.set_plain(MODULATED_LEVEL, 50.0);
         let mut processor = Bypassable::new(Modulated(Vec::new()), 1, 0, 0, 64, 48_000.0, false)
@@ -1359,9 +1360,9 @@ mod tests {
         // It holds in the blocks after.
         assert_eq!(play(&mut processor, 8), [(8, 100.0, 50.0)]);
         assert_eq!(parameters.plain(MODULATED_LEVEL), 50.0);
-        // A reset ends it, and a state taken back does.
+        // A reset keeps it, as a sleep does; a state taken back ends it.
         processor.reset();
-        assert_eq!(play(&mut processor, 8), [(8, 50.0, 50.0)]);
+        assert_eq!(play(&mut processor, 8), [(8, 100.0, 50.0)]);
         processor.modulate_at(0, 0, -10.0);
         assert_eq!(play(&mut processor, 8), [(8, 40.0, 50.0)]);
         parameters.note_taken_back();
