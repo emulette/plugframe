@@ -1448,9 +1448,11 @@ private:
 	/// editor's are, without the work lock; then, unless a call that holds the work lock is under way, what the plugin
 	/// told, and what changed off the main thread, the latency and the tail. The plugin's work and the copy of the
 	/// listeners hold the work lock; the listeners are called without it, each only while it still listens, so that one
-	/// may wait for a thread that calls the unit, but not for one that removes that listener. A listener may dispose of
-	/// the unit on the main thread, whose listener list AudioToolbox goes on reading: the calls stop there.
-	void TellNotices(Notices& notices)
+	/// may wait for a thread that calls the unit, but not for one that removes that listener. They are called without
+	/// held either, the timer's lock, which the unit's destructor takes: a host may dispose of the unit on another thread
+	/// while a listener waits for that thread. A listener may dispose of the unit, on the main thread or another, whose
+	/// listener list AudioToolbox goes on reading: the calls stop there.
+	void TellNotices(Notices& notices, std::unique_lock<std::recursive_mutex>& held)
 	{
 		plugframe_au_take_edits(mPlugin, this->GetComponentInstance(), &notices, &Notices::Alive);
 		if (notices.owner != this)
@@ -1499,12 +1501,15 @@ private:
 					notices.call =
 						typename Notices::Call{ true, listener.propertyID, listener.listenerProc, listener.listenerRefCon };
 				}
+				held.unlock();
 				listener.listenerProc(listener.listenerRefCon, unit, changed[index], kAudioUnitScope_Global, 0);
 				{
 					const std::lock_guard<std::recursive_mutex> work(notices.work);
 					notices.call = typename Notices::Call{};
 				}
 				notices.called.notify_all();
+				held.lock();
+				// The unit may be gone: compared, not used.
 				if (notices.owner != this)
 					return;
 			}
@@ -1567,9 +1572,9 @@ private:
 			auto& notices = *static_cast<Notices*>(context);
 			// Kept through the tick, whatever the host does in its listeners.
 			const std::shared_ptr<Notices> kept = notices.shared_from_this();
-			const std::lock_guard<std::recursive_mutex> held(notices.lock);
+			std::unique_lock<std::recursive_mutex> held(notices.lock);
 			if (notices.owner)
-				notices.owner->TellNotices(notices);
+				notices.owner->TellNotices(notices, held);
 		}
 	};
 
