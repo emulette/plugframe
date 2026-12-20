@@ -1654,9 +1654,9 @@ private:
 		       static_cast<UInt32>(manufacturer) == description.componentManufacturer;
 	}
 
-	/// Whether the plugin has an editor, for the view property. The plugin is asked on the main thread alone, the first
-	/// time it is, as its editor is made there; a host that asks on another thread before is told it has one, and a
-	/// plugin without one leaves the view it opens empty.
+	/// Whether the plugin has an editor, for the view property. The plugin is asked on the main thread alone, as its
+	/// editor is made there, and its answer kept for a host that asks on another thread; one that asks there before the
+	/// main thread did is told it has one, and a plugin without one leaves the view it opens empty.
 	bool HasEditor()
 	{
 		if (pthread_main_np() != 0)
