@@ -238,9 +238,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// A new instance; its parameters start at their defaults, or where `initial_values` sets them.
     fn new() -> Self;
 
-    /// Gives the instance what tells its host that its latency, its tail or its state changed outside its parameters
-    /// (`HostNotifier`), which the plugin keeps to call when they do, from any thread. plugframe calls it once, after
-    /// `new` and before `initial_values` and the first `processor`. Nothing by default.
+    /// Gives the instance what tells its host that its latency, its tail, its state or its parameters' names changed
+    /// outside its parameters' values (`HostNotifier`), which the plugin keeps to call when they do, from any thread.
+    /// plugframe calls it once, after `new` and before `initial_values` and the first `processor`. Nothing by default.
     fn set_host_notifier(&self, _notifier: HostNotifier) {}
 
     /// Gives the instance what changes its parameters from outside its editor and tells the host as the editor's edits
@@ -312,6 +312,20 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// session does for a selection at its start. Like the tail, it is asked before processing is set up for the clip.
     fn head(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
         0
+    }
+
+    /// The name hosts show now for the parameter at `index` of `PARAMETERS` (`Param::index`), in place of its name and
+    /// its short name; `None`, the default, keeps them. For a name that follows a setting the plugin keeps, as a macro
+    /// named for what the user assigned it, or another parameter's value in `parameters`. The parameter's id, which
+    /// sessions save it by, stays.
+    ///
+    /// When what it gives changes, the plugin tells the host (`Notice::ParameterNames` through its `HostNotifier`),
+    /// which then reads the names again; a plugin whose names its state keeps tells it within `restore` too. Asked
+    /// where the host asks for a parameter's info: on its main thread for VST3 and CLAP, and possibly on another for AU
+    /// and AAX, but not on the audio thread. Hosts differ in where they show a new name, and some keep the name they
+    /// read first in places; plugframe-ui's widgets show the parameter's own.
+    fn parameter_name(&self, _index: usize, _parameters: &Parameters) -> Option<String> {
+        None
     }
 
     /// The state the instance keeps beside its parameters, for `kind`; plugframe saves the parameters itself. At most 4

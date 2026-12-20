@@ -1,6 +1,7 @@
 //! One instance as the C++ glue holds it, with the plugin's type erased, so that the C functions and the AU view need
 //! not know it: only `plugframe_new`, which `export!` defines in the plugin's crate, does.
 
+use std::borrow::Cow;
 use std::cell::{RefCell, RefMut};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -129,6 +130,8 @@ pub(crate) trait Glued {
     fn update_tail(&self) -> bool;
     /// On the host's main thread: the notices the plugin gave since the last time.
     fn take_notices(&self) -> Notices;
+    /// The name and the short name hosts show for the parameter at `index` (`Instance::parameter_names`).
+    fn parameter_names(&self, index: usize) -> Option<(Cow<'_, str>, Cow<'_, str>)>;
     /// On the host's main thread: tells `host` the edits the plugin made through its `ParameterEdits` since the last
     /// time.
     fn take_edits(&self, host: &dyn HostEdits);
@@ -452,6 +455,10 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn take_notices(&self) -> Notices {
         self.instance.take_notices()
+    }
+
+    fn parameter_names(&self, index: usize) -> Option<(Cow<'_, str>, Cow<'_, str>)> {
+        self.instance.parameter_names(index)
     }
 
     fn take_edits(&self, host: &dyn HostEdits) {

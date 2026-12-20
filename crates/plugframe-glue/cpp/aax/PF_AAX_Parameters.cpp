@@ -230,6 +230,20 @@ AAX_IParameter* MakeParameter(const PfPlugin* plugin, uint32_t index, AAX_CParam
 	return parameter;
 }
 
+/// Names the host's parameter for the plugin's parameter at index again, as the plugin names it now: its short name
+/// first, so that Pro Tools, which the new name is told through the parameter's automation delegate, reads both.
+void Rename(const PfPlugin* plugin, uint32_t index, AAX_IParameter& parameter)
+{
+	std::array<char, cPF_TextBytes> name{};
+	std::array<char, cPF_TextBytes> shortName{};
+	plugframe_parameter_label(plugin, index, PF_LABEL_NAME, name.data(), name.size());
+	parameter.ClearShortenedNames();
+	if (plugframe_parameter_label(plugin, index, PF_LABEL_SHORT_NAME, shortName.data(), shortName.size()) &&
+	    std::strcmp(shortName.data(), name.data()) != 0)
+		parameter.AddShortenedName(AAX_CString(shortName.data()));
+	parameter.SetName(AAX_CString(name.data()));
+}
+
 /// Whether this is the thread the first data model's timer was made on, taken for the host's main thread, where the
 /// timers fire: the SDK does not say which thread makes and destroys a data model, which Pro Tools does on its main
 /// thread. The Rust side logs a timer started or stopped elsewhere.
@@ -309,6 +323,10 @@ void PF_AAX_Parameters::TellNotices()
 		mStateChanges.fetch_add(1, std::memory_order_relaxed);
 	if ((notices & PF_NOTICE_LATENCY) != 0 && mTellsLatency && plugframe_update_latency(mPlugin))
 		RequestLatency();
+	if ((notices & PF_NOTICE_PARAMETER_NAMES) != 0)
+		for (size_t index = 0; index < mIds.size(); index++)
+			if (AAX_IParameter* parameter = mParameterManager.GetParameterByID(mIds[index].c_str()))
+				Rename(mPlugin, static_cast<uint32_t>(index), *parameter);
 }
 
 AAX_Result PF_AAX_Parameters::GetNumberOfChanges(int32_t* oNumChanges) const

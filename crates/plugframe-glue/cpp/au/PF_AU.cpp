@@ -1459,7 +1459,7 @@ private:
 			return;
 		TellTrack();
 		TellHost();
-		std::array<AudioUnitPropertyID, 4> changed{};
+		std::array<AudioUnitPropertyID, 6> changed{};
 		size_t count = 0;
 		PropertyListeners listeners;
 		{
@@ -1475,6 +1475,13 @@ private:
 				changed[count++] = kAudioUnitProperty_TailTime;
 			if ((taken & PF_NOTICE_STATE) != 0)
 				mStateToTell = true;
+			// A host reads the parameters' names again as either changes, which the v2 bridge takes as a new
+			// parameter tree.
+			if ((taken & PF_NOTICE_PARAMETER_NAMES) != 0)
+			{
+				changed[count++] = kAudioUnitProperty_ParameterList;
+				changed[count++] = kAudioUnitProperty_ParameterInfo;
+			}
 			// Logic Pro hears of a changed state only as the present preset changing, and takes the values of a
 			// gesture under way when it does as a preset's, recording none of them: the state waits for the
 			// gestures to end.

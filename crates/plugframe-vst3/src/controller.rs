@@ -112,13 +112,15 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
                 programs::parameter_info(P::PRESETS, info);
                 return kResultOk;
             }
-            let Some((index, parameter)) = usize::try_from(param_index)
-                .ok()
-                .and_then(|index| Some((index, parameters.info(index)?)))
+            let Some((index, parameter, (name, short_name))) =
+                usize::try_from(param_index).ok().and_then(|index| {
+                    let names = self.shared.instance.parameter_names(index)?;
+                    Some((index, parameters.info(index)?, names))
+                })
             else {
                 return kInvalidArgument;
             };
-            parameters::info(parameters, index, parameter, info);
+            parameters::info(parameters, index, parameter, (&name, &short_name), info);
             kResultOk
         })
     }

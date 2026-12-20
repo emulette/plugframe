@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A plugin can rename its parameters as it runs, as for macros named after what the user assigned them: `Plugin::parameter_name` gives the name hosts show in place of a parameter's name and short name, and `Notice::ParameterNames` through the `HostNotifier` has the host read the names again. VST3 hosts are told that the titles changed, CLAP hosts to rescan the parameters' info and AU hosts that the parameter list changed, and an AAX plugin renames its parameters in Pro Tools. The parameters' ids, which sessions save them by, stay.
+
 ### Changed
 
 - plugframe-ui: a slider pressed takes the keyboard focus, so that its arrow keys move it and a screen reader follows it; in a host's view the keys then go to the editor, as they do while a field is typed in, until the focus leaves it. On macOS a slider with the focus leaves the edit shortcuts (⌘C, ⌘V) to the host's menus, which only a field typed in takes.

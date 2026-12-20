@@ -155,6 +155,10 @@ const TESTS: &[Test] = &[
         probe::a_text_that_reads_another_parameter_follows_it_in_every_format,
     ),
     (
+        "a_name_that_reads_another_parameter_reaches_the_host_as_it_changes",
+        probe::a_name_that_reads_another_parameter_reaches_the_host_as_it_changes,
+    ),
+    (
         "a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value",
         probe::a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value,
     ),

@@ -365,10 +365,12 @@ uint32_t plugframe_head_at(const PfPlugin* plugin, double sample_rate, uint32_t 
 /// tells its host.
 bool plugframe_update_tail(const PfPlugin* plugin);
 
-/// What plugframe_take_notices gives: the plugin's latency, its tail, or its state beside its parameters changed.
+/// What plugframe_take_notices gives: the plugin's latency, its tail, its state beside its parameters, or the names it
+/// gives its parameters changed.
 const uint32_t PF_NOTICE_LATENCY = 1;
 const uint32_t PF_NOTICE_TAIL = 2;
 const uint32_t PF_NOTICE_STATE = 4;
+const uint32_t PF_NOTICE_PARAMETER_NAMES = 8;
 /// On the host's main thread: the notices the plugin gave since the last call, each once, as PF_NOTICE_* bits. The glue
 /// tells its host of those its format has a call for, the latency through plugframe_update_latency; AAX has none for
 /// the tail, which it reads at each AudioSuite render without handles.

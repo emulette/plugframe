@@ -2,6 +2,7 @@
 //! plugin's in its order, without the host bypass, which the glue sets from its format's own; values are plain, as AU
 //! and AAX hosts take them, or normalized where a host's own taper gives them so.
 
+use std::borrow::Cow;
 use std::ffi::{CStr, c_char};
 use std::mem::offset_of;
 use std::slice;
@@ -156,18 +157,26 @@ pub unsafe extern "C" fn plugframe_parameter_label(
 ) -> bool {
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
-        let parameters = unsafe { glued(plugin) }.parameters();
-        let Some(parameter) = plugin_parameter(parameters, index) else {
+        let glued = unsafe { glued(plugin) };
+        let Some(parameter) = plugin_parameter(glued.parameters(), index) else {
             return false;
         };
         let text = match kind {
-            PF_LABEL_UNIT => parameter.unit(),
-            PF_LABEL_ID => parameter.id(),
-            PF_LABEL_SHORT_NAME => parameter.short_name(),
-            _ => parameter.name(),
+            PF_LABEL_UNIT => Cow::Borrowed(parameter.unit()),
+            PF_LABEL_ID => Cow::Borrowed(parameter.id()),
+            _ => {
+                let Some((name, short_name)) = glued.parameter_names(index as usize) else {
+                    return false;
+                };
+                if kind == PF_LABEL_SHORT_NAME {
+                    short_name
+                } else {
+                    name
+                }
+            }
         };
         // SAFETY: the caller passes `capacity` writable bytes.
-        unsafe { write(text, buffer, capacity) }
+        unsafe { write(&text, buffer, capacity) }
     })
 }
 

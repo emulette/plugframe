@@ -17,16 +17,18 @@ fn step_count(parameter: &Parameter) -> i32 {
     i32::try_from(parameter.step_count()).map_or(i32::MAX - 1, |steps| steps.min(i32::MAX - 1))
 }
 
-/// Fills `info` with the parameter `parameter` at `index` of `parameters`, in the unit of its group.
+/// Fills `info` with the parameter `parameter` at `index` of `parameters`, in the unit of its group, titled with
+/// `names`, its name and its short name as the host shows them now.
 pub(crate) fn info(
     parameters: &Parameters,
     index: usize,
     parameter: &Parameter,
+    names: (&str, &str),
     info: &mut ParameterInfo,
 ) {
     info.id = parameter.numeric_id();
-    strings::copy_utf16(parameter.name(), &mut info.title);
-    strings::copy_utf16(parameter.short_name(), &mut info.shortTitle);
+    strings::copy_utf16(names.0, &mut info.title);
+    strings::copy_utf16(names.1, &mut info.shortTitle);
     strings::copy_utf16(parameter.unit(), &mut info.units);
     info.stepCount = step_count(parameter);
     info.defaultNormalizedValue = parameter.default_normalized();

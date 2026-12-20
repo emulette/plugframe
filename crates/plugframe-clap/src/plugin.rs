@@ -17,7 +17,7 @@ use clack_extensions::configurable_audio_ports::PluginConfigurableAudioPorts;
 use clack_extensions::gui::PluginGui;
 use clack_extensions::latency::{HostLatency, PluginLatency, PluginLatencyImpl};
 use clack_extensions::note_ports::PluginNotePorts;
-use clack_extensions::params::{HostParams, PluginParams};
+use clack_extensions::params::{HostParams, ParamRescanFlags, PluginParams};
 use clack_extensions::preset_discovery::PluginPresetLoad;
 use clack_extensions::remote_controls::PluginRemoteControls;
 use clack_extensions::render::{PluginRender, PluginRenderImpl, RenderMode};
@@ -262,8 +262,8 @@ pub struct MainThread<'a, P: ClapPlugin> {
 impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P> {
     /// The host's call on its main thread, which a notice of the plugin's, an edit through its `ParameterEdits` or a
     /// change of a parameter that changes the latency asked for: the plugin's edits are queued for the host, as the
-    /// editor's are, an active plugin whose latency changed asks to be restarted, and the host marks a changed state as
-    /// not saved.
+    /// editor's are, an active plugin whose latency changed asks to be restarted, the host marks a changed state as
+    /// not saved, and rescans the parameters' info for new names.
     fn on_main_thread(&self) {
         let notices = self.shared.instance.take_notices();
         if self.shared.edits.room_to_tell() {
@@ -279,6 +279,11 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
             && let Some(state) = &self.state
         {
             state.mark_dirty(&self.host);
+        }
+        if notices.contains(Notice::ParameterNames)
+            && let Some(params) = &self.params
+        {
+            params.rescan(&self.host, ParamRescanFlags::INFO);
         }
     }
 }

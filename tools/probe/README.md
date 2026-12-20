@@ -13,10 +13,11 @@ both channels), delayed by the lookahead and not changed by the gain; a frequenc
 a logarithmic range finer than a control surface's knob steps; Fine Steps, 4,097 whole values, more than a control
 surface takes; a Threshold that changes nothing of the sound either, a level along a taper of segments, −∞ at its least
 and Auto at its most; a Drive that changes nothing of the sound, whose text reads Drive Kind, "+6.0 dB" of gain or "6.0
-dB less"; an Echo that repeats the output 50 ms later at half its level, which is its tail; a Measure that stands for a
-measurement the processor makes, adding 32 samples to the latency and telling the host so from the audio thread; an
-Offline Wait that has each processor's first offline block wait 3 seconds before it is processed, as a plugin waiting
-for its worker would; each parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps, Threshold,
+dB less", and whose name follows it, Reduction for reduction, which the processor tells the host of; an Echo that
+repeats the output 50 ms later at half its level, which is its tail; a Measure that stands for a measurement the
+processor makes, adding 32 samples to the latency and telling the host so from the audio thread; an Offline Wait that
+has each processor's first offline block wait 3 seconds before it is processed, as a plugin waiting for its worker
+would; each parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps, Threshold,
 Drive Kind, Drive and Offline Wait, which share one, and Lookahead and Low Latency, which share Timing; factory presets,
 one AudioSuite plugin that both processes the clips and notes each clip's peak, an editor with zoom, resize limits and
 presets, and a panel of what the instance last saw: the track the host told, the kind of the last state taken back, the
@@ -69,7 +70,8 @@ Every host:
   Auto, which CLAP and AAX hosts show without dB.
 - Drive: with Drive Kind at Gain the host shows Drive as "+6.0 dB" and at Reduction as "6.0 dB less", typing either
   sets it; after Drive Kind changes the host may keep the old text until Drive itself changes, as plugframe tells it
-  nothing.
+  nothing. With Drive Kind at Reduction, once the probe has processed a block, the host's automation lanes and
+  parameter lists name Drive Reduction, and Drive again at Gain.
 - Key: route a track to the probe's sidechain (REAPER: the key's pins, after as many as the track has channels, 3 and 4
   on a stereo track; Logic: the Side Chain menu; Pro Tools: the key input, mono) and set Key to Listen: the output is
   that track, delayed by the lookahead, and the panel shows "Key: mono" or "Key: stereo"; with no key routed Listen is

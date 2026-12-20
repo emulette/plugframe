@@ -135,6 +135,25 @@ impl<P: Plugin> Instance<P> {
         self.notifier.take()
     }
 
+    /// The name and the short name hosts show for the parameter at `index`: the one the plugin gives
+    /// (`Plugin::parameter_name`) for both, or the parameter's own; `None` for an index past the parameters.
+    /// plugframe's bypass keeps its own. Where the format asks for a parameter's info.
+    pub fn parameter_names(&self, index: usize) -> Option<(Cow<'_, str>, Cow<'_, str>)> {
+        let parameter = self.parameters.info(index)?;
+        let given = if index < P::PARAMETERS.len() {
+            self.plugin.parameter_name(index, &self.parameters)
+        } else {
+            None
+        };
+        Some(match given {
+            Some(name) => (Cow::Owned(name.clone()), Cow::Owned(name)),
+            None => (
+                Cow::Borrowed(parameter.name()),
+                Cow::Borrowed(parameter.short_name()),
+            ),
+        })
+    }
+
     /// On the host's main thread, where the format adapter takes the notices (`take_notices`), as its timer fires or
     /// the host calls it back after `wake_on_notice`'s wake: tells `host`, the `HostEdits` the adapter gives the
     /// instance's editor, what the plugin's `ParameterEdits` did since the last time. For each parameter changed it
@@ -644,6 +663,62 @@ mod tests {
         }
         done.store(true, Ordering::Relaxed);
         toggling.join().expect(errors::TEST_PANICS);
+    }
+
+    const SHORTENED: [Parameter; 1] =
+        [
+            Parameter::new("lookahead", "Lookahead", Range::Choice(&["Off", "On"]), 0.0)
+                .with_short_name("Look"),
+        ];
+
+    /// Its lookahead named for how late it is while it is on.
+    struct Named;
+
+    impl Plugin for Named {
+        const NAME: &'static str = "Named";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &SHORTENED;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Named
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn parameter_name(&self, index: usize, parameters: &Parameters) -> Option<String> {
+            assert!(index < SHORTENED.len(), "{}", errors::TEST_PANICS);
+            (parameters.plain(index) > 0.0).then(|| "64 Late".to_owned())
+        }
+    }
+
+    #[test]
+    fn a_name_the_plugin_gives_takes_the_place_of_the_name_and_the_short_name() {
+        let instance = Instance::<Named>::new();
+        let names = |index| {
+            instance
+                .parameter_names(index)
+                .map(|(name, short)| (name.into_owned(), short.into_owned()))
+        };
+        assert_eq!(names(0), Some(("Lookahead".to_owned(), "Look".to_owned())));
+        instance.parameters.set_plain(0usize, 1.0);
+        assert_eq!(names(0), Some(("64 Late".to_owned(), "64 Late".to_owned())));
+        let bypass = instance.parameters.bypass_index();
+        let own = instance
+            .parameters
+            .info(bypass)
+            .expect(errors::TEST_PANICS)
+            .name()
+            .to_owned();
+        assert_eq!(names(bypass).map(|(name, _)| name), Some(own));
+        assert_eq!(names(bypass + 1), None);
     }
 
     /// A lookahead that takes back no state of its own.

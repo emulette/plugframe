@@ -2,13 +2,13 @@
 
 use plugframe::{Parameter, Plugin};
 use plugframe_probe::{
-    DRIVE, DRIVE_KIND, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN, LOOKAHEAD,
-    LOW_LATENCY, MEASURE, MEASURED_SAMPLES, Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS,
-    SeenRecord, THRESHOLD, echo_samples,
+    DRIVE, DRIVE_KIND, DRIVE_REDUCTION, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN,
+    LOOKAHEAD, LOW_LATENCY, MEASURE, MEASURED_SAMPLES, Probe, RAMP_SECONDS, SEEN_MARK, SOLO,
+    SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
 };
 
 use plugframe_test_host::errors;
-use plugframe_test_host::plughost::{self, Layout};
+use plugframe_test_host::plughost::{self, Layout, ParameterEvent};
 use plugframe_test_host::{
     BLOCK, Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, eventually, skip, state,
 };
@@ -966,6 +966,45 @@ pub fn a_text_that_reads_another_parameter_follows_it_in_every_format(format: Fo
         .expect(errors::PARAMETER_TEXT);
     plugin.set(kind, reduction);
     assert_eq!(text(&mut plugin), "6.0 dB less");
+}
+
+pub fn a_name_that_reads_another_parameter_reaches_the_host_as_it_changes(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let drive = u64::from(parameter(DRIVE).numeric_id());
+    let kind = parameter(DRIVE_KIND).numeric_id();
+    let name = |plugin: &mut Hosted| {
+        plugin
+            .chain
+            .parameters(0)
+            .expect(errors::PLUGIN_LOADS)
+            .into_iter()
+            .find(|(info, _)| info.id == drive)
+            .map(|(info, _)| info.title)
+            .expect(errors::PARAMETER_LISTED)
+    };
+    assert_eq!(name(&mut plugin), parameter(DRIVE).name());
+    // What the plugin told as it loaded, left out.
+    let _ = plugin
+        .chain
+        .take_parameter_events(0)
+        .expect(errors::EVENTS_READ);
+    let reduction = plugin
+        .chain
+        .parameter_to_normalized(0, u64::from(kind), 1.0)
+        .expect(errors::PARAMETER_TEXT);
+    plugin.set(kind, reduction);
+    // The processor sees Drive Kind change as it processes, and tells the host, which hears of it on its main thread.
+    plugin.play(&[0.0; BLOCK]);
+    eventually("the host is told the names changed", || {
+        plugin
+            .chain
+            .take_parameter_events(0)
+            .expect(errors::EVENTS_READ)
+            .events
+            .contains(&ParameterEvent::MetadataChanged)
+            .then_some(())
+    });
+    assert_eq!(name(&mut plugin), DRIVE_REDUCTION);
 }
 
 pub fn a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value(format: Format) {

@@ -110,7 +110,10 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
     fn get_info(&self, param_index: u32, info: &mut ParamInfoWriter) {
         let parameters = &self.shared.instance.parameters;
         let index = param_index as usize;
-        let Some(parameter) = parameters.info(index) else {
+        let (Some(parameter), Some((name, _))) = (
+            parameters.info(index),
+            self.shared.instance.parameter_names(index),
+        ) else {
             return;
         };
         let mut flags = ParamInfoFlags::empty();
@@ -134,7 +137,7 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
             id: ClapId::new(parameter.numeric_id()),
             flags,
             cookie: Cookie::empty(),
-            name: text::fitting(parameter.name(), text::NAME_BYTES).as_bytes(),
+            name: text::fitting(&name, text::NAME_BYTES).as_bytes(),
             module: text::fitting(parameter.group(), text::PATH_BYTES).as_bytes(),
             min_value: min,
             max_value: max,

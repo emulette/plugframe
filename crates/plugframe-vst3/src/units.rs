@@ -212,7 +212,9 @@ mod tests {
         let mut info: ParameterInfo = unsafe { std::mem::zeroed() };
         let parameter_units: Vec<UnitID> = (0..parameters.count())
             .filter_map(|index| {
-                parameters::info(&parameters, index, parameters.info(index)?, &mut info);
+                let parameter = parameters.info(index)?;
+                let names = (parameter.name(), parameter.short_name());
+                parameters::info(&parameters, index, parameter, names, &mut info);
                 Some(info.unitId)
             })
             .collect();

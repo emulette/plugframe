@@ -15,7 +15,8 @@
 //! processor adds to the latency and tells the host so, as a plugin whose own state sets its latency does. Fine Steps
 //! has 4,096 steps over 4,097 values, more than a control surface takes. Threshold, which changes nothing of the sound
 //! either, is a level along a taper of segments, −∞ at its least and Auto at its most. Drive, which changes nothing of
-//! the sound, reads as decibels of gain or of reduction as Drive Kind says, a text that reads another parameter. Its
+//! the sound, reads as decibels of gain or of reduction as Drive Kind says, a text that reads another parameter, and is
+//! named Reduction for reduction, a name that follows another parameter, which the processor tells the host of. Its
 //! stereo Send, an auxiliary output, carries its stereo Return, an auxiliary input, where the host gives one, and the
 //! main input otherwise, a mono input on both channels, each delayed by the lookahead and not changed by the gain. An
 //! AAX instance keeps its context outside the editor on the main thread, through which its analysis, as a run of clips
@@ -276,10 +277,13 @@ pub const THRESHOLD: Param<f64> = Param::new(&PARAMETERS, 9);
 /// While on, the lookahead adds no latency: the switch a VST3 host finds by its function, `LowLatencyMode`, and turns on
 /// while it records with delay compensation constrained.
 pub const LOW_LATENCY: Param<bool> = Param::new(&PARAMETERS, 10);
-/// Whether Drive reads as gain or as reduction: it changes nothing of the sound, only Drive's text.
+/// Whether Drive reads as gain or as reduction: it changes nothing of the sound, only Drive's text and its name.
 pub const DRIVE_KIND: Param<usize> = Param::new(&PARAMETERS, 11);
-/// A level whose text follows Drive Kind, which changes nothing of the sound either.
+/// A level whose text and name follow Drive Kind, which changes nothing of the sound either: named Drive for gain and
+/// `DRIVE_REDUCTION` for reduction.
 pub const DRIVE: Param<f64> = Param::new(&PARAMETERS, 12);
+/// Drive's name while Drive Kind is Reduction.
+pub const DRIVE_REDUCTION: &str = "Reduction";
 /// While on, a processor's first offline block waits `OFFLINE_WAIT_SECONDS` before it is processed, as a plugin that
 /// waits for its worker before it processes an offline render: for a host's handling of a long offline block.
 pub const OFFLINE_WAIT: Param<bool> = Param::new(&PARAMETERS, 13);
@@ -445,9 +449,16 @@ impl Plugin for Probe {
             output_peak: 0.0,
             measured: Arc::clone(&self.measured),
             notifier: self.notifier.get().cloned(),
+            drive_kind: parameters.value(DRIVE_KIND),
             scanned: None,
             waited: false,
         })
+    }
+
+    /// Drive's name follows Drive Kind, which the processor tells the host of as it sees it change.
+    fn parameter_name(&self, index: usize, parameters: &Parameters) -> Option<String> {
+        (index == DRIVE.index() && parameters.value(DRIVE_KIND) != 0)
+            .then(|| DRIVE_REDUCTION.to_owned())
     }
 
     fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
@@ -619,6 +630,8 @@ pub struct GainProcessor {
     /// The latency measured beside the lookahead's, which Measure sets.
     measured: Arc<AtomicU32>,
     notifier: Option<HostNotifier>,
+    /// Drive Kind as the processor last saw it, which names Drive.
+    drive_kind: usize,
     /// The frames of the clip an AudioSuite render scanned and its peak, until the render's first block logs them.
     scanned: Option<(usize, f32)>,
     /// Offline Wait had an offline block of this processor wait.
@@ -651,6 +664,13 @@ impl Processor for GainProcessor {
             && let Some(notifier) = &self.notifier
         {
             notifier.notify(Notice::Latency);
+        }
+        let drive_kind = block.value(DRIVE_KIND);
+        if drive_kind != self.drive_kind {
+            self.drive_kind = drive_kind;
+            if let Some(notifier) = &self.notifier {
+                notifier.notify(Notice::ParameterNames);
+            }
         }
         let echo = block.value(ECHO);
         let echo_slots = self.echoes.first().map_or(1, Vec::len);
