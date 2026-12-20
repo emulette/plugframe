@@ -596,6 +596,7 @@ fn silence_channels(channels: &mut [&mut [f32]]) {
 mod tests {
     use super::*;
     use crate::block::Block;
+    use crate::event::{Message, Note};
     use crate::parameter::Parameter;
     use std::sync::{Arc, Mutex};
 
@@ -690,6 +691,54 @@ mod tests {
             ProcessMode::Realtime,
         );
         assert_eq!(samples, [9.0; 8], "once free, the block is processed");
+    }
+
+    /// Sends on each event it takes.
+    struct Sending;
+
+    impl Processor for Sending {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let events = block.events();
+            for event in events {
+                block.send(event);
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn a_processor_put_in_place_of_another_first_ends_the_notes_it_left_playing() {
+        let parameters = Parameters::new(&LIST);
+        let sending =
+            || Bypassable::new(Sending, 0, 0, 0, 8, 48_000.0, false).with_events(true, true);
+        let slot = AudioSlot::default();
+        slot.set(Some(sending()));
+        let play = |events: &[Event<'static>]| {
+            for &event in events {
+                assert!(slot.push_event(event));
+            }
+            slot.process_frames(
+                4,
+                &mut [],
+                &parameters,
+                Transport::default(),
+                ProcessMode::Realtime,
+            );
+            slot.output_events(|sent| {
+                sent.iter()
+                    .filter_map(|event| match event.message {
+                        Message::NoteOn(note) => Some((event.offset, true, note.key)),
+                        Message::NoteOff(note) => Some((event.offset, false, note.key)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let note_on = Event::new(1, Message::NoteOn(Note::new(0, 60, 1.0)));
+        assert_eq!(play(&[note_on]), [(1, true, 60)]);
+        slot.replace(sending());
+        assert_eq!(play(&[]), [(0, false, 60)]);
     }
 
     #[test]
