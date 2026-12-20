@@ -289,7 +289,10 @@ file and carries none, so ship the notices beside it. An Audio Unit also carries
 editor carries egui's fonts unless `plugframe-ui`'s `default-fonts` feature is off: Ubuntu Light (Ubuntu Font Licence
 1.0), Hack (MIT, and the Bitstream Vera License for the glyphs it takes from Bitstream Vera) and egui's icons, a subset
 of emoji-icon-font (MIT); with egui's `monochrome_emoji_fonts` feature on, also Noto Emoji (SIL Open Font License 1.1)
-and the whole of emoji-icon-font. `cargo plugframe aax` adds the AAX SDK's notice itself.
+and the whole of emoji-icon-font. On macOS an editor also carries the AccessKit macOS adapter that `plugframe-ui` has
+a copy of (MIT or Apache-2.0), part of it derived from Chromium (a BSD-style license): a tool that gathers notices from
+your dependencies lists `plugframe-ui`'s license alone, so add the copy's, which `plugframe-ui`'s package carries in
+`src/macos/accesskit/`. `cargo plugframe aax` adds the AAX SDK's notice itself.
 
 ## Contributing
 

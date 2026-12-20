@@ -34,6 +34,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - cargo-plugframe: `au` builds a package without a `description`, which Cargo has optional, with the plugin's name as the AU's description, where CMake stopped for the description it lacked.
 - cargo-plugframe: `validate-au` removes the copy it installs in `~/Library/Audio/Plug-Ins/Components` when recoding or signing it fails, where the copy stayed, with the release's codes if recoding had not happened, for hosts to find in place of the release.
 - cargo-plugframe: a `[package.metadata.plugframe]` `name` that is not a file name on every system, with a path separator, `..` or a character Windows refuses, is refused with an error saying so. The bundles' paths join it, so such a name failed later with an unclear error, and an absolute one had the build remove a folder of that path outside `target/bundles`.
+- The README's third-party notices name the AccessKit macOS adapter that `plugframe-ui` has a copy of, and the Chromium license part of it carries, which a tool that gathers notices from the dependencies leaves out.
 - Each published crate, `plugframe`, `plugframe-clap`, `plugframe-vst3`, `plugframe-glue`, `plugframe-ui` and `cargo-plugframe`, carries the texts of the MIT and Apache-2.0 licenses it is offered under, which its package on crates.io lacked.
 
 ## [0.3.5] - 2026-12-20
