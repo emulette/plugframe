@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Each published crate, `plugframe`, `plugframe-clap`, `plugframe-vst3`, `plugframe-glue`, `plugframe-ui` and `cargo-plugframe`, carries the texts of the MIT and Apache-2.0 licenses it is offered under, which its package on crates.io lacked.
+
 ## [0.3.5] - 2026-12-20
 
 ### Added
