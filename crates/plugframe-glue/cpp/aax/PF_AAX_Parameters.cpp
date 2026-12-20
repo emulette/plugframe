@@ -389,6 +389,20 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 		plugframe_set_role(mPlugin, PF_ROLE_AUDIOSUITE);
 		mTellsLatency = false;
 	}
+	// The data model may run ahead of the audio by a whole host buffer. Register only inserts
+	// whose control set fits alongside bypass in the SDK queue. AudioSuite reads its controls directly.
+	if (mTellsLatency && mIds.size() <= mSynchronized.size())
+	{
+		for (size_t index = 0; index < mIds.size(); ++index)
+		{
+			const AAX_IParameter* const parameter = mParameterManager.GetParameterByID(mIds[index].c_str());
+			if (parameter && parameter->Automatable())
+			{
+				AddSynchronizedParameter(*parameter);
+				mSynchronized[index] = true;
+			}
+		}
+	}
 	plugframe_host_connected(mPlugin);
 	AAX_EStemFormat inputStem = AAX_eStemFormat_Mono;
 	AAX_EStemFormat outputStem = AAX_eStemFormat_Mono;
@@ -466,6 +480,9 @@ AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParam
 	if (AAX::IsParameterIDEqual(iParameterID, cDefaultMasterBypassID))
 		return result;
 	const int index = IndexOf(iParameterID);
+	// Publishing here would change the preceding audio before RenderAudio receives the switch.
+	if (index >= 0 && static_cast<size_t>(index) < mSynchronized.size() && mSynchronized[index] && !mRendersClips)
+		return result;
 	// A change of the latency reaches the processing once the host has taken it. An AudioSuite plugin tells the host no
 	// latency: it aligns each clip it renders by itself, at the latency it has as the clip starts.
 	if (index >= 0 && plugframe_set_normalized(mPlugin, static_cast<uint32_t>(index), iValue, mTellsLatency))
@@ -552,13 +569,35 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
                                     const TParamValPair* inSynchronizedParamValues[],
                                     int32_t inNumSynchronizedParamValues)
 {
-	// The bypass's changes since the last buffer, in order: the last is this buffer's.
+	// Parameter snapshots since the last buffer, in order. The model can already hold a later value.
 	for (int32_t index = 0; index < inNumSynchronizedParamValues; index++)
 	{
 		bool bypassed = false;
 		const TParamValPair* const change = inSynchronizedParamValues[index];
-		if (AAX::IsParameterIDEqual(change->first, cDefaultMasterBypassID) && change->second->GetValueAsBool(&bypassed))
-			plugframe_set_bypass(mPlugin, bypassed);
+		if (AAX::IsParameterIDEqual(change->first, cDefaultMasterBypassID))
+		{
+			if (change->second->GetValueAsBool(&bypassed))
+				plugframe_set_bypass(mPlugin, bypassed);
+			continue;
+		}
+		const int slot = IndexOf(change->first);
+		if (slot < 0 || mRendersClips)
+			continue;
+		const auto parameter = static_cast<uint32_t>(slot);
+		// MakeParameter uses plain floats for continuous controls, integers for steps and bools for switches.
+		// Keep the editor's exact value when the host echoes it at its own precision.
+		float continuous = 0;
+		int32_t step = 0;
+		bool toggle = false;
+		if (change->second->GetValueAsFloat(&continuous))
+		{
+			if (continuous != static_cast<float>(plugframe_parameter_value(mPlugin, parameter)))
+				plugframe_set_parameter_at(mPlugin, parameter, continuous, 0);
+		}
+		else if (change->second->GetValueAsInt32(&step))
+			plugframe_set_parameter_at(mPlugin, parameter, step, 0);
+		else if (change->second->GetValueAsBool(&toggle))
+			plugframe_set_parameter_at(mPlugin, parameter, toggle ? 1.0 : 0.0, 0);
 	}
 	PfTransport transport{};
 	const AAX_ITransport* const host = ioRenderInfo->mTransportNode->GetTransport();

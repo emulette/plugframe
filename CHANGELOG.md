@@ -9,6 +9,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- AAX inserts with up to 31 controls receive automation with the corresponding audio. A change could reach the previous buffer when the host prepared automation ahead of rendering.
 - On AAX audio inserts the bypass crossfade follows the sound at the automation point. Effects with latency could switch early by their full delay.
 
 - On macOS, `cargo plugframe aax` sets the minimum system version in `Info.plist` to the version the AAX binary requires. The SDK's template could declare an older version.
