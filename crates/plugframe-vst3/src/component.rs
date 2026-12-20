@@ -11,7 +11,7 @@
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plugframe::panics;
 use plugframe::wrapper::{
@@ -325,7 +325,7 @@ impl<P: Vst3Plugin> Shared<P> {
     /// does, and would then compensate for a latency the processor does not have. One that cannot be made leaves the
     /// processor and the latency as they are.
     fn update_latency(&self) -> bool {
-        let active = self.active.lock().expect(errors::ACTIVE_LOCK);
+        let active = self.active_lock();
         if !*active {
             return self.instance.update_latency();
         }
@@ -338,6 +338,13 @@ impl<P: Vst3Plugin> Shared<P> {
         };
         self.audio.hand_over(made);
         self.instance.latency() != told
+    }
+
+    /// Whether processing is on, held while it is turned on or off or a processor is handed over. A plugin's panic
+    /// while it is held, as it makes or drops a processor, poisons it; the flag is off before a processor goes and on
+    /// only once one is in place, so it is still true, and the host's next call goes on from it.
+    fn active_lock(&self) -> MutexGuard<'_, bool> {
+        self.active.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The processor for the processing set up; none where the plugin could not make one.
@@ -355,7 +362,7 @@ impl<P: Vst3Plugin> Shared<P> {
     /// process call running now has returned; whether it could be made. Without one, the audio thread processes
     /// nothing.
     fn set_active(&self, active: bool) -> bool {
-        let mut is_active = self.active.lock().expect(errors::ACTIVE_LOCK);
+        let mut is_active = self.active_lock();
         *is_active = false;
         self.audio.set(None);
         if !active {

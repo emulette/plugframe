@@ -655,8 +655,13 @@ impl<P: Vst3Plugin> IProcessContextRequirementsTrait for Component<P> {
 mod tests {
     use vst3::Steinberg::Vst::{IComponentTrait, IoModes_};
 
+    use std::sync::atomic::AtomicBool;
+
+    use plugframe::{Parameter, Parameters, Plugin, PluginError, Setup};
+
     use super::*;
-    use crate::stream::tests::Kinds;
+    use crate::errors;
+    use crate::stream::tests::{Kinds, Passing};
 
     /// Each speaker of plugframe's layouts as a VST3 speaker bit.
     const SPEAKER_BITS: [(vst3::Steinberg::Vst::Speaker, plugframe::Speaker); 42] = {
@@ -760,6 +765,59 @@ mod tests {
             Some(false),
             "the advanced mode is real time"
         );
+    }
+
+    /// Panics as it makes a processor while `PANICS` is set.
+    struct PanicsOnce;
+
+    static PANICS: AtomicBool = AtomicBool::new(false);
+
+    impl Plugin for PanicsOnce {
+        const NAME: &'static str = "Panics once";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        type Processor = Passing;
+
+        fn new() -> Self {
+            PanicsOnce
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            assert!(
+                !PANICS.swap(false, Ordering::Relaxed),
+                "{}",
+                errors::TEST_PANICS_ONCE
+            );
+            Ok(Passing)
+        }
+    }
+
+    impl Vst3Plugin for PanicsOnce {
+        const CLASS_ID: [u32; 4] = [9, 10, 11, 12];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    #[test]
+    fn processing_turns_on_after_a_plugin_panicked_turning_it_on() {
+        let component = Component::<PanicsOnce>::new();
+        let mut setup = ProcessSetup {
+            processMode: enums::as_i32(ProcessModes_::kRealtime),
+            symbolicSampleSize: enums::as_i32(SymbolicSampleSizes_::kSample32),
+            maxSamplesPerBlock: 64,
+            sampleRate: 48_000.0,
+        };
+        // SAFETY: the setup lives for the call.
+        assert_eq!(unsafe { component.setupProcessing(&mut setup) }, kResultOk);
+        PANICS.store(true, Ordering::Relaxed);
+        // SAFETY: a plain call on a component that is set up.
+        assert_eq!(unsafe { component.setActive(1) }, kInternalError);
+        // SAFETY: as above.
+        assert_eq!(unsafe { component.setActive(1) }, kResultOk);
     }
 
     #[test]
