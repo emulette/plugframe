@@ -20,6 +20,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - CLAP: a parameter's name, group and value text, an auxiliary bus's name and a remote controls page's names that are longer than the host's buffer are cut before the character that does not fit, where they could be cut inside it and reach the host as invalid UTF-8.
 - VST3 and CLAP: a host's state stream longer than any state plugframe saves, 2 GiB in VST3 and 8 GiB in CLAP, is refused as it is read, where it was read whole into memory however long it was.
 - VST3: a plugin that panics making or dropping a processor leaves the component able to turn processing on again, restore a state and update its latency, where every such call after failed.
+- VST3: an editor rectangle whose sides are further apart than `i32` reaches, or a size that would place them so, is taken at its ends, where the arithmetic overflowed.
 - Each published crate, `plugframe`, `plugframe-clap`, `plugframe-vst3`, `plugframe-glue`, `plugframe-ui` and `cargo-plugframe`, carries the texts of the MIT and Apache-2.0 licenses it is offered under, which its package on crates.io lacked.
 
 ## [0.3.5] - 2026-12-20

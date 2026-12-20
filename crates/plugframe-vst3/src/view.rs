@@ -56,19 +56,33 @@ impl Size {
         }
     }
 
+    /// The rectangle of this size at the origin.
     fn rect(self) -> ViewRect {
-        ViewRect {
+        let mut rect = ViewRect {
             left: 0,
             top: 0,
-            right: self.width as i32,
-            bottom: self.height as i32,
-        }
+            right: 0,
+            bottom: 0,
+        };
+        self.reach_from(&mut rect);
+        rect
     }
 
+    /// Sets `rect`'s right and bottom so that it is this size from its left and top, as far as `i32` reaches.
+    fn reach_from(self, rect: &mut ViewRect) {
+        let length = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
+        rect.right = rect.left.saturating_add(length(self.width));
+        rect.bottom = rect.top.saturating_add(length(self.height));
+    }
+
+    /// The size of the host's `rect`, the most a `u32` holds where its sides are as far apart as `i32` reaches, and
+    /// nothing where they are the wrong way round.
     fn from_rect(rect: &ViewRect) -> Self {
+        let length =
+            |from: i32, to: i32| u32::try_from(i64::from(to) - i64::from(from)).unwrap_or(0);
         Self {
-            width: (rect.right - rect.left).max(0) as u32,
-            height: (rect.bottom - rect.top).max(0) as u32,
+            width: length(rect.left, rect.right),
+            height: length(rect.top, rect.bottom),
         }
     }
 
@@ -281,8 +295,7 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
             let (width, height) = Size::from_rect(rect).logical(scale);
             let (width, height) = limits.constrain(width, height);
             let size = Size::from_logical(width, height, scale);
-            rect.right = rect.left + size.width as i32;
-            rect.bottom = rect.top + size.height as i32;
+            size.reach_from(rect);
             kResultOk
         })
     }
@@ -366,5 +379,32 @@ impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
 
     fn preset_applied(&self, preset: &Preset) {
         self.shared.preset_applied(preset);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rect_at_the_ends_of_the_range_has_its_size_without_overflowing() {
+        let rect = ViewRect {
+            left: i32::MIN,
+            top: -1,
+            right: i32::MAX,
+            bottom: -2,
+        };
+        let size = Size::from_rect(&rect);
+        assert_eq!((size.width, size.height), (u32::MAX, 0));
+        let mut rect = ViewRect {
+            left: i32::MAX - 1,
+            top: 10,
+            right: 0,
+            bottom: 0,
+        };
+        size.reach_from(&mut rect);
+        assert_eq!((rect.right, rect.bottom), (i32::MAX, 10));
+        let rect = size.rect();
+        assert_eq!((rect.left, rect.right), (0, i32::MAX));
     }
 }
