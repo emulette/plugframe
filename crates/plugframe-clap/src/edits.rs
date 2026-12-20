@@ -20,7 +20,9 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::errors;
 
-/// The room for the editor's edits between two calls that send them, beside one telling of the plugin's.
+/// The room for the editor's edits between two calls that send them, beside one telling of the plugin's. Chosen past
+/// what an editor makes between two of the host's calls, which come at each block or flush: a drag's value in each
+/// frame, or a begin, a value and an end for each of some 340 parameters, as a preset the editor loads sets them.
 const CAPACITY: usize = 1024;
 
 /// One edit, by the parameter's numeric id.

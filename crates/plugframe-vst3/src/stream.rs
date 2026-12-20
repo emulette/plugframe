@@ -43,6 +43,8 @@ pub(super) fn kind(stream: ComRef<'_, IBStream>) -> StateKind {
     }
 }
 
+/// How much of the host's stream one read asks for: few reads for a state of megabytes, in a buffer small enough to make
+/// once for each state read.
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 
 /// The most bytes a state read takes: what `write_all` writes at most, past which a stream holds no state plugframe

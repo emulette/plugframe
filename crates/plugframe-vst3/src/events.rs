@@ -31,7 +31,9 @@ use crate::expressions::{self, expression_value, normalized};
 use crate::midi;
 use crate::parameters;
 
-/// The most notes with ids kept at once; past it, the note kept longest is forgotten.
+/// The most notes with ids kept at once; past it, the note kept longest is forgotten. Chosen well past the notes a
+/// performance holds at once, all 128 keys of several channels, so that what is forgotten is a note whose end the host
+/// never sent; each takes 6 bytes, kept from the processor's start so that the audio thread does not allocate.
 const KEPT_NOTES: usize = 1024;
 
 /// What the processor's side keeps between the host's events: room for the controllers' events of a call, made before
