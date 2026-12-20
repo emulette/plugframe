@@ -22,9 +22,9 @@ pub fn ring<H: Copy + Default>(
     frames: usize,
     max_frames: usize,
 ) -> (Writer<H>, Reader<H>) {
-    let frames = frames.max(2 * max_frames).max(1);
+    let frames = frames.max(max_frames.saturating_mul(2)).max(1);
     let (mut headers_in, mut headers_out) = RingBuffer::new(frames / MIN_AVERAGE_FRAMES + 1);
-    let (mut samples_in, mut samples_out) = RingBuffer::new(frames * channels.max(1));
+    let (mut samples_in, mut samples_out) = RingBuffer::new(frames.saturating_mul(channels.max(1)));
     write_through(&mut headers_in, &mut headers_out, (H::default(), 0));
     write_through(&mut samples_in, &mut samples_out, 0.0);
     (

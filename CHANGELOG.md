@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - An editor that sets a parameter to the value it has from the instance's `ParameterEdits`, before the host was told that value, tells the host the value. The host was told nothing and went on with the value before.
 - A plugin whose continuous parameter range has an end that is not finite, or a skewed one an infinite factor, no longer builds, as one whose range cannot map its values does: its values were not numbers.
+- A host that gives a most frames per block past 65,536, as a VST3 host may up to `i32::MAX`, has the processor's blocks split at 65,536 frames, which `Setup::max_frames` gives. plugframe allocated buffers as long as the host's most, which could take gigabytes, and a failed allocation stopped the host.
 - Each published crate, `plugframe`, `plugframe-clap`, `plugframe-vst3`, `plugframe-glue`, `plugframe-ui` and `cargo-plugframe`, carries the texts of the MIT and Apache-2.0 licenses it is offered under, which its package on crates.io lacked.
 
 ## [0.3.5] - 2026-12-20

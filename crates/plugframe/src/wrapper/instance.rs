@@ -23,6 +23,12 @@ use crate::state::{self, Saved, StateError};
 use crate::wrapper::setup::{Bus, Configured, Prepared, Processing};
 use crate::wrapper::shape;
 
+/// The most frames a processor's block has, whatever most a host gives: the buffers plugframe and the plugin size by
+/// it stay bounded where a host gives a most no block reaches, as a VST3 host may up to `i32::MAX`. 2^16 frames, 1.4
+/// seconds at 48 kHz, is above the buffer sizes hosts and audio devices offer, so that only such a host's blocks are
+/// split.
+pub(crate) const MAX_BLOCK_FRAMES: usize = 1 << 16;
+
 /// The processor the audio thread runs, with its host bypass.
 pub type Active<P> = Bypassable<<P as Plugin>::Processor>;
 
@@ -223,7 +229,13 @@ impl<P: Plugin> Instance<P> {
     }
 
     /// Notes what the host set processing up with, and the latency it gives, which hosts ask for before activating.
+    /// The most frames of a block are those of the host's blocks, at most `MAX_BLOCK_FRAMES`: a longer block is
+    /// processed in parts.
     pub fn set_up(&self, processing: Processing) {
+        let processing = Processing {
+            max_frames: processing.max_frames.clamp(1, MAX_BLOCK_FRAMES),
+            ..processing
+        };
         self.configured
             .change(|prepared| prepared.processing = Some(processing));
         self.update_latency();
@@ -733,6 +745,19 @@ mod tests {
         instance.take_edits(&host);
         assert!(host.take().is_empty(), "nor is it after the editor's");
         assert_eq!(instance.parameters.normalized(0usize), 0.0);
+    }
+
+    #[test]
+    fn a_host_s_most_frames_past_the_bound_are_bounded() {
+        let instance = Instance::<Lookahead>::new();
+        assert!(instance.set_layout(Layout::Mono));
+        instance.set_up(Processing {
+            sample_rate: 48_000.0,
+            max_frames: i32::MAX as usize,
+            mode: ProcessMode::Realtime,
+        });
+        let setup = instance.prepared().setup().map(|setup| setup.max_frames);
+        assert_eq!(setup, Some(MAX_BLOCK_FRAMES));
     }
 
     #[test]
