@@ -17,7 +17,7 @@
 //! size and the limits the zoom makes.
 //!
 //! In the host's view, keys go to the host, so that its shortcuts (the space bar) reach it with the editor open, except
-//! while a widget of the editor has the keyboard focus, a field typed in or a slider pressed, or the editor asks for
+//! while a widget of the editor has the keyboard focus, a field typed in or a slider dragged, or the editor asks for
 //! them with `Frame::take_keys`: then they go to egui. On Windows the window takes the keyboard from the host as the
 //! focus, or the asking, starts and gives it back as it ends, or as it has it without either, and the focus ends when
 //! the host takes the keyboard back. On macOS a field typed in takes the edit shortcuts with ⌘ before the host's menus

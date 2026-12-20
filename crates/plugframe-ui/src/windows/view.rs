@@ -4,7 +4,7 @@
 //!
 //! baseview takes every key sent to its window and passes none on, so a host's shortcuts (the space bar) reach it only
 //! while one of its own windows has the keyboard focus. The editor's window takes the focus when a widget of the editor
-//! takes it, a field typed in or a slider pressed, and gives it back to the host's window it is in when the widget lets
+//! takes it, a field typed in or a slider dragged, and gives it back to the host's window it is in when the widget lets
 //! it go, unless the user has moved it elsewhere already, and whenever it has it while no widget has it, as a host
 //! gives it as it is clicked.
 

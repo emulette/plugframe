@@ -108,7 +108,7 @@ fn along_taper(ui: &mut Ui, context: &EditorContext, index: usize) -> Response {
     }
     let response = ui.add(slider);
     if response.drag_started() {
-        // A slider takes no focus as it is pressed, which a keyboard's arrows and a screen reader's focus then miss.
+        // A slider takes no focus as it is pressed, which a screen reader's focus then misses while it is dragged.
         response.request_focus();
         context.begin(index);
     }
@@ -122,6 +122,9 @@ fn along_taper(ui: &mut Ui, context: &EditorContext, index: usize) -> Response {
         }
     }
     if response.drag_stopped() {
+        // Kept, the focus would keep the keyboard from the host, its transport's Space with it, until a click elsewhere
+        // in the editor or Esc; Tab gives a slider the keyboard for its arrows.
+        response.surrender_focus();
         context.end(index);
     }
     response
@@ -143,7 +146,7 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use egui::{Context, Event, Key, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
+    use egui::{Context, Event, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
     use plugframe::{NoHost, Parameters, Range};
 
     use super::*;
@@ -159,7 +162,7 @@ mod tests {
     )];
 
     #[test]
-    fn a_slider_pressed_takes_the_keyboard_and_its_arrows_move_it() {
+    fn a_slider_holds_the_keyboard_while_pressed_and_gives_it_back_as_it_is_released() {
         let context = EditorContext::new(Arc::new(Parameters::new(&LIST)), Rc::new(NoHost));
         let egui = Context::default();
         let slider = Cell::new(Rect::NOTHING);
@@ -184,20 +187,14 @@ mod tests {
         };
         run(Vec::new());
         run(vec![Event::PointerMoved(at()), press(true)]);
-        run(vec![press(false)]);
         assert!(
             egui.egui_wants_keyboard_input(),
-            "the slider has the keyboard"
+            "the slider pressed has the keyboard"
         );
-        let pressed = context.normalized(0_usize);
-        let key = |pressed| Event::Key {
-            key: Key::ArrowRight,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        };
-        run(vec![key(true), key(false)]);
-        assert!(context.normalized(0_usize) > pressed, "the arrow moved it");
+        run(vec![press(false)]);
+        assert!(
+            !egui.egui_wants_keyboard_input(),
+            "the slider released gave it back"
+        );
     }
 }

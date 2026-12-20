@@ -13,7 +13,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- plugframe-ui: a slider pressed takes the keyboard focus, so that its arrow keys move it and a screen reader follows it; in a host's view the keys then go to the editor, as they do while a field is typed in, until the focus leaves it. On macOS a slider with the focus leaves the edit shortcuts (⌘C, ⌘V) to the host's menus, which only a field typed in takes.
+- plugframe-ui: a slider takes the keyboard focus while it is dragged, so that a screen reader follows it, and gives it back as it is released, so that the host's shortcuts, its Space among them, reach the host again. On macOS a slider with the focus, as Tab gives it, leaves the edit shortcuts (⌘C, ⌘V) to the host's menus, which only a field typed in takes.
 
 ### Fixed
 
