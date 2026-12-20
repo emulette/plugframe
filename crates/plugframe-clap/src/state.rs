@@ -17,8 +17,8 @@ use crate::ClapPlugin;
 use crate::errors;
 use crate::plugin::MainThread;
 
-/// The most bytes a state read takes: a plugin's own part holds 4 GiB at most, and as much again leaves room for any
-/// parameter list's values. A stream longer than that holds no state plugframe saved, and would only take memory.
+/// The most bytes a state read takes: a plugin's own part holds 4 GiB less a byte at most, and as much again leaves room
+/// for any parameter list's values. A stream longer than that holds no state plugframe saved, and would only take memory.
 const STATE_BYTES_MAX: u64 = 2 * u32::MAX as u64;
 
 /// The bytes of `input` to its end; an error for more than `most`.
