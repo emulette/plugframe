@@ -1642,6 +1642,10 @@ private:
 		       static_cast<UInt32>(manufacturer) == description.componentManufacturer;
 	}
 
+	/// 2^32 and 2^63, the first floats past the range of uint32_t and int64_t, which a cast to them takes only below.
+	static constexpr float kUInt32Past = 4294967296.0F;
+	static constexpr Float64 kInt64Past = 9223372036854775808.0;
+
 	/// What the host callbacks say about the block being rendered: tempo and musical position, the bar and time
 	/// signature, and the transport. A host without a callback, or one whose callback fails, leaves its part unsaid: a
 	/// stopped transport with no position.
@@ -1671,7 +1675,8 @@ private:
 			{
 				transport.has_bar_start = true;
 				transport.bar_start = downBeat;
-				if (numerator >= 1.0F && denominator > 0)
+				// A float past an integer's range, or not finite, has no value as one: the cast would be undefined.
+				if (std::isfinite(numerator) && numerator >= 1.0F && numerator < kUInt32Past && denominator > 0)
 				{
 					transport.time_signature_numerator = static_cast<uint32_t>(numerator);
 					transport.time_signature_denominator = denominator;
@@ -1697,8 +1702,9 @@ private:
 		transport.playing = playing;
 		transport.recording = recording;
 		transport.looping = cycling;
-		transport.has_position = true;
-		transport.position = static_cast<int64_t>(sample);
+		transport.has_position = std::isfinite(sample) && sample >= -kInt64Past && sample < kInt64Past;
+		if (transport.has_position)
+			transport.position = static_cast<int64_t>(sample);
 		if (cycling)
 		{
 			transport.has_loop_range = true;
