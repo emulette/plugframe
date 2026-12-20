@@ -18,8 +18,8 @@ pub const BYPASS: Parameter =
 /// hashes are the same), which hosts could not tell apart, or if a range cannot map its values: a logarithmic one not
 /// above 0, a skewed one's factor not finite and above 0, a continuous or stepped one whose least is not below its
 /// most, a continuous one or a taper whose least or most is not finite, one of segments not in order, not rising or not ending at 1, or a slotted choice
-/// without labels or with more labels than slots; or if a parameter's function does not fit it, or two parameters have
-/// one function. Evaluated as a constant, it stops the plugin's build. `ids` are `Hashes::ids(list)`.
+/// without labels or with more labels than slots; or if a parameter's id is longer than 65,535 bytes, its function
+/// does not fit it, or two parameters have one function. Evaluated as a constant, it stops the plugin's build. `ids` are `Hashes::ids(list)`.
 pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
     let shared = if list.len() <= hashes::CAPACITY {
         first_shared(ids)
@@ -53,6 +53,10 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
         }
         if index == shared {
             panic!("{}", errors::PARAMETER_IDS_SHARED);
+        }
+        // A saved state gives each id's length in 16 bits.
+        if list[index].id.len() > u16::MAX as usize {
+            panic!("{}", errors::PARAMETER_ID_TOO_LONG);
         }
         if let Some(function) = list[index].function {
             check_function(list, index, function);
@@ -531,6 +535,13 @@ mod tests {
             },
             0.0,
         )]);
+    }
+
+    #[test]
+    #[should_panic(expected = "longer than a saved state holds")]
+    fn an_id_longer_than_a_state_holds_fails_the_check() {
+        let id: &'static str = String::leak("i".repeat(usize::from(u16::MAX) + 1));
+        checked(&[Parameter::new(id, "Long", Range::Toggle, 0.0)]);
     }
 
     #[test]

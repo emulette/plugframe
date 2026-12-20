@@ -19,6 +19,8 @@ pub(crate) const STATE_NEWER_PLUGIN_VERSION: &str =
 pub(crate) const STATE_NOT_MIGRATED: &str =
     "the plugin could not take its state from an older version, which was not restored";
 pub(crate) const STATE_TRUNCATED: &str = "the state ends early";
+pub(crate) const STATE_PLUGIN_TOO_LONG: &str =
+    "the plugin's own state is longer than a state holds, 4 GiB, and was saved without it";
 pub(crate) const STATE_NOT_COMPRESSED: &str = "not compressed state, or larger than its limit";
 pub(crate) const RING_WRITES_THROUGH: &str = "a new ring has room for every slot";
 pub(crate) const RING_FITS: &str = "a block is written only when it fits";
@@ -36,6 +38,8 @@ pub(crate) const PARAMETER_FUNCTION_UNFIT: &str = "a parameter with the function
 pub(crate) const PARAMETER_FUNCTION_SHARED: &str =
     "two parameters have one function, which a host finds one parameter by: give it to one";
 pub(crate) const PARAMETER_MODULATES_LATENCY: &str = "a parameter that changes the latency is modulatable: a CLAP host would restart the plugin at each modulation; leave with_modulation off it";
+pub(crate) const PARAMETER_ID_TOO_LONG: &str =
+    "a parameter's id is longer than a saved state holds one, 65,535 bytes";
 pub(crate) const PARAMETER_IDS_SHARED: &str = "two parameters, the host bypass among them, share a numeric id: their ids are the same, or hash the same; give one another id";
 pub(crate) const LAYOUTS_NONE: &str = "a plugin takes no layout: its LAYOUTS lists at least one";
 pub(crate) const LAYOUTS_REPEATED: &str = "a plugin's LAYOUTS lists a layout twice: list each once";

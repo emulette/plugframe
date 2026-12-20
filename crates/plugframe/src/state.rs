@@ -133,6 +133,7 @@ pub(crate) fn encode_versioned(
     bytes.extend_from_slice(&(kept(parameters, kind).count() as u32).to_le_bytes());
     for (index, parameter) in kept(parameters, kind) {
         let id = parameter.id.as_bytes();
+        // The build checks that an id's length fits (`parameters::check`).
         bytes.extend_from_slice(&(id.len() as u16).to_le_bytes());
         bytes.extend_from_slice(id);
         bytes.extend_from_slice(&parameters.plain(index).to_le_bytes());
@@ -140,6 +141,13 @@ pub(crate) fn encode_versioned(
     if version > UNVERSIONED {
         bytes.extend_from_slice(&plugin_version.to_le_bytes());
     }
+    // A length past what the state gives in 32 bits would read back as a shorter one, and part of the bytes as all.
+    let plugin = if u32::try_from(plugin.len()).is_ok() {
+        plugin
+    } else {
+        log::error!("{}", errors::STATE_PLUGIN_TOO_LONG);
+        &[]
+    };
     bytes.extend_from_slice(&(plugin.len() as u32).to_le_bytes());
     bytes.extend_from_slice(plugin);
     bytes
