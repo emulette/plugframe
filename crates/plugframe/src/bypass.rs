@@ -53,7 +53,7 @@ const TRANSPORTS: usize = MAX_SPLITS + 1;
 const CHANGES: usize = 1024;
 /// How far a block's position may be from where the last one ended and still follow on: hosts that give the position in
 /// seconds round it to a sample.
-const POSITION_SLACK: i64 = 1;
+const POSITION_SLACK: u64 = 1;
 /// MIDI's channels, and its keys.
 const CHANNELS: usize = 16;
 const KEYS: usize = 128;
@@ -240,7 +240,7 @@ fn jumps(left: Left, transport: &Transport) -> bool {
         return true;
     }
     match (transport.position, left.next) {
-        (Some(position), Some(next)) => (position - next).abs() > POSITION_SLACK,
+        (Some(position), Some(next)) => position.abs_diff(next) > POSITION_SLACK,
         _ => false,
     }
 }
@@ -965,7 +965,9 @@ impl<T: Processor> Bypassable<T> {
         if frames > 0 {
             self.left = Some(Left {
                 playing: transport.playing,
-                next: transport.position.map(|at| at + frames as i64),
+                next: transport
+                    .position
+                    .map(|at| at.saturating_add_unsigned(frames as u64)),
             });
         }
         if let Some(output) = &mut self.output {
@@ -1004,9 +1006,9 @@ impl<T: Processor> Bypassable<T> {
         if frames > 0 {
             self.left = Some(Left {
                 playing: transport.playing,
-                next: transport
-                    .position
-                    .map(|at| at + (frames - transport_from.min(frames)) as i64),
+                next: transport.position.map(|at| {
+                    at.saturating_add_unsigned((frames - transport_from.min(frames)) as u64)
+                }),
             });
         }
         self.transports.clear();
@@ -1140,7 +1142,9 @@ impl<T: Processor> Bypassable<T> {
             return transport;
         }
         let mut transport = transport;
-        transport.position = transport.position.map(|at| at + frames as i64);
+        transport.position = transport
+            .position
+            .map(|at| at.saturating_add_unsigned(frames as u64));
         if let Some(tempo) = transport.tempo {
             let quarters = frames as f64 / self.sample_rate * tempo / 60.0;
             transport.beats = transport.beats.map(|beats| beats + quarters);
@@ -1632,6 +1636,31 @@ mod tests {
         let mut long = [0.0; 10];
         process(&mut processor, &mut [&mut long], &parameters);
         assert_eq!(processor.processor.0[9..], [true, false, false]);
+    }
+
+    #[test]
+    fn positions_at_the_ends_of_the_range_follow_on_and_jump_without_overflowing() {
+        let parameters = Parameters::new(&LIST);
+        let mut processor =
+            Bypassable::new(Starts(Vec::with_capacity(8)), 1, 0, 0, 4, 48_000.0, false);
+        let mut samples = [0.0; 4];
+        let mut play = |processor: &mut Bypassable<Starts>, position: i64| {
+            let transport = Transport {
+                playing: true,
+                position: Some(position),
+                ..Transport::default()
+            };
+            processor.process(
+                &mut [&mut samples[..]],
+                &parameters,
+                transport,
+                ProcessMode::Realtime,
+            );
+        };
+        play(&mut processor, i64::MAX - 2); // the first block
+        play(&mut processor, i64::MAX); // past the end, held there: follows on
+        play(&mut processor, i64::MIN); // as far away as can be
+        assert_eq!(processor.processor.0, [true, false, true]);
     }
 
     /// Notes each part's frames, where its transport plays from, and whether it started over.
