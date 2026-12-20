@@ -298,14 +298,18 @@ impl<T: Processor> AudioSlot<T> {
     /// On the main thread, while processing is active: hands `active` over for the audio thread to put in place of the
     /// processor as its next call starts (`take_handed_over`), so that no call runs part with one and part with the
     /// other, and the audio thread neither waits nor frees. One handed over before and not yet taken is dropped, as is
-    /// what the audio thread took the place of.
+    /// what the audio thread took the place of. A plugin's panic as one drops still leaves `active` handed over, made
+    /// with the latency the instance noted as it made it; the one handed over before is then not dropped.
     pub fn hand_over(&self, active: Bypassable<T>) {
-        // Dropped first too, as the audio thread takes nothing handed over while it waits to be.
+        // In before anything is dropped, so that a panic dropping one cannot keep it from the audio thread.
+        let replaced = self
+            .next
+            .swap(Box::into_raw(Box::new(Some(active))), Ordering::AcqRel);
+        // The audio thread takes nothing handed over while what it took the place of waits to be dropped; `retired` is
+        // swapped out before it drops, and so is null even where the drop panics.
         self.drop_retired();
-        let boxed = Box::into_raw(Box::new(Some(active)));
-        // SAFETY: what `next` held came from `Box::into_raw`, and swapping it out leaves it to this thread alone.
-        unsafe { drop_boxed(self.next.swap(boxed, Ordering::AcqRel)) };
-        self.drop_retired();
+        // SAFETY: what `next` held came from `Box::into_raw`, and swapping it out left it to this thread alone.
+        unsafe { drop_boxed(replaced) };
     }
 
     /// On the main thread: drops what the audio thread took the place of as it took a processor handed over.
@@ -705,6 +709,54 @@ mod tests {
         }
 
         fn reset(&mut self) {}
+    }
+
+    /// Notes each part, as `Noting` does, and panics as it drops where `panics` says.
+    struct Dropping {
+        noting: Noting,
+        panics: bool,
+    }
+
+    impl Processor for Dropping {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            self.noting.process(block);
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    impl Drop for Dropping {
+        fn drop(&mut self) {
+            assert!(!self.panics, "a processor that panics as it drops");
+        }
+    }
+
+    #[test]
+    fn a_processor_handed_over_goes_in_place_though_the_one_it_follows_panics_as_it_drops() {
+        let parameters = Parameters::new(&LIST);
+        let dropping = |parts: &Parts, panics: bool| {
+            let noting = Noting(Arc::clone(parts));
+            Bypassable::new(Dropping { noting, panics }, 1, 0, 0, 8, 48_000.0, false)
+        };
+        let (first, second, third) = (Parts::default(), Parts::default(), Parts::default());
+        let slot = AudioSlot::default();
+        slot.set(Some(dropping(&first, true)));
+        slot.hand_over(dropping(&second, false));
+        assert!(slot.take_handed_over());
+        let handing = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            slot.hand_over(dropping(&third, false));
+        }));
+        assert!(handing.is_err(), "the first panicked as it dropped");
+        assert!(slot.take_handed_over());
+        let mut samples = [0.5; 8];
+        slot.process(
+            &mut [&mut samples],
+            &parameters,
+            Transport::default(),
+            ProcessMode::Realtime,
+        );
+        assert_eq!(third.lock().expect(crate::errors::TEST_LOCK).len(), 1);
+        slot.drop_retired();
     }
 
     #[test]

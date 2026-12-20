@@ -17,6 +17,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- VST3: a processor made for a new latency goes in place even where the processor it follows panics as it is dropped. The new one was left out while the instance gave the host the new latency, so that a host that read it compensated for a latency the processor running did not have.
 - An editor that sets a parameter to the value it has from the instance's `ParameterEdits`, before the host was told that value, tells the host the value. The host was told nothing and went on with the value before.
 - A plugin whose continuous parameter range has an end that is not finite, or a skewed one an infinite factor, no longer builds, as one whose range cannot map its values does: its values were not numbers.
 - A host that gives a most frames per block past 65,536, as a VST3 host may up to `i32::MAX`, has the processor's blocks split at 65,536 frames, which `Setup::max_frames` gives; a host that gives none has it be 1. plugframe allocated buffers as long as the host's most, which could take gigabytes, and a failed allocation stopped the host.
