@@ -159,20 +159,28 @@ fn install(package: &Package) -> Result<PathBuf, String> {
         "{}{VALIDATION_NAME}.component",
         package.bundle_name
     ));
+    copy_validated(&bundle, &installed, &package.bundle_id)?;
+    Ok(installed)
+}
+
+/// Copies `bundle` to `installed`, in place of a copy there, with the validation's codes and `bundle_id` with the
+/// validation's suffix, signed.
+fn copy_validated(bundle: &Path, installed: &Path, bundle_id: &str) -> Result<(), String> {
     let installing = |result: std::io::Result<()>| {
         result.map_err(|error| format!("{}: {error}", errors::AU_NOT_INSTALLED))
     };
     if installed.exists() {
-        installing(fs::remove_dir_all(&installed))?;
+        installing(fs::remove_dir_all(installed))?;
     }
-    installing(fs::create_dir_all(&components))?;
+    if let Some(components) = installed.parent() {
+        installing(fs::create_dir_all(components))?;
+    }
     command::run(
-        Command::new("ditto").arg(&bundle).arg(&installed),
+        Command::new("ditto").arg(bundle).arg(installed),
         errors::AU_NOT_INSTALLED,
     )?;
-    recode(&installed, &package.bundle_id)?;
-    bundle::sign(&installed)?;
-    Ok(installed)
+    recode(installed, bundle_id)?;
+    bundle::sign(installed)
 }
 
 /// Gives the unit `bundle` declares the validation manufacturer, and the bundle the identifier `bundle_id` with the
