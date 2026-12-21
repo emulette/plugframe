@@ -7,6 +7,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-21
+
 ### Added
 
 - cargo-plugframe: `--hot-reload` builds the VST3, CLAP, AU or AAX bundle as a development shell that loads the plugin's library where `cargo build` writes it and, as each build writes it again, swaps every instance in the host for one of the new build, which takes the old one's state, set-up and editor. A build that changes the parameters, buses or what else the host keeps of the plugin is not swapped in. A shell keeps the plugin's names and codes, so sessions open with the plugin's release build, and `validate` and `validate-au` refuse it. An editor drawn with plugframe-ui shows in a corner which build it runs and why a build was not swapped in.
@@ -561,7 +563,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.6...HEAD
+[0.3.6]: https://github.com/emulette/plugframe/releases/tag/v0.3.6
 [0.3.5]: https://github.com/emulette/plugframe/releases/tag/v0.3.5
 [0.3.4]: https://github.com/emulette/plugframe/releases/tag/v0.3.4
 [0.3.3]: https://github.com/emulette/plugframe/releases/tag/v0.3.3
