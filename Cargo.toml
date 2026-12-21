@@ -25,8 +25,12 @@ plugframe-test-host = { path = "tools/test-host", version = "=0.3.6" }
 unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 dbg_macro = "deny"
+ignore_without_reason = "deny"
 missing_errors_doc = "deny"
+missing_panics_doc = "deny"
 print_stderr = "deny"
 print_stdout = "deny"
 todo = "deny"

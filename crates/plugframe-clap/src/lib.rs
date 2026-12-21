@@ -14,6 +14,7 @@
 //! [`ClapPlugin`].
 
 #![warn(missing_docs)]
+#![warn(clippy::unwrap_used)]
 
 use std::ffi::CStr;
 

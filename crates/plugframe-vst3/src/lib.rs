@@ -17,6 +17,7 @@
 //! [`Vst3Plugin`].
 
 #![warn(missing_docs)]
+#![warn(clippy::unwrap_used)]
 
 mod component;
 mod controller;

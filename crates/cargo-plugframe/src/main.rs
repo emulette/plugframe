@@ -45,6 +45,8 @@
 //! package is the workspace's one plugin package. Signing for distribution and notarization are the distributor's;
 //! cargo-plugframe signs the VST3, CLAP and AU ad hoc on macOS, and the AAX not at all.
 
+#![warn(clippy::unwrap_used)]
+
 mod aax;
 #[cfg(target_os = "macos")]
 mod au;
