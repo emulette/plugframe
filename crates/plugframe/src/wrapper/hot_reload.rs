@@ -72,7 +72,7 @@ pub fn status() -> Option<Status> {
 /// # Safety
 ///
 /// `refusal` is null or a nul-terminated string.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_hot_reload_notice_1(generation: u32, refusal: *const c_char) {
     let refusal = (!refusal.is_null()).then(|| {
         // SAFETY: as the caller says: not null, so nul-terminated.
