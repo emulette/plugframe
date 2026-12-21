@@ -67,8 +67,8 @@ built with.
   `plugframe-vst3` and `plugframe-clap` the package depends on. The shell writes to the plugin's log.
 - `au --hot-reload` and `aax --hot-reload` link plugframe-glue's forwarder in place of the package's static library;
   the package's crate types need `cdylib` besides `staticlib`. The forwarder writes to the unified log, subsystem
-  `dev.plugframe.reload`. An AAX shell signed with PACE's tools loads the library in commercial Pro Tools, which needs
-  no signing as it changes.
+  `dev.plugframe.reload`, on macOS, and to the debugger output (`OutputDebugString`) on Windows. An AAX shell signed
+  with PACE's tools loads the library in commercial Pro Tools, which needs no signing as it changes.
 
 A shell has the plugin's names and codes, so that a session saved with it opens with the plugin. Its binary carries the
 symbol `plugframe_hot_reload_shell`, by which `validate` and `validate-au` refuse it: a shell is not the build a user is
