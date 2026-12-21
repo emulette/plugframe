@@ -117,13 +117,12 @@ impl Library {
             self.shell,
             std::env::consts::DLL_SUFFIX
         ));
-        fs::copy(&self.path, &copy)?;
-        // Dated now, not as the build it copies, which the copy keeps: another process's sweep takes a copy by its
-        // age as one no process is about to load.
-        fs::File::options()
-            .write(true)
-            .open(&copy)?
-            .set_modified(SystemTime::now())?;
+        // Written, not copied with `fs::copy`, which keeps the build's time: another process's sweep takes a copy by
+        // its age as one no process is about to load.
+        io::copy(
+            &mut fs::File::open(&self.path)?,
+            &mut fs::File::create(&copy)?,
+        )?;
         Ok(copy)
     }
 }
