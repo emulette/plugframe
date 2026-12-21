@@ -42,6 +42,7 @@ use crate::notices::Waking;
 use crate::ports;
 use crate::processor::AudioProcessor;
 use crate::remote_controls;
+use crate::swap_activation::PluginSwapActivation;
 
 /// A plugframe plugin as a CLAP plugin.
 pub struct Clap<P>(PhantomData<fn() -> P>);
@@ -76,7 +77,9 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
         if P::VOICES > 0 {
             builder.register::<PluginVoiceInfo>();
         }
-        builder.register::<PluginTrackInfo>();
+        builder
+            .register::<PluginTrackInfo>()
+            .register::<PluginSwapActivation>();
         if !P::REMOTE_CONTROLS.is_empty() {
             builder.register::<PluginRemoteControls>();
         }
@@ -141,6 +144,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             offline: AtomicBool::new(false),
             active: AtomicBool::new(false),
             restart_asked: AtomicBool::new(false),
+            swap_activation: AtomicBool::new(false),
             key: KeyPort::default(),
             aux: AuxPorts::default(),
             edits,
@@ -187,6 +191,9 @@ pub struct Shared<'a, P: ClapPlugin> {
     pub(crate) active: AtomicBool,
     /// The host was asked to restart the plugin since it last activated it; it is asked once until it does.
     pub(crate) restart_asked: AtomicBool,
+    /// The next activation is a hot reload shell's, of the instance it swaps in for one the host has active, which
+    /// does not tell the host the latency.
+    pub(crate) swap_activation: AtomicBool,
     /// The key's port, for a plugin with a key input.
     pub(crate) key: KeyPort,
     /// The auxiliary ports, for a plugin with them.

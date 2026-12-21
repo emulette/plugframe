@@ -33,6 +33,7 @@ mod presets;
 mod processor;
 mod remote_controls;
 mod state;
+mod swap_activation;
 #[cfg(test)]
 mod testing;
 mod text;

@@ -245,6 +245,12 @@ macro_rules! shaped {
 shaped! {
     Effect,
 }
+shaped! {
+    Late,
+    fn latency(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
+        64
+    }
+}
 
 shaped! {
     @ Modulated, MODULATED_GAIN,

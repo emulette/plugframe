@@ -33,7 +33,7 @@ use clap_sys::ext::configurable_audio_ports::{
     clap_audio_port_configuration_request, clap_plugin_configurable_audio_ports,
 };
 use clap_sys::ext::gui::{CLAP_EXT_GUI, clap_host_gui, clap_plugin_gui, clap_window};
-use clap_sys::ext::latency::clap_plugin_latency;
+use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_host_latency, clap_plugin_latency};
 use clap_sys::ext::note_ports::{
     CLAP_EXT_NOTE_PORTS, CLAP_NOTE_PORTS_RESCAN_NAMES, clap_host_note_ports, clap_note_port_info,
     clap_plugin_note_ports,
@@ -69,6 +69,8 @@ use clap_sys::stream::{clap_istream, clap_ostream};
 use clap_sys::version::CLAP_VERSION;
 use plugframe::wrapper::MainTimer;
 use plugframe::wrapper::hot_reload::{HOT_RELOAD_PERIOD, Held, Library, Retired, Slot};
+
+use crate::swap_activation::{SWAP_ACTIVATION, SwapActivationTable};
 
 mod extensions;
 
@@ -423,6 +425,7 @@ unsafe extern "C" fn factory_create(
         gestures: Mutex::new(Vec::new()),
         end_gestures: AtomicBool::new(false),
         timer: AtomicU32::new(CLAP_INVALID_ID),
+        latency_untold: AtomicBool::new(false),
     }));
     // SAFETY: just made, and not yet the host's.
     unsafe {
@@ -444,6 +447,7 @@ struct Instance {
 struct Extensions {
     tables: [*const c_void; EXTENSION_COUNT],
     timer: *const clap_plugin_timer_support,
+    swap_activation: *const SwapActivationTable,
 }
 
 // SAFETY: the instance is a CLAP plugin, which its host calls from the threads CLAP has; the shell calls it as the host
@@ -497,6 +501,7 @@ impl Instance {
         let _ = self.extensions.set(Extensions {
             tables,
             timer: self.query(&[CLAP_EXT_TIMER_SUPPORT]).cast(),
+            swap_activation: self.query(&[SWAP_ACTIVATION]).cast(),
         });
         true
     }
@@ -533,6 +538,21 @@ impl Instance {
     fn timer(&self) -> Option<&clap_plugin_timer_support> {
         // SAFETY: as above.
         unsafe { self.extensions.get()?.timer.as_ref() }
+    }
+
+    /// On the main thread, not active: marks the instance's next activation as a swap's, which does not tell the host
+    /// the latency.
+    fn mark_swap_activation(&self) {
+        // SAFETY: the instance's extension, its library's static, of the type its id names.
+        let table = unsafe {
+            self.extensions
+                .get()
+                .and_then(|extensions| extensions.swap_activation.as_ref())
+        };
+        if let Some(mark) = table.and_then(|table| table.mark) {
+            // SAFETY: the instance's own function, on the main thread, the instance not active.
+            unsafe { mark(self.plugin) };
+        }
     }
 
     /// On the main thread: activates the instance as `told`; whether it is.
@@ -724,6 +744,9 @@ struct Proxy {
     end_gestures: AtomicBool,
     /// The host's timer that looks for a new library; `CLAP_INVALID_ID` for none.
     timer: AtomicU32,
+    /// A swap changed the latency since the host last activated the plugin, which the host is told as it activates it
+    /// again; only the main thread changes it.
+    latency_untold: AtomicBool,
 }
 
 impl Proxy {
@@ -905,6 +928,15 @@ unsafe extern "C" fn plugin_activate(
     let activated = proxy.hold().activate((rate, min, max));
     if activated {
         proxy.told().activated = Some((rate, min, max));
+        if proxy.latency_untold.swap(false, Ordering::AcqRel) {
+            // SAFETY: the host's own function, on the main thread, as it activates the plugin, when CLAP lets a plugin
+            // tell it the latency changed; the extension of the type its id names.
+            unsafe {
+                if let Some(latency) = proxy.host_extension::<clap_host_latency>(CLAP_EXT_LATENCY) {
+                    call!(latency.changed, proxy.host);
+                }
+            }
+        }
     }
     activated
 }
@@ -1722,11 +1754,12 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
     if !carry_state(&old, &new) {
         log::warn!("hot reload: the new instance did not take the old one's state");
     }
-    if let Some(activation) = told.activated
-        && !new.activate(activation)
-    {
-        new.destroy();
-        return Err("the new instance did not activate as the old one is");
+    if let Some(activation) = told.activated {
+        new.mark_swap_activation();
+        if !new.activate(activation) {
+            new.destroy();
+            return Err("the new instance did not activate as the old one is");
+        }
     }
     let latency_changed = told.activated.is_some() && old.latency() != new.latency();
     let tail_changed = old.tail() != new.tail();
@@ -1794,8 +1827,9 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
         if let (true, Some(voices)) = (voices_changed, voices) {
             call!(voices.changed, proxy.host);
         }
-        // A host takes a new latency as it activates the plugin again.
+        // The host is told the new latency as it activates the plugin again, which it is asked to.
         if latency_changed {
+            proxy.latency_untold.store(true, Ordering::Release);
             call!(proxy.host().request_restart, proxy.host);
         }
     }

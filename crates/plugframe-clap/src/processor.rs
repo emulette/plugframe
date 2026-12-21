@@ -56,6 +56,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         {
             return Err(PluginError::Message(errors::AUDIO_CONFIGURATION));
         }
+        let swap = shared.swap_activation.swap(false, Ordering::AcqRel);
         let mode = shared.mode();
         let before = shared.instance.latency();
         shared.instance.set_up(Processing {
@@ -72,7 +73,10 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
             .instance
             .activate()
             .map_err(|error| PluginError::Error(error))?;
+        // A swap's activation does not: the host has the plugin active, and CLAP lets a plugin tell it only as it
+        // activates the plugin.
         if latency != before
+            && !swap
             && let Some(host_latency) = &main_thread.latency
         {
             host_latency.changed(&main_thread.host);
