@@ -110,7 +110,7 @@ def main():
         guard = name in APPLE_ONLY
         if guard:
             lines.append("#if defined(__APPLE__)")
-        lines.append(f"\timage.{name} = reinterpret_cast<{pointer_type(ret, params)}>(dlsym(image.library, \"{name}\"));")
+        lines.append(f"\timage.{name} = reinterpret_cast<{pointer_type(ret, params)}>(PF_Symbol(image.library, \"{name}\"));")
         if guard:
             lines.append("#endif")
     lines += ["}", "", "static const char* PF_MissingSymbol(const PfImage& image)", "{"]

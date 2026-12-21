@@ -22,15 +22,20 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <ctime>
-#include <dlfcn.h>
+#include <filesystem>
 #include <mutex>
 #include <string>
-#include <sys/stat.h>
-#include <unistd.h>
+#include <system_error>
 #include <vector>
+#if defined(_WIN32)
+#define NOMINMAX
+#include <process.h>
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#include <unistd.h>
+#endif
 #if defined(__APPLE__)
-#include <copyfile.h>
 #include <os/log.h>
 #endif
 
@@ -40,28 +45,61 @@
 #error "PF_RELOAD_DYLIB names the Rust library to load"
 #endif
 
-/// What cargo plugframe's validate-au knows a hot reload shell's binary by; kept by the linker as it is used.
+/// What cargo plugframe's validate-au knows a hot reload shell's binary by; kept by the linker as it is exported.
+#if defined(_WIN32)
+extern "C" __declspec(dllexport) const char plugframe_hot_reload_shell[] = "plugframe_hot_reload_shell";
+#else
 extern "C" __attribute__((visibility("default"), used)) const char plugframe_hot_reload_shell[] =
     "plugframe_hot_reload_shell";
+#endif
 
 namespace
 {
 
+// PF_S is a string argument's conversion: public in the unified log, which hides one otherwise.
 #if defined(__APPLE__)
 os_log_t Log()
 {
 	static os_log_t log = os_log_create("dev.plugframe.reload", "reload");
 	return log;
 }
+#define PF_S "%{public}s"
 #define PF_LOG(...) os_log(Log(), __VA_ARGS__)
+#elif defined(_WIN32)
+/// The longest line logged: a longer one is cut.
+constexpr size_t cLogLineCapacity = 1024;
+#define PF_S "%s"
+#define PF_LOG(...)                                                                                                    \
+	do                                                                                                                 \
+	{                                                                                                                  \
+		char line[cLogLineCapacity];                                                                                   \
+		std::snprintf(line, sizeof line, __VA_ARGS__);                                                                 \
+		OutputDebugStringA(line);                                                                                      \
+		OutputDebugStringA("\n");                                                                                      \
+	} while (false)
 #else
+#define PF_S "%s"
 #define PF_LOG(...) (std::fprintf(stderr, __VA_ARGS__), std::fputc('\n', stderr))
 #endif
+
+/// A symbol of a loaded library; null for none.
+void* PF_Symbol(void* library, const char* name)
+{
+#if defined(_WIN32)
+	return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(library), name));
+#else
+	return dlsym(library, name);
+#endif
+}
 
 /// How often the library is looked at, at most: as the glue's timers tick faster.
 constexpr auto cLookPeriod = std::chrono::milliseconds(300);
 /// How long the library must not have changed before it is loaded, so that one the linker still writes is not.
-constexpr time_t cSettledSeconds = 1;
+constexpr auto cSettled = std::chrono::seconds(1);
+/// How old a copy another process left must be before it is removed: older than a load takes.
+constexpr auto cStaleCopyAge = std::chrono::seconds(60);
+/// What every copy of the library is named from, as the Rust shells name theirs.
+constexpr const char* cCopyPrefix = "plugframe-hot-reload-";
 /// The longest label, group name, bus name or meter name compared, nul included: longer ones compare by this much.
 constexpr size_t cLabelCapacity = 256;
 /// The most layouts, bus pairs and auxiliary buses compared: more than any plugin has.
@@ -150,14 +188,16 @@ std::vector<PfImage*> gImages;
 std::mutex gHandlesLock;
 std::vector<PF_Handle*> gHandles;
 
-/// The source library's state as last loaded.
-struct timespec gLoadedTime{};
-off_t gLoadedSize = 0;
+/// The source library as last loaded: when it was written and how long it was.
+std::filesystem::file_time_type gLoadedTime{};
+uintmax_t gLoadedSize = 0;
 std::chrono::steady_clock::time_point gLastLook{};
 
-bool SameTime(const struct timespec& a, const struct timespec& b)
+/// The source library's path, from PF_RELOAD_DYLIB's UTF-8.
+std::filesystem::path Source()
 {
-	return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
+	const std::string utf8 = PF_RELOAD_DYLIB;
+	return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
 }
 
 PF_Handle* HandleOf(const PfPlugin* plugin)
@@ -165,37 +205,70 @@ PF_Handle* HandleOf(const PfPlugin* plugin)
 	return reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
 }
 
-/// Copies the source library to a path of its own and loads it; null when it cannot.
-PfImage* LoadImage(unsigned generation)
+/// Removes the copies of a library that processes no longer running left in folder, older than cStaleCopyAge: one
+/// still loaded, as Windows keeps, is not removed.
+void RemoveStaleCopies(const std::filesystem::path& folder)
 {
-	struct stat source{};
-	if (stat(PF_RELOAD_DYLIB, &source) != 0)
+	std::error_code error;
+	const auto now = std::filesystem::file_time_type::clock::now();
+	for (const auto& entry : std::filesystem::directory_iterator(folder, error))
 	{
-		PF_LOG("plugframe hot reload: no library at %{public}s", PF_RELOAD_DYLIB);
+		const std::string name = entry.path().filename().string();
+		const auto written = entry.last_write_time(error);
+		if (error || name.rfind(cCopyPrefix, 0) != 0 || now - written < cStaleCopyAge)
+			continue;
+		std::filesystem::remove(entry.path(), error);
+	}
+}
+
+/// Copies the source library to a path of its own and loads it; null when it cannot.
+PfImage* LoadLibraryImage(unsigned generation)
+{
+	std::error_code error;
+	const std::filesystem::path source = Source();
+	const auto written = std::filesystem::last_write_time(source, error);
+	const uintmax_t size = error ? 0 : std::filesystem::file_size(source, error);
+	if (error)
+	{
+		PF_LOG("plugframe hot reload: no library at " PF_S, PF_RELOAD_DYLIB);
 		return nullptr;
 	}
-	const char* tmp = getenv("TMPDIR");
-	// Of this process and this bundle: another bundle's forwarder in the process has another gCurrent.
-	std::string copy = std::string(tmp && *tmp ? tmp : "/tmp/") + "plugframe-hot-reload-" + std::to_string(getpid()) +
-	                   "-" + std::to_string(reinterpret_cast<uintptr_t>(&gCurrent)) + "-" +
-	                   std::to_string(generation) + ".dylib";
-#if defined(__APPLE__)
-	if (copyfile(PF_RELOAD_DYLIB, copy.c_str(), nullptr, COPYFILE_ALL) != 0)
-	{
-		PF_LOG("plugframe hot reload: could not copy %{public}s to %{public}s", PF_RELOAD_DYLIB, copy.c_str());
+	gLoadedTime = written;
+	gLoadedSize = size;
+	const std::filesystem::path folder = std::filesystem::temp_directory_path(error);
+	if (error)
 		return nullptr;
-	}
+	if (generation == 0)
+		RemoveStaleCopies(folder);
+#if defined(_WIN32)
+	const unsigned long process = static_cast<unsigned long>(_getpid());
+	const char* extension = ".dll";
+#else
+	const unsigned long process = static_cast<unsigned long>(getpid());
+	const char* extension = ".dylib";
 #endif
-	void* library = dlopen(copy.c_str(), RTLD_NOW | RTLD_LOCAL);
-	// The image stays mapped; the copy is not needed on disk.
-	unlink(copy.c_str());
-	gLoadedTime = source.st_mtimespec;
-	gLoadedSize = source.st_size;
-	if (!library)
+	// Of this process and this bundle: another bundle's forwarder in the process has another gCurrent.
+	const std::filesystem::path copy =
+	    folder / (std::string(cCopyPrefix) + std::to_string(process) + "-" +
+	              std::to_string(reinterpret_cast<uintptr_t>(&gCurrent)) + "-" + std::to_string(generation) + extension);
+	if (!std::filesystem::copy_file(source, copy, std::filesystem::copy_options::overwrite_existing, error))
 	{
-		PF_LOG("plugframe hot reload: %{public}s", dlerror());
+		PF_LOG("plugframe hot reload: could not copy " PF_S, PF_RELOAD_DYLIB);
 		return nullptr;
 	}
+#if defined(_WIN32)
+	void* library = LoadLibraryW(copy.c_str());
+	if (!library)
+		PF_LOG("plugframe hot reload: could not load " PF_S ": error %lu", PF_RELOAD_DYLIB, GetLastError());
+#else
+	void* library = dlopen(copy.c_str(), RTLD_NOW | RTLD_LOCAL);
+	if (!library)
+		PF_LOG("plugframe hot reload: " PF_S, dlerror());
+#endif
+	// The image stays mapped; the copy is not needed on disk. Windows keeps a loaded one, which a later load removes.
+	std::filesystem::remove(copy, error);
+	if (!library)
+		return nullptr;
 	auto* image = new PfImage{};
 	image->library = library;
 	image->generation = generation;
@@ -203,11 +276,11 @@ PfImage* LoadImage(unsigned generation)
 	if (const char* missing = PF_MissingSymbol(*image))
 	{
 		// Another version of the glue's ABI, or a library built for a VST3 or CLAP bundle, which leaves it out.
-		PF_LOG("plugframe hot reload: %{public}s has no %{public}s", PF_RELOAD_DYLIB, missing);
+		PF_LOG("plugframe hot reload: " PF_S " has no " PF_S, PF_RELOAD_DYLIB, missing);
 		delete image;
 		return nullptr;
 	}
-	PF_LOG("plugframe hot reload: loaded generation %u of %{public}s", generation, PF_RELOAD_DYLIB);
+	PF_LOG("plugframe hot reload: loaded generation %u of " PF_S, generation, PF_RELOAD_DYLIB);
 	return image;
 }
 
@@ -503,19 +576,20 @@ void CheckReload()
 		for (PF_Handle* handle : gHandles)
 			EndRetired(handle, false);
 	}
-	struct stat source{};
-	if (stat(PF_RELOAD_DYLIB, &source) != 0)
+	std::error_code error;
+	const std::filesystem::path source = Source();
+	const auto written = std::filesystem::last_write_time(source, error);
+	const uintmax_t size = error ? 0 : std::filesystem::file_size(source, error);
+	if (error || (written == gLoadedTime && size == gLoadedSize))
 		return;
-	if (SameTime(source.st_mtimespec, gLoadedTime) && source.st_size == gLoadedSize)
-		return;
-	if (time(nullptr) - source.st_mtimespec.tv_sec < cSettledSeconds)
+	if (std::filesystem::file_time_type::clock::now() - written < cSettled)
 		return;
 
 	PfImage* image = nullptr;
 	PfImage* first = nullptr;
 	{
 		const std::lock_guard<std::mutex> lock(gImagesLock);
-		image = LoadImage(static_cast<unsigned>(gImages.size()));
+		image = LoadLibraryImage(static_cast<unsigned>(gImages.size()));
 		if (!image)
 			return;
 		gImages.push_back(image);
@@ -523,7 +597,7 @@ void CheckReload()
 	}
 	if (const char* why = DescriptionChange(first, image))
 	{
-		PF_LOG("plugframe hot reload: generation %u is not swapped in, as %{public}s: build the bundle again",
+		PF_LOG("plugframe hot reload: generation %u is not swapped in, as " PF_S ": build the bundle again",
 		       image->generation, why);
 		return;
 	}
@@ -535,7 +609,7 @@ void CheckReload()
 		{
 			if (const char* why = Swap(handle, image))
 			{
-				PF_LOG("plugframe hot reload: an instance keeps the library it has, as %{public}s", why);
+				PF_LOG("plugframe hot reload: an instance keeps the library it has, as " PF_S, why);
 				kept++;
 			}
 			else
@@ -560,7 +634,7 @@ PfImage* PF_CurrentImage()
 	static std::once_flag once;
 	std::call_once(once, [] {
 		const std::lock_guard<std::mutex> lock(gImagesLock);
-		PfImage* image = LoadImage(0);
+		PfImage* image = LoadLibraryImage(0);
 		if (image)
 			gImages.push_back(image);
 		gCurrent.store(image, std::memory_order_release);

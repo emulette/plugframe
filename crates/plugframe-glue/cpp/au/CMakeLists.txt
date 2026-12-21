@@ -63,7 +63,9 @@ if(PF_RELOAD_DYLIB)
 	string(MAKE_C_IDENTIFIER "${PF_BUNDLE_ID}" PF_RELOAD_SUFFIX)
 	add_library(PF_Reload STATIC ${PF_GLUE_DIR}/reload/pf_reload.cpp ${PF_GLUE_DIR}/reload/pf_reload_au.mm)
 	target_include_directories(PF_Reload PRIVATE ${PF_GLUE_DIR}/include ${PF_GLUE_DIR}/reload)
-	target_compile_definitions(PF_Reload PRIVATE "PF_RELOAD_DYLIB=\"${PF_RELOAD_DYLIB}\""
+	# Forward slashes, which a C string takes as they are, where Windows' backslashes would be escapes.
+	file(TO_CMAKE_PATH "${PF_RELOAD_DYLIB}" PF_RELOAD_DYLIB_PATH)
+	target_compile_definitions(PF_Reload PRIVATE "PF_RELOAD_DYLIB=\"${PF_RELOAD_DYLIB_PATH}\""
 		PF_RELOAD_SUFFIX=${PF_RELOAD_SUFFIX})
 	set_target_properties(PF_Reload PROPERTIES CXX_STANDARD 20 OBJCXX_STANDARD 20)
 	set_source_files_properties(${PF_GLUE_DIR}/reload/pf_reload_au.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
