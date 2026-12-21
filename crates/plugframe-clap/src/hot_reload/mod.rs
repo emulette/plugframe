@@ -472,33 +472,39 @@ impl Instance {
         if !unsafe { plugin.init.is_some_and(|init| init(plugin)) } {
             return false;
         }
-        let get = |id: &CStr| {
-            // SAFETY: the instance's own function, initialized, with a nul-terminated id.
-            plugin
-                .get_extension
-                .map_or(ptr::null(), |get| unsafe { get(plugin, id.as_ptr()) })
-        };
         let mut tables = [ptr::null(); EXTENSION_COUNT];
         for (table, ids) in tables.iter_mut().zip(IDS) {
-            *table = ids
-                .iter()
-                .map(|id| get(id))
-                .find(|found| !found.is_null())
-                .unwrap_or(ptr::null());
+            *table = self.query(ids);
         }
         let _ = self.extensions.set(Extensions {
             tables,
-            timer: get(CLAP_EXT_TIMER_SUPPORT).cast(),
+            timer: self.query(&[CLAP_EXT_TIMER_SUPPORT]).cast(),
         });
         true
     }
 
-    /// The instance's extension of `index`, as `extensions::IDS` has them; null for one it has not.
-    fn extension(&self, index: usize) -> *const c_void {
-        self.extensions
-            .get()
-            .and_then(|extensions| extensions.tables.get(index).copied())
+    /// The instance's extension of the first of `ids` it has; null for none.
+    fn query(&self, ids: &[&CStr]) -> *const c_void {
+        let plugin = self.plugin();
+        ids.iter()
+            .map(|id| {
+                // SAFETY: the instance's own function, with a nul-terminated id; CLAP lets a host ask from any thread.
+                plugin
+                    .get_extension
+                    .map_or(ptr::null(), |get| unsafe { get(plugin, id.as_ptr()) })
+            })
+            .find(|found| !found.is_null())
             .unwrap_or(ptr::null())
+    }
+
+    /// The instance's extension of `index`, as `extensions::IDS` has them; null for one it has not. Asked of the
+    /// instance where its `init` has not returned yet, as a host asks for the shell's extensions when the instance's
+    /// `init` calls it.
+    fn extension(&self, index: usize) -> *const c_void {
+        match self.extensions.get() {
+            Some(extensions) => extensions.tables.get(index).copied().unwrap_or(ptr::null()),
+            None => IDS.get(index).map_or(ptr::null(), |ids| self.query(ids)),
+        }
     }
 
     fn extension_ref<T>(&self, index: usize) -> Option<&T> {
