@@ -1543,7 +1543,7 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 // the view also hears this as its window stops being the key window, the host's in front of other
                 // apps', where the field is typed in again as the window comes back: it ends while the window stays
                 // key, a host control in it having taken the keyboard.
-                #[cfg(windows)]
+                #[cfg(not(target_os = "macos"))]
                 let taken_back = true;
                 #[cfg(target_os = "macos")]
                 let taken_back = view::keys_within(std::slice::from_ref(&self.window));
