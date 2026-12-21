@@ -56,8 +56,8 @@ file(GLOB AU_SDK_SOURCES CONFIGURE_DEPENDS ${AU_SDK_DIR}/src/AudioUnitSDK/*.cpp)
 
 add_library(PlugframeAU MODULE PF_AU.cpp ${AU_SDK_SOURCES})
 
-# PF_RELOAD_DYLIB: an experimental development build that links the reload forwarder in place of the Rust library, and
-# loads the library it names, again each time it changes.
+# PF_RELOAD_DYLIB: a hot reload shell, the development build cargo plugframe makes with --hot-reload, which links the
+# hot reload forwarder in place of the Rust library and loads the library it names, again each time it changes.
 if(PF_RELOAD_DYLIB)
 	enable_language(OBJCXX)
 	string(MAKE_C_IDENTIFIER "${PF_BUNDLE_ID}" PF_RELOAD_SUFFIX)

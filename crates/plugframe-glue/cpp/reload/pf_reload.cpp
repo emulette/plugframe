@@ -1,29 +1,32 @@
-// The reload forwarder: links into the AU or AAX glue in place of the Rust library, loads the plugin's Rust library
-// (a cdylib built without PLUGFRAME_BUNDLE, which exports plugframe.h) from PF_RELOAD_DYLIB, and loads it again each
-// time it changes, swapping every live instance for one of the new image with the old one's state.
+// The hot reload forwarder, of a development build cargo plugframe makes with --hot-reload: links into the AU or AAX
+// glue in place of the Rust library, loads the plugin's Rust library (a cdylib built without PLUGFRAME_BUNDLE, which
+// exports plugframe.h) from PF_RELOAD_DYLIB, and loads it again each time it changes, swapping every live instance for
+// one of the new image, which takes the old one's state.
 //
-// The glue holds a handle, never the image's instance, so that what it keeps (parameter delegates, the GUI's
-// instance) stays valid across a swap. A swap happens on the main thread, in a call the glue makes from its timer: the
-// new instance is made, given what the glue told the old one, the old one's state and its set-up; then it takes the
-// old one's place, and the old one is freed once no call uses it. An image is never unloaded: its thread locals keep
-// dyld from unloading it, and a host may still hold a pointer into it.
-//
-// Experimental, for development builds only.
+// The glue holds a handle, never the image's instance, so that what it keeps (parameter delegates, the GUI's instance)
+// stays valid across a swap. A swap happens on the main thread, in a call the glue makes from its timer: the new
+// instance is made, given what the glue told the old one, the old one's state and its set-up; then it takes the old
+// one's place, and the old one is freed on a later tick, once no call holds it. An image is never unloaded: its thread
+// locals keep dyld from unloading it, and a host may still hold a pointer into it. A swap that would change what the
+// bundle described to the host, or what the host keeps of an instance, is refused: building the bundle again takes it.
+// A swap is not seamless: the old instance's output stops at a block and the new one's starts.
 
 #include "plugframe.h"
 #if defined(__APPLE__)
 #include "plugframe_au.h"
 #endif
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <dlfcn.h>
 #include <mutex>
 #include <string>
 #include <sys/stat.h>
-#include <thread>
 #include <unistd.h>
 #include <vector>
 #if defined(__APPLE__)
@@ -36,6 +39,10 @@
 #ifndef PF_RELOAD_DYLIB
 #error "PF_RELOAD_DYLIB names the Rust library to load"
 #endif
+
+/// What cargo plugframe's validate-au knows a hot reload shell's binary by; kept by the linker as it is used.
+extern "C" __attribute__((visibility("default"), used)) const char plugframe_hot_reload_shell[] =
+    "plugframe_hot_reload_shell";
 
 namespace
 {
@@ -51,6 +58,15 @@ os_log_t Log()
 #define PF_LOG(...) (std::fprintf(stderr, __VA_ARGS__), std::fputc('\n', stderr))
 #endif
 
+/// How often the library is looked at, at most: as the glue's timers tick faster.
+constexpr auto cLookPeriod = std::chrono::milliseconds(300);
+/// How long the library must not have changed before it is loaded, so that one the linker still writes is not.
+constexpr time_t cSettledSeconds = 1;
+/// The longest label, group name, bus name or meter name compared, nul included: longer ones compare by this much.
+constexpr size_t cLabelCapacity = 256;
+/// The most layouts, bus pairs and auxiliary buses compared: more than any plugin has.
+constexpr uint32_t cLayoutCapacity = 64;
+
 } // namespace
 
 void (*gDetachView)(void* view) = nullptr;
@@ -58,11 +74,12 @@ void (*gAttachView)(void* view) = nullptr;
 
 #include "pf_reload_generated.inc"
 
-/// An instance of an image.
+/// An instance of an image, and the calls that hold it. Never freed while a guard may still reach it: see PF_Guard.
 struct PF_Bound
 {
 	PfImage* image;
 	PfPlugin* inner;
+	std::atomic<size_t> holders{ 0 };
 };
 
 struct PF_Handle;
@@ -81,8 +98,6 @@ struct PF_EditorHandle
 struct PF_Handle
 {
 	std::atomic<PF_Bound*> bound;
-	/// Calls under way that may use the bound instance.
-	std::atomic<int> inflight{ 0 };
 	std::string format;
 	uint32_t kind = 0;
 
@@ -99,15 +114,22 @@ struct PF_Handle
 	std::string track;
 	bool trackNull = true;
 	bool connected = false;
-	bool hasBypass = false;
-	bool bypassed = false;
 	bool offline = false;
 	bool prepared = false;
 	double sampleRate = 0.0;
 	uint32_t input = 0, output = 0, key = 0, maxFrames = 0;
+	/// The bypass the glue gave last, from its audio thread: -1 for none, 0 or 1.
+	std::atomic<int> bypass{ -1 };
+
+	/// The parameters, by index, in a gesture the host was told of: on the main thread.
+	std::vector<uint32_t> gestures;
+	/// Whether a swap changed the latency from the one the host was told, which the glue's next check of it says.
+	std::atomic<bool> latencyChanged{ false };
 
 	std::vector<PF_EditorHandle*> editors;
 	std::vector<void*> views;
+	/// Instances swapped out, which the main thread frees once no call holds them.
+	std::vector<PF_Bound*> retiring;
 	/// Notices to add to the next plugframe_take_notices, as a swap changes what the host was told.
 	std::atomic<uint32_t> notices{ 0 };
 };
@@ -123,6 +145,7 @@ struct PF_Timer
 
 std::mutex gImagesLock;
 std::atomic<PfImage*> gCurrent{ nullptr };
+/// Every image loaded, the first the one the bundle described the plugin by.
 std::vector<PfImage*> gImages;
 std::mutex gHandlesLock;
 std::vector<PF_Handle*> gHandles;
@@ -130,11 +153,16 @@ std::vector<PF_Handle*> gHandles;
 /// The source library's state as last loaded.
 struct timespec gLoadedTime{};
 off_t gLoadedSize = 0;
-std::chrono::steady_clock::time_point gLastCheck{};
+std::chrono::steady_clock::time_point gLastLook{};
 
 bool SameTime(const struct timespec& a, const struct timespec& b)
 {
 	return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
+}
+
+PF_Handle* HandleOf(const PfPlugin* plugin)
+{
+	return reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
 }
 
 /// Copies the source library to a path of its own and loads it; null when it cannot.
@@ -143,26 +171,29 @@ PfImage* LoadImage(unsigned generation)
 	struct stat source{};
 	if (stat(PF_RELOAD_DYLIB, &source) != 0)
 	{
-		PF_LOG("plugframe reload: no library at %{public}s", PF_RELOAD_DYLIB);
+		PF_LOG("plugframe hot reload: no library at %{public}s", PF_RELOAD_DYLIB);
 		return nullptr;
 	}
 	const char* tmp = getenv("TMPDIR");
-	std::string copy = std::string(tmp && *tmp ? tmp : "/tmp/") + "plugframe-reload-" + std::to_string(getpid()) + "-" +
-	                   std::to_string(reinterpret_cast<uintptr_t>(&gCurrent)) + "-" + std::to_string(generation) +
-	                   ".dylib";
+	// Of this process and this bundle: another bundle's forwarder in the process has another gCurrent.
+	std::string copy = std::string(tmp && *tmp ? tmp : "/tmp/") + "plugframe-hot-reload-" + std::to_string(getpid()) +
+	                   "-" + std::to_string(reinterpret_cast<uintptr_t>(&gCurrent)) + "-" +
+	                   std::to_string(generation) + ".dylib";
 #if defined(__APPLE__)
 	if (copyfile(PF_RELOAD_DYLIB, copy.c_str(), nullptr, COPYFILE_ALL) != 0)
 	{
-		PF_LOG("plugframe reload: could not copy %{public}s to %{public}s", PF_RELOAD_DYLIB, copy.c_str());
+		PF_LOG("plugframe hot reload: could not copy %{public}s to %{public}s", PF_RELOAD_DYLIB, copy.c_str());
 		return nullptr;
 	}
 #endif
 	void* library = dlopen(copy.c_str(), RTLD_NOW | RTLD_LOCAL);
 	// The image stays mapped; the copy is not needed on disk.
 	unlink(copy.c_str());
+	gLoadedTime = source.st_mtimespec;
+	gLoadedSize = source.st_size;
 	if (!library)
 	{
-		PF_LOG("plugframe reload: %{public}s", dlerror());
+		PF_LOG("plugframe hot reload: %{public}s", dlerror());
 		return nullptr;
 	}
 	auto* image = new PfImage{};
@@ -172,32 +203,106 @@ PfImage* LoadImage(unsigned generation)
 	if (const char* missing = PF_MissingSymbol(*image))
 	{
 		// Another version of the glue's ABI, or a library built for a VST3 or CLAP bundle, which leaves it out.
-		PF_LOG("plugframe reload: %{public}s has no %{public}s", copy.c_str(), missing);
+		PF_LOG("plugframe hot reload: %{public}s has no %{public}s", PF_RELOAD_DYLIB, missing);
 		delete image;
 		return nullptr;
 	}
-	gLoadedTime = source.st_mtimespec;
-	gLoadedSize = source.st_size;
-	PF_LOG("plugframe reload: loaded generation %u from %{public}s", generation, copy.c_str());
+	PF_LOG("plugframe hot reload: loaded generation %u of %{public}s", generation, PF_RELOAD_DYLIB);
 	return image;
 }
 
-void Enter(PF_Handle* handle)
+/// A list a function of the ABI writes, up to cLayoutCapacity, with how many there are.
+template <typename Write>
+std::vector<uint32_t> Listed(Write write)
 {
-	handle->inflight.fetch_add(1, std::memory_order_seq_cst);
+	std::array<uint32_t, cLayoutCapacity> items{};
+	const uint32_t count = write(items.data(), cLayoutCapacity);
+	std::vector<uint32_t> listed(items.begin(), items.begin() + std::min(count, cLayoutCapacity));
+	listed.push_back(count);
+	return listed;
 }
 
-void Leave(PF_Handle* handle)
+/// A text a function of the ABI writes, empty where it does not.
+template <typename Write>
+std::string Written(Write write)
 {
-	handle->inflight.fetch_sub(1, std::memory_order_release);
+	std::array<char, cLabelCapacity> text{};
+	if (!write(text.data(), text.size()))
+		return std::string();
+	text.back() = '\0';
+	return std::string(text.data());
 }
 
-/// Whether the parameters of two instances are the same to the host: the glue described them from the first.
-bool SameParameters(PfImage* a, PfPlugin* x, PfImage* b, PfPlugin* y)
+/// What the bundle described of the plugin from its image without an instance: why b's differs from a's, or null.
+const char* DescriptionChange(PfImage* a, PfImage* b)
+{
+	if (a->plugframe_shape() != b->plugframe_shape() || a->plugframe_sidechain() != b->plugframe_sidechain() ||
+	    a->plugframe_gain_reduction_meter() != b->plugframe_gain_reduction_meter())
+		return "the buses, MIDI or gain reduction meter changed";
+	if (Listed([a](uint32_t* items, uint32_t capacity) { return a->plugframe_layouts(items, capacity); }) !=
+	    Listed([b](uint32_t* items, uint32_t capacity) { return b->plugframe_layouts(items, capacity); }))
+		return "the layouts changed";
+	const auto buses = [](PfImage* image) {
+		std::array<uint32_t, cLayoutCapacity> outputs{};
+		auto inputs = Listed([image, &outputs](uint32_t* items, uint32_t capacity) {
+			return image->plugframe_buses(items, outputs.data(), capacity);
+		});
+		inputs.insert(inputs.end(), outputs.begin(), outputs.end());
+		return inputs;
+	};
+	if (buses(a) != buses(b))
+		return "the buses changed";
+	for (const bool input : { true, false })
+	{
+		const auto aux = [input](PfImage* image) {
+			return Listed([image, input](uint32_t* items, uint32_t capacity) {
+				return image->plugframe_aux_buses(input, items, capacity);
+			});
+		};
+		const std::vector<uint32_t> layouts = aux(a);
+		if (layouts != aux(b))
+			return "the auxiliary buses changed";
+		for (uint32_t index = 0; index + 1 < layouts.size(); ++index)
+		{
+			const auto name = [input, index](PfImage* image) {
+				return Written([image, input, index](char* text, size_t capacity) {
+					return image->plugframe_aux_name(input, index, text, capacity);
+				});
+			};
+			if (name(a) != name(b))
+				return "an auxiliary bus's name changed";
+		}
+	}
+	const uint32_t meters = a->plugframe_meter_count();
+	if (meters != b->plugframe_meter_count())
+		return "the meters changed";
+	for (uint32_t index = 0; index < meters; ++index)
+	{
+		uint32_t kindA = 0, kindB = 0;
+		const std::string nameA = Written([a, index, &kindA](char* text, size_t capacity) {
+			return a->plugframe_meter(index, &kindA, text, capacity);
+		});
+		const std::string nameB = Written([b, index, &kindB](char* text, size_t capacity) {
+			return b->plugframe_meter(index, &kindB, text, capacity);
+		});
+		if (kindA != kindB || nameA != nameB)
+			return "the meters changed";
+	}
+	return nullptr;
+}
+
+/// How the parameters of y differ from x's: why the host cannot take them, or null, with names set where only what it
+/// shows of them changed.
+const char* ParameterChange(PfImage* a, PfPlugin* x, PfImage* b, PfPlugin* y, bool& names)
 {
 	const uint32_t count = a->plugframe_parameter_count(x);
 	if (count != b->plugframe_parameter_count(y))
-		return false;
+		return "the number of parameters changed";
+	const auto label = [](PfImage* image, PfPlugin* plugin, uint32_t index, uint32_t kind) {
+		return Written([image, plugin, index, kind](char* text, size_t capacity) {
+			return image->plugframe_parameter_label(plugin, index, kind, text, capacity);
+		});
+	};
 	for (uint32_t index = 0; index < count; ++index)
 	{
 		const PfParameterInfo p = a->plugframe_parameter_info(x, index);
@@ -205,32 +310,119 @@ bool SameParameters(PfImage* a, PfPlugin* x, PfImage* b, PfPlugin* y)
 		if (p.id != q.id || p.steps != q.steps || p.min != q.min || p.max != q.max ||
 		    p.default_value != q.default_value || p.automatable != q.automatable || p.toggle != q.toggle ||
 		    p.logarithmic != q.logarithmic || p.surface_steps != q.surface_steps || p.in_presets != q.in_presets ||
-		    p.choices != q.choices)
-			return false;
+		    p.choices != q.choices || label(a, x, index, PF_LABEL_ID) != label(b, y, index, PF_LABEL_ID))
+			return "a parameter's id, range, steps, default or flags changed";
+		const uint32_t group = a->plugframe_parameter_group(x, index);
+		if (group != b->plugframe_parameter_group(y, index))
+			return "a parameter's group changed";
+		for (const uint32_t kind : { PF_LABEL_NAME, PF_LABEL_UNIT, PF_LABEL_SHORT_NAME })
+			names = names || label(a, x, index, kind) != label(b, y, index, kind);
+		const auto groupName = [group](PfImage* image, PfPlugin* plugin) {
+			return Written([image, plugin, group](char* text, size_t capacity) {
+				return image->plugframe_group_name(plugin, group, text, capacity);
+			});
+		};
+		names = names || (group != 0 && groupName(a, x) != groupName(b, y));
 	}
-	return true;
+	return nullptr;
 }
 
-/// Swaps the handle's instance for one of image; false, leaving it as it is, when the new one cannot take its place.
-bool Swap(PF_Handle* handle, PfImage* image)
+// The edits the instances report through: the host's, seeing the gestures they begin and end, so that a swap can end
+// those its old editor left open. Each on the main thread, as PfEdits has it.
+
+PfEdits HostEdits(PF_Handle* handle)
+{
+	const std::lock_guard<std::mutex> told(handle->told);
+	return handle->edits;
+}
+
+void EditBegin(void* context, uint32_t index)
+{
+	auto* handle = static_cast<PF_Handle*>(context);
+	if (std::find(handle->gestures.begin(), handle->gestures.end(), index) == handle->gestures.end())
+		handle->gestures.push_back(index);
+	const PfEdits host = HostEdits(handle);
+	host.begin(host.context, index);
+}
+
+void EditPerform(void* context, uint32_t index, double normalized)
+{
+	const PfEdits host = HostEdits(static_cast<PF_Handle*>(context));
+	host.perform(host.context, index, normalized);
+}
+
+void EditEnd(void* context, uint32_t index)
+{
+	auto* handle = static_cast<PF_Handle*>(context);
+	std::erase(handle->gestures, index);
+	const PfEdits host = HostEdits(handle);
+	host.end(host.context, index);
+}
+
+void EditRequestAnalysis(void* context)
+{
+	const PfEdits host = HostEdits(static_cast<PF_Handle*>(context));
+	if (host.request_analysis)
+		host.request_analysis(host.context);
+}
+
+/// The edits the handle's instances are given in place of the host's ones.
+PfEdits ForwardedEdits(PF_Handle* handle, const PfEdits& host)
+{
+	return PfEdits{ handle, EditBegin, EditPerform, EditEnd, host.request_analysis ? EditRequestAnalysis : nullptr };
+}
+
+/// On the main thread: tells the host the gestures under way ended, as a swap closed the editor they were in.
+void EndGestures(PF_Handle* handle)
+{
+	std::vector<uint32_t> open;
+	open.swap(handle->gestures);
+	const PfEdits host = HostEdits(handle);
+	if (!host.end)
+		return;
+	for (const uint32_t index : open)
+		host.end(host.context, index);
+}
+
+/// On the main thread: frees the swapped-out instances no call holds; every one where all, as the glue frees the
+/// handle, no call being under way then. A PF_Bound stays, as a guard that read it before the swap may still count
+/// itself in and out of it; but where all, when none can.
+void EndRetired(PF_Handle* handle, bool all)
+{
+	std::vector<PF_Bound*> kept;
+	for (PF_Bound* retired : handle->retiring)
+	{
+		// Sequentially consistent, against the guard's count and its look at the handle again.
+		if (!all && retired->holders.load(std::memory_order_seq_cst) != 0)
+		{
+			kept.push_back(retired);
+			continue;
+		}
+		retired->image->plugframe_free(retired->inner);
+		retired->inner = nullptr;
+		if (all)
+			delete retired;
+	}
+	handle->retiring.swap(kept);
+}
+
+/// Swaps the handle's instance for one of image; why not, leaving it as it is, where the new one cannot take its place.
+const char* Swap(PF_Handle* handle, PfImage* image)
 {
 	PF_Bound* const old = handle->bound.load(std::memory_order_acquire);
 	PfPlugin* const inner = image->plugframe_new(handle->format.c_str(), handle->kind);
 	if (!inner)
+		return "the new image made no instance";
+	bool names = false;
+	if (const char* why = ParameterChange(old->image, old->inner, image, inner, names))
 	{
-		PF_LOG("plugframe reload: the new image made no instance");
-		return false;
-	}
-	if (!SameParameters(old->image, old->inner, image, inner))
-	{
-		PF_LOG("plugframe reload: the parameters changed, which the host took from the shell: rebuild it");
 		image->plugframe_free(inner);
-		return false;
+		return why;
 	}
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
 		if (handle->hasEdits)
-			image->plugframe_set_edits(inner, handle->edits);
+			image->plugframe_set_edits(inner, ForwardedEdits(handle, handle->edits));
 		if (handle->hasHost)
 			image->plugframe_set_host(inner, handle->hostNameNull ? nullptr : handle->hostName.c_str(),
 			                          handle->hostVersionNull ? nullptr : handle->hostVersion.c_str());
@@ -247,23 +439,24 @@ bool Swap(PF_Handle* handle, PfImage* image)
 		image->plugframe_restore(inner, state.data, state.len, false);
 		old->image->plugframe_bytes_free(state);
 	}
+	const int bypass = handle->bypass.load(std::memory_order_relaxed);
+	if (bypass >= 0)
+		image->plugframe_set_bypass(inner, bypass != 0);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
-		if (handle->hasBypass)
-			image->plugframe_set_bypass(inner, handle->bypassed);
 		if (handle->offline)
 			image->plugframe_set_offline(inner, true);
-		if (handle->prepared &&
-		    !image->plugframe_prepare(inner, handle->sampleRate, handle->input, handle->output, handle->key,
-		                              handle->maxFrames))
+		if (handle->prepared && !image->plugframe_prepare(inner, handle->sampleRate, handle->input, handle->output,
+		                                                  handle->key, handle->maxFrames))
 		{
-			PF_LOG("plugframe reload: the new instance could not be set up as the old one was");
 			image->plugframe_free(inner);
-			return false;
+			return "the new instance could not be set up as the old one was";
 		}
 	}
+	const bool latencyChanged =
+	    old->image->plugframe_latency(old->inner) != image->plugframe_latency(inner) && handle->prepared;
 
-	// The editors and views close on the old instance before it goes.
+	// The editors and views close on the old instance before it goes, their gestures with them.
 	for (PF_EditorHandle* editor : handle->editors)
 	{
 		editor->image->plugframe_editor_close(editor->inner);
@@ -273,29 +466,11 @@ bool Swap(PF_Handle* handle, PfImage* image)
 		if (gDetachView)
 			gDetachView(view);
 
+	// From here a call that begins takes the new instance; the old one is freed once the calls that hold it end.
 	handle->bound.store(new PF_Bound{ image, inner }, std::memory_order_seq_cst);
-	// The calls that may hold the old instance end; a call that begins now takes the new one. This waits only for
-	// calls under way, which a host keeps short: a block, a parameter's text.
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-	bool drained = false;
-	while (std::chrono::steady_clock::now() < deadline)
-	{
-		if (handle->inflight.load(std::memory_order_acquire) == 0)
-		{
-			drained = true;
-			break;
-		}
-		std::this_thread::yield();
-	}
-	if (drained)
-	{
-		old->image->plugframe_free(old->inner);
-		delete old;
-	}
-	else
-	{
-		PF_LOG("plugframe reload: a call kept the old instance; leaving it");
-	}
+	handle->retiring.push_back(old);
+	EndGestures(handle);
+	EndRetired(handle, false);
 
 	for (PF_EditorHandle* editor : handle->editors)
 	{
@@ -308,52 +483,73 @@ bool Swap(PF_Handle* handle, PfImage* image)
 	for (void* view : handle->views)
 		if (gAttachView)
 			gAttachView(view);
-	handle->notices.fetch_or(PF_NOTICE_LATENCY | PF_NOTICE_TAIL, std::memory_order_relaxed);
-	return true;
+	if (latencyChanged)
+		handle->latencyChanged.store(true, std::memory_order_relaxed);
+	handle->notices.fetch_or(PF_NOTICE_LATENCY | PF_NOTICE_TAIL | (names ? PF_NOTICE_PARAMETER_NAMES : 0),
+	                         std::memory_order_relaxed);
+	return nullptr;
 }
 
-/// On the main thread: loads the library again where it changed, and swaps every instance.
+/// On the main thread, from the glue's timers: frees the instances swapped out that are done, and loads the library
+/// again where it changed, swapping every instance.
 void CheckReload()
 {
 	const auto now = std::chrono::steady_clock::now();
-	if (now - gLastCheck < std::chrono::milliseconds(300))
+	if (now - gLastLook < cLookPeriod)
 		return;
-	gLastCheck = now;
+	gLastLook = now;
+	{
+		const std::lock_guard<std::mutex> lock(gHandlesLock);
+		for (PF_Handle* handle : gHandles)
+			EndRetired(handle, false);
+	}
 	struct stat source{};
 	if (stat(PF_RELOAD_DYLIB, &source) != 0)
 		return;
 	if (SameTime(source.st_mtimespec, gLoadedTime) && source.st_size == gLoadedSize)
 		return;
-	// A library the linker is still writing: wait until it has not changed for a moment.
-	if (time(nullptr) - source.st_mtimespec.tv_sec < 1)
+	if (time(nullptr) - source.st_mtimespec.tv_sec < cSettledSeconds)
 		return;
 
 	PfImage* image = nullptr;
+	PfImage* first = nullptr;
 	{
 		const std::lock_guard<std::mutex> lock(gImagesLock);
 		image = LoadImage(static_cast<unsigned>(gImages.size()));
 		if (!image)
-		{
-			// Not again until the library changes.
-			gLoadedTime = source.st_mtimespec;
-			gLoadedSize = source.st_size;
 			return;
-		}
 		gImages.push_back(image);
+		first = gImages.front();
+	}
+	if (const char* why = DescriptionChange(first, image))
+	{
+		PF_LOG("plugframe hot reload: generation %u is not swapped in, as %{public}s: build the bundle again",
+		       image->generation, why);
+		return;
 	}
 	const auto began = std::chrono::steady_clock::now();
 	unsigned swapped = 0, kept = 0;
 	{
 		const std::lock_guard<std::mutex> lock(gHandlesLock);
 		for (PF_Handle* handle : gHandles)
-			(Swap(handle, image) ? swapped : kept)++;
+		{
+			if (const char* why = Swap(handle, image))
+			{
+				PF_LOG("plugframe hot reload: an instance keeps the library it has, as %{public}s", why);
+				kept++;
+			}
+			else
+			{
+				swapped++;
+			}
+		}
 	}
-	// New instances come from the new image, unless an instance kept the old one: the old shell's parameters.
+	// New instances come from the new image, unless an instance kept the old one: the host's parameters are its.
 	if (kept == 0)
 		gCurrent.store(image, std::memory_order_release);
 	const auto took =
-	    std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began).count();
-	PF_LOG("plugframe reload: generation %u: %u instances swapped, %u kept, in %lld us", image->generation, swapped,
+	    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+	PF_LOG("plugframe hot reload: generation %u: %u instances swapped, %u kept, in %lld ms", image->generation, swapped,
 	       kept, static_cast<long long>(took));
 }
 
@@ -373,29 +569,36 @@ PfImage* PF_CurrentImage()
 }
 
 PF_Guard::PF_Guard(const PfPlugin* plugin)
-	: handle(reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin)))
 {
-	Enter(handle);
-	PF_Bound* const bound = handle->bound.load(std::memory_order_seq_cst);
+	PF_Handle* const handle = HandleOf(plugin);
+	// Counted in, then the handle looked at again: a swap that came between is seen, and the count taken back, so
+	// that a swap that sees no count is past every call that could reach its old instance. Sequentially consistent, as
+	// the swap's store and its look at the count are.
+	for (;;)
+	{
+		PF_Bound* const current = handle->bound.load(std::memory_order_seq_cst);
+		current->holders.fetch_add(1, std::memory_order_seq_cst);
+		if (handle->bound.load(std::memory_order_seq_cst) == current)
+		{
+			bound = current;
+			break;
+		}
+		current->holders.fetch_sub(1, std::memory_order_release);
+	}
 	image = bound->image;
 	inner = bound->inner;
 }
 
 PF_Guard::~PF_Guard()
 {
-	Leave(handle);
+	bound->holders.fetch_sub(1, std::memory_order_release);
 }
 
 const PfPlugin* PF_ReloadInner(const PfPlugin* plugin)
 {
 	if (!plugin)
 		return nullptr;
-	return reinterpret_cast<const PF_Handle*>(plugin)->bound.load(std::memory_order_acquire)->inner;
-}
-
-PfImage* PF_ReloadImage(const PfPlugin* plugin)
-{
-	return reinterpret_cast<const PF_Handle*>(plugin)->bound.load(std::memory_order_acquire)->image;
+	return HandleOf(plugin)->bound.load(std::memory_order_acquire)->inner;
 }
 
 const PfPlugin* PF_ReloadHandleOf(const PfPlugin* inner)
@@ -409,22 +612,20 @@ const PfPlugin* PF_ReloadHandleOf(const PfPlugin* inner)
 
 void PF_ReloadAddView(const PfPlugin* plugin, void* view)
 {
-	auto* handle = reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
 	const std::lock_guard<std::mutex> lock(gHandlesLock);
-	handle->views.push_back(view);
+	HandleOf(plugin)->views.push_back(view);
 }
 
 void PF_ReloadRemoveView(const PfPlugin* plugin, void* view)
 {
-	auto* handle = reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
 	const std::lock_guard<std::mutex> lock(gHandlesLock);
-	std::erase(handle->views, view);
+	std::erase(HandleOf(plugin)->views, view);
 }
 
 #if defined(__APPLE__)
 PfCocoaView PF_ReloadImageCocoaView(const PfPlugin* plugin)
 {
-	return PF_ReloadImage(plugin)->plugframe_au_cocoa_view();
+	return HandleOf(plugin)->bound.load(std::memory_order_acquire)->image->plugframe_au_cocoa_view();
 }
 #endif
 
@@ -451,11 +652,12 @@ void plugframe_free(PfPlugin* plugin)
 {
 	if (!plugin)
 		return;
-	auto* handle = reinterpret_cast<PF_Handle*>(plugin);
+	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> lock(gHandlesLock);
 		std::erase(gHandles, handle);
 	}
+	EndRetired(handle, true);
 	PF_Bound* const bound = handle->bound.load();
 	bound->image->plugframe_free(bound->inner);
 	delete bound;
@@ -489,6 +691,8 @@ uint32_t plugframe_restore(const PfPlugin* plugin, const uint8_t* data, size_t l
 PfTimer* plugframe_timer_start(void* context, void (*tick)(void* context))
 {
 	PfImage* const image = PF_CurrentImage();
+	if (!image)
+		return nullptr;
 	PfTimer* const inner = image->plugframe_timer_start(context, tick);
 	if (!inner)
 		return nullptr;
@@ -515,7 +719,7 @@ PfEditor* plugframe_editor_open(const PfPlugin* plugin, void* parent, PfResizer 
 	}
 	if (!inner)
 		return nullptr;
-	auto* handle = reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
+	PF_Handle* const handle = HandleOf(plugin);
 	auto* editor = new PF_EditorHandle{ handle, image, inner, parent, resizer };
 	const std::lock_guard<std::mutex> lock(gHandlesLock);
 	handle->editors.push_back(editor);
@@ -539,8 +743,7 @@ void plugframe_editor_close(PfEditor* editor)
 uint32_t plugframe_take_notices(const PfPlugin* plugin)
 {
 	CheckReload();
-	auto* handle = reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
-	const uint32_t swapped = handle->notices.exchange(0, std::memory_order_relaxed);
+	const uint32_t swapped = HandleOf(plugin)->notices.exchange(0, std::memory_order_relaxed);
 	const PF_Guard guard(plugin);
 	return guard.image->plugframe_take_notices(guard.inner) | swapped;
 }
@@ -563,31 +766,27 @@ void plugframe_au_take_edits(const PfPlugin* plugin, void* unit, void* context, 
 
 void plugframe_set_bypass(const PfPlugin* plugin, bool bypassed)
 {
-	auto* handle = reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
-	{
-		const std::lock_guard<std::mutex> told(handle->told);
-		handle->hasBypass = true;
-		handle->bypassed = bypassed;
-	}
+	// From the glue's audio thread too: noted without a lock.
+	HandleOf(plugin)->bypass.store(bypassed ? 1 : 0, std::memory_order_relaxed);
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_set_bypass(guard.inner, bypassed);
 }
 
 void plugframe_set_edits(const PfPlugin* plugin, PfEdits edits)
 {
-	auto* handle = reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
+	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
 		handle->hasEdits = true;
 		handle->edits = edits;
 	}
 	const PF_Guard guard(plugin);
-	guard.image->plugframe_set_edits(guard.inner, edits);
+	guard.image->plugframe_set_edits(guard.inner, ForwardedEdits(handle, edits));
 }
 
 void plugframe_host_connected(const PfPlugin* plugin)
 {
-	auto* handle = reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
+	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
 		handle->connected = true;
@@ -598,7 +797,7 @@ void plugframe_host_connected(const PfPlugin* plugin)
 
 void plugframe_set_offline(const PfPlugin* plugin, bool offline)
 {
-	auto* handle = reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
+	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
 		handle->offline = offline;
@@ -609,7 +808,7 @@ void plugframe_set_offline(const PfPlugin* plugin, bool offline)
 
 bool plugframe_switch_offline(const PfPlugin* plugin, bool offline, bool deferred)
 {
-	auto* handle = reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
+	PF_Handle* const handle = HandleOf(plugin);
 	const PF_Guard guard(plugin);
 	const bool switched = guard.image->plugframe_switch_offline(guard.inner, offline, deferred);
 	if (switched)
@@ -622,7 +821,7 @@ bool plugframe_switch_offline(const PfPlugin* plugin, bool offline, bool deferre
 
 void plugframe_set_track_name(const PfPlugin* plugin, const char* name)
 {
-	auto* handle = reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
+	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
 		handle->hasTrack = true;
@@ -635,7 +834,7 @@ void plugframe_set_track_name(const PfPlugin* plugin, const char* name)
 
 void plugframe_set_host(const PfPlugin* plugin, const char* name, const char* version)
 {
-	auto* handle = reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
+	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
 		handle->hasHost = true;
@@ -650,7 +849,7 @@ void plugframe_set_host(const PfPlugin* plugin, const char* name, const char* ve
 
 void plugframe_set_role(const PfPlugin* plugin, uint32_t role)
 {
-	auto* handle = reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
+	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
 		handle->hasRole = true;
@@ -663,7 +862,7 @@ void plugframe_set_role(const PfPlugin* plugin, uint32_t role)
 bool plugframe_prepare(const PfPlugin* plugin, double sample_rate, uint32_t input, uint32_t output, uint32_t key,
                        uint32_t max_frames)
 {
-	auto* handle = reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
+	PF_Handle* const handle = HandleOf(plugin);
 	const PF_Guard guard(plugin);
 	const bool prepared = guard.image->plugframe_prepare(guard.inner, sample_rate, input, output, key, max_frames);
 	const std::lock_guard<std::mutex> told(handle->told);
@@ -675,19 +874,38 @@ bool plugframe_prepare(const PfPlugin* plugin, double sample_rate, uint32_t inpu
 		handle->output = output;
 		handle->key = key;
 		handle->maxFrames = max_frames;
+		// Prepared again, the instance tells the latency it has.
+		handle->latencyChanged.store(false, std::memory_order_relaxed);
 	}
 	return prepared;
 }
 
 void plugframe_stop(const PfPlugin* plugin)
 {
-	auto* handle = reinterpret_cast<PF_Handle*>(const_cast<PfPlugin*>(plugin));
+	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
 		handle->prepared = false;
 	}
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_stop(guard.inner);
+}
+
+// A new instance takes the latency it is set up with as the one the host was told, which a swap did not tell it: the
+// first check after a swap that changed it says so, for the glue to tell the host.
+
+bool plugframe_update_latency(const PfPlugin* plugin)
+{
+	const bool swapped = HandleOf(plugin)->latencyChanged.exchange(false, std::memory_order_relaxed);
+	const PF_Guard guard(plugin);
+	return guard.image->plugframe_update_latency(guard.inner) || swapped;
+}
+
+bool plugframe_restart_for_latency(const PfPlugin* plugin)
+{
+	const bool swapped = HandleOf(plugin)->latencyChanged.exchange(false, std::memory_order_relaxed);
+	const PF_Guard guard(plugin);
+	return guard.image->plugframe_restart_for_latency(guard.inner) || swapped;
 }
 
 } // extern "C"

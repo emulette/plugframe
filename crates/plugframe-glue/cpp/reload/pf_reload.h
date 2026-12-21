@@ -1,4 +1,4 @@
-// What the reload forwarder's parts share: the forwarding guard, the current image, and the AU view's hooks.
+// What the hot reload forwarder's parts share: the forwarding guard, the current image, and the AU view's hooks.
 
 #pragma once
 
@@ -8,9 +8,9 @@
 #endif
 
 struct PfImage;
-struct PF_Handle;
+struct PF_Bound;
 
-/// Holds the handle's bound instance for one call: a swap frees the old instance only once no guard holds it.
+/// Holds the instance a handle is bound to for one call: a swap frees the old instance only once no guard holds it.
 struct PF_Guard
 {
 	explicit PF_Guard(const PfPlugin* plugin);
@@ -18,7 +18,7 @@ struct PF_Guard
 	PF_Guard(const PF_Guard&) = delete;
 	PF_Guard& operator=(const PF_Guard&) = delete;
 
-	PF_Handle* handle;
+	PF_Bound* bound;
 	PfImage* image;
 	PfPlugin* inner;
 };
@@ -26,9 +26,9 @@ struct PF_Guard
 /// The image new instances come from, loaded on first use; null when the library could not be loaded.
 PfImage* PF_CurrentImage();
 
-/// The instance a handle is bound to now.
+/// On the main thread: the instance a handle is bound to now.
 const PfPlugin* PF_ReloadInner(const PfPlugin* plugin);
-/// The handle bound to an instance, for a view the instance's image made; null for none.
+/// On the main thread: the handle bound to an instance, for a view the instance's image made; null for none.
 const PfPlugin* PF_ReloadHandleOf(const PfPlugin* inner);
 /// Keeps a view of the handle's editor, which a swap detaches before and attaches after.
 void PF_ReloadAddView(const PfPlugin* plugin, void* view);

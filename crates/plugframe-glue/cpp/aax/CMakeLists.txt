@@ -89,8 +89,8 @@ elseif(WIN32)
 	set(PF_RUST_SYSTEM_LIBRARIES kernel32 ntdll userenv ws2_32 dbghelp synchronization)
 endif()
 
-# PF_RELOAD_DYLIB: an experimental development build that links the reload forwarder in place of the Rust library, and
-# loads the library it names, again each time it changes.
+# PF_RELOAD_DYLIB: a hot reload shell, the development build cargo plugframe makes with --hot-reload, which links the
+# hot reload forwarder in place of the Rust library and loads the library it names, again each time it changes.
 if(PF_RELOAD_DYLIB)
 	add_library(PF_Reload STATIC ${PF_GLUE_DIR}/reload/pf_reload.cpp)
 	target_include_directories(PF_Reload PRIVATE ${PF_GLUE_DIR}/include ${PF_GLUE_DIR}/reload)
