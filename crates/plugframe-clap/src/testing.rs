@@ -247,8 +247,8 @@ shaped! {
 }
 shaped! {
     Late,
-    fn latency(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
-        64
+    fn latency(&self, setup: &Setup, _parameters: &Parameters) -> u32 {
+        if setup.sample_rate > 48_000.0 { 128 } else { 64 }
     }
 }
 

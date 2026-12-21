@@ -106,12 +106,13 @@ mod tests {
         ..BARE_HOST
     };
 
-    /// The host's latency changes told as a new `Late` activates, marked as a swap's first or not.
-    fn changes_as_activated(swap: bool) -> usize {
+    /// The host's latency changes told as a new `Late` activates at each of `rates` in turn, marked as a swap's
+    /// first or not.
+    fn changes_as_activated(swap: bool, rates: &[f64]) -> Vec<usize> {
         with_initialized::<Late, _>(&HOST, |plugin| {
-            let before = CHANGES.load(Ordering::Relaxed);
             // SAFETY: clack's functions of the plugin it made, on the test's thread, its main thread, with the
-            // extension's nul-terminated id; the plugin is not active as it is marked, and deactivated after.
+            // extension's nul-terminated id; the plugin is not active as it is marked, and deactivated after each
+            // activation.
             unsafe {
                 let raw: &clap_plugin = &*plugin;
                 if swap {
@@ -122,20 +123,27 @@ mod tests {
                             .expect(TEST_PANICS);
                     table.mark.expect(TEST_PANICS)(plugin);
                 }
-                assert!(raw.activate.expect(TEST_PANICS)(plugin, 48_000.0, 1, 64));
-                raw.deactivate.expect(TEST_PANICS)(plugin);
+                rates
+                    .iter()
+                    .map(|&rate| {
+                        let before = CHANGES.load(Ordering::Relaxed);
+                        assert!(raw.activate.expect(TEST_PANICS)(plugin, rate, 1, 64));
+                        raw.deactivate.expect(TEST_PANICS)(plugin);
+                        CHANGES.load(Ordering::Relaxed) - before
+                    })
+                    .collect()
             }
-            CHANGES.load(Ordering::Relaxed) - before
         })
     }
 
     #[test]
-    fn an_activation_marked_as_a_swap_s_does_not_tell_the_host_the_latency() {
+    fn the_activation_marked_as_a_swap_does_not_tell_the_host_the_latency_and_the_next_does() {
+        let rates = [48_000.0, 96_000.0];
         assert_eq!(
-            changes_as_activated(false),
-            1,
+            changes_as_activated(false, &rates),
+            [1, 1],
             "told as the host activates it"
         );
-        assert_eq!(changes_as_activated(true), 0);
+        assert_eq!(changes_as_activated(true, &rates), [0, 1]);
     }
 }

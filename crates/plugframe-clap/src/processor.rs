@@ -50,13 +50,14 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         shared: &'a Shared<'a, P>,
         config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
+        // Marked for this activation alone, whether it fails or not.
+        let swap = shared.swap_activation.swap(false, Ordering::AcqRel);
         // A rate the processor cannot run at, or blocks of no frames, as VST3's set-up refuses them.
         if !(config.sample_rate >= 1.0 && config.sample_rate.is_finite())
             || config.max_frames_count == 0
         {
             return Err(PluginError::Message(errors::AUDIO_CONFIGURATION));
         }
-        let swap = shared.swap_activation.swap(false, Ordering::AcqRel);
         let mode = shared.mode();
         let before = shared.instance.latency();
         shared.instance.set_up(Processing {
@@ -73,8 +74,8 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
             .instance
             .activate()
             .map_err(|error| PluginError::Error(error))?;
-        // A swap's activation does not: the host has the plugin active, and CLAP lets a plugin tell it only as it
-        // activates the plugin.
+        // A swap's activation does not tell the host the latency: the host has the plugin active, and CLAP lets a
+        // plugin tell it only as it activates the plugin.
         if latency != before
             && !swap
             && let Some(host_latency) = &main_thread.latency
