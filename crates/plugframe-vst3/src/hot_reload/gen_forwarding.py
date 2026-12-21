@@ -30,6 +30,7 @@ SPECIAL = {
     "IComponent": {"setIoMode", "activateBus", "setActive"},
     "IAudioProcessor": {"setBusArrangements", "setupProcessing", "setProcessing"},
     "IEditController": {"setComponentHandler", "createView"},
+    "IInfoListener": {"setChannelContextInfos"},
     "IPlugView": {"attached", "removed", "onSize", "setFrame"},
 }
 

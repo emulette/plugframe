@@ -24,7 +24,7 @@ use std::time::{Instant, SystemTime};
 
 use plugframe::wrapper::MainTimer;
 use plugframe::wrapper::hot_reload::{HOT_RELOAD_PERIOD, Held, Library, Retired, Slot};
-use vst3::Steinberg::Vst::ChannelContext::IInfoListener;
+use vst3::Steinberg::Vst::ChannelContext::{IInfoListener, IInfoListenerTrait};
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::com_scrape_types::{Guid, InterfaceList, MakeHeader, Wrapper};
@@ -49,13 +49,15 @@ macro_rules! __hot_reload_shell {
 
         #[unsafe(no_mangle)]
         pub extern "system" fn GetPluginFactory() -> *mut ::std::ffi::c_void {
-            $crate::hot_reload::factory(&VST3_SHELL)
+            // SAFETY: the shell `cargo plugframe` writes names the plugin's own library.
+            unsafe { $crate::hot_reload::factory(&VST3_SHELL) }
         }
 
         #[cfg(target_os = "macos")]
         #[unsafe(no_mangle)]
         pub extern "system" fn bundleEntry(_bundle: *mut ::std::ffi::c_void) -> bool {
-            $crate::hot_reload::enter(&VST3_SHELL)
+            // SAFETY: as above.
+            unsafe { $crate::hot_reload::enter(&VST3_SHELL) }
         }
 
         #[cfg(target_os = "macos")]
@@ -67,7 +69,8 @@ macro_rules! __hot_reload_shell {
         #[cfg(windows)]
         #[unsafe(no_mangle)]
         pub extern "system" fn InitDll() -> bool {
-            $crate::hot_reload::enter(&VST3_SHELL)
+            // SAFETY: as above.
+            unsafe { $crate::hot_reload::enter(&VST3_SHELL) }
         }
 
         #[cfg(windows)]
@@ -199,7 +202,11 @@ fn load(loaded: &mut Loaded) -> Option<&'static Image> {
 }
 
 /// The module's entry: loads the library, once; whether it is loaded.
-pub fn enter(shell: &'static Shell) -> bool {
+///
+/// # Safety
+///
+/// `shell.library` names a plugframe plugin's library, whose VST3 entry points the shell calls as VST3 has them.
+pub unsafe fn enter(shell: &'static Shell) -> bool {
     plugframe::logging::start(
         shell.name,
         shell.version,
@@ -234,8 +241,13 @@ pub fn exit() -> bool {
 }
 
 /// The shell's factory, with the library loaded; null where it does not load.
-pub fn factory(shell: &'static Shell) -> *mut c_void {
-    if !enter(shell) {
+///
+/// # Safety
+///
+/// As `enter`'s.
+pub unsafe fn factory(shell: &'static Shell) -> *mut c_void {
+    // SAFETY: as the caller says.
+    if !unsafe { enter(shell) } {
         return ptr::null_mut();
     }
     ComWrapper::new(Factory)
@@ -518,6 +530,8 @@ struct Told {
     active: bool,
     processing: bool,
     handler: Option<ComPtr<IComponentHandler>>,
+    /// The host's track, as `IInfoListener` was last given it.
+    channel: Option<ComPtr<IAttributeList>>,
 }
 
 // SAFETY: the host's objects, which VST3 has it call from the threads it calls the plugin from.
@@ -595,6 +609,18 @@ impl Proxy {
             }
         }
         *retiring = kept;
+    }
+
+    unsafe fn special_setChannelContextInfos(&self, list: *mut IAttributeList) -> tresult {
+        let instance = self.hold();
+        let Some(listener) = instance.info_listener.as_ref() else {
+            return kNotImplemented;
+        };
+        // SAFETY: the instance's own function, with the host's list.
+        let result = unsafe { listener.setChannelContextInfos(list) };
+        // SAFETY: the host passes a valid list or null; the proxy keeps a reference of its own.
+        self.told().channel = unsafe { ComRef::from_raw(list) }.map(|list| list.to_com_ptr());
+        result
     }
 
     unsafe fn special_setIoMode(&self, mode: IoMode) -> tresult {
@@ -770,6 +796,7 @@ impl IPluginBaseTrait for Proxy {
         let mut told = self.told();
         told.context = None;
         told.handler = None;
+        told.channel = None;
         *lock(&self.handler().host) = None;
         result
     }
@@ -1036,10 +1063,17 @@ impl ViewProxy {
                 right: 0,
                 bottom: 0,
             };
+            let told = self.told.borrow().size;
+            // A size the host gave a resizable view stays; another view takes its own.
+            if let Some(mut told) = told
+                && new.canResize() == kResultTrue
+            {
+                new.onSize(&mut told);
+                return;
+            }
             if new.getSize(&mut size) != kResultOk {
                 return;
             }
-            let told = self.told.borrow().size;
             let same = told.is_some_and(|t| {
                 (t.right - t.left, t.bottom - t.top)
                     == (size.right - size.left, size.bottom - size.top)
@@ -1238,7 +1272,8 @@ fn tick() {
 ///
 /// # Safety
 ///
-/// On the main thread, both instances initialized.
+/// On the main thread, both instances initialized, `new` told the buses and arrangements `old` was, which its buses'
+/// channels follow.
 unsafe fn compare(old: &Instance, new: &Instance) -> Result<int32, &'static str> {
     if old.offered() != new.offered() {
         return Err("the interfaces changed");
@@ -1295,9 +1330,6 @@ unsafe fn compare(old: &Instance, new: &Instance) -> Result<int32, &'static str>
             }
         }
     }
-    if old.latency() != new.latency() {
-        flags |= RestartFlags_::kLatencyChanged;
-    }
     Ok(flags as int32)
 }
 
@@ -1321,17 +1353,13 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
         if new.component().initialize(context) != kResultOk {
             return Err("the new instance did not initialize");
         }
-        let flags = match compare(&old, &new) {
-            Ok(flags) => flags,
-            Err(why) => {
-                new.component().terminate();
-                return Err(why);
-            }
-        };
         if let (Some(controller), Some(_)) = (new.controller.as_ref(), told.handler.as_ref())
             && let Some(handler) = proxy.handler().to_com_ptr::<IComponentHandler>()
         {
             controller.setComponentHandler(handler.as_ptr());
+        }
+        if let (Some(listener), Some(list)) = (new.info_listener.as_ref(), told.channel.as_ref()) {
+            listener.setChannelContextInfos(list.as_ptr());
         }
         if let Some(mode) = told.io_mode {
             new.component().setIoMode(mode);
@@ -1349,6 +1377,13 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
         for &(kind, direction, index, state) in &told.buses {
             new.component().activateBus(kind, direction, index, state);
         }
+        let mut flags = match compare(&old, &new) {
+            Ok(flags) => flags,
+            Err(why) => {
+                new.end(&Told::default());
+                return Err(why);
+            }
+        };
         // The old instance's state, into the new one.
         let memory = ComWrapper::new(Memory {
             bytes: RefCell::default(),
@@ -1378,12 +1413,44 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
         {
             processor.setProcessing(1);
         }
+        // Set up as the old one is, the new one's latency is the one the host would be told.
+        if old.latency() != new.latency() {
+            flags |= RestartFlags_::kLatencyChanged as int32;
+        }
         flags
     };
     let controller = new.controller.clone();
     drop(old);
 
     let retired = proxy.instance.replace(new);
+    // A host that stopped or started processing as the new instance was made told the old one: the new one is told too.
+    let now = proxy.told().clone();
+    {
+        let instance = proxy.hold();
+        // SAFETY: the new instance's own functions, as the host called the old one's.
+        unsafe {
+            if let Some(processor) = instance.processor.as_ref()
+                && told.processing
+                && !now.processing
+            {
+                processor.setProcessing(0);
+            }
+            if told.active != now.active {
+                if let (Some(processor), Some(mut setup), true) =
+                    (instance.processor.as_ref(), now.setup, now.active)
+                {
+                    processor.setupProcessing(&mut setup);
+                }
+                instance.component().setActive(TBool::from(now.active));
+            }
+            if let Some(processor) = instance.processor.as_ref()
+                && !told.processing
+                && now.processing
+            {
+                processor.setProcessing(1);
+            }
+        }
+    }
     // The views go to the new instance, the old one's editors closing first.
     let views = lock(&proxy.views).clone();
     if let Some(controller) = controller.as_ref() {
@@ -1393,9 +1460,9 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
         }
     }
     proxy.handler().end_gestures();
-    lock(&proxy.retiring).push((retired, told.clone()));
+    lock(&proxy.retiring).push((retired, now.clone()));
     proxy.end_retired();
-    if let Some(handler) = told.handler.as_ref() {
+    if let Some(handler) = now.handler.as_ref() {
         let flags = flags | RestartFlags_::kParamValuesChanged as int32;
         // SAFETY: the host's handler, on the main thread.
         unsafe { handler.restartComponent(flags) };

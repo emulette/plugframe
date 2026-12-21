@@ -498,13 +498,8 @@ impl IParameterFunctionNameTrait for Proxy {
 
 impl IInfoListenerTrait for Proxy {
     unsafe fn setChannelContextInfos(&self, list: *mut IAttributeList) -> tresult {
-        let instance = self.hold();
-        let target = instance.info_listener.as_ref();
-        let Some(target) = target else {
-            return kNotImplemented;
-        };
-        // SAFETY: the instance's own interface, with the host's arguments.
-        unsafe { target.setChannelContextInfos(list) }
+        // SAFETY: the shell's own function, with the host's arguments.
+        unsafe { self.special_setChannelContextInfos(list) }
     }
 }
 
