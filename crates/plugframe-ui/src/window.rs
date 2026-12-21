@@ -1367,7 +1367,8 @@ impl<S: 'static> EditorWindow<S> {
         typing::interpret_key(&self.window).unwrap_or(true)
     }
 
-    /// Whether a key that types nothing reaches egui: on Windows the input method takes its keys before the window.
+    /// Whether a key that types nothing reaches egui: on Windows the input method takes its keys before the window,
+    /// and Linux, whose editor opens no window, does as Windows does.
     #[cfg(not(target_os = "macos"))]
     fn key_passed(&self, _key: &Key, _pressed: bool) -> bool {
         true
