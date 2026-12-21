@@ -109,6 +109,8 @@ private:
 	/// told.
 	std::vector<Names> mNames;
 	mutable std::recursive_mutex mNamesLock;
+	/// Parameters whose values the SDK delivers with the corresponding audio. Reserve one slot for bypass.
+	std::array<bool, kSynchronizedParameterQueueSize - 1> mSynchronized{};
 	/// The input and output stems' channels, which differ for a pair's version.
 	uint32_t mInputChannels;
 	uint32_t mOutputChannels;

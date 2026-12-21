@@ -58,6 +58,39 @@ const POSITION_SLACK: u64 = 1;
 const CHANNELS: usize = 16;
 const KEYS: usize = 128;
 
+/// The input's bypass switches still in flight, one slot per sample of latency. The processor
+/// sees a constant output switch through each part, including across host buffer boundaries.
+#[derive(Default)]
+struct BypassDelay {
+    switches: Vec<bool>,
+    read: usize,
+}
+
+impl BypassDelay {
+    /// The bypass at the output and the number of frames up to its next change, at most `frames`.
+    fn take(&mut self, input: bool, frames: usize, starts_over: bool) -> (bool, usize) {
+        if self.switches.is_empty() || frames == 0 {
+            return (input, frames);
+        }
+        if starts_over {
+            self.switches.fill(input);
+            self.read = 0;
+            return (input, frames);
+        }
+        let output = self.switches[self.read];
+        let mut taken = 0;
+        while taken < frames && self.switches[self.read] == output {
+            self.switches[self.read] = input;
+            self.read += 1;
+            if self.read == self.switches.len() {
+                self.read = 0;
+            }
+            taken += 1;
+        }
+        (output, taken)
+    }
+}
+
 /// Where the last block left the transport.
 #[derive(Clone, Copy)]
 struct Left {
@@ -147,6 +180,8 @@ pub struct Bypassable<T: Processor> {
     /// written.
     lines: Vec<Vec<f32>>,
     position: usize,
+    /// For a host that sends bypass with the input, the switch follows that input through the latency.
+    bypass_delay: BypassDelay,
     /// Each input channel's delayed input for the part of the block being processed.
     delayed: Vec<Vec<f32>>,
     /// How much of the output is the processor's: 1 active, 0 bypassed, in between while switching.
@@ -322,6 +357,7 @@ impl<T: Processor> Bypassable<T> {
             latency: latency as usize,
             lines: vec![vec![0.0; latency as usize + 1]; channels],
             position: 0,
+            bypass_delay: BypassDelay::default(),
             delayed: vec![vec![0.0; max_frames]; channels],
             mix: if bypassed { 0.0 } else { 1.0 },
             step: (1.0 / (CROSSFADE_S * sample_rate)).min(1.0) as f32,
@@ -355,6 +391,13 @@ impl<T: Processor> Bypassable<T> {
             release: false,
             progress: Progress::default(),
         }
+    }
+
+    /// Aligns the host's input-timed bypass with the audio output. Call before processing starts.
+    /// Allocates one entry per sample of latency.
+    pub fn align_bypass(&mut self) {
+        self.bypass_delay.switches = vec![self.was_bypassed; self.latency];
+        self.bypass_delay.read = 0;
     }
 
     /// Gives each part's block the values the parameters `process` is given have as the part starts, held apart in
@@ -733,16 +776,26 @@ impl<T: Processor> Bypassable<T> {
                 .transports
                 .get(next_transport)
                 .map(|&(frame, _, _)| frame);
-            if let Some(frame) = next_change.into_iter().chain(next_frame).min()
-                && frame < end
-            {
+            let boundary = next_change
+                .into_iter()
+                .chain(next_frame)
+                .min()
+                .filter(|&frame| frame < end);
+            if let Some(frame) = boundary {
                 end = frame;
-                splits += 1;
             }
             if let Some(values) = &self.values {
                 values.copy_from(parameters);
             }
-            let bypassed = self.values.as_ref().unwrap_or(parameters).bypassed();
+            let input_bypass = self.values.as_ref().unwrap_or(parameters).bypassed();
+            let (bypassed, length) = self
+                .bypass_delay
+                .take(input_bypass, end - start, starts_over);
+            end = start + length;
+            // A pending bypass can end the part before the host's change. Count that split only once.
+            if boundary == Some(end) {
+                splits += 1;
+            }
             // The output's events before the part come before all it adds.
             let part_first = self.output.as_ref().map_or(0, EventBuffer::len);
             if bypassed != self.was_bypassed || self.release {
@@ -764,7 +817,6 @@ impl<T: Processor> Bypassable<T> {
             if bypassed {
                 self.pass_on(first_event..last_event, start, end, frames);
             }
-            let length = end - start;
             // The part's frames within the span, which the channels and what was held for it start at.
             let (from, to) = (start - span.start, end - span.start);
             let mut input: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];

@@ -43,6 +43,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - cargo-plugframe: a `[package.metadata.plugframe]` `name` that is not a file name on every system, with a path separator, `..`, a character Windows refuses or a name Windows keeps for a device (`CON`, `NUL`, `COM1`), or that starts with a dot, which hides the bundle on macOS, is refused with an error saying so. The bundles' paths join it, so such a name failed later with an unclear error, and an absolute one had the build remove a folder of that path outside `target/bundles`.
 - The README's third-party notices name the AccessKit macOS adapter that `plugframe-ui` has a copy of, and the Chromium license part of it carries, which a tool that gathers notices from the dependencies leaves out.
 - AU and AAX: a parameter's name or short name longer than the 255 bytes the glue gives it is cut between characters, where hosts were given an empty name.
+- AAX continuous controls count both endpoints. A control surface could land on a different value from a typed setting at the same step.
+- AAX inserts with up to 31 controls receive automation with the corresponding audio. A change could reach the previous buffer when the host prepared automation ahead of rendering.
+- On AAX audio inserts the bypass crossfade follows the sound at the automation point. Effects with latency could switch early by their full delay.
+- On macOS, `cargo plugframe aax` sets the minimum system version in `Info.plist` to the version the AAX binary requires. The SDK's template could declare an older version.
 - Each published crate, `plugframe`, `plugframe-clap`, `plugframe-vst3`, `plugframe-glue`, `plugframe-ui` and `cargo-plugframe`, carries the texts of the MIT and Apache-2.0 licenses it is offered under, which its package on crates.io lacked.
 
 ## [0.3.5] - 2026-12-20

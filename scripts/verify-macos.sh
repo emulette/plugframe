@@ -71,6 +71,16 @@ exports() {
         exit 1
     fi
 }
+# The AAX SDK supplies the property list. Its minimum system version must agree with the linked binary.
+aax_minimum_macos() {
+    binary "$1"
+    minos=$(otool -l "$file" | awk '$1 == "minos" { print $2 }')
+    declared=$(plutil -extract LSMinimumSystemVersion raw -o - "$1/Contents/Info.plist")
+    if [ -z "$minos" ] || [ "$declared" != "$minos" ]; then
+        echo "$1 declares minimum macOS $declared, but its binary requires $minos" >&2
+        exit 1
+    fi
+}
 no_locals() {
     binary "$1"
     nm -U "$file" > target/symbols.txt
@@ -170,6 +180,7 @@ if ! $examples_only; then
         each_package aax
         echo "> the exports and paths of the AAX binaries"
         for bundle in target/bundles/*.aaxplugin; do
+            aax_minimum_macos "$bundle"
             exports "$bundle" _ACFCanUnloadNow _ACFGetClassFactory _ACFGetSDKVersion _ACFRegisterComponent \
                 _ACFRegisterPlugin _ACFShutdown _ACFStartup
             no_paths "$bundle"
@@ -190,6 +201,7 @@ echo "> the bytes and local symbols of plugframe Gain's release binaries"
 release_bundles="target/bundles/plugframe Gain.vst3:target/bundles/plugframe Gain.clap:target/bundles/plugframe Gain.component"
 if [ -n "${AAX_SDK_DIR:-}" ]; then
     run cargo run --locked --package cargo-plugframe -- aax --release --package plugframe-example-gain
+    aax_minimum_macos "target/bundles/plugframe Gain.aaxplugin"
     release_bundles="$release_bundles:target/bundles/plugframe Gain.aaxplugin"
 fi
 old_ifs=$IFS

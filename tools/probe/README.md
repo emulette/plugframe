@@ -58,8 +58,10 @@ it keys, so leave the mouse and the keyboard alone while it runs.
 Every host:
 
 - Automation: render a constant tone through the probe with the gain automated in steps shorter than the host's
-  block; each step's level change starts where the step is drawn, not at the block's start before it (AAX: at the
-  start of the buffer it is in).
+  block. In Pro Tools set Lookahead to zero, write a gain change inside a sustained tone and bounce offline.
+  Repeat with the selection starting 1,024 and 4,096 samples earlier. Align the three files by their timeline
+  positions. The gain transition must stay at the same sample, within the host's automation resolution.
+  With Lookahead enabled, repeat with bypass automated and check the compensated output at the switch.
 - Null: a copy of the track with its polarity inverted, summed with the probe's, is silent at every lookahead, and stays
   silent after the lookahead changes during playback.
 - Presets: the editor's Presets menu sets the gain or the lookahead, and the host records the change as automation.
@@ -127,6 +129,9 @@ Every host:
   knob not snapping back to the envelope while it moves.
 
 Pro Tools (AAX, Pro Tools Developer):
+
+- Step the gain using the host controls and compare with typing that gain into the editor. Check both endpoints
+  and the midpoint of a linear range. The display and a bounce of the same signal should agree.
 
 - Bypass: automate the master bypass and an Avid plug-in's at the same place; the lane draws steps, and the switch
   lands where the Avid plug-in's does, on the first buffer starting at or after the step, not a buffer or more later.

@@ -263,7 +263,7 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
     }
     panics::caught(ptr::null_mut(), || {
         Box::into_raw(Box::new(PfPlugin {
-            glued: Box::new(Glue::<P>::new()),
+            glued: Box::new(Glue::<P>::new(format == c"AAX" && kind == PF_KIND_EFFECT)),
             edits: Rc::default(),
             editor: RefCell::new(None),
             opening: Rc::default(),
@@ -2040,6 +2040,74 @@ pub(crate) mod tests {
             } else {
                 second / 2
             })
+        }
+    }
+
+    /// Inverts the delayed input, so the bypass switch is visible in the output's sign.
+    struct Inverting;
+
+    impl Processor for Inverting {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            for i in 0..block.frames() {
+                let sample = block.delayed_input(0)[i];
+                block.channels()[0][i] = -sample;
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    struct Inverted;
+
+    impl Plugin for Inverted {
+        const NAME: &'static str = "Inverted";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        type Processor = Inverting;
+
+        fn new() -> Self {
+            Self
+        }
+
+        fn processor(&self, _: &Setup, _: &Parameters) -> Result<Inverting, PluginError> {
+            Ok(Inverting)
+        }
+
+        fn latency(&self, _: &Setup, _: &Parameters) -> u32 {
+            5
+        }
+    }
+
+    #[test]
+    fn aax_switches_bypass_with_the_delayed_sound_and_drops_pending_switches_on_a_seek() {
+        // SAFETY: the format is nul-terminated. All calls use the same live instance up to its free.
+        unsafe {
+            let plugin = new::<Inverted>(c"AAX".as_ptr(), PF_KIND_EFFECT);
+            // The crossfade takes one sample at 100 Hz.
+            assert!(plugframe_prepare(
+                plugin,
+                100.0,
+                mono(),
+                mono(),
+                PF_LAYOUT_NONE,
+                8
+            ));
+            let play = |at, bypass, count| {
+                plugframe_set_bypass(plugin, bypass);
+                let mut data = vec![1.0; count];
+                let transport = plugframe::Transport::new()
+                    .with_playing(true)
+                    .with_position(Some(at));
+                assert!(glued(plugin).process(count, &mut [&mut data], transport));
+                data
+            };
+            assert_eq!(play(0, false, 6), [0., 0., 0., 0., 0., -1.]);
+            assert_eq!(play(6, true, 2), [-1.; 2]);
+            assert_eq!(play(8, false, 7), [-1., -1., -1., 1., 1., -1., -1.]);
+            assert_eq!(play(15, true, 3), [-1.; 3]);
+            assert_eq!(play(100, false, 7), [0., 0., 0., 0., 0., -1., -1.]);
+            plugframe_free(plugin);
         }
     }
 

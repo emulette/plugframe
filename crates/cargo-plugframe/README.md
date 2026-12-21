@@ -33,7 +33,8 @@ What the bundles hold of the build:
 - The AU exports its factory alone and the AAX on macOS the ACF entry points alone. Built with `--release`, their
   binaries have no local symbols: `au` and `aax` take them out with `strip -x`, `au` before signing ad hoc, as cargo's
   `strip` does not reach a library CMake links. A development build keeps the symbols, and its debug map, for a
-  debugger. The AAX is not signed: PACE signing is the distributor's.
+  debugger. On macOS, `aax` sets `LSMinimumSystemVersion` in the bundle's `Info.plist` to the linked binary's
+  deployment target. The AAX is not signed: PACE signing is the distributor's.
 - The paths of the sources the binaries hold start at `.` for the workspace's and at `cargo` for those in cargo's home
   folder, in place of the folders of the machine that builds: all of them in a release build, and in a development
   build those the code names, as a panic's location does, its debug information left as it is for a debugger
