@@ -42,6 +42,9 @@ SPECIAL = {
     "plugframe_restart_for_latency",
 }
 
+# Functions that give a layout's number, PF_LAYOUT_NONE for none.
+LAYOUT_RESULTS = {"plugframe_au_layout", "plugframe_aax_layout"}
+
 # Functions only the macOS AU glue has.
 APPLE_ONLY = {"plugframe_au_cocoa_view", "plugframe_au_take_edits", "plugframe_au_gesture_open"}
 
@@ -139,6 +142,9 @@ def main():
             ]
         else:
             fallback = "\t\treturn;" if ret == "void" else "\t\treturn {};"
+            # A layout's number of none is not 0, which is mono's.
+            if name in LAYOUT_RESULTS:
+                fallback = "\t\treturn PF_LAYOUT_NONE;"
             lines += [
                 f"{ret} {name}({params})",
                 "{",

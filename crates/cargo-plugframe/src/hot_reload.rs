@@ -14,7 +14,7 @@ use crate::bundle::Format;
 use crate::package::Package;
 use crate::{cargo, errors};
 
-/// The symbol every hot reload shell's binary exports: plugframe-glue's C++ names it too.
+/// What every hot reload shell's binary carries: the Rust shells' exported symbol, plugframe-glue's C++ a string of it.
 pub(crate) const MARKER: &str = "plugframe_hot_reload_shell";
 
 /// Whether the binary at `path` is a hot reload shell's: whether it carries `MARKER`.

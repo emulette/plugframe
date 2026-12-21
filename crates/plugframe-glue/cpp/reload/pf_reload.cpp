@@ -26,6 +26,7 @@
 #include <mutex>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 #if defined(_WIN32)
 #define NOMINMAX
@@ -45,12 +46,12 @@
 #error "PF_RELOAD_DYLIB names the Rust library to load"
 #endif
 
-/// What cargo plugframe's validate-au knows a hot reload shell's binary by; kept by the linker as it is exported.
+/// What cargo plugframe's validate-au knows a hot reload shell's binary by, as bytes the binary carries: kept by the
+/// linker as used, or on Windows exported, whatever the bundle exports otherwise.
 #if defined(_WIN32)
 extern "C" __declspec(dllexport) const char plugframe_hot_reload_shell[] = "plugframe_hot_reload_shell";
 #else
-extern "C" __attribute__((visibility("default"), used)) const char plugframe_hot_reload_shell[] =
-    "plugframe_hot_reload_shell";
+extern "C" __attribute__((used)) const char plugframe_hot_reload_shell[] = "plugframe_hot_reload_shell";
 #endif
 
 namespace
@@ -92,16 +93,19 @@ void* PF_Symbol(void* library, const char* name)
 #endif
 }
 
-/// How often the library is looked at, at most: as the glue's timers tick faster.
+/// How often the library is looked at, at most, as the glue's timers tick faster: as the Rust shells' HOT_RELOAD_PERIOD,
+/// often enough that a build is in the host by the time the developer looks.
 constexpr auto cLookPeriod = std::chrono::milliseconds(300);
-/// How long the library must not have changed before it is loaded, so that one the linker still writes is not.
+/// How long the library must not have changed before it is loaded, as the Rust shells' SETTLED_AFTER: the linker, and
+/// the ad hoc signature on macOS, write it in more than one step, and a second without a change is past the last.
 constexpr auto cSettled = std::chrono::seconds(1);
 /// How old a copy another process left must be before it is removed: older than a load takes.
 constexpr auto cStaleCopyAge = std::chrono::seconds(60);
 /// What every copy of the library is named from, as the Rust shells name theirs.
 constexpr const char* cCopyPrefix = "plugframe-hot-reload-";
-/// The longest label, group name, bus name or meter name compared, nul included: longer ones compare by this much.
-constexpr size_t cLabelCapacity = 256;
+/// The room given a label, group name, bus name, meter name or choice's text compared, nul included: far past any a
+/// host shows. One that does not fit compares by what was written of it and that it did not fit.
+constexpr size_t cLabelCapacity = 4096;
 /// The most layouts, bus pairs and auxiliary buses compared: more than any plugin has.
 constexpr uint32_t cLayoutCapacity = 64;
 
@@ -122,6 +126,26 @@ struct PF_Bound
 
 struct PF_Handle;
 
+/// What the glue told an instance, which a swap tells the new one.
+struct PF_Told
+{
+	bool hasEdits = false;
+	PfEdits edits{};
+	bool hasHost = false;
+	std::string hostName, hostVersion;
+	bool hostNameNull = true, hostVersionNull = true;
+	bool hasRole = false;
+	uint32_t role = 0;
+	bool hasTrack = false;
+	std::string track;
+	bool trackNull = true;
+	bool connected = false;
+	bool offline = false;
+	bool prepared = false;
+	double sampleRate = 0.0;
+	uint32_t input = 0, output = 0, key = 0, maxFrames = 0;
+};
+
 /// An editor the glue opened, which a swap closes and opens again on the new instance.
 struct PF_EditorHandle
 {
@@ -139,23 +163,9 @@ struct PF_Handle
 	std::string format;
 	uint32_t kind = 0;
 
-	// What the glue told the instance, which a swap tells the new one.
+	// What the glue told the instance, which a swap tells the new one, under told.
 	std::mutex told;
-	bool hasEdits = false;
-	PfEdits edits{};
-	bool hasHost = false;
-	std::string hostName, hostVersion;
-	bool hostNameNull = true, hostVersionNull = true;
-	bool hasRole = false;
-	uint32_t role = 0;
-	bool hasTrack = false;
-	std::string track;
-	bool trackNull = true;
-	bool connected = false;
-	bool offline = false;
-	bool prepared = false;
-	double sampleRate = 0.0;
-	uint32_t input = 0, output = 0, key = 0, maxFrames = 0;
+	PF_Told said;
 	/// The bypass the glue gave last, from its audio thread: -1 for none, 0 or 1.
 	std::atomic<int> bypass{ -1 };
 
@@ -163,6 +173,13 @@ struct PF_Handle
 	std::vector<uint32_t> gestures;
 	/// Whether a swap changed the latency from the one the host was told, which the glue's next check of it says.
 	std::atomic<bool> latencyChanged{ false };
+#if defined(__APPLE__)
+	/// What the AU glue last took the edits with, on the main thread: a swapped-out instance gives the host the edits
+	/// it still holds, a gesture's end among them, through it before it is freed.
+	void* auUnit = nullptr;
+	void* auContext = nullptr;
+	bool (*auAlive)(void* context) = nullptr;
+#endif
 
 	std::vector<PF_EditorHandle*> editors;
 	std::vector<void*> views;
@@ -295,15 +312,14 @@ std::vector<uint32_t> Listed(Write write)
 	return listed;
 }
 
-/// A text a function of the ABI writes, empty where it does not.
+/// A text a function of the ABI writes, with whether it fit: what it wrote of one that did not, empty for none.
 template <typename Write>
-std::string Written(Write write)
+std::pair<bool, std::string> Written(Write write)
 {
-	std::array<char, cLabelCapacity> text{};
-	if (!write(text.data(), text.size()))
-		return std::string();
+	std::vector<char> text(cLabelCapacity, '\0');
+	const bool fit = write(text.data(), text.size());
 	text.back() = '\0';
-	return std::string(text.data());
+	return { fit, std::string(text.data()) };
 }
 
 /// What the bundle described of the plugin from its image without an instance: why b's differs from a's, or null.
@@ -352,10 +368,10 @@ const char* DescriptionChange(PfImage* a, PfImage* b)
 	for (uint32_t index = 0; index < meters; ++index)
 	{
 		uint32_t kindA = 0, kindB = 0;
-		const std::string nameA = Written([a, index, &kindA](char* text, size_t capacity) {
+		const auto nameA = Written([a, index, &kindA](char* text, size_t capacity) {
 			return a->plugframe_meter(index, &kindA, text, capacity);
 		});
-		const std::string nameB = Written([b, index, &kindB](char* text, size_t capacity) {
+		const auto nameB = Written([b, index, &kindB](char* text, size_t capacity) {
 			return b->plugframe_meter(index, &kindB, text, capacity);
 		});
 		if (kindA != kindB || nameA != nameB)
@@ -396,6 +412,17 @@ const char* ParameterChange(PfImage* a, PfPlugin* x, PfImage* b, PfPlugin* y, bo
 			});
 		};
 		names = names || (group != 0 && groupName(a, x) != groupName(b, y));
+		// A choice's text, which an AU host lists as the parameter's values.
+		for (uint32_t choice = 0; choice < p.choices && !names; ++choice)
+		{
+			const double value = p.min + choice;
+			const auto text = [index, value](PfImage* image, PfPlugin* plugin) {
+				return Written([image, plugin, index, value](char* buffer, size_t capacity) {
+					return image->plugframe_parameter_text(plugin, index, value, buffer, capacity);
+				});
+			};
+			names = text(a, x) != text(b, y);
+		}
 	}
 	return nullptr;
 }
@@ -406,7 +433,7 @@ const char* ParameterChange(PfImage* a, PfPlugin* x, PfImage* b, PfPlugin* y, bo
 PfEdits HostEdits(PF_Handle* handle)
 {
 	const std::lock_guard<std::mutex> told(handle->told);
-	return handle->edits;
+	return handle->said.edits;
 }
 
 void EditBegin(void* context, uint32_t index)
@@ -471,6 +498,11 @@ void EndRetired(PF_Handle* handle, bool all)
 			kept.push_back(retired);
 			continue;
 		}
+#if defined(__APPLE__)
+		if (!all && handle->auAlive)
+			retired->image->plugframe_au_take_edits(retired->inner, handle->auUnit, handle->auContext,
+			                                        handle->auAlive);
+#endif
 		retired->image->plugframe_free(retired->inner);
 		retired->inner = nullptr;
 		if (all)
@@ -492,20 +524,22 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 		image->plugframe_free(inner);
 		return why;
 	}
-	{
+	// A copy, as what the new instance is told may call back into the forwarder, an edit taking the lock.
+	const PF_Told said = [handle] {
 		const std::lock_guard<std::mutex> told(handle->told);
-		if (handle->hasEdits)
-			image->plugframe_set_edits(inner, ForwardedEdits(handle, handle->edits));
-		if (handle->hasHost)
-			image->plugframe_set_host(inner, handle->hostNameNull ? nullptr : handle->hostName.c_str(),
-			                          handle->hostVersionNull ? nullptr : handle->hostVersion.c_str());
-		if (handle->hasRole)
-			image->plugframe_set_role(inner, handle->role);
-		if (handle->hasTrack)
-			image->plugframe_set_track_name(inner, handle->trackNull ? nullptr : handle->track.c_str());
-		if (handle->connected)
-			image->plugframe_host_connected(inner);
-	}
+		return handle->said;
+	}();
+	if (said.hasEdits)
+		image->plugframe_set_edits(inner, ForwardedEdits(handle, said.edits));
+	if (said.hasHost)
+		image->plugframe_set_host(inner, said.hostNameNull ? nullptr : said.hostName.c_str(),
+		                          said.hostVersionNull ? nullptr : said.hostVersion.c_str());
+	if (said.hasRole)
+		image->plugframe_set_role(inner, said.role);
+	if (said.hasTrack)
+		image->plugframe_set_track_name(inner, said.trackNull ? nullptr : said.track.c_str());
+	if (said.connected)
+		image->plugframe_host_connected(inner);
 	const PfBytes state = old->image->plugframe_save(old->inner, false);
 	if (state.data)
 	{
@@ -515,19 +549,16 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 	const int bypass = handle->bypass.load(std::memory_order_relaxed);
 	if (bypass >= 0)
 		image->plugframe_set_bypass(inner, bypass != 0);
+	if (said.offline)
+		image->plugframe_set_offline(inner, true);
+	if (said.prepared &&
+	    !image->plugframe_prepare(inner, said.sampleRate, said.input, said.output, said.key, said.maxFrames))
 	{
-		const std::lock_guard<std::mutex> told(handle->told);
-		if (handle->offline)
-			image->plugframe_set_offline(inner, true);
-		if (handle->prepared && !image->plugframe_prepare(inner, handle->sampleRate, handle->input, handle->output,
-		                                                  handle->key, handle->maxFrames))
-		{
-			image->plugframe_free(inner);
-			return "the new instance could not be set up as the old one was";
-		}
+		image->plugframe_free(inner);
+		return "the new instance could not be set up as the old one was";
 	}
 	const bool latencyChanged =
-	    old->image->plugframe_latency(old->inner) != image->plugframe_latency(inner) && handle->prepared;
+	    said.prepared && old->image->plugframe_latency(old->inner) != image->plugframe_latency(inner);
 
 	// The editors and views close on the old instance before it goes, their gestures with them.
 	for (PF_EditorHandle* editor : handle->editors)
@@ -541,9 +572,13 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 
 	// From here a call that begins takes the new instance; the old one is freed once the calls that hold it end.
 	handle->bound.store(new PF_Bound{ image, inner }, std::memory_order_seq_cst);
+	// A bypass the glue gave as the new instance was made reached the old one; AAX gives it only as it changes.
+	const int bypassNow = handle->bypass.load(std::memory_order_seq_cst);
+	if (bypassNow >= 0 && bypassNow != bypass)
+		image->plugframe_set_bypass(inner, bypassNow != 0);
+	// Freed on a later tick, after the views let go of its editor as they will, and gave the host what they ended.
 	handle->retiring.push_back(old);
 	EndGestures(handle);
-	EndRetired(handle, false);
 
 	for (PF_EditorHandle* editor : handle->editors)
 	{
@@ -832,6 +867,10 @@ void plugframe_take_edits(const PfPlugin* plugin)
 #if defined(__APPLE__)
 void plugframe_au_take_edits(const PfPlugin* plugin, void* unit, void* context, bool (*alive)(void* context))
 {
+	PF_Handle* const handle = HandleOf(plugin);
+	handle->auUnit = unit;
+	handle->auContext = context;
+	handle->auAlive = alive;
 	CheckReload();
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_au_take_edits(guard.inner, unit, context, alive);
@@ -841,7 +880,8 @@ void plugframe_au_take_edits(const PfPlugin* plugin, void* unit, void* context, 
 void plugframe_set_bypass(const PfPlugin* plugin, bool bypassed)
 {
 	// From the glue's audio thread too: noted without a lock.
-	HandleOf(plugin)->bypass.store(bypassed ? 1 : 0, std::memory_order_relaxed);
+	// Sequentially consistent, against a swap's look at it after the new instance takes the old one's place.
+	HandleOf(plugin)->bypass.store(bypassed ? 1 : 0, std::memory_order_seq_cst);
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_set_bypass(guard.inner, bypassed);
 }
@@ -851,8 +891,8 @@ void plugframe_set_edits(const PfPlugin* plugin, PfEdits edits)
 	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
-		handle->hasEdits = true;
-		handle->edits = edits;
+		handle->said.hasEdits = true;
+		handle->said.edits = edits;
 	}
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_set_edits(guard.inner, ForwardedEdits(handle, edits));
@@ -863,7 +903,7 @@ void plugframe_host_connected(const PfPlugin* plugin)
 	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
-		handle->connected = true;
+		handle->said.connected = true;
 	}
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_host_connected(guard.inner);
@@ -874,7 +914,7 @@ void plugframe_set_offline(const PfPlugin* plugin, bool offline)
 	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
-		handle->offline = offline;
+		handle->said.offline = offline;
 	}
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_set_offline(guard.inner, offline);
@@ -888,7 +928,7 @@ bool plugframe_switch_offline(const PfPlugin* plugin, bool offline, bool deferre
 	if (switched)
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
-		handle->offline = offline;
+		handle->said.offline = offline;
 	}
 	return switched;
 }
@@ -898,9 +938,9 @@ void plugframe_set_track_name(const PfPlugin* plugin, const char* name)
 	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
-		handle->hasTrack = true;
-		handle->trackNull = !name;
-		handle->track = name ? name : "";
+		handle->said.hasTrack = true;
+		handle->said.trackNull = !name;
+		handle->said.track = name ? name : "";
 	}
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_set_track_name(guard.inner, name);
@@ -911,11 +951,11 @@ void plugframe_set_host(const PfPlugin* plugin, const char* name, const char* ve
 	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
-		handle->hasHost = true;
-		handle->hostNameNull = !name;
-		handle->hostName = name ? name : "";
-		handle->hostVersionNull = !version;
-		handle->hostVersion = version ? version : "";
+		handle->said.hasHost = true;
+		handle->said.hostNameNull = !name;
+		handle->said.hostName = name ? name : "";
+		handle->said.hostVersionNull = !version;
+		handle->said.hostVersion = version ? version : "";
 	}
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_set_host(guard.inner, name, version);
@@ -926,8 +966,8 @@ void plugframe_set_role(const PfPlugin* plugin, uint32_t role)
 	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
-		handle->hasRole = true;
-		handle->role = role;
+		handle->said.hasRole = true;
+		handle->said.role = role;
 	}
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_set_role(guard.inner, role);
@@ -940,14 +980,14 @@ bool plugframe_prepare(const PfPlugin* plugin, double sample_rate, uint32_t inpu
 	const PF_Guard guard(plugin);
 	const bool prepared = guard.image->plugframe_prepare(guard.inner, sample_rate, input, output, key, max_frames);
 	const std::lock_guard<std::mutex> told(handle->told);
-	handle->prepared = prepared;
+	handle->said.prepared = prepared;
 	if (prepared)
 	{
-		handle->sampleRate = sample_rate;
-		handle->input = input;
-		handle->output = output;
-		handle->key = key;
-		handle->maxFrames = max_frames;
+		handle->said.sampleRate = sample_rate;
+		handle->said.input = input;
+		handle->said.output = output;
+		handle->said.key = key;
+		handle->said.maxFrames = max_frames;
 		// Prepared again, the instance tells the latency it has.
 		handle->latencyChanged.store(false, std::memory_order_relaxed);
 	}
@@ -959,7 +999,7 @@ void plugframe_stop(const PfPlugin* plugin)
 	PF_Handle* const handle = HandleOf(plugin);
 	{
 		const std::lock_guard<std::mutex> told(handle->told);
-		handle->prepared = false;
+		handle->said.prepared = false;
 	}
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_stop(guard.inner);

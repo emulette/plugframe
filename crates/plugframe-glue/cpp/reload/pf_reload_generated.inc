@@ -410,7 +410,7 @@ uint32_t plugframe_au_layout(const uint32_t* labels, uint32_t count, uint32_t* o
 {
 	PfImage* const image = PF_CurrentImage();
 	if (!image)
-		return {};
+		return PF_LAYOUT_NONE;
 	return image->plugframe_au_layout(labels, count, order);
 }
 
@@ -426,7 +426,7 @@ uint32_t plugframe_aax_layout(uint32_t stem, uint32_t* order)
 {
 	PfImage* const image = PF_CurrentImage();
 	if (!image)
-		return {};
+		return PF_LAYOUT_NONE;
 	return image->plugframe_aax_layout(stem, order);
 }
 
