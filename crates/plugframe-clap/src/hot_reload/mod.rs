@@ -797,7 +797,11 @@ impl Proxy {
                 Err(retired) => held.push(retired),
             }
         }
-        lock(&self.retiring).extend(held);
+        if !held.is_empty() {
+            lock(&self.retiring).extend(held);
+            // A block that held one may have started it while it was out of the list, where the stop did not find it.
+            self.to_stop.store(true, Ordering::Release);
+        }
     }
 }
 
