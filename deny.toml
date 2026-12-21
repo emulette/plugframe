@@ -16,7 +16,16 @@ ignore = []
 multiple-versions = "warn"
 wildcards = "deny"
 highlight = "all"
-deny = []
+# Each format's and the editor's crates are used only by the adapter crate that wraps them, so a
+# change in one of them stays inside that adapter.
+deny = [
+    { crate = "baseview", wrappers = ["plugframe-ui"] },
+    { crate = "clack-extensions", wrappers = ["plugframe-clap"] },
+    { crate = "clack-plugin", wrappers = ["clack-extensions", "plugframe-clap"] },
+    { crate = "clap-sys", wrappers = ["clack-common", "clack-extensions", "clack-plugin", "plugframe-clap"] },
+    { crate = "egui", wrappers = ["plugframe-ui"] },
+    { crate = "vst3", wrappers = ["plugframe-vst3"] },
+]
 skip = []
 skip-tree = []
 
