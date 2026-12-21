@@ -146,6 +146,8 @@ struct Loaded {
     images: Vec<&'static Image>,
     /// The path the host passed `init`, which each copy's entry is passed too.
     bundle: CString,
+    /// How many `init` calls the host has not yet balanced with `deinit`, as CLAP lets it make several.
+    inits: usize,
 }
 
 static SHELL: OnceLock<&'static Shell> = OnceLock::new();
@@ -248,7 +250,8 @@ fn load(loaded: &mut Loaded) -> Option<&'static Image> {
 ///
 /// # Safety
 ///
-/// `path` is null or nul-terminated, as the host passes it.
+/// `path` is null or nul-terminated, as the host passes it, and `shell.library` names a plugframe plugin's library,
+/// whose `clap_entry` the shell calls as a `clap_plugin_entry`.
 pub unsafe fn init(path: *const c_char, shell: &'static Shell) -> bool {
     let shell = *SHELL.get_or_init(|| shell);
     plugframe::logging::start(
@@ -258,7 +261,8 @@ pub unsafe fn init(path: *const c_char, shell: &'static Shell) -> bool {
         "CLAP hot reload",
     );
     let mut loaded = lock(&LOADED);
-    if loaded.is_some() {
+    if let Some(loaded) = loaded.as_mut() {
+        loaded.inits += 1;
         return true;
     }
     let bundle = if path.is_null() {
@@ -274,6 +278,7 @@ pub unsafe fn init(path: *const c_char, shell: &'static Shell) -> bool {
         ),
         images: Vec::new(),
         bundle,
+        inits: 1,
     };
     let Some(image) = load(&mut first) else {
         return false;
@@ -286,15 +291,28 @@ pub unsafe fn init(path: *const c_char, shell: &'static Shell) -> bool {
 }
 
 unsafe extern "C" fn entry_deinit() {
-    drop(lock(&FALLBACK_TIMER).take());
-    if let Some(loaded) = lock(&LOADED).take() {
-        for image in loaded.images {
-            // SAFETY: each copy's entry, which `load` initialized, let go once as the shell's is.
-            unsafe { (*image.entry).deinit.map(|deinit| deinit()) };
+    let last = {
+        let mut loaded = lock(&LOADED);
+        let Some(current) = loaded.as_mut() else {
+            return;
+        };
+        current.inits = current.inits.saturating_sub(1);
+        if current.inits > 0 {
+            return;
         }
-    }
+        loaded.take()
+    };
+    // The timer goes first, so that no tick looks for a build as the images are let go.
+    drop(lock(&FALLBACK_TIMER).take());
     FIRST.store(ptr::null_mut(), Ordering::Release);
     CURRENT.store(ptr::null_mut(), Ordering::Release);
+    for image in last.into_iter().flat_map(|loaded| loaded.images) {
+        // SAFETY: each copy's entry, which `load` initialized, let go once as the shell's is.
+        if let Some(deinit) = unsafe { (*image.entry).deinit } {
+            // SAFETY: as above.
+            unsafe { deinit() };
+        }
+    }
 }
 
 static FACTORY: clap_plugin_factory = clap_plugin_factory {
@@ -761,20 +779,25 @@ impl Proxy {
     /// On the main thread: ends the swapped-out instances no call holds and none processes; every one where `all`, as
     /// the host destroys the plugin.
     fn end_retired(&self, all: bool) {
-        let mut retiring = lock(&self.retiring);
-        let mut kept = Vec::new();
-        for retired in retiring.drain(..) {
-            if !all && retired.get().started.load(Ordering::Acquire) {
-                kept.push(retired);
-                continue;
-            }
+        // Taken out under the lock and ended outside it, which the audio thread's stop takes. One not started is not
+        // started again: only the instance in the slot is.
+        let ending: Vec<_> = {
+            let mut retiring = lock(&self.retiring);
+            let (ending, kept) = retiring
+                .drain(..)
+                .partition(|retired| all || !retired.get().started.load(Ordering::Acquire));
+            *retiring = kept;
+            ending
+        };
+        let mut held = Vec::new();
+        for retired in ending {
             match retired.take() {
                 Ok(instance) => instance.destroy(),
                 // A call holds it: not as the host destroys the plugin, which it does with no call under way.
-                Err(retired) => kept.push(retired),
+                Err(retired) => held.push(retired),
             }
         }
-        *retiring = kept;
+        lock(&self.retiring).extend(held);
     }
 }
 
@@ -1518,7 +1541,13 @@ unsafe extern "C" fn write_bytes(
     let Ok(len) = usize::try_from(size) else {
         return -1;
     };
-    // SAFETY: the shell's stream, over its own vector; the plugin passes `size` readable bytes.
+    if len == 0 {
+        return 0;
+    }
+    if buffer.is_null() {
+        return -1;
+    }
+    // SAFETY: the shell's stream, over its own vector; the plugin passes `size` readable bytes, not null.
     unsafe {
         let bytes = &mut *(*stream).ctx.cast::<Vec<u8>>();
         bytes.extend_from_slice(std::slice::from_raw_parts(buffer.cast::<u8>(), len));
@@ -1578,7 +1607,8 @@ fn carry_state(old: &Instance, new: &Instance) -> bool {
     unsafe { load(new.plugin, &input) }
 }
 
-/// Tells `new` what the host told the instance it replaces, before it is activated.
+/// Tells `new` what the host told the instance it replaces, before it is activated: on the main thread, as CLAP has
+/// each of these for an instance not active.
 fn tell(new: &Instance, told: &Told) {
     // SAFETY: the new instance's own functions, on the main thread, before it is activated.
     unsafe {
@@ -1597,20 +1627,14 @@ fn tell(new: &Instance, told: &Told) {
             let requests: Vec<_> = configuration.iter().map(PortRequest::request).collect();
             apply(new.plugin, requests.as_ptr(), requests.len() as u32);
         }
-    }
-}
-
-/// Tells `new`, activated, which ports the host activated and deactivated.
-fn tell_ports(new: &Instance, told: &Told) {
-    let Some(set_active) = new
-        .extension_ref::<clap_plugin_audio_ports_activation>(AUDIO_PORTS_ACTIVATION)
-        .and_then(|activation| activation.set_active)
-    else {
-        return;
-    };
-    for &(is_input, index, active, sample_size) in &told.ports {
-        // SAFETY: the new instance's own function, on the main thread, activated and not processing.
-        unsafe { set_active(new.plugin, is_input, index, active, sample_size) };
+        if let Some(set_active) = new
+            .extension_ref::<clap_plugin_audio_ports_activation>(AUDIO_PORTS_ACTIVATION)
+            .and_then(|activation| activation.set_active)
+        {
+            for &(is_input, index, active, sample_size) in &told.ports {
+                set_active(new.plugin, is_input, index, active, sample_size);
+            }
+        }
     }
 }
 
@@ -1643,6 +1667,12 @@ fn reopen_editor(proxy: &Proxy, instance: &Instance, told: &GuiTold) {
         if let Some(Window(window)) = told.parent {
             call!(gui.set_parent, plugin, &window);
         }
+        // A size the host gave a resizable editor stays; another editor takes its own.
+        if let Some((width, height)) = told.size
+            && gui.can_resize.is_some_and(|can| can(plugin))
+        {
+            call!(gui.set_size, plugin, width, height);
+        }
         let (mut width, mut height) = (0, 0);
         if gui
             .get_size
@@ -1674,6 +1704,9 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
         new.destroy();
         return Err("the new instance did not initialize");
     }
+    // Told first what the host told the old one, the ports' configuration among it, which their info follows.
+    let told = proxy.told().clone();
+    tell(&new, &told);
     let old = proxy.hold();
     let changes = match compare(&old, &new) {
         Ok(changes) => changes,
@@ -1682,17 +1715,14 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
             return Err(why);
         }
     };
-    let told = proxy.told().clone();
-    tell(&new, &told);
     if !carry_state(&old, &new) {
         log::warn!("hot reload: the new instance did not take the old one's state");
     }
-    if let Some(activation) = told.activated {
-        if !new.activate(activation) {
-            new.destroy();
-            return Err("the new instance did not activate as the old one is");
-        }
-        tell_ports(&new, &told);
+    if let Some(activation) = told.activated
+        && !new.activate(activation)
+    {
+        new.destroy();
+        return Err("the new instance did not activate as the old one is");
     }
     let latency_changed = told.activated.is_some() && old.latency() != new.latency();
     let tail_changed = old.tail() != new.tail();
@@ -1708,12 +1738,15 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
     }
     drop(old);
 
-    let retired = proxy.instance.replace(new);
-    let processing = retired.get().started.load(Ordering::Acquire);
-    lock(&proxy.retiring).push(retired);
-    if processing {
+    {
+        // The old instance is among the retiring as it leaves the slot, so that a stop of the host's finds it either
+        // there or in the slot; a block that started it as it left, it stops at the next, as stop() does nothing to one
+        // not started.
+        let mut retiring = lock(&proxy.retiring);
+        retiring.push(proxy.instance.replace(new));
         proxy.to_stop.store(true, Ordering::Release);
     }
+    let gestures_open = !lock(&proxy.gestures).is_empty();
     proxy.end_gestures.store(true, Ordering::Release);
     proxy.end_retired(false);
 
@@ -1732,6 +1765,10 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
             };
             let flags = CLAP_PARAM_RESCAN_VALUES | CLAP_PARAM_RESCAN_TEXT | info;
             call!(params.rescan, proxy.host, flags);
+            // The gestures' ends go out at the next flush or block, which a host not processing gives on request.
+            if gestures_open {
+                call!(params.request_flush, proxy.host);
+            }
         }
         let audio_ports = proxy.host_extension::<clap_host_audio_ports>(CLAP_EXT_AUDIO_PORTS);
         if let (true, Some(ports)) = (changes.audio_port_names, audio_ports) {
