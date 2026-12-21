@@ -402,6 +402,12 @@ mod tests {
             tell(plugframe_hot_reload_notice_1, 3, None);
             assert_eq!(status().map(|status| status.generation), Some(3));
             tell(plugframe_hot_reload_notice_1, 4, Some("ports changed\0cut"));
+            let refused = status().and_then(|status| status.refused);
+            assert_eq!(
+                refused,
+                Some((4, "ports changed".to_owned())),
+                "cut at the nul"
+            );
             tell(plugframe_hot_reload_notice_1, 5, Some("parameters changed"));
         }
         let refused = status().and_then(|status| status.refused);
