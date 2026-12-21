@@ -1,6 +1,6 @@
 //! The error messages cargo-plugframe ends with, and the usage.
 
-pub(crate) const USAGE: &str = "usage: cargo plugframe <bundle | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked], or cargo plugframe <validate | validate-au> [-p <package>]";
+pub(crate) const USAGE: &str = "usage: cargo plugframe <bundle | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload], or cargo plugframe <validate | validate-au> [-p <package>]";
 pub(crate) const METADATA_RUNS: &str = "cargo metadata runs";
 pub(crate) const METADATA_READS: &str = "cargo metadata gives JSON of its format version 1";
 pub(crate) const PACKAGE_NOT_FOUND: &str = "no plugin package: name one with -p, whose library is a cdylib and whose manifest has [package.metadata.plugframe] with name and bundle-id";
@@ -27,6 +27,12 @@ pub(crate) const INSTALL_NAME_NOT_SET: &str =
 #[cfg(target_os = "macos")]
 pub(crate) const STRIP_FAILED: &str =
     "strip did not take the local symbols out of the bundle's binary";
+pub(crate) const BUNDLE_NOT_READ: &str = "the bundle's binary could not be read";
+pub(crate) const HOT_RELOAD_SHELL_VALIDATED: &str = "the bundle is a hot reload shell, a development build that loads the package's library: build it without --hot-reload to validate it";
+pub(crate) const HOT_RELOAD_SHELL_NOT_WRITTEN: &str =
+    "the hot reload shell's crate could not be written in the target folder";
+pub(crate) const HOT_RELOAD_ADAPTER_MISSING: &str = "the package does not depend on the adapter crate a hot reload shell of its formats builds against";
+pub(crate) const HOT_RELOAD_LIBRARY_MISSING: &str = "cargo built the package without the dynamic library a hot reload shell loads: make it a cdylib besides";
 pub(crate) const BUNDLE_NOT_BUILT: &str =
     "the bundle is not built; run cargo plugframe bundle first";
 pub(crate) const COMMAND_FAILED: &str = "a command failed";

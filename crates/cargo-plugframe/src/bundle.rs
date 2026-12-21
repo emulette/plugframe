@@ -147,6 +147,21 @@ fn lay_out(
     Ok(())
 }
 
+/// The binary of the package's bundle of `format`, the library a host loads of it.
+pub(crate) fn binary_file(package: &Package, format: Format) -> PathBuf {
+    let bundle = path(package, format);
+    #[cfg(target_os = "macos")]
+    return binary(package, &bundle);
+    #[cfg(windows)]
+    match format {
+        Format::Vst3 => bundle
+            .join("Contents")
+            .join("x86_64-win")
+            .join(format!("{}.vst3", package.bundle_name)),
+        Format::Clap => bundle,
+    }
+}
+
 /// The binary of the macOS bundle `bundle` of the package.
 #[cfg(target_os = "macos")]
 pub(crate) fn binary(package: &Package, bundle: &Path) -> PathBuf {

@@ -33,8 +33,15 @@
 //! none, `midi-controlled-effect`, `instrument` or `midi-effect`, which must be the kind the plugin's buses and MIDI
 //! make it, as a bundle of another kind does not load.
 //!
+//! `--hot-reload` makes the bundle a hot reload shell, for development: its binary loads the package's library where
+//! `cargo build` writes it, `target/debug` or with `--release` `target/release`, and as a `cargo build` of the package's
+//! library with the same features writes it again, swaps every instance the host has for one of the new build, which
+//! takes the old one's state; a build that changes the parameters, buses or what else the host keeps of an instance
+//! is not swapped in, and the log says so. The plugin's codes and names are its own, so that a session saved with the
+//! shell opens with the plugin. `validate` and `validate-au` refuse a shell.
+//!
 //! `--features` and `--locked` reach the package's build as cargo takes them; `validate` and `validate-au`, which build
-//! nothing, refuse them, as they refuse `--release`. `cargo plugframe --help` prints the usage. Without `-p`, the
+//! nothing, refuse them, as they refuse `--release` and `--hot-reload`. `cargo plugframe --help` prints the usage. Without `-p`, the
 //! package is the workspace's one plugin package. Signing for distribution and notarization are the distributor's;
 //! cargo-plugframe signs the VST3, CLAP and AU ad hoc on macOS, and the AAX not at all.
 
@@ -47,6 +54,7 @@ mod clap_validator;
 mod command;
 mod errors;
 mod glue;
+mod hot_reload;
 mod package;
 mod pluginval;
 mod vst3_validator;
@@ -87,7 +95,10 @@ fn run() -> Result<(), String> {
     match arguments.command.as_str() {
         "bundle" => {
             let formats = bundle::formats(&package)?;
-            let library = cargo::build_library(&package, &arguments.build)?;
+            let mut library = cargo::build_library(&package, &arguments.build)?;
+            if arguments.build.hot_reload {
+                library = hot_reload::build_shell(&package, &formats, &library)?;
+            }
             for format in formats {
                 bundle::write(&package, format, &library)?;
             }
@@ -100,6 +111,10 @@ fn run() -> Result<(), String> {
         "validate" => {
             for format in bundle::formats(&package)? {
                 let path = bundle::path(&package, format);
+                if !path.exists() {
+                    return Err(errors::BUNDLE_NOT_BUILT.to_owned());
+                }
+                hot_reload::refuse_shell(&bundle::binary_file(&package, format))?;
                 match format {
                     Format::Vst3 => {
                         vst3_validator::validate(&package, &path)?;
@@ -148,6 +163,7 @@ fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, String> {
         match argument.as_str() {
             "--release" => parsed.build.release = true,
             "--locked" => parsed.build.locked = true,
+            "--hot-reload" => parsed.build.hot_reload = true,
             "-F" | "--features" => parsed.build.features = Some(rest.next().ok_or(errors::USAGE)?),
             "-p" | "--package" => parsed.package = Some(rest.next().ok_or(errors::USAGE)?),
             "--aax-sdk" => parsed.aax_sdk = Some(PathBuf::from(rest.next().ok_or(errors::USAGE)?)),
@@ -157,7 +173,8 @@ fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, String> {
     let builds = !VALIDATIONS.contains(&parsed.command.as_str());
     let build = &parsed.build;
     if (parsed.aax_sdk.is_some() && parsed.command != "aax")
-        || (!builds && (build.release || build.locked || build.features.is_some()))
+        || (!builds
+            && (build.release || build.locked || build.features.is_some() || build.hot_reload))
     {
         return Err(errors::USAGE.to_owned());
     }
@@ -194,6 +211,7 @@ mod tests {
             &["--release"][..],
             &["--locked"],
             &["--features", "x"],
+            &["--hot-reload"],
             &["-F", "x"],
         ] {
             let arguments: Vec<&str> = ["validate"].iter().chain(flags).copied().collect();

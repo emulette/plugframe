@@ -34,16 +34,19 @@ pub(crate) struct Build {
     pub(crate) features: Option<String>,
     /// With the lockfile as it is, as `--locked` asks.
     pub(crate) locked: bool,
+    /// For a hot reload shell, as `--hot-reload` asks: as `cargo build` builds it, which the shell loads again, and
+    /// with nothing of cargo-plugframe's own that would have the next `cargo build` build every crate again.
+    pub(crate) hot_reload: bool,
 }
 
 /// Builds the package's library as `build` says, for a VST3 or CLAP bundle: without plugframe-glue's C ABI, which
-/// the bundle takes nothing of. Returns the path of its dynamic library.
+/// the bundle takes nothing of, unless for a hot reload shell. Returns the path of its dynamic library.
 pub(crate) fn build_library(package: &Package, build: &Build) -> Result<PathBuf, String> {
     built(
         package,
         build,
         &format!("{DLL_PREFIX}{}{DLL_SUFFIX}", package.library),
-        true,
+        !build.hot_reload,
     )
 }
 
@@ -60,7 +63,8 @@ pub(crate) fn build_static_library(package: &Package, build: &Build) -> Result<P
 /// it built of it, wherever the build's target and profile put it. The paths of the sources it writes in the library
 /// are of the workspace and of cargo's home folder no more (`remaps`): in a release build all of them, in a
 /// development build those its code names, as a panic's location, its debug information left for a debugger to find
-/// the sources by. Cargo's diagnostics go to the terminal as they come.
+/// the sources by; for a hot reload shell, which is never given out, as `cargo build` writes them. Cargo's diagnostics
+/// go to the terminal as they come.
 fn built(package: &Package, build: &Build, name: &str, bundle: bool) -> Result<PathBuf, String> {
     let mut command = Command::new(program());
     if bundle {
@@ -68,6 +72,77 @@ fn built(package: &Package, build: &Build, name: &str, bundle: bool) -> Result<P
     } else {
         command.env_remove(BUNDLE);
     }
+    if !build.hot_reload {
+        with_remaps(&mut command, package, build);
+    }
+    command
+        .args([
+            "build",
+            "--package",
+            &package.name,
+            "--lib",
+            "--message-format=json-render-diagnostics",
+        ])
+        .current_dir(&package.workspace_root);
+    if build.release {
+        command.arg("--release");
+    }
+    if let Some(features) = &build.features {
+        command.args(["--features", features]);
+    }
+    if build.locked {
+        command.arg("--locked");
+    }
+    artifact(&mut command, &package.library, name)
+}
+
+/// Builds the hot reload shell whose manifest is `manifest`, into `target_directory`; returns its dynamic library,
+/// `library` its name.
+pub(crate) fn build_shell(
+    manifest: &Path,
+    target_directory: &Path,
+    library: &str,
+) -> Result<PathBuf, String> {
+    let mut command = Command::new(program());
+    command.env_remove(BUNDLE);
+    command
+        .args(["build", "--lib", "--message-format=json-render-diagnostics"])
+        .arg("--manifest-path")
+        .arg(manifest)
+        .arg("--target-dir")
+        .arg(target_directory);
+    artifact(
+        &mut command,
+        library,
+        &format!("{DLL_PREFIX}{library}{DLL_SUFFIX}"),
+    )
+}
+
+/// Runs the build `command`, which writes cargo's messages as JSON, its diagnostics going to the terminal as they
+/// come; returns the file named `name` cargo says it built of the target `target`.
+fn artifact(command: &mut Command, target: &str, name: &str) -> Result<PathBuf, String> {
+    command.stderr(Stdio::inherit());
+    let output = command
+        .output()
+        .map_err(|error| format!("{}: {error}", errors::CARGO_FAILED))?;
+    if !output.status.success() {
+        return Err(format!("{}: {}", errors::CARGO_FAILED, output.status));
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|message| {
+            message["reason"] == "compiler-artifact" && message["target"]["name"] == target
+        })
+        .filter_map(|message| message["filenames"].as_array().cloned())
+        .flatten()
+        .filter_map(|file| file.as_str().map(PathBuf::from))
+        .find(|file| file.file_name().is_some_and(|file_name| file_name == name))
+        .ok_or_else(|| format!("{}: {name}", errors::LIBRARY_NOT_BUILT))
+}
+
+/// Gives the build `command` the flags that write the paths of the sources as `built` says.
+fn with_remaps(command: &mut Command, package: &Package, build: &Build) {
     let mut flags = remaps(&package.workspace_root, cargo_home().as_deref());
     // rustc takes the scope once: the user's, where the user gives one.
     let scoped = [
@@ -97,43 +172,6 @@ fn built(package: &Package, build: &Build, name: &str, bundle: bool) -> Result<P
             command.args(["--config", &config]);
         }
     }
-    command
-        .args([
-            "build",
-            "--package",
-            &package.name,
-            "--lib",
-            "--message-format=json-render-diagnostics",
-        ])
-        .current_dir(&package.workspace_root)
-        .stderr(Stdio::inherit());
-    if build.release {
-        command.arg("--release");
-    }
-    if let Some(features) = &build.features {
-        command.args(["--features", features]);
-    }
-    if build.locked {
-        command.arg("--locked");
-    }
-    let output = command
-        .output()
-        .map_err(|error| format!("{}: {error}", errors::CARGO_FAILED))?;
-    if !output.status.success() {
-        return Err(format!("{}: {}", errors::CARGO_FAILED, output.status));
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|message| {
-            message["reason"] == "compiler-artifact"
-                && message["target"]["name"] == package.library.as_str()
-        })
-        .filter_map(|message| message["filenames"].as_array().cloned())
-        .flatten()
-        .filter_map(|file| file.as_str().map(PathBuf::from))
-        .find(|file| file.file_name().is_some_and(|file_name| file_name == name))
-        .ok_or_else(|| format!("{}: {name}", errors::LIBRARY_NOT_BUILT))
 }
 
 /// Cargo's home folder: `CARGO_HOME`, from the current folder if it is relative, or `.cargo` in the user's home
@@ -221,7 +259,7 @@ fn with_rustflags(
 }
 
 /// `text` as a TOML basic string.
-fn toml_string(text: &str) -> String {
+pub(crate) fn toml_string(text: &str) -> String {
     let mut quoted = String::from('"');
     for character in text.chars() {
         match character {

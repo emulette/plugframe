@@ -131,6 +131,30 @@ fn glue_manifest<'a>(metadata: &'a Value, name: &str) -> Option<&'a str> {
     None
 }
 
+/// For a hot reload shell, as `build` asks: the package's dynamic library, which cargo built beside its static
+/// `library`, and which the bundle loads, and loads again as it changes, in place of linking the static one. Empty
+/// otherwise, which CMake takes for none.
+pub(crate) fn reload_library(
+    library: &Path,
+    build: &crate::cargo::Build,
+) -> Result<String, String> {
+    if !build.hot_reload {
+        return Ok(String::new());
+    }
+    #[cfg(target_os = "macos")]
+    let dynamic = library.with_extension("dylib");
+    #[cfg(windows)]
+    let dynamic = library.with_extension("dll");
+    if !dynamic.exists() {
+        return Err(format!(
+            "{}: {}",
+            errors::HOT_RELOAD_LIBRARY_MISSING,
+            dynamic.display()
+        ));
+    }
+    Ok(dynamic.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -335,16 +359,4 @@ mod tests {
         clear_stale_build(&build, &new).expect(errors::TEST_FOLDER_WRITTEN);
         assert!(!build.exists());
     }
-}
-
-/// Where `PLUGFRAME_RELOAD` is set, the plugin's dynamic library beside its static `library`, which the bundle loads
-/// and loads again as it changes in place of linking the static one: an experimental build for development.
-pub(crate) fn reload_dylib(library: &Path) -> Option<String> {
-    std::env::var_os("PLUGFRAME_RELOAD")?;
-    Some(
-        library
-            .with_extension("dylib")
-            .to_string_lossy()
-            .into_owned(),
-    )
 }

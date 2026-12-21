@@ -53,6 +53,7 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Strin
     let version = package.glue_version()?;
     let glue = glue::folder(package, build)?;
     let library = cargo::build_static_library(package, build)?;
+    let reload = glue::reload_library(&library, build)?;
     let cmake_build = package
         .target_directory
         .join("au-build")
@@ -89,10 +90,7 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Strin
             .arg(define("PF_SUBTYPE", &au.subtype))
             .arg(define("PF_MANUFACTURER", &au.manufacturer))
             .arg(define("PF_RUST_LIBRARY", &library.to_string_lossy()))
-            .arg(define(
-                "PF_RELOAD_DYLIB",
-                &crate::glue::reload_dylib(&library).unwrap_or_default(),
-            ))
+            .arg(define("PF_RELOAD_DYLIB", &reload))
             .arg(define("PF_BUNDLE_DIRECTORY", &bundles.to_string_lossy()))
             .arg(define("CMAKE_OSX_ARCHITECTURES", ARCHITECTURES))
             .arg(define("CMAKE_BUILD_TYPE", "Release")),
@@ -141,6 +139,11 @@ fn codes(au: &Au, kind: Kind) -> [&str; 3] {
 /// it again; an error unless both pass.
 pub(crate) fn validate(package: &Package) -> Result<(), String> {
     let au = au(package)?;
+    let bundle = path(package);
+    if !bundle.exists() {
+        return Err(errors::AU_BUNDLE_NOT_BUILT.to_owned());
+    }
+    crate::hot_reload::refuse_shell(&bundle::binary(package, &bundle))?;
     let installed = install(package)?;
     // pluginval reads the copy's codes and loads the AU the registry has of them, which is the copy.
     let result =

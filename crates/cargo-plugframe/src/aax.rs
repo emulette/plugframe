@@ -246,6 +246,7 @@ pub(crate) fn build(
         .ok_or_else(|| format!("{}: {}", errors::AAX_SDK_MISSING, sdk.display()))?;
     let glue = glue::folder(package, build)?;
     let library = cargo::build_static_library(package, build)?;
+    let reload = glue::reload_library(&library, build)?;
     let cmake_build = package
         .target_directory
         .join("aax-build")
@@ -306,10 +307,7 @@ pub(crate) fn build(
                 aax.analysis.as_deref().unwrap_or_default(),
             ))
             .arg(define("PF_RUST_LIBRARY", &library.to_string_lossy()))
-            .arg(define(
-                "PF_RELOAD_DYLIB",
-                &crate::glue::reload_dylib(&library).unwrap_or_default(),
-            ))
+            .arg(define("PF_RELOAD_DYLIB", &reload))
             .arg(define("AAX_SDK_DIR", &sdk.to_string_lossy()))
             .arg(define(
                 "AAX_SDK_PLUGIN_OUTPUT_DIRECTORY",
