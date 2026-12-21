@@ -258,7 +258,7 @@ pub unsafe fn enter(shell: &'static Shell) -> bool {
 
 /// The module's exit: stops looking for builds. The library stays loaded.
 pub fn exit() -> bool {
-    drop(lock(&TIMER).take());
+    *lock(&TIMER) = None;
     true
 }
 

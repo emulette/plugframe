@@ -327,7 +327,7 @@ unsafe extern "C" fn entry_deinit() {
         loaded.take()
     };
     // The timer goes first, so that no tick looks for a build as the images are let go.
-    drop(lock(&FALLBACK_TIMER).take());
+    *lock(&FALLBACK_TIMER) = None;
     FIRST.store(ptr::null_mut(), Ordering::Release);
     CURRENT.store(ptr::null_mut(), Ordering::Release);
     for image in last.into_iter().flat_map(|loaded| loaded.images) {

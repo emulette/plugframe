@@ -3,6 +3,8 @@
 pub(crate) const USAGE: &str = "usage: cargo plugframe <bundle | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload], or cargo plugframe <validate | validate-au> [-p <package>]";
 pub(crate) const AAX_ON_LINUX: &str =
     "AAX plugins are built on macOS and Windows, where Pro Tools runs";
+pub(crate) const HOT_RELOAD_ON_LINUX: &str =
+    "hot reload shells are built on macOS and Windows: build the bundle without --hot-reload";
 pub(crate) const METADATA_RUNS: &str = "cargo metadata runs";
 pub(crate) const METADATA_READS: &str = "cargo metadata gives JSON of its format version 1";
 pub(crate) const KIND_UNKNOWN: &str = "[package.metadata.plugframe] kind is none of effect, midi-controlled-effect, instrument and midi-effect";

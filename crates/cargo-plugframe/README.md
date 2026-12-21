@@ -79,6 +79,8 @@ A shell has the plugin's names and codes, so that a session saved with it opens 
 symbol `plugframe_hot_reload_shell`, by which `validate` and `validate-au` refuse it: a shell is not the build a user is
 given. Its library's source paths are as `cargo build` writes them.
 
+Linux refuses `--hot-reload`: a VST3 shell exports no module entry there, so its hosts load none.
+
 ## Manifest keys
 
 In `[package.metadata.plugframe]`:
