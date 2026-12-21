@@ -346,9 +346,22 @@ pub(crate) fn with_main_thread<P: ClapPlugin, R>(test: impl FnOnce(&MainThread<'
 /// Whether a new `P`, made and initialized as the host that offers nothing makes it, offers the host the extension
 /// `id`.
 pub(crate) fn offers<P: ClapPlugin>(id: &CStr) -> bool {
+    with_initialized::<P, _>(&HOST, |plugin| {
+        // SAFETY: clack's function of the plugin it made, on the test's thread, its main thread, with a nul-terminated
+        // id.
+        unsafe { !(*plugin).get_extension.expect(TEST_PANICS)(plugin, id.as_ptr()).is_null() }
+    })
+}
+
+/// Runs `test` with a new `P`, made and initialized as `host` makes it, which `test` leaves not active; destroyed
+/// after.
+pub(crate) fn with_initialized<P: ClapPlugin, R>(
+    host: &'static clap_host,
+    test: impl FnOnce(*const clap_plugin) -> R,
+) -> R {
     let descriptor = Clap::<P>::get_descriptor();
     // SAFETY: the host is a static, valid for the test.
-    let host = unsafe { HostInfo::from_raw(NonNull::from(&HOST)) };
+    let host = unsafe { HostInfo::from_raw(NonNull::from(host)) };
     // The plugin's `destroy` frees what the instance holds, as a host's call frees a plugin a factory made: the
     // instance is not dropped as well.
     let instance = ManuallyDrop::new(PluginInstance::new::<Clap<P>>(
@@ -359,20 +372,19 @@ pub(crate) fn offers<P: ClapPlugin>(id: &CStr) -> bool {
     ));
     let plugin: *const clap_plugin = instance.as_raw();
     // SAFETY: the plugin is clack's, valid until it is destroyed, last.
-    let (init, get_extension, destroy) = unsafe {
+    let (init, destroy) = unsafe {
         (
             (*plugin).init.expect(TEST_PANICS),
-            (*plugin).get_extension.expect(TEST_PANICS),
             (*plugin).destroy.expect(TEST_PANICS),
         )
     };
-    // SAFETY: clack's functions of the plugin it made, called on the test's thread, its main thread, with a
-    // nul-terminated id, the plugin destroyed once and used no more.
+    // SAFETY: clack's functions of the plugin it made, called on the test's thread, its main thread, the plugin
+    // destroyed once and used no more.
     unsafe {
         assert!(init(plugin), "{}", TEST_PANICS);
-        let offered = !get_extension(plugin, id.as_ptr()).is_null();
+        let result = test(plugin);
         destroy(plugin);
-        offered
+        result
     }
 }
 
