@@ -57,6 +57,12 @@ pub(crate) fn badge(context: &Context, status: Option<&Status>) {
                                 .small()
                                 .color(REFUSAL_TEXT),
                         );
+                        // New instances come from this library too, until the host loads the shell again.
+                        ui.label(
+                            RichText::new("restart the host to load it")
+                                .small()
+                                .color(REFUSAL_TEXT),
+                        );
                     }
                 });
         });
