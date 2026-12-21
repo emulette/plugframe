@@ -174,11 +174,10 @@ struct PF_Handle
 	/// Whether a swap changed the latency from the one the host was told, which the glue's next check of it says.
 	std::atomic<bool> latencyChanged{ false };
 #if defined(__APPLE__)
-	/// What the AU glue last took the edits with, on the main thread: a swapped-out instance gives the host the edits
-	/// it still holds, a gesture's end among them, through it before it is freed.
-	void* auUnit = nullptr;
-	void* auContext = nullptr;
-	bool (*auAlive)(void* context) = nullptr;
+	/// Whether the AU glue takes the instance's edits, on the main thread: a swapped-out instance then gives the host
+	/// the edits it still holds, a gesture's end among them, at the glue's next take, with what that take passes, which
+	/// holds only for that call.
+	bool auTakes = false;
 #endif
 
 	std::vector<PF_EditorHandle*> editors;
@@ -273,6 +272,9 @@ PfImage* LoadLibraryImage(unsigned generation)
 		PF_LOG("plugframe hot reload: could not copy " PF_S, PF_RELOAD_DYLIB);
 		return nullptr;
 	}
+	// Dated now, not as the build it copies, which copy_file keeps: another process's sweep takes a copy by its age as
+	// one no process is about to load.
+	std::filesystem::last_write_time(copy, std::filesystem::file_time_type::clock::now(), error);
 #if defined(_WIN32)
 	void* library = LoadLibraryW(copy.c_str());
 	if (!library)
@@ -487,8 +489,22 @@ void EndGestures(PF_Handle* handle)
 /// On the main thread: frees the swapped-out instances no call holds; every one where all, as the glue frees the
 /// handle, no call being under way then. A PF_Bound stays, as a guard that read it before the swap may still count
 /// itself in and out of it; but where all, when none can.
-void EndRetired(PF_Handle* handle, bool all)
+/// What one call of the AU glue's take passes, for the retired instances' edits; null where the call is not one.
+struct PF_AuTake
 {
+	void* unit;
+	void* context;
+	bool (*alive)(void* context);
+};
+
+/// Frees the retired instances no call holds, every one where `all`, as the handle goes. Where the AU glue takes the
+/// edits, only its take frees them, with what it passes.
+void EndRetired(PF_Handle* handle, bool all, const PF_AuTake* take = nullptr)
+{
+#if defined(__APPLE__)
+	if (!all && handle->auTakes && !take)
+		return;
+#endif
 	std::vector<PF_Bound*> kept;
 	for (PF_Bound* retired : handle->retiring)
 	{
@@ -499,9 +515,8 @@ void EndRetired(PF_Handle* handle, bool all)
 			continue;
 		}
 #if defined(__APPLE__)
-		if (!all && handle->auAlive)
-			retired->image->plugframe_au_take_edits(retired->inner, handle->auUnit, handle->auContext,
-			                                        handle->auAlive);
+		if (take)
+			retired->image->plugframe_au_take_edits(retired->inner, take->unit, take->context, take->alive);
 #endif
 		retired->image->plugframe_free(retired->inner);
 		retired->inner = nullptr;
@@ -572,10 +587,10 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 
 	// From here a call that begins takes the new instance; the old one is freed once the calls that hold it end.
 	handle->bound.store(new PF_Bound{ image, inner }, std::memory_order_seq_cst);
-	// A bypass the glue gave as the new instance was made reached the old one; AAX gives it only as it changes.
-	const int bypassNow = handle->bypass.load(std::memory_order_seq_cst);
-	if (bypassNow >= 0 && bypassNow != bypass)
-		image->plugframe_set_bypass(inner, bypassNow != 0);
+	// A bypass the glue gave as the new instance was made reached the old one; AAX gives it only as it changes, so the
+	// new one is told until it has the last.
+	for (int told = bypass, now; (now = handle->bypass.load(std::memory_order_seq_cst)) >= 0 && now != told; told = now)
+		image->plugframe_set_bypass(inner, now != 0);
 	// Freed on a later tick, after the views let go of its editor as they will, and gave the host what they ended.
 	handle->retiring.push_back(old);
 	EndGestures(handle);
@@ -868,10 +883,12 @@ void plugframe_take_edits(const PfPlugin* plugin)
 void plugframe_au_take_edits(const PfPlugin* plugin, void* unit, void* context, bool (*alive)(void* context))
 {
 	PF_Handle* const handle = HandleOf(plugin);
-	handle->auUnit = unit;
-	handle->auContext = context;
-	handle->auAlive = alive;
+	handle->auTakes = true;
 	CheckReload();
+	// Without the handles' lock: the host may call the unit back as it takes the edits. The retiring are the main
+	// thread's alone.
+	const PF_AuTake take{ unit, context, alive };
+	EndRetired(handle, false, &take);
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_au_take_edits(guard.inner, unit, context, alive);
 }
