@@ -11,8 +11,8 @@ use clack_plugin::extensions::prelude::*;
 use crate::ClapPlugin;
 use crate::plugin::Clap;
 
-/// The extension's id.
-pub(crate) const SWAP_ACTIVATION: &CStr = c"dev.plugframe.swap-activation";
+/// The extension's id, versioned as its table is: a shell left loaded reads the table of a library built later.
+pub(crate) const SWAP_ACTIVATION: &CStr = c"dev.plugframe.swap-activation/1";
 
 /// The extension's table.
 #[repr(C)]
