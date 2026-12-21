@@ -7,7 +7,7 @@ cargo install --locked cargo-plugframe --version 0.3.5
 ```
 
 ```text
-cargo plugframe <bundle | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked]
+cargo plugframe <bundle | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload]
 cargo plugframe <validate | validate-au> [-p <package>]
 ```
 
@@ -21,8 +21,8 @@ cargo plugframe <validate | validate-au> [-p <package>]
 
 Flags go after the command. `-p`/`--package` names the plugin package and is needed when the workspace has more than
 one. `--release`, `-F`/`--features` and `--locked` apply to `bundle`, `au` and `aax`, which pass them to the package's
-build; `validate` and `validate-au`, which build nothing, refuse them, and every command but `aax` refuses
-`--aax-sdk`. `cargo plugframe --help` prints the usage.
+build, as does `--hot-reload` (see [Hot reload](#hot-reload)); `validate` and `validate-au`, which build nothing, refuse
+them, and every command but `aax` refuses `--aax-sdk`. `cargo plugframe --help` prints the usage.
 
 What the bundles hold of the build:
 
@@ -45,6 +45,34 @@ in a configuration file makes rustc refuse the two). The
   `build.rustflags`, as `CARGO_BUILD_RUSTFLAGS`, or, where a path has a space, as `--config build.rustflags`, which
   cargo refuses beside a `build.rustflags` given as a string. A configuration's `target.<triple>.rustflags` takes the
   place of `build.rustflags`, and of these with it.
+
+## Hot reload
+
+`--hot-reload` makes a development build whose binary, a shell, loads the package's library where `cargo build` writes
+it, in `target/debug`, or in `target/release` with `--release`, and loads it again each time it changes:
+
+```sh
+cargo plugframe bundle --hot-reload    # once, then install the bundles as usual
+cargo build -p <package> --lib         # after each change: the plugin in the host takes the new build
+```
+
+Each instance the host has is swapped for one of the new build, which takes the old one's state, processing set-up
+and editor; the host is told the new latency, tail and parameter names. The swap is not seamless: the audio may click
+at the block where the new build takes over, and an edit made during the swap may be lost. A build that changes what
+the host keeps of the plugin, its parameters' ids, ranges and flags, its buses, MIDI and meters, is not swapped in:
+build the bundle again and load the plugin again in the host. Build the library with the features the bundle was
+built with.
+
+- `bundle --hot-reload` writes the shell as a crate in `target/plugframe-hot-reload` and builds it against the
+  `plugframe-vst3` and `plugframe-clap` the package depends on. The shell writes to the plugin's log.
+- `au --hot-reload` and `aax --hot-reload` link plugframe-glue's forwarder in place of the package's static library;
+  the package's crate types need `cdylib` besides `staticlib`. The forwarder writes to the unified log, subsystem
+  `dev.plugframe.reload`. An AAX shell signed with PACE's tools loads the library in commercial Pro Tools, which needs
+  no signing as it changes.
+
+A shell has the plugin's names and codes, so that a session saved with it opens with the plugin. Its binary carries the
+symbol `plugframe_hot_reload_shell`, by which `validate` and `validate-au` refuse it: a shell is not the build a user is
+given. Its library's source paths are as `cargo build` writes them.
 
 ## Manifest keys
 

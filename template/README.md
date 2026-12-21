@@ -138,6 +138,10 @@ a folder added in its settings.
 An AAX plugin loads in Pro Tools Developer as built, and in commercial Pro Tools only once PACE has signed it, which
 your distributor arranges.
 
+While you work on the plugin, build the bundles with `--hot-reload` and install them once: each `cargo build --lib`
+after a change then swaps the plugin in the DAW for the new build, its state kept. A change to the parameters or buses
+needs the bundles built again. The cargo-plugframe README's Hot reload section has the rest.
+
 ## 8. Build and check on every push to main
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds the bundles on macOS and Windows runners on each push to

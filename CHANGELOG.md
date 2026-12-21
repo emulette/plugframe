@@ -9,6 +9,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- cargo-plugframe: `--hot-reload` builds the VST3, CLAP, AU or AAX bundle as a development shell that loads the plugin's library where `cargo build` writes it and, as each build writes it again, swaps every instance in the host for one of the new build, which takes the old one's state, set-up and editor. A build that changes the parameters, buses or what else the host keeps of the plugin is not swapped in. A shell keeps the plugin's names and codes, so sessions open with the plugin's release build, and `validate` and `validate-au` refuse it.
 - A plugin can rename its parameters as it runs, as for macros named after what the user assigned them: `Plugin::parameter_name` gives the name hosts show in place of a parameter's name and short name, and `Notice::ParameterNames` through the `HostNotifier` has the host read the names again. VST3 hosts are told that the titles changed, CLAP hosts to rescan the parameters' info and AU hosts that the parameter list changed, and an AAX plugin renames its parameters in Pro Tools. The parameters' ids, which sessions save them by, stay.
 
 ### Changed

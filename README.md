@@ -243,7 +243,9 @@ cargo plugframe validate                         # Steinberg's VST3 validator, c
 cargo plugframe validate-au                      # macOS: auval and pluginval
 ```
 
-In a workspace with more than one plugin, name it with `-p <package>` after the command. The first `validate` fetches
+In a workspace with more than one plugin, name it with `-p <package>` after the command. While you work on a plugin,
+`--hot-reload` builds bundles that load the plugin's library as `cargo build` writes it, and swap the plugin in the host
+for each new build, its state kept, without reloading the plugin or the session. The first `validate` fetches
 and builds the validators, so it takes a while. The [cargo-plugframe README](https://github.com/emulette/plugframe/blob/v0.3.5/crates/cargo-plugframe/README.md)
 lists every flag and manifest key.
 
