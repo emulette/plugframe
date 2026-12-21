@@ -118,6 +118,12 @@ impl Library {
             std::env::consts::DLL_SUFFIX
         ));
         fs::copy(&self.path, &copy)?;
+        // Dated now, not as the build it copies, which the copy keeps: another process's sweep takes a copy by its
+        // age as one no process is about to load.
+        fs::File::options()
+            .write(true)
+            .open(&copy)?
+            .set_modified(SystemTime::now())?;
         Ok(copy)
     }
 }
@@ -406,6 +412,20 @@ mod tests {
         let _ = fs::remove_dir_all(folder);
         let _ = fs::remove_file(copy);
         let _ = fs::remove_file(second);
+    }
+
+    #[test]
+    fn a_copy_of_an_old_build_is_not_taken_for_a_stale_one() {
+        let folder = folder("fresh copy");
+        let path = folder.join("library");
+        fs::write(&path, b"old").expect("written");
+        set_modified(&path, SystemTime::now() - 2 * STALE_COPY_AGE);
+        let mut library = Library::new(path, 2);
+        let copy = library.copy().expect("copied");
+        remove_stale_copies(&std::env::temp_dir(), SystemTime::now());
+        assert!(copy.exists());
+        let _ = fs::remove_dir_all(folder);
+        let _ = fs::remove_file(copy);
     }
 
     #[test]
