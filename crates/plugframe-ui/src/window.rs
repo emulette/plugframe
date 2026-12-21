@@ -772,6 +772,12 @@ impl<S: 'static> EditorWindow<S> {
                         None => (content.update)(ui, state, &mut frame),
                     }
                 }
+                if self.is_editor() {
+                    crate::hot_reload::badge(
+                        ui.ctx(),
+                        plugframe::wrapper::hot_reload::status().as_ref(),
+                    );
+                }
                 let mut pass = frame.finish();
                 if let Some(limits) = pass.resize_limits
                     && content.take_limits(limits)

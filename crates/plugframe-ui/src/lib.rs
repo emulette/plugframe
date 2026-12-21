@@ -17,6 +17,7 @@ mod edges;
 mod editor;
 mod errors;
 mod frame;
+mod hot_reload;
 mod input;
 mod menu;
 mod meshes;
