@@ -19,6 +19,7 @@ targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
 workspace = true
 
 [dependencies]
+libloading = "0.8.9"
 log = "0.4.35"
 plugframe.workspace = true
 vst3 = "0.3.0"

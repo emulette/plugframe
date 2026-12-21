@@ -1,144 +1,241 @@
-//! An experimental VST3 shell for development (macOS): it loads the VST3 factory of a plugframe plugin's library, named
-//! at build time by `PLUGFRAME_RELOAD_DYLIB`, and loads it again each time the library changes, swapping every live
-//! instance for one of the new image that takes the old one's state, setup, activation, processing and editor.
+//! The VST3 side of a hot reload shell, the development build `cargo plugframe bundle --hot-reload` makes: a VST3
+//! factory that forwards every call to the plugin's own library, as `cargo build` writes it, and loads that again as it
+//! changes, swapping every live instance for one of the new library, which takes the old one's state, set-up,
+//! activation, processing, editor and what else the host told it. It is no part of the crate's API.
 //!
-//! The host holds the shell's objects, never the image's: a component proxy with every interface plugframe's component
-//! has, view proxies, and a frame proxy the image's view resizes through. A swap happens on the main thread, from a
-//! run loop timer. The class infos are the first image's: the host scanned them. An image is never unloaded.
+//! The host holds the shell's objects, never the library's: a component with every interface plugframe's has, views,
+//! and a frame the library's view resizes through, so that what the host keeps stays valid across a swap. A swap
+//! happens on the main thread, from a run loop or thread timer. The class infos are the first library's, which the host
+//! scanned. A swap that would change what the host keeps of an instance, its parameters, buses and interfaces, is
+//! refused: loading the plugin again takes it. A swap is not seamless: the old instance's output stops at a block and
+//! the new one's starts, and what the host sends the old one while the new one is made is lost.
 
-#![allow(non_snake_case, clippy::missing_safety_doc)]
+#![allow(non_snake_case)]
 
+use std::cell::RefCell;
 use std::ffi::{CStr, c_void};
 use std::fs;
-use std::io::Write;
+use std::marker::PhantomData;
+use std::path::PathBuf;
 use std::ptr;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Instant, SystemTime};
 
+use plugframe::wrapper::MainTimer;
+use plugframe::wrapper::hot_reload::{HOT_RELOAD_PERIOD, Held, Library, Retired, Slot};
 use vst3::Steinberg::Vst::ChannelContext::IInfoListener;
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
+use vst3::com_scrape_types::{Guid, InterfaceList, MakeHeader, Wrapper};
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Interface};
 
 mod forwarding;
 
-/// The library to load, as `cargo build` writes it.
-/// Empty where it was not named, which loads nothing.
-const SOURCE: &str = match option_env!("PLUGFRAME_RELOAD_DYLIB") {
-    Some(path) => path,
-    None => "",
-};
-/// How often the shell looks for a new library, in seconds.
-const CHECK_PERIOD_S: f64 = 0.3;
+pub use plugframe::wrapper::hot_reload::Shell;
 
-fn log(message: &str) {
-    let path = std::env::temp_dir().join("plugframe-reload.log");
-    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "[vst3 {}] {message}", std::process::id());
-    }
+/// Exports the VST3 entry points of a hot reload shell of the library at `$library`, a plugin named `$name` of
+/// `$version`, from the crate `cargo plugframe` writes.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __hot_reload_shell {
+    ($library:expr, $name:expr, $version:expr) => {
+        /// The shell's names.
+        static VST3_SHELL: $crate::hot_reload::Shell = $crate::hot_reload::Shell {
+            library: $library,
+            name: $name,
+            version: $version,
+        };
+
+        #[unsafe(no_mangle)]
+        pub extern "system" fn GetPluginFactory() -> *mut ::std::ffi::c_void {
+            $crate::hot_reload::factory(&VST3_SHELL)
+        }
+
+        #[cfg(target_os = "macos")]
+        #[unsafe(no_mangle)]
+        pub extern "system" fn bundleEntry(_bundle: *mut ::std::ffi::c_void) -> bool {
+            $crate::hot_reload::enter(&VST3_SHELL)
+        }
+
+        #[cfg(target_os = "macos")]
+        #[unsafe(no_mangle)]
+        pub extern "system" fn bundleExit() -> bool {
+            $crate::hot_reload::exit()
+        }
+
+        #[cfg(windows)]
+        #[unsafe(no_mangle)]
+        pub extern "system" fn InitDll() -> bool {
+            $crate::hot_reload::enter(&VST3_SHELL)
+        }
+
+        #[cfg(windows)]
+        #[unsafe(no_mangle)]
+        pub extern "system" fn ExitDll() -> bool {
+            $crate::hot_reload::exit()
+        }
+    };
 }
 
-/// A loaded copy of the library.
+/// Locks `mutex`, whatever a panic left in it: what the shell keeps stays whole between its statements.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A loaded copy of the library, never unloaded.
 struct Image {
     generation: u32,
     factory: ComPtr<IPluginFactory>,
 }
 
-// SAFETY: the factory is the image's, alive while the image is loaded: always; plugframe's factory is stateless.
+// SAFETY: plugframe's factory, which keeps no state, and which hosts call from any thread.
 unsafe impl Send for Image {}
+// SAFETY: as above.
 unsafe impl Sync for Image {}
 
-static IMAGES: Mutex<Vec<&'static Image>> = Mutex::new(Vec::new());
+/// What the shell keeps of the library: its copies as loaded, and the file they come from.
+struct Loaded {
+    library: Library,
+    images: Vec<&'static Image>,
+}
+
+static LOADED: Mutex<Option<Loaded>> = Mutex::new(None);
+/// The first image, whose class infos the host scanned.
 static FIRST: AtomicPtr<Image> = AtomicPtr::new(ptr::null_mut());
+/// The image new instances come from.
 static CURRENT: AtomicPtr<Image> = AtomicPtr::new(ptr::null_mut());
-static LOADED: Mutex<Option<(SystemTime, u64)>> = Mutex::new(None);
-static PROXIES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+/// The components the host initialized and has not terminated.
+static PROXIES: Mutex<Vec<ProxyPointer>> = Mutex::new(Vec::new());
+/// The timer that looks for a new library, from the first component the host initializes until the module is let go.
+static TIMER: Mutex<Option<Timer>> = Mutex::new(None);
+/// When the library was last looked at.
+static LAST_LOOK: Mutex<Option<Instant>> = Mutex::new(None);
+/// The interfaces of the first instance, which every component offers: `Optional`'s bits.
+static OFFERED: AtomicU32 = AtomicU32::new(0);
 
-type BundleEntry = unsafe extern "system" fn(*mut c_void) -> bool;
+/// The timer, kept where the module's exit finds it.
+struct Timer(#[allow(dead_code)] MainTimer);
+
+// SAFETY: the timer is made on the main thread and dropped as the module is let go, on whatever thread the host does
+// that; one dropped on another thread stops, as `MainTimer` has it, its callback freed on its own thread or never.
+unsafe impl Send for Timer {}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ProxyPointer(*const Proxy);
+
+// SAFETY: a component the host has not terminated, which the main thread alone swaps and terminates.
+unsafe impl Send for ProxyPointer {}
+
+fn image(pointer: &AtomicPtr<Image>) -> Option<&'static Image> {
+    // SAFETY: images are never freed.
+    unsafe { pointer.load(Ordering::Acquire).as_ref() }
+}
+
 type GetFactory = unsafe extern "system" fn() -> *mut c_void;
+#[cfg(target_os = "macos")]
+type BundleEntry = unsafe extern "system" fn(*mut c_void) -> bool;
+#[cfg(windows)]
+type InitDll = unsafe extern "system" fn() -> bool;
 
-fn load(generation: u32) -> Option<&'static Image> {
-    let metadata = fs::metadata(SOURCE).ok()?;
-    let copy = std::env::temp_dir().join(format!(
-        "plugframe-reload-vst3-{}-{generation}.dylib",
-        std::process::id()
-    ));
-    if let Err(error) = fs::copy(SOURCE, &copy) {
-        log(&format!("could not copy {SOURCE}: {error}"));
-        return None;
-    }
-    // SAFETY: the plugin's own library, whose initializers are plugframe's.
+/// Loads the next copy of `loaded`'s library; none where it does not load.
+fn load(loaded: &mut Loaded) -> Option<&'static Image> {
+    let generation = loaded.library.generations();
+    let copy = loaded
+        .library
+        .copy()
+        .inspect_err(|error| {
+            log::warn!(
+                "hot reload: could not copy {}: {error}",
+                loaded.library.path().display()
+            );
+        })
+        .ok()?;
+    // SAFETY: the plugin's own library, whose initializers are plugframe's and its dependencies'.
     let library = unsafe { libloading::Library::new(&copy) };
+    // Loaded, the copy is not needed on disk; Windows keeps it while loaded, and a later shell removes it.
     let _ = fs::remove_file(&copy);
-    let library = match library {
-        Ok(library) => library,
-        Err(error) => {
-            log(&format!("could not load {}: {error}", copy.display()));
+    let library = library
+        .inspect_err(|error| log::warn!("hot reload: could not load {}: {error}", copy.display()))
+        .ok()?;
+    // SAFETY: a plugframe plugin's VST3 entry points, of these types, called as VST3 has it: the module's entry first.
+    let factory = unsafe {
+        #[cfg(target_os = "macos")]
+        let entered = library
+            .get::<BundleEntry>(b"bundleEntry\0")
+            .is_ok_and(|entry| entry(ptr::null_mut()));
+        #[cfg(windows)]
+        let entered = library
+            .get::<InitDll>(b"InitDll\0")
+            .is_ok_and(|entry| entry());
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let entered = true;
+        if !entered {
+            log::warn!("hot reload: the library's module entry failed");
             return None;
         }
-    };
-    // SAFETY: the library's VST3 entry points, of these types.
-    let factory = unsafe {
-        if let Ok(entry) = library.get::<BundleEntry>(b"bundleEntry\0") {
-            if !entry(ptr::null_mut()) {
-                log("the image's bundleEntry failed");
-                return None;
-            }
-        }
         let Ok(get) = library.get::<GetFactory>(b"GetPluginFactory\0") else {
-            log("the image has no GetPluginFactory");
+            log::warn!("hot reload: the library has no VST3 factory");
             return None;
         };
         ComPtr::from_raw(get().cast::<IPluginFactory>())
     };
-    // The image is never unloaded.
+    // Never unloaded: see `Library`.
     std::mem::forget(library);
     let Some(factory) = factory else {
-        log("the image gave no factory");
+        log::warn!("hot reload: the library gave no factory");
         return None;
     };
-    *LOADED.lock().unwrap() = Some((metadata.modified().ok()?, metadata.len()));
-    log(&format!("loaded generation {generation}"));
-    Some(Box::leak(Box::new(Image {
+    let image: &'static Image = Box::leak(Box::new(Image {
         generation,
         factory,
-    })))
+    }));
+    loaded.images.push(image);
+    log::info!(
+        "hot reload: loaded generation {generation} of {}",
+        loaded.library.path().display()
+    );
+    Some(image)
 }
 
-fn image(pointer: &AtomicPtr<Image>) -> Option<&'static Image> {
-    // SAFETY: images are leaked.
-    unsafe { pointer.load(Ordering::Acquire).as_ref() }
-}
-
-fn ensure_loaded() -> bool {
-    let mut images = IMAGES.lock().unwrap();
-    if images.is_empty() {
-        let Some(image) = load(0) else { return false };
-        images.push(image);
-        let pointer = ptr::from_ref(image).cast_mut();
-        FIRST.store(pointer, Ordering::Release);
-        CURRENT.store(pointer, Ordering::Release);
-        start_timer();
+/// The module's entry: loads the library, once; whether it is loaded.
+pub fn enter(shell: &'static Shell) -> bool {
+    plugframe::logging::start(
+        shell.name,
+        shell.version,
+        "plugframe_vst3",
+        "VST3 hot reload",
+    );
+    let mut loaded = lock(&LOADED);
+    if loaded.is_some() {
+        return true;
     }
+    let mut first = Loaded {
+        library: Library::new(
+            PathBuf::from(shell.library),
+            ptr::from_ref(&LOADED) as usize,
+        ),
+        images: Vec::new(),
+    };
+    let Some(image) = load(&mut first) else {
+        return false;
+    };
+    let image = ptr::from_ref(image).cast_mut();
+    FIRST.store(image, Ordering::Release);
+    CURRENT.store(image, Ordering::Release);
+    *loaded = Some(first);
     true
 }
 
-// The shell's entry points.
-
-#[unsafe(no_mangle)]
-pub extern "system" fn bundleEntry(_bundle: *mut c_void) -> bool {
-    ensure_loaded()
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn bundleExit() -> bool {
+/// The module's exit: stops looking for builds. The library stays loaded.
+pub fn exit() -> bool {
+    drop(lock(&TIMER).take());
     true
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn GetPluginFactory() -> *mut c_void {
-    if !ensure_loaded() {
+/// The shell's factory, with the library loaded; null where it does not load.
+pub fn factory(shell: &'static Shell) -> *mut c_void {
+    if !enter(shell) {
         return ptr::null_mut();
     }
     ComWrapper::new(Factory)
@@ -158,7 +255,7 @@ fn first<I: Interface>() -> Option<ComPtr<I>> {
 
 impl IPluginFactoryTrait for Factory {
     unsafe fn getFactoryInfo(&self, info: *mut PFactoryInfo) -> tresult {
-        // SAFETY: the first image's factory, with the host's argument.
+        // SAFETY: the first library's factory, with the host's argument.
         first::<IPluginFactory>().map_or(kInternalError, |factory| unsafe {
             factory.getFactoryInfo(info)
         })
@@ -190,22 +287,33 @@ impl IPluginFactoryTrait for Factory {
         };
         // SAFETY: a class id is 16 bytes, checked not null above.
         let class = unsafe { *cid.cast::<TUID>() };
-        // SAFETY: the image's factory, with the host's class.
-        let Some(bound) = (unsafe { Bound::create(image, &class) }) else {
+        // SAFETY: the library's factory, with the host's class.
+        let Some(instance) = (unsafe { Instance::create(image, &class) }) else {
             return kInvalidArgument;
         };
+        // The interfaces every component offers are the first instance's.
+        let _ = OFFERED.compare_exchange(
+            0,
+            instance.offered() | OFFERS_NOTED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
         let proxy = ComWrapper::new(Proxy {
             class,
-            bound: AtomicPtr::new(Box::into_raw(Box::new(bound))),
-            inflight: AtomicI32::new(0),
+            instance: Slot::new(instance),
             told: Mutex::new(Told::default()),
             views: Mutex::new(Vec::new()),
             registered: AtomicBool::new(false),
+            retiring: Mutex::new(Vec::new()),
+            handler: OnceLock::new(),
+            this: OnceLock::new(),
         });
         let Some(unknown) = proxy.to_com_ptr::<FUnknown>() else {
             return kInternalError;
         };
         let pointer = unknown.as_ptr();
+        // The component's own pointer, without a reference of its own: its views take one from it.
+        let _ = proxy.this.set(ObjectPointer(pointer.cast()));
         // SAFETY: a live object; `queryInterface` takes its own reference for the host.
         unsafe { ((*(*pointer).vtbl).queryInterface)(pointer, iid.cast::<TUID>(), obj) }
     }
@@ -228,33 +336,98 @@ impl IPluginFactory3Trait for Factory {
         })
     }
 
-    unsafe fn setHostContext(&self, context: *mut FUnknown) -> tresult {
-        // SAFETY: as above.
-        first::<IPluginFactory3>().map_or(kNotImplemented, |factory| unsafe {
-            factory.setHostContext(context)
-        })
+    unsafe fn setHostContext(&self, _context: *mut FUnknown) -> tresult {
+        // plugframe's factory keeps no host context.
+        kResultOk
     }
 }
 
-/// An instance of an image, with each of its interfaces.
-pub(crate) struct Bound {
-    image: &'static Image,
-    pub(crate) component: Option<ComPtr<IComponent>>,
-    pub(crate) processor: Option<ComPtr<IAudioProcessor>>,
-    pub(crate) context_requirements: Option<ComPtr<IProcessContextRequirements>>,
-    pub(crate) controller: Option<ComPtr<IEditController>>,
-    pub(crate) unit_info: Option<ComPtr<IUnitInfo>>,
-    pub(crate) function_name: Option<ComPtr<IParameterFunctionName>>,
-    pub(crate) info_listener: Option<ComPtr<IInfoListener>>,
-    pub(crate) midi_mapping: Option<ComPtr<IMidiMapping>>,
-    pub(crate) note_expression: Option<ComPtr<INoteExpressionController>>,
-    pub(crate) note_expression_mapping: Option<ComPtr<INoteExpressionPhysicalUIMapping>>,
+/// The interfaces a component may lack, as bits of `OFFERED`.
+const OPTIONAL: [Guid; 9] = [
+    IAudioProcessor::IID,
+    IProcessContextRequirements::IID,
+    IEditController::IID,
+    IUnitInfo::IID,
+    IParameterFunctionName::IID,
+    IInfoListener::IID,
+    IMidiMapping::IID,
+    INoteExpressionController::IID,
+    INoteExpressionPhysicalUIMapping::IID,
+];
+/// The bit of `OFFERED` that says it was noted, as a component without an optional interface would leave it 0.
+const OFFERS_NOTED: u32 = 1 << 31;
+
+/// Every interface the shell's component has.
+type All = (
+    IComponent,
+    IAudioProcessor,
+    IProcessContextRequirements,
+    IEditController,
+    IUnitInfo,
+    IParameterFunctionName,
+    IInfoListener,
+    IMidiMapping,
+    INoteExpressionController,
+    INoteExpressionPhysicalUIMapping,
+);
+
+/// The component's interfaces as hosts find them: the first instance's, so that the shell is the class the plugin is.
+struct Interfaces(PhantomData<()>);
+
+// SAFETY: the header is `All`'s, and `query` gives `All`'s offsets within it, or none.
+unsafe impl InterfaceList for Interfaces {
+    type Header = <All as InterfaceList>::Header;
+
+    fn query(iid: &Guid) -> Option<isize> {
+        let offered = OFFERED.load(Ordering::Acquire);
+        if let Some(bit) = OPTIONAL.iter().position(|optional| optional == iid)
+            && offered & (1 << bit) == 0
+        {
+            return None;
+        }
+        All::query(iid)
+    }
 }
 
-impl Bound {
+// SAFETY: the header is `All`'s for the same class and wrapper, which `query` gives the offsets of.
+unsafe impl<C, W> MakeHeader<C, W> for Interfaces
+where
+    C: Class,
+    W: Wrapper<C>,
+    All: MakeHeader<C, W>,
+{
+    const HEADER: Self::Header = <All as MakeHeader<C, W>>::HEADER;
+}
+
+/// An instance of an image, with each of its interfaces.
+struct Instance {
+    component: Option<ComPtr<IComponent>>,
+    processor: Option<ComPtr<IAudioProcessor>>,
+    context_requirements: Option<ComPtr<IProcessContextRequirements>>,
+    controller: Option<ComPtr<IEditController>>,
+    unit_info: Option<ComPtr<IUnitInfo>>,
+    function_name: Option<ComPtr<IParameterFunctionName>>,
+    info_listener: Option<ComPtr<IInfoListener>>,
+    midi_mapping: Option<ComPtr<IMidiMapping>>,
+    note_expression: Option<ComPtr<INoteExpressionController>>,
+    note_expression_mapping: Option<ComPtr<INoteExpressionPhysicalUIMapping>>,
+}
+
+// SAFETY: plugframe's component, which VST3 has its host call from the threads it calls a component from; the shell
+// calls it as the host does.
+unsafe impl Send for Instance {}
+// SAFETY: as above.
+unsafe impl Sync for Instance {}
+
+impl Instance {
+    /// An instance of `image`'s class `class`, not initialized.
+    ///
+    /// # Safety
+    ///
+    /// None beyond the factory's own.
     unsafe fn create(image: &'static Image, class: &TUID) -> Option<Self> {
         let mut object: *mut c_void = ptr::null_mut();
-        // SAFETY: the image's factory, with a class id and an interface id of 16 bytes each.
+        // SAFETY: the library's factory, with a class id and an interface id of 16 bytes each.
         let result = unsafe {
             image.factory.createInstance(
                 class.as_ptr(),
@@ -263,12 +436,12 @@ impl Bound {
             )
         };
         if result != kResultOk {
+            log::warn!("hot reload: the library made no instance");
             return None;
         }
         // SAFETY: the reference the factory took for us.
         let component = unsafe { ComPtr::from_raw(object.cast::<IComponent>()) }?;
         Some(Self {
-            image,
             processor: component.cast(),
             context_requirements: component.cast(),
             controller: component.cast(),
@@ -285,7 +458,52 @@ impl Bound {
     fn component(&self) -> &ComPtr<IComponent> {
         self.component
             .as_ref()
-            .expect("a bound instance has its component")
+            .expect("an instance has its component")
+    }
+
+    /// The optional interfaces the instance has, as bits of `OFFERED`.
+    fn offered(&self) -> u32 {
+        [
+            self.processor.is_some(),
+            self.context_requirements.is_some(),
+            self.controller.is_some(),
+            self.unit_info.is_some(),
+            self.function_name.is_some(),
+            self.info_listener.is_some(),
+            self.midi_mapping.is_some(),
+            self.note_expression.is_some(),
+            self.note_expression_mapping.is_some(),
+        ]
+        .iter()
+        .enumerate()
+        .filter(|(_, has)| **has)
+        .fold(0, |bits, (bit, _)| bits | (1 << bit))
+    }
+
+    fn latency(&self) -> Option<u32> {
+        // SAFETY: the instance's own function.
+        self.processor
+            .as_ref()
+            .map(|processor| unsafe { processor.getLatencySamples() })
+    }
+
+    /// On the main thread, with no call under way: ends the instance, as the host left it.
+    fn end(self, told: &Told) {
+        // SAFETY: the instance's own functions, in the order VST3 has.
+        unsafe {
+            if told.processing
+                && let Some(processor) = self.processor.as_ref()
+            {
+                processor.setProcessing(0);
+            }
+            if told.active {
+                self.component().setActive(0);
+            }
+            if let Some(controller) = self.controller.as_ref() {
+                controller.setComponentHandler(ptr::null_mut());
+            }
+            self.component().terminate();
+        }
     }
 }
 
@@ -305,71 +523,83 @@ struct Told {
 // SAFETY: the host's objects, which VST3 has it call from the threads it calls the plugin from.
 unsafe impl Send for Told {}
 
-/// The plugin the host holds.
-pub(crate) struct Proxy {
+/// A COM object's pointer, without a reference of its own.
+#[derive(Clone, Copy)]
+struct ObjectPointer(*mut c_void);
+
+// SAFETY: a pointer the shell takes a reference from only while the object lives.
+unsafe impl Send for ObjectPointer {}
+// SAFETY: as above.
+unsafe impl Sync for ObjectPointer {}
+
+/// The component the host holds.
+struct Proxy {
     class: TUID,
-    bound: AtomicPtr<Bound>,
-    /// Calls under way that may use the bound instance.
-    inflight: AtomicI32,
+    instance: Slot<Instance>,
     told: Mutex<Told>,
-    views: Mutex<Vec<usize>>,
+    /// The views the host holds, each the shell's.
+    views: Mutex<Vec<ViewPointer>>,
     registered: AtomicBool,
+    /// Instances swapped out, which the main thread ends once no call holds them.
+    retiring: Mutex<Vec<(Retired<Instance>, Told)>>,
+    /// The handler the instances are given in place of the host's.
+    handler: OnceLock<ComWrapper<Handler>>,
+    /// The component's own `FUnknown`, without a reference of its own.
+    this: OnceLock<ObjectPointer>,
 }
 
-// SAFETY: the bound instance is plugframe's component, which VST3 has called from the host's threads.
+// SAFETY: the instance is plugframe's component, which VST3 has called from the host's threads.
 unsafe impl Send for Proxy {}
+// SAFETY: as above.
 unsafe impl Sync for Proxy {}
 
 impl Class for Proxy {
-    type Interfaces = (
-        IComponent,
-        IAudioProcessor,
-        IProcessContextRequirements,
-        IEditController,
-        IUnitInfo,
-        IParameterFunctionName,
-        IInfoListener,
-        IMidiMapping,
-        INoteExpressionController,
-        INoteExpressionPhysicalUIMapping,
-    );
+    type Interfaces = Interfaces;
 }
 
-/// Holds the proxy's bound instance for one call: a swap releases the old instance only once no guard holds it.
-pub(crate) struct Guard<'a> {
-    proxy: &'a Proxy,
-    bound: *const Bound,
-}
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ViewPointer(*const ViewProxy);
 
-impl Guard<'_> {
-    pub(crate) fn bound(&self) -> &Bound {
-        // SAFETY: released only once no guard holds it.
-        unsafe { &*self.bound }
-    }
-}
-
-impl Drop for Guard<'_> {
-    fn drop(&mut self) {
-        self.proxy.inflight.fetch_sub(1, Ordering::Release);
-    }
-}
+// SAFETY: a view the host holds, which only the main thread touches.
+unsafe impl Send for ViewPointer {}
 
 impl Proxy {
-    pub(crate) fn guard(&self) -> Guard<'_> {
-        self.inflight.fetch_add(1, Ordering::SeqCst);
-        Guard {
-            proxy: self,
-            bound: self.bound.load(Ordering::SeqCst),
-        }
+    /// The instance now, held for a call.
+    pub(crate) fn hold(&self) -> Held<'_, Instance> {
+        self.instance.hold()
     }
 
-    fn told(&self) -> std::sync::MutexGuard<'_, Told> {
-        self.told.lock().unwrap()
+    fn told(&self) -> MutexGuard<'_, Told> {
+        lock(&self.told)
+    }
+
+    /// The handler the instances are given: the shell's, over the host's.
+    fn handler(&self) -> &ComWrapper<Handler> {
+        self.handler.get_or_init(|| {
+            ComWrapper::new(Handler {
+                host: Mutex::new(None),
+                gestures: Mutex::new(Vec::new()),
+            })
+        })
+    }
+
+    /// On the main thread: ends the swapped-out instances no call holds; every one where `all`, as the host terminates
+    /// the component.
+    fn end_retired(&self) {
+        let mut retiring = lock(&self.retiring);
+        let mut kept = Vec::new();
+        for (retired, told) in retiring.drain(..) {
+            match retired.take() {
+                Ok(instance) => instance.end(&told),
+                Err(retired) => kept.push((retired, told)),
+            }
+        }
+        *retiring = kept;
     }
 
     unsafe fn special_setIoMode(&self, mode: IoMode) -> tresult {
-        // SAFETY: the bound instance's own function.
-        let result = unsafe { self.guard().bound().component().setIoMode(mode) };
+        // SAFETY: the instance's own function.
+        let result = unsafe { self.hold().component().setIoMode(mode) };
         if result == kResultOk {
             self.told().io_mode = Some(mode);
         }
@@ -385,8 +615,7 @@ impl Proxy {
     ) -> tresult {
         // SAFETY: as above.
         let result = unsafe {
-            self.guard()
-                .bound()
+            self.hold()
                 .component()
                 .activateBus(r#type, dir, index, state)
         };
@@ -401,7 +630,7 @@ impl Proxy {
 
     unsafe fn special_setActive(&self, state: TBool) -> tresult {
         // SAFETY: as above.
-        let result = unsafe { self.guard().bound().component().setActive(state) };
+        let result = unsafe { self.hold().component().setActive(state) };
         if result == kResultOk {
             self.told().active = state != 0;
         }
@@ -415,19 +644,22 @@ impl Proxy {
         outputs: *mut SpeakerArrangement,
         numOuts: int32,
     ) -> tresult {
-        let guard = self.guard();
-        let Some(processor) = guard.bound().processor.as_ref() else {
+        let instance = self.hold();
+        let Some(processor) = instance.processor.as_ref() else {
             return kNotImplemented;
         };
-        // SAFETY: the bound instance's own function, with the host's arrangements.
+        // SAFETY: the instance's own function, with the host's arrangements.
         let result = unsafe { processor.setBusArrangements(inputs, numIns, outputs, numOuts) };
         if result == kResultOk {
             let copy = |pointer: *mut SpeakerArrangement, count: int32| {
-                if pointer.is_null() || count <= 0 {
+                let Ok(count) = usize::try_from(count) else {
+                    return Vec::new();
+                };
+                if pointer.is_null() {
                     return Vec::new();
                 }
                 // SAFETY: the host passes `count` arrangements.
-                unsafe { std::slice::from_raw_parts(pointer, count as usize) }.to_vec()
+                unsafe { std::slice::from_raw_parts(pointer, count) }.to_vec()
             };
             self.told().arrangements = Some((copy(inputs, numIns), copy(outputs, numOuts)));
         }
@@ -435,11 +667,11 @@ impl Proxy {
     }
 
     unsafe fn special_setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
-        let guard = self.guard();
-        let Some(processor) = guard.bound().processor.as_ref() else {
+        let instance = self.hold();
+        let Some(processor) = instance.processor.as_ref() else {
             return kNotImplemented;
         };
-        // SAFETY: the bound instance's own function, with the host's setup.
+        // SAFETY: the instance's own function, with the host's setup.
         let result = unsafe { processor.setupProcessing(setup) };
         if result == kResultOk {
             // SAFETY: as above, checked for null.
@@ -449,99 +681,200 @@ impl Proxy {
     }
 
     unsafe fn special_setProcessing(&self, state: TBool) -> tresult {
-        let guard = self.guard();
-        let Some(processor) = guard.bound().processor.as_ref() else {
+        let instance = self.hold();
+        let Some(processor) = instance.processor.as_ref() else {
             return kNotImplemented;
         };
-        // SAFETY: the bound instance's own function.
+        // SAFETY: the instance's own function.
         let result = unsafe { processor.setProcessing(state) };
         self.told().processing = state != 0 && result == kResultOk;
         result
     }
 
     unsafe fn special_setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
-        let guard = self.guard();
-        let Some(controller) = guard.bound().controller.as_ref() else {
+        let instance = self.hold();
+        let Some(controller) = instance.controller.as_ref() else {
             return kNotImplemented;
         };
-        // SAFETY: the bound instance's own function, with the host's handler.
-        let result = unsafe { controller.setComponentHandler(handler) };
-        // SAFETY: the host passes a valid handler or null; the proxy keeps a reference of its own.
-        self.told().handler =
-            unsafe { ComRef::from_raw(handler) }.map(|handler| handler.to_com_ptr());
-        result
+        // SAFETY: the host passes a valid handler or null; the shell keeps a reference of its own.
+        let host = unsafe { ComRef::from_raw(handler) }.map(|handler| handler.to_com_ptr());
+        *lock(&self.handler().host) = host.clone();
+        self.told().handler = host.clone();
+        let shell = host
+            .and_then(|_| self.handler().to_com_ptr::<IComponentHandler>())
+            .map_or(ptr::null_mut(), |shell| shell.as_ptr());
+        // SAFETY: the instance's own function, with the shell's handler over the host's, which the proxy keeps.
+        unsafe { controller.setComponentHandler(shell) }
     }
 
     unsafe fn special_createView(&self, name: FIDString) -> *mut IPlugView {
-        let guard = self.guard();
-        let Some(controller) = guard.bound().controller.as_ref() else {
+        let instance = self.hold();
+        let Some(controller) = instance.controller.as_ref() else {
             return ptr::null_mut();
         };
-        // SAFETY: the bound instance's own function, with the host's name.
-        let inner = unsafe { ComPtr::from_raw(controller.createView(name)) };
-        let Some(inner) = inner else {
+        // SAFETY: the instance's own function, with the host's name.
+        let Some(inner) = (unsafe { ComPtr::from_raw(controller.createView(name)) }) else {
+            return ptr::null_mut();
+        };
+        let Some(&ObjectPointer(this)) = self.this.get() else {
+            return ptr::null_mut();
+        };
+        // SAFETY: the component's own pointer, alive as the host calls it; the view takes a reference to keep it.
+        let Some(component) =
+            (unsafe { ComRef::from_raw(this.cast::<FUnknown>()) }).map(|this| this.to_com_ptr())
+        else {
             return ptr::null_mut();
         };
         let view = ComWrapper::new(ViewProxy {
+            component,
             proxy: ptr::from_ref(self),
-            inner: std::cell::RefCell::new(Some(inner)),
-            told: std::cell::RefCell::new(ViewTold::default()),
-            frame: std::cell::RefCell::new(None),
+            inner: RefCell::new(Some(inner)),
+            told: RefCell::new(ViewTold::default()),
+            frame: RefCell::new(None),
+            this: OnceLock::new(),
         });
-        let data = ptr::from_ref(&*view) as usize;
         let Some(host_view) = view.to_com_ptr::<IPlugView>() else {
             return ptr::null_mut();
         };
-        self.views.lock().unwrap().push(data);
-        HOST_VIEWS
-            .lock()
-            .unwrap()
-            .push((data, host_view.as_ptr() as usize));
+        let _ = view.this.set(ObjectPointer(host_view.as_ptr().cast()));
+        lock(&self.views).push(ViewPointer(ptr::from_ref(&*view)));
         host_view.into_raw()
     }
 }
 
 impl IPluginBaseTrait for Proxy {
     unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {
-        // SAFETY: the bound instance's own function, with the host's context.
-        let result = unsafe { self.guard().bound().component().initialize(context) };
+        // SAFETY: the instance's own function, with the host's context.
+        let result = unsafe { self.hold().component().initialize(context) };
         if result == kResultOk {
             // SAFETY: the host passes a valid context or null; the proxy keeps a reference of its own.
             self.told().context =
                 unsafe { ComRef::from_raw(context) }.map(|context| context.to_com_ptr());
             if !self.registered.swap(true, Ordering::AcqRel) {
-                PROXIES.lock().unwrap().push(ptr::from_ref(self) as usize);
+                lock(&PROXIES).push(ProxyPointer(ptr::from_ref(self)));
+            }
+            let mut timer = lock(&TIMER);
+            if timer.is_none() {
+                *timer = MainTimer::start(HOT_RELOAD_PERIOD, Box::new(tick)).map(Timer);
             }
         }
         result
     }
 
     unsafe fn terminate(&self) -> tresult {
-        PROXIES
-            .lock()
-            .unwrap()
-            .retain(|&kept| kept != ptr::from_ref(self) as usize);
+        lock(&PROXIES).retain(|&kept| kept != ProxyPointer(ptr::from_ref(self)));
         self.registered.store(false, Ordering::Release);
-        // SAFETY: the bound instance's own function.
-        let result = unsafe { self.guard().bound().component().terminate() };
+        self.end_retired();
+        // SAFETY: the instance's own function.
+        let result = unsafe { self.hold().component().terminate() };
         let mut told = self.told();
         told.context = None;
         told.handler = None;
+        *lock(&self.handler().host) = None;
         result
     }
 }
 
 impl Drop for Proxy {
     fn drop(&mut self) {
-        PROXIES
-            .lock()
-            .unwrap()
-            .retain(|&kept| kept != ptr::from_ref(self) as usize);
-        let bound = self.bound.swap(ptr::null_mut(), Ordering::AcqRel);
-        if !bound.is_null() {
-            // SAFETY: the proxy's own box; nothing uses it as the host releases the last reference.
-            drop(unsafe { Box::from_raw(bound) });
+        lock(&PROXIES).retain(|&kept| kept != ProxyPointer(ptr::from_ref(self)));
+        self.end_retired();
+    }
+}
+
+/// The handler the instances report edits through: the host's, seeing the gestures they begin and end, so that a swap
+/// can end those its old editor left open.
+struct Handler {
+    host: Mutex<Option<ComPtr<IComponentHandler>>>,
+    /// The parameters in a gesture the host was told of.
+    gestures: Mutex<Vec<ParamID>>,
+}
+
+impl Class for Handler {
+    type Interfaces = (IComponentHandler, IComponentHandler2);
+}
+
+impl Handler {
+    fn host(&self) -> Option<ComPtr<IComponentHandler>> {
+        lock(&self.host).clone()
+    }
+
+    /// Tells the host the gestures under way ended, as a swap closed the editor they were in.
+    fn end_gestures(&self) {
+        let open = std::mem::take(&mut *lock(&self.gestures));
+        if let Some(host) = self.host() {
+            for id in open {
+                // SAFETY: the host's handler, on the main thread.
+                unsafe { host.endEdit(id) };
+            }
         }
+    }
+}
+
+impl IComponentHandlerTrait for Handler {
+    unsafe fn beginEdit(&self, id: ParamID) -> tresult {
+        let Some(host) = self.host() else {
+            return kResultFalse;
+        };
+        // SAFETY: the host's handler, with the instance's argument, on the main thread.
+        let result = unsafe { host.beginEdit(id) };
+        let mut open = lock(&self.gestures);
+        if !open.contains(&id) {
+            open.push(id);
+        }
+        result
+    }
+
+    unsafe fn performEdit(&self, id: ParamID, valueNormalized: ParamValue) -> tresult {
+        // SAFETY: as above.
+        self.host().map_or(kResultFalse, |host| unsafe {
+            host.performEdit(id, valueNormalized)
+        })
+    }
+
+    unsafe fn endEdit(&self, id: ParamID) -> tresult {
+        lock(&self.gestures).retain(|&open| open != id);
+        // SAFETY: as above.
+        self.host()
+            .map_or(kResultFalse, |host| unsafe { host.endEdit(id) })
+    }
+
+    unsafe fn restartComponent(&self, flags: int32) -> tresult {
+        // SAFETY: as above.
+        self.host()
+            .map_or(kResultFalse, |host| unsafe { host.restartComponent(flags) })
+    }
+}
+
+impl IComponentHandler2Trait for Handler {
+    unsafe fn setDirty(&self, state: TBool) -> tresult {
+        // SAFETY: the host's handler, with the instance's arguments, on the main thread.
+        self.host()
+            .and_then(|host| host.cast::<IComponentHandler2>())
+            .map_or(kNotImplemented, |host| unsafe { host.setDirty(state) })
+    }
+
+    unsafe fn requestOpenEditor(&self, name: FIDString) -> tresult {
+        // SAFETY: as above.
+        self.host()
+            .and_then(|host| host.cast::<IComponentHandler2>())
+            .map_or(kNotImplemented, |host| unsafe {
+                host.requestOpenEditor(name)
+            })
+    }
+
+    unsafe fn startGroupEdit(&self) -> tresult {
+        // SAFETY: as above.
+        self.host()
+            .and_then(|host| host.cast::<IComponentHandler2>())
+            .map_or(kNotImplemented, |host| unsafe { host.startGroupEdit() })
+    }
+
+    unsafe fn finishGroupEdit(&self) -> tresult {
+        // SAFETY: as above.
+        self.host()
+            .and_then(|host| host.cast::<IComponentHandler2>())
+            .map_or(kNotImplemented, |host| unsafe { host.finishGroupEdit() })
     }
 }
 
@@ -550,35 +883,40 @@ impl Drop for Proxy {
 struct ViewTold {
     attached: Option<(*mut c_void, Vec<u8>)>,
     size: Option<ViewRect>,
+    #[cfg(windows)]
+    scale: Option<f32>,
 }
 
-/// A view the host holds: the bound instance's, which a swap replaces.
-pub(crate) struct ViewProxy {
+/// A view the host holds: the instance's, which a swap replaces.
+struct ViewProxy {
+    /// The component, kept while the host holds the view.
+    #[allow(dead_code)]
+    component: ComPtr<FUnknown>,
     proxy: *const Proxy,
-    pub(crate) inner: std::cell::RefCell<Option<ComPtr<IPlugView>>>,
-    told: std::cell::RefCell<ViewTold>,
-    /// The host's frame, which the image's view resizes through the shell's.
-    frame: std::cell::RefCell<Option<ComPtr<IPlugFrame>>>,
+    inner: RefCell<Option<ComPtr<IPlugView>>>,
+    told: RefCell<ViewTold>,
+    /// The host's frame, which the library's view resizes through the shell's.
+    frame: RefCell<Option<ComPtr<IPlugFrame>>>,
+    /// The view's own `IPlugView`, as the host has it, without a reference of its own.
+    this: OnceLock<ObjectPointer>,
 }
 
 impl Class for ViewProxy {
+    #[cfg(not(windows))]
     type Interfaces = (IPlugView,);
+    #[cfg(windows)]
+    type Interfaces = (IPlugView, IPlugViewContentScaleSupport);
 }
 
 impl Drop for ViewProxy {
     fn drop(&mut self) {
-        // SAFETY: the host releases views before the component.
-        if let Some(proxy) = unsafe { self.proxy.as_ref() } {
-            proxy
-                .views
-                .lock()
-                .unwrap()
-                .retain(|&kept| kept != ptr::from_ref(self) as usize);
+        // SAFETY: the component, which the view keeps.
+        let proxy = unsafe { &*self.proxy };
+        lock(&proxy.views).retain(|&kept| kept != ViewPointer(ptr::from_ref(self)));
+        if let Some(inner) = self.inner.get_mut().take() {
+            // SAFETY: the library's view's own function: it resizes through the shell's frame no more.
+            unsafe { inner.setFrame(ptr::null_mut()) };
         }
-        HOST_VIEWS
-            .lock()
-            .unwrap()
-            .retain(|&(data, _)| data != ptr::from_ref(self) as usize);
     }
 }
 
@@ -587,12 +925,19 @@ impl ViewProxy {
         self.inner.borrow().clone()
     }
 
-    /// The shell's frame for the image's view, which gives the host this view where it is resized.
+    /// The host's pointer to this view.
+    fn host_view(&self) -> *mut IPlugView {
+        self.this
+            .get()
+            .map_or(ptr::null_mut(), |&ObjectPointer(this)| this.cast())
+    }
+
+    /// The shell's frame for the library's view, which gives the host this view where it is resized.
     fn frame_for_inner(&self) -> Option<ComPtr<IPlugFrame>> {
         let host = self.frame.borrow().clone()?;
         ComWrapper::new(FrameProxy {
             host,
-            view: ptr::from_ref(self),
+            view: ObjectPointer(self.host_view().cast()),
         })
         .to_com_ptr::<IPlugFrame>()
     }
@@ -605,7 +950,7 @@ impl ViewProxy {
             return kResultFalse;
         };
         let shell = self.frame_for_inner();
-        // SAFETY: the image's view's own function, with the shell's frame.
+        // SAFETY: the library's view's own function, with the shell's frame.
         unsafe { inner.setFrame(shell.as_ref().map_or(ptr::null_mut(), ComPtr::as_ptr)) }
     }
 
@@ -613,7 +958,7 @@ impl ViewProxy {
         let Some(inner) = self.inner() else {
             return kResultFalse;
         };
-        // SAFETY: the image's view's own function, with the host's parent.
+        // SAFETY: the library's view's own function, with the host's parent.
         let result = unsafe { inner.attached(parent, r#type) };
         if result == kResultOk && !r#type.is_null() {
             // SAFETY: the host passes a nul-terminated platform type.
@@ -630,7 +975,7 @@ impl ViewProxy {
         let Some(inner) = self.inner() else {
             return kResultFalse;
         };
-        // SAFETY: the image's view's own function.
+        // SAFETY: the library's view's own function.
         unsafe { inner.removed() }
     }
 
@@ -638,7 +983,7 @@ impl ViewProxy {
         let Some(inner) = self.inner() else {
             return kResultFalse;
         };
-        // SAFETY: the image's view's own function, with the host's size.
+        // SAFETY: the library's view's own function, with the host's size.
         let result = unsafe { inner.onSize(newSize) };
         // SAFETY: as above, checked for null.
         if let Some(size) = unsafe { newSize.as_ref() } {
@@ -647,12 +992,15 @@ impl ViewProxy {
         result
     }
 
-    /// Replaces the image's view with one of the bound instance, as the host had the old one.
+    /// Replaces the library's view with one of `controller`, as the host had the old one, on the main thread.
+    ///
+    /// # Safety
+    ///
+    /// On the main thread.
     unsafe fn rebind(&self, controller: &ComPtr<IEditController>) {
-        let old = self.inner.borrow_mut().take();
         let attached = self.told.borrow().attached.clone();
-        if let Some(old) = old {
-            // SAFETY: the old image's view's own functions, on the main thread.
+        if let Some(old) = self.inner.borrow_mut().take() {
+            // SAFETY: the old library's view's own functions: it closes before the new one opens.
             unsafe {
                 if attached.is_some() {
                     old.removed();
@@ -660,16 +1008,25 @@ impl ViewProxy {
                 old.setFrame(ptr::null_mut());
             }
         }
-        // SAFETY: the bound instance's own function.
-        let new = unsafe { ComPtr::from_raw(controller.createView(ViewType::kEditor)) };
-        let Some(new) = new else {
-            log("the new instance gave no view");
+        // SAFETY: the instance's own function.
+        let Some(new) = (unsafe { ComPtr::from_raw(controller.createView(ViewType::kEditor)) })
+        else {
+            log::warn!("hot reload: the new instance gave no view");
             return;
         };
         let shell = self.frame_for_inner();
-        // SAFETY: the new view's own functions, with what the host told the old one.
+        // The new view is the one the host's calls reach before any of them can come, as the frame's resize does.
+        *self.inner.borrow_mut() = Some(new.clone());
+        // SAFETY: the new view's own functions, told what the host told the old one, on the main thread.
         unsafe {
             new.setFrame(shell.as_ref().map_or(ptr::null_mut(), ComPtr::as_ptr));
+            #[cfg(windows)]
+            if let (Some(scale), Some(support)) = (
+                self.told.borrow().scale,
+                new.cast::<IPlugViewContentScaleSupport>(),
+            ) {
+                support.setContentScaleFactor(scale);
+            }
             if let Some((parent, kind)) = &attached {
                 new.attached(*parent, kind.as_ptr().cast());
             }
@@ -679,49 +1036,53 @@ impl ViewProxy {
                 right: 0,
                 bottom: 0,
             };
-            if new.getSize(&mut size) == kResultOk {
-                let told = self.told.borrow().size;
-                let same = told.is_some_and(|t| {
-                    (t.right - t.left, t.bottom - t.top)
-                        == (size.right - size.left, size.bottom - size.top)
-                });
-                if !same {
-                    if let Some(frame) = self.frame.borrow().clone() {
-                        if let Some(view) = self.as_plug_view() {
-                            frame.resizeView(view, &mut size);
-                        }
-                    } else {
-                        new.onSize(&mut size);
-                    }
+            if new.getSize(&mut size) != kResultOk {
+                return;
+            }
+            let told = self.told.borrow().size;
+            let same = told.is_some_and(|t| {
+                (t.right - t.left, t.bottom - t.top)
+                    == (size.right - size.left, size.bottom - size.top)
+            });
+            if same {
+                return;
+            }
+            let frame = self.frame.borrow().clone();
+            match frame {
+                // The host calls `onSize` back, which reaches the new view.
+                Some(frame) => {
+                    frame.resizeView(self.host_view(), &mut size);
+                }
+                None => {
+                    new.onSize(&mut size);
                 }
             }
         }
-        log(&format!(
-            "view rebound: attached {}, frame {}",
-            attached.is_some(),
-            self.frame.borrow().is_some()
-        ));
-        *self.inner.borrow_mut() = Some(new);
-    }
-
-    /// The host's pointer to this view: the wrapper's `IPlugView` header, found from the class data's address.
-    fn as_plug_view(&self) -> Option<*mut IPlugView> {
-        HOST_VIEWS
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|(data, _)| *data == ptr::from_ref(self) as usize)
-            .map(|&(_, view)| view as *mut IPlugView)
     }
 }
 
-/// Each live view proxy's class data address, with the `IPlugView` pointer the host has for it.
-static HOST_VIEWS: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+#[cfg(windows)]
+impl IPlugViewContentScaleSupportTrait for ViewProxy {
+    unsafe fn setContentScaleFactor(
+        &self,
+        factor: IPlugViewContentScaleSupport_::ScaleFactor,
+    ) -> tresult {
+        self.told.borrow_mut().scale = Some(factor);
+        let Some(support) = self
+            .inner()
+            .and_then(|inner| inner.cast::<IPlugViewContentScaleSupport>())
+        else {
+            return kResultFalse;
+        };
+        // SAFETY: the library's view's own function, with the host's factor.
+        unsafe { support.setContentScaleFactor(factor) }
+    }
+}
 
-/// The frame the image's view resizes through: it gives the host the view proxy the host knows.
+/// The frame the library's view resizes through: it gives the host the view the host knows.
 struct FrameProxy {
     host: ComPtr<IPlugFrame>,
-    view: *const ViewProxy,
+    view: ObjectPointer,
 }
 
 impl Class for FrameProxy {
@@ -730,18 +1091,14 @@ impl Class for FrameProxy {
 
 impl IPlugFrameTrait for FrameProxy {
     unsafe fn resizeView(&self, _view: *mut IPlugView, newSize: *mut ViewRect) -> tresult {
-        // SAFETY: the view proxy outlives the frames it gives the image's views.
-        let Some(view) = unsafe { self.view.as_ref() }.and_then(ViewProxy::as_plug_view) else {
-            return kResultFalse;
-        };
-        // SAFETY: the host's frame, with the view it holds.
-        unsafe { self.host.resizeView(view, newSize) }
+        // SAFETY: the host's frame, with the view it holds, which cuts this frame off before it goes.
+        unsafe { self.host.resizeView(self.view.0.cast(), newSize) }
     }
 }
 
 /// A stream over memory, which carries the old instance's state to the new one.
 struct Memory {
-    bytes: std::cell::RefCell<Vec<u8>>,
+    bytes: RefCell<Vec<u8>>,
     at: std::cell::Cell<usize>,
 }
 
@@ -758,16 +1115,14 @@ impl IBStreamTrait for Memory {
     ) -> tresult {
         let bytes = self.bytes.borrow();
         let at = self.at.get();
-        let n = bytes
-            .len()
-            .saturating_sub(at)
-            .min(usize::try_from(numBytes).unwrap_or(0));
+        let rest = bytes.get(at..).unwrap_or_default();
+        let n = rest.len().min(usize::try_from(numBytes).unwrap_or(0));
         // SAFETY: the plugin passes `numBytes` writable bytes.
-        unsafe { ptr::copy_nonoverlapping(bytes[at..].as_ptr(), buffer.cast::<u8>(), n) };
+        unsafe { ptr::copy_nonoverlapping(rest.as_ptr(), buffer.cast::<u8>(), n) };
         self.at.set(at + n);
         // SAFETY: the plugin passes a writable count or null.
         if let Some(read) = unsafe { numBytesRead.as_mut() } {
-            *read = n as int32;
+            *read = int32::try_from(n).unwrap_or(int32::MAX);
         }
         kResultOk
     }
@@ -779,8 +1134,15 @@ impl IBStreamTrait for Memory {
         numBytesWritten: *mut int32,
     ) -> tresult {
         let n = usize::try_from(numBytes).unwrap_or(0);
-        // SAFETY: the plugin passes `numBytes` readable bytes.
-        let slice = unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), n) };
+        if buffer.is_null() && n > 0 {
+            return kInvalidArgument;
+        }
+        let slice = if n == 0 {
+            &[][..]
+        } else {
+            // SAFETY: the plugin passes `numBytes` readable bytes.
+            unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), n) }
+        };
         let mut bytes = self.bytes.borrow_mut();
         let at = self.at.get();
         bytes.truncate(at);
@@ -794,14 +1156,14 @@ impl IBStreamTrait for Memory {
     }
 
     unsafe fn seek(&self, pos: int64, mode: int32, result: *mut int64) -> tresult {
-        let len = self.bytes.borrow().len() as int64;
+        let len = int64::try_from(self.bytes.borrow().len()).unwrap_or(int64::MAX);
         let base = match mode {
             0 => 0,
-            1 => self.at.get() as int64,
+            1 => int64::try_from(self.at.get()).unwrap_or(int64::MAX),
             _ => len,
         };
-        let to = (base + pos).clamp(0, len);
-        self.at.set(to as usize);
+        let to = base.saturating_add(pos).clamp(0, len);
+        self.at.set(usize::try_from(to).unwrap_or(0));
         // SAFETY: the plugin passes a writable position or null.
         if let Some(result) = unsafe { result.as_mut() } {
             *result = to;
@@ -812,106 +1174,87 @@ impl IBStreamTrait for Memory {
     unsafe fn tell(&self, pos: *mut int64) -> tresult {
         // SAFETY: the plugin passes a writable position or null.
         if let Some(pos) = unsafe { pos.as_mut() } {
-            *pos = self.at.get() as int64;
+            *pos = int64::try_from(self.at.get()).unwrap_or(int64::MAX);
         }
         kResultOk
     }
 }
 
-// Reloading, from a timer on the main run loop.
+// Reloading.
 
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
-    fn CFRunLoopGetMain() -> *mut c_void;
-    fn CFAbsoluteTimeGetCurrent() -> f64;
-    fn CFRunLoopTimerCreate(
-        allocator: *const c_void,
-        fire: f64,
-        interval: f64,
-        flags: usize,
-        order: isize,
-        callout: extern "C" fn(*mut c_void, *mut c_void),
-        context: *mut c_void,
-    ) -> *mut c_void;
-    fn CFRunLoopAddTimer(run_loop: *mut c_void, timer: *mut c_void, mode: *const c_void);
-    static kCFRunLoopCommonModes: *const c_void;
-}
-
-fn start_timer() {
-    // SAFETY: CoreFoundation's functions; the timer stays on the main run loop for the process's life.
-    unsafe {
-        let timer = CFRunLoopTimerCreate(
-            ptr::null(),
-            CFAbsoluteTimeGetCurrent() + CHECK_PERIOD_S,
-            CHECK_PERIOD_S,
-            0,
-            0,
-            on_timer,
-            ptr::null_mut(),
-        );
-        CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+/// On the main thread, every period: ends the instances swapped out that are done, and swaps every instance for one of
+/// the library where it changed.
+fn tick() {
+    {
+        let mut last = lock(&LAST_LOOK);
+        if last.is_some_and(|last| last.elapsed() < HOT_RELOAD_PERIOD) {
+            return;
+        }
+        *last = Some(Instant::now());
     }
-}
-
-extern "C" fn on_timer(_timer: *mut c_void, _info: *mut c_void) {
-    check_reload();
-}
-
-fn check_reload() {
-    let Ok(metadata) = fs::metadata(SOURCE) else {
-        return;
-    };
-    let (Ok(modified), len) = (metadata.modified(), metadata.len()) else {
-        return;
-    };
-    if *LOADED.lock().unwrap() == Some((modified, len)) {
-        return;
+    let proxies = lock(&PROXIES).clone();
+    for &ProxyPointer(proxy) in &proxies {
+        // SAFETY: a component the host has not terminated, on the main thread, where it terminates them.
+        unsafe { (*proxy).end_retired() };
     }
-    // A library the linker is still writing: wait until it has not changed for a moment.
-    if modified.elapsed().unwrap_or_default() < Duration::from_secs(1) {
-        return;
-    }
-    let generation = IMAGES.lock().unwrap().len() as u32;
-    let Some(image) = load(generation) else {
-        *LOADED.lock().unwrap() = Some((modified, len));
-        return;
+    let image = {
+        let mut loaded = lock(&LOADED);
+        let Some(loaded) = loaded.as_mut() else {
+            return;
+        };
+        if !loaded.library.changed(SystemTime::now()) {
+            return;
+        }
+        match load(loaded) {
+            Some(image) => image,
+            None => return,
+        }
     };
-    IMAGES.lock().unwrap().push(image);
     let began = Instant::now();
-    let proxies = PROXIES.lock().unwrap().clone();
     let (mut swapped, mut kept) = (0, 0);
-    for proxy in proxies {
-        // SAFETY: the proxies the host has not terminated, on the main thread where it terminates them.
-        let proxy = unsafe { &*(proxy as *const Proxy) };
-        // SAFETY: on the main thread.
-        if unsafe { swap(proxy, image) } {
-            swapped += 1;
-        } else {
-            kept += 1;
+    for &ProxyPointer(proxy) in &proxies {
+        // SAFETY: as above.
+        match unsafe { swap(&*proxy, image) } {
+            Ok(()) => swapped += 1,
+            Err(why) => {
+                log::warn!("hot reload: an instance keeps the library it has: {why}");
+                kept += 1;
+            }
         }
     }
+    // New instances come from the new library, unless an instance kept the old one: the host's parameters are the old
+    // one's.
     if kept == 0 {
         CURRENT.store(ptr::from_ref(image).cast_mut(), Ordering::Release);
     }
-    log(&format!(
-        "generation {}: {swapped} instances swapped, {kept} kept, in {} us",
+    log::info!(
+        "hot reload: generation {}: {swapped} instances swapped, {kept} kept, in {} ms",
         image.generation,
-        began.elapsed().as_micros()
-    ));
+        began.elapsed().as_millis()
+    );
 }
 
-/// Whether the host would take the parameters of two instances as the same.
-fn same_parameters(old: &Bound, new: &Bound) -> bool {
+/// What of `old` and `new` the host keeps, compared: the restart flags to tell it, or why it cannot take them.
+///
+/// # Safety
+///
+/// On the main thread, both instances initialized.
+unsafe fn compare(old: &Instance, new: &Instance) -> Result<int32, &'static str> {
+    if old.offered() != new.offered() {
+        return Err("the interfaces changed");
+    }
+    let mut flags = 0;
     let (Some(a), Some(b)) = (old.controller.as_ref(), new.controller.as_ref()) else {
-        return false;
+        return Err("the instance has no controller");
     };
-    // SAFETY: each instance's own functions.
+    // SAFETY: each instance's own functions, as the caller says.
     unsafe {
         let n = a.getParameterCount();
         if n != b.getParameterCount() {
-            return false;
+            return Err("the number of parameters changed");
         }
         for index in 0..n {
+            // SAFETY: zeroed, a parameter's info is all numbers and arrays of them.
             let mut p: ParameterInfo = std::mem::zeroed();
             let mut q: ParameterInfo = std::mem::zeroed();
             if a.getParameterInfo(index, &mut p) != b.getParameterInfo(index, &mut q)
@@ -920,45 +1263,73 @@ fn same_parameters(old: &Bound, new: &Bound) -> bool {
                 || p.stepCount != q.stepCount
                 || p.defaultNormalizedValue != q.defaultNormalizedValue
                 || p.unitId != q.unitId
-                || p.title != q.title
-                || p.units != q.units
             {
-                return false;
+                return Err("a parameter's id, steps, default, unit or flags changed");
+            }
+            if p.title != q.title || p.shortTitle != q.shortTitle || p.units != q.units {
+                flags |= RestartFlags_::kParamTitlesChanged;
+            }
+        }
+        for kind in [MediaTypes_::kAudio, MediaTypes_::kEvent] {
+            for direction in [BusDirections_::kInput, BusDirections_::kOutput] {
+                let (kind, direction) = (kind as MediaType, direction as BusDirection);
+                let count = old.component().getBusCount(kind, direction);
+                if count != new.component().getBusCount(kind, direction) {
+                    return Err("the number of buses changed");
+                }
+                for index in 0..count {
+                    let mut p: BusInfo = std::mem::zeroed();
+                    let mut q: BusInfo = std::mem::zeroed();
+                    if old.component().getBusInfo(kind, direction, index, &mut p)
+                        != new.component().getBusInfo(kind, direction, index, &mut q)
+                        || p.channelCount != q.channelCount
+                        || p.busType != q.busType
+                        || p.flags != q.flags
+                    {
+                        return Err("a bus changed");
+                    }
+                    if p.name != q.name {
+                        flags |= RestartFlags_::kIoTitlesChanged;
+                    }
+                }
             }
         }
     }
-    true
+    if old.latency() != new.latency() {
+        flags |= RestartFlags_::kLatencyChanged;
+    }
+    Ok(flags as int32)
 }
 
-/// Swaps the proxy's instance for one of `image`; false, leaving it as it is, when the new one cannot take its place.
-unsafe fn swap(proxy: &Proxy, image: &'static Image) -> bool {
-    let old_pointer = proxy.bound.load(Ordering::Acquire);
-    // SAFETY: the bound instance, which only this thread swaps.
-    let old = unsafe { &*old_pointer };
-    // SAFETY: the image's factory, with the proxy's class.
-    let Some(new) = (unsafe { Bound::create(image, &proxy.class) }) else {
-        log("the new image made no instance");
-        return false;
-    };
+/// Swaps `proxy`'s instance for one of `image`; why not, leaving it as it is, where the new one cannot take its place.
+///
+/// # Safety
+///
+/// On the main thread, `proxy` initialized and not terminated.
+unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str> {
+    // SAFETY: the library's factory, with the component's class.
+    let new =
+        unsafe { Instance::create(image, &proxy.class) }.ok_or("the library made no instance")?;
     let told = proxy.told().clone();
     let context = told
         .context
         .as_ref()
         .map_or(ptr::null_mut(), ComPtr::as_ptr);
+    let old = proxy.hold();
     // SAFETY: the new instance's own functions, told what the host told the old one, in the order VST3 has.
-    unsafe {
+    let flags = unsafe {
         if new.component().initialize(context) != kResultOk {
-            log("the new instance did not initialize");
-            return false;
+            return Err("the new instance did not initialize");
         }
-        if !same_parameters(old, &new) {
-            log(
-                "the parameters changed, which the host took from the first image: load the plugin again",
-            );
-            new.component().terminate();
-            return false;
-        }
-        if let (Some(controller), Some(handler)) = (new.controller.as_ref(), told.handler.as_ref())
+        let flags = match compare(&old, &new) {
+            Ok(flags) => flags,
+            Err(why) => {
+                new.component().terminate();
+                return Err(why);
+            }
+        };
+        if let (Some(controller), Some(_)) = (new.controller.as_ref(), told.handler.as_ref())
+            && let Some(handler) = proxy.handler().to_com_ptr::<IComponentHandler>()
         {
             controller.setComponentHandler(handler.as_ptr());
         }
@@ -970,9 +1341,9 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> bool {
         {
             processor.setBusArrangements(
                 inputs.as_mut_ptr(),
-                inputs.len() as int32,
+                int32::try_from(inputs.len()).unwrap_or(0),
                 outputs.as_mut_ptr(),
-                outputs.len() as int32,
+                int32::try_from(outputs.len()).unwrap_or(0),
             );
         }
         for &(kind, direction, index, state) in &told.buses {
@@ -980,82 +1351,54 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> bool {
         }
         // The old instance's state, into the new one.
         let memory = ComWrapper::new(Memory {
-            bytes: Default::default(),
-            at: Default::default(),
+            bytes: RefCell::default(),
+            at: std::cell::Cell::default(),
         });
-        if let Some(stream) = memory.to_com_ptr::<IBStream>() {
-            if old.component().getState(stream.as_ptr()) == kResultOk {
-                memory.at.set(0);
-                if new.component().setState(stream.as_ptr()) != kResultOk {
-                    log("the new instance did not take the old one's state");
-                }
-                memory.at.set(0);
-                if let Some(controller) = new.controller.as_ref() {
-                    controller.setComponentState(stream.as_ptr());
-                }
+        if let Some(stream) = memory.to_com_ptr::<IBStream>()
+            && old.component().getState(stream.as_ptr()) == kResultOk
+        {
+            memory.at.set(0);
+            if new.component().setState(stream.as_ptr()) != kResultOk {
+                log::warn!("hot reload: the new instance did not take the old one's state");
+            }
+            memory.at.set(0);
+            if let Some(controller) = new.controller.as_ref() {
+                controller.setComponentState(stream.as_ptr());
             }
         }
         if let (Some(processor), Some(mut setup)) = (new.processor.as_ref(), told.setup) {
             processor.setupProcessing(&mut setup);
         }
-        if told.active {
-            new.component().setActive(1);
+        if told.active && new.component().setActive(1) != kResultOk {
+            new.end(&Told::default());
+            return Err("the new instance did not activate as the old one is");
         }
-        if told.processing {
-            if let Some(processor) = new.processor.as_ref() {
-                processor.setProcessing(1);
-            }
+        if told.processing
+            && let Some(processor) = new.processor.as_ref()
+        {
+            processor.setProcessing(1);
         }
-    }
+        flags
+    };
     let controller = new.controller.clone();
-    let new_latency = new
-        .processor
-        .as_ref()
-        .map(|processor| unsafe { processor.getLatencySamples() });
-    let old_latency = old
-        .processor
-        .as_ref()
-        .map(|processor| unsafe { processor.getLatencySamples() });
+    drop(old);
 
-    proxy
-        .bound
-        .store(Box::into_raw(Box::new(new)), Ordering::SeqCst);
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while proxy.inflight.load(Ordering::Acquire) != 0 && Instant::now() < deadline {
-        std::thread::yield_now();
-    }
-    let views = proxy.views.lock().unwrap().clone();
-    // The views go to the new instance before the old one goes, so that the old one's editor closes first.
+    let retired = proxy.instance.replace(new);
+    // The views go to the new instance, the old one's editors closing first.
+    let views = lock(&proxy.views).clone();
     if let Some(controller) = controller.as_ref() {
-        for view in views {
-            // SAFETY: the views the host holds, on the main thread.
-            unsafe { (*(view as *const ViewProxy)).rebind(controller) };
+        for ViewPointer(view) in views {
+            // SAFETY: a view the host holds, on the main thread.
+            unsafe { (*view).rebind(controller) };
         }
     }
-    if proxy.inflight.load(Ordering::Acquire) != 0 {
-        log("a call kept the old instance; leaving it");
-    } else {
-        // SAFETY: the old instance's own functions; nothing uses it now.
-        unsafe {
-            if told.processing {
-                if let Some(processor) = old.processor.as_ref() {
-                    processor.setProcessing(0);
-                }
-            }
-            if told.active {
-                old.component().setActive(0);
-            }
-            old.component().terminate();
-            drop(Box::from_raw(old_pointer));
-        }
-    }
+    proxy.handler().end_gestures();
+    lock(&proxy.retiring).push((retired, told.clone()));
+    proxy.end_retired();
     if let Some(handler) = told.handler.as_ref() {
-        let mut flags = RestartFlags_::kParamValuesChanged | RestartFlags_::kParamTitlesChanged;
-        if old_latency != new_latency {
-            flags |= RestartFlags_::kLatencyChanged;
-        }
+        let flags = flags | RestartFlags_::kParamValuesChanged as int32;
         // SAFETY: the host's handler, on the main thread.
-        unsafe { handler.restartComponent(flags as int32) };
+        unsafe { handler.restartComponent(flags) };
     }
-    true
+    Ok(())
 }

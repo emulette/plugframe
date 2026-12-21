@@ -27,6 +27,8 @@ mod events;
 mod expressions;
 mod factory;
 mod functions;
+#[doc(hidden)]
+pub mod hot_reload;
 mod midi;
 mod parameters;
 mod processor;
