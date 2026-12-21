@@ -3,6 +3,8 @@
 struct PfImage {
 	void* library;
 	unsigned generation;
+	// plugframe's plugframe_hot_reload_notice_1, which takes the library's status; null in an older plugframe's.
+	void (*notice)(uint32_t generation, const char* refusal);
 	void (*plugframe_glue_abi_18)();
 	uint32_t (*plugframe_layouts)(uint32_t* layouts, uint32_t capacity);
 	uint32_t (*plugframe_buses)(uint32_t* inputs, uint32_t* outputs, uint32_t capacity);

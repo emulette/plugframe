@@ -23,7 +23,9 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Instant, SystemTime};
 
 use plugframe::wrapper::MainTimer;
-use plugframe::wrapper::hot_reload::{HOT_RELOAD_PERIOD, Held, Library, Retired, Slot};
+use plugframe::wrapper::hot_reload::{
+    HOT_RELOAD_PERIOD, Held, Library, NOTICE_SYMBOL, Notice, Retired, Slot,
+};
 use vst3::Steinberg::Vst::ChannelContext::{IInfoListener, IInfoListenerTrait};
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
@@ -90,6 +92,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Image {
     generation: u32,
     factory: ComPtr<IPluginFactory>,
+    /// The library's function that takes its status, which a library of an older plugframe has not.
+    notice: Option<Notice>,
+}
+
+impl Image {
+    /// Tells the library its status: its generation, or why `generation` was not swapped in for it.
+    fn tell(&self, generation: u32, refusal: Option<&str>) {
+        if let Some(notice) = self.notice {
+            // SAFETY: the library's function, loaded always.
+            unsafe { plugframe::wrapper::hot_reload::tell(notice, generation, refusal) };
+        }
+    }
 }
 
 // SAFETY: plugframe's factory, which keeps no state, and which hosts call from any thread.
@@ -183,6 +197,10 @@ fn load(loaded: &mut Loaded) -> Option<&'static Image> {
         };
         ComPtr::from_raw(get().cast::<IPluginFactory>())
     };
+    // SAFETY: a plugframe library's function of this name has this type.
+    let notice = unsafe { library.get::<Notice>(NOTICE_SYMBOL) }
+        .ok()
+        .map(|notice| *notice);
     // Never unloaded: see `Library`.
     std::mem::forget(library);
     let Some(factory) = factory else {
@@ -192,7 +210,9 @@ fn load(loaded: &mut Loaded) -> Option<&'static Image> {
     let image: &'static Image = Box::leak(Box::new(Image {
         generation,
         factory,
+        notice,
     }));
+    image.tell(generation, None);
     loaded.images.push(image);
     log::info!(
         "hot reload: loaded generation {generation} of {}",
@@ -1257,12 +1277,17 @@ fn tick() {
     };
     let began = Instant::now();
     let (mut swapped, mut kept) = (0, 0);
+    let old = self::image(&CURRENT);
     for &ProxyPointer(proxy) in &proxies {
         // SAFETY: as above.
         match unsafe { swap(&*proxy, image) } {
             Ok(()) => swapped += 1,
             Err(why) => {
                 log::warn!("hot reload: an instance keeps the library it has: {why}");
+                // The library the instances that keep it run, which the editor shows it for.
+                if let Some(old) = old {
+                    old.tell(image.generation, Some(why));
+                }
                 kept += 1;
             }
         }

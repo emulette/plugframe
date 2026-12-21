@@ -100,6 +100,8 @@ def main():
         "struct PfImage {",
         "\tvoid* library;",
         "\tunsigned generation;",
+        "\t// plugframe's plugframe_hot_reload_notice_1, which takes the library's status; null in an older plugframe's.",
+        "\tvoid (*notice)(uint32_t generation, const char* refusal);",
     ]
     for ret, name, params in functions:
         guard = name in APPLE_ONLY

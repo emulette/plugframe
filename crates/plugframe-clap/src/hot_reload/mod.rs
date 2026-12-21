@@ -68,7 +68,9 @@ use clap_sys::process::{CLAP_PROCESS_ERROR, clap_process, clap_process_status};
 use clap_sys::stream::{clap_istream, clap_ostream};
 use clap_sys::version::CLAP_VERSION;
 use plugframe::wrapper::MainTimer;
-use plugframe::wrapper::hot_reload::{HOT_RELOAD_PERIOD, Held, Library, Retired, Slot};
+use plugframe::wrapper::hot_reload::{
+    HOT_RELOAD_PERIOD, Held, Library, NOTICE_SYMBOL, Notice, Retired, Slot,
+};
 
 use crate::swap_activation::{SWAP_ACTIVATION, SwapActivationTable};
 
@@ -128,6 +130,8 @@ struct Image {
     generation: u32,
     entry: *const clap_plugin_entry,
     factory: *const clap_plugin_factory,
+    /// The library's function that takes its status, which a library of an older plugframe has not.
+    notice: Option<Notice>,
 }
 
 // SAFETY: the entry and the factory are the library's statics, which CLAP has called from any thread.
@@ -139,6 +143,14 @@ impl Image {
     fn factory(&self) -> &clap_plugin_factory {
         // SAFETY: the library's static, alive while it is loaded: always.
         unsafe { &*self.factory }
+    }
+
+    /// Tells the library its status: its generation, or why `generation` was not swapped in for it.
+    fn tell(&self, generation: u32, refusal: Option<&str>) {
+        if let Some(notice) = self.notice {
+            // SAFETY: the library's function, loaded always.
+            unsafe { plugframe::wrapper::hot_reload::tell(notice, generation, refusal) };
+        }
     }
 }
 
@@ -217,6 +229,10 @@ fn load(loaded: &mut Loaded) -> Option<&'static Image> {
             return None;
         }
     };
+    // SAFETY: a plugframe library's function of this name has this type.
+    let notice = unsafe { library.get::<Notice>(NOTICE_SYMBOL) }
+        .ok()
+        .map(|notice| *notice);
     // Never unloaded: see `Library`.
     std::mem::forget(library);
     // SAFETY: the library's entry, called as CLAP has it: `init` once, before its factory, with the bundle's path.
@@ -239,7 +255,9 @@ fn load(loaded: &mut Loaded) -> Option<&'static Image> {
         generation,
         entry,
         factory,
+        notice,
     }));
+    image.tell(generation, None);
     loaded.images.push(image);
     log::info!(
         "hot reload: loaded generation {generation} of {}",
@@ -1307,12 +1325,17 @@ fn tick() {
     };
     let began = Instant::now();
     let (mut swapped, mut kept) = (0, 0);
+    let old = current_image();
     for &ProxyPointer(proxy) in &proxies {
         // SAFETY: as above.
         match unsafe { swap(&*proxy, image) } {
             Ok(()) => swapped += 1,
             Err(why) => {
                 log::warn!("hot reload: an instance keeps the library it has: {why}");
+                // The library the instances that keep it run, which the editor shows it for.
+                if let Some(old) = old {
+                    old.tell(image.generation, Some(why));
+                }
                 kept += 1;
             }
         }

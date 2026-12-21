@@ -5,11 +5,13 @@
 //! loaded from a copy, and loads it again as it changes.
 
 use std::cell::UnsafeCell;
+use std::ffi::{CStr, CString, c_char};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
-use std::time::{Duration, SystemTime};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 /// What the crate of a shell, which `cargo plugframe` writes, names.
 #[derive(Debug)]
@@ -35,6 +37,87 @@ const COPY_PREFIX: &str = "plugframe-hot-reload-";
 /// How old a copy another process left in the temporary folder must be before a shell removes it: long past the
 /// moment between its copying and its loading, the only time a live process needs it on disk.
 const STALE_COPY_AGE: Duration = Duration::from_secs(60);
+
+/// The name of the function by which a shell tells a library it loaded its status, [`plugframe_hot_reload_notice_1`],
+/// versioned as its arguments are: a shell left loaded calls the function of a library built later.
+pub const NOTICE_SYMBOL: &[u8] = b"plugframe_hot_reload_notice_1\0";
+
+/// The type of the function [`NOTICE_SYMBOL`] names.
+pub type Notice = unsafe extern "C" fn(generation: u32, refusal: *const c_char);
+
+/// What a shell told the library it loaded, which the editor shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Status {
+    /// The library's generation: 0 for the copy a shell loads first, one more for each build after.
+    pub generation: u32,
+    /// When the shell told the library its generation.
+    pub told: Instant,
+    /// The last later generation a shell did not swap in for this one, and why.
+    pub refused: Option<(u32, String)>,
+}
+
+static STATUS: Mutex<Option<Status>> = Mutex::new(None);
+
+/// The status a shell told this library of; none where no shell loaded it, as for a release build.
+pub fn status() -> Option<Status> {
+    STATUS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// Tells this library its status, as a shell calls it: with no refusal, that it is the library of `generation`; with
+/// one, that the shell did not swap `generation` in for it, and why. A refusal before any generation is not kept.
+///
+/// # Safety
+///
+/// `refusal` is null or a nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plugframe_hot_reload_notice_1(generation: u32, refusal: *const c_char) {
+    let refusal = (!refusal.is_null()).then(|| {
+        // SAFETY: as the caller says: not null, so nul-terminated.
+        unsafe { CStr::from_ptr(refusal) }
+            .to_string_lossy()
+            .into_owned()
+    });
+    let mut status = STATUS.lock().unwrap_or_else(PoisonError::into_inner);
+    match refusal {
+        None => {
+            *status = Some(Status {
+                generation,
+                told: Instant::now(),
+                refused: None,
+            });
+        }
+        Some(why) => {
+            if let Some(status) = status.as_mut() {
+                status.refused = Some((generation, why));
+            }
+        }
+    }
+}
+
+/// Tells a library its status by its `notice` function, as [`plugframe_hot_reload_notice_1`] has it. A refusal's text
+/// is cut at a nul character.
+///
+/// # Safety
+///
+/// `notice` is the function [`NOTICE_SYMBOL`] names in a library that is loaded.
+pub unsafe fn tell(notice: Notice, generation: u32, refusal: Option<&str>) {
+    let refusal = refusal.map(|why| {
+        let text = why.split('\0').next().unwrap_or_default();
+        CString::new(text).unwrap_or_default()
+    });
+    // SAFETY: as the caller says; the refusal is null or nul-terminated, and outlives the call.
+    unsafe {
+        notice(
+            generation,
+            refusal
+                .as_ref()
+                .map_or(std::ptr::null(), |why| why.as_ptr()),
+        )
+    };
+}
 
 /// The plugin's library as a shell last loaded it: its modification time and its length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -308,6 +391,31 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     use super::*;
+
+    #[test]
+    fn a_library_keeps_the_generation_it_was_told_and_the_last_refusal_after_it() {
+        assert_eq!(status(), None, "no shell told it");
+        // SAFETY: the function's own, with no refusal or a nul-terminated one.
+        unsafe {
+            tell(plugframe_hot_reload_notice_1, 3, Some("not kept"));
+            assert_eq!(status(), None, "a refusal before any generation");
+            tell(plugframe_hot_reload_notice_1, 3, None);
+            assert_eq!(status().map(|status| status.generation), Some(3));
+            tell(plugframe_hot_reload_notice_1, 4, Some("ports changed\0cut"));
+            tell(plugframe_hot_reload_notice_1, 5, Some("parameters changed"));
+        }
+        let refused = status().and_then(|status| status.refused);
+        assert_eq!(refused, Some((5, "parameters changed".to_owned())));
+        // SAFETY: as above.
+        unsafe { tell(plugframe_hot_reload_notice_1, 6, None) };
+        let status = status();
+        assert_eq!(status.as_ref().map(|status| status.generation), Some(6));
+        assert_eq!(
+            status.and_then(|status| status.refused),
+            None,
+            "a new generation has none"
+        );
+    }
 
     #[test]
     fn a_held_value_outlives_its_swap_until_the_call_ends() {
