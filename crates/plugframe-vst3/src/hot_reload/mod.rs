@@ -433,6 +433,8 @@ where
 
 /// An instance of an image, with each of its interfaces.
 struct Instance {
+    /// The copy of the library the instance comes from.
+    image: &'static Image,
     component: Option<ComPtr<IComponent>>,
     processor: Option<ComPtr<IAudioProcessor>>,
     context_requirements: Option<ComPtr<IProcessContextRequirements>>,
@@ -474,6 +476,7 @@ impl Instance {
         // SAFETY: the reference the factory took for us.
         let component = unsafe { ComPtr::from_raw(object.cast::<IComponent>()) }?;
         Some(Self {
+            image,
             processor: component.cast(),
             context_requirements: component.cast(),
             controller: component.cast(),
@@ -1277,17 +1280,17 @@ fn tick() {
     };
     let began = Instant::now();
     let (mut swapped, mut kept) = (0, 0);
-    let old = self::image(&CURRENT);
     for &ProxyPointer(proxy) in &proxies {
         // SAFETY: as above.
-        match unsafe { swap(&*proxy, image) } {
+        let proxy = unsafe { &*proxy };
+        // SAFETY: as above.
+        match unsafe { swap(proxy, image) } {
             Ok(()) => swapped += 1,
             Err(why) => {
                 log::warn!("hot reload: an instance keeps the library it has: {why}");
-                // The library the instances that keep it run, which the editor shows it for.
-                if let Some(old) = old {
-                    old.tell(image.generation, Some(why));
-                }
+                // The library the instance runs, whose editor shows it: instances may run different generations, as
+                // one that did not take the old one's set-up kept an older one.
+                proxy.hold().image.tell(image.generation, Some(why));
                 kept += 1;
             }
         }

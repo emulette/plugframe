@@ -454,6 +454,8 @@ unsafe extern "C" fn factory_create(
 
 /// An instance of an image, with the extensions it gives once initialized.
 struct Instance {
+    /// The copy of the library the instance comes from.
+    image: &'static Image,
     plugin: *const clap_plugin,
     extensions: OnceLock<Extensions>,
     /// Whether the instance is activated, which only the main thread changes.
@@ -493,6 +495,7 @@ impl Instance {
             return None;
         }
         Some(Self {
+            image,
             plugin,
             extensions: OnceLock::new(),
             active: AtomicBool::new(false),
@@ -1325,17 +1328,17 @@ fn tick() {
     };
     let began = Instant::now();
     let (mut swapped, mut kept) = (0, 0);
-    let old = current_image();
     for &ProxyPointer(proxy) in &proxies {
         // SAFETY: as above.
-        match unsafe { swap(&*proxy, image) } {
+        let proxy = unsafe { &*proxy };
+        // SAFETY: as above.
+        match unsafe { swap(proxy, image) } {
             Ok(()) => swapped += 1,
             Err(why) => {
                 log::warn!("hot reload: an instance keeps the library it has: {why}");
-                // The library the instances that keep it run, which the editor shows it for.
-                if let Some(old) = old {
-                    old.tell(image.generation, Some(why));
-                }
+                // The library the instance runs, whose editor shows it: instances may run different generations, as
+                // one that did not activate kept an older one.
+                proxy.hold().image.tell(image.generation, Some(why));
                 kept += 1;
             }
         }

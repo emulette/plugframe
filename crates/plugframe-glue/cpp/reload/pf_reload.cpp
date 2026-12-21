@@ -656,13 +656,14 @@ void CheckReload()
 		gImages.push_back(image);
 		first = gImages.front();
 	}
-	// The library the instances that keep it run, which their editors show a refusal for.
-	const PfImage* const old = gCurrent.load(std::memory_order_acquire);
 	if (const char* why = DescriptionChange(first, image))
 	{
 		PF_LOG("plugframe hot reload: generation %u is not swapped in, as " PF_S ": build the bundle again",
 		       image->generation, why);
-		Tell(old, image->generation, (std::string(why) + ": build the bundle again").c_str());
+		const std::string refusal = std::string(why) + ": build the bundle again";
+		const std::lock_guard<std::mutex> lock(gHandlesLock);
+		for (PF_Handle* handle : gHandles)
+			Tell(handle->bound.load(std::memory_order_acquire)->image, image->generation, refusal.c_str());
 		return;
 	}
 	const auto began = std::chrono::steady_clock::now();
@@ -674,7 +675,9 @@ void CheckReload()
 			if (const char* why = Swap(handle, image))
 			{
 				PF_LOG("plugframe hot reload: an instance keeps the library it has, as " PF_S, why);
-				Tell(old, image->generation, why);
+				// The library the instance runs, whose editor shows it: instances may run different generations, as
+				// one that did not take the old one's set-up kept an older one.
+				Tell(handle->bound.load(std::memory_order_acquire)->image, image->generation, why);
 				kept++;
 			}
 			else
