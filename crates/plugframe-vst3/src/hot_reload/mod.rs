@@ -655,10 +655,13 @@ impl Proxy {
     }
 
     unsafe fn special_setActive(&self, state: TBool) -> tresult {
+        // Under what it is told, so that a swap finds the instance and what it was told together; plugframe's
+        // component calls nothing of the host back here.
+        let mut told = self.told();
         // SAFETY: as above.
         let result = unsafe { self.hold().component().setActive(state) };
         if result == kResultOk {
-            self.told().active = state != 0;
+            told.active = state != 0;
         }
         result
     }
@@ -707,13 +710,15 @@ impl Proxy {
     }
 
     unsafe fn special_setProcessing(&self, state: TBool) -> tresult {
+        // As `setActive`, under what it is told; a swap holds it only to put the new instance in place.
+        let mut told = self.told();
         let instance = self.hold();
         let Some(processor) = instance.processor.as_ref() else {
             return kNotImplemented;
         };
         // SAFETY: the instance's own function.
         let result = unsafe { processor.setProcessing(state) };
-        self.told().processing = state != 0 && result == kResultOk;
+        told.processing = state != 0 && result == kResultOk;
         result
     }
 
@@ -1064,14 +1069,20 @@ impl ViewProxy {
                 bottom: 0,
             };
             let told = self.told.borrow().size;
-            // A size the host gave a resizable view stays; another view takes its own.
-            if let Some(mut told) = told
+            // A size the host gave a resizable view stays, as far as the new view's constraints let it; another view
+            // takes its own.
+            if let Some(told) = told
                 && new.canResize() == kResultTrue
             {
-                new.onSize(&mut told);
-                return;
-            }
-            if new.getSize(&mut size) != kResultOk {
+                size = told;
+                new.checkSizeConstraint(&mut size);
+                if (size.right - size.left, size.bottom - size.top)
+                    == (told.right - told.left, told.bottom - told.top)
+                {
+                    new.onSize(&mut size);
+                    return;
+                }
+            } else if new.getSize(&mut size) != kResultOk {
                 return;
             }
             let same = told.is_some_and(|t| {
@@ -1422,12 +1433,13 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
     let controller = new.controller.clone();
     drop(old);
 
-    let retired = proxy.instance.replace(new);
-    // A host that stopped or started processing as the new instance was made told the old one: the new one is told too.
-    let now = proxy.told().clone();
-    {
+    // The new instance takes the old one's place under what the host told it, which no call of the host's changes
+    // meanwhile: what the host told the old one as the new one was made, the new one is told too.
+    let (retired, now) = {
+        let now = proxy.told();
+        let retired = proxy.instance.replace(new);
         let instance = proxy.hold();
-        // SAFETY: the new instance's own functions, as the host called the old one's.
+        // SAFETY: the new instance's own functions, as the host called the old one's, in the order VST3 has.
         unsafe {
             if let Some(processor) = instance.processor.as_ref()
                 && told.processing
@@ -1450,7 +1462,8 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
                 processor.setProcessing(1);
             }
         }
-    }
+        (retired, now.clone())
+    };
     // The views go to the new instance, the old one's editors closing first.
     let views = lock(&proxy.views).clone();
     if let Some(controller) = controller.as_ref() {
