@@ -1309,6 +1309,7 @@ dependencies = [
  "clack-extensions",
  "clack-plugin",
  "clap-sys",
+ "libloading",
  "log",
  "plugframe",
  "rtrb",
@@ -1478,22 +1479,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "plugframe-reload-clap"
-version = "0.3.5"
-dependencies = [
- "clap-sys",
- "libloading",
-]
-
-[[package]]
-name = "plugframe-reload-vst3"
-version = "0.3.5"
-dependencies = [
- "libloading",
- "vst3",
-]
-
-[[package]]
 name = "plugframe-template"
 version = "0.1.0"
 dependencies = [
@@ -1553,6 +1538,7 @@ dependencies = [
 name = "plugframe-vst3"
 version = "0.3.5"
 dependencies = [
+ "libloading",
  "log",
  "plugframe",
  "vst3",

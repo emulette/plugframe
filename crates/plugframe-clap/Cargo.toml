@@ -40,9 +40,10 @@ clack-extensions = { version = "0.2.0", features = [
     "voice-info",
 ] }
 clack-plugin = "0.2.0"
+clap-sys = "0.5.0"
+libloading = "0.8.9"
 log = "0.4.35"
 plugframe.workspace = true
 rtrb = "0.4.1"
 
 [dev-dependencies]
-clap-sys = "0.5.0"

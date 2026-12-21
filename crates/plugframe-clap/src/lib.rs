@@ -22,6 +22,8 @@ mod audit;
 mod edits;
 mod errors;
 mod gui;
+#[doc(hidden)]
+pub mod hot_reload;
 mod notes;
 mod notices;
 mod params;
