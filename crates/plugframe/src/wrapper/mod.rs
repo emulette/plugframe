@@ -5,6 +5,7 @@
 
 mod audio_slot;
 mod formats;
+pub mod hot_reload;
 mod instance;
 mod setup;
 mod shape;
