@@ -5,7 +5,7 @@
 //! `presets` is bound to the plugin's factory presets instead. Each parameter's widget is told to the host as the
 //! parameter's control (`Frame::control`).
 
-use egui::{Response, Sense, Slider, Ui, Vec2};
+use egui::{PointerButton, PointerState, Response, Sense, Slider, Ui, Vec2};
 use plugframe::{EditorContext, Param, Parameter, Preset};
 
 use crate::frame::Frame;
@@ -103,20 +103,27 @@ fn along_taper(ui: &mut Ui, context: &EditorContext, index: usize) -> Response {
         return nothing(ui);
     };
     let mut normalized = context.normalized(index);
-    let mut slider = Slider::new(&mut normalized, 0.0..=1.0)
-        .text(parameter.name())
-        .custom_formatter(|normalized, _| text(parameter, normalized, context))
-        .custom_parser(|text| {
-            parameter
-                .parse_in(text, &context.values())
-                .map(|plain| parameter.normalized(plain))
-        });
+    // egui moves a slider to the pointer whichever button is pressed on it.
+    let moves = !ui.input(|input| only_another_button(&input.pointer));
+    let mut slider = Slider::from_get_set(0.0..=1.0, |moved| {
+        if let Some(moved) = moved.filter(|_| moves) {
+            normalized = moved;
+        }
+        normalized
+    })
+    .text(parameter.name())
+    .custom_formatter(|normalized, _| text(parameter, normalized, context))
+    .custom_parser(|text| {
+        parameter
+            .parse_in(text, &context.values())
+            .map(|plain| parameter.normalized(plain))
+    });
     let steps = parameter.step_count();
     if steps > 0 {
         slider = slider.step_by(1.0 / f64::from(steps));
     }
     let response = ui.add(slider);
-    if response.drag_started() {
+    if response.drag_started_by(PointerButton::Primary) {
         // A slider takes no focus as it is pressed, which a screen reader's focus then misses while it is dragged.
         response.request_focus();
         context.begin(index);
@@ -130,13 +137,28 @@ fn along_taper(ui: &mut Ui, context: &EditorContext, index: usize) -> Response {
             context.end(index);
         }
     }
-    if response.drag_stopped() {
+    if response.drag_stopped_by(PointerButton::Primary) {
         // Kept, the focus would keep the keyboard from the host, its transport's Space with it, until a click elsewhere
         // in the editor or Esc; Tab gives a slider the keyboard for its arrows.
         response.surrender_focus();
         context.end(index);
     }
     response
+}
+
+/// Whether a button of the pointer other than the primary one is held, or was until this frame, and the primary one is
+/// not.
+fn only_another_button(pointer: &PointerState) -> bool {
+    let held = |button| pointer.button_down(button) || pointer.button_released(button);
+    !held(PointerButton::Primary)
+        && [
+            PointerButton::Secondary,
+            PointerButton::Middle,
+            PointerButton::Extra1,
+            PointerButton::Extra2,
+        ]
+        .into_iter()
+        .any(held)
 }
 
 /// `response`, told to the host as the control of the parameter `param`.
@@ -166,7 +188,8 @@ mod tests {
     use std::sync::Arc;
 
     use egui::{Context, Event, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
-    use plugframe::{NoHost, Parameters, Range};
+    use plugframe::testing::{HostEdit, RecordingHost};
+    use plugframe::{HostEdits, NoHost, Parameters, Range};
 
     use super::*;
 
@@ -180,10 +203,9 @@ mod tests {
         50.0,
     )];
 
-    #[test]
-    fn a_slider_holds_the_keyboard_while_pressed_and_gives_it_back_as_it_is_released() {
-        let context = EditorContext::new(Arc::new(Parameters::new(&LIST)), Rc::new(NoHost));
-        let egui = Context::default();
+    /// Presses `button` on the left end of the slider of `context`'s parameter in `egui`, or releases it, as `pressed` says
+    /// in order.
+    fn click(egui: &Context, context: &EditorContext, button: PointerButton, pressed: &[bool]) {
         let slider = Cell::new(Rect::NOTHING);
         let run = |events: Vec<Event>| {
             let input = RawInput {
@@ -192,28 +214,54 @@ mod tests {
                 ..RawInput::default()
             };
             let mut output = egui.run_ui(input, |ui| {
-                slider.set(along_taper(ui, &context, 0).rect);
+                slider.set(along_taper(ui, context, 0).rect);
             });
             // No renderer takes the font atlas.
             output.textures_delta.clear();
         };
-        let at = || slider.get().left_center() + vec2(4.0, 0.0);
-        let press = |pressed| Event::PointerButton {
-            pos: at(),
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
         run(Vec::new());
-        run(vec![Event::PointerMoved(at()), press(true)]);
+        let pos = slider.get().left_center() + vec2(4.0, 0.0);
+        for &pressed in pressed {
+            run(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+    }
+
+    #[test]
+    fn a_slider_holds_the_keyboard_while_pressed_and_gives_it_back_as_it_is_released() {
+        let context = EditorContext::new(Arc::new(Parameters::new(&LIST)), Rc::new(NoHost));
+        let egui = Context::default();
+        click(&egui, &context, PointerButton::Primary, &[true]);
         assert!(
             egui.egui_wants_keyboard_input(),
             "the slider pressed has the keyboard"
         );
-        run(vec![press(false)]);
+        click(&egui, &context, PointerButton::Primary, &[false]);
         assert!(
             !egui.egui_wants_keyboard_input(),
             "the slider released gave it back"
         );
+    }
+
+    #[test]
+    fn a_slider_moves_to_the_primary_button_alone() {
+        let host = Rc::new(RecordingHost::default());
+        let context = EditorContext::new(
+            Arc::new(Parameters::new(&LIST)),
+            Rc::clone(&host) as Rc<dyn HostEdits>,
+        );
+        let egui = Context::default();
+        click(&egui, &context, PointerButton::Secondary, &[true, false]);
+        assert_eq!(host.take(), []);
+        click(&egui, &context, PointerButton::Primary, &[true, false]);
+        assert_eq!(host.take().first(), Some(&HostEdit::Begin(0)));
+        assert!(context.normalized(0usize) < 0.5);
     }
 }
