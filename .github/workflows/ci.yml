@@ -5,17 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-    inputs:
-      examples:
-        description: Validate the examples' and the templates' bundles alone (on Windows the probes' too), the check before a release
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
-# A newer run of the same kind replaces an older one; a run started by hand, which validates the examples, leaves the
-# push's run of the same commit to finish.
+# A newer run of the same kind replaces an older one; a run started by hand leaves the push's run of the same commit to
+# finish.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -31,10 +26,8 @@ jobs:
         include:
           - os: macos-15
             verify: scripts/verify-macos.sh
-            examples: --examples
           - os: windows-2022
             verify: pwsh -NoProfile -File scripts/verify-windows.ps1
-            examples: -Examples
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -44,11 +37,11 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # The verify script installs plughost's command, which the bundle tests load the bundles with, and on macOS
-      # cargo-plugframe builds or downloads each format validator, into the target folder the first time each is needed,
-      # outside what rust-cache keeps. plughost's command is of the version of the plughost library the lockfile pins,
-      # which its helpers must match, built with the pinned toolchain; each validator's key is the module of
-      # cargo-plugframe that pins and fetches it.
+      # The verify script installs plughost's command, which the bundle tests load the bundles with, and cargo-plugframe
+      # builds or downloads each format validator, into the target folder the first time each is needed, outside what
+      # rust-cache keeps. plughost's command is of the version of the plughost library the lockfile pins, which its
+      # helpers must match, built with the pinned toolchain; each validator's key is the module of cargo-plugframe that
+      # pins and fetches it.
       - name: Read the version of plughost the lockfile pins
         id: plughost
         shell: bash
@@ -59,19 +52,20 @@ jobs:
           path: target/plughost
           key: plughost-${{ runner.os }}-${{ steps.plughost.outputs.version }}-${{ hashFiles('rust-toolchain.toml') }}
       - name: Cache the VST3 validator
-        if: runner.os == 'macOS'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: target/vst3sdk/*/build/bin/Release/validator
+          path: |
+            target/vst3sdk/*/build/bin/Release/validator
+            target/vst3sdk/*/build/bin/Release/validator.exe
           key: vst3-validator-${{ runner.os }}-${{ hashFiles('crates/cargo-plugframe/src/vst3_validator.rs') }}
       - name: Cache clap-validator
-        if: runner.os == 'macOS'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: target/clap-validator/*/build/release/clap-validator
+          path: |
+            target/clap-validator/*/build/release/clap-validator
+            target/clap-validator/*/build/release/clap-validator.exe
           key: clap-validator-${{ runner.os }}-${{ hashFiles('crates/cargo-plugframe/src/clap_validator.rs') }}
       - name: Cache pluginval
-        if: runner.os == 'macOS'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/pluginval
@@ -83,11 +77,10 @@ jobs:
           tool: cargo-deny@0.20.2
           fallback: none
       - name: Test, lint, document, check dependencies
-        run: ${{ matrix.verify }} ${{ inputs.examples && matrix.examples || '' }}
+        run: ${{ matrix.verify }}
       # The pinned toolchain is newer than the `rust-version` the crates promise, so the workspace is also checked with
       # that version; `+` overrides rust-toolchain.toml.
       - name: Check with the minimum supported Rust version
-        if: ${{ !inputs.examples }}
         shell: bash
         run: |
           msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)

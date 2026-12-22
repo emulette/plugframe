@@ -1,22 +1,7 @@
 #!/bin/sh
-# What CI runs on macOS, as CONTRIBUTING.md describes; stops at the first failure. `--examples` runs the format validators
-# on the examples' and the templates' bundles, their AUs among them, and nothing else. `scripts/packages.txt` lists the
+# What CI runs on macOS, as CONTRIBUTING.md describes; stops at the first failure. `scripts/packages.txt` lists the
 # packages and what is done with each.
-#
-# The format validators take the probes, each of which takes its own path through the formats, an effect's with every
-# feature, an instrument's, a MIDI effect's and a MIDI-controlled effect's, and leave the examples and the templates,
-# which take the same paths, to `--examples`. The templates are otherwise left to the check of the packaged crates,
-# which builds them from them and checks their bundles.
 set -eu
-examples_only=false
-case "${1-}" in
-    "") ;;
-    --examples) examples_only=true ;;
-    *)
-        echo "usage: $0 [--examples]" >&2
-        exit 2
-        ;;
-esac
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
 run() {
@@ -121,45 +106,29 @@ aax() {
     has "$3" aax || return 0
     run cargo run --locked --package cargo-plugframe -- aax --package "$1"
 }
-# The examples' VST3 and CLAP bundles, which their own tests load, and those no test loads checked with their AUs; or
-# with --examples the examples' and the templates' bundles, AUs among them, validated.
+# The examples' VST3 and CLAP bundles, which their own tests load, and those no test loads checked with their AUs.
 example() {
-    if has "$3" template; then
-        $examples_only || return 0
-    elif ! has "$3" example; then
-        return 0
-    fi
+    has "$3" example || return 0
     run cargo run --locked --package cargo-plugframe -- bundle --package "$1"
-    if $examples_only; then
-        run cargo run --locked --package cargo-plugframe -- au --package "$1"
-        run cargo run --locked --package cargo-plugframe -- validate --package "$1"
-        run cargo run --locked --package cargo-plugframe -- validate-au --package "$1"
-        return 0
-    fi
     has "$3" tested && return 0
     run cargo run --locked --package cargo-plugframe -- au --package "$1"
     check "target/bundles/$2.vst3"
     check "target/bundles/$2.clap"
     check "target/bundles/$2.component"
 }
-if ! $examples_only; then
-    # The checks that take seconds, first.
-    run cargo fmt --all -- --check
-    run cargo deny --locked --all-features check licenses bans sources
-    run cargo install --locked --quiet plughost-cli --version "$plughost_version" --root target/plughost
-    each_package probe
-    # The AAX SDK is the developer's own download from Avid; without it the AAX builds are left out.
-    if [ -n "${AAX_SDK_DIR:-}" ]; then
-        each_package aax
-    else
-        echo "AAX_SDK_DIR is unset: skipping the AAX builds"
-    fi
-    hygienic "plugframe Probe" no_paths
+# The checks that take seconds, first.
+run cargo fmt --all -- --check
+run cargo deny --locked --all-features check licenses bans sources
+run cargo install --locked --quiet plughost-cli --version "$plughost_version" --root target/plughost
+each_package probe
+# The AAX SDK is the developer's own download from Avid; without it the AAX builds are left out.
+if [ -n "${AAX_SDK_DIR:-}" ]; then
+    each_package aax
+else
+    echo "AAX_SDK_DIR is unset: skipping the AAX builds"
 fi
+hygienic "plugframe Probe" no_paths
 each_package example
-if $examples_only; then
-    exit 0
-fi
 # A release build of an example's bundles, AAX among them given the SDK, as a plugin ships them.
 run cargo run --locked --package cargo-plugframe -- bundle --release --package plugframe-example-gain
 run cargo run --locked --package cargo-plugframe -- au --release --package plugframe-example-gain

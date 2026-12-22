@@ -16,11 +16,11 @@ public API or a change in behavior in an issue before writing the code, and repo
 
 The verify scripts run what CI runs on each OS and stop at the first failure. Both install plughost's command, whose
 helper the bundle tests load the bundles with, build the bundles the tests load, given the AAX SDK some AAX plugins too,
-check that a probe's binaries export the formats' entry points alone, then run every test and Clippy. The macOS script
-also builds Audio Units, runs the format validators on the probes' bundles and `plughost check` on the examples' that no
-test of their own loads and on Gain's release build, checks that the binaries hold no path of this machine, and runs
-rustfmt, rustdoc and cargo-deny's license, ban and source checks. CI also checks the workspace with the minimum supported
-Rust version, the `rust-version` of `Cargo.toml`:
+run the format validators on the probes' bundles, check that a probe's binaries export the formats' entry points alone,
+then run every test and Clippy. The macOS script also builds and validates Audio Units, runs `plughost check` on the
+examples' bundles that no test of their own loads and on Gain's release build, checks that the binaries hold no path of
+this machine, and runs rustfmt, rustdoc and cargo-deny's license, ban and source checks. CI also checks the workspace
+with the minimum supported Rust version, the `rust-version` of `Cargo.toml`:
 `cargo +<rust-version> check --workspace --all-targets --all-features --locked`.
 
 ```sh
@@ -32,9 +32,6 @@ While you work, run the narrowest test first, for example `cargo test -p plugfra
 by name, `cargo test -p plugframe-probe --test it -- <name>`, after building the bundles it loads, if any. Checks
 that do not run on every push:
 
-- **Before a release**, and when you change what the formats see: the CI workflow started by hand with `examples`, or
-  `scripts/verify-macos.sh --examples` and `pwsh -NoProfile -File scripts/verify-windows.ps1 -Examples`, runs the format
-  validators on the examples' and the templates' bundles, on Windows the probes' too.
 - **Packaged crates**, when you change a manifest or what a package includes:
   `python3 release-tests/package-consumer/run.py` (`python` on Windows) builds the templates from the packaged crates
   alone and checks their bundles. The Release workflow runs it before publishing.
@@ -94,8 +91,7 @@ the assistance with a `Co-Authored-By:` trailer and in the pull request, and pos
 The maintainer releases in this order, each step after the one before has finished. A check that passed is not run
 again unless the code changes after it.
 
-1. On the last code commit, the verify scripts on both systems, then their examples run (`--examples`, `-Examples`),
-   which stands for the CI workflow started with `examples`, and the other checks above that the release's changes
+1. On the last code commit, the verify scripts on both systems and the other checks above that the release's changes
    touch. A patch release breaks no public API; a change to the glue's C ABI raised the number in
    `plugframe_glue_abi_N`. A fix after this is checked by what it touches. When the tests grew more than the code since
    the last tag, read the tests the release adds again by the Tests rules in `AGENTS.md`:

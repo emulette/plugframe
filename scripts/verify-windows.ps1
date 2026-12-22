@@ -1,8 +1,6 @@
 #requires -Version 7.0
-# What CI runs on Windows, as CONTRIBUTING.md describes; stops at the first failure. -Examples runs the format validators
-# on the probes', the examples' and the templates' bundles, and nothing else. scripts/packages.txt lists the packages
-# and what is done with each.
-param([switch]$Examples)
+# What CI runs on Windows, as CONTRIBUTING.md describes; stops at the first failure. scripts/packages.txt lists the
+# packages and what is done with each.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 
@@ -15,18 +13,10 @@ function Invoke-Step {
 
 Push-Location $root
 try {
-    # The packages and what is done with each, as scripts/packages.txt lists them: the templates' bundles are built
-    # with -Examples alone.
+    # The packages and what is done with each, as scripts/packages.txt lists them.
     $packages = Get-Content 'scripts/packages.txt' | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object {
         $package, $null, $words = $_ -split ':', 3
         [pscustomobject]@{ Package = $package; Words = -split $words }
-    }
-    if ($Examples) {
-        foreach ($package in $packages) {
-            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package.Package)
-            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'validate', '--package', $package.Package)
-        }
-        exit 0
     }
     # The plughost the bundle tests use, as Cargo.lock pins it; its helpers must be of the same version.
     $lock = Get-Content 'Cargo.lock' -Raw
@@ -35,6 +25,9 @@ try {
     Invoke-Step 'cargo' @('install', '--locked', '--quiet', 'plughost-cli', '--version', $plughostVersion, '--root', 'target/plughost')
     foreach ($package in ($packages | Where-Object { $_.Words -notcontains 'template' })) {
         Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package.Package)
+        if ($package.Words -contains 'probe') {
+            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'validate', '--package', $package.Package)
+        }
     }
     # The library in the probe's VST3 and CLAP bundles exports the formats' entry points alone, as dumpbin, of Visual
     # Studio's C++ tools, lists them.
