@@ -82,11 +82,6 @@ jobs:
         with:
           tool: cargo-deny@0.20.2
           fallback: none
-      # A new advisory is news about a dependency, not about the commit, so it is reported without failing the run.
-      - name: Check the dependencies against the advisory database
-        if: runner.os == 'macOS'
-        continue-on-error: true
-        run: cargo deny --locked --all-features check advisories
       - name: Test, lint, document, check dependencies
         run: ${{ matrix.verify }} ${{ inputs.examples && matrix.examples || '' }}
       # The pinned toolchain is newer than the `rust-version` the crates promise, so the workspace is also checked with

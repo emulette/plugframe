@@ -19,9 +19,8 @@ helper the bundle tests load the bundles with, build the bundles the tests load,
 check that a probe's binaries export the formats' entry points alone, then run every test and Clippy. The macOS script
 also builds Audio Units, runs the format validators on the probes' bundles and `plughost check` on the examples' that no
 test of their own loads and on Gain's release build, checks that the binaries hold no path of this machine, and runs
-rustfmt, rustdoc and cargo-deny's license, ban and source checks. CI also runs cargo-deny's advisories check, which does
-not fail the run, as a new advisory can come at any time, and checks the workspace with the minimum supported Rust
-version, the `rust-version` of `Cargo.toml`:
+rustfmt, rustdoc and cargo-deny's license, ban and source checks. CI also checks the workspace with the minimum supported
+Rust version, the `rust-version` of `Cargo.toml`:
 `cargo +<rust-version> check --workspace --all-targets --all-features --locked`.
 
 ```sh
