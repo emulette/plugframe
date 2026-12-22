@@ -39,12 +39,6 @@ pub(crate) const AAX_PAIR_NOT_EFFECT: &str = "an instrument or a MIDI effect has
 pub(crate) const AAX_ANALYSIS_RENDERS_REMOVED: &str = "aax.analysis-renders is gone: an analysis AudioSuite plugin always renders through the processing, as the plugin's one AudioSuite plugin; remove the key";
 pub(crate) const AAX_ANALYSIS_WITH_AUDIOSUITE: &str = "the analysis AudioSuite plugin (aax.analysis) is the plugin's one AudioSuite plugin, which renders through the processing too: give no layout an audiosuite id";
 pub(crate) const AAX_AUDIOSUITE_NOT_EFFECT: &str = "an instrument or a MIDI effect has no AudioSuite plugin, which processes clips of audio: give the layouts in [package.metadata.plugframe.aax.layouts] no audiosuite ids, and the plugin no aax.analysis";
-pub(crate) const AAX_MULTI_MONO_NOT_BOOL: &str =
-    "[package.metadata.plugframe.aax] multi-mono is neither true nor false";
-pub(crate) const AAX_GROUP_PAGES_NOT_BOOL: &str =
-    "[package.metadata.plugframe.aax] group-pages is neither true nor false";
-pub(crate) const AAX_DISABLE_HANDLES_NOT_BOOL: &str =
-    "[package.metadata.plugframe.aax] disable-handles is neither true nor false";
 pub(crate) const AAX_HANDLES_WITHOUT_AUDIOSUITE: &str = "disable-handles turns off the processing AudioSuite plugin's handles, and the plugin has none: give its layouts audiosuite ids, or leave the key out (the analysis AudioSuite plugin renders without handles already)";
 pub(crate) const AAX_REQUIRED_WITHOUT_ANALYSIS: &str = "analysis-required has Pro Tools run the analysis AudioSuite plugin's analysis before each render, and the plugin has none: give it an analysis id, or leave the key out";
 pub(crate) const AAX_SDK_MISSING: &str = "no AAX SDK: download it from Avid's developer site, and pass its folder with --aax-sdk or AAX_SDK_DIR";

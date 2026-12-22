@@ -146,49 +146,14 @@ pub(crate) struct Au {
     pub(crate) description: String,
 }
 
-/// Whether the manifest's `multi-mono` lets Pro Tools offer the plugin in multi-mono: unless it is `false`; an error for
-/// a value other than `true` and `false`.
-fn multi_mono(value: &Value) -> Result<bool, String> {
-    if value.is_null() {
-        return Ok(true);
-    }
-    value
-        .as_bool()
-        .ok_or_else(|| format!("{}: {value}", errors::AAX_MULTI_MONO_NOT_BOOL))
-}
-
-/// Whether the manifest's `group-pages` asks for pages by the parameters' groups: where it is `true`; an error for a
-/// value other than `true` and `false`.
-fn group_pages(value: &Value) -> Result<bool, String> {
-    if value.is_null() {
-        return Ok(false);
-    }
-    value
-        .as_bool()
-        .ok_or_else(|| format!("{}: {value}", errors::AAX_GROUP_PAGES_NOT_BOOL))
-}
-
-/// Whether the manifest's `disable-handles` turns off the processing AudioSuite plugin's handles: where it is `true`;
-/// an error for a value other than `true` and `false`.
-fn disable_handles(value: &Value) -> Result<bool, String> {
-    if value.is_null() {
-        return Ok(false);
-    }
-    value
-        .as_bool()
-        .ok_or_else(|| format!("{}: {value}", errors::AAX_DISABLE_HANDLES_NOT_BOOL))
-}
-
-/// Whether the manifest's `analysis-required` has Pro Tools analyse before every render: where it is `true`; an error
+/// The manifest's `[package.metadata.plugframe.aax]` `key`, whose value is `value`: `default` where it has none; an error
 /// for a value other than `true` and `false`.
-fn analysis_required(value: &Value) -> Result<bool, String> {
+fn flag(value: &Value, key: &str, default: bool) -> Result<bool, String> {
     if value.is_null() {
-        return Ok(false);
+        return Ok(default);
     }
     value.as_bool().ok_or_else(|| {
-        format!(
-            "[package.metadata.plugframe.aax] analysis-required is neither true nor false: {value}"
-        )
+        format!("[package.metadata.plugframe.aax] {key} is neither true nor false: {value}")
     })
 }
 
@@ -293,7 +258,7 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, String> {
                         .filter(|key| !aax[*key].is_null())
                         .collect(),
                     analysis: field("analysis"),
-                    analysis_required: analysis_required(&aax["analysis-required"])?,
+                    analysis_required: flag(&aax["analysis-required"], "analysis-required", false)?,
                     analysis_renders: !aax["analysis-renders"].is_null(),
                     vendor,
                     category,
@@ -301,9 +266,9 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, String> {
                         .unwrap_or_else(|| format!("{effect_id}.analysis")),
                     effect_id,
                     short_names: names(&aax["short-names"]).unwrap_or_default(),
-                    multi_mono: multi_mono(&aax["multi-mono"])?,
-                    group_pages: group_pages(&aax["group-pages"])?,
-                    disable_handles: disable_handles(&aax["disable-handles"])?,
+                    multi_mono: flag(&aax["multi-mono"], "multi-mono", true)?,
+                    group_pages: flag(&aax["group-pages"], "group-pages", false)?,
+                    disable_handles: flag(&aax["disable-handles"], "disable-handles", false)?,
                 })
             }
             _ => None,
@@ -637,36 +602,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_plugin_runs_in_multi_mono_unless_the_manifest_says_false_and_takes_no_other_value() {
-        assert_eq!(multi_mono(&Value::Null), Ok(true));
-        assert_eq!(multi_mono(&Value::from(true)), Ok(true));
-        assert_eq!(multi_mono(&Value::from(false)), Ok(false));
-        assert_eq!(
-            multi_mono(&Value::from("no")),
-            Err(format!("{}: \"no\"", errors::AAX_MULTI_MONO_NOT_BOOL))
-        );
-    }
-
-    #[test]
-    fn pages_go_by_groups_only_where_the_manifest_says_true_and_take_no_other_value() {
-        assert_eq!(group_pages(&Value::Null), Ok(false));
-        assert_eq!(group_pages(&Value::from(true)), Ok(true));
-        assert_eq!(group_pages(&Value::from(false)), Ok(false));
-        assert_eq!(
-            group_pages(&Value::from(8)),
-            Err(format!("{}: 8", errors::AAX_GROUP_PAGES_NOT_BOOL))
-        );
-    }
-
-    #[test]
-    fn handles_are_off_only_where_the_manifest_says_true_and_take_no_other_value() {
-        assert_eq!(disable_handles(&Value::Null), Ok(false));
-        assert_eq!(disable_handles(&Value::from(true)), Ok(true));
-        assert_eq!(disable_handles(&Value::from(false)), Ok(false));
-        assert_eq!(
-            disable_handles(&Value::from(0)),
-            Err(format!("{}: 0", errors::AAX_DISABLE_HANDLES_NOT_BOOL))
-        );
+    fn a_flag_is_its_default_unless_the_manifest_says_true_or_false_and_takes_no_other_value() {
+        for default in [true, false] {
+            assert_eq!(flag(&Value::Null, "multi-mono", default), Ok(default));
+            assert_eq!(flag(&Value::from(true), "multi-mono", default), Ok(true));
+            assert_eq!(flag(&Value::from(false), "multi-mono", default), Ok(false));
+            assert!(flag(&Value::from("no"), "multi-mono", default).is_err());
+        }
     }
 
     fn refused(package: &Package) -> String {
