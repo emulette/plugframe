@@ -637,6 +637,16 @@ impl<T: Processor> Bypassable<T> {
         self.max_frames
     }
 
+    /// How many output channels it processes.
+    pub(crate) fn outputs(&self) -> usize {
+        self.outputs
+    }
+
+    /// Whether the main input comes apart from the channels (`with_input_channels`).
+    pub(crate) fn takes_input_apart(&self) -> bool {
+        self.apart
+    }
+
     /// Processes a block of `frames` frames, `channels` in place, in parts no longer than the blocks it was made for and
     /// split at the host's parameter changes (`change_at`), with denormals flushed to zero; channels past those it was
     /// made for, or past a layout's most, are left as they are, and frames past the shortest channel's are none of

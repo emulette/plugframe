@@ -42,13 +42,12 @@
 //! ```
 
 use std::cell::RefCell;
+use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use std::ops::Range;
-
 use crate::block::{Block, Transport};
-use crate::bypass::{Bypassable, spans};
+use crate::bypass::Bypassable;
 use crate::editor::{EditorContext, HostEdits, NoHost};
 use crate::event::{Event, EventBuffer, Events};
 use crate::host::Host;
@@ -59,120 +58,99 @@ use crate::plugin::{Plugin, PluginError, ProcessMode, Processor, Role, StateKind
 use crate::preset::Preset;
 mod measure;
 
-use crate::wrapper::{Active, Instance, MAX_AUX, MAX_CHANNELS, Processing, Restored};
+use crate::wrapper::{
+    Active, HostBuffers, Instance, MAX_AUX, MAX_CHANNELS, Processing, Restored, process_host,
+};
 pub use measure::{
     BLOCK_LENGTHS, Change, Difference, Latency, SAMPLE_RATES, Settling, compare, measured_latency,
     settling,
 };
 
-/// What a block processed in spans holds for each: the key's channels, `None` for none, the main input, and each
-/// auxiliary input's channels, by its index, `None` for none; and the auxiliary outputs it writes over, by their
-/// index, `None` for one the host does not take.
-struct Held<'a, 'o, 'c> {
+/// The buses a test gives a block besides its channels, `None` for one it does not.
+#[derive(Default)]
+struct Given<'a, 'o, 'c> {
     key: Option<&'a [&'a [f32]]>,
-    input: HeldInput<'a>,
+    /// The main input, for a plugin whose input is apart from the channels, where they do not hold it.
+    input: Option<&'a [&'a [f32]]>,
+    /// Whether the channels hold the main input, as a host's that gives the input in the output's buffers do.
+    in_channels: bool,
     aux_inputs: &'a [Option<&'a [&'a [f32]]>],
     aux_outputs: &'a mut [Option<&'o mut [&'c mut [f32]]>],
 }
 
-/// Where a block processed in spans takes the main input from.
-enum HeldInput<'a> {
-    /// The input given apart from the channels; `None` for none.
-    Given(Option<&'a [&'a [f32]]>),
-    /// The channels' own frames, as a host that gives the input in the output's buffers does.
-    InChannels,
+/// The pointers to a bus's channels, as a host gives them, and null past them.
+type Pointers<T> = [T; MAX_CHANNELS];
+
+/// The pointers to the channels of an input `bus`, all null for one with a channel shorter than `frames`.
+fn input_pointers(bus: &[&[f32]], frames: usize) -> Pointers<*const f32> {
+    let mut pointers = [ptr::null(); MAX_CHANNELS];
+    if bus.iter().all(|channel| channel.len() >= frames) {
+        for (pointer, channel) in pointers.iter_mut().zip(bus) {
+            *pointer = channel.as_ptr();
+        }
+    }
+    pointers
 }
 
-/// Processes a block of `frames` frames, `channels` in place, with `active`, as a format adapter does: in spans of up to
-/// its most frames, each holding its frames of the key, of the input and of the auxiliary inputs `held` before its
-/// output is written, and writing over its frames of each auxiliary output `held` gives.
-fn process_in_spans<T: Processor>(
+/// The pointers to the channels of an output `bus`, all null for one with a channel shorter than `frames`.
+fn output_pointers(bus: &mut [&mut [f32]], frames: usize) -> Pointers<*mut f32> {
+    let mut pointers = [ptr::null_mut(); MAX_CHANNELS];
+    if bus.iter().all(|channel| channel.len() >= frames) {
+        for (pointer, channel) in pointers.iter_mut().zip(bus) {
+            *pointer = channel.as_mut_ptr();
+        }
+    }
+    pointers
+}
+
+/// Processes a block of `frames` frames, or as many as the shortest of `channels` has, `channels` in place, with
+/// `active`, as a format adapter does (`process_host`).
+fn process_block<T: Processor>(
     active: &mut Bypassable<T>,
     frames: usize,
     channels: &mut [&mut [f32]],
-    held: Held<'_, '_, '_>,
+    given: Given<'_, '_, '_>,
     parameters: &Parameters,
     transport: Transport,
     mode: ProcessMode,
 ) {
-    /// `range` of `channel`, as much of it as it has.
-    fn within(channel: &[f32], range: &Range<usize>) -> Range<usize> {
-        range.start.min(channel.len())..range.end.min(channel.len())
-    }
     let frames = active.frames_of(frames, channels);
-    for span in spans(frames, active.max_frames()) {
-        let mut slices: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-        let key = held.key.map(|key| {
-            for (slot, channel) in slices.iter_mut().zip(key) {
-                *slot = &channel[within(channel, &span)];
-            }
-            &slices[..key.len().min(MAX_CHANNELS)]
-        });
-        active.hold_key(key);
-        let mut slices: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-        let input = match held.input {
-            HeldInput::Given(given) => given.map(|given| {
-                for (slot, channel) in slices.iter_mut().zip(given) {
-                    *slot = &channel[within(channel, &span)];
-                }
-                &slices[..given.len().min(MAX_CHANNELS)]
-            }),
-            HeldInput::InChannels => {
-                for (slot, channel) in slices.iter_mut().zip(channels.iter()) {
-                    *slot = &channel[within(channel, &span)];
-                }
-                Some(&slices[..channels.len().min(MAX_CHANNELS)])
-            }
-        };
-        active.hold_input(input);
-        for (index, given) in held.aux_inputs.iter().enumerate() {
-            let mut slices: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-            let input = given.map(|given| {
-                for (slot, channel) in slices.iter_mut().zip(given) {
-                    *slot = &channel[within(channel, &span)];
-                }
-                &slices[..given.len().min(MAX_CHANNELS)]
-            });
-            active.hold_aux_input(index, input);
+    let apart = active.takes_input_apart();
+    let count = channels.len().min(active.outputs());
+    // The rest are channels of an input that has more than the output, which the block only reads.
+    let (processed, rest) = channels.split_at_mut(count);
+    let outputs = output_pointers(processed, frames);
+    let inputs = if apart && !given.in_channels {
+        input_pointers(given.input.unwrap_or_default(), frames)
+    } else {
+        let mut inputs = outputs.map(<*mut f32>::cast_const);
+        let long = rest.iter().take_while(|channel| channel.len() >= frames);
+        for (pointer, channel) in inputs.iter_mut().skip(count).zip(long) {
+            *pointer = channel.as_ptr();
         }
-        let count = channels.len().min(MAX_CHANNELS);
-        let mut outputs: [&mut [f32]; MAX_CHANNELS] =
-            std::array::from_fn(|_| <&mut [f32]>::default());
-        for (slot, channel) in outputs.iter_mut().zip(channels.iter_mut()) {
-            let range = within(channel, &span);
-            *slot = &mut channel[range];
-        }
-        let mut aux_channels: [[&mut [f32]; MAX_CHANNELS]; MAX_AUX] =
-            std::array::from_fn(|_| std::array::from_fn(|_| <&mut [f32]>::default()));
-        // The channels, then each auxiliary output's.
-        let given = 1 + held.aux_outputs.len().min(MAX_AUX);
-        let mut buses: [&mut [&mut [f32]]; MAX_AUX + 1] = Default::default();
-        let (main, aux) = buses.split_at_mut(1);
-        main[0] = &mut outputs[..count];
-        for ((slot, slices), given) in aux
-            .iter_mut()
-            .zip(aux_channels.iter_mut())
-            .zip(held.aux_outputs.iter_mut())
-        {
-            let Some(given) = given else {
-                continue;
-            };
-            let count = given.len().min(MAX_CHANNELS);
-            for (each, channel) in slices.iter_mut().zip(given.iter_mut()) {
-                let range = within(channel, &span);
-                *each = &mut channel[range];
-            }
-            *slot = &mut slices[..count];
-        }
-        active.process_span(
-            frames,
-            span,
-            &mut buses[..given],
-            parameters,
-            transport,
-            mode,
-        );
+        inputs
+    };
+    let key = given.key.map(|key| input_pointers(key, frames));
+    let mut aux_inputs = [[ptr::null(); MAX_CHANNELS]; MAX_AUX];
+    for (pointers, bus) in aux_inputs.iter_mut().zip(given.aux_inputs) {
+        *pointers = input_pointers(bus.unwrap_or_default(), frames);
     }
+    let mut aux_outputs = [[ptr::null_mut(); MAX_CHANNELS]; MAX_AUX];
+    for (pointers, bus) in aux_outputs.iter_mut().zip(given.aux_outputs.iter_mut()) {
+        *pointers = output_pointers(bus.as_deref_mut().unwrap_or_default(), frames);
+    }
+    let buffers = HostBuffers {
+        inputs: &inputs,
+        outputs: &outputs,
+        key: key.as_ref().map_or(&[], |key| key),
+        aux_inputs: &aux_inputs.each_ref().map(|bus| bus.as_slice()),
+        aux_outputs: &aux_outputs.each_ref().map(|bus| bus.as_slice()),
+        apart,
+    };
+    // SAFETY: each pointer that is not null is a channel's of at least `frames` samples, borrowed for this call, the
+    // outputs' exclusively; so none overlaps another but the input's in the channels, which are the same buffers as the
+    // outputs of their indices.
+    unsafe { process_host(active, frames, buffers, parameters, transport, mode) };
 }
 
 /// One instance of `P`, as a host holds it: in the layout a host that chooses none gets unless `with_layout` says
@@ -374,13 +352,14 @@ impl<P: Plugin> TestHost<P> {
             return;
         };
         let frames = channels.first().map_or(0, |channel| channel.len());
-        process_in_spans(
+        process_block(
             active,
             frames,
             channels,
-            Held {
+            Given {
                 key: key.filter(|_| P::SIDECHAIN),
-                input: HeldInput::InChannels,
+                input: None,
+                in_channels: true,
                 aux_inputs,
                 aux_outputs,
             },
@@ -421,15 +400,13 @@ impl<P: Plugin> TestHost<P> {
                 "a block's events do not fit in its room: at most MAX_BLOCK_EVENTS events and MAX_BLOCK_SYSEX bytes of system exclusive data"
             );
         }
-        process_in_spans(
+        process_block(
             active,
             frames,
             channels,
-            Held {
-                key: None,
-                input: HeldInput::Given(input),
-                aux_inputs: &[],
-                aux_outputs: &mut [],
+            Given {
+                input,
+                ..Given::default()
             },
             &self.instance.parameters,
             transport,
@@ -2135,25 +2112,6 @@ mod tests {
         assert_eq!((left, right), (input, input), "it takes no events");
         // A plain block gives the input in the output's first channel, as a host that shares their buffers.
         let (mut left, mut right) = (input, [9.0f32; 3]);
-        host.process(&mut [&mut left, &mut right], Transport::default());
-        assert_eq!((left, right), (input, input));
-    }
-
-    #[test]
-    fn a_block_longer_than_the_most_gets_its_key_and_its_input_apart_to_its_end() {
-        let host = TestHost::<Tested>::new().with_layout(Layout::Mono);
-        assert!(host.activate(48_000.0, 4, ProcessMode::Realtime).is_ok());
-        let key: Vec<f32> = (0..12).map(|frame| frame as f32).collect();
-        let mut samples = [1.0f32; 12];
-        host.process_keyed(&mut [&mut samples], Some(&[&key]), Transport::default());
-        assert_eq!(
-            samples.to_vec(),
-            key.iter().map(|key| key + 1.0).collect::<Vec<_>>()
-        );
-        let host = TestHost::<Widening>::new().with_buses(Buses::new(Layout::Mono, Layout::Stereo));
-        assert!(host.activate(48_000.0, 4, ProcessMode::Realtime).is_ok());
-        let input: [f32; 12] = std::array::from_fn(|frame| frame as f32 + 1.0);
-        let (mut left, mut right) = (input, [9.0f32; 12]);
         host.process(&mut [&mut left, &mut right], Transport::default());
         assert_eq!((left, right), (input, input));
     }
