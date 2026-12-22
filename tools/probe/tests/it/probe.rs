@@ -3,13 +3,13 @@
 use plugframe::{Parameter, Plugin};
 use plugframe_probe::{
     DRIVE, DRIVE_KIND, DRIVE_REDUCTION, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN,
-    LOOKAHEAD, LOW_LATENCY, MEASURE, MEASURED_SAMPLES, Probe, RAMP_SECONDS, SEEN_MARK, SOLO,
-    SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
+    LOOKAHEAD, LOW_LATENCY, MEASURE, MEASURED_SAMPLES, OLD_CLASS, Probe, RAMP_SECONDS, SEEN_MARK,
+    SOLO, SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
 };
 
 use plugframe_test_host::plughost::{self, Layout, ParameterEvent};
 use plugframe_test_host::{
-    BLOCK, Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, eventually, skip, state,
+    BLOCK, Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, eventually, scan_vst3, skip, state,
 };
 
 const BUNDLE: Bundle = Bundle {
@@ -906,6 +906,29 @@ pub fn a_vst3_host_finds_the_low_latency_switch_by_its_function(format: Format) 
         found,
         Some(u64::from(parameter(LOW_LATENCY.index()).numeric_id()))
     );
+}
+
+pub fn a_vst3_host_finds_the_class_the_probe_replaces_and_its_parameters(format: Format) {
+    if !matches!(format, Format::Vst3) {
+        skip("only VST3 lets a plugin take the place of another class");
+    }
+    let [a, b, c, d] = OLD_CLASS;
+    let old = plughost::PluginId::new(
+        plughost::PluginFormat::Vst3,
+        format!("{a:08X}{b:08X}{c:08X}{d:08X}"),
+    );
+    let (_, found) = scan_vst3(&BUNDLE);
+    assert_eq!(found.replaces, std::slice::from_ref(&old));
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let mut moved = |id| {
+        plugin
+            .chain
+            .compatible_parameter(0, &old, id)
+            .expect("plughost asks the plugin for the parameter in an old one's place")
+    };
+    assert_eq!(moved(7), Some(u64::from(parameter(GAIN).numeric_id())));
+    assert_eq!(moved(3), Some(u64::from(plugframe::BYPASS.numeric_id())));
+    assert_eq!(moved(0), None, "a parameter the probe does not list");
 }
 
 pub fn the_remote_control_pages_are_the_probe_s_in_order(format: Format) {

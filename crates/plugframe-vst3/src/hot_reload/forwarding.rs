@@ -508,6 +508,23 @@ impl IInfoListenerTrait for Proxy {
     }
 }
 
+impl IRemapParamIDTrait for Proxy {
+    unsafe fn getCompatibleParamID(
+        &self,
+        pluginToReplaceUID: *const TUID,
+        oldParamID: ParamID,
+        newParamID: *mut ParamID,
+    ) -> tresult {
+        let instance = self.hold();
+        let target = instance.remap.as_ref();
+        let Some(target) = target else {
+            return kNotImplemented;
+        };
+        // SAFETY: the instance's own interface, with the host's arguments.
+        unsafe { target.getCompatibleParamID(pluginToReplaceUID, oldParamID, newParamID) }
+    }
+}
+
 impl IMidiMappingTrait for Proxy {
     unsafe fn getMidiControllerAssignment(
         &self,

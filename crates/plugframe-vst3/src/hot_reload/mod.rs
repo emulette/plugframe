@@ -321,6 +321,18 @@ impl IPluginFactoryTrait for Factory {
         };
         // SAFETY: a class id is 16 bytes, checked not null above.
         let class = unsafe { *cid.cast::<TUID>() };
+        // The plugin's class is the factory's first. Another, which lists the classes the plugin takes the place of, is
+        // the first library's own, as the class infos are: no swap replaces it.
+        // SAFETY: zeroed, a class's info is all numbers and arrays of them.
+        let mut plugin: PClassInfo = unsafe { std::mem::zeroed() };
+        if let Some(factory) = first::<IPluginFactory>()
+            // SAFETY: the first library's factory, with a writable info.
+            && unsafe { factory.getClassInfo(0, &mut plugin) } == kResultOk
+            && plugin.cid != class
+        {
+            // SAFETY: the first library's factory, with the host's arguments, checked not null above.
+            return unsafe { factory.createInstance(cid, iid, obj) };
+        }
         // SAFETY: the library's factory, with the host's class.
         let Some(instance) = (unsafe { Instance::create(image, &class) }) else {
             return kInvalidArgument;
@@ -377,13 +389,14 @@ impl IPluginFactory3Trait for Factory {
 }
 
 /// The interfaces a component may lack, as bits of `OFFERED`.
-const OPTIONAL: [Guid; 9] = [
+const OPTIONAL: [Guid; 10] = [
     IAudioProcessor::IID,
     IProcessContextRequirements::IID,
     IEditController::IID,
     IUnitInfo::IID,
     IParameterFunctionName::IID,
     IInfoListener::IID,
+    IRemapParamID::IID,
     IMidiMapping::IID,
     INoteExpressionController::IID,
     INoteExpressionPhysicalUIMapping::IID,
@@ -400,6 +413,7 @@ type All = (
     IUnitInfo,
     IParameterFunctionName,
     IInfoListener,
+    IRemapParamID,
     IMidiMapping,
     INoteExpressionController,
     INoteExpressionPhysicalUIMapping,
@@ -444,6 +458,7 @@ struct Instance {
     unit_info: Option<ComPtr<IUnitInfo>>,
     function_name: Option<ComPtr<IParameterFunctionName>>,
     info_listener: Option<ComPtr<IInfoListener>>,
+    remap: Option<ComPtr<IRemapParamID>>,
     midi_mapping: Option<ComPtr<IMidiMapping>>,
     note_expression: Option<ComPtr<INoteExpressionController>>,
     note_expression_mapping: Option<ComPtr<INoteExpressionPhysicalUIMapping>>,
@@ -485,6 +500,7 @@ impl Instance {
             unit_info: component.cast(),
             function_name: component.cast(),
             info_listener: component.cast(),
+            remap: component.cast(),
             midi_mapping: component.cast(),
             note_expression: component.cast(),
             note_expression_mapping: component.cast(),
@@ -507,6 +523,7 @@ impl Instance {
             self.unit_info.is_some(),
             self.function_name.is_some(),
             self.info_listener.is_some(),
+            self.remap.is_some(),
             self.midi_mapping.is_some(),
             self.note_expression.is_some(),
             self.note_expression_mapping.is_some(),

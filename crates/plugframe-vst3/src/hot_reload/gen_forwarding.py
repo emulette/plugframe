@@ -20,6 +20,7 @@ COMPONENT = [
     ("IUnitInfo", "unit_info"),
     ("IParameterFunctionName", "function_name"),
     ("IInfoListener", "info_listener"),
+    ("IRemapParamID", "remap"),
     ("IMidiMapping", "midi_mapping"),
     ("INoteExpressionController", "note_expression"),
     ("INoteExpressionPhysicalUIMapping", "note_expression_mapping"),

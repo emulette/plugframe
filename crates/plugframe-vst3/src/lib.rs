@@ -39,6 +39,7 @@ mod midi;
 mod parameters;
 mod processor;
 mod programs;
+mod replaced;
 mod stream;
 mod strings;
 mod track;
@@ -51,6 +52,7 @@ mod view;
 static ALLOCATOR: plugframe::audit::CountingAllocator = plugframe::audit::CountingAllocator;
 
 pub use entry::{bundle_entry, bundle_exit, plugin_factory};
+pub use replaced::Replaced;
 
 /// What VST3 hosts know a plugin by, beside its plugframe description.
 pub trait Vst3Plugin: plugframe::Plugin {
@@ -59,6 +61,11 @@ pub trait Vst3Plugin: plugframe::Plugin {
     /// The plugin's subcategories, as `Fx|Dynamics`, or `Instrument|Synth` for an instrument, which hosts list as one
     /// by its subcategories.
     const SUBCATEGORIES: &'static str;
+    /// The older classes the plugin takes the place of, as those of a version built with another framework: a host that
+    /// asks for them opens a session saved with one with the plugin in its place, and may move the
+    /// automation of the parameters each lists. A VST2 version is the class whose id Steinberg's rule makes from its
+    /// unique id and its name. None by default.
+    const REPLACES: &'static [Replaced] = &[];
 }
 
 /// Exports `$plugin` from the crate's library as a VST3 plugin: the factory and the bundle's entry points.

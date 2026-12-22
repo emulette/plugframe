@@ -42,7 +42,11 @@ use plugframe::{
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
-use plugframe_vst3::Vst3Plugin;
+use plugframe_vst3::{Replaced, Vst3Plugin};
+
+/// The class of a plugin that never was, which the probe says it takes the place of: its parameter 7 is the probe's gain
+/// and its parameter 3 the bypass.
+pub const OLD_CLASS: [u32; 4] = [0x5046_5052, 0x4F42_00FF, 0x1C74_E2B9, 0xA60D_3F58];
 
 /// The lookahead choices, in samples.
 pub const LOOKAHEAD_SAMPLES: [u32; 3] = [0, 64, 256];
@@ -583,6 +587,8 @@ impl Plugin for Probe {
 impl Vst3Plugin for Probe {
     const CLASS_ID: [u32; 4] = [0x5046_5052, 0x4F42_0001, 0x6E19_C4A7, 0x3B58_92D0];
     const SUBCATEGORIES: &'static str = "Fx|Tools";
+    const REPLACES: &'static [Replaced] =
+        &[Replaced::new(OLD_CLASS).with_parameters(&[(7, "gain"), (3, "bypass")])];
 }
 
 impl ClapPlugin for Probe {

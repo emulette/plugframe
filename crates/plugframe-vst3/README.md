@@ -26,6 +26,8 @@ Hosts get:
 - the parameters, in a unit for each group, and the host bypass
 - the factory presets as a program list
 - the state, latency, tail, transport and the editor
+- the older classes the plugin takes the place of (`IPluginCompatibility`), and where the parameters of each go
+  (`IRemapParamID`), as `Vst3Plugin::REPLACES` lists them
 
 `cargo plugframe bundle` builds the `.vst3`.
 

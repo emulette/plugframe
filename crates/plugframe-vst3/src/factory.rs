@@ -1,4 +1,5 @@
-//! The plugin factory the host gets from the bundle: one class, the plugin, whose class info it gives in UTF-16 too.
+//! The plugin factory the host gets from the bundle: the plugin's class, whose class info it gives in UTF-16 too, and
+//! after it, for a plugin that takes the place of older classes, the class that lists them.
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -14,9 +15,12 @@ use vst3::{Class, ComWrapper};
 use crate::Vst3Plugin;
 use crate::component::Component;
 use crate::enums;
+use crate::replaced::Compatibility;
 use crate::strings;
 
 const CATEGORY: &str = "Audio Module Class";
+/// The category hosts find the class of `IPluginCompatibility` by.
+const COMPATIBILITY_CATEGORY: &str = "Plugin Compatibility Class";
 const SDK_VERSION: &str = "VST 3.8.0";
 
 pub(crate) struct Factory<P>(PhantomData<fn() -> P>);
@@ -29,6 +33,34 @@ impl<P: Vst3Plugin> Factory<P> {
 
 impl<P: Vst3Plugin> Class for Factory<P> {
     type Interfaces = (IPluginFactory3,);
+}
+
+/// What a host is told of one of the factory's classes, beside what is the same of each.
+struct ClassDescription {
+    id: TUID,
+    category: &'static str,
+    subcategories: &'static str,
+}
+
+/// The factory's classes, in its order: the plugin, and the class that lists those it replaces, where it replaces any.
+fn classes<P: Vst3Plugin>() -> impl Iterator<Item = ClassDescription> {
+    let compatibility = (!P::REPLACES.is_empty()).then(|| ClassDescription {
+        id: Compatibility::<P>::class_id(),
+        category: COMPATIBILITY_CATEGORY,
+        subcategories: "",
+    });
+    [ClassDescription {
+        id: class_id::<P>(),
+        category: CATEGORY,
+        subcategories: P::SUBCATEGORIES,
+    }]
+    .into_iter()
+    .chain(compatibility)
+}
+
+/// The factory's class at the host's `index`.
+fn class_at<P: Vst3Plugin>(index: i32) -> Option<ClassDescription> {
+    classes::<P>().nth(usize::try_from(index).ok()?)
 }
 
 /// The class id of `P`.
@@ -54,7 +86,7 @@ impl<P: Vst3Plugin> IPluginFactoryTrait for Factory<P> {
     }
 
     unsafe fn countClasses(&self) -> i32 {
-        panics::caught(0, || 1)
+        panics::caught(0, || classes::<P>().count() as i32)
     }
 
     unsafe fn getClassInfo(&self, index: i32, info: *mut PClassInfo) -> tresult {
@@ -63,12 +95,12 @@ impl<P: Vst3Plugin> IPluginFactoryTrait for Factory<P> {
             let Some(info) = (unsafe { info.as_mut() }) else {
                 return kInvalidArgument;
             };
-            if index != 0 {
+            let Some(class) = class_at::<P>(index) else {
                 return kInvalidArgument;
-            }
-            info.cid = class_id::<P>();
+            };
+            info.cid = class.id;
             info.cardinality = enums::as_i32(PClassInfo_::ClassCardinality_::kManyInstances);
-            strings::copy_utf8(CATEGORY, &mut info.category);
+            strings::copy_utf8(class.category, &mut info.category);
             strings::copy_utf8(P::NAME, &mut info.name);
             kResultOk
         })
@@ -85,12 +117,15 @@ impl<P: Vst3Plugin> IPluginFactoryTrait for Factory<P> {
                 return kInvalidArgument;
             }
             // SAFETY: a class id is 16 bytes, checked not null above.
-            if unsafe { *cid.cast::<TUID>() } != class_id::<P>() {
+            let cid = unsafe { *cid.cast::<TUID>() };
+            let instance = if cid == class_id::<P>() {
+                ComWrapper::new(Component::<P>::new()).to_com_ptr::<FUnknown>()
+            } else if !P::REPLACES.is_empty() && cid == Compatibility::<P>::class_id() {
+                ComWrapper::new(Compatibility::<P>::new()).to_com_ptr::<FUnknown>()
+            } else {
                 return kInvalidArgument;
             }
-            let instance = ComWrapper::new(Component::<P>::new())
-                .to_com_ptr::<FUnknown>()
-                .expect("the class implements the interface it is cast to");
+            .expect("the class implements the interface it is cast to");
             let pointer = instance.as_ptr();
             // SAFETY: `pointer` is a live object; `queryInterface` takes its own reference for the host, and `instance`
             // releases the one it holds when it goes out of scope.
@@ -106,15 +141,15 @@ impl<P: Vst3Plugin> IPluginFactory2Trait for Factory<P> {
             let Some(info) = (unsafe { info.as_mut() }) else {
                 return kInvalidArgument;
             };
-            if index != 0 {
+            let Some(class) = class_at::<P>(index) else {
                 return kInvalidArgument;
-            }
-            info.cid = class_id::<P>();
+            };
+            info.cid = class.id;
             info.cardinality = enums::as_i32(PClassInfo_::ClassCardinality_::kManyInstances);
-            strings::copy_utf8(CATEGORY, &mut info.category);
+            strings::copy_utf8(class.category, &mut info.category);
             strings::copy_utf8(P::NAME, &mut info.name);
             info.classFlags = 0;
-            strings::copy_utf8(P::SUBCATEGORIES, &mut info.subCategories);
+            strings::copy_utf8(class.subcategories, &mut info.subCategories);
             strings::copy_utf8(P::VENDOR, &mut info.vendor);
             strings::copy_utf8(P::VERSION, &mut info.version);
             strings::copy_utf8(SDK_VERSION, &mut info.sdkVersion);
@@ -130,15 +165,15 @@ impl<P: Vst3Plugin> IPluginFactory3Trait for Factory<P> {
             let Some(info) = (unsafe { info.as_mut() }) else {
                 return kInvalidArgument;
             };
-            if index != 0 {
+            let Some(class) = class_at::<P>(index) else {
                 return kInvalidArgument;
-            }
-            info.cid = class_id::<P>();
+            };
+            info.cid = class.id;
             info.cardinality = enums::as_i32(PClassInfo_::ClassCardinality_::kManyInstances);
-            strings::copy_utf8(CATEGORY, &mut info.category);
+            strings::copy_utf8(class.category, &mut info.category);
             strings::copy_utf16(P::NAME, &mut info.name);
             info.classFlags = 0;
-            strings::copy_utf8(P::SUBCATEGORIES, &mut info.subCategories);
+            strings::copy_utf8(class.subcategories, &mut info.subCategories);
             strings::copy_utf16(P::VENDOR, &mut info.vendor);
             strings::copy_utf16(P::VERSION, &mut info.version);
             strings::copy_utf16(SDK_VERSION, &mut info.sdkVersion);

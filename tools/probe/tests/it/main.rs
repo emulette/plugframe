@@ -146,6 +146,10 @@ const TESTS: &[Test] = &[
         probe::a_vst3_host_finds_the_low_latency_switch_by_its_function,
     ),
     (
+        "a_vst3_host_finds_the_class_the_probe_replaces_and_its_parameters",
+        probe::a_vst3_host_finds_the_class_the_probe_replaces_and_its_parameters,
+    ),
+    (
         "the_remote_control_pages_are_the_probe_s_in_order",
         probe::the_remote_control_pages_are_the_probe_s_in_order,
     ),

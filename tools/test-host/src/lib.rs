@@ -22,8 +22,9 @@ use std::time::{Duration, Instant};
 use plughost::{
     AudioBusConfig, AudioBusRole, AudioDirection, AudioInputRoute, AudioSource, AutomationEvent,
     BlockContext, Chain, ChainSlot, Events, FactoryPresetId, FailureKind, HostIdentity, Layout,
-    ParameterChange, ParameterEvent, PluginRef, PluginState, PluginTiming, PresetDiscoveryTarget,
-    PresetLocation, PresetQueryOptions, RoutedChainConfig, Scanner, SpawnOptions, Transport,
+    ParameterChange, ParameterEvent, PluginInfo, PluginRef, PluginState, PluginTiming,
+    PresetDiscoveryTarget, PresetLocation, PresetQueryOptions, RoutedChainConfig, Scanner,
+    SpawnOptions, Transport,
 };
 
 #[cfg(target_os = "macos")]
@@ -263,25 +264,33 @@ pub fn reference(bundle: &Bundle, format: Format) -> PluginRef {
             assert!(path(bundle, "clap").exists(), "{}", errors::BUNDLES_BUILT);
             PluginRef::clap(path(bundle, "clap"), bundle.clap_id)
         }
-        Format::Vst3 => {
-            assert!(path(bundle, "vst3").exists(), "{}", errors::BUNDLES_BUILT);
-            let cache = std::env::temp_dir().join(format!(
-                "plugframe-scan-{}-{:?}.json",
-                std::process::id(),
-                std::thread::current().id()
-            ));
-            let scanned = Scanner::new(&helper(), &cache)
-                .inspect(&path(bundle, "vst3"))
-                .expect("plughost loads the plugin");
-            let _ = fs::remove_file(&cache);
-            scanned
-                .plugins()
-                .into_iter()
-                .next()
-                .map(|(plugin, _)| plugin)
-                .expect("plughost loads the plugin")
-        }
+        Format::Vst3 => scan_vst3(bundle).0,
     }
+}
+
+/// `bundle`'s VST3 plugin as a scan of it finds it, and what the scan tells of it.
+///
+/// # Panics
+///
+/// If the bundle or plughost's command is not built, or the bundle holds no plugin.
+pub fn scan_vst3(bundle: &Bundle) -> (PluginRef, PluginInfo) {
+    assert!(helper().exists(), "{}", errors::BUNDLES_BUILT);
+    assert!(path(bundle, "vst3").exists(), "{}", errors::BUNDLES_BUILT);
+    let cache = std::env::temp_dir().join(format!(
+        "plugframe-scan-{}-{:?}.json",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let scanned = Scanner::new(&helper(), &cache)
+        .inspect(&path(bundle, "vst3"))
+        .expect("plughost loads the plugin");
+    let _ = fs::remove_file(&cache);
+    scanned
+        .plugins()
+        .into_iter()
+        .next()
+        .map(|(plugin, info)| (plugin, info.clone()))
+        .expect("plughost loads the plugin")
 }
 
 /// The name every format gives a plugin's key input, which tells it from its auxiliary inputs.

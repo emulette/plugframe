@@ -28,8 +28,8 @@ use vst3::Steinberg::Vst::{
     IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
     IComponentTrait, IEditController, IHostApplication, IHostApplicationTrait, IMidiMapping,
     INoteExpressionController, INoteExpressionPhysicalUIMapping, IParameterFunctionName,
-    IProcessContextRequirements, IUnitInfo, IoMode, IoModes_, MediaType, MediaTypes_, RoutingInfo,
-    String128,
+    IProcessContextRequirements, IRemapParamID, IUnitInfo, IoMode, IoModes_, MediaType,
+    MediaTypes_, RoutingInfo, String128,
 };
 use vst3::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, kInternalError, kInvalidArgument,
@@ -43,6 +43,7 @@ use crate::enums;
 use crate::events::Incoming;
 use crate::midi;
 use crate::programs;
+use crate::replaced;
 use crate::stream;
 use crate::strings;
 
@@ -144,6 +145,7 @@ type All = (
     IUnitInfo,
     IParameterFunctionName,
     IInfoListener,
+    IRemapParamID,
     IMidiMapping,
     INoteExpressionController,
     INoteExpressionPhysicalUIMapping,
@@ -189,6 +191,7 @@ impl<P: Vst3Plugin> Component<P> {
     pub(crate) fn new() -> Self {
         // Each check a constant of its own, which the compiler gives as many steps as it allows one.
         const { programs::check(P::PARAMETERS) };
+        const { replaced::check(P::CLASS_ID, P::REPLACES, P::PARAMETERS) };
         const {
             if P::MIDI_INPUT {
                 midi::check(P::PARAMETERS);
