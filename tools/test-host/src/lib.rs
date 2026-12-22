@@ -411,7 +411,7 @@ enum Choice {
 }
 
 /// What a test plays the plugin: so many frames of its main input, its key, the host's notes and MIDI and the host's
-/// automation, in blocks of `BLOCK` frames unless it names their lengths. Nothing but silence of no events by default.
+/// automation, in blocks of `BLOCK` frames. Nothing but silence of no events by default.
 #[derive(Clone, Copy)]
 pub struct Play<'a> {
     frames: usize,
@@ -421,7 +421,6 @@ pub struct Play<'a> {
     events: Option<&'a Events>,
     automation: &'a [(u32, usize, f64)],
     modulation: &'a [(u32, usize, f64)],
-    blocks: Option<&'a [usize]>,
 }
 
 impl<'a> Play<'a> {
@@ -435,7 +434,6 @@ impl<'a> Play<'a> {
             events: None,
             automation: &[],
             modulation: &[],
-            blocks: None,
         }
     }
 
@@ -488,50 +486,16 @@ impl<'a> Play<'a> {
     pub fn modulation(self, modulation: &'a [(u32, usize, f64)]) -> Self {
         Self { modulation, ..self }
     }
-
-    /// The blocks' lengths, adding up to `frames`, none over `BLOCK`, in place of blocks of `BLOCK`. A length may be 0,
-    /// but plughost never calls the plugin for a block of no frames: such a block processes nothing and takes no
-    /// events, and the plugin sees the blocks around it as one after the other.
-    pub fn blocks(self, lengths: &'a [usize]) -> Self {
-        Self {
-            blocks: Some(lengths),
-            ..self
-        }
-    }
-
-    /// The blocks' lengths: those named, or `BLOCK` each and the rest.
-    fn lengths(&self) -> Vec<usize> {
-        match self.blocks {
-            Some(lengths) => {
-                assert_eq!(
-                    lengths.iter().sum::<usize>(),
-                    self.frames,
-                    "the blocks a test names add up to the frames it plays"
-                );
-                assert!(
-                    lengths.iter().all(|&length| length <= BLOCK),
-                    "no block a test names is longer than BLOCK"
-                );
-                lengths.to_vec()
-            }
-            None => (0..self.frames)
-                .step_by(BLOCK)
-                .map(|start| BLOCK.min(self.frames - start))
-                .collect(),
-        }
-    }
 }
 
 /// What a play gave back: each channel of the main output of the chain's last slot, then of the auxiliary output turned
-/// on, and the events each slot sent, at their offsets from the first frame played, as plughost reports them: on the
+/// on, and the events that slot sent, at their offsets from the first frame played, as plughost reports them: on the
 /// processing's timeline, not moved by a slot's latency.
 pub struct Played {
     /// A channel for each of the main output's, then for each of the auxiliary output's, as long as the play.
     pub channels: Vec<Vec<f32>>,
     /// What the chain's last slot sent through its first event output.
     pub events: Events,
-    /// What each slot before the last sent through its first event output, in the order of the slots.
-    pub slot_events: Vec<Events>,
 }
 
 /// The plugin in a chain of its own, processing its main buses' layout, stereo unless it was made with another; or a
@@ -603,8 +567,7 @@ impl Plugin {
 
     /// New instances of `bundles` in `format`, one after the other in a chain: the main input of `input` feeds the
     /// first slot's, each slot's main output of the layout in `outputs` the next slot's main input, and each slot's first
-    /// event output the next slot's first event input, as `Chain::main_bus_config` routes them. What each slot before
-    /// the last sends is the play's too (`Played::slot_events`).
+    /// event output the next slot's first event input, as `Chain::main_bus_config` routes them.
     ///
     /// # Panics
     ///
@@ -979,8 +942,8 @@ impl Plugin {
     /// # Panics
     ///
     /// If a block fails, as one whose events plughost cannot take; if `play`'s input, key or auxiliary input, where it
-    /// gives one, is not a channel as long as the play for each of the bus's, an event or a change of its automation is
-    /// at or past its frames, or the blocks it names do not add up to its frames or one is longer than `BLOCK`.
+    /// gives one, is not a channel as long as the play for each of the bus's, or an event or a change of its automation is
+    /// at or past its frames.
     pub fn play_with(&mut self, play: Play<'_>) -> Played {
         self.try_play_with(play)
             .expect("the plugin processes the block")
@@ -1048,13 +1011,12 @@ impl Plugin {
         let mut played = Played {
             channels: vec![Vec::with_capacity(frames); self.outputs],
             events: Events::new(),
-            slot_events: Vec::new(),
         };
         let mut produced = Events::for_block();
         let (mut next_event, mut next_change) = (0, 0);
-        let mut start = 0;
-        for length in play.lengths() {
-            let end = start + length;
+        for start in (0..frames).step_by(BLOCK) {
+            let end = frames.min(start + BLOCK);
+            let length = end - start;
             let block: Vec<&[f32]> = input
                 .iter()
                 .chain(key)
@@ -1100,12 +1062,6 @@ impl Plugin {
                 channel.extend_from_slice(samples);
             }
             moved(&produced, start, &mut played.events);
-            let slots = self.chain.slot_events();
-            played.slot_events.resize_with(slots.len(), Events::new);
-            for (sent, all) in slots.iter().zip(&mut played.slot_events) {
-                moved(sent, start, all);
-            }
-            start = end;
         }
         Ok(played)
     }
