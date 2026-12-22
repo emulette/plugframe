@@ -32,7 +32,6 @@ AAX_IEffectGUI* AAX_CALLBACK PF_AAX_GUI::Create()
 
 PF_AAX_GUI::PF_AAX_GUI()
 	: mEditor(nullptr)
-	, mSize{ 0.0, 0.0 }
 {
 }
 
@@ -48,9 +47,10 @@ const PfPlugin* PF_AAX_GUI::Plugin() const
 
 AAX_Result PF_AAX_GUI::GetViewSize(AAX_Point* oViewSize) const
 {
-	if (mEditor)
+	// The host may ask while the editor opens, within a resize it requests then, where the instance is not to be asked.
+	if (mSize)
 	{
-		*oViewSize = ToPoint(mSize);
+		*oViewSize = ToPoint(*mSize);
 		return AAX_SUCCESS;
 	}
 	const PfPlugin* const plugin = Plugin();
@@ -75,11 +75,13 @@ void PF_AAX_GUI::CreateViewContainer()
 		return;
 	mSize = plugframe_editor_size(plugin);
 	mEditor = plugframe_editor_open(plugin, parent, PfEditorHost{ this, &PF_AAX_GUI::Resize, &PF_AAX_GUI::Mouse });
-	if (mEditor)
+	if (!mEditor)
 	{
-		AAX_Point size = ToPoint(mSize);
-		GetViewContainer()->SetViewSize(size);
+		mSize.reset();
+		return;
 	}
+	AAX_Point size = ToPoint(*mSize);
+	GetViewContainer()->SetViewSize(size);
 }
 
 void PF_AAX_GUI::DeleteViewContainer()
@@ -88,6 +90,7 @@ void PF_AAX_GUI::DeleteViewContainer()
 		return;
 	plugframe_editor_close(mEditor);
 	mEditor = nullptr;
+	mSize.reset();
 }
 
 bool PF_AAX_GUI::Resize(void* context, PfSize size)
@@ -97,7 +100,7 @@ bool PF_AAX_GUI::Resize(void* context, PfSize size)
 	if (!container)
 		return false;
 	// The host may ask for the view's size while resizing.
-	const PfSize previous = gui->mSize;
+	const std::optional<PfSize> previous = gui->mSize;
 	gui->mSize = size;
 	AAX_Point point = ToPoint(size);
 	if (container->SetViewSize(point) == AAX_SUCCESS)

@@ -76,9 +76,6 @@ pub struct PfPlugin {
     /// The plugin's editor, made as the host first asks for it and kept while the instance lives, so that each window
     /// opens as the last was left; on the host's main thread alone.
     editor: RefCell<Option<Box<dyn Editor>>>,
-    /// While the editor opens, the size it has or asks for, which is its size while it is borrowed to open; none
-    /// otherwise. On the host's main thread alone.
-    pub(crate) opening: Rc<Cell<Option<(f64, f64)>>>,
     /// How many gestures of the plugin's edits the AU glue told its host of that have not ended, the editor's and
     /// those outside it; on the host's main thread alone.
     #[cfg(target_os = "macos")]
@@ -128,7 +125,8 @@ impl PfPlugin {
         self.glued.as_ref()
     }
 
-    /// Runs `use_editor` on the plugin's editor, made the first time; `None` for a plugin without one.
+    /// Runs `use_editor` on the plugin's editor, made the first time; `None` for a plugin without one. Not called while
+    /// the editor opens, as within a resize it requests then.
     pub(crate) fn with_editor<R>(
         &self,
         use_editor: impl FnOnce(&mut Box<dyn Editor>) -> R,
@@ -138,15 +136,6 @@ impl PfPlugin {
             *editor = self.glued.editor();
         }
         editor.as_mut().map(use_editor)
-    }
-
-    /// The size of the plugin's editor, made the first time; `None` for a plugin without one. While the editor is
-    /// borrowed to open, where a host may ask for its size within a resize the editor requests, the size it asks for.
-    pub(crate) fn editor_size(&self) -> Option<(f64, f64)> {
-        if self.editor.try_borrow_mut().is_err() {
-            return self.opening.get();
-        }
-        self.with_editor(|editor| editor.size())
     }
 }
 
@@ -292,7 +281,6 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
             glued: Box::new(Glue::<P>::new(format == c"AAX" && kind == PF_KIND_EFFECT)),
             edits: Rc::default(),
             editor: RefCell::new(None),
-            opening: Rc::default(),
             #[cfg(target_os = "macos")]
             gestures: Rc::default(),
             unprimed: AtomicU32::new(0),

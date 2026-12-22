@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include "AAX_CEffectGUI.h"
 #include "AAX_GUITypes.h"
 #include "plugframe.h"
@@ -35,6 +37,6 @@ private:
 	const PfPlugin* Plugin() const;
 
 	PfEditor* mEditor;
-	/// The size the editor has, or is asking for, while it is open.
-	PfSize mSize;
+	/// The size the editor has, or is asking for, from its opening until it is closed; none otherwise.
+	std::optional<PfSize> mSize;
 };
