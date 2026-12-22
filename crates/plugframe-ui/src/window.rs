@@ -16,14 +16,11 @@
 //! that many logical pixels, so that a layout of fixed points grows with the zoom, and the window asks the host for the
 //! size and the limits the zoom makes.
 //!
-//! In the host's view, keys go to the host, so that its shortcuts (the space bar) reach it with the editor open, except
-//! while a widget of the editor has the keyboard focus, a field typed in or a slider dragged, or the editor asks for
-//! them with `Frame::take_keys`: then they go to egui. On Windows the window takes the keyboard from the host as the
-//! focus, or the asking, starts and gives it back as it ends, or as it has it without either, and the focus ends when
-//! the host takes the keyboard back. On macOS a field typed in takes the edit shortcuts with ⌘ before the host's menus
-//! do; a slider leaves them to the host. A field takes the edit shortcuts with ⌘ on macOS and with Ctrl on Windows. In a
-//! window of the editor's own the keys go to egui, and on macOS the app's menus take their shortcuts first, as AppKit
-//! offers them; files dragged over it reach egui as `RawInput::hovered_files` and `dropped_files`.
+//! `Frame::take_keys` says which keys go to the host and which to egui. On Windows the window takes the keyboard from
+//! the host as a widget's focus, or the asking, starts and gives it back as it ends, or as it has it without either,
+//! and the focus ends when the host takes the keyboard back. A field takes the edit shortcuts with ⌘ on macOS, before
+//! the host's menus do, and with Ctrl on Windows; a slider leaves them to the host. Files dragged over a window of the
+//! editor's own reach egui as `RawInput::hovered_files` and `dropped_files`.
 //!
 //! What the editor asks for besides drawing (a new size, a menu, something to run after the frame, a window beside it, a
 //! popup) is done once the frame is drawn, outside egui and the editor's own state: a menu or a dialog waits for the user, and
@@ -332,9 +329,9 @@ impl OpenEditor for Opened {
         self.window.hide().map_err(failed)
     }
 
-    /// Takes the key while a widget of the editor has the keyboard focus, or the editor took the keys with `Frame::take_keys`, as its
-    /// last frame said. On macOS the key's event goes to the editor's view, as AppKit would have sent it, if the view
-    /// takes the keys in its window, and the key is not taken otherwise.
+    /// Takes the key while the editor takes the keys (`Frame::take_keys`), as its last frame said. On macOS the key's
+    /// event goes to the editor's view, as AppKit would have sent it, if the view takes the keys in its window, and the
+    /// key is not taken otherwise.
     fn take_key(&self) -> bool {
         #[cfg(target_os = "macos")]
         return self.keys.get() && view::pass_key(&self.parent);
@@ -1267,8 +1264,7 @@ impl<S: 'static> EditorWindow<S> {
         self.push(egui::Event::PointerMoved(position));
     }
 
-    /// Passes a key to egui: in the host's view only to the widget with the keyboard focus, if there is one, or while
-    /// the editor takes the keys, and otherwise to the host.
+    /// Passes a key to egui, or in the host's view to the host, as `Frame::take_keys` says.
     fn on_key(&self, event: KeyboardEvent) -> EventStatus {
         // Esc closes the popups, from the deepest, which has the keys.
         if matches!(self.kind, Kind::Popup { .. })

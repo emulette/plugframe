@@ -391,15 +391,11 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// The largest size the editor can have on the screen it is on, in logical pixels: from the top left corner of the
     /// window around the editor (a host's window, or a window of the editor's own, with its title bar) to the right and
     /// bottom edges of the screen's work area, without the menu bar, the Dock or the taskbar, less what that window
-    /// takes around the editor; `None` while the window is on no screen. A host's window smaller than the editor, as
-    /// REAPER's opens before it grows around it, or as the user makes it, cutting the editor, takes around it its frame
-    /// and title bar and what the host shows above the editor and to its left. The room a host's window leaves on both
-    /// sides of an editor narrower than its least width, as Pro Tools' does, is the editor's to grow into, and so is
-    /// all of a host's window left larger than the editor, with more room on the editor's right than on its left, as an
-    /// AU host's window stays as the editor shrinks. A window partly off the work area counts as moved onto it, so a
-    /// window on the screen has room for at least the editor's size. It is new in the frame after the window moves. A
-    /// size larger than this goes off the screen in some hosts and is refused by others: an editor fits the size it
-    /// asks for in it, as it opens and as it zooms.
+    /// takes around the editor, its frame, its title bar and a host's toolbar; `None` while the window is on no screen.
+    /// Room a host's window leaves beside the editor is the editor's to grow into, and a window partly off the work
+    /// area counts as moved onto it. It is new in the frame after the window moves. A size larger than this goes off
+    /// the screen in some hosts and is refused by others: an editor fits the size it asks for in it, as it opens and as
+    /// it zooms.
     pub fn fit_size(&self) -> Option<Vec2> {
         self.fit
     }
@@ -517,13 +513,13 @@ impl<'a, S: 'static> Frame<'a, S> {
         self.closing.push(title.into());
     }
 
-    /// Opens a popup `size` points large beside `anchor`, a rectangle in points of this frame's window, once the frame is
-    /// drawn: a window with no frame of its own, outside the editor's, so it is not cut to the editor, that `update`
+    /// Opens a popup `size` points large beside `anchor`, a rectangle in points of this frame's window, once the frame
+    /// is drawn: a window with no frame of its own, outside the editor's, so it is not cut to the editor, that `update`
     /// lays out with the editor's state, as a menu drawn with egui. From the editor, under the anchor, as a button's
     /// menu, or over it where the screen has no room below and more above; from a popup, as its child, to the right of
     /// the anchor, its row, or to its left where the screen has no room on the right. It stays on the screen the anchor
-    /// is on (on macOS, the screen the editor's window is on, where AppKit keeps a window's child windows), smaller than
-    /// asked where the screen is smaller, the update then scrolling what does not fit, and draws at the editor's zoom.
+    /// is on, or on macOS the editor's window, smaller than asked where the screen is smaller, the update then
+    /// scrolling what does not fit, and draws at the editor's zoom.
     ///
     /// The popups an editor opens are a chain, each but the first opened by the one before. A popup opened from the
     /// editor closes those open, and one opened from a popup closes that popup's child and those under it, as when the
@@ -628,13 +624,17 @@ impl<'a, S: 'static> Frame<'a, S> {
         })));
     }
 
-    /// Has the editor take the keys in a host's view until the next frame, as it does while a widget of it has the
-    /// keyboard focus, a field typed in or a slider dragged:
-    /// Esc to close a panel it draws over itself, or keys of its own. Keys go to the host otherwise, so that its
-    /// shortcuts (the space bar) reach it with the editor open. An editor asks in each frame it takes them in, and only
-    /// while it must: the host's shortcuts do not reach the host meanwhile. On Windows the editor's view takes the
-    /// keyboard from the host's window as the editor starts asking, and gives it back as it stops; a click in the
-    /// host's window takes it back meanwhile. A window of the editor's own, or beside it, gives egui every key.
+    /// Has the editor take the keys in a host's view until the next frame: Esc to close a panel it draws over itself,
+    /// or keys of its own.
+    ///
+    /// In a host's view the keys go to the host, so that its shortcuts (the space bar) reach it with the editor open,
+    /// except while a widget of the editor has the keyboard focus, or in the frames that call this: then they go to
+    /// egui. A field has the focus while it is typed in, a slider while it is dragged, and a widget Tab moved the focus
+    /// to until it moves on. An editor asks in each frame it takes the keys in, and only while it must: the host's
+    /// shortcuts do not reach the host meanwhile. On Windows the editor's view takes the keyboard from the host's
+    /// window as the editor starts asking, and gives it back as it stops; a click in the host's window takes it back
+    /// meanwhile. A window of the editor's own, or beside it, gives egui every key, on macOS those the app's menus do
+    /// not take.
     pub fn take_keys(&mut self) {
         self.keys = true;
     }

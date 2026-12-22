@@ -2,7 +2,8 @@
 //! of popups under it, each opened by the one before. The window that opened the root keeps the group, which closes as
 //! a whole when that window closes, hides, moves or zooms, when the keys go to a window outside it, and on a click
 //! outside it; a popup closes itself, once its own handlers are done, when the group asks. The windows a popup opens
-//! beside it are that window's, and outlive the group.
+//! beside it are that window's, and outlive the group. On macOS a popup stays on the screen the editor's window is on,
+//! where AppKit keeps a window's child windows.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

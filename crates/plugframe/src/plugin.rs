@@ -1,5 +1,19 @@
 //! What a plugin implements: its description, the processor the host's audio thread runs, its latency and tail, and
 //! the state it keeps beside its parameters.
+//!
+//! What hosts do that the contracts here come from:
+//!
+//! - **Key.** A VST3 host turns the bus of a key that is not routed off, and Pro Tools gives none, while a CLAP host
+//!   that does not turn the port off, and an AU host that keeps the element connected, give silence.
+//! - **AudioSuite.** Pro Tools renders on its main thread. With handles, it takes an output longer than the selection
+//!   as longer handles, and a clip that started ahead of the selection would slip: `Plugin::head` is used without them
+//!   alone.
+//! - **Track.** Most hosts tell the track after they restore the state as they open a project; Pro Tools tells it
+//!   before, and as it duplicates a track first tells a passing name, the duplicate's own coming after the restore.
+//! - **Off the main thread.** Pro Tools restores an AAX plugin off the main thread as it opens a session, inserts the
+//!   plugin and duplicates its track.
+//! - **Offline edits.** Cubase and Nuendo set the I/O mode to offline processing for Direct Offline Processing alone;
+//!   their Export, Render in Place and Freeze process offline without it.
 
 use std::error::Error;
 
@@ -71,11 +85,9 @@ pub struct Setup {
     /// What the instance is to its host, as `Plugin::set_role` learned it: `Role::Insert` unless Pro Tools made it as
     /// its AudioSuite plugin.
     pub role: Role,
-    /// Whether the host processes with the instance offline as an edit, as Cubase's and Nuendo's Direct Offline
-    /// Processing does a clip, both with the instance whose editor auditions the edit and with the one that applies it:
-    /// a VST3 host that set the instance's I/O mode to offline processing before setting processing up. Always `false`
-    /// in CLAP, AU and AAX, and in a VST3 host that does not set the I/O mode, as for Cubase's Export, Render in Place
-    /// and Freeze, which process offline too.
+    /// Whether the host processes with the instance offline as an edit, as Cubase's Direct Offline Processing does a
+    /// clip, both with the instance whose editor auditions the edit and with the one that applies it. Only a VST3 host
+    /// says so, by its I/O mode, and not for a bounce or an export; always `false` in CLAP, AU and AAX.
     pub offline_edit: bool,
 }
 
@@ -119,8 +131,8 @@ pub type PluginError = Box<dyn Error + Send + Sync>;
 /// takes and sends them without audio.
 ///
 /// One value of the type is one instance. The host's threads share it: the main thread describes and saves it and makes
-/// its processor, which the audio thread runs, and a host restores it on the main thread or another one: Pro Tools
-/// restores an AAX plugin off the main thread as it opens a session, inserts it and duplicates its track.
+/// its processor, which the audio thread runs, and a host restores it on the main thread or, as Pro Tools does,
+/// another one.
 pub trait Plugin: Send + Sync + Sized + 'static {
     /// The plugin's name, as hosts list it.
     const NAME: &'static str;
@@ -166,8 +178,7 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// beside the main input, as a ducker's or a keyed gate's. Its layout is the host's choice, mono, stereo or one of
     /// `LAYOUTS` (of `BUSES`' inputs and outputs, for a plugin that lists them), whatever the main input's, and
     /// `Setup::key` gives it: Pro Tools gives a mono key alone. Whether a key that is not routed reaches the processor
-    /// as none or as silence is the host's: a VST3 host turns the bus off and Pro Tools gives none, while a CLAP host
-    /// that does not turn the port off, and an AU host that keeps the element connected, give silence. Not by default.
+    /// as none or as silence is the host's. Not by default.
     const SIDECHAIN: bool = false;
     /// The plugin's auxiliary inputs, beyond its main input and its key: signals it takes beside them, as a mixer's
     /// returns, each of its own fixed layout, the only one VST3 and CLAP hosts get for it, and the one the processor gets
@@ -306,11 +317,11 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// default; plugframe takes at most the latency.
     ///
     /// Only an AAX AudioSuite render uses it: the clip it renders starts that far ahead of the selection, so that the
-    /// sound ahead of the clip's first sample is kept, as an insert plays it. Only a processing plugin rendering without
-    /// handles (the manifest's `disable-handles = true`) and the analysis plugin, which takes the longest head of its
-    /// layouts, start ahead: with handles, Pro Tools takes a longer output as longer handles and the clip slips, so the
-    /// head is left out. The clip rendered covers that much of the end of a clip just before it, and starts before the
-    /// session does for a selection at its start. Like the tail, it is asked before processing is set up for the clip.
+    /// sound ahead of the clip's first sample is kept, as an insert plays it. Only a processing plugin rendering
+    /// without handles (the manifest's `disable-handles = true`) and the analysis plugin, which takes the longest head
+    /// of its layouts, start ahead. The clip rendered covers that much of the end of a clip just before it, and starts
+    /// before the session does for a selection at its start. Like the tail, it is asked before processing is set up for
+    /// the clip.
     fn head(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
         0
     }
@@ -346,10 +357,8 @@ pub trait Plugin: Send + Sync + Sized + 'static {
 
     /// Tells the instance the track the host has it on, on the host's main thread, each time the host tells it: CLAP
     /// hosts as the instance is set up, and hosts of every format as the track changes. The same track may be
-    /// told again, and a host that tells nothing of the track either gives an empty `Track` or never calls it. Most
-    /// hosts tell it after `restore` as they open a project; Pro Tools tells an AAX instance before, so `restore` there
-    /// knows the track's name, though as it duplicates a track the name it tells first is a passing one, the duplicate's
-    /// own coming after the restore. Nothing by default.
+    /// told again, and a host that tells nothing of the track either gives an empty `Track` or never calls it. It comes
+    /// before or after `restore`, as the host has it. Nothing by default.
     fn set_track(&self, _track: &Track) {}
 
     /// Tells the instance the host it runs in (`Host`), on the host's main thread, once its format tells it: a VST3
