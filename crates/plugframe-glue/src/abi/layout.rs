@@ -1,34 +1,12 @@
-//! Speaker layouts across the C ABI: each as a number, and as an AU names it, by the channel layout tags an AU offers
-//! for it and the labels of its channels. An AU element's channels come in the order its layout's tag gives them, which for
-//! most tags of 7.0 and wider layouts is not plugframe's: the glue reorders them as the tag's labels say.
+//! Speaker layouts across the C ABI: each as a number, as an AU names it, by the channel layout tags an AU offers for it
+//! and the labels of its channels, and as an AAX stem format. An AU element's channels come in the order its layout's tag
+//! gives them, which for most tags of 7.0 and wider layouts is not plugframe's, and a stem's in Pro Tools' film order,
+//! centre after left: the glue reorders them as the labels and the stem's speakers say.
 
 use std::slice;
 
 use plugframe::wrapper::MAX_CHANNELS;
-use plugframe::{Buses, Layout, panics};
-
-/// Each layout, by its number across the C ABI.
-const LAYOUTS: [Layout; 19] = [
-    Layout::Mono,
-    Layout::Stereo,
-    Layout::Lcr,
-    Layout::Quad,
-    Layout::Surround50,
-    Layout::Surround51,
-    Layout::Surround70,
-    Layout::Surround71,
-    Layout::Surround512,
-    Layout::Surround514,
-    Layout::Surround712,
-    Layout::Surround714,
-    Layout::Surround916,
-    Layout::Surround702,
-    Layout::Surround716,
-    Layout::Ambisonics1,
-    Layout::Ambisonics2,
-    Layout::Ambisonics3,
-    Layout::Ambisonics4,
-];
+use plugframe::{Buses, Layout, Speaker, panics};
 
 /// No layout, where the C ABI takes or gives a layout's number.
 pub const PF_LAYOUT_NONE: u32 = u32::MAX;
@@ -37,13 +15,23 @@ pub const PF_LAYOUT_NONE: u32 = u32::MAX;
 pub(crate) fn number(layout: Layout) -> u32 {
     LAYOUTS
         .iter()
-        .position(|&each| each == layout)
+        .position(|named| named.layout == layout)
         .map_or(PF_LAYOUT_NONE, |index| index as u32)
 }
 
 /// The layout numbered `number` across the C ABI; `None` for `PF_LAYOUT_NONE` or a number of none.
 pub(crate) fn layout(number: u32) -> Option<Layout> {
-    LAYOUTS.get(number as usize).copied()
+    named(number).map(|named| named.layout)
+}
+
+/// The names of the layout numbered `number`; `None` as `layout` gives it.
+pub(super) fn named(number: u32) -> Option<&'static Named> {
+    LAYOUTS.get(number as usize)
+}
+
+/// The names of the layout whose AAX stem format is `stem`; `None` for a stem of no layout.
+pub(super) fn of_stem(stem: u32) -> Option<&'static Named> {
+    LAYOUTS.iter().find(|named| named.stem == stem)
 }
 
 /// Writes the numbers of `layouts`, up to `capacity`, to `numbers`, and gives how many there are.
@@ -130,54 +118,91 @@ const fn tag(number: u32, channels: u32) -> u32 {
     (number << 16) | channels
 }
 
-/// A layout as an AU names it.
-struct Au {
-    layout: Layout,
-    /// The label of each of its channels, in plugframe's order. A layout with side surrounds has plugframe's Ls Rs, the
-    /// rears, as AU's rear surrounds, and its Lss Rss, the sides, as AU's left and right surrounds.
-    labels: &'static [u32],
-    /// The tags an AU offers for it: those Logic and plughost set.
-    tags: &'static [u32],
+/// The SDK's `AAX_STEM_FORMAT(index, channels)`.
+pub(super) const fn stem_format(index: u32, channels: u32) -> u32 {
+    index << 16 | channels
 }
 
-const AU: [Au; 19] = [
-    Au {
+use Speaker::{
+    Center as C, Left as L, Lfe, Mono as M, Right as R, SideLeft as Lss, SideRight as Rss,
+    SurroundLeft as Ls, SurroundRight as Rs, TopFrontLeft as Ltf, TopFrontRight as Rtf,
+    TopMiddleLeft as Ltm, TopMiddleRight as Rtm, TopRearLeft as Ltr, TopRearRight as Rtr,
+    WideLeft as Lw, WideRight as Rw,
+};
+
+/// The ambisonic components of the fourth order, in ACN order, a stem's order; a lower order's are the first of them.
+const ACN: &[Speaker] = Layout::Ambisonics4.speakers();
+
+/// A layout as the formats whose glue is C++ name it.
+pub(super) struct Named {
+    pub(super) layout: Layout,
+    /// AU's label of each of its channels, in plugframe's order. A layout with side surrounds has plugframe's Ls Rs, the
+    /// rears, as AU's rear surrounds, and its Lss Rss, the sides, as AU's left and right surrounds.
+    au_labels: &'static [u32],
+    /// The tags an AU offers for it: those Logic and plughost set.
+    au_tags: &'static [u32],
+    /// Its AAX stem format, the SDK's `AAX_EStemFormat`.
+    pub(super) stem: u32,
+    /// Its speakers in the stem's order, which the format's comment in the SDK gives. The 7.x stems' Lsr and Rsr are
+    /// plugframe's Ls and Rs, and their Lss and Rss its sides; 7.1.2's and 7.0.2's Lts and Rts are its Ltm and Rtm.
+    pub(super) stem_speakers: &'static [Speaker],
+}
+
+/// Each layout, by its number across the C ABI, as an AU and as AAX name it.
+const LAYOUTS: [Named; 19] = [
+    Named {
         layout: Layout::Mono,
-        labels: &[MONO],
-        tags: &[tag(100, 1)],
+        au_labels: &[MONO],
+        au_tags: &[tag(100, 1)],
+        stem: stem_format(0, 1),
+        stem_speakers: &[M],
     },
-    Au {
+    Named {
         layout: Layout::Stereo,
-        labels: &[LEFT, RIGHT],
-        tags: &[tag(101, 2)],
+        au_labels: &[LEFT, RIGHT],
+        au_tags: &[tag(101, 2)],
+        stem: stem_format(1, 2),
+        stem_speakers: &[L, R],
     },
-    Au {
+    Named {
         layout: Layout::Lcr,
-        labels: &[LEFT, RIGHT, CENTER],
+        au_labels: &[LEFT, RIGHT, CENTER],
         // MPEG_3_0_A
-        tags: &[tag(113, 3)],
+        au_tags: &[tag(113, 3)],
+        // LCR
+        stem: stem_format(2, 3),
+        stem_speakers: &[L, C, R],
     },
-    Au {
+    Named {
         layout: Layout::Quad,
-        labels: &[LEFT, RIGHT, LEFT_SURROUND, RIGHT_SURROUND],
+        au_labels: &[LEFT, RIGHT, LEFT_SURROUND, RIGHT_SURROUND],
         // Quadraphonic
-        tags: &[tag(108, 4)],
+        au_tags: &[tag(108, 4)],
+        // Quad
+        stem: stem_format(4, 4),
+        stem_speakers: &[L, R, Ls, Rs],
     },
-    Au {
+    Named {
         layout: Layout::Surround50,
-        labels: &[LEFT, RIGHT, CENTER, LEFT_SURROUND, RIGHT_SURROUND],
+        au_labels: &[LEFT, RIGHT, CENTER, LEFT_SURROUND, RIGHT_SURROUND],
         // MPEG_5_0_A
-        tags: &[tag(117, 5)],
+        au_tags: &[tag(117, 5)],
+        // 5_0
+        stem: stem_format(5, 5),
+        stem_speakers: &[L, C, R, Ls, Rs],
     },
-    Au {
+    Named {
         layout: Layout::Surround51,
-        labels: &[LEFT, RIGHT, CENTER, LFE, LEFT_SURROUND, RIGHT_SURROUND],
+        au_labels: &[LEFT, RIGHT, CENTER, LFE, LEFT_SURROUND, RIGHT_SURROUND],
         // MPEG_5_1_A, which is WAVE_5_1_A too
-        tags: &[tag(121, 6)],
+        au_tags: &[tag(121, 6)],
+        // 5_1
+        stem: stem_format(6, 6),
+        stem_speakers: &[L, C, R, Ls, Rs, Lfe],
     },
-    Au {
+    Named {
         layout: Layout::Surround70,
-        labels: &[
+        au_labels: &[
             LEFT,
             RIGHT,
             CENTER,
@@ -187,11 +212,14 @@ const AU: [Au; 19] = [
             RIGHT_SURROUND,
         ],
         // AudioUnit_7_0
-        tags: &[tag(140, 7)],
+        au_tags: &[tag(140, 7)],
+        // 7_0_DTS
+        stem: stem_format(11, 7),
+        stem_speakers: &[L, C, R, Lss, Rss, Ls, Rs],
     },
-    Au {
+    Named {
         layout: Layout::Surround71,
-        labels: &[
+        au_labels: &[
             LEFT,
             RIGHT,
             CENTER,
@@ -202,11 +230,14 @@ const AU: [Au; 19] = [
             RIGHT_SURROUND,
         ],
         // MPEG_7_1_C, as Logic sets it, and WAVE_7_1, as plughost does
-        tags: &[tag(128, 8), tag(189, 8)],
+        au_tags: &[tag(128, 8), tag(189, 8)],
+        // 7_1_DTS
+        stem: stem_format(12, 8),
+        stem_speakers: &[L, C, R, Lss, Rss, Ls, Rs, Lfe],
     },
-    Au {
+    Named {
         layout: Layout::Surround512,
-        labels: &[
+        au_labels: &[
             LEFT,
             RIGHT,
             CENTER,
@@ -217,11 +248,14 @@ const AU: [Au; 19] = [
             RIGHT_TOP_MIDDLE,
         ],
         // Atmos_5_1_2
-        tags: &[tag(194, 8)],
+        au_tags: &[tag(194, 8)],
+        // 5_1_2
+        stem: stem_format(22, 8),
+        stem_speakers: &[L, C, R, Ls, Rs, Lfe, Ltm, Rtm],
     },
-    Au {
+    Named {
         layout: Layout::Surround514,
-        labels: &[
+        au_labels: &[
             LEFT,
             RIGHT,
             CENTER,
@@ -234,11 +268,14 @@ const AU: [Au; 19] = [
             RIGHT_TOP_REAR,
         ],
         // Atmos_5_1_4
-        tags: &[tag(195, 10)],
+        au_tags: &[tag(195, 10)],
+        // 5_1_4
+        stem: stem_format(24, 10),
+        stem_speakers: &[L, C, R, Ls, Rs, Lfe, Ltf, Rtf, Ltr, Rtr],
     },
-    Au {
+    Named {
         layout: Layout::Surround712,
-        labels: &[
+        au_labels: &[
             LEFT,
             RIGHT,
             CENTER,
@@ -251,11 +288,14 @@ const AU: [Au; 19] = [
             RIGHT_TOP_MIDDLE,
         ],
         // Atmos_7_1_2
-        tags: &[tag(196, 10)],
+        au_tags: &[tag(196, 10)],
+        // 7_1_2
+        stem: stem_format(13, 10),
+        stem_speakers: &[L, C, R, Lss, Rss, Ls, Rs, Lfe, Ltm, Rtm],
     },
-    Au {
+    Named {
         layout: Layout::Surround714,
-        labels: &[
+        au_labels: &[
             LEFT,
             RIGHT,
             CENTER,
@@ -270,11 +310,14 @@ const AU: [Au; 19] = [
             RIGHT_TOP_REAR,
         ],
         // Atmos_7_1_4
-        tags: &[tag(192, 12)],
+        au_tags: &[tag(192, 12)],
+        // 7_1_4
+        stem: stem_format(26, 12),
+        stem_speakers: &[L, C, R, Lss, Rss, Ls, Rs, Lfe, Ltf, Rtf, Ltr, Rtr],
     },
-    Au {
+    Named {
         layout: Layout::Surround916,
-        labels: &[
+        au_labels: &[
             LEFT,
             RIGHT,
             CENTER,
@@ -293,12 +336,16 @@ const AU: [Au; 19] = [
             RIGHT_WIDE,
         ],
         // Atmos_9_1_6
-        tags: &[tag(193, 16)],
+        au_tags: &[tag(193, 16)],
+        // 9_1_6
+        stem: stem_format(30, 16),
+        stem_speakers: &[
+            L, C, R, Lw, Rw, Lss, Rss, Ls, Rs, Lfe, Ltf, Rtf, Ltm, Rtm, Ltr, Rtr,
+        ],
     },
-    // AU has no tag for 7.0.2: a host gives it as nine channels without one.
-    Au {
+    Named {
         layout: Layout::Surround702,
-        labels: &[
+        au_labels: &[
             LEFT,
             RIGHT,
             CENTER,
@@ -309,11 +356,15 @@ const AU: [Au; 19] = [
             LEFT_TOP_MIDDLE,
             RIGHT_TOP_MIDDLE,
         ],
-        tags: &[],
+        // AU has no tag for 7.0.2: a host gives it as nine channels without one.
+        au_tags: &[],
+        // 7_0_2
+        stem: stem_format(20, 9),
+        stem_speakers: &[L, C, R, Lss, Rss, Ls, Rs, Ltm, Rtm],
     },
-    Au {
+    Named {
         layout: Layout::Surround716,
-        labels: &[
+        au_labels: &[
             LEFT,
             RIGHT,
             CENTER,
@@ -330,45 +381,61 @@ const AU: [Au; 19] = [
             RIGHT_TOP_MIDDLE,
         ],
         // Logic_Atmos_7_1_6
-        tags: &[tag(203, 14)],
+        au_tags: &[tag(203, 14)],
+        // 7_1_6
+        stem: stem_format(36, 14),
+        stem_speakers: &[L, C, R, Lss, Rss, Ls, Rs, Lfe, Ltf, Rtf, Ltm, Rtm, Ltr, Rtr],
     },
-    Au {
+    Named {
         layout: Layout::Ambisonics1,
-        labels: &hoa::<4>(),
+        au_labels: &hoa::<4>(),
         // HOA_ACN_SN3D
-        tags: &[tag(190, 4)],
+        au_tags: &[tag(190, 4)],
+        // Ambi_1_ACN
+        stem: stem_format(14, 4),
+        stem_speakers: ACN.split_at(4).0,
     },
-    Au {
+    Named {
         layout: Layout::Ambisonics2,
-        labels: &hoa::<9>(),
+        au_labels: &hoa::<9>(),
         // HOA_ACN_SN3D
-        tags: &[tag(190, 9)],
+        au_tags: &[tag(190, 9)],
+        // Ambi_2_ACN
+        stem: stem_format(18, 9),
+        stem_speakers: ACN.split_at(9).0,
     },
-    Au {
+    Named {
         layout: Layout::Ambisonics3,
-        labels: &hoa::<16>(),
+        au_labels: &hoa::<16>(),
         // HOA_ACN_SN3D
-        tags: &[tag(190, 16)],
+        au_tags: &[tag(190, 16)],
+        // Ambi_3_ACN
+        stem: stem_format(19, 16),
+        stem_speakers: ACN.split_at(16).0,
     },
-    Au {
+    Named {
         layout: Layout::Ambisonics4,
-        labels: &hoa::<25>(),
+        au_labels: &hoa::<25>(),
         // HOA_ACN_SN3D
-        tags: &[tag(190, 25)],
+        au_tags: &[tag(190, 25)],
+        // Ambi_4_ACN
+        stem: stem_format(31, 25),
+        stem_speakers: ACN,
     },
 ];
 
 /// The layout whose channels have `labels`, in any order, and for each of its channels in plugframe's order, the index
 /// of its label in `labels`; `None` for labels no layout has.
 fn au_layout(labels: &[u32]) -> Option<(Layout, [usize; MAX_CHANNELS])> {
-    let au = AU.iter().find(|au| {
-        au.labels.len() == labels.len() && au.labels.iter().all(|label| labels.contains(label))
+    let named = LAYOUTS.iter().find(|named| {
+        let ours = named.au_labels;
+        ours.len() == labels.len() && ours.iter().all(|label| labels.contains(label))
     })?;
     let mut order = [0; MAX_CHANNELS];
-    for (channel, label) in au.labels.iter().enumerate() {
+    for (channel, label) in named.au_labels.iter().enumerate() {
         order[channel] = labels.iter().position(|each| each == label)?;
     }
-    Some((au.layout, order))
+    Some((named.layout, order))
 }
 
 /// Writes the channel layout tags an AU offers for the layout numbered `layout`, up to `capacity`, to `tags`, and gives
@@ -380,18 +447,16 @@ fn au_layout(labels: &[u32]) -> Option<(Layout, [usize; MAX_CHANNELS])> {
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub unsafe extern "C" fn plugframe_au_tags(layout: u32, tags: *mut u32, capacity: u32) -> u32 {
     panics::caught(0, || {
-        let Some(au) =
-            self::layout(layout).and_then(|layout| AU.iter().find(|au| au.layout == layout))
-        else {
+        let Some(named) = named(layout) else {
             return 0;
         };
         if !tags.is_null() {
-            for (index, &tag) in au.tags.iter().take(capacity as usize).enumerate() {
+            for (index, &tag) in named.au_tags.iter().take(capacity as usize).enumerate() {
                 // SAFETY: the caller passes `capacity` tags, and `index` is below it.
                 unsafe { *tags.add(index) = tag };
             }
         }
-        au.tags.len() as u32
+        named.au_tags.len() as u32
     })
 }
 
@@ -427,24 +492,27 @@ pub unsafe extern "C" fn plugframe_au_layout(
 
 #[cfg(test)]
 mod tests {
-    use plugframe::Speaker;
-
     use super::*;
 
     #[test]
-    fn each_layout_has_a_number_and_an_au_naming_of_its_channels() {
-        for (index, layout) in LAYOUTS.into_iter().enumerate() {
+    fn each_layout_has_a_number_and_tags_and_a_stem_of_its_channels() {
+        for (index, named) in LAYOUTS.iter().enumerate() {
+            let layout = named.layout;
             assert_eq!(number(layout), index as u32);
             assert_eq!(self::layout(index as u32), Some(layout));
-            let au = &AU[index];
-            assert_eq!(au.layout, layout);
-            assert_eq!(au.labels.len(), layout.channels(), "{layout:?}");
             assert!(
-                au.tags
+                named
+                    .au_tags
                     .iter()
-                    .all(|tag| tag & 0xFFFF == layout.channels() as u32),
+                    .chain([&named.stem])
+                    .all(|name| name & 0xFFFF == layout.channels() as u32),
                 "{layout:?}"
             );
+            let mut speakers = named.stem_speakers.to_vec();
+            let mut theirs = layout.speakers().to_vec();
+            speakers.sort_by_key(|speaker| *speaker as usize);
+            theirs.sort_by_key(|speaker| *speaker as usize);
+            assert_eq!(speakers, theirs, "{layout:?}");
         }
         assert_eq!(self::layout(PF_LAYOUT_NONE), None);
         assert_eq!(plugframe_layout_channels(PF_LAYOUT_NONE), 0);
@@ -480,15 +548,15 @@ mod tests {
 
     #[test]
     fn each_layout_s_labels_are_its_speakers() {
-        for au in &AU {
-            let sides = au.layout.speakers().contains(&Speaker::SideLeft);
-            let labels: Vec<_> = au
+        for named in &LAYOUTS {
+            let sides = named.layout.speakers().contains(&Speaker::SideLeft);
+            let labels: Vec<_> = named
                 .layout
                 .speakers()
                 .iter()
                 .map(|&speaker| label(speaker, sides))
                 .collect();
-            assert_eq!(au.labels, labels, "{:?}", au.layout);
+            assert_eq!(named.au_labels, labels, "{:?}", named.layout);
         }
     }
 
@@ -514,7 +582,7 @@ mod tests {
             ),
         ];
         for (layout, native) in tags {
-            let ours = &AU[number(layout) as usize].labels;
+            let ours = LAYOUTS[number(layout) as usize].au_labels;
             let labels: Vec<_> = native.iter().map(|&channel| ours[channel]).collect();
             let (found, order) = au_layout(&labels).expect("the labels name a layout");
             assert_eq!(found, layout);
