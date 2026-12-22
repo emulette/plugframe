@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 #[cfg(any(target_os = "macos", test))]
 use plugframe::Parameters;
-use plugframe::{HostEdits, OpenEditor, ParentWindow, panics};
+use plugframe::{HostEdits, MousePhase, OpenEditor, ParentWindow, panics};
 
 use super::plugin::{PfEdits, PfPlugin};
 
@@ -27,20 +27,33 @@ pub struct PfSize {
     pub height: f64,
 }
 
-/// How the editor asks the glue for a new size: `resize` is called with `context` and the size, and returns whether
-/// the host took it.
+/// What the glue does for an open editor, each called with `context`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct PfResizer {
-    /// What `resize` is called with.
+pub struct PfEditorHost {
+    /// What each function is called with.
     pub context: *mut c_void,
     /// Asks the host for the size; whether it took it.
     pub resize: extern "C" fn(context: *mut c_void, size: PfSize) -> bool,
+    /// Offers the host the mouse on the control of the parameter at `index`, the host bypass's being the plugin's
+    /// parameter count: `phase` is one of `PF_MOUSE_*`, `secondary` with the secondary button; whether the host took it.
+    pub mouse: extern "C" fn(context: *mut c_void, index: u32, phase: u32, secondary: bool) -> bool,
 }
+
+/// A press.
+const PF_MOUSE_PRESS: u32 = 0;
+/// A move since a press the host took.
+const PF_MOUSE_DRAG: u32 = 1;
+/// The release of a press the host took.
+const PF_MOUSE_RELEASE: u32 = 2;
 
 // The C header asserts the same layouts, so that a field changed on one side only stops the build.
 const _: () = assert!(size_of::<PfSize>() == 16 && offset_of!(PfSize, height) == 8);
-const _: () = assert!(size_of::<PfResizer>() == 16 && offset_of!(PfResizer, resize) == 8);
+const _: () = assert!(
+    size_of::<PfEditorHost>() == 24
+        && offset_of!(PfEditorHost, resize) == 8
+        && offset_of!(PfEditorHost, mouse) == 16
+);
 
 /// An open editor's window, as the glue holds it; the editor stays with the instance.
 pub struct PfEditor {
@@ -81,19 +94,19 @@ pub(super) unsafe extern "C" fn plugframe_editor_size(plugin: *const PfPlugin) -
     })
 }
 
-/// Opens the plugin's editor in the host's view `parent`; it asks for new sizes through `resizer`. The editor, for the
+/// Opens the plugin's editor in the host's view `parent`; it reaches the glue's host through `host`. The editor, for the
 /// glue to close with `plugframe_editor_close`, or null for a plugin without one or one that did not open.
 ///
 /// # Safety
 ///
 /// Called on the main thread. `plugin` is a live instance from `plugframe_new` that outlives the editor; `parent` is an
-/// `NSView` on macOS, an `HWND` on Windows, that outlives the editor; `resizer` may be called, on the window's thread,
+/// `NSView` on macOS, an `HWND` on Windows, that outlives the editor; `host` may be called, on the window's thread,
 /// until the editor is closed.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub(super) unsafe extern "C" fn plugframe_editor_open(
     plugin: *const PfPlugin,
     parent: *mut c_void,
-    resizer: PfResizer,
+    host: PfEditorHost,
 ) -> *mut PfEditor {
     panics::caught(ptr::null_mut(), || {
         let Some(parent) = NonNull::new(parent) else {
@@ -103,7 +116,7 @@ pub(super) unsafe extern "C" fn plugframe_editor_open(
         let plugin = unsafe { &*plugin };
         let host = Rc::new(GlueHost {
             edits: Rc::clone(&plugin.edits),
-            resizer: Some(resizer),
+            editor: Some(host),
             opening: Rc::clone(&plugin.opening),
         });
         let context = plugin.glued().editor_context(host);
@@ -154,7 +167,7 @@ pub(super) unsafe extern "C" fn plugframe_host_connected(plugin: *const PfPlugin
         let plugin = unsafe { &*plugin };
         let host = Rc::new(GlueHost {
             edits: Rc::clone(&plugin.edits),
-            resizer: None,
+            editor: None,
             opening: Rc::default(),
         });
         plugin.glued().host_context(host);
@@ -178,7 +191,7 @@ pub(super) unsafe extern "C" fn plugframe_take_edits(plugin: *const PfPlugin) {
         }
         plugin.glued().take_edits(&GlueHost {
             edits: Rc::clone(&plugin.edits),
-            resizer: None,
+            editor: None,
             opening: Rc::default(),
         });
     });
@@ -255,7 +268,7 @@ impl HostEdits for Gathered {
 /// resizing.
 struct GlueHost {
     edits: Rc<Cell<Option<PfEdits>>>,
-    resizer: Option<PfResizer>,
+    editor: Option<PfEditorHost>,
     /// The instance's size of its editor while it opens (`PfPlugin::opening`).
     opening: Rc<Cell<Option<(f64, f64)>>>,
 }
@@ -280,7 +293,7 @@ impl HostEdits for GlueHost {
     }
 
     fn resize(&self, width: f64, height: f64) -> bool {
-        let Some(resizer) = self.resizer else {
+        let Some(editor) = self.editor else {
             return false;
         };
         // While the editor opens, the host may ask the glue's view for its size within the request, which the AAX glue's
@@ -289,7 +302,7 @@ impl HostEdits for GlueHost {
         if before.is_some() {
             self.opening.set(Some((width, height)));
         }
-        let resized = (resizer.resize)(resizer.context, PfSize { width, height });
+        let resized = (editor.resize)(editor.context, PfSize { width, height });
         if !resized {
             self.opening.set(before);
         }
@@ -302,6 +315,18 @@ impl HostEdits for GlueHost {
         {
             request(edits.context);
         }
+    }
+
+    fn mouse(&self, index: usize, phase: MousePhase, secondary: bool) -> bool {
+        let Some(editor) = self.editor else {
+            return false;
+        };
+        let phase = match phase {
+            MousePhase::Press => PF_MOUSE_PRESS,
+            MousePhase::Drag => PF_MOUSE_DRAG,
+            MousePhase::Release => PF_MOUSE_RELEASE,
+        };
+        (editor.mouse)(editor.context, index as u32, phase, secondary)
     }
 }
 
@@ -440,6 +465,7 @@ mod tests {
             context: EditorContext,
         ) -> Result<Box<dyn OpenEditor>, PluginError> {
             context.request_resize(600.0, 400.0);
+            CONTEXT.with(|kept| *kept.borrow_mut() = Some(context));
             Ok(Box::new(Shown))
         }
     }
@@ -500,23 +526,44 @@ mod tests {
         true
     }
 
+    /// Takes a press of the secondary button on the first parameter's control, as the AAX glue's host may, and nothing
+    /// else.
+    extern "C" fn take_secondary_presses(
+        _context: *mut c_void,
+        index: u32,
+        phase: u32,
+        secondary: bool,
+    ) -> bool {
+        index == 0 && phase == PF_MOUSE_PRESS && secondary
+    }
+
     #[test]
-    fn a_host_asking_for_the_editor_s_size_as_it_opens_and_resizes_is_given_the_size_asked_for() {
+    fn an_open_editor_reaches_the_glue_s_host_which_may_ask_for_its_size_as_it_resizes() {
         // SAFETY: the format is a nul-terminated string; the instance is freed below, after its editor is closed, and
         // the editor takes any parent.
         unsafe {
             let plugin = new::<Resizing>(c"test".as_ptr(), PF_KIND_EFFECT);
-            let resizer = PfResizer {
+            let host = PfEditorHost {
                 context: plugin.cast(),
                 resize: resize_asking_back,
+                mouse: take_secondary_presses,
             };
             let parent = NonNull::<c_void>::dangling().as_ptr();
-            let editor = plugframe_editor_open(plugin, parent, resizer);
+            let editor = plugframe_editor_open(plugin, parent, host);
             assert!(!editor.is_null());
+            let context = CONTEXT.take().expect("the editor opened with its context");
+            assert!(!context.offer_mouse(GAIN, MousePhase::Press, false));
+            assert!(context.offer_mouse(GAIN, MousePhase::Press, true));
+            assert!(!context.offer_mouse(GAIN, MousePhase::Release, true));
+            drop(context);
             plugframe_editor_close(editor);
             plugframe_free(plugin);
         }
-        assert_eq!(ASKED.get(), Some((600.0, 400.0)));
+        assert_eq!(
+            ASKED.get(),
+            Some((600.0, 400.0)),
+            "the size asked for, not the one before"
+        );
     }
 
     struct Remote;

@@ -14,6 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AU: a unit that takes or sends notes and MIDI does so in MIDI 2.0 event lists too, which bring system exclusive data at its frame, and in MIDI 1.0 for a host without them.
 - VST3: a host learns which parameter's control is under the pointer, as Cubase does for its AI Knob: of plugframe-ui's widgets on its own, of a widget the editor draws itself with `Frame::control`, and of an editor of another toolkit with `OpenEditor::parameter_at`.
 - VST3: a click of the secondary mouse button on a parameter's control opens the host's menu of the parameter, as for its automation, in the hosts that have one: on plugframe-ui's widgets and on a widget told of with `Frame::control`, unless the click opens a menu of the editor's own. An editor opens it itself with `EditorContext::open_host_menu`.
+- AAX: Pro Tools takes its own clicks on a parameter's control, of plugframe-ui's widgets and of those told of with `Frame::control`: ⌃⌥⌘-click opens the parameter's automation menu, and ⌃-right-click shows its automation in the Edit window. An editor of another toolkit offers it the mouse with `EditorContext::offer_mouse`.
 
 ### Fixed
 

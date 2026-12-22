@@ -23,6 +23,9 @@ const AAX_CTypeID cPF_GainReductionMeterID = 'PFgr';
 /// The plugin's other meters, each the first's id plus its index.
 const AAX_CTypeID cPF_FirstMeterID = 'PFm0';
 
+/// The longest text a parameter's value, name or id takes.
+constexpr size_t cPF_TextBytes = 256;
+
 /// The Rust instance of the data model parameters; null without the data model or its instance.
 inline const PfPlugin* PF_AAX_PluginOf(const AAX_IEffectParameters* parameters)
 {

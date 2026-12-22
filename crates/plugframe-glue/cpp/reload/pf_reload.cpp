@@ -153,7 +153,7 @@ struct PF_EditorHandle
 	PfImage* image;
 	PfEditor* inner;
 	void* parent;
-	PfResizer resizer;
+	PfEditorHost host;
 };
 
 /// What the glue holds for an instance.
@@ -606,10 +606,10 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 	for (PF_EditorHandle* editor : handle->editors)
 	{
 		editor->image = image;
-		editor->inner = image->plugframe_editor_open(inner, editor->parent, editor->resizer);
+		editor->inner = image->plugframe_editor_open(inner, editor->parent, editor->host);
 		const PfSize size = image->plugframe_editor_size(inner);
 		if (editor->inner)
-			editor->resizer.resize(editor->resizer.context, size);
+			editor->host.resize(editor->host.context, size);
 	}
 	for (void* view : handle->views)
 		if (gAttachView)
@@ -847,19 +847,19 @@ void plugframe_timer_stop(PfTimer* timer)
 	delete own;
 }
 
-PfEditor* plugframe_editor_open(const PfPlugin* plugin, void* parent, PfResizer resizer)
+PfEditor* plugframe_editor_open(const PfPlugin* plugin, void* parent, PfEditorHost host)
 {
 	PfEditor* inner = nullptr;
 	PfImage* image = nullptr;
 	{
 		const PF_Guard guard(plugin);
 		image = guard.image;
-		inner = guard.image->plugframe_editor_open(guard.inner, parent, resizer);
+		inner = guard.image->plugframe_editor_open(guard.inner, parent, host);
 	}
 	if (!inner)
 		return nullptr;
 	PF_Handle* const handle = HandleOf(plugin);
-	auto* editor = new PF_EditorHandle{ handle, image, inner, parent, resizer };
+	auto* editor = new PF_EditorHandle{ handle, image, inner, parent, host };
 	const std::lock_guard<std::mutex> lock(gHandlesLock);
 	handle->editors.push_back(editor);
 	return reinterpret_cast<PfEditor*>(editor);

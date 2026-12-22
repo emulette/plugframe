@@ -87,7 +87,7 @@ struct PfImage {
 	bool (*plugframe_render)(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels, bool keyed, int64_t location, uint32_t frames);
 	bool (*plugframe_has_editor)(const PfPlugin* plugin);
 	PfSize (*plugframe_editor_size)(const PfPlugin* plugin);
-	PfEditor* (*plugframe_editor_open)(const PfPlugin* plugin, void* parent, PfResizer resizer);
+	PfEditor* (*plugframe_editor_open)(const PfPlugin* plugin, void* parent, PfEditorHost host);
 	void (*plugframe_editor_close)(PfEditor* editor);
 #if defined(__APPLE__)
 	PfCocoaView (*plugframe_au_cocoa_view)();
@@ -185,7 +185,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_render = reinterpret_cast<bool (*)(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels, bool keyed, int64_t location, uint32_t frames)>(PF_Symbol(image.library, "plugframe_render"));
 	image.plugframe_has_editor = reinterpret_cast<bool (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_has_editor"));
 	image.plugframe_editor_size = reinterpret_cast<PfSize (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_editor_size"));
-	image.plugframe_editor_open = reinterpret_cast<PfEditor* (*)(const PfPlugin* plugin, void* parent, PfResizer resizer)>(PF_Symbol(image.library, "plugframe_editor_open"));
+	image.plugframe_editor_open = reinterpret_cast<PfEditor* (*)(const PfPlugin* plugin, void* parent, PfEditorHost host)>(PF_Symbol(image.library, "plugframe_editor_open"));
 	image.plugframe_editor_close = reinterpret_cast<void (*)(PfEditor* editor)>(PF_Symbol(image.library, "plugframe_editor_close"));
 #if defined(__APPLE__)
 	image.plugframe_au_cocoa_view = reinterpret_cast<PfCocoaView (*)()>(PF_Symbol(image.library, "plugframe_au_cocoa_view"));

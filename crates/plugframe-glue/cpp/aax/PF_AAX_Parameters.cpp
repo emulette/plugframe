@@ -26,8 +26,6 @@
 namespace
 {
 
-/// The longest text a parameter's value, name or id takes.
-constexpr size_t cPF_TextBytes = 256;
 /// The most frames a block is taken to have; longer ones are processed in parts.
 constexpr uint32_t cPF_MaxFrames = 4096;
 /// The maximum number of positions AAX accepts for a parameter on a control surface.

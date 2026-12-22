@@ -55,7 +55,7 @@ pub mod wrapper;
 pub use analysis::Analysis;
 pub use block::{Block, FrameRate, TimeSignature, Timecode, Transport};
 pub use editor::{
-    Editor, EditorContext, HostEdits, NoHost, OpenEditor, ParentWindow, ResizeLimits,
+    Editor, EditorContext, HostEdits, MousePhase, NoHost, OpenEditor, ParentWindow, ResizeLimits,
 };
 pub use edits::ParameterEdits;
 pub use event::{

@@ -1,5 +1,8 @@
 #include "PF_AAX_GUI.h"
 
+#include <array>
+
+#include "AAX_CEffectParameters.h"
 #include "AAX_IEffectParameters.h"
 #include "AAX_IViewContainer.h"
 #include "PF_AAX_Ids.h"
@@ -71,7 +74,7 @@ void PF_AAX_GUI::CreateViewContainer()
 	if (!parent || !plugin)
 		return;
 	mSize = plugframe_editor_size(plugin);
-	mEditor = plugframe_editor_open(plugin, parent, PfResizer{ this, &PF_AAX_GUI::Resize });
+	mEditor = plugframe_editor_open(plugin, parent, PfEditorHost{ this, &PF_AAX_GUI::Resize, &PF_AAX_GUI::Mouse });
 	if (mEditor)
 	{
 		AAX_Point size = ToPoint(mSize);
@@ -101,4 +104,35 @@ bool PF_AAX_GUI::Resize(void* context, PfSize size)
 		return true;
 	gui->mSize = previous;
 	return false;
+}
+
+bool PF_AAX_GUI::Mouse(void* context, uint32_t index, uint32_t phase, bool secondary)
+{
+	auto* const gui = static_cast<PF_AAX_GUI*>(context);
+	AAX_IViewContainer* const container = gui->GetViewContainer();
+	const PfPlugin* const plugin = gui->Plugin();
+	if (!container || !plugin)
+		return false;
+	// The host's own bypass, after the plugin's parameters.
+	std::array<char, cPF_TextBytes> id{};
+	if (index < plugframe_parameter_count(plugin))
+		plugframe_parameter_label(plugin, index, PF_LABEL_ID, id.data(), id.size());
+	const AAX_CParamID parameter = id[0] ? id.data() : cDefaultMasterBypassID;
+	// The keys held, without the button, which the host does not say.
+	uint32_t modifiers = 0;
+	if (container->GetModifiers(&modifiers) != AAX_SUCCESS)
+		modifiers = 0;
+	if (secondary)
+		modifiers |= AAX_eModifiers_SecondaryButton;
+	switch (phase)
+	{
+	case PF_MOUSE_PRESS:
+		return container->HandleParameterMouseDown(parameter, modifiers) == AAX_SUCCESS;
+	case PF_MOUSE_DRAG:
+		return container->HandleParameterMouseDrag(parameter, modifiers) == AAX_SUCCESS;
+	case PF_MOUSE_RELEASE:
+		return container->HandleParameterMouseUp(parameter, modifiers) == AAX_SUCCESS;
+	default:
+		return false;
+	}
 }

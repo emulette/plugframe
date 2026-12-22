@@ -28,6 +28,8 @@ protected:
 private:
 	/// Asks the view container for the size the editor asks for; returns whether the host took it.
 	static bool Resize(void* context, PfSize size);
+	/// Offers the host the mouse on a parameter's control, as PfEditorHost says; returns whether the host took it.
+	static bool Mouse(void* context, uint32_t index, uint32_t phase, bool secondary);
 
 	/// The Rust instance, from the data model; null if it does not give it.
 	const PfPlugin* Plugin() const;

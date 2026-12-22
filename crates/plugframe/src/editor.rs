@@ -59,6 +59,23 @@ pub trait HostEdits {
     fn open_menu(&self, _index: usize, _x: f64, _y: f64) -> bool {
         false
     }
+    /// Offers the host the mouse on the control of the parameter at `index`, `secondary` with the secondary button and
+    /// not the primary one, before the editor takes it; whether the host took it, which counts for a press alone. No
+    /// host takes one by default.
+    fn mouse(&self, _index: usize, _phase: MousePhase, _secondary: bool) -> bool {
+        false
+    }
+}
+
+/// What the mouse does on a parameter's control, as `EditorContext::offer_mouse` tells the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MousePhase {
+    /// A button was pressed.
+    Press,
+    /// The mouse moved since a press the host took.
+    Drag,
+    /// The button of a press the host took was released.
+    Release,
 }
 
 /// No host: it takes no edits, which set the parameters alone, and refuses every resize. For an editor's tests, which
@@ -343,6 +360,15 @@ impl EditorContext {
     /// meanwhile. plugframe-ui opens it for a secondary click on a parameter's control (`Frame::control`).
     pub fn open_host_menu(&self, index: impl Into<usize>, x: f64, y: f64) -> bool {
         self.host.open_menu(index.into(), x, y)
+    }
+
+    /// Offers the host a press on the control of the parameter at `index`, an index or a `Param`, with the secondary
+    /// button if `secondary` and with the primary one otherwise, before the editor takes it; whether the host took it, as
+    /// Pro Tools does with the modifiers it has clicks of its own for: ⌃⌥⌘ for the automation menu. The editor then
+    /// leaves the press alone, with its drag and its release, which it offers the host too, whatever they return.
+    /// plugframe-ui does so for the controls of its widgets and those told of with `Frame::control`.
+    pub fn offer_mouse(&self, index: impl Into<usize>, phase: MousePhase, secondary: bool) -> bool {
+        self.host.mouse(index.into(), phase, secondary)
     }
 }
 

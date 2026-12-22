@@ -1,9 +1,10 @@
 //! Where the editor's last frame drew the controls of the plugin's parameters, for a host that asks which parameter is at
-//! a place, and for its menu of the one clicked.
+//! a place, for its menu of the one clicked, and for the presses it takes before the editor.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
-use egui::{Context, LayerId, Popup, Pos2, Rect};
+use egui::{Context, LayerId, PointerButton, Popup, Pos2, Rect};
+use plugframe::{EditorContext, MousePhase};
 
 /// A parameter's control as a frame drew it.
 #[derive(Debug, Clone, Copy)]
@@ -24,6 +25,61 @@ pub(crate) fn secondary_click(egui: &Context) -> Option<Pos2> {
             .then(|| input.pointer.interact_pos())
             .flatten()
     })
+}
+
+/// A press on a parameter's control that the host took, until its release: the parameter's index and the button.
+#[derive(Default)]
+pub(crate) struct HostPress(Cell<Option<(usize, PointerButton)>>);
+
+impl HostPress {
+    /// Offers the host of `context` a press of `button` on the control of the parameter at `index`; whether it took it.
+    pub(crate) fn press(
+        &self,
+        context: &EditorContext,
+        index: Option<usize>,
+        button: PointerButton,
+    ) -> bool {
+        // One whose release never came, as a host's menu may keep it, is over.
+        self.0.set(None);
+        let (Some(index), Some(secondary)) = (index, secondary(button)) else {
+            return false;
+        };
+        let took = context.offer_mouse(index, MousePhase::Press, secondary);
+        if took {
+            self.0.set(Some((index, button)));
+        }
+        took
+    }
+
+    /// Tells the host the mouse moved during a press it took.
+    pub(crate) fn moved(&self, context: &EditorContext) {
+        if let Some((index, button)) = self.0.get() {
+            context.offer_mouse(index, MousePhase::Drag, button == PointerButton::Secondary);
+        }
+    }
+
+    /// Tells the host `button` was released, if it took its press; whether it did.
+    pub(crate) fn release(&self, context: &EditorContext, button: PointerButton) -> bool {
+        let Some((index, _)) = self.0.get().filter(|(_, held)| *held == button) else {
+            return false;
+        };
+        self.0.set(None);
+        context.offer_mouse(
+            index,
+            MousePhase::Release,
+            button == PointerButton::Secondary,
+        );
+        true
+    }
+}
+
+/// Whether `button` is the secondary one and not the primary; none for the others, which a host has no use for.
+fn secondary(button: PointerButton) -> Option<bool> {
+    match button {
+        PointerButton::Primary => Some(false),
+        PointerButton::Secondary => Some(true),
+        _ => None,
+    }
 }
 
 /// The controls of the editor's last frame, which the window and the open editor the host holds share.
@@ -80,8 +136,8 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use egui::{Area, Event, Id, Modifiers, Order, PointerButton, RawInput, pos2, vec2};
-    use plugframe::{EditorContext, NoHost, Param, Parameter, Parameters, Range};
+    use egui::{Area, Event, Id, Modifiers, Order, RawInput, pos2, vec2};
+    use plugframe::{HostEdits, NoHost, Param, Parameter, Parameters, Range};
 
     use super::*;
     use crate::Frame;
@@ -189,5 +245,55 @@ mod tests {
             Some((0, (gain.to_vec2() * 2.0).to_pos2()))
         );
         assert_eq!(click(places[1].center(), PointerButton::Secondary), None);
+    }
+
+    /// A host that takes the presses of the secondary button, keeping what it was offered.
+    #[derive(Default)]
+    struct Taking(RefCell<Vec<(usize, MousePhase, bool)>>);
+
+    impl HostEdits for Taking {
+        fn begin(&self, _index: usize) {}
+
+        fn perform(&self, _index: usize, _normalized: f64) {}
+
+        fn end(&self, _index: usize) {}
+
+        fn resize(&self, _width: f64, _height: f64) -> bool {
+            false
+        }
+
+        fn mouse(&self, index: usize, phase: MousePhase, secondary: bool) -> bool {
+            self.0.borrow_mut().push((index, phase, secondary));
+            phase == MousePhase::Press && secondary
+        }
+    }
+
+    #[test]
+    fn a_press_the_host_takes_is_the_host_s_until_its_release() {
+        use MousePhase::{Drag, Press, Release};
+        let host = Rc::new(Taking::default());
+        let context = EditorContext::new(
+            Arc::new(Parameters::new(&LIST)),
+            Rc::clone(&host) as Rc<dyn HostEdits>,
+        );
+        let press = HostPress::default();
+        assert!(!press.press(&context, None, PointerButton::Secondary));
+        assert!(!press.press(&context, Some(1), PointerButton::Middle));
+        assert_eq!(host.0.take(), []);
+
+        assert!(!press.press(&context, Some(1), PointerButton::Primary));
+        press.moved(&context);
+        assert!(!press.release(&context, PointerButton::Primary));
+        assert_eq!(host.0.take(), [(1, Press, false)]);
+
+        assert!(press.press(&context, Some(1), PointerButton::Secondary));
+        press.moved(&context);
+        assert!(!press.release(&context, PointerButton::Primary));
+        assert!(press.release(&context, PointerButton::Secondary));
+        assert!(!press.release(&context, PointerButton::Secondary));
+        assert_eq!(
+            host.0.take(),
+            [(1, Press, true), (1, Drag, true), (1, Release, true)]
+        );
     }
 }

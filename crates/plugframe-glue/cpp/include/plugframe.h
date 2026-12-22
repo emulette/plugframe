@@ -98,12 +98,20 @@ struct PfSize {
 	double height;
 };
 
-/// How the editor asks the glue for a new size: resize is called with context and the size, and returns whether the
+/// What the glue does for an open editor, each called with context: resize asks the host for the size and returns whether
+/// it took it; mouse offers the host the mouse on the control of the parameter at index, the host bypass's being
+/// plugframe_parameter_count, phase being one of PF_MOUSE_*, secondary with the secondary button, and returns whether the
 /// host took it.
-struct PfResizer {
+struct PfEditorHost {
 	void* context;
 	bool (*resize)(void* context, PfSize size);
+	bool (*mouse)(void* context, uint32_t index, uint32_t phase, bool secondary);
 };
+
+/// A press, and the move and the release of one the host took.
+const uint32_t PF_MOUSE_PRESS = 0;
+const uint32_t PF_MOUSE_DRAG = 1;
+const uint32_t PF_MOUSE_RELEASE = 2;
 
 struct PfEditor;
 
@@ -455,8 +463,8 @@ bool plugframe_has_editor(const PfPlugin* plugin);
 /// without one.
 PfSize plugframe_editor_size(const PfPlugin* plugin);
 /// On the main thread, opens the editor in parent, an NSView on macOS, an HWND on Windows; null for a plugin without one
-/// or one that did not open. resizer may be called until the editor is closed.
-PfEditor* plugframe_editor_open(const PfPlugin* plugin, void* parent, PfResizer resizer);
+/// or one that did not open. host may be called until the editor is closed.
+PfEditor* plugframe_editor_open(const PfPlugin* plugin, void* parent, PfEditorHost host);
 void plugframe_editor_close(PfEditor* editor);
 
 }
@@ -466,7 +474,8 @@ static_assert(sizeof(PfEdits) == 40 && offsetof(PfEdits, begin) == 8 && offsetof
                   offsetof(PfEdits, end) == 24 && offsetof(PfEdits, request_analysis) == 32,
               "PfEdits as the Rust side lays it out");
 static_assert(sizeof(PfSize) == 16 && offsetof(PfSize, height) == 8, "PfSize as the Rust side lays it out");
-static_assert(sizeof(PfResizer) == 16 && offsetof(PfResizer, resize) == 8, "PfResizer as the Rust side lays it out");
+static_assert(sizeof(PfEditorHost) == 24 && offsetof(PfEditorHost, resize) == 8 && offsetof(PfEditorHost, mouse) == 16,
+              "PfEditorHost as the Rust side lays it out");
 static_assert(sizeof(PfBytes) == 16 && offsetof(PfBytes, len) == 8, "PfBytes as the Rust side lays it out");
 static_assert(sizeof(PfMidiSender) == 16 && offsetof(PfMidiSender, send) == 8,
               "PfMidiSender as the Rust side lays it out");

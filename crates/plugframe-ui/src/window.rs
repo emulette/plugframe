@@ -46,7 +46,7 @@ use keyboard_types::{Key, KeyState, KeyboardEvent, NamedKey};
 use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits, panics};
 
 use crate::accessibility::Accessibility;
-use crate::controls::{self, Controls};
+use crate::controls::{self, Controls, HostPress};
 use crate::drawing::{Drawing, Drawn, Framed, Pass};
 use crate::edges;
 use crate::errors;
@@ -430,6 +430,8 @@ struct EditorWindow<S> {
     input: Rc<RefCell<RawInput>>,
     /// The files dragged over the window, which each frame's input holds until the drag ends.
     hovered: RefCell<Vec<HoveredFile>>,
+    /// The press on a parameter's control the host took, which egui is not given.
+    host_press: HostPress,
     /// Where the pointer is, in points; `None` outside the window.
     pointer: Cell<Option<Pos2>>,
     modifiers: Cell<Modifiers>,
@@ -553,6 +555,7 @@ impl<S: 'static> EditorWindow<S> {
             raw_keys: RefCell::new(Vec::new()),
             input,
             hovered: RefCell::new(Vec::new()),
+            host_press: HostPress::default(),
             pointer: Cell::new(None),
             modifiers: Cell::new(Modifiers::default()),
             cursor: Cell::new(MouseCursor::Default),
@@ -1198,6 +1201,7 @@ impl<S: 'static> EditorWindow<S> {
             } => {
                 self.set_modifiers(&modifiers);
                 self.pointer_to(position);
+                self.host_press.moved(&self.context);
             }
             // A press in a window whose popups are open closes them, and goes no further.
             MouseEvent::ButtonPressed { .. } if self.popups_open().is_some() => {
@@ -1420,6 +1424,17 @@ impl<S: 'static> EditorWindow<S> {
             .any(|event| matches!(event, egui::Event::PointerMoved(_)));
         if pressed && moves_pending {
             self.logged_frame(Presenting::WhenSeen);
+        }
+        if let Kind::Hosted { controls, .. } = &self.kind {
+            let the_host_s = if pressed {
+                self.host_press
+                    .press(&self.context, controls.at(pos), button)
+            } else {
+                self.host_press.release(&self.context, button)
+            };
+            if the_host_s {
+                return;
+            }
         }
         self.push(egui::Event::PointerButton {
             pos,
