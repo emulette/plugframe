@@ -127,16 +127,11 @@ if frame.context().role() == Role::AudioSuite {
 
 ## 6. Build and check
 
-From the workspace root, with cargo-plugframe installed:
+As [the gain's](../gain/README.md#6-build-and-check), with `-p plugframe-example-analysis`; the bundles are named
+plugframe Clips.
 
-```sh
-cargo plugframe bundle -p plugframe-example-analysis   # target/bundles/plugframe Clips.vst3 and .clap
-cargo plugframe aax -p plugframe-example-analysis      # with AAX_SDK_DIR: plugframe Clips.aaxplugin
-cargo test -p plugframe-example-analysis --test analysis
-```
-
-`tests/analysis.rs` drives the `Analysis` trait as Pro Tools does, with synthetic clips of known peak, RMS level and
-length. plughost cannot host AAX, so no test here runs the analysis in Pro Tools. Check the AAX plugin with Avid's AAX
-Validator and in Pro Tools Developer; cargo-plugframe runs neither. Copy the `.aaxplugin` into Pro Tools' plug-ins
-folder, select clips whose level and length you know, choose the plugin in the AudioSuite menu, press Analyze, and
-compare the table with them. An AAX plugin loads only in Pro Tools Developer until its distributor signs it with PACE.
+`cargo test -p plugframe-example-analysis` drives the `Analysis` trait as Pro Tools does, with synthetic clips of known
+peak, RMS level and length. plughost cannot host AAX, so no test here runs the analysis in Pro Tools. Check the AAX
+plugin with Avid's AAX Validator and in Pro Tools Developer; cargo-plugframe runs neither. Copy the `.aaxplugin` into
+Pro Tools' plug-ins folder, select clips whose level and length you know, choose the plugin in the AudioSuite menu, press
+Analyze, and compare the table with them.

@@ -92,8 +92,8 @@ cargo plugframe aax --release --aax-sdk <folder>    # <name>.aaxplugin; or set A
 ```
 
 Without `--release` the plugin is built for debugging, which is too slow to use in a session. On macOS the VST3, CLAP
-and AU are signed ad hoc, so they load on the machine that built them; the AAX is not signed, and loads in Pro Tools
-Developer until it is signed with PACE. Signing for distribution and notarization are yours.
+and AU are signed ad hoc, so they load on the machine that built them. Signing for distribution and notarization are
+yours, and so is the AAX's, which plugframe's README describes under [Pro Tools](../README.md#pro-tools-aax).
 
 ## 6. Check what you built
 
@@ -105,20 +105,13 @@ cargo plugframe validate-au     # macOS: auval and pluginval on the AU
 plughost check "target/bundles/My Effect.vst3"    # also .clap and, on macOS, .component
 ```
 
-The validators are built or downloaded the first time they run. `validate-au` installs a copy of the Audio Unit in your
-user's Components folder while it runs, with a manufacturer code of its own, so that a release you installed is not
-checked in its place.
+The validators are built or downloaded the first time they run; the
+[cargo-plugframe README](../crates/cargo-plugframe/README.md) says what each does.
 `plughost check` loads each class of the bundle as a host does: it plays it, brings its state back, and opens and closes
-its editor. Avid's AAX Validator and Pro Tools Developer check the AAX plugin, which none of these commands do.
+its editor. None of these commands checks the AAX plugin.
 
-Before you hand the bundles to anyone, give them your dependencies' notices: your bundles carry their code, and their
-licenses ask for it. Generate the notices, for example with cargo-about, and name the file in the manifest's
-`[package.metadata.plugframe] resources = ["THIRD_PARTY_NOTICES.txt"]`; `cargo plugframe` copies it into every bundle
-but the Windows CLAP file, which is one file and carries none, so ship the notices beside it. An Audio Unit also carries
-Apple's AudioUnitSDK (Apache-2.0). An editor carries egui's fonts unless you turn off `plugframe-ui`'s `default-fonts`
-feature: Ubuntu Light (Ubuntu Font Licence 1.0), Hack (MIT, and the Bitstream Vera License for the glyphs it takes from
-Bitstream Vera) and egui's icons, a subset of emoji-icon-font (MIT); with egui's `monochrome_emoji_fonts` feature on,
-also Noto Emoji (SIL Open Font License 1.1) and the whole of emoji-icon-font.
+Before you hand the bundles to anyone, give them your dependencies' notices, as plugframe's README describes under
+[Third-party notices](../README.md#third-party-notices).
 
 ## 7. Load it in a DAW
 
@@ -133,9 +126,6 @@ Copy each bundle, whole, into the folder the DAW scans, then rescan:
 
 A host that does not scan the VST3 folder in your user folder takes the bundle in `/Library/Audio/Plug-Ins/VST3`, or in
 a folder added in its settings.
-
-An AAX plugin loads in Pro Tools Developer as built, and in commercial Pro Tools only once PACE has signed it, which
-your distributor arranges.
 
 While you work on the plugin, build the bundles with `--hot-reload` and install them once: each `cargo build --lib`
 after a change then swaps the plugin in the DAW for the new build, its state kept. A change to the parameters or buses

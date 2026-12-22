@@ -92,14 +92,5 @@ processor reads it as `Block::key` as on the insert. An analysis AudioSuite plug
 
 ## 6. Build and check
 
-From the workspace root, with cargo-plugframe installed:
-
-```sh
-cargo plugframe bundle -p plugframe-example-ducker      # target/bundles/plugframe Ducker.vst3 and .clap
-cargo plugframe validate -p plugframe-example-ducker    # Steinberg's validator, clap-validator, pluginval
-cargo plugframe aax -p plugframe-example-ducker         # with AAX_SDK_DIR: the insert and the AudioSuite plugin
-plughost check "target/bundles/plugframe Ducker.vst3"   # loads and plays it as a host does
-```
-
-An AAX plugin loads only in Pro Tools Developer until its distributor signs it with
-PACE.
+As [the gain's](../gain/README.md#6-build-and-check), with `-p plugframe-example-ducker`; `aax` makes the insert and the
+AudioSuite plugin. `cargo test -p plugframe-example-ducker` checks the processing.

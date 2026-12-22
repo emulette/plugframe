@@ -6,12 +6,9 @@
 //! says, a controller, a channel's pressure, a pitch bend, a program change and system exclusive data, as MIDI events.
 //! Neither takes MIDI 2, nor MIDI's system messages beside system exclusive data, which the transport stands for.
 //!
-//! A choke reaches the processor as a note off of velocity 0. A note off or a choke that names no key or no channel,
-//! as a host's "all notes off" does, or a note by its id alone, reaches it as a note off for each note it holds that the
-//! event names. A choke that names no key and no note id, as a host's panic or stop does, then reaches it as MIDI's All
-//! Sound Off (controller 120 at 0) on each channel it names, all 16 where it names none, which silences notes already
-//! released. plugframe has no message that silences a single key: a choke of a key or of a note id is its note off
-//! alone. An expression that names no key or no channel, as one of every note of a channel, or of a note by its id
+//! A note off that names no key or no channel, as a host's "all notes off" does, or a note by its id alone, reaches the
+//! processor as a note off for each note it holds that the event names; the crate's documentation says what a choke
+//! does. An expression that names no key or no channel, as one of every note of a channel, or of a note by its id
 //! alone, reaches it as one for each note it holds that the event names, with that note's key, channel and id, and so
 //! reaches no note already released. The processor's notes end with their note offs: no NOTE_END goes out.
 

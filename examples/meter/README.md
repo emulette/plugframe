@@ -123,12 +123,5 @@ setting with a measurement decodes them here and compares the setting.
 
 ## 5. Build and check
 
-From the workspace root, as for gain:
-
-```sh
-cargo plugframe bundle -p plugframe-example-meter     # target/bundles/plugframe Meter.vst3 and .clap
-cargo plugframe validate -p plugframe-example-meter   # Steinberg's validator, clap-validator, pluginval
-cargo test -p plugframe-example-meter --test meter    # the measurement and the state
-```
-
-Copy a bundle into the system's plugin folder to see the meter move in a DAW.
+As [the gain's](../gain/README.md#6-build-and-check), with `-p plugframe-example-meter`; `cargo test -p
+plugframe-example-meter` checks the measurement and the state. Load a bundle in a DAW to see the meter move.

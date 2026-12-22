@@ -35,7 +35,7 @@ perl -pi -e 's/(?<![\d.])\Q$ENV{OLD}\E(?!\.?\d)/$ENV{NEW}/g' \
 if [ "$NEW_MINOR" != "$OLD_MINOR" ]; then
     perl -pi -e 's/(plugframe[-a-z0-9]* = ")\Q$ENV{OLD_MINOR}\E"/$1$ENV{NEW_MINOR}"/g;
         s/--version ~\Q$ENV{OLD_MINOR}\E(?!\.?\d)/--version ~$ENV{NEW_MINOR}/g' \
-        README.md template/README.md template-instrument/README.md template/Cargo.toml \
+        README.md template/README.md template/Cargo.toml \
         template-instrument/Cargo.toml template/.github/workflows/ci.yml crates/plugframe-glue/cpp/cargo-plugframe.cmake
 fi
 

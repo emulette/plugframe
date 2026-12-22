@@ -10,8 +10,13 @@
 //! for each controller, the pressure and the pitch bend of each channel, which hosts send them as (`IMidiMapping`) and
 //! which reach the processor as events: these 2,080 parameters have the ids from 2^31 - 2,080 to 2^31 - 1, controller
 //! `c` of channel `n`, from 0, `2^31 - 2,080 + 130 n + c` (128 the pressure, 129 the pitch bend), and such a plugin one
-//! of whose own parameters' ids falls among them does not build. A plugin that sends notes and MIDI
-//! (`Plugin::MIDI_OUTPUT`) has an event output bus.
+//! of whose own parameters' ids falls among them does not build. A host that ignores `kIsHidden` lists them with the
+//! plugin's own. A plugin that sends notes and MIDI (`Plugin::MIDI_OUTPUT`) has an event output bus.
+//!
+//! A controller reaches the plugin only as it changes: one the host sends again at the value it has, as a pedal pressed
+//! again, is no parameter change, and the plugin gets it once. Each starts at 0, the pitch bend at its centre, so a
+//! first value of 0 does not reach the plugin: take every controller as 0 until an event says otherwise. Channel mode
+//! messages, 120 to 127, as All Notes Off, reach it each time the host sends them.
 //!
 //! Export a plugin from its `cdylib` crate with `plugframe_vst3::export!(MyPlugin);`, its type implementing
 //! [`Vst3Plugin`].

@@ -131,14 +131,5 @@ disable-handles = true
 
 ## 7. Build and check
 
-From the workspace root, with cargo-plugframe installed:
-
-```sh
-cargo plugframe bundle -p plugframe-example-lookahead      # target/bundles/plugframe Lookahead.vst3 and .clap
-cargo plugframe validate -p plugframe-example-lookahead    # Steinberg's validator, clap-validator, pluginval
-cargo plugframe aax -p plugframe-example-lookahead         # with AAX_SDK_DIR: the insert and the AudioSuite plugin
-plughost check "target/bundles/plugframe Lookahead.vst3"   # loads and plays it as a host does
-```
-
-An AAX plugin loads only in Pro Tools Developer until its distributor
-signs it with PACE.
+As [the gain's](../gain/README.md#6-build-and-check), with `-p plugframe-example-lookahead`; `aax` makes the insert and
+the AudioSuite plugin. `cargo test -p plugframe-example-lookahead` checks the limiter.

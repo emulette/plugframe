@@ -1,16 +1,12 @@
 //! The MIDI controllers a VST3 host sends a plugin that takes notes and MIDI: VST3 has no event for a controller, a
 //! channel's pressure or its pitch bend, and a host sends each as a change of the parameter the plugin assigns it
-//! (`IMidiMapping`). Each channel's controllers 0 to 127, its pressure and its pitch bend have a hidden parameter of
-//! their own, not automatable, in a block of ids just under 2^31, the top of the plugin's range, where no parameter of
-//! the plugin may have its id. A process call turns their changes back into the events they were, at their frames,
-//! and they never reach the parameters' values. The program change is not assigned: a host sends it to choose a
+//! (`IMidiMapping`), one of the hidden parameters the crate's documentation describes. A process call turns their
+//! changes back into the events they were, at their frames, and they never reach the parameters' values. The program change is not assigned: a host sends it to choose a
 //! factory preset, as the program change parameter does.
 //!
 //! A change is an event only where its value is not the one the controller last gave the plugin, its default after a
-//! reset: hosts put a point holding the value before each change at the frame before it, which is no event. A parameter
-//! change cannot say that a controller was sent again at its value, as a pedal pressed again, and the plugin gets it
-//! once. A channel mode message, 120 to 127, as All Notes Off, is a command whose value is mostly 0, and each of its
-//! points is an event. The value the host reads back is the one last given the plugin, or the one it set itself since.
+//! reset: hosts put a point holding the value before each change at the frame before it, which is no event. A channel
+//! mode message, 120 to 127, is a command whose value is mostly 0, and each of its points is an event. The value the host reads back is the one last given the plugin, or the one it set itself since.
 
 use std::sync::atomic::Ordering;
 use std::sync::{PoisonError, TryLockError};

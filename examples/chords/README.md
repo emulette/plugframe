@@ -105,16 +105,8 @@ held.
 
 ## 5. Build and check
 
-From the workspace root, with cargo-plugframe installed:
-
-```sh
-cargo plugframe bundle -p plugframe-example-chords      # target/bundles/plugframe Chords.vst3 and .clap
-cargo plugframe validate -p plugframe-example-chords    # Steinberg's validator, clap-validator, pluginval
-cargo plugframe au -p plugframe-example-chords          # macOS: plugframe Chords.component, a MIDI processor
-cargo plugframe validate-au -p plugframe-example-chords # macOS: auval and pluginval on the AU
-cargo plugframe aax -p plugframe-example-chords         # with AAX_SDK_DIR: plugframe Chords.aaxplugin
-cargo test -p plugframe-example-chords                  # the processing
-```
+As [the gain's](../gain/README.md#6-build-and-check), with `-p plugframe-example-chords`; the Audio Unit is a MIDI
+processor. `cargo test -p plugframe-example-chords` checks the processing.
 
 clap-validator warns that it tried random configurations of the audio ports and none was accepted: a plugin without
 audio takes none.

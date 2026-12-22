@@ -50,7 +50,7 @@ Each format takes the kinds its own way:
 
 | Format | Instrument | MIDI effect | MIDI-controlled effect | Notes and MIDI |
 |---|---|---|---|---|
-| VST3 | An output bus alone | Event buses, no audio bus | An event input beside the audio | Notes, poly pressure, seven note expressions, three of which take MPE's bend, CC74 and pressure where a host turns MPE into note expressions, and system exclusive data as VST3's events; controllers, channel pressure and pitch bend through the 2,080 hidden parameters VST3 maps MIDI to; out, controllers as `LegacyMIDICCOutEvent` |
+| VST3 | An output bus alone | Event buses, no audio bus | An event input beside the audio | Notes, poly pressure, seven note expressions, three of which take MPE's bend, CC74 and pressure where a host turns MPE into note expressions, and system exclusive data as VST3's events; controllers, channel pressure and pitch bend through the hidden parameters VST3 maps MIDI to; out, controllers as `LegacyMIDICCOutEvent` |
 | CLAP | An output port alone | Note ports, no audio port | A note input beside the audio | CLAP's note events and MIDI, its note expressions, the voices for a host that shows them |
 | Audio Unit v2 | A music device (`aumu`) | A MIDI processor (`aumi`), its audio output silent | A music effect (`aumf`) | MIDI 1.0 at its frames, system exclusive data at the render's start, and one MIDI output |
 | AAX | An instrument, its input stem its output's and not the plugin's | A MIDI effect, the track's audio passing through | An effect with a MIDI input | MIDI 1.0 on a MIDI input and output of the plugin's own |
@@ -61,9 +61,8 @@ What the formats and hosts leave out:
   parameters take no modulation of a single note, so a CLAP host offers no polyphonic modulation. A parameter made
   modulatable (`Parameter::with_modulation`) takes a whole parameter's modulation, but REAPER 7.86 sends its parameter
   modulation as changes of the value, which stays where the last left it once the modulation ends.
-- VST3: the 2,080 parameters that carry a host's controllers, pressure and pitch bend are hidden and not automatable;
-  a host that ignores VST3's hidden flag lists them with the plugin's own. A plugin that takes notes and MIDI does not
-  build if the id of one of its own parameters falls among theirs.
+- VST3: a host that ignores VST3's hidden flag lists the parameters that carry its controllers, pressure and pitch bend
+  with the plugin's own; [plugframe-vst3's documentation](https://docs.rs/plugframe-vst3/0.3.6/plugframe_vst3/) has their ids.
 - AAX: Pro Tools takes notes, pitch bend, poly and channel pressure, bank select (controller 0) and program changes from
   a plugin's MIDI output, and nothing else. Its MIDI plug-in menu on instrument tracks is in Pro Tools 2024.3 and later.
   A plugin that takes or sends notes and MIDI never runs in multi-mono, and an instrument or a MIDI effect has no
@@ -201,14 +200,6 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
 
 ## Features
 
-- **One crate, four formats.** VST3 and CLAP on macOS and Windows, Audio Unit v2 on macOS, and AAX on both, from the
-  same plugin type.
-- **Surround.** Speaker layouts from mono to 9.1.6, and ambisonics of the first to the fourth order (ACN, SN3D), each
-  channel's speaker or component known, in one channel order whatever the format's; a plugin lists the layouts it takes,
-  or pairs of an input and an output layout. A key input takes mono, stereo or one of them, and each auxiliary input and
-  output its own layout.
-- **Instruments and MIDI.** Instruments, MIDI effects and effects that take notes, in every format: the host's notes
-  and MIDI at their frames in each block, the plugin's own sent back, in room made before processing.
 - **Pro Tools.** An insert, and a processing AudioSuite plugin or one that analyses too, from one crate, with Pro
   Tools' gain-reduction meter and its other meters (input, output, compressor and gate reduction, analysis, other), a
   key input and Compare.

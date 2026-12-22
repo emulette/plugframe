@@ -106,14 +106,8 @@ bypass is left out of presets the same way, without a declaration.
 
 ## 5. Build and check
 
-From the workspace root, with this repository's cargo-plugframe, the one its glue is made for:
-
-```sh
-cargo install --locked --path crates/cargo-plugframe     # installs it
-cargo plugframe bundle -p plugframe-example-presets      # target/bundles/plugframe Presets.vst3 and .clap
-cargo plugframe validate -p plugframe-example-presets    # Steinberg's validator, clap-validator, pluginval
-cargo test -p plugframe-example-presets                  # the tests, once the bundles are built
-```
+As [the gain's](../gain/README.md#6-build-and-check), with `-p plugframe-example-presets`, the bundles built before
+`cargo test -p plugframe-example-presets` loads them.
 
 The bundle tests in `tests/it` load the bundles with plughost: the state a host saves as a preset or as the project
 brings the sound back, the preset's without the view setting where the host says it is a preset. `tests/sound.rs`

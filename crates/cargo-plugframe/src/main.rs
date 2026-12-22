@@ -1,49 +1,6 @@
 //! `cargo plugframe`: builds a plugin package's bundles and runs the format validators on them.
 //!
-//! - `bundle [--release] [-p <package>]`: the package's library, wrapped as `target/bundles/<name>.vst3` and
-//!   `<name>.clap`, and on macOS signed ad hoc for loading on this machine. `<name>` and the bundle identifier come
-//!   from the package's `[package.metadata.plugframe]` (`name`, `bundle-id`); `formats` (`["vst3", "clap"]` when it
-//!   names none) chooses the bundles, `copyright` is the one the macOS bundles show (and the AAX on both systems, its
-//!   vendor where there is none), and `resources` names files, from
-//!   the package's folder, that every bundle carries in `Contents/Resources` (the Windows CLAP file carries none).
-//! - `validate [-p <package>]`: Steinberg's VST3 validator and clap-validator on the bundles `formats` chooses, each
-//!   built from its source at a fixed commit the first time, and Tracktion's pluginval on the VST3, its release
-//!   downloaded and checked the first time.
-//!
-//! - `au [--release] [-p <package>]`, on macOS: the package's library as a static library, linked with plugframe-glue's
-//!   C++ into `target/bundles/<name>.component`, signed ad hoc. The AU's codes and vendor come from
-//!   `[package.metadata.plugframe.au]` (`subtype`, `manufacturer`, `vendor`).
-//! - `validate-au [-p <package>]`, on macOS: `auval` and pluginval on a copy of the AU, installed in
-//!   `~/Library/Audio/Plug-Ins/Components` as `<name> (validation).component` while they run, where they find it by
-//!   its codes. The copy declares the manufacturer `PfVd`, so that a release of the plugin installed with its own codes
-//!   is not the one they check.
-//!
-//! - `aax [--release] [--aax-sdk <folder>] [-p <package>]`: the package's library as a static library, linked with
-//!   plugframe-glue's C++ against the developer's AAX SDK (`--aax-sdk`, or `AAX_SDK_DIR`) into
-//!   `target/bundles/<name>.aaxplugin`. Its ids, vendor and category come from `[package.metadata.plugframe.aax]`, with
-//!   each of the plugin's layouts' insert ids, and their `audiosuite` ids for a processing AudioSuite plugin, in its
-//!   `layouts` table, `analysis` for an analysis AudioSuite plugin, which renders too as the plugin's one AudioSuite
-//!   plugin, `multi-mono = false` for a plugin Pro Tools is not to offer in multi-mono, `group-pages = true` for a
-//!   control surface's pages by the parameters' groups, `disable-handles = true` for a processing AudioSuite plugin
-//!   that renders without handles, its clips then ending its tail after the selection, and optional `short-names`,
-//!   `effect-id` and `analysis-effect-id`. Check it with Avid's AAX Validator and Pro Tools Developer;
-//!   cargo-plugframe does not run them.
-//!
-//! `au` and `aax` build the plugin as the kind `[package.metadata.plugframe] kind` names: `effect`, where it names
-//! none, `midi-controlled-effect`, `instrument` or `midi-effect`, which must be the kind the plugin's buses and MIDI
-//! make it, as a bundle of another kind does not load.
-//!
-//! `--hot-reload` makes the bundle a hot reload shell, for development: its binary loads the package's library where
-//! `cargo build` writes it, `target/debug` or with `--release` `target/release`, and as a `cargo build` of the package's
-//! library with the same features writes it again, swaps every instance the host has for one of the new build, which
-//! takes the old one's state; a build that changes the parameters, buses or what else the host keeps of an instance
-//! is not swapped in, and the log says so. The plugin's codes and names are its own, so that a session saved with the
-//! shell opens with the plugin. `validate` and `validate-au` refuse a shell.
-//!
-//! `--features` and `--locked` reach the package's build as cargo takes them; `validate` and `validate-au`, which build
-//! nothing, refuse them, as they refuse `--release` and `--hot-reload`. `cargo plugframe --help` prints the usage. Without `-p`, the
-//! package is the workspace's one plugin package. Signing for distribution and notarization are the distributor's;
-//! cargo-plugframe signs the VST3, CLAP and AU ad hoc on macOS, and the AAX not at all.
+//! The commands, their options and the manifest's keys are in the crate's README.
 
 #![warn(clippy::unwrap_used)]
 

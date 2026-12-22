@@ -126,9 +126,8 @@ possible where ids tell them apart. The voice falls to silence over the release 
 The pitch bend is a channel's, -1 to 1, which the synth scales by its bend range, 2 semitones by default, and applies
 to that channel's notes. Each format brings it its own way, and the processor sees the same `Message::PitchBend`:
 
-- VST3 has no MIDI controller events. plugframe gives a VST3 plugin that takes MIDI 2,080 hidden parameters, the
-  controllers, channel pressure and pitch bend of 16 channels (`IMidiMapping`), and turns their changes back into
-  events before the processor sees them; a host that ignores VST3's hidden flag lists them with the plugin's own.
+- VST3 has no MIDI controller events: plugframe turns the changes of
+  [hidden parameters](https://docs.rs/plugframe-vst3) back into events before the processor sees them.
 - CLAP, AU and AAX bring MIDI's pitch bend as it is.
 
 A note's expressions (`Message::Expression`) change one note, or every note of a key: the synth applies the gain
@@ -153,17 +152,8 @@ the last.
 
 ## 6. Build and check
 
-From the workspace root, with cargo-plugframe installed:
-
-```sh
-cargo plugframe bundle -p plugframe-example-synth      # target/bundles/plugframe Synth.vst3 and .clap
-cargo plugframe validate -p plugframe-example-synth    # Steinberg's validator, clap-validator, pluginval
-cargo plugframe au -p plugframe-example-synth          # macOS: plugframe Synth.component, a music device
-cargo plugframe validate-au -p plugframe-example-synth # macOS: auval and pluginval on the AU
-cargo plugframe aax -p plugframe-example-synth         # with AAX_SDK_DIR: plugframe Synth.aaxplugin
-plughost check "target/bundles/plugframe Synth.vst3"   # loads and plays it as a host does
-cargo test -p plugframe-example-synth                  # the voices
-```
+As [the gain's](../gain/README.md#6-build-and-check), with `-p plugframe-example-synth`; the Audio Unit is a music
+device. `cargo test -p plugframe-example-synth` checks the voices.
 
 ## 7. In a DAW
 
