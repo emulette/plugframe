@@ -54,8 +54,9 @@ struct PfImage {
 	void (*plugframe_reset)(const PfPlugin* plugin);
 	void (*plugframe_set_offline)(const PfPlugin* plugin, bool offline);
 	bool (*plugframe_switch_offline)(const PfPlugin* plugin, bool offline, bool deferred);
-	void (*plugframe_set_track_name)(const PfPlugin* plugin, const char* name);
-	void (*plugframe_set_host)(const PfPlugin* plugin, const char* name, const char* version);
+	void (*plugframe_set_track_name)(const PfPlugin* plugin, const char* name, bool on_main_thread);
+	void (*plugframe_set_host)(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread);
+	void (*plugframe_tell_deferred)(const PfPlugin* plugin);
 	void (*plugframe_set_role)(const PfPlugin* plugin, uint32_t role);
 	void (*plugframe_process)(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport);
 	bool (*plugframe_push_midi)(const PfPlugin* plugin, uint32_t offset, const uint8_t* data, size_t len);
@@ -149,8 +150,9 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_reset = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_reset"));
 	image.plugframe_set_offline = reinterpret_cast<void (*)(const PfPlugin* plugin, bool offline)>(PF_Symbol(image.library, "plugframe_set_offline"));
 	image.plugframe_switch_offline = reinterpret_cast<bool (*)(const PfPlugin* plugin, bool offline, bool deferred)>(PF_Symbol(image.library, "plugframe_switch_offline"));
-	image.plugframe_set_track_name = reinterpret_cast<void (*)(const PfPlugin* plugin, const char* name)>(PF_Symbol(image.library, "plugframe_set_track_name"));
-	image.plugframe_set_host = reinterpret_cast<void (*)(const PfPlugin* plugin, const char* name, const char* version)>(PF_Symbol(image.library, "plugframe_set_host"));
+	image.plugframe_set_track_name = reinterpret_cast<void (*)(const PfPlugin* plugin, const char* name, bool on_main_thread)>(PF_Symbol(image.library, "plugframe_set_track_name"));
+	image.plugframe_set_host = reinterpret_cast<void (*)(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread)>(PF_Symbol(image.library, "plugframe_set_host"));
+	image.plugframe_tell_deferred = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_tell_deferred"));
 	image.plugframe_set_role = reinterpret_cast<void (*)(const PfPlugin* plugin, uint32_t role)>(PF_Symbol(image.library, "plugframe_set_role"));
 	image.plugframe_process = reinterpret_cast<void (*)(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport)>(PF_Symbol(image.library, "plugframe_process"));
 	image.plugframe_push_midi = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t offset, const uint8_t* data, size_t len)>(PF_Symbol(image.library, "plugframe_push_midi"));
@@ -298,6 +300,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_set_track_name";
 	if (!image.plugframe_set_host)
 		return "plugframe_set_host";
+	if (!image.plugframe_tell_deferred)
+		return "plugframe_tell_deferred";
 	if (!image.plugframe_set_role)
 		return "plugframe_set_role";
 	if (!image.plugframe_process)
@@ -619,6 +623,12 @@ void plugframe_reset(const PfPlugin* plugin)
 {
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_reset(guard.inner);
+}
+
+void plugframe_tell_deferred(const PfPlugin* plugin)
+{
+	const PF_Guard guard(plugin);
+	guard.image->plugframe_tell_deferred(guard.inner);
 }
 
 void plugframe_process(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport)

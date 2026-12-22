@@ -6,8 +6,8 @@ use std::mem::offset_of;
 use std::ptr;
 use std::rc::Rc;
 use std::slice;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::ThreadId;
 
 use plugframe::wrapper::{
@@ -91,6 +91,37 @@ pub struct PfPlugin {
     pub(crate) ahead: AtomicU32,
     /// Whether the AudioSuite render under way is yet to scan its clip. On the render's thread alone.
     pub(crate) unscanned: AtomicBool,
+    /// The track the host told of off its main thread, which the plugin is yet to be told of there.
+    track: Deferred<Track>,
+    /// The host told of off its main thread, as the track.
+    host: Deferred<Host>,
+}
+
+/// What a host said off its main thread, the last of it, until the plugin is told it on that thread.
+struct Deferred<T>(Mutex<Option<T>>);
+
+impl<T> Deferred<T> {
+    const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// Puts `said` in place of what was said before; what was, where the plugin is yet to be told of it.
+    fn replace(&self, said: Option<T>) -> Option<T> {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut *held, said)
+    }
+
+    /// `said`, to tell the plugin now, on the host's main thread, in place of what was said before; none off it, where
+    /// `said` is kept.
+    fn now(&self, said: T, on_main_thread: bool) -> Option<T> {
+        if on_main_thread {
+            self.replace(None);
+            Some(said)
+        } else {
+            self.replace(Some(said));
+            None
+        }
+    }
 }
 
 impl PfPlugin {
@@ -267,6 +298,8 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
             unprimed: AtomicU32::new(0),
             ahead: AtomicU32::new(0),
             unscanned: AtomicBool::new(false),
+            track: Deferred::new(),
+            host: Deferred::new(),
         }))
     })
 }
@@ -474,19 +507,27 @@ pub unsafe extern "C" fn plugframe_switch_offline(
 }
 
 /// Tells the plugin the name of the track the host has the instance on, as UTF-8 up to its nul; null for a track the
-/// host gives no name. On the host's main thread.
+/// host gives no name: at once on the host's main thread, as `on_main_thread` says this is, and otherwise at the next
+/// `plugframe_tell_deferred`.
 ///
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`, and `name` null or a nul-terminated string.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_set_track_name(plugin: *const PfPlugin, name: *const c_char) {
+pub unsafe extern "C" fn plugframe_set_track_name(
+    plugin: *const PfPlugin,
+    name: *const c_char,
+    on_main_thread: bool,
+) {
     panics::caught((), || {
         let mut track = Track::default();
         // SAFETY: the caller passes null or a nul-terminated name.
         track.name = unsafe { text_or_none(name) };
         // SAFETY: the caller passes a live instance.
-        unsafe { glued(plugin) }.set_track(&track);
+        let plugin = unsafe { &*plugin };
+        if let Some(track) = plugin.track.now(track, on_main_thread) {
+            plugin.glued().set_track(&track);
+        }
     });
 }
 
@@ -505,7 +546,7 @@ unsafe fn text_or_none(text: *const c_char) -> Option<String> {
 }
 
 /// Tells the plugin the host it runs in, its name and version as UTF-8 up to their nuls, each null where the host
-/// does not tell it. On the host's main thread.
+/// does not tell it, when `plugframe_set_track_name` tells the track's.
 ///
 /// # Safety
 ///
@@ -515,6 +556,7 @@ pub unsafe extern "C" fn plugframe_set_host(
     plugin: *const PfPlugin,
     name: *const c_char,
     version: *const c_char,
+    on_main_thread: bool,
 ) {
     panics::caught((), || {
         let mut host = Host::default();
@@ -524,7 +566,30 @@ pub unsafe extern "C" fn plugframe_set_host(
             host.version = text_or_none(version);
         }
         // SAFETY: the caller passes a live instance.
-        unsafe { glued(plugin) }.set_host(&host);
+        let plugin = unsafe { &*plugin };
+        if let Some(host) = plugin.host.now(host, on_main_thread) {
+            plugin.glued().set_host(&host);
+        }
+    });
+}
+
+/// On the host's main thread, at each tick of the glue's timer: tells the plugin the track and the host said last off
+/// that thread, where it is yet to be told of them.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub unsafe extern "C" fn plugframe_tell_deferred(plugin: *const PfPlugin) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        let plugin = unsafe { &*plugin };
+        if let Some(track) = plugin.track.replace(None) {
+            plugin.glued().set_track(&track);
+        }
+        if let Some(host) = plugin.host.replace(None) {
+            plugin.glued().set_host(&host);
+        }
     });
 }
 
@@ -1640,19 +1705,40 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_track_s_name_reaches_the_plugin_and_null_tells_none() {
+    fn a_track_s_name_reaches_the_plugin_on_the_main_thread_and_null_tells_none() {
+        let told = || {
+            TRACK_NAMES
+                .lock()
+                .expect("the test plugin panics as it is made")
+                .len()
+        };
         // SAFETY: the format and the name are nul-terminated strings; the instance is freed below and used only before.
         unsafe {
             let plugin = new::<Tracked>(c"test".as_ptr(), PF_KIND_EFFECT);
-            plugframe_set_track_name(plugin, c"Vocals".as_ptr());
-            plugframe_set_track_name(plugin, ptr::null());
+            plugframe_set_track_name(plugin, c"Vocals".as_ptr(), true);
+            plugframe_set_track_name(plugin, ptr::null(), true);
+            // Off the main thread, the last waits for the main thread to tell it, and none that is older follows one
+            // told at once.
+            plugframe_set_track_name(plugin, c"Drums".as_ptr(), false);
+            plugframe_set_track_name(plugin, c"Bass".as_ptr(), false);
+            assert_eq!(told(), 2);
+            plugframe_tell_deferred(plugin);
+            assert_eq!(told(), 3);
+            plugframe_set_track_name(plugin, c"Keys".as_ptr(), false);
+            plugframe_set_track_name(plugin, c"Organ".as_ptr(), true);
+            plugframe_tell_deferred(plugin);
             plugframe_free(plugin);
         }
         assert_eq!(
             *TRACK_NAMES
                 .lock()
                 .expect("the test plugin panics as it is made"),
-            [Some("Vocals".to_owned()), None]
+            [
+                Some("Vocals".to_owned()),
+                None,
+                Some("Bass".to_owned()),
+                Some("Organ".to_owned())
+            ]
         );
     }
 
@@ -1662,13 +1748,20 @@ pub(crate) mod tests {
         // only before.
         unsafe {
             let plugin = new::<Tracked>(c"test".as_ptr(), PF_KIND_EFFECT);
-            plugframe_set_host(plugin, c"com.apple.logic.pro".as_ptr(), c"13.0.1".as_ptr());
+            plugframe_set_host(
+                plugin,
+                c"com.apple.logic.pro".as_ptr(),
+                c"13.0.1".as_ptr(),
+                true,
+            );
             plugframe_set_host(
                 plugin,
                 c"Pro Tools Ultimate 26.4.0.175".as_ptr(),
                 ptr::null(),
+                false,
             );
-            plugframe_set_host(plugin, ptr::null(), ptr::null());
+            plugframe_tell_deferred(plugin);
+            plugframe_set_host(plugin, ptr::null(), ptr::null(), true);
             plugframe_free(plugin);
         }
         let hosts: Vec<_> = HOSTS

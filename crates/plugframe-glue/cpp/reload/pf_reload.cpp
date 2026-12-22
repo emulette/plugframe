@@ -556,11 +556,11 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 		image->plugframe_set_edits(inner, ForwardedEdits(handle, said.edits));
 	if (said.hasHost)
 		image->plugframe_set_host(inner, said.hostNameNull ? nullptr : said.hostName.c_str(),
-		                          said.hostVersionNull ? nullptr : said.hostVersion.c_str());
+		                          said.hostVersionNull ? nullptr : said.hostVersion.c_str(), true);
 	if (said.hasRole)
 		image->plugframe_set_role(inner, said.role);
 	if (said.hasTrack)
-		image->plugframe_set_track_name(inner, said.trackNull ? nullptr : said.track.c_str());
+		image->plugframe_set_track_name(inner, said.trackNull ? nullptr : said.track.c_str(), true);
 	if (said.connected)
 		image->plugframe_host_connected(inner);
 	const PfBytes state = old->image->plugframe_save(old->inner, false);
@@ -965,7 +965,7 @@ bool plugframe_switch_offline(const PfPlugin* plugin, bool offline, bool deferre
 	return switched;
 }
 
-void plugframe_set_track_name(const PfPlugin* plugin, const char* name)
+void plugframe_set_track_name(const PfPlugin* plugin, const char* name, bool on_main_thread)
 {
 	PF_Handle* const handle = HandleOf(plugin);
 	{
@@ -975,10 +975,10 @@ void plugframe_set_track_name(const PfPlugin* plugin, const char* name)
 		handle->said.track = name ? name : "";
 	}
 	const PF_Guard guard(plugin);
-	guard.image->plugframe_set_track_name(guard.inner, name);
+	guard.image->plugframe_set_track_name(guard.inner, name, on_main_thread);
 }
 
-void plugframe_set_host(const PfPlugin* plugin, const char* name, const char* version)
+void plugframe_set_host(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread)
 {
 	PF_Handle* const handle = HandleOf(plugin);
 	{
@@ -990,7 +990,7 @@ void plugframe_set_host(const PfPlugin* plugin, const char* name, const char* ve
 		handle->said.hostVersion = version ? version : "";
 	}
 	const PF_Guard guard(plugin);
-	guard.image->plugframe_set_host(guard.inner, name, version);
+	guard.image->plugframe_set_host(guard.inner, name, version, on_main_thread);
 }
 
 void plugframe_set_role(const PfPlugin* plugin, uint32_t role)

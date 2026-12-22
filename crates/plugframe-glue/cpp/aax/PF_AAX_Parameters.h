@@ -145,12 +145,6 @@ private:
 	std::atomic<bool> mRecording{ false };
 	/// Whether the host scrubs or shuttles, as its transport state notifications say, for the audio thread to read.
 	std::atomic<bool> mScrubbing{ false };
-	/// The track's name the host told last off the main thread, and whether the plugin is yet to be told of it, by the
-	/// timer: the SDK does not say which thread notifications come on, though Pro Tools tells the name on the main
-	/// thread.
-	std::mutex mTrackLock;
-	std::string mTrackName;
-	std::atomic<bool> mTrackToTell{ false };
 	/// The offline mode the host switched the instance to off the main thread, for the timer to set the processing up
 	/// in: cPF_NoSwitch, or whether it is offline.
 	std::atomic<int> mOfflineToSwitch{ cPF_NoSwitch };

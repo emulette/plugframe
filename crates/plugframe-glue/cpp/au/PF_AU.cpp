@@ -81,7 +81,6 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -841,43 +840,9 @@ public:
 		if (inID == kAudioUnitProperty_ContextName && inScope == kAudioUnitScope_Global)
 		{
 			CFStringRef const name = this->GetContextName();
-			{
-				const std::lock_guard<std::mutex> held(mTrackLock);
-				mTrackName = name ? std::optional<std::string>(Utf8(name)) : std::nullopt;
-			}
-			mTrackToTell.store(true, std::memory_order_release);
-			if (pthread_main_np() != 0)
-				TellTrack();
+			plugframe_set_track_name(mPlugin, name ? Utf8(name).c_str() : nullptr, pthread_main_np() != 0);
 		}
 		Base::PropertyChanged(inID, inScope, inElement);
-	}
-
-	/// Tells the plugin the track's name the host set last, where it is yet to be told of it; on the main thread.
-	void TellTrack()
-	{
-		if (!mTrackToTell.exchange(false, std::memory_order_acq_rel))
-			return;
-		std::optional<std::string> name;
-		{
-			const std::lock_guard<std::mutex> held(mTrackLock);
-			name = mTrackName;
-		}
-		plugframe_set_track_name(mPlugin, name ? name->c_str() : nullptr);
-	}
-
-	/// Tells the plugin the host the host identified last, where it is yet to be told of it; on the main thread.
-	void TellHost()
-	{
-		if (!mHostToTell.exchange(false, std::memory_order_acq_rel))
-			return;
-		std::optional<std::string> name;
-		std::string version;
-		{
-			const std::lock_guard<std::mutex> held(mHostLock);
-			name = mHostName;
-			version = mHostVersion;
-		}
-		plugframe_set_host(mPlugin, name ? name->c_str() : nullptr, version.c_str());
 	}
 
 	OSStatus SetProperty(AudioUnitPropertyID inID, AudioUnitScope inScope, AudioUnitElement inElement,
@@ -907,14 +872,9 @@ public:
 				return kAudioUnitErr_InvalidPropertyValue;
 			AUHostIdentifier identifier{};
 			std::memcpy(&identifier, inData, sizeof(identifier));
-			{
-				const std::lock_guard<std::mutex> held(mHostLock);
-				mHostName = identifier.hostName ? std::optional<std::string>(Utf8(identifier.hostName)) : std::nullopt;
-				mHostVersion = VersionText(identifier.hostVersion);
-			}
-			mHostToTell.store(true, std::memory_order_release);
-			if (pthread_main_np() != 0)
-				TellHost();
+			const std::string version = VersionText(identifier.hostVersion);
+			plugframe_set_host(mPlugin, identifier.hostName ? Utf8(identifier.hostName).c_str() : nullptr, version.c_str(),
+			                   pthread_main_np() != 0);
 			return noErr;
 		}
 		// The bypass is set here rather than by the effect base, which resets the unit as the bypass ends and which a
@@ -1463,8 +1423,7 @@ private:
 		plugframe_au_take_edits(mPlugin, this->GetComponentInstance(), &notices, &Notices::Alive);
 		if (notices.owner != this)
 			return;
-		TellTrack();
-		TellHost();
+		plugframe_tell_deferred(mPlugin);
 		std::array<AudioUnitPropertyID, 6> changed{};
 		size_t count = 0;
 		PropertyListeners listeners;
@@ -1799,15 +1758,6 @@ private:
 	AudioTimeStamp mTimeStamp{};
 	/// Cleared where a parameter that changes the latency was set off the main thread, for the timer to check it.
 	std::atomic<bool> mLatencyChecked{ true };
-	/// The track's name the host set last, none for none, and whether the plugin is yet to be told of it.
-	std::mutex mTrackLock;
-	std::optional<std::string> mTrackName;
-	std::atomic<bool> mTrackToTell{ false };
-	/// The host's bundle identifier and version the host set last, and whether the plugin is yet to be told of them.
-	std::mutex mHostLock;
-	std::optional<std::string> mHostName;
-	std::string mHostVersion;
-	std::atomic<bool> mHostToTell{ false };
 	/// The plugin told of a changed state that the host is yet to be told of; under the work lock.
 	bool mStateToTell{ false };
 	/// Processing is set up, from a set-up the plugin took to the cleanup; under the work lock.

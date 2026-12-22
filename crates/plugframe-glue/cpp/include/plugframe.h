@@ -302,11 +302,15 @@ void plugframe_set_offline(const PfPlugin* plugin, bool offline);
 /// the blocks until then are in the mode before.
 bool plugframe_switch_offline(const PfPlugin* plugin, bool offline, bool deferred);
 /// Tells the plugin the name of the track the host has the instance on, as UTF-8; null for a track the host gives no
-/// name. On the host's main thread.
-void plugframe_set_track_name(const PfPlugin* plugin, const char* name);
-/// Tells the plugin the host it runs in, its name and version as UTF-8, each null where the host does not tell it. On
-/// the host's main thread.
-void plugframe_set_host(const PfPlugin* plugin, const char* name, const char* version);
+/// name: at once on the host's main thread, as on_main_thread says this is, and otherwise at the next
+/// plugframe_tell_deferred.
+void plugframe_set_track_name(const PfPlugin* plugin, const char* name, bool on_main_thread);
+/// Tells the plugin the host it runs in, its name and version as UTF-8, each null where the host does not tell it,
+/// when plugframe_set_track_name tells the track's.
+void plugframe_set_host(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread);
+/// On the host's main thread, at each tick of the glue's timer: tells the plugin the track's name and the host set last
+/// off that thread, where it is yet to be told of them.
+void plugframe_tell_deferred(const PfPlugin* plugin);
 /// What plugframe_set_role takes.
 const uint32_t PF_ROLE_AUDIOSUITE = 1;
 /// Tells the plugin what the instance is to its host, before processing is set up or the editor opens; an AudioSuite

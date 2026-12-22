@@ -323,15 +323,7 @@ void PF_AAX_Parameters::TellNotices()
 {
 	// The plugin's edits outside its editor, as touch, value and release, as the editor's are.
 	plugframe_take_edits(mPlugin);
-	if (mTrackToTell.exchange(false, std::memory_order_acq_rel))
-	{
-		std::string name;
-		{
-			const std::lock_guard<std::mutex> held(mTrackLock);
-			name = mTrackName;
-		}
-		plugframe_set_track_name(mPlugin, name.c_str());
-	}
+	plugframe_tell_deferred(mPlugin);
 	const int offline = mOfflineToSwitch.exchange(cPF_NoSwitch, std::memory_order_acq_rel);
 	if (offline != cPF_NoSwitch)
 		SwitchOffline(offline != 0, true);
@@ -426,7 +418,7 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	// The host's name, its version within it, as Pro Tools gives it: "Pro Tools Ultimate 26.4.0.175".
 	AAX_CString hostName;
 	if (Controller()->GetHostName(&hostName) == AAX_SUCCESS)
-		plugframe_set_host(mPlugin, hostName.Get(), nullptr);
+		plugframe_set_host(mPlugin, hostName.Get(), nullptr, true);
 	// The analysis AudioSuite plugin hands the clips it analyses to the plugin, and processes those it renders, through
 	// the host processor, which sets the processing up for each clip.
 	// The plugin's edits outside its editor reach the parameters just added, as the editor's do; it gets their context
@@ -583,23 +575,7 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	// Pro Tools 11.2 and later tell the track's name, before the chunk as they open a session or duplicate the track:
 	// told at once, it reaches the plugin before its restore.
 	if (inNotificationType == AAX_eNotificationEvent_TrackNameChanged && inNotificationData)
-	{
-		const char* const name = static_cast<const AAX_IString*>(inNotificationData)->Get();
-		if (OnTimerThread())
-		{
-			// A name told before off the main thread is older.
-			mTrackToTell.store(false, std::memory_order_relaxed);
-			plugframe_set_track_name(mPlugin, name);
-		}
-		else
-		{
-			{
-				const std::lock_guard<std::mutex> held(mTrackLock);
-				mTrackName = name;
-			}
-			mTrackToTell.store(true, std::memory_order_release);
-		}
-	}
+		plugframe_set_track_name(mPlugin, static_cast<const AAX_IString*>(inNotificationData)->Get(), OnTimerThread());
 	// Commit, an offline bounce and Freeze process with the insert's instance, which the host does not set up again: the
 	// glue sets its processing up in the mode, whose latency the host takes before the first block. The processing is
 	// set up on the main thread, where the timer is.
