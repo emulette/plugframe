@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - plugframe-ui: a click on the hot reload badge opens a menu that moves it to another corner of the editor or makes it small, which every plugin's editor then keeps.
 - CLAP: the note ports take and give MIDI 2.0, whose values come as the messages of MIDI 1.0 with 16 and 32 bits; the new `Message::NoteController` is a per-note controller that no `Expression` is.
+- AU: a unit that takes or sends notes and MIDI does so in MIDI 2.0 event lists too, which bring system exclusive data at its frame, and in MIDI 1.0 for a host without them.
 
 ### Fixed
 

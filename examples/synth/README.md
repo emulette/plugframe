@@ -133,7 +133,8 @@ to that channel's notes. Each format brings it its own way, and the processor se
 A note's expressions (`Message::Expression`) change one note, or every note of a key: the synth applies the gain
 (`Expression::Volume`), the pan (`Expression::Pan`) and the tuning in semitones (`Expression::Tuning`), and lets the
 others go. VST3 hosts give them as note expressions, the seven plugframe lists for the host's note expression lanes, and
-CLAP hosts as theirs; AU and AAX bring MIDI 1.0 alone, whose poly pressure is `Expression::Pressure`.
+CLAP hosts as theirs, and CLAP and AU hosts that send MIDI 2.0 as its per-note messages; AAX and other AU hosts bring
+MIDI 1.0 alone, whose poly pressure is `Expression::Pressure`.
 
 ## 5. The release, the tail and the bypass
 
@@ -167,4 +168,5 @@ Copy a bundle into the system's plugin folder, as for any plugin, and load it wh
 
 Hosts differ in what they give an instrument beyond notes. plugframe sends a CLAP host no note end (`NOTE_END`) as a
 voice falls silent, and its parameters take no modulation of a single note, so a CLAP host offers no polyphonic
-modulation; an AU or AAX host gives MIDI 1.0 alone, without per-note expressions.
+modulation; an AAX host, and an AU host that does not send MIDI 2.0, gives MIDI 1.0 alone, without per-note
+expressions.

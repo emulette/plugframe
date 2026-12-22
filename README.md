@@ -41,7 +41,7 @@ fixed layout, as an instrument's separate outputs or the bands a splitter sends 
 
 Any plugin may send notes and MIDI too. A block gives the processor the host's notes, controllers, channel and poly
 pressure, pitch bend, program changes, system exclusive data and each note's expressions at their frames, and takes
-what it sends, without allocating. MIDI 2.0 comes and goes as the same messages with finer values, in CLAP. CLAP takes
+what it sends, without allocating. MIDI 2.0 comes and goes as the same messages with finer values, in CLAP and AU. CLAP takes
 every layout but 9.1.6. Linux, Intel Macs, AU v3 and MIDI's system messages (clock, start, stop and song position; the
 transport stands for them) are not supported.
 plugframe is young, and its API still changes between releases; the
@@ -53,7 +53,7 @@ Each format takes the kinds its own way:
 |---|---|---|---|---|
 | VST3 | An output bus alone | Event buses, no audio bus | An event input beside the audio | Notes, poly pressure, seven note expressions, three of which take MPE's bend, CC74 and pressure where a host turns MPE into note expressions, and system exclusive data as VST3's events; controllers, channel pressure and pitch bend through the hidden parameters VST3 maps MIDI to; out, controllers as `LegacyMIDICCOutEvent` |
 | CLAP | An output port alone | Note ports, no audio port | A note input beside the audio | CLAP's note events and MIDI, its note expressions, the voices for a host that shows them |
-| Audio Unit v2 | A music device (`aumu`) | A MIDI processor (`aumi`), its audio output silent | A music effect (`aumf`) | MIDI 1.0 at its frames, system exclusive data at the render's start, and one MIDI output |
+| Audio Unit v2 | A music device (`aumu`) | A MIDI processor (`aumi`), its audio output silent | A music effect (`aumf`) | MIDI 2.0 and system exclusive data in event lists at their frames, or MIDI 1.0 at its frames with system exclusive data at the render's start, and one MIDI output |
 | AAX | An instrument, its input stem its output's and not the plugin's | A MIDI effect, the track's audio passing through | An effect with a MIDI input | MIDI 1.0 on a MIDI input and output of the plugin's own |
 
 What the formats and hosts leave out:

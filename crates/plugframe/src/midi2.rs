@@ -10,7 +10,7 @@
 //! relative controllers, whose step only their receiver knows, and per-note management.
 
 use crate::event::{Expression, MAX_BLOCK_SYSEX, Message, Note, NoteExpression};
-use crate::event::{from_midi, seven_bit};
+use crate::event::{from_midi, seven_bit, to_midi};
 
 /// A packet's message types: a MIDI 1.0 channel message, system exclusive data and a MIDI 2.0 channel message.
 const MIDI1: u32 = 0x2;
@@ -495,6 +495,17 @@ fn fourteen_up(value: u32) -> u32 {
     // The 13 bits below the centre's repeated into the 18 the value has not.
     let low = value & 0x1FFF;
     shifted | low << 5 | low >> 8
+}
+
+/// Gives `give` the packets of `message` as MIDI 1.0's, of group 0, for a host that takes packets but not MIDI 2.0's:
+/// a channel message in one of its own (`to_midi`), and system exclusive data as MIDI 2.0 has it. Allocates nothing.
+pub fn write_midi_1_0(message: &Message<'_>, mut give: impl FnMut([u32; 4])) {
+    if let Message::SysEx(bytes) = message {
+        write_system_exclusive(bytes, give);
+    } else if let Some([status, first, second]) = to_midi(message) {
+        let head = (MIDI1 as u8) << 4;
+        give([u32::from_be_bytes([head, status, first, second]), 0, 0, 0]);
+    }
 }
 
 /// Gives `give` the packets of the system exclusive message `bytes`, from its F0 to its F7.

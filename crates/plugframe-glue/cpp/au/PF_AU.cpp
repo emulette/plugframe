@@ -30,10 +30,11 @@
 //   system exclusive messages at the next render's start; an event a host sends from another thread while a render is
 //   under way is dropped, and those a render that processes no block was given reach the plugin at its start, in a
 //   block of no frames; an instrument also gets the notes the host starts and stops through the music device calls, a
-//   note's key its pitch rounded. The unit takes no MIDI 2.0 event lists, so that hosts send it MIDI 1.0 through the
-//   MIDI event and system exclusive calls. A plugin that sends notes and MIDI has one MIDI output, "MIDI Out", and
-//   gives the host the events each render sent through the callback the host set, each in packets of its own of 256
-//   bytes at most, at its offset in the render.
+//   note's key its pitch rounded. The unit says it takes MIDI 2.0, and a host sends it event lists of that, or of MIDI
+//   1.0's packets, or else MIDI 1.0 through the MIDI event and system exclusive calls. A plugin that sends notes and
+//   MIDI has one MIDI output, "MIDI Out", and gives the host the events each render sent, at their offsets in it:
+//   through the event list block the host set, in the MIDI protocol the host said it takes, or else through the
+//   callback the host set, each in packets of its own of 256 bytes at most.
 // - The parameters are the plugin's, each group of them a clump, without plugframe's host bypass: AU has its own, the
 //   bypass property, which the render passes on, so that the plugin keeps its latency while bypassed. Hosts set and
 //   schedule them through the SDK's global element, which passes each value on to plugframe at the frame of the next
@@ -66,6 +67,7 @@
 #include <AudioUnitSDK/AUMIDIEffectBase.h>
 #include <AudioUnitSDK/AUPlugInDispatch.h>
 #include <AudioUnitSDK/MusicDeviceBase.h>
+#include <Block.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreMIDI/CoreMIDI.h>
 #include <dispatch/dispatch.h>
@@ -142,6 +144,26 @@ struct PF_MIDIOutput
 {
 	AUMIDIOutputCallback callback{ nullptr };
 	void* userData{ nullptr };
+};
+
+/// An event list block the host set as the MIDI output, copied, or none.
+class PF_MIDIListOutput
+{
+public:
+	explicit PF_MIDIListOutput(AUMIDIEventListBlock inBlock) : block(inBlock)
+	{
+		if (block)
+			block = Block_copy(block);
+	}
+	~PF_MIDIListOutput()
+	{
+		if (block)
+			Block_release(block);
+	}
+	PF_MIDIListOutput(const PF_MIDIListOutput&) = delete;
+	PF_MIDIListOutput& operator=(const PF_MIDIListOutput&) = delete;
+
+	AUMIDIEventListBlock block;
 };
 
 /// The plugin's pairs, without an instance, in its order.
@@ -311,6 +333,7 @@ public:
 		// kind of plugin than the bundle.
 		ausdk::ThrowExceptionIf(mPlugin == nullptr, kAudioUnitErr_FailedInitialization);
 		mSendsMIDI = (plugframe_shape() & PF_SHAPE_MIDI_OUTPUT) != 0;
+		mTakesMIDI = (plugframe_shape() & PF_SHAPE_MIDI_INPUT) != 0;
 		std::vector<uint32_t> inputs;
 		std::vector<uint32_t> outputs;
 		mKeyLayouts = { PF_LAYOUT_MONO, PF_LAYOUT_STEREO };
@@ -724,6 +747,24 @@ public:
 					outDataSize = sizeof(AUMIDIOutputCallbackStruct);
 					outWritable = true;
 					return noErr;
+				case kAudioUnitProperty_MIDIOutputEventListCallback:
+					if (!mSendsMIDI)
+						return kAudioUnitErr_InvalidProperty;
+					outDataSize = sizeof(AUMIDIEventListBlock);
+					outWritable = true;
+					return noErr;
+				case kAudioUnitProperty_HostMIDIProtocol:
+					if (!mSendsMIDI && !mTakesMIDI)
+						return kAudioUnitErr_InvalidProperty;
+					outDataSize = sizeof(SInt32);
+					outWritable = true;
+					return noErr;
+				case kAudioUnitProperty_AudioUnitMIDIProtocol:
+					if (!mSendsMIDI && !mTakesMIDI)
+						return kAudioUnitErr_InvalidProperty;
+					outDataSize = sizeof(SInt32);
+					outWritable = false;
+					return noErr;
 				default: break;
 			}
 		}
@@ -827,6 +868,15 @@ public:
 					std::memcpy(outData, &names, sizeof(names));
 					return noErr;
 				}
+				case kAudioUnitProperty_HostMIDIProtocol:
+				case kAudioUnitProperty_AudioUnitMIDIProtocol:
+				{
+					if (!mSendsMIDI && !mTakesMIDI)
+						return kAudioUnitErr_InvalidProperty;
+					const SInt32 protocol = inID == kAudioUnitProperty_HostMIDIProtocol ? mHostProtocol : kMIDIProtocol_2_0;
+					std::memcpy(outData, &protocol, sizeof(protocol));
+					return noErr;
+				}
 				default: break;
 			}
 		}
@@ -915,6 +965,31 @@ public:
 			                                                                  callback.userData });
 			mMIDIOutput.store(output.get(), std::memory_order_release);
 			mMIDIOutputs.push_back(std::move(output));
+			return noErr;
+		}
+		if (inScope == kAudioUnitScope_Global && inID == kAudioUnitProperty_MIDIOutputEventListCallback && mSendsMIDI)
+		{
+			if (inDataSize < sizeof(AUMIDIEventListBlock))
+				return kAudioUnitErr_InvalidPropertyValue;
+			AUMIDIEventListBlock block = nullptr;
+			std::memcpy(&block, inData, sizeof(block));
+			// Kept until the unit ends, as the callbacks are.
+			auto output = std::make_unique<const PF_MIDIListOutput>(block);
+			mMIDIListOutput.store(output.get(), std::memory_order_release);
+			mMIDIListOutputs.push_back(std::move(output));
+			return noErr;
+		}
+		if (inScope == kAudioUnitScope_Global && inID == kAudioUnitProperty_HostMIDIProtocol && (mSendsMIDI || mTakesMIDI))
+		{
+			if (this->IsInitialized())
+				return kAudioUnitErr_Initialized;
+			SInt32 protocol = 0;
+			if (inDataSize != sizeof(protocol))
+				return kAudioUnitErr_InvalidPropertyValue;
+			std::memcpy(&protocol, inData, sizeof(protocol));
+			if (protocol != kMIDIProtocol_1_0 && protocol != kMIDIProtocol_2_0)
+				return kAudioUnitErr_InvalidPropertyValue;
+			mHostProtocol = protocol;
 			return noErr;
 		}
 		return Base::SetProperty(inID, inScope, inElement, inData, inDataSize);
@@ -1218,9 +1293,45 @@ protected:
 		mPacket = packet;
 	}
 
-	/// Gives the host the MIDI events the block sent, through the callback it set, if any; on the render thread.
+	/// Takes a packet of the MIDI a block sent, and gives the host each message in an event list of its own: a system
+	/// exclusive message's packets together, as many at once as an event packet's words hold, as AudioToolbox hands a
+	/// host that set the callback a MIDI packet for each event packet. On the render thread.
+	static void SendPacket(void* context, uint32_t offset, const uint32_t* words, size_t count) noexcept
+	{
+		static_cast<PF_Unit*>(context)->AddToEventList(offset, words, count);
+	}
+
+	/// The list's time is the render's and its packet's the frame the message comes at.
+	void AddToEventList(uint32_t offset, const uint32_t* words, size_t count) AUSDK_RTSAFE
+	{
+		MIDIEventPacket& packet = mEventList.packet[0];
+		std::memcpy(&packet.words[packet.wordCount], words, count * sizeof(*words));
+		packet.wordCount += static_cast<UInt32>(count);
+		// A system exclusive message's start and middle, after which its next packet comes.
+		const uint32_t part = (words[0] >> 20) & 0xFU;
+		const bool goesOn = words[0] >> 28 == kMIDIMessageTypeSysEx
+			&& (part == kMIDISysExStatusStart || part == kMIDISysExStatusContinue);
+		if (goesOn && packet.wordCount + count <= std::size(packet.words))
+			return;
+		mEventList.protocol = static_cast<MIDIProtocolID>(mHostProtocol);
+		mEventList.numPackets = 1;
+		packet.timeStamp = offset;
+		const PF_MIDIListOutput* const output = mMIDIListOutput.load(std::memory_order_acquire);
+		if (output && output->block)
+			output->block(static_cast<AUEventSampleTime>(mTimeStamp.mSampleTime), 0, &mEventList);
+		packet.wordCount = 0;
+	}
+
+	/// Gives the host the MIDI events the block sent, through the event list block it set, or else the callback, if any;
+	/// on the render thread.
 	void SendMIDI() AUSDK_RTSAFE
 	{
+		const PF_MIDIListOutput* const lists = mMIDIListOutput.load(std::memory_order_acquire);
+		if (lists && lists->block)
+		{
+			plugframe_output_packets(mPlugin, mHostProtocol == kMIDIProtocol_2_0, PfPacketSender{ this, &PF_Unit::SendPacket });
+			return;
+		}
 		const PF_MIDIOutput* const output = mMIDIOutput.load(std::memory_order_acquire);
 		if (!output || !output->callback)
 			return;
@@ -1737,6 +1848,8 @@ private:
 	std::atomic<bool> mBypassed{ false };
 	/// The plugin sends notes and MIDI: the unit has a MIDI output.
 	bool mSendsMIDI{ false };
+	/// The plugin takes notes and MIDI.
+	bool mTakesMIDI{ false };
 	/// What `HasEditor` found on the main thread: cPF_Yes, cPF_No, or cPF_Unknown before it asked.
 	static constexpr int cPF_Unknown = -1;
 	static constexpr int cPF_No = 0;
@@ -1746,6 +1859,13 @@ private:
 	/// sets one. Each it set stays until the unit ends.
 	std::atomic<const PF_MIDIOutput*> mMIDIOutput{ nullptr };
 	std::vector<std::unique_ptr<const PF_MIDIOutput>> mMIDIOutputs;
+	/// The event list block the host takes the MIDI output by, kept as the callback is.
+	std::atomic<const PF_MIDIListOutput*> mMIDIListOutput{ nullptr };
+	std::vector<std::unique_ptr<const PF_MIDIListOutput>> mMIDIListOutputs;
+	/// The event list the render is making for the host.
+	struct MIDIEventList mEventList{};
+	/// The MIDI protocol the host takes event lists in, which it sets only while the unit is not initialized.
+	SInt32 mHostProtocol{ kMIDIProtocol_1_0 };
 	/// Processing is set up in a pair of two layouts, and whether the host lets a pair of one be processed in place.
 	bool mApart{ false };
 	bool mInPlaceAsked{ true };
@@ -1894,6 +2014,21 @@ public:
 		return noErr;
 	}
 
+	/// The host's Universal MIDI Packets, those of each packet of the list at its time stamp from the offset.
+	OSStatus MIDIEventList(UInt32 inOffsetSampleFrame, const struct MIDIEventList* eventList) AUSDK_RTSAFE override
+	{
+		if (!this->IsInitialized())
+			return kAudioUnitErr_Uninitialized;
+		const MIDIEventPacket* packet = &eventList->packet[0];
+		for (UInt32 index = 0; index < eventList->numPackets; index++)
+		{
+			const UInt64 offset = std::min<UInt64>(inOffsetSampleFrame + packet->timeStamp, UINT32_MAX);
+			plugframe_push_packets(this->mPlugin, static_cast<uint32_t>(offset), packet->words, packet->wordCount);
+			packet = MIDIEventPacketNext(packet);
+		}
+		return noErr;
+	}
+
 protected:
 	OSStatus HandleMIDIEvent(UInt8 inStatus, UInt8 inChannel, UInt8 inData1, UInt8 inData2,
 	                         UInt32 inStartFrame) AUSDK_RTSAFE override
@@ -1931,29 +2066,12 @@ public:
 	using PF_Kind::PF_Kind;
 };
 
-/// The calls the SDK's lookup offers, without the MIDI 2.0 event list, whose base the SDK leaves unimplemented: a host
-/// asks whether the unit takes event lists (AudioComponentInstanceCanDo) and, as for a unit built before them, sends
-/// its MIDI through the MIDI event and system exclusive calls.
-template <class SDKLookup>
-struct PF_Lookup
-{
-	static AudioComponentMethod Lookup(SInt16 selector)
-	{
-#if AUSDK_HAVE_MIDI2
-		if (selector == kMusicDeviceMIDIEventListSelect)
-			return nullptr;
-#endif
-		return SDKLookup::Lookup(selector);
-	}
-};
-
 /// The factory for the kind's calls: an instrument's take the music device calls, and the other kinds that take MIDI
 /// the MIDI calls.
 template <class Implementor>
 using PF_Factory = ausdk::APFactory<
-	PF_Lookup<std::conditional_t<cPF_Kind == PF_KIND_EFFECT, ausdk::AUBaseLookup,
-	                             std::conditional_t<cPF_Kind == PF_KIND_INSTRUMENT, ausdk::AUMusicLookup,
-	                                                ausdk::AUMIDILookup>>>,
+	std::conditional_t<cPF_Kind == PF_KIND_EFFECT, ausdk::AUBaseLookup,
+	                   std::conditional_t<cPF_Kind == PF_KIND_INSTRUMENT, ausdk::AUMusicLookup, ausdk::AUMIDILookup>>,
 	Implementor>;
 
 AUSDK_END_NO_RT_WARNINGS

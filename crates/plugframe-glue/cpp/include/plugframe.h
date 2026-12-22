@@ -349,6 +349,19 @@ struct PfMidiSender {
 /// of their offsets, a channel message's two or three bytes or a whole system exclusive message's; none when the call
 /// processed no block.
 void plugframe_output_midi(const PfPlugin* plugin, PfMidiSender sender);
+/// On the audio thread, before plugframe_process: gives the next block the messages of the count words of Universal MIDI
+/// Packets at words, whole packets one after another, at offset frames from its first: MIDI 1.0's and 2.0's channel
+/// messages and system exclusive data, whose messages go on over packets and calls, all of group 0.
+void plugframe_push_packets(const PfPlugin* plugin, uint32_t offset, const uint32_t* words, size_t count);
+/// How plugframe_output_packets hands the glue each packet: send is called with context, the event's offset in frames
+/// from the block's first, and the packet's words, valid for the call alone.
+struct PfPacketSender {
+	void* context;
+	void (*send)(void* context, uint32_t offset, const uint32_t* words, size_t count);
+};
+/// As plugframe_output_midi, in Universal MIDI Packets of group 0, of MIDI 2.0's messages if midi_2_0 and else of MIDI
+/// 1.0's; once a block.
+void plugframe_output_packets(const PfPlugin* plugin, bool midi_2_0, PfPacketSender sender);
 /// After plugframe_process, on the audio thread: how far the processor lowered the gain over the block, at most, as a
 /// host's meter takes it, from 0 for none toward 1, as 1 less the gain.
 float plugframe_gain_reduction_level(const PfPlugin* plugin);

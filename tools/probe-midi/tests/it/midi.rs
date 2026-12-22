@@ -30,21 +30,36 @@ fn events(events: &[Event<'static>]) -> Events {
 }
 
 /// Each event as MIDI's bytes, at its offset: a note, an expression or a message as MIDI 1.0 gives it, system exclusive
-/// data whole. Each format gives the notes in its own form, which this reads alike.
+/// data whole. Each format gives the notes in its own form, which this reads alike, and an AU's system exclusive data
+/// comes in MIDI 2.0's packets of up to 6 bytes, which this joins.
 fn heard(events: &Events) -> Vec<(usize, Vec<u8>)> {
-    events
-        .iter()
-        .map(|event| {
-            let bytes = match event.data {
-                EventData::SysEx(bytes) => bytes.to_vec(),
-                data => data
-                    .to_midi()
-                    .expect("each event the plugin sends has a MIDI form")
-                    .to_vec(),
-            };
-            (event.offset, bytes)
-        })
-        .collect()
+    let mut heard: Vec<(usize, Vec<u8>)> = Vec::new();
+    for event in events {
+        let bytes = match event.data {
+            EventData::SysEx(bytes) => bytes.to_vec(),
+            EventData::Ump([first, second, ..]) if first >> 28 == 0x3 => {
+                let [_, status, a, b] = first.to_be_bytes();
+                let data = [&[a, b][..], &second.to_be_bytes()].concat();
+                let data = &data[..usize::from(status & 0x0F)];
+                // The start of a message, or the whole of one, and the end of one.
+                if matches!(status >> 4, 0 | 1) {
+                    heard.push((event.offset, vec![0xF0]));
+                }
+                let (_, message) = heard.last_mut().expect("a message starts with its start");
+                message.extend_from_slice(data);
+                if matches!(status >> 4, 0 | 3) {
+                    message.push(0xF7);
+                }
+                continue;
+            }
+            data => data
+                .to_midi()
+                .expect("each event the plugin sends has a MIDI form")
+                .to_vec(),
+        };
+        heard.push((event.offset, bytes));
+    }
+    heard
 }
 
 fn note_on(offset: usize, key: u8, velocity: u8) -> (usize, Vec<u8>) {
@@ -129,7 +144,7 @@ pub fn controllers_pressure_and_bend_pass_on_each_at_its_offset(format: Format) 
 
 /// A controller of 32 bits and one of a note alone, which MIDI 1.0 has not, through the formats that carry MIDI 2.0.
 pub fn midi_2_0_passes_on_with_its_finer_values(format: Format) {
-    if !matches!(format, Format::Clap) {
+    if matches!(format, Format::Vst3) {
         return;
     }
     let mut plugin = midi(format);
@@ -244,33 +259,15 @@ pub fn system_exclusive_data_passes_on_whole(format: Format) {
         Event::sysex(700, &short),
     ];
     let played: Events = played.iter().copied().collect();
-    let output = heard(&plugin.play_with(Play::new(LENGTH).events(&played)).events);
-    // An AU host gives system exclusive data with no frame: it comes at the start of the render it is given in.
-    #[cfg(target_os = "macos")]
-    let au = matches!(format, Format::Au);
-    #[cfg(not(target_os = "macos"))]
-    let au = false;
-    if au {
-        assert_eq!(
-            output,
-            [
-                (0, short.to_vec()),
-                (0, long),
-                note_on(1, 60, 100),
-                (BLOCK, short.to_vec())
-            ]
-        );
-    } else {
-        assert_eq!(
-            output,
-            [
-                note_on(1, 60, 100),
-                (5, short.to_vec()),
-                (300, long),
-                (700, short.to_vec())
-            ]
-        );
-    }
+    assert_eq!(
+        heard(&plugin.play_with(Play::new(LENGTH).events(&played)).events),
+        [
+            note_on(1, 60, 100),
+            (5, short.to_vec()),
+            (300, long),
+            (700, short.to_vec())
+        ]
+    );
 }
 
 pub fn a_delay_sends_everything_later_and_tells_the_host_its_latency(format: Format) {

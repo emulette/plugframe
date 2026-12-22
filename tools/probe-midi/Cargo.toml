@@ -51,3 +51,8 @@ plugframe-test-host.workspace = true
 [[test]]
 name = "it"
 harness = false
+
+# Its own runner, on the main thread, which registers the AU once for its tests.
+[[test]]
+name = "audiotoolbox"
+harness = false

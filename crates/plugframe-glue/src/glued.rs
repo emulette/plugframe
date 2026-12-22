@@ -4,11 +4,12 @@
 use std::borrow::Cow;
 use std::cell::{RefCell, RefMut};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use plugframe::wrapper::{
-    self, AudioSlot, HostBuffers, Instance, Notices, Processing, Restored, Shape, to_midi,
+    self, AudioSlot, HostBuffers, Instance, Notices, PacketReader, PacketWriter, Processing,
+    Restored, Shape, to_midi,
 };
 use plugframe::{
     Analysis, AuxBus, Buses, Editor, EditorContext, Event, Host, HostEdits, Layout, Message,
@@ -105,6 +106,13 @@ pub(crate) trait Glued {
     /// On the audio thread, after `process`: hands `send` each event the block sent that MIDI can say, in order, with
     /// its offset from the block's first frame and its bytes, a whole system exclusive message as one.
     fn output_midi(&self, send: &mut dyn FnMut(usize, &[u8]));
+    /// On the audio thread, before `process`: gives the block the messages of the Universal MIDI Packet `words` hold,
+    /// the ones past its length unread, at `offset` from the block's first frame.
+    fn push_packet(&self, offset: usize, words: [u32; 4]);
+    /// On the audio thread, after `process`: hands `send` each event the block sent that MIDI can say, in order, with
+    /// its offset from the block's first frame, in Universal MIDI Packets of MIDI 2.0's messages if `midi_2_0`, and
+    /// else of MIDI 1.0's.
+    fn output_packets(&self, midi_2_0: bool, send: &mut dyn FnMut(usize, [u32; 4]));
     /// On the audio thread, after `process`: how far the processor lowered the gain over the block, as a host's
     /// meter takes it, from 0 to 1.
     fn gain_reduction_level(&self) -> f32;
@@ -183,6 +191,9 @@ pub(crate) struct Glue<P: Plugin> {
     /// The last call on the audio thread processed a block, whose events are the ones sent: one that processed none
     /// sent none, though the processor still holds the last block's.
     processed: AtomicBool,
+    /// What reads the host's packets and writes the plugin's, which the audio thread takes without waiting: a reset
+    /// clears it. The reader is a plugin's that takes notes and MIDI.
+    packets: Mutex<(Option<PacketReader>, PacketWriter)>,
     /// The analysis, once a run asked for it.
     analysis: RefCell<Option<Box<dyn Analysis>>>,
     /// A run of the analysis is under way.
@@ -202,6 +213,10 @@ impl<P: Plugin> Glue<P> {
             apart: AtomicBool::new(false),
             events_held: AtomicBool::new(false),
             processed: AtomicBool::new(false),
+            packets: Mutex::new((
+                P::MIDI_INPUT.then(PacketReader::new),
+                PacketWriter::default(),
+            )),
             analysis: RefCell::new(None),
             analysis_running: AtomicBool::new(false),
             analysis_unended: AtomicBool::new(false),
@@ -284,6 +299,11 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn reset(&self) {
         self.audio.reset();
+        let (reader, writer) = &mut *self.packets.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(reader) = reader {
+            reader.clear();
+        }
+        writer.clear();
     }
 
     fn set_offline(&self, offline: bool) {
@@ -406,6 +426,36 @@ impl<P: Plugin> Glued for Glue<P> {
                             send(event.offset, &bytes[..midi_length(bytes[0])]);
                         }
                     }
+                }
+            }
+        });
+    }
+
+    fn push_packet(&self, offset: usize, words: [u32; 4]) {
+        if let Ok(mut packets) = self.packets.try_lock()
+            && let (Some(reader), _) = &mut *packets
+        {
+            reader.read(words, |message| {
+                self.push_event(Event::new(offset, message));
+            });
+        }
+    }
+
+    fn output_packets(&self, midi_2_0: bool, send: &mut dyn FnMut(usize, [u32; 4])) {
+        if !self.processed.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok(mut packets) = self.packets.try_lock() else {
+            return;
+        };
+        let (_, writer) = &mut *packets;
+        self.audio.output_events(|events| {
+            for event in events {
+                let give = |words| send(event.offset, words);
+                if midi_2_0 {
+                    writer.write(&event.message, give);
+                } else {
+                    wrapper::write_midi_1_0(&event.message, give);
                 }
             }
         });

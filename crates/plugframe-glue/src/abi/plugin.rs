@@ -230,6 +230,7 @@ const SUBFRAMES: i64 = 80;
 // The C header asserts the same layouts, so that a field changed on one side only stops the build.
 const _: () = assert!(size_of::<PfBytes>() == 16 && offset_of!(PfBytes, len) == 8);
 const _: () = assert!(size_of::<PfMidiSender>() == 16 && offset_of!(PfMidiSender, send) == 8);
+const _: () = assert!(size_of::<PfPacketSender>() == 16 && offset_of!(PfPacketSender, send) == 8);
 const _: () = assert!(
     size_of::<PfEdits>() == 40
         && offset_of!(PfEdits, begin) == 8
@@ -870,6 +871,79 @@ pub unsafe extern "C" fn plugframe_output_midi(plugin: *const PfPlugin, sender: 
                 u32::try_from(offset).unwrap_or(u32::MAX),
                 bytes.as_ptr(),
                 bytes.len(),
+            );
+        });
+    });
+}
+
+/// Gives the next block the messages of the `count` words of Universal MIDI Packets at `words`, whole packets one after
+/// another, at `offset` frames from the block's first, as `plugframe_push_midi` gives it one: MIDI 1.0's and 2.0's
+/// channel messages and system exclusive data, whose messages go on over packets and calls, all of group 0; the others
+/// are left out. On the audio thread, before `plugframe_process`; allocates nothing.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `words` is null or holds `count` readable words.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub unsafe extern "C" fn plugframe_push_packets(
+    plugin: *const PfPlugin,
+    offset: u32,
+    words: *const u32,
+    count: usize,
+) {
+    panics::caught((), || {
+        if words.is_null() {
+            return;
+        }
+        // SAFETY: the caller passes `count` readable words.
+        let mut words = unsafe { slice::from_raw_parts(words, count) };
+        // SAFETY: the caller passes a live instance.
+        let glued = unsafe { glued(plugin) };
+        while let Some(&first) = words.first() {
+            // A packet the words end within is none.
+            let Some((packet, rest)) = words.split_at_checked(wrapper::packet_words(first)) else {
+                return;
+            };
+            let mut whole = [0; 4];
+            whole[..packet.len()].copy_from_slice(packet);
+            glued.push_packet(offset as usize, whole);
+            words = rest;
+        }
+    });
+}
+
+/// How `plugframe_output_packets` hands the glue each packet: `send` is called with `context`, the event's offset in
+/// frames from the block's first, and the packet's words, valid for the call alone.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PfPacketSender {
+    /// What `send` is called with.
+    pub context: *mut c_void,
+    /// Takes a packet.
+    pub send: extern "C" fn(context: *mut c_void, offset: u32, words: *const u32, count: usize),
+}
+
+/// As `plugframe_output_midi`, in Universal MIDI Packets of group 0: of MIDI 2.0's messages if `midi_2_0`, and else of
+/// MIDI 1.0's, a system exclusive message over as many as it takes. Each block's events are taken once, as MIDI 2.0's
+/// controllers follow on from those before.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub unsafe extern "C" fn plugframe_output_packets(
+    plugin: *const PfPlugin,
+    midi_2_0: bool,
+    sender: PfPacketSender,
+) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.output_packets(midi_2_0, &mut |offset, words| {
+            (sender.send)(
+                sender.context,
+                u32::try_from(offset).unwrap_or(u32::MAX),
+                words.as_ptr(),
+                wrapper::packet_words(words[0]),
             );
         });
     });
@@ -2868,6 +2942,76 @@ pub(crate) mod tests {
             process(16);
             assert_eq!(sent(plugin), []);
             plugframe_free(plugin);
+        }
+    }
+
+    /// Keeps each packet `plugframe_output_packets` hands it.
+    extern "C" fn keep_packet(context: *mut c_void, offset: u32, words: *const u32, count: usize) {
+        // SAFETY: the test passes its list as the context, and the glue `count` words.
+        let (kept, words) = unsafe {
+            (
+                &mut *context.cast::<Vec<(u32, Vec<u32>)>>(),
+                slice::from_raw_parts(words, count),
+            )
+        };
+        kept.push((offset, words.to_vec()));
+    }
+
+    #[test]
+    fn packets_come_one_after_another_and_go_out_in_the_host_s_protocol() {
+        let volume = [0x40B0_0700, u32::MAX];
+        let sysex = [0x3016_0102, 0x0304_0506, 0x3031_0700, 0];
+        for (midi_2_0, sent_volume) in [(true, &volume[..]), (false, &[0x20B0_077F][..])] {
+            let mut kept: Vec<(u32, Vec<u32>)> = Vec::new();
+            // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
+            // list of words holds as many, and the list of packets outlives the call that adds to it.
+            unsafe {
+                let plugin = new::<Echoing>(c"test".as_ptr(), PF_KIND_MIDI_EFFECT);
+                assert!(plugframe_prepare(
+                    plugin,
+                    48_000.0,
+                    PF_LAYOUT_NONE,
+                    PF_LAYOUT_NONE,
+                    PF_LAYOUT_NONE,
+                    64
+                ));
+                // A clock, which is nothing to the plugin, the controller, and the first half of the message.
+                let first = [&[0x10F8_0000][..], &volume, &sysex[..2]].concat();
+                plugframe_push_packets(plugin, 3, first.as_ptr(), first.len());
+                // Its second half, and a packet cut short.
+                let second = [&sysex[2..], &volume[..1]].concat();
+                plugframe_push_packets(plugin, 5, second.as_ptr(), second.len());
+                plugframe_push_packets(plugin, 5, ptr::null(), 0);
+                plugframe_process(
+                    plugin,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    16,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    transport(),
+                );
+                let sender = PfPacketSender {
+                    context: (&raw mut kept).cast(),
+                    send: keep_packet,
+                };
+                plugframe_output_packets(plugin, midi_2_0, sender);
+                plugframe_free(plugin);
+            }
+            assert_eq!(
+                kept,
+                [
+                    (3, sent_volume.to_vec()),
+                    (5, sysex[..2].to_vec()),
+                    (5, sysex[2..].to_vec())
+                ]
+            );
         }
     }
 
