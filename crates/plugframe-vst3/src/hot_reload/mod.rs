@@ -616,6 +616,7 @@ impl Proxy {
     fn handler(&self) -> &ComWrapper<Handler> {
         self.handler.get_or_init(|| {
             ComWrapper::new(Handler {
+                proxy: ptr::from_ref(self),
                 host: Mutex::new(None),
                 gestures: Mutex::new(Vec::new()),
             })
@@ -842,13 +843,15 @@ impl Drop for Proxy {
 /// The handler the instances report edits through: the host's, seeing the gestures they begin and end, so that a swap
 /// can end those its old editor left open.
 struct Handler {
+    /// The component, whose instances alone hold the handler and which they do not outlive.
+    proxy: *const Proxy,
     host: Mutex<Option<ComPtr<IComponentHandler>>>,
     /// The parameters in a gesture the host was told of.
     gestures: Mutex<Vec<ParamID>>,
 }
 
 impl Class for Handler {
-    type Interfaces = (IComponentHandler, IComponentHandler2);
+    type Interfaces = (IComponentHandler, IComponentHandler2, IComponentHandler3);
 }
 
 impl Handler {
@@ -935,6 +938,35 @@ impl IComponentHandler2Trait for Handler {
     }
 }
 
+impl IComponentHandler3Trait for Handler {
+    /// The host's menu, over the view it holds in place of the library's, which the instance gives.
+    unsafe fn createContextMenu(
+        &self,
+        plugView: *mut IPlugView,
+        paramID: *const ParamID,
+    ) -> *mut IContextMenu {
+        let Some(host) = self
+            .host()
+            .and_then(|host| host.cast::<IComponentHandler3>())
+        else {
+            return ptr::null_mut();
+        };
+        // SAFETY: an instance calls its handler while the component lives.
+        let views = lock(unsafe { &(*self.proxy).views }).clone();
+        let view = views.iter().find_map(|&ViewPointer(view)| {
+            // SAFETY: a view the host holds, on the main thread, where it lets views go.
+            let view = unsafe { &*view };
+            view.inner()
+                .is_some_and(|inner| inner.as_ptr() == plugView)
+                .then(|| view.host_view())
+        });
+        // SAFETY: the host's handler, with its own view and the instance's argument, on the main thread.
+        view.map_or(ptr::null_mut(), |view| unsafe {
+            host.createContextMenu(view, paramID)
+        })
+    }
+}
+
 /// What the host told a view, which a swap tells the new one.
 #[derive(Default)]
 struct ViewTold {
@@ -960,9 +992,9 @@ struct ViewProxy {
 
 impl Class for ViewProxy {
     #[cfg(not(windows))]
-    type Interfaces = (IPlugView,);
+    type Interfaces = (IPlugView, IParameterFinder);
     #[cfg(windows)]
-    type Interfaces = (IPlugView, IPlugViewContentScaleSupport);
+    type Interfaces = (IPlugView, IParameterFinder, IPlugViewContentScaleSupport);
 }
 
 impl Drop for ViewProxy {
@@ -1128,6 +1160,17 @@ impl ViewProxy {
                 }
             }
         }
+    }
+}
+
+impl IParameterFinderTrait for ViewProxy {
+    unsafe fn findParameter(&self, xPos: int32, yPos: int32, resultTag: *mut ParamID) -> tresult {
+        // SAFETY: the library's view's own function, with the host's arguments.
+        self.inner()
+            .and_then(|inner| inner.cast::<IParameterFinder>())
+            .map_or(kResultFalse, |finder| unsafe {
+                finder.findParameter(xPos, yPos, resultTag)
+            })
     }
 }
 
