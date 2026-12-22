@@ -533,6 +533,17 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "cannot map")]
+    fn steps_of_one_value_fail_the_check() {
+        checked(&[Parameter::new(
+            "steps",
+            "Steps",
+            Range::Steps { min: 1, max: 1 },
+            1.0,
+        )]);
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot map")]
     fn an_infinite_skew_fails_the_check() {
         checked(&[Parameter::new(
             "time",
