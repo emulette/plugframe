@@ -19,6 +19,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3: a plugin takes the place of older classes, as those of its VST2 version or of one built with another framework, and of their parameters, with `Vst3Plugin::REPLACES`, for a host that looks for a session's missing plugin so.
 - VST3 and CLAP: a plugin reads the states of the version it takes the place of, one built with another framework, with `Plugin::adopt_state`, where a state plugframe did not save was refused.
 
+### Changed
+
+- The glue's C ABI is `plugframe_glue_abi_19`, with `PfEditorHost` in the place of `PfResizer`, as it gained the curves, the host's mouse and MIDI 2.0: the glue's C++ and Rust of one version go together, as before.
+
 ### Fixed
 
 - VST3: automation takes effect at its frame while the transport plays, whenever the host tells the plugin's controller the same values, where a value could be heard before its frame or an earlier one come back for part of a block.
