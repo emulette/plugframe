@@ -268,6 +268,22 @@ bool OnTimerThread()
 	return std::this_thread::get_id() == timerThread;
 }
 
+/// The kinds of curve plugframe numbers, each with AAX's.
+constexpr std::array<std::pair<AAX_CTypeID, uint32_t>, 3> cCurveKinds{ {
+	{ AAX_eCurveType_EQ, PF_CURVE_EQUALIZER },
+	{ AAX_eCurveType_Dynamics, PF_CURVE_DYNAMICS },
+	{ AAX_eCurveType_Reduction, PF_CURVE_REDUCTION },
+} };
+
+/// plugframe's number of AAX's kind of curve, and for another kind one of none.
+uint32_t CurveKind(AAX_CTypeID type)
+{
+	for (const auto& [aax, kind] : cCurveKinds)
+		if (aax == type)
+			return kind;
+	return UINT32_MAX;
+}
+
 } // namespace
 
 AAX_CEffectParameters* AAX_CALLBACK PF_AAX_Parameters::Create()
@@ -301,6 +317,9 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 		plugframe_parameter_label(mPlugin, index, PF_LABEL_ID, id.data(), id.size());
 		mIds.emplace_back(id.data());
 	}
+	PfCurve curve{};
+	for (const auto& [aax, kind] : cCurveKinds)
+		mCurves = mCurves || plugframe_curve(mPlugin, kind, &curve);
 }
 
 PF_AAX_Parameters::~PF_AAX_Parameters()
@@ -363,8 +382,40 @@ AAX_Result PF_AAX_Parameters::GetNumberOfChanges(int32_t* oNumChanges) const
 {
 	const AAX_Result result = AAX_CMonolithicParameters::GetNumberOfChanges(oNumChanges);
 	if (result == AAX_SUCCESS && oNumChanges)
-		*oNumChanges += mStateChanges.load(std::memory_order_relaxed);
+		*oNumChanges += mStateChanges.load(std::memory_order_relaxed) + mCurveChanges.load(std::memory_order_acquire);
 	return result;
+}
+
+AAX_Result PF_AAX_Parameters::GetCurveData(AAX_CTypeID iCurveType, const float* iValues, uint32_t iNumValues,
+                                           float* oValues) const
+{
+	const bool has = plugframe_curve_values(mPlugin, CurveKind(iCurveType), iValues, oValues, iNumValues);
+	return has ? AAX_SUCCESS : AAX_ERROR_UNIMPLEMENTED;
+}
+
+AAX_Result PF_AAX_Parameters::GetCurveDataMeterIds(AAX_CTypeID iCurveType, uint32_t* oXMeterId,
+                                                   uint32_t* oYMeterId) const
+{
+	PfCurve curve{};
+	if (!oXMeterId || !oYMeterId || !plugframe_curve(mPlugin, CurveKind(iCurveType), &curve) ||
+	    curve.across_meter >= mMeters || curve.up_meter >= mMeters)
+		return AAX_ERROR_UNIMPLEMENTED;
+	*oXMeterId = cPF_FirstMeterID + curve.across_meter;
+	*oYMeterId = cPF_FirstMeterID + curve.up_meter;
+	return AAX_SUCCESS;
+}
+
+AAX_Result PF_AAX_Parameters::GetCurveDataDisplayRange(AAX_CTypeID iCurveType, float* oXMin, float* oXMax,
+                                                       float* oYMin, float* oYMax) const
+{
+	PfCurve curve{};
+	if (!oXMin || !oXMax || !oYMin || !oYMax || !plugframe_curve(mPlugin, CurveKind(iCurveType), &curve))
+		return AAX_ERROR_UNIMPLEMENTED;
+	*oXMin = curve.across_min;
+	*oXMax = curve.across_max;
+	*oYMin = curve.up_min;
+	*oYMax = curve.up_max;
+	return AAX_SUCCESS;
 }
 
 int PF_AAX_Parameters::IndexOf(AAX_CParamID id) const
@@ -526,9 +577,16 @@ AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParam
 		AAX_CMonolithicParameters::UpdateParameterNormalizedValue(iParameterID, iValue, iSource);
 	if (result != AAX_SUCCESS)
 		return result;
-	if (AAX::IsParameterIDEqual(iParameterID, cDefaultMasterBypassID))
+	const bool bypass = AAX::IsParameterIDEqual(iParameterID, cDefaultMasterBypassID);
+	const int index = bypass ? static_cast<int>(mIds.size()) : IndexOf(iParameterID);
+	// The host's count of changes, which it draws the curves again by, went up before the curves had the value.
+	if (mCurves && index >= 0)
+	{
+		plugframe_set_curve_parameter(mPlugin, static_cast<uint32_t>(index), iValue);
+		mCurveChanges.fetch_add(1, std::memory_order_release);
+	}
+	if (bypass)
 		return result;
-	const int index = IndexOf(iParameterID);
 	// Publishing here would change the preceding audio before RenderAudio receives the switch.
 	if (index >= 0 && static_cast<size_t>(index) < mSynchronized.size() && mSynchronized[index] && !mRendersClips)
 		return result;

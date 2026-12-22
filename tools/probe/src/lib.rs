@@ -35,10 +35,10 @@ use seen::Seen;
 pub use seen::SeenRecord;
 
 use plugframe::{
-    Analysis, Automation, AuxBus, Block, Editor, EditorContext, Function, Host, HostNotifier,
-    Layout, Meter, MeterKind, Notice, Param, Parameter, Parameters, Plugin, PluginError, Preset,
-    ProcessMode, Processor, Range, Segment, Setup, Smoothed, Speaker, StateKind, Tail, Taper,
-    Track, Values,
+    Analysis, Automation, AuxBus, Block, Curve, CurveKind, Editor, EditorContext, Function, Host,
+    HostNotifier, Layout, Meter, MeterKind, Notice, Param, Parameter, Parameters, Plugin,
+    PluginError, Preset, ProcessMode, Processor, Range, Segment, Setup, Smoothed, Speaker,
+    StateKind, Tail, Taper, Track, Values,
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
@@ -47,6 +47,9 @@ use plugframe_vst3::{Replaced, Vst3Plugin};
 /// The class of a plugin that never was, which the probe says it takes the place of: its parameter 7 is the probe's gain
 /// and its parameter 3 the bypass.
 pub const OLD_CLASS: [u32; 4] = [0x5046_5052, 0x4F42_00FF, 0x1C74_E2B9, 0xA60D_3F58];
+
+/// The ratio of the compressor the probe's curves show.
+const CURVE_RATIO: f64 = 4.0;
 
 /// The lookahead choices, in samples.
 pub const LOOKAHEAD_SAMPLES: [u32; 3] = [0, 64, 256];
@@ -384,6 +387,13 @@ impl Plugin for Probe {
         Meter::new("Input", MeterKind::Input),
         Meter::new("Output", MeterKind::Output),
     ];
+    /// A bell of the gain at the frequency, and a compressor of `CURVE_RATIO` over the threshold: what an equalizer and
+    /// a compressor with these parameters would show, though the probe is neither.
+    const CURVES: &'static [Curve] = &[
+        Curve::new(CurveKind::Equalizer, (20.0, 20_000.0), (-24.0, 24.0)),
+        Curve::new(CurveKind::Dynamics, (-60.0, 0.0), (-60.0, 0.0)).with_meters(0, 1),
+        Curve::new(CurveKind::Reduction, (-60.0, 0.0), (0.0, 60.0)),
+    ];
     const SIDECHAIN: bool = true;
     /// So that a processing AudioSuite render logs the clip it scanned before rendering it.
     const SCANS_CLIPS: bool = true;
@@ -459,6 +469,27 @@ impl Plugin for Probe {
             scanned: None,
             waited: false,
         })
+    }
+
+    fn curve_values(
+        &self,
+        kind: CurveKind,
+        parameters: &Parameters,
+        inputs: &[f32],
+        values: &mut [f32],
+    ) {
+        let (gain, frequency) = (parameters.value(GAIN), parameters.value(FREQUENCY));
+        let threshold = parameters.value(THRESHOLD);
+        for (value, &input) in values.iter_mut().zip(inputs) {
+            let input = f64::from(input);
+            let reduction = (input - threshold).max(0.0) * (1.0 - 1.0 / CURVE_RATIO);
+            *value = match kind {
+                CurveKind::Equalizer => gain * (-(input / frequency).log2().powi(2)).exp2(),
+                CurveKind::Dynamics => input - reduction,
+                CurveKind::Reduction => reduction,
+                _ => 0.0,
+            } as f32;
+        }
     }
 
     /// Drive's name follows Drive Kind, which the processor tells the host of as it sees it away from its default.

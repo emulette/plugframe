@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Weak};
 
 use crate::bypass::{Bypassable, ResetRequest};
+use crate::curve::{self, CurveKind};
 use crate::editor::{EditorContext, HostEdits};
 use crate::edits::{self, ParameterEdits};
 use crate::errors;
@@ -96,6 +97,7 @@ impl<P: Plugin> Instance<P> {
         const { layout::check_default(P::DEFAULT_BUSES, P::BUSES, P::LAYOUTS) };
         const { layout::check_aux(P::AUX_INPUTS, P::AUX_OUTPUTS, P::BUSES) };
         const { meter::check(P::METERS) };
+        const { curve::check(P::CURVES, P::METERS.len()) };
         const { preset::check(P::PARAMETERS, &Self::IDS, P::PRESETS) };
         let parameters = Arc::new(Parameters::new(P::PARAMETERS));
         let notifier = HostNotifier::default();
@@ -435,6 +437,18 @@ impl<P: Plugin> Instance<P> {
             P::STATE_VERSION,
             kind,
         )
+    }
+
+    /// The plugin's curve of `kind` at each of `inputs`, into `values`, as many, for `parameters`, the plugin's as the
+    /// host has them; whether the plugin has one. On any thread but the audio one.
+    pub fn curve_values(
+        &self,
+        kind: CurveKind,
+        parameters: &Parameters,
+        inputs: &[f32],
+        values: &mut [f32],
+    ) -> bool {
+        curve::values(&*self.plugin, kind, parameters, inputs, values)
     }
 
     /// The plugin's bytes of `saved`, a state of `kind`, as the plugin lays them out now: those of an earlier

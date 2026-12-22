@@ -4,6 +4,7 @@
 
 mod aax;
 mod analysis;
+mod curves;
 mod editor;
 mod layout;
 mod parameters;

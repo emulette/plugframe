@@ -62,8 +62,16 @@ public:
 	                         uint32_t* oDataWritten) const AAX_OVERRIDE;
 	AAX_Result SetCustomData(AAX_CTypeID iDataBlockID, uint32_t inDataSize, const void* iData) AAX_OVERRIDE;
 	/// The host's count of changes, with one more for each time the plugin said its state changed beside its
-	/// parameters: Pro Tools polls it, and compares the state with the preset's as it changes.
+	/// parameters, and for a plugin with a curve one more as a parameter's value reaches its curves: Pro Tools polls it,
+	/// and compares the state with the preset's and draws the curve again as it changes.
 	AAX_Result GetNumberOfChanges(int32_t* oNumChanges) const AAX_OVERRIDE;
+	/// The plugin's curves, which the host asks for on threads of its own, for each kind the plugin has.
+	AAX_Result GetCurveData(AAX_CTypeID iCurveType, const float* iValues, uint32_t iNumValues,
+	                        float* oValues) const AAX_OVERRIDE;
+	AAX_Result GetCurveDataMeterIds(AAX_CTypeID iCurveType, uint32_t* oXMeterId,
+	                                uint32_t* oYMeterId) const AAX_OVERRIDE;
+	AAX_Result GetCurveDataDisplayRange(AAX_CTypeID iCurveType, float* oXMin, float* oXMax, float* oYMin,
+	                                    float* oYMax) const AAX_OVERRIDE;
 	/// The names, read while the timer does not rename the parameter: the SDK does not say which thread asks.
 	AAX_Result GetParameterName(AAX_CParamID iParameterID, AAX_IString* oName) const AAX_OVERRIDE;
 	AAX_Result GetParameterNameOfLength(AAX_CParamID iParameterID, AAX_IString* oName,
@@ -170,4 +178,7 @@ private:
 	PfTimer* mNotices = nullptr;
 	/// How many times the plugin said its state changed beside its parameters.
 	std::atomic<int32_t> mStateChanges{ 0 };
+	/// Whether the plugin has a curve, and how many times a parameter's value reached the curves of one that has.
+	bool mCurves = false;
+	std::atomic<int32_t> mCurveChanges{ 0 };
 };

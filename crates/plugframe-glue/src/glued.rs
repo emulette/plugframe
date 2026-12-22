@@ -12,8 +12,9 @@ use plugframe::wrapper::{
     Restored, Shape, to_midi,
 };
 use plugframe::{
-    Analysis, AuxBus, Buses, Editor, EditorContext, Event, Host, HostEdits, Layout, Message,
-    MeterKind, Parameters, Plugin, Preset, ProcessMode, Role, StateKind, Tail, Track, Transport,
+    Analysis, AuxBus, Buses, Curve, CurveKind, Editor, EditorContext, Event, Host, HostEdits,
+    Layout, Message, MeterKind, Parameters, Plugin, Preset, ProcessMode, Role, StateKind, Tail,
+    Track, Transport,
 };
 
 /// What the glue does with an instance, whatever its plugin. The glue calls it from its host's threads through a raw
@@ -119,6 +120,14 @@ pub(crate) trait Glued {
     /// On the audio thread, after `process`: each of the plugin's meters over the block, as a host's meter takes it,
     /// from 0 to 1, into `levels`, as many as both have.
     fn meter_levels(&self, levels: &mut [f32]);
+    /// The plugin's curve of `kind`, if it has one.
+    fn curve(&self, kind: CurveKind) -> Option<&'static Curve>;
+    /// Notes the normalized `value` the host has for the parameter at `index`, the host bypass's being the plugin's
+    /// parameter count, which the curves are drawn for: the audio thread may take it later, or, while the host lets an
+    /// idle insert rest, not until it plays.
+    fn set_curve_parameter(&self, index: usize, value: f64);
+    /// The plugin's curve of `kind` at each of `inputs`, into `values`, as many; whether the plugin has one.
+    fn curve_values(&self, kind: CurveKind, inputs: &[f32], values: &mut [f32]) -> bool;
     /// The latency the host was last told.
     fn latency(&self) -> u32;
     /// Notes the latency the parameters give now; whether it changed.
@@ -200,11 +209,13 @@ pub(crate) struct Glue<P: Plugin> {
     analysis_running: AtomicBool,
     /// A run of the analysis is under way that has rendered nothing since it began or since a clip was last analysed.
     analysis_unended: AtomicBool,
+    /// The parameters as the host has them, which the curves are drawn for; none for a plugin without a curve.
+    curved: Option<Parameters>,
 }
 
 impl<P: Plugin> Glue<P> {
     pub(crate) fn new(align_bypass: bool) -> Self {
-        Self {
+        let glue = Self {
             align_bypass,
             instance: Instance::new(),
             audio: AudioSlot::default(),
@@ -220,6 +231,19 @@ impl<P: Plugin> Glue<P> {
             analysis: RefCell::new(None),
             analysis_running: AtomicBool::new(false),
             analysis_unended: AtomicBool::new(false),
+            curved: (!P::CURVES.is_empty()).then(|| Parameters::new(P::PARAMETERS)),
+        };
+        glue.follow_instance();
+        glue
+    }
+
+    /// Has the curves drawn for the parameters as the instance has them.
+    fn follow_instance(&self) {
+        let Some(curved) = &self.curved else {
+            return;
+        };
+        for index in 0..curved.count() {
+            curved.set_normalized(index, self.instance.parameters.normalized(index));
         }
     }
 
@@ -474,6 +498,22 @@ impl<P: Plugin> Glued for Glue<P> {
         }
     }
 
+    fn curve(&self, kind: CurveKind) -> Option<&'static Curve> {
+        P::CURVES.iter().find(|curve| curve.kind() == kind)
+    }
+
+    fn set_curve_parameter(&self, index: usize, value: f64) {
+        if let Some(curved) = &self.curved {
+            curved.set_normalized(index, value);
+        }
+    }
+
+    fn curve_values(&self, kind: CurveKind, inputs: &[f32], values: &mut [f32]) -> bool {
+        self.curved
+            .as_ref()
+            .is_some_and(|parameters| self.instance.curve_values(kind, parameters, inputs, values))
+    }
+
     fn latency(&self) -> u32 {
         self.instance.latency()
     }
@@ -527,7 +567,11 @@ impl<P: Plugin> Glued for Glue<P> {
     }
 
     fn restore(&self, bytes: &[u8], kind: StateKind) -> Restored {
-        self.instance.take_back(bytes, kind)
+        let restored = self.instance.take_back(bytes, kind);
+        if matches!(restored, Restored::Parameters(_)) {
+            self.follow_instance();
+        }
+        restored
     }
 
     fn matches_as_preset(&self, bytes: &[u8]) -> bool {

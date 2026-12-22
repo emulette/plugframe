@@ -24,6 +24,7 @@ mod analysis;
 pub mod audit;
 mod block;
 mod bypass;
+mod curve;
 mod denormals;
 mod editor;
 mod edits;
@@ -54,6 +55,7 @@ pub mod wrapper;
 
 pub use analysis::Analysis;
 pub use block::{Block, FrameRate, TimeSignature, Timecode, Transport};
+pub use curve::{Curve, CurveKind};
 pub use editor::{
     Editor, EditorContext, HostEdits, MousePhase, NoHost, OpenEditor, ParentWindow, ResizeLimits,
 };

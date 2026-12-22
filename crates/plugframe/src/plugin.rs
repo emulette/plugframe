@@ -19,6 +19,7 @@ use std::error::Error;
 
 use crate::analysis::Analysis;
 use crate::block::Block;
+use crate::curve::{Curve, CurveKind};
 use crate::editor::{Editor, EditorContext};
 use crate::edits::ParameterEdits;
 use crate::host::Host;
@@ -175,6 +176,11 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// insert, for AAX; VST3, CLAP and AU hosts show none. At most 16, each named in at most 255 bytes. None
     /// by default.
     const METERS: &'static [Meter] = &[];
+    /// The curves the plugin gives the host to draw, at most one of each `CurveKind`, their values
+    /// `Plugin::curve_values`': Pro Tools' equalizer curves in its Mix window and the curves of its control surfaces, for
+    /// AAX, which it asks of a plugin in the category (`category` of the manifest's `aax`) the kind says; VST3, CLAP
+    /// and AU hosts draw none. None by default.
+    const CURVES: &'static [Curve] = &[];
     /// Whether the plugin takes a key input, a sidechain: another track's audio, which `Block::key` gives the processor
     /// beside the main input, as a ducker's or a keyed gate's. Its layout is the host's choice, mono, stereo or one of
     /// `LAYOUTS` (of `BUSES`' inputs and outputs, for a plugin that lists them), whatever the main input's, and
@@ -325,6 +331,22 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// the clip.
     fn head(&self, _setup: &Setup, _parameters: &Parameters) -> u32 {
         0
+    }
+
+    /// Writes into `values`, each 0 as given, the value of the plugin's curve of `kind`, one of `CURVES`, at each of
+    /// `inputs`, in the units the kind says, for `parameters`, as the host has them now, which the processor may not
+    /// have yet: an equalizer's gain at each frequency, say.
+    ///
+    /// A host asks it from any thread but the audio one, a few hundred points at a time and more than once at a time,
+    /// and asks again as a parameter changes or the plugin tells of its state (`Notice::State`). Its inputs are the
+    /// host's, past the axes' ends too. By default nothing: the curve stays at 0.
+    fn curve_values(
+        &self,
+        _kind: CurveKind,
+        _parameters: &Parameters,
+        _inputs: &[f32],
+        _values: &mut [f32],
+    ) {
     }
 
     /// The name hosts show now for the parameter at `index` of `PARAMETERS` (`Param::index`), in place of its name and

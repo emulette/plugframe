@@ -376,6 +376,33 @@ float plugframe_gain_reduction_level(const PfPlugin* plugin);
 /// After plugframe_process, on the audio thread: each of the plugin's meters over the block, in its order, as a host's
 /// meter takes it, from 0 for none to 1 for full (a gain reduction as 1 less the gain), into levels, up to count.
 void plugframe_meter_levels(const PfPlugin* plugin, float* levels, uint32_t count);
+/// The kinds of curve a plugin gives its host to draw: an equalizer's gain in dB by the frequency in Hz, the level a
+/// dynamics plugin gives by its input's, and how far it lowers the gain by its input's level, both in dB.
+const uint32_t PF_CURVE_EQUALIZER = 0;
+const uint32_t PF_CURVE_DYNAMICS = 1;
+const uint32_t PF_CURVE_REDUCTION = 2;
+/// A curve's meter where it has none.
+const uint32_t PF_NO_METER = UINT32_MAX;
+/// A curve's axes and the meters along them, by their indices among the plugin's (plugframe_meter).
+struct PfCurve
+{
+	float across_min;
+	float across_max;
+	float up_min;
+	float up_max;
+	uint32_t across_meter;
+	uint32_t up_meter;
+};
+static_assert(sizeof(PfCurve) == 24 && offsetof(PfCurve, across_meter) == 16, "PfCurve is laid out as Rust's");
+/// Writes the axes and the meters of the plugin's curve of kind (PF_CURVE_*) to curve; whether the plugin has one.
+bool plugframe_curve(const PfPlugin* plugin, uint32_t kind, PfCurve* curve);
+/// Notes the normalized value an AAX host has for the parameter at index, or for the host bypass at the plugin's parameter
+/// count, which the curves are drawn for from now; plugframe_restore has them drawn for the values it sets. On any
+/// thread.
+void plugframe_set_curve_parameter(const PfPlugin* plugin, uint32_t index, double value);
+/// Writes the plugin's curve of kind (PF_CURVE_*) at each of inputs to values, count of each, two arrays apart; whether
+/// the plugin has one. On any thread but the audio one, on several at a time.
+bool plugframe_curve_values(const PfPlugin* plugin, uint32_t kind, const float* inputs, float* values, uint32_t count);
 uint32_t plugframe_latency(const PfPlugin* plugin);
 /// Notes the latency the parameters give now; whether it changed.
 bool plugframe_update_latency(const PfPlugin* plugin);

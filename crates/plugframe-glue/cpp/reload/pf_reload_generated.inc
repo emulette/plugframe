@@ -65,6 +65,9 @@ struct PfImage {
 	void (*plugframe_output_packets)(const PfPlugin* plugin, bool midi_2_0, PfPacketSender sender);
 	float (*plugframe_gain_reduction_level)(const PfPlugin* plugin);
 	void (*plugframe_meter_levels)(const PfPlugin* plugin, float* levels, uint32_t count);
+	bool (*plugframe_curve)(const PfPlugin* plugin, uint32_t kind, PfCurve* curve);
+	void (*plugframe_set_curve_parameter)(const PfPlugin* plugin, uint32_t index, double value);
+	bool (*plugframe_curve_values)(const PfPlugin* plugin, uint32_t kind, const float* inputs, float* values, uint32_t count);
 	uint32_t (*plugframe_latency)(const PfPlugin* plugin);
 	bool (*plugframe_update_latency)(const PfPlugin* plugin);
 	int64_t (*plugframe_tail)(const PfPlugin* plugin);
@@ -163,6 +166,9 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_output_packets = reinterpret_cast<void (*)(const PfPlugin* plugin, bool midi_2_0, PfPacketSender sender)>(PF_Symbol(image.library, "plugframe_output_packets"));
 	image.plugframe_gain_reduction_level = reinterpret_cast<float (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_gain_reduction_level"));
 	image.plugframe_meter_levels = reinterpret_cast<void (*)(const PfPlugin* plugin, float* levels, uint32_t count)>(PF_Symbol(image.library, "plugframe_meter_levels"));
+	image.plugframe_curve = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t kind, PfCurve* curve)>(PF_Symbol(image.library, "plugframe_curve"));
+	image.plugframe_set_curve_parameter = reinterpret_cast<void (*)(const PfPlugin* plugin, uint32_t index, double value)>(PF_Symbol(image.library, "plugframe_set_curve_parameter"));
+	image.plugframe_curve_values = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t kind, const float* inputs, float* values, uint32_t count)>(PF_Symbol(image.library, "plugframe_curve_values"));
 	image.plugframe_latency = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_latency"));
 	image.plugframe_update_latency = reinterpret_cast<bool (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_update_latency"));
 	image.plugframe_tail = reinterpret_cast<int64_t (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_tail"));
@@ -322,6 +328,12 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_gain_reduction_level";
 	if (!image.plugframe_meter_levels)
 		return "plugframe_meter_levels";
+	if (!image.plugframe_curve)
+		return "plugframe_curve";
+	if (!image.plugframe_set_curve_parameter)
+		return "plugframe_set_curve_parameter";
+	if (!image.plugframe_curve_values)
+		return "plugframe_curve_values";
 	if (!image.plugframe_latency)
 		return "plugframe_latency";
 	if (!image.plugframe_update_latency)
@@ -679,6 +691,24 @@ void plugframe_meter_levels(const PfPlugin* plugin, float* levels, uint32_t coun
 {
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_meter_levels(guard.inner, levels, count);
+}
+
+bool plugframe_curve(const PfPlugin* plugin, uint32_t kind, PfCurve* curve)
+{
+	const PF_Guard guard(plugin);
+	return guard.image->plugframe_curve(guard.inner, kind, curve);
+}
+
+void plugframe_set_curve_parameter(const PfPlugin* plugin, uint32_t index, double value)
+{
+	const PF_Guard guard(plugin);
+	guard.image->plugframe_set_curve_parameter(guard.inner, index, value);
+}
+
+bool plugframe_curve_values(const PfPlugin* plugin, uint32_t kind, const float* inputs, float* values, uint32_t count)
+{
+	const PF_Guard guard(plugin);
+	return guard.image->plugframe_curve_values(guard.inner, kind, inputs, values, count);
 }
 
 uint32_t plugframe_latency(const PfPlugin* plugin)

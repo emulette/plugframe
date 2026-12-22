@@ -23,7 +23,8 @@ manufacturer = "Pfrm"
 product = "PfPr"
 analysis = "PfPa"
 vendor = "plugframe"
-category = "effect"
+# Not an equalizer: Pro Tools asks one alone for the curve its Mix window draws.
+category = "eq"
 short-names = ["Pf Probe", "PfPr"]
 
 [package.metadata.plugframe.aax.layouts]
