@@ -2,7 +2,8 @@
 
 > Build VST3, CLAP, Audio Unit and AAX effects, instruments and MIDI effects in Rust, with egui editors.
 
-This file describes plugframe 0.3.6 (Rust 1.99 or newer). Targets: `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`;
+This file describes plugframe 0.3.6 (Rust 1.99 or newer). Types and functions are documented on docs.rs; this file
+covers what spans several of them. Targets: `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`;
 Audio Units are macOS-only. Not supported: buses whose layout the host chooses beyond the main input and output and the
 key input, MIDI 2.0, MIDI's system messages but system exclusive data, CLAP's note end and polyphonic modulation, Linux,
 Intel Macs, AU v3, 64-bit processing, and distribution signing (Developer ID, Authenticode, PACE, notarization).
@@ -39,139 +40,69 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
 
 ## Shape of a plugin
 
-- Targets: `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`; Audio Units are macOS-only. An effect has one main input
-  and output in the same layout, one of `Plugin::LAYOUTS` (mono to 9.1.6, 7.0.2 and 7.1.6, and `Layout::Ambisonics1`
-  to `Ambisonics4`, in ACN order and SN3D, their channels `Speaker::Acn0` and on; mono and stereo by default; CLAP all
-  but 9.1.6), or in one of the pairs `Plugin::BUSES` lists (`Buses::new`, as mono in and stereo out, the input then
-  read from `Block::input`), and an optional key input (`Plugin::SIDECHAIN`) in mono, stereo or one of them, processed in
-  place on 32-bit samples. Every kind with audio, an instrument too, may have up to 8 auxiliary inputs and 8 auxiliary
-  outputs (`Plugin::AUX_INPUTS`, `AUX_OUTPUTS`), each an `AuxBus::new(name, layout)` of a fixed layout, after them, read
-  with `Block::aux_input` and written with `Block::aux_output` (`Block::channels_and_aux_outputs` beside the channels),
-  each `None` where the host does not give it; Pro Tools has no auxiliary inputs and takes only mono and stereo
-  auxiliary outputs, and bypassed, the auxiliary outputs are silent. An instrument lists `Buses::instrument(layout)`, an
-  output without an input, and a MIDI effect `Buses::NONE`, no audio. `Plugin::MIDI_INPUT` and `MIDI_OUTPUT` say whether
-  it takes and sends notes and MIDI; an effect that takes them is a MIDI-controlled effect. The manifest's `kind`
-  (`effect`, `midi-controlled-effect`, `instrument`, `midi-effect`), which the AU and the AAX plugin are built as, must
-  be the kind these make it, or they do not load.
-- A plugin crate is a `cdylib` and a `staticlib`. It implements `Plugin` and `Processor`, then `Vst3Plugin` and
-  `ClapPlugin` for its format ids, and exports itself with `plugframe_vst3::export!`, `plugframe_clap::export!` and
-  `plugframe_glue::export!` (AU and AAX). `[package.metadata.plugframe]` in its manifest names the bundles and gives
-  the AU and AAX codes.
+- A plugin crate implements `Plugin` and `Processor`, then `Vst3Plugin` and `ClapPlugin` for its format ids, and exports
+  itself with `plugframe_vst3::export!`, `plugframe_clap::export!` and `plugframe_glue::export!` (AU and AAX).
+  `[package.metadata.plugframe]` in its manifest names the bundles and gives the AU and AAX codes.
+- What the plugin's buses and MIDI are makes its kind. An effect takes `Plugin::LAYOUTS`, the same in and out, or the
+  pairs of `Plugin::BUSES`; an instrument lists `Buses::instrument(layout)`, and a MIDI effect `Buses::NONE`.
+  `Plugin::MIDI_INPUT` and `MIDI_OUTPUT` say whether it takes and sends notes and MIDI; an effect that takes them is a
+  MIDI-controlled effect. The manifest's `kind`, which the AU and the AAX plugin are built as, must be the kind these
+  make it, or they do not load.
 - Name parameters with typed handles: `const GAIN: Param<f64> = Param::new(&PARAMETERS, 0)`. A handle stands for its
   index wherever plugframe takes one, and a type that does not fit the parameter's range fails the build.
 
 ## Model
 
-- **Notes and MIDI.** `Block::events` gives the host's notes, MIDI 1.0 messages, system exclusive data and note
-  expressions (`Message`) in order, each at its frame; `Block::send` gives the host the plugin's own. Room for them is
-  made before processing, at most `MAX_BLOCK_EVENTS` events and `MAX_BLOCK_SYSEX` bytes a block. VST3 carries
-  controllers, channel pressure and pitch bend through 2,080 hidden parameters with ids from 2^31 - 2,080, which a
-  plugin's own may not use; AU and AAX carry MIDI 1.0 alone; Pro Tools takes only notes, pitch bend, pressure, bank
-  select and program changes from a plugin.
-  `testing::TestHost::process_events` tests a block with events.
-- **Meters.** `Plugin::GAIN_REDUCTION_METER` shows `Processor::gain_reduction` in Pro Tools' gain reduction meter;
-  `Plugin::METERS` lists up to 16 more, each a `Meter::new(name, MeterKind)` (input, output, compressor or gate
-  reduction, analysis, other), whose values `Processor::meters` writes after each block. Only AAX hosts show them.
 - **Threads.** `Plugin::processor` and the processor's drop run on the main thread. `Processor::process`, `reset`,
-  `gain_reduction` and `meters` run on the audio thread and must not allocate, free, lock, block, log or do I/O;
-  denormals flush to zero meanwhile. In `ProcessMode::Offline` a block may wait. `Smoothed`, `ring` and `Worker` cover
-  ramps and hand-off from the audio thread.
-- **Parameters.** A parameter's `id` is what sessions save; its numeric id in VST3, CLAP and AU is the id's FNV-1a hash
-  below 2^31. Ids must stay the same across versions; two parameters sharing a numeric id, or the id `bypass`, fail the
-  build. A block gives the values as it starts, held apart: a change on another thread is the next block's.
-  `Parameter::surface_steps` is at most 2,048, a stepped parameter of more steps keeping its whole values.
-  `Range::Tapered` takes a `Taper` of the plugin's functions or `Segment`s; with `with_negative_infinity` its least is
-  −∞ at normalized 0, which the processor reads as `f64::NEG_INFINITY` and the formats that take plain values give
-  their hosts as the taper's least. `Range::SlottedChoice` spreads its choices over a set count of slots, so that choices
-  added later move no saved value; VST3, CLAP and AAX hosts get it as steps, and a value in a slot left reads as the
-  last choice, which a host that lists the steps (REAPER's CLAP) lists again for each slot left. An AU, whose hosts
-  save plain values, lists the choices alone. `Parameter::choices` gives a choice's labels alone, for a menu of them,
-  where `bounds` and `step_count` count the slots left.
-- **Automation.** A change at a frame within a host's block splits the block there, at most 32 times; each part starts
-  with the values at its start. AAX applies a change at the start of its buffer. A parameter with
-  `Automation::ChangesLatency` is not automatable, and the host is told the new latency when it changes.
-  `Parameter::with_function(Function::LowLatencyMode)` lets a VST3 host find such a `Range::Toggle` by its function
-  (`IParameterFunctionName`) and turn it on while it records, as Cubase's Constrain Delay Compensation does.
-  `ClapPlugin::REMOTE_CONTROLS` lists pages of up to eight parameters by id (`RemoteControls`), which a CLAP host maps
-  its controller's knobs to.
-- **Track.** `Plugin::set_track` gives a `Track` on the main thread each time the host tells it, as the track changes
-  and in CLAP as the instance is set up: its name in every format, its colour in VST3 and CLAP, and whether it
-  is a return, a bus or the master in CLAP. The same track may come again; a host that tells nothing of it gives an
-  empty `Track` or never calls it.
-- **Bypass and latency.** Every plugin has a host bypass. plugframe keeps the processor running while bypassed and
-  replaces its output with the input delayed by the latency, which `Block::delayed_input` also gives the processor.
-  A processor keeps the latency `Plugin::latency` gave as it was made; `Tail` is the output's length past the input's
-  end, the latency not counted.
-- **Host notices.** `Plugin::set_host_notifier` gives a `HostNotifier`, called from any thread without blocking or
-  allocating, for what changes outside the parameters: `Notice::Latency` (the processor is made again with the new
-  latency: by a CLAP host as it sets processing up again, by plugframe for VST3 and AU), `Notice::Tail` and
-  `Notice::State` (the session shows unsaved changes; not for measurements or the editor's layout, nor within
-  `restore`), and `Notice::ParameterNames` after the names `Plugin::parameter_name` gives (in place of a parameter's
-  name and short name, from the plugin's own state or `Parameters`) changed. Each adapter tells its host on the main
-  thread; notices given again before then are told once.
-- **State and presets.** The state is the parameters by id plus `Plugin::save`'s bytes and their version,
-  `Plugin::STATE_VERSION`; bytes of an earlier version reach `check_state` and `restore` through `Plugin::migrate`, and a
-  state of a newer version is refused. A restore that fails leaves the parameters at the state's values and tells the
-  host. Factory presets (`Plugin::PRESETS`), each with an id that never
-  changes, which a CLAP host keeps as its load key, appear as VST3 programs, a CLAP preset-discovery provider, AU
-  factory presets and `EditorContext::apply_preset`. Pro Tools keeps one state for a session and a .tfx preset, so
-  `restore` gets a project's bytes as `StateKind::Preset`.
-- **Layouts.** `Setup::layout` is the host's choice of `Plugin::LAYOUTS`, and a block's channels are its channels in
-  plugframe's order (L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm Lw Rw, those the layout has; ambisonics' in ACN
-  order, `Speaker::Acn0` and on), whatever the format's; `Layout::speakers` and `Layout::index` name them. A host that
-  asks for none gets `Plugin::DEFAULT_BUSES` where the plugin names it, or else stereo where `LAYOUTS` has it, or else
-  the first of them. `Setup::key` is the key's layout; Pro Tools gives a mono key. An analysis clip is in the first of
-  the plugin's layouts that are the same in and out (its `BUSES`, or else `LAYOUTS`) with as many channels. The AAX
-  manifest gives each layout's ids in `[package.metadata.plugframe.aax.layouts]`.
-- **AudioSuite.** An AudioSuite block neither plays nor has a position; each clip starts over from a new processor. An
-  analysis run calls `Analysis::begin_run` before its first pass and `end_run` after its last, on the main thread.
-- **Logging.** Each plugin logs to its own file (`~/Library/Logs/<NAME>`, `%LOCALAPPDATA%\<NAME>\Logs`) from `info` up,
-  for its crate and the crates in `Plugin::LOG_CRATES`.
-- **Testing.** [`testing::TestHost`](https://docs.rs/plugframe/0.3.6/plugframe/testing/index.html) holds an instance
-  as a host does (state round trips, presets, latency, the notices it was given); `testing::RecordingHost` and `Frame::detached` run an
-  editor's update without a window and record what it asked the host for. `TestHost::render` processes a whole
-  signal in blocks of chosen lengths (`testing::BLOCK_LENGTHS`) with `testing::Change`s at chosen frames;
-  `testing::compare` gives how two outputs differ (bit for bit: how many samples, by at most how much, the first),
-  `testing::settling` the non-finite and subnormal samples of an output and the frame it falls silent from, and
-  `testing::measured_latency` the delay at which an output is most like its input. They give numbers, not verdicts.
-  `testing::SAMPLE_RATES` lists the common rates; `activate` again sets an instance up at another. `audit` counts
-  audio-thread allocations in a test binary. `testing::BlockBuilder` makes a `Block` for a test of a processor's own
-  helpers.
+  `gain_reduction` and `meters` run on the audio thread and must not allocate, free, lock, block, log or do I/O. In
+  `ProcessMode::Offline` a block may wait. `Smoothed`, `ring` and `Worker` cover ramps and hand-off from the audio thread.
+- **What never changes.** Sessions find a plugin by its format ids and codes, and its settings by each parameter's `id`,
+  whose hash is its numeric id in VST3, CLAP and AU. Presets are known by their ids, and layouts by the AAX ids the
+  manifest gives them.
+- **Blocks.** A change of a parameter within a host's block splits it there, at most 32 times, so a processor sees each
+  block with one set of values and its events at their frames; AAX applies a change at the start of its buffer. The
+  channels are in plugframe's order whatever the format's.
+- **Latency and bypass.** Every plugin has a host bypass: the processor keeps running, and the output is the input delayed
+  by the latency, which `Block::delayed_input` also gives. A processor keeps the latency `Plugin::latency` gave as it was
+  made; a new latency, from a parameter with `Automation::ChangesLatency` or told with `Notice::Latency`, makes the next.
+- **Telling the host.** plugframe tells it of the parameters. The plugin tells it of the rest, a changed latency, tail,
+  state or parameter name, from any thread through its `HostNotifier`, and sets parameters from outside its editor
+  through `ParameterEdits`.
+- **State.** The parameters by id, plus `Plugin::save`'s bytes and their `STATE_VERSION`. A restore goes through `migrate`
+  (bytes of an earlier version), `check_state` (which refuses before anything is set), the parameters, then `restore`.
+  Pro Tools keeps one state for a session and a .tfx preset, so `restore` gets a project's bytes as `StateKind::Preset`.
+- **AudioSuite.** A block neither plays nor has a position, and each clip starts over from a new processor. An analysis
+  run is an `Analysis` on the main thread, told of from Pro Tools 12.0 on.
+- **Editors.** plugframe keeps the editor of `plugframe_ui::editor(size, state, update)` for the instance's life, so its
+  state, size and zoom outlive a window. `update` lays out each frame with egui itself. Edits reach the host through
+  `frame.context()` or the `widgets`; what a frame asks for besides (a size, a menu, a window) is done once it is drawn.
+  Sizes are logical pixels, the layout points at the editor's zoom.
+- **Tests.** `testing::TestHost` holds an instance as a host does, without a format; `testing::RecordingHost` and
+  `Frame::detached` run an editor's update without a window.
 
-## Editors
+Each type's documentation holds the rest:
 
-- `plugframe_ui::editor(size, state, update)` makes an editor plugframe keeps for the instance's life, so its state,
-  size and zoom outlive a window. `update` lays out each frame with `plugframe_ui::egui`, egui itself.
-- Edits reach the host through `frame.context()` (`begin`, `set_value`, `end`, or `edit`) or the `widgets`, which are
-  bound to parameter handles. `frame.resize`, `menu`, `after`, `open_window` and `open_popup` take effect once the frame
-  is drawn.
-- **Keys.** In a host's view the keys go to the host, except while an editor widget has the keyboard focus (a field
-  typed in, a slider while it is dragged, which gives the focus back as it is released, or one Tab moved the focus
-  to, whose arrows then move it) or in frames that call `frame.take_keys()`. A VST3 host that asks whether the editor took a key is told it did. A field gets an input method's
-  composition as `egui::Event::Ime`, and text typed without one as `egui::Event::Text`; on Windows the window has no
-  input method while no field is typed in, and on macOS the text an input method marks outside a field is not shown.
-  egui's key events carry `physical_key`, include modifier, function and media keys, and on a keyboard of no Latin
-  letters name a letter pressed with Ctrl (⌘) by its place, so shortcuts as Ctrl-C work; typed alone or with AltGr it
-  is no egui key. `frame.raw_keys()` gives every key the window took
-  since the frame before as a `RawKey`: its W3C `code` (place) and `key` (what it is under the layout).
-- **Size.** The editor's sizes are logical pixels; the layout is in points at the editor's zoom, and so are the sizes of
-  the windows and popups `open_window` and `open_popup` open. `with_resize_limits` lets the user drag the editor's
-  edges, `with_scaling` has the zoom follow the size, and `frame.fit_size()` is the room the screen leaves. Hosts may
-  refuse or change a size: `frame.resize_refused()`, `dragged()` and `resize_adjusted()` report it in the next frame.
-- **Redraws.** The editor draws on input, when the host automates a parameter, and when `redraw_when` sees its state
-  change, which the window asks about 60 times a second; another thread, as a decoder's, keeps `frame.waker()` and
-  calls `wake()` to have the next frame drawn at once.
-- **Standalone.** `editor.run(Standalone::new(title))` opens the same editor in an app's own window, where the keys and
-  dropped files go to egui.
+- The plugin and its processing: [`Plugin`](https://docs.rs/plugframe/0.3.6/plugframe/trait.Plugin.html), [`Processor`](https://docs.rs/plugframe/0.3.6/plugframe/trait.Processor.html),
+  [`Setup`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Setup.html), [`Block`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Block.html), [`Tail`](https://docs.rs/plugframe/0.3.6/plugframe/enum.Tail.html).
+- Layouts and buses: [`Layout`](https://docs.rs/plugframe/0.3.6/plugframe/enum.Layout.html), [`Buses`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Buses.html), [`AuxBus`](https://docs.rs/plugframe/0.3.6/plugframe/struct.AuxBus.html).
+- Parameters: [`Parameter`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Parameter.html), [`Range`](https://docs.rs/plugframe/0.3.6/plugframe/enum.Range.html), [`Param`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Param.html),
+  [`Function`](https://docs.rs/plugframe/0.3.6/plugframe/enum.Function.html), [CLAP's `RemoteControls`](https://docs.rs/plugframe-clap/0.3.6/plugframe_clap/struct.RemoteControls.html).
+- Notes and MIDI: [`Message`](https://docs.rs/plugframe/0.3.6/plugframe/enum.Message.html); what
+  [VST3](https://docs.rs/plugframe-vst3/0.3.6/plugframe_vst3/) and
+  [CLAP](https://docs.rs/plugframe-clap/0.3.6/plugframe_clap/) make of the host's.
+- The host: [`HostNotifier`](https://docs.rs/plugframe/0.3.6/plugframe/struct.HostNotifier.html), [`ParameterEdits`](https://docs.rs/plugframe/0.3.6/plugframe/struct.ParameterEdits.html),
+  [`Track`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Track.html), [`Host`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Host.html), [`Meter`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Meter.html).
+- State and presets: [`StateKind`](https://docs.rs/plugframe/0.3.6/plugframe/enum.StateKind.html), [`Preset`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Preset.html), [`state`](https://docs.rs/plugframe/0.3.6/plugframe/state/index.html).
+- AudioSuite analysis: [`Analysis`](https://docs.rs/plugframe/0.3.6/plugframe/trait.Analysis.html).
+- Editors: [`EguiEditor`](https://docs.rs/plugframe-ui/0.3.6/plugframe_ui/struct.EguiEditor.html) (resizing, scaling, redraws, an app's window),
+  [`Frame`](https://docs.rs/plugframe-ui/0.3.6/plugframe_ui/struct.Frame.html) (keys, sizes, windows, popups, menus), [`widgets`](https://docs.rs/plugframe-ui/0.3.6/plugframe_ui/widgets/index.html).
+- Tests: [`testing`](https://docs.rs/plugframe/0.3.6/plugframe/testing/index.html), and [`audit`](https://docs.rs/plugframe/0.3.6/plugframe/audit/index.html), which counts audio-thread allocations.
+- The log: [`logging`](https://docs.rs/plugframe/0.3.6/plugframe/logging/index.html).
 
 ## Hosts
 
 - Pro Tools gives sample and musical positions only during playback, and tells an AAX plugin whether it records from
   2021.10 on.
-- Pro Tools keeps one state for a session and a .tfx preset, so `Plugin::restore` gets a .tfx preset's bytes, and a
-  project's, as `StateKind::Preset`.
-- AudioSuite blocks neither play nor have a position, and each clip starts over; analysis runs are reported from Pro
-  Tools 12.0 on.
 - Logic Pro tells an Audio Unit it is not recording while it records, compensates a new AU latency only once playback
   starts again, and gives an AU's key as many channels as its main input.
 - Logic Pro shows an AU editor in a window of another process: `Frame::fit_size` cannot see around the editor, and the
@@ -187,10 +118,9 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
 
 ## Building and checking
 
-- `cargo plugframe bundle` makes the VST3 and CLAP bundles, signed ad hoc on macOS; `validate` runs Steinberg's VST3
-  validator, clap-validator and pluginval. `au` and `validate-au` (macOS) build the AU and run `auval` and pluginval.
-- `cargo plugframe aax --aax-sdk <folder>` builds the AAX. Avid's AAX Validator and Pro Tools Developer check it;
-  plughost cannot host AAX.
+The [`cargo plugframe` README](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/crates/cargo-plugframe/README.md)
+has the commands, their options and the manifest's keys. Avid's AAX Validator and Pro Tools Developer check the AAX;
+neither `validate` nor plughost takes it.
 
 ## Optional
 
