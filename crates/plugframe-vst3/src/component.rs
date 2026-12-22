@@ -10,12 +10,13 @@
 
 use std::cell::RefCell;
 use std::marker::PhantomData;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plugframe::panics;
 use plugframe::wrapper::{
-    Active, AudioSlot, Instance, MAX_AUX, MainTimer, NOTICE_PERIOD, Restored, Shape,
+    Active, AudioSlot, Instance, KeptEditor, MAX_AUX, MainTimer, NOTICE_PERIOD, Restored, Shape,
 };
 use plugframe::{AuxBus, Host, HostEdits, Layout, Notice, Plugin, Preset};
 use vst3::Steinberg::Vst::ChannelContext::IInfoListener;
@@ -44,7 +45,6 @@ use crate::midi;
 use crate::programs;
 use crate::stream;
 use crate::strings;
-use crate::view::KeptEditor;
 
 /// The host's component handler.
 pub(crate) struct Handler(pub(crate) ComPtr<IComponentHandler>);
@@ -127,7 +127,7 @@ pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) controllers: Box<[AtomicU64]>,
     /// The editor, made as the host first asks for a view and kept while the instance lives; on the host's UI thread
     /// alone, as the SDK makes and closes views.
-    pub(crate) editor: RefCell<Option<KeptEditor>>,
+    pub(crate) editor: RefCell<Option<Rc<KeptEditor>>>,
     /// What tells the host the plugin's notices, on its UI thread, from `initialize` to `terminate`.
     notices: RefCell<Option<MainTimer>>,
 }

@@ -7,6 +7,7 @@ mod audio_slot;
 mod formats;
 pub mod hot_reload;
 mod instance;
+mod kept_editor;
 mod setup;
 mod shape;
 mod timer;
@@ -19,6 +20,7 @@ pub use formats::{
     RangeShape, aax_meter_type, host_plain, meter_level, range_shape, renders_offline, tail_samples,
 };
 pub use instance::{Active, Instance, Restored};
+pub use kept_editor::KeptEditor;
 pub(crate) use setup::Configured;
 pub use setup::{Bus, MAX_AUX, MAX_CHANNELS, Prepared, Processing};
 pub use shape::{Kind, Shape, buses};

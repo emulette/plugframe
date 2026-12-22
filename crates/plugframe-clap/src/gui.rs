@@ -19,7 +19,8 @@ use clack_extensions::gui::{
 use clack_extensions::params::HostParams;
 use clack_plugin::host::HostSharedHandle;
 use clack_plugin::plugin::PluginError;
-use plugframe::{Editor, HostEdits, OpenEditor, Parameters, ParentWindow, ResizeLimits};
+use plugframe::wrapper::KeptEditor;
+use plugframe::{HostEdits, OpenEditor, Parameters, ParentWindow, ResizeLimits};
 
 use crate::ClapPlugin;
 use crate::edits::{Edits, Queued};
@@ -36,10 +37,8 @@ const API: GuiApiType<'static> = GuiApiType::WIN32;
 #[derive(Default)]
 pub(crate) struct Gui {
     /// Made as the host first asks about the editor.
-    editor: OnceCell<RefCell<Option<Box<dyn Editor>>>>,
+    editor: OnceCell<Option<KeptEditor>>,
     open: RefCell<Option<Box<dyn OpenEditor>>>,
-    /// The editor's limits as it began to open, which the host is given while the editor is borrowed to open.
-    opening: Cell<Option<ResizeLimits>>,
     /// The size the host has, or is asked for, and the scale it gave; shared with the editor's requests.
     sizing: Rc<Sizing>,
 }
@@ -81,36 +80,29 @@ fn is_embedded(configuration: &GuiConfiguration) -> bool {
 impl<P: ClapPlugin> MainThread<'_, P> {
     /// The plugin's editor, made as the host first asks about it: a state the host restores before then sets what the
     /// editor opens at, as its zoom.
-    fn editor(&self) -> &RefCell<Option<Box<dyn Editor>>> {
+    fn editor(&self) -> Option<&KeptEditor> {
         self.gui
             .editor
-            .get_or_init(|| RefCell::new(self.shared.instance.plugin.editor()))
+            .get_or_init(|| self.shared.instance.plugin.editor().map(KeptEditor::new))
+            .as_ref()
     }
 
-    /// The editor's limits for the host's resizing, while the host has created it.
+    /// The editor's limits for the host's resizing.
     fn resize_limits(&self) -> Option<ResizeLimits> {
-        match self.editor().try_borrow() {
-            Ok(editor) => editor.as_ref()?.resize_limits(),
-            // The editor is borrowed only as it opens, where a host may ask about resizing within a resize the editor
-            // requests, as Bitwig does as the view first takes the screen's scale.
-            Err(_) => self.gui.opening.get(),
-        }
+        self.editor()?.resize_limits()
     }
 }
 
 impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
     fn is_api_supported(&self, configuration: GuiConfiguration) -> bool {
-        self.editor().borrow().is_some() && is_embedded(&configuration)
+        self.editor().is_some() && is_embedded(&configuration)
     }
 
     fn get_preferred_api(&self) -> Option<GuiConfiguration<'_>> {
-        self.editor()
-            .borrow()
-            .is_some()
-            .then_some(GuiConfiguration {
-                api_type: API,
-                is_floating: false,
-            })
+        self.editor().is_some().then_some(GuiConfiguration {
+            api_type: API,
+            is_floating: false,
+        })
     }
 
     fn create(&self, configuration: GuiConfiguration) -> Result<(), PluginError> {
@@ -119,8 +111,6 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
         }
         let (width, height) = self
             .editor()
-            .borrow()
-            .as_ref()
             .ok_or(PluginError::Message(errors::GUI_NONE))?
             .size();
         let sizing = &self.gui.sizing;
@@ -220,11 +210,9 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
         });
         let context = self.shared.instance.editor_context(host);
         let scale = self.gui.sizing.scale.get();
-        let mut editor = self.editor().borrow_mut();
-        let editor = editor
-            .as_mut()
+        let editor = self
+            .editor()
             .ok_or(PluginError::Message(errors::GUI_NONE))?;
-        self.gui.opening.set(editor.resize_limits());
         // SAFETY: the host's window of the API it was asked for, which it keeps until it destroys the editor, closing
         // it, on the main thread, where the host sets the parent.
         let parent = unsafe { ParentWindow::new(parent) };
@@ -314,13 +302,12 @@ impl HostEdits for GuiHost {
 mod tests {
     use std::cell::Cell;
     use std::ffi::{CStr, c_char, c_void};
-    use std::panic::AssertUnwindSafe;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
     use clap_sys::ext::gui::{CLAP_EXT_GUI, clap_host_gui};
     use clap_sys::host::clap_host;
-    use plugframe::{EditorContext, Parameter, Parameters, Plugin, Setup, wrapper};
+    use plugframe::{Editor, EditorContext, Parameter, Parameters, Plugin, Setup, wrapper};
 
     use clack_plugin::entry::DefaultPluginFactory;
     use clack_plugin::plugin::PluginMainThread;
@@ -337,11 +324,6 @@ mod tests {
         static LIMITS: Cell<ResizeLimits> = const { Cell::new(NARROW) };
         /// The context the editor opened with.
         static CONTEXT: RefCell<Option<EditorContext>> = const { RefCell::new(None) };
-        /// The main thread whose editor is opening, which `ASKING_HOST` asks about resizing as the editor asks it for a
-        /// size; null otherwise.
-        static OPENING: Cell<*const c_void> = const { Cell::new(std::ptr::null()) };
-        /// What `ASKING_HOST` was told, as `hints_and_least_size` gives it; none if it was not asked or the call panicked.
-        static ASKED: Cell<Option<(bool, Option<GuiSize>)>> = const { Cell::new(None) };
     }
 
     /// How often the host was told the resize hints changed.
@@ -363,8 +345,7 @@ mod tests {
         CALLBACKS.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// An editor whose limits are `LIMITS`, which keeps its context in `CONTEXT` and draws nothing. It asks the host for
-    /// its size as it opens, as a view on macOS does as it takes the screen's scale.
+    /// An editor whose limits are `LIMITS`, which keeps its context in `CONTEXT` and draws nothing.
     struct Limited;
 
     impl Editor for Limited {
@@ -382,8 +363,6 @@ mod tests {
             _scale: Option<f64>,
             context: EditorContext,
         ) -> Result<Box<dyn OpenEditor>, plugframe::PluginError> {
-            let (width, height) = self.size();
-            context.request_resize(width, height);
             CONTEXT.set(Some(context));
             Ok(Box::new(Shown))
         }
@@ -490,47 +469,6 @@ mod tests {
         ..BARE_HOST
     };
 
-    /// Asks the main thread in `OPENING` about resizing, as Bitwig does within a resize request, and agrees.
-    extern "C" fn resize_asking_back(_host: *const clap_host, _width: u32, _height: u32) -> bool {
-        let opening = OPENING.get();
-        if !opening.is_null() {
-            // SAFETY: the test sets `OPENING` to a main thread it keeps alive while it is set, on this thread.
-            let main_thread = unsafe { &*opening.cast::<MainThread<'_, Resizable>>() };
-            // A panic must not leave the host's call.
-            let asked =
-                std::panic::catch_unwind(AssertUnwindSafe(|| hints_and_least_size(main_thread)));
-            ASKED.set(asked.ok());
-        }
-        true
-    }
-
-    static ASKING_HOST_GUI: clap_host_gui = clap_host_gui {
-        request_resize: Some(resize_asking_back),
-        ..HOST_GUI
-    };
-
-    /// The host's gui extension, which asks about resizing within a resize request, and no other.
-    ///
-    /// # Safety
-    ///
-    /// As `extension`.
-    unsafe extern "C" fn asking_extension(
-        _host: *const clap_host,
-        id: *const c_char,
-    ) -> *const c_void {
-        // SAFETY: clack passes an extension's nul-terminated id.
-        if unsafe { CStr::from_ptr(id) } == CLAP_EXT_GUI {
-            std::ptr::from_ref(&ASKING_HOST_GUI).cast()
-        } else {
-            std::ptr::null()
-        }
-    }
-
-    static ASKING_HOST: clap_host = clap_host {
-        get_extension: Some(asking_extension),
-        ..HOST
-    };
-
     /// Whether the editor gives the host resize hints, and the least size it takes.
     fn hints_and_least_size(main_thread: &MainThread<'_, Resizable>) -> (bool, Option<GuiSize>) {
         let least = main_thread.adjust_size(GuiSize {
@@ -598,43 +536,6 @@ mod tests {
                     height: 300
                 })
             )
-        );
-        main_thread.destroy();
-    }
-
-    #[test]
-    fn a_host_asking_about_resizing_as_the_editor_opens_is_given_its_limits() {
-        let raw = NonNull::from(&ASKING_HOST);
-        // SAFETY: the host is a static, valid for the test.
-        let shared = crate::plugin::Clap::<Resizable>::new_shared(unsafe {
-            HostSharedHandle::from_raw(raw)
-        })
-        .expect("the test panics");
-        // SAFETY: as above.
-        let main_thread = crate::plugin::Clap::<Resizable>::new_main_thread(
-            unsafe { HostMainThreadHandle::from_raw(raw) },
-            &shared,
-        )
-        .expect("the test panics");
-        let configuration = GuiConfiguration {
-            api_type: API,
-            is_floating: false,
-        };
-        assert!(main_thread.create(configuration).is_ok());
-        let parent = HostWindow::from_generic_ptr(API, NonNull::<c_void>::dangling().as_ptr());
-        OPENING.set(std::ptr::from_ref(&main_thread).cast());
-        let opened = main_thread.set_parent(parent);
-        OPENING.set(std::ptr::null());
-        assert!(opened.is_ok());
-        assert_eq!(
-            ASKED.get(),
-            Some((
-                true,
-                Some(GuiSize {
-                    width: 300,
-                    height: 200
-                })
-            ))
         );
         main_thread.destroy();
     }

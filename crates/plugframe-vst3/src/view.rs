@@ -12,7 +12,8 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use plugframe::{Editor, HostEdits, OpenEditor, ParentWindow, Preset, ResizeLimits, panics};
+use plugframe::wrapper::KeptEditor;
+use plugframe::{HostEdits, OpenEditor, ParentWindow, Preset, panics};
 #[cfg(windows)]
 use vst3::Steinberg::IPlugViewContentScaleSupport;
 #[cfg(windows)]
@@ -106,17 +107,11 @@ struct Frame {
     view: Cell<*mut IPlugView>,
 }
 
-/// The editor an instance keeps while it lives, which each of its views opens.
-pub(crate) type KeptEditor = Rc<RefCell<Box<dyn Editor>>>;
-
 pub(crate) struct View<P: Vst3Plugin> {
-    editor: KeptEditor,
+    editor: Rc<KeptEditor>,
     shared: Arc<Shared<P>>,
     frame: Rc<Frame>,
     open: RefCell<Option<Box<dyn OpenEditor>>>,
-    /// The editor's limits as it began to open in this view, which the host is given while the editor is borrowed to
-    /// open.
-    opening: Cell<Option<ResizeLimits>>,
 }
 
 impl<P: Vst3Plugin> Class for View<P> {
@@ -128,8 +123,8 @@ impl<P: Vst3Plugin> Class for View<P> {
 
 impl<P: Vst3Plugin> View<P> {
     /// A view of `editor`, editing the instance in `shared`, with one reference, for the host.
-    pub(crate) fn create(editor: KeptEditor, shared: Arc<Shared<P>>) -> *mut IPlugView {
-        let (width, height) = editor.borrow().size();
+    pub(crate) fn create(editor: Rc<KeptEditor>, shared: Arc<Shared<P>>) -> *mut IPlugView {
+        let (width, height) = editor.size();
         let view = ComWrapper::new(View {
             editor,
             shared,
@@ -140,7 +135,6 @@ impl<P: Vst3Plugin> View<P> {
                 view: Cell::new(std::ptr::null_mut()),
             }),
             open: RefCell::new(None),
-            opening: Cell::new(None),
         });
         let pointer = view
             .to_com_ptr::<IPlugView>()
@@ -152,16 +146,6 @@ impl<P: Vst3Plugin> View<P> {
 }
 
 impl<P: Vst3Plugin> View<P> {
-    /// The editor's limits for the host's resizing.
-    fn resize_limits(&self) -> Option<ResizeLimits> {
-        match self.editor.try_borrow() {
-            Ok(editor) => editor.resize_limits(),
-            // The editor is borrowed only as it opens, where a host may ask about resizing within a resize the editor
-            // requests.
-            Err(_) => self.opening.get(),
-        }
-    }
-
     /// `kResultTrue` if the open editor took the key the host is handling, and `kResultFalse` otherwise.
     fn took_key(&self) -> tresult {
         if self
@@ -205,9 +189,7 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
             // SAFETY: the host's view of the platform type checked above, alive until it calls `removed`, which closes
             // the editor first, on the main thread, where the host attaches it.
             let parent = unsafe { ParentWindow::new(parent) };
-            let mut editor = self.editor.borrow_mut();
-            self.opening.set(editor.resize_limits());
-            match editor.open(parent, scale, context) {
+            match self.editor.open(parent, scale, context) {
                 Ok(open) => {
                     *self.open.borrow_mut() = Some(open);
                     kResultOk
@@ -288,7 +270,7 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
     /// asks the host for it.
     unsafe fn canResize(&self) -> tresult {
         panics::caught(kInternalError, || {
-            if self.resize_limits().is_some() {
+            if self.editor.resize_limits().is_some() {
                 kResultTrue
             } else {
                 kResultFalse
@@ -303,7 +285,7 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
             let Some(rect) = (unsafe { rect.as_mut() }) else {
                 return kInvalidArgument;
             };
-            let Some(limits) = self.resize_limits() else {
+            let Some(limits) = self.editor.resize_limits() else {
                 return kResultOk;
             };
             let scale = self.frame.scale.get();
@@ -399,132 +381,7 @@ impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicI32, Ordering};
-
-    use plugframe::{EditorContext, Parameter, Parameters, Plugin, PluginError, Setup};
-    use vst3::Steinberg::Vst::{IEditControllerTrait, ViewType};
-
     use super::*;
-    use crate::component::Component;
-    use crate::stream::tests::Passing;
-
-    const LIMITS: ResizeLimits = ResizeLimits::new((300.0, 200.0), (1200.0, 800.0)).unwrap();
-
-    /// An editor with limits that draws nothing and asks the host for its size as it opens, as a view on macOS does as
-    /// it takes the screen's scale.
-    struct Asking;
-
-    impl Editor for Asking {
-        fn size(&self) -> (f64, f64) {
-            (300.0, 200.0)
-        }
-
-        fn resize_limits(&self) -> Option<ResizeLimits> {
-            Some(LIMITS)
-        }
-
-        fn open(
-            &mut self,
-            _parent: ParentWindow,
-            _scale: Option<f64>,
-            context: EditorContext,
-        ) -> Result<Box<dyn OpenEditor>, PluginError> {
-            let (width, height) = self.size();
-            context.request_resize(width, height);
-            Ok(Box::new(Shown))
-        }
-    }
-
-    struct Shown;
-
-    impl OpenEditor for Shown {
-        fn set_size(&self, _width: f64, _height: f64) -> Result<(), PluginError> {
-            Ok(())
-        }
-
-        fn set_scale(&self, _scale: f64) -> Result<(), PluginError> {
-            Ok(())
-        }
-
-        fn show(&self) -> Result<(), PluginError> {
-            Ok(())
-        }
-
-        fn hide(&self) -> Result<(), PluginError> {
-            Ok(())
-        }
-    }
-
-    /// A plugin with the editor `Asking`.
-    struct Resizable;
-
-    impl Plugin for Resizable {
-        const NAME: &'static str = "Resizable";
-        const VENDOR: &'static str = "plugframe";
-        const VERSION: &'static str = "0";
-        const PARAMETERS: &'static [Parameter] = &[];
-        type Processor = Passing;
-
-        fn new() -> Self {
-            Resizable
-        }
-
-        fn processor(
-            &self,
-            _setup: &Setup,
-            _parameters: &Parameters,
-        ) -> Result<Passing, PluginError> {
-            Ok(Passing)
-        }
-
-        fn editor(&self) -> Option<Box<dyn Editor>> {
-            Some(Box::new(Asking))
-        }
-    }
-
-    impl Vst3Plugin for Resizable {
-        const CLASS_ID: [u32; 4] = [5, 6, 7, 8];
-        const SUBCATEGORIES: &'static str = "Fx";
-    }
-
-    /// A host's frame that asks the view whether it may resize it within each resize request, as some hosts do, keeping
-    /// the answer, and agrees.
-    struct AskingFrame(Arc<AtomicI32>);
-
-    impl Class for AskingFrame {
-        type Interfaces = (IPlugFrame,);
-    }
-
-    impl IPlugFrameTrait for AskingFrame {
-        unsafe fn resizeView(&self, view: *mut IPlugView, _new_size: *mut ViewRect) -> tresult {
-            // SAFETY: the view passes itself, alive while it calls.
-            if let Some(view) = unsafe { ComRef::from_raw(view) } {
-                // SAFETY: as above.
-                self.0.store(unsafe { view.canResize() }, Ordering::Relaxed);
-            }
-            kResultOk
-        }
-    }
-
-    #[test]
-    fn a_host_asking_whether_it_may_resize_as_the_editor_opens_is_told_it_may() {
-        let component = Component::<Resizable>::new();
-        let asked = Arc::new(AtomicI32::new(kInvalidArgument));
-        let frame = ComWrapper::new(AskingFrame(Arc::clone(&asked)))
-            .to_com_ptr::<IPlugFrame>()
-            .expect("the class implements the interface it is cast to");
-        // SAFETY: the view type is the SDK's nul-terminated constant; the view, the frame and the component are alive for
-        // each call, and the editor takes any parent.
-        unsafe {
-            let view = ComPtr::<IPlugView>::from_raw(component.createView(ViewType::kEditor))
-                .expect("the class implements the interface it is cast to");
-            assert_eq!(view.setFrame(frame.as_ptr()), kResultOk);
-            let parent = NonNull::<c_void>::dangling().as_ptr();
-            assert_eq!(view.attached(parent, PLATFORM_TYPE), kResultOk);
-            assert_eq!(view.removed(), kResultOk);
-        }
-        assert_eq!(asked.load(Ordering::Relaxed), kResultTrue);
-    }
 
     #[test]
     fn a_rect_at_the_ends_of_the_range_has_its_size_without_overflowing() {

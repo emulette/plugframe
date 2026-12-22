@@ -2,13 +2,13 @@
 //! change parameter that chooses a factory preset, the hidden parameters of the MIDI controllers, for a plugin that
 //! takes notes and MIDI, listed last, and the editor's view, for a plugin that has an editor.
 
-use std::cell::RefCell;
 use std::ffi::CStr;
 use std::ptr;
 use std::rc::Rc;
 use std::slice;
 use std::sync::Arc;
 
+use plugframe::wrapper::KeptEditor;
 use plugframe::{panics, wrapper};
 use vst3::ComRef;
 use vst3::Steinberg::Vst::{
@@ -319,7 +319,7 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
                     .instance
                     .plugin
                     .editor()
-                    .map(|editor| Rc::new(RefCell::new(editor)));
+                    .map(|editor| Rc::new(KeptEditor::new(editor)));
             }
             match kept.as_ref() {
                 Some(editor) => View::create(Rc::clone(editor), Arc::clone(&self.shared)),
