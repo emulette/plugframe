@@ -63,6 +63,9 @@ jobs:
         uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
         with:
           rust-toolchain: manual
+          # Its public types and functions are the C ABI its own C++ of the same version links against, which patch
+          # releases change too: `plugframe_glue_abi_N` keeps two versions from linking.
+          exclude: plugframe-glue
 
   # The environment is where a required reviewer belongs: an upload cannot be undone. crates.io trusts this workflow
   # in this environment to publish each crate, so no registry credential is stored in the repository.
