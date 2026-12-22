@@ -1518,6 +1518,38 @@ mod tests {
     }
 
     #[test]
+    fn while_the_transport_plays_the_controller_s_values_leave_the_processor_s() {
+        let component = active::<Synth>();
+        let gain = GAIN[0].numeric_id();
+        let parameters = &component.shared.instance.parameters;
+        // What the controller is told, and then the parameter's value.
+        let told = |value| {
+            // SAFETY: a plain call on the component.
+            let result = unsafe { component.setParamNormalized(gain, value) };
+            assert_eq!(result, kResultOk);
+            parameters.normalized(0usize)
+        };
+        assert_eq!(told(0.25), 0.25, "before a block");
+        let mut playing = playing(0);
+        let changes = changes(vec![(gain, vec![(0, 0.5)])]);
+        let mut block = data(8);
+        block.processContext = &raw mut playing;
+        block.inputParameterChanges = changes.as_ptr();
+        // SAFETY: the data, its context and its changes live for the call.
+        assert_eq!(unsafe { component.process(&mut block) }, kResultOk);
+        assert_eq!(told(1.0), 0.5, "the value the host sent the processor");
+        // SAFETY: a plain call on the component.
+        assert_eq!(unsafe { component.setProcessing(0) }, kResultOk);
+        assert_eq!(told(1.0), 1.0, "once processing stops");
+        // SAFETY: as above.
+        assert_eq!(unsafe { component.process(&mut block) }, kResultOk);
+        assert_eq!(told(1.0), 0.5);
+        // SAFETY: the data lives for the call.
+        assert_eq!(unsafe { component.process(&mut data(8)) }, kResultOk);
+        assert_eq!(told(1.0), 1.0, "once the transport stops");
+    }
+
+    #[test]
     fn a_midi_effect_has_no_audio_and_its_events_reach_the_host() {
         let component = active::<Arpeggiator>();
         let (audio, event) = (

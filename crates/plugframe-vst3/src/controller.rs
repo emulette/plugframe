@@ -7,6 +7,7 @@ use std::ptr;
 use std::rc::Rc;
 use std::slice;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use plugframe::wrapper::KeptEditor;
 use plugframe::{panics, wrapper};
@@ -267,6 +268,11 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
 
     /// A value of the program change parameter chooses a factory preset. A MIDI controller's value is the host's to
     /// read back alone: the processor takes the controller's changes as events.
+    ///
+    /// While the transport plays, a parameter stays as the processor has it, which the host sends each change at its
+    /// frame: a host tells the controller its automation besides, at any time, and set here it would be heard ahead of
+    /// its frame, or take the processor back to a value it is past. One that changes the latency is set, as the host
+    /// is told the latency from here.
     unsafe fn setParamNormalized(&self, id: ParamID, value: ParamValue) -> tresult {
         panics::caught(kInternalError, || {
             if is_program::<P>(id) {
@@ -281,6 +287,11 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
             let Some(index) = self.shared.instance.parameters.index_of(id) else {
                 return kInvalidArgument;
             };
+            if self.shared.playing.load(Ordering::Relaxed)
+                && !self.shared.instance.changes_latency(index)
+            {
+                return kResultOk;
+            }
             self.shared.instance.parameters.set_normalized(index, value);
             // The host may have sent the same value to the processor first: the latency is checked whatever the
             // value was.
