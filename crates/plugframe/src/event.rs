@@ -32,7 +32,12 @@ impl<'a> Event<'a> {
 }
 
 /// What an event says. Channels are 0 to 15, keys, controllers and programs 0 to 127, as MIDI numbers them; values
-/// are in the ranges each variant gives, which MIDI's 7-bit and 14-bit values map onto.
+/// are in the ranges each variant gives, which MIDI 1.0's 7-bit and 14-bit values map onto, and MIDI 2.0's 16-bit and
+/// 32-bit ones, whose messages come as these with finer values.
+///
+/// A registered or an assignable controller of MIDI 2.0 comes as the controllers MIDI 1.0 sets it by, 101 and 100 or 99
+/// and 98, then 6 and 38, and a program change's bank as controllers 0 and 32 before it; they are joined again as the
+/// plugin sends them in MIDI 2.0. Its messages of a note alone come as the note's expressions, or as `NoteController`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum Message<'a> {
@@ -42,6 +47,21 @@ pub enum Message<'a> {
     NoteOff(Note),
     /// A change of one expression of the notes it addresses: MIDI's poly pressure is `Expression::Pressure`.
     Expression(NoteExpression),
+    /// A controller of the notes of a key on a channel changes that no `Expression` is: MIDI 2.0's per-note
+    /// controllers. MIDI 1.0 and VST3 have none: a host of theirs gives none, and one sent to it is left out.
+    NoteController {
+        /// The channel.
+        channel: u8,
+        /// The key.
+        key: u8,
+        /// The controller, 0 to 255.
+        controller: u8,
+        /// Whether it is an assignable controller, whose use the plugin gives it, rather than a registered one, whose
+        /// use MIDI's specification gives it.
+        assignable: bool,
+        /// Its value, 0 to 1.
+        value: f32,
+    },
     /// A controller of a channel changes.
     ControlChange {
         /// The channel.
@@ -208,6 +228,19 @@ fn owned(message: Message<'_>) -> Option<Message<'static>> {
         Message::NoteOn(note) => Message::NoteOn(note),
         Message::NoteOff(note) => Message::NoteOff(note),
         Message::Expression(expression) => Message::Expression(expression),
+        Message::NoteController {
+            channel,
+            key,
+            controller,
+            assignable,
+            value,
+        } => Message::NoteController {
+            channel,
+            key,
+            controller,
+            assignable,
+            value,
+        },
         Message::ControlChange {
             channel,
             controller,
@@ -516,14 +549,14 @@ impl fmt::Debug for EventBuffer {
 }
 
 /// A 7-bit MIDI value for `value`, 0 to 1.
-fn seven_bit(value: f32) -> u8 {
+pub(crate) fn seven_bit(value: f32) -> u8 {
     (value * 127.0).round().clamp(0.0, 127.0) as u8
 }
 
 /// The three bytes of the MIDI message `message` is, for a format whose events are MIDI; the third is 0 for a message
 /// of two, a program change or a channel pressure. `None` for what MIDI's channel messages cannot say: system
-/// exclusive data, an expression other than pressure, one of a single note's id, and a channel, key, controller or
-/// program out of MIDI's range. A note on's velocity is at least 1, as MIDI's note on of velocity 0 is a note off.
+/// exclusive data, a note's controller, an expression other than pressure, one of a single note's id, and a channel,
+/// key, controller or program out of MIDI's range. A note on's velocity is at least 1, as MIDI's note on of velocity 0 is a note off.
 pub fn to_midi(message: &Message<'_>) -> Option<[u8; 3]> {
     let status = |kind: u8, channel: u8| (channel < 16).then_some(kind | channel);
     let data = |byte: u8| (byte < 128).then_some(byte);
@@ -569,7 +602,7 @@ pub fn to_midi(message: &Message<'_>) -> Option<[u8; 3]> {
                 (bent >> 7) as u8,
             ]
         }
-        Message::SysEx(_) => return None,
+        Message::NoteController { .. } | Message::SysEx(_) => return None,
     })
 }
 

@@ -33,6 +33,7 @@ mod host;
 mod layout;
 pub mod logging;
 mod meter;
+mod midi2;
 mod notifier;
 pub mod panics;
 mod param;

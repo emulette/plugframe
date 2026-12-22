@@ -121,6 +121,14 @@ impl MidiProcessor {
         }
     }
 
+    /// The key the note of `key` on `channel` was sent at, or the one `transpose` gives where the processor started
+    /// none.
+    fn key_of(&self, channel: u8, key: u8, transpose: i32) -> Option<u8> {
+        self.started[usize::from(channel & 0x0F)][usize::from(key)]
+            .map(|started| started.key)
+            .or_else(|| transposed(key, transpose))
+    }
+
     /// Sends the pending events due in a block of `frames` frames, in their order, and keeps the others.
     fn send_due(&mut self, block: &mut Block<'_, '_>, frames: usize) {
         let end = self.now + frames;
@@ -184,16 +192,31 @@ impl Processor for MidiProcessor {
                     }
                 }
                 Message::Expression(mut expression) => {
-                    let started = self.started[usize::from(expression.channel & 0x0F)]
-                        [usize::from(expression.key)];
-                    let Some(key) = started
-                        .map(|started| started.key)
-                        .or_else(|| transposed(expression.key, transpose))
+                    let Some(key) = self.key_of(expression.channel, expression.key, transpose)
                     else {
                         continue;
                     };
                     expression.key = key;
                     self.send(block, at, Message::Expression(expression));
+                }
+                Message::NoteController {
+                    channel,
+                    key,
+                    controller,
+                    assignable,
+                    value,
+                } => {
+                    let Some(key) = self.key_of(channel, key, transpose) else {
+                        continue;
+                    };
+                    let message = Message::NoteController {
+                        channel,
+                        key,
+                        controller,
+                        assignable,
+                        value,
+                    };
+                    self.send(block, at, message);
                 }
                 message => self.send(block, at, message),
             }

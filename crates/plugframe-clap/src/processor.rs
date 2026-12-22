@@ -16,7 +16,9 @@ use clack_plugin::process::audio::ChannelPair;
 use clack_plugin::process::{
     Audio as ProcessAudio, Events, PluginAudioConfiguration, Process, ProcessStatus,
 };
-use plugframe::wrapper::{self, Active, HostBuffers, MAX_AUX, MAX_CHANNELS, Processing};
+use plugframe::wrapper::{
+    self, Active, HostBuffers, MAX_AUX, MAX_CHANNELS, PacketWriter, Processing,
+};
 use plugframe::{Setup, Tail, TimeSignature, Transport};
 
 use crate::ClapPlugin;
@@ -39,6 +41,8 @@ pub struct AudioProcessor<'a, P: ClapPlugin> {
     ports: Ports,
     /// The host's notes the processor took that it holds.
     held: notes::Held,
+    /// What writes the processor's MIDI as MIDI 2.0's packets, for a host that takes them.
+    packets: Option<PacketWriter>,
 }
 
 impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P>>
@@ -94,7 +98,8 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
             setup,
             tail: shared.instance.tail(),
             ports: Ports::of::<P>(),
-            held: notes::Held::new(),
+            held: notes::Held::new(P::MIDI_INPUT),
+            packets: main_thread.packets(),
         })
     }
 
@@ -106,6 +111,9 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
     fn reset(&mut self) {
         self.active.reset();
         self.held.clear();
+        if let Some(packets) = &mut self.packets {
+            packets.clear();
+        }
     }
 
     /// The host stopped processing, as it does to let a quiet plugin sleep: the next block does not follow on from the
@@ -113,6 +121,9 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
     fn stop_processing(&mut self) {
         self.active.reset();
         self.held.clear();
+        if let Some(packets) = &mut self.packets {
+            packets.clear();
+        }
     }
 
     fn process(
@@ -328,7 +339,11 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             );
         }
         if P::MIDI_OUTPUT {
-            notes::send(self.active.output_events(), events.output);
+            notes::send(
+                self.active.output_events(),
+                self.packets.as_mut(),
+                events.output,
+            );
         }
     }
 

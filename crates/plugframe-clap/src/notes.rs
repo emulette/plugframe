@@ -1,10 +1,11 @@
 //! Notes and MIDI: the note ports, the host's events as the processor takes them, the processor's as the host takes
 //! them, and the voices a plugin tells the host of.
 //!
-//! A plugin that takes notes has a note input, which takes CLAP's note events, its preferred dialect, and MIDI's; one
-//! that sends them has a note output, which gives notes and their expressions as CLAP's note events, and what only MIDI
-//! says, a controller, a channel's pressure, a pitch bend, a program change and system exclusive data, as MIDI events.
-//! Neither takes MIDI 2, nor MIDI's system messages beside system exclusive data, which the transport stands for.
+//! A plugin that takes notes has a note input, which takes CLAP's note events, its preferred dialect, and MIDI 1.0's
+//! and 2.0's; one that sends them has a note output, which gives notes and their expressions as CLAP's note events, and
+//! what only MIDI says, a controller, a channel's pressure, a pitch bend and a program change, as MIDI 2.0's events to
+//! a host that says it takes them and as MIDI 1.0's to another, with system exclusive data as an event of its own.
+//! Neither takes MIDI's system messages beside system exclusive data, which the transport stands for.
 //!
 //! A note off that names no key or no channel, as a host's "all notes off" does, or a note by its id alone, reaches the
 //! processor as a note off for each note it holds that the event names; the crate's documentation says what a choke
@@ -13,17 +14,18 @@
 //! reaches no note already released. The processor's notes end with their note offs: no NOTE_END goes out.
 
 use clack_extensions::note_ports::{
-    NoteDialect, NoteDialects, NotePortInfo, NotePortInfoWriter, PluginNotePortsImpl,
+    HostNotePorts, NoteDialect, NoteDialects, NotePortInfo, NotePortInfoWriter, PluginNotePortsImpl,
 };
 use clack_extensions::voice_info::{PluginVoiceInfoImpl, VoiceInfo, VoiceInfoFlags};
 use clack_plugin::events::event_types::{
-    MidiEvent, MidiSysExEvent, NoteExpressionEvent, NoteExpressionType, NoteOffEvent, NoteOnEvent,
+    Midi2Event, MidiEvent, MidiSysExEvent, NoteExpressionEvent, NoteExpressionType, NoteOffEvent,
+    NoteOnEvent,
 };
 use clack_plugin::events::io::{InputEvents, OutputEvents};
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::events::{Match, Pckn, UnknownEvent};
 use clack_plugin::utils::ClapId;
-use plugframe::wrapper::{from_midi, to_midi};
+use plugframe::wrapper::{PacketReader, PacketWriter, from_midi, to_midi};
 use plugframe::{Event, Events, Expression, Message, Note, NoteExpression};
 
 use crate::ClapPlugin;
@@ -32,6 +34,10 @@ use crate::plugin::MainThread;
 /// The index of the note input and of the note output, each the only one of its direction.
 const NOTE_PORT: u16 = 0;
 const NOTE_PORT_ID: ClapId = ClapId::new(0);
+/// What each note port takes or gives.
+const DIALECTS: NoteDialects = NoteDialects::CLAP
+    .union(NoteDialects::MIDI)
+    .union(NoteDialects::MIDI2);
 
 /// The note input, or output, at `index`, for a plugin that takes notes, `input`, and that sends them, `output`; `None`
 /// where there is none.
@@ -45,7 +51,7 @@ fn note_port(
     (has && index == u32::from(NOTE_PORT)).then_some(NotePortInfo {
         id: NOTE_PORT_ID,
         name: if is_input { b"MIDI In" } else { b"MIDI Out" },
-        supported_dialects: NoteDialects::CLAP | NoteDialects::MIDI,
+        supported_dialects: DIALECTS,
         preferred_dialect: Some(NoteDialect::Clap),
     })
 }
@@ -63,6 +69,18 @@ impl<P: ClapPlugin> PluginNotePortsImpl for MainThread<'_, P> {
         if let Some(info) = note_port(P::MIDI_INPUT, P::MIDI_OUTPUT, is_input, index) {
             writer.set(&info);
         }
+    }
+}
+
+impl<P: ClapPlugin> MainThread<'_, P> {
+    /// What writes the plugin's MIDI as MIDI 2.0's packets, where it sends some and the host says it takes them.
+    pub(crate) fn packets(&self) -> Option<PacketWriter> {
+        let takes = |ports: HostNotePorts| {
+            ports
+                .supported_dialects(&self.host)
+                .contains(NoteDialects::MIDI2)
+        };
+        (P::MIDI_OUTPUT && self.host.get_extension().is_some_and(takes)).then(PacketWriter::default)
     }
 }
 
@@ -191,8 +209,9 @@ fn release(offset: usize, pckn: Pckn, velocity: f64) -> Option<Received<'static>
 }
 
 /// What the host's `event` is to the processor, at its frame of the block; `None` for one that is nothing to it: a
-/// parameter's, the transport, MIDI 2, a system message, and a note or an expression of another port. A choke is a note
-/// off of velocity 0, and one naming no key and no note id silences the channels it names as well. System exclusive data borrows the host's bytes, which last the call.
+/// parameter's, the transport, a system message, and a note or an expression of another port, and for MIDI 2.0's, which
+/// `receive` reads. A choke is a note off of velocity 0, and one naming no key and no note id silences the channels it
+/// names as well. System exclusive data borrows the host's bytes, which last the call.
 pub(crate) fn received(event: &UnknownEvent) -> Option<Received<'_>> {
     let offset = event.header().time() as usize;
     let message = match event.as_core_event()? {
@@ -237,18 +256,23 @@ pub(crate) fn received(event: &UnknownEvent) -> Option<Received<'_>> {
 /// No id in `Held::ids`: CLAP's ids are below 2^31.
 const NO_ID: u32 = u32::MAX;
 
-/// The notes the processor took that it holds: each key of each channel, and the id the host started it with. Holds
-/// one note of a key on a channel; a key started twice ends with its first note off.
+/// What the note input holds between the host's events: the notes the processor took, each key of each channel and the
+/// id the host started it with, and the system exclusive message MIDI 2.0's packets are part of. Holds one note of a
+/// key on a channel; a key started twice ends with its first note off.
 pub(crate) struct Held {
     keys: [u128; 16],
     ids: [u32; 16 * 128],
+    /// `None` for a plugin that takes no notes.
+    packets: Option<PacketReader>,
 }
 
 impl Held {
-    pub(crate) fn new() -> Self {
+    /// Nothing held, of the note input of a plugin that has one (`midi_input`). Allocates.
+    pub(crate) fn new(midi_input: bool) -> Self {
         Self {
             keys: [0; 16],
             ids: [NO_ID; 16 * 128],
+            packets: midi_input.then(PacketReader::new),
         }
     }
 
@@ -257,9 +281,12 @@ impl Held {
         self.keys.iter().any(|&keys| keys != 0)
     }
 
-    /// Forgets every note, as the processor does as it starts over.
+    /// Forgets every note, as the processor does as it starts over, and the system exclusive message under way.
     pub(crate) fn clear(&mut self) {
         self.keys = [0; 16];
+        if let Some(packets) = &mut self.packets {
+            packets.clear();
+        }
     }
 
     /// Notes that the processor took `message`: a note on holds its key, a note off lets it go, and All Sound Off or
@@ -292,6 +319,23 @@ impl Held {
         } else {
             *keys &= !bit;
         }
+    }
+
+    /// Gives `push` the messages of the packet `midi` holds, at `offset`, where it is the note input's, and follows the
+    /// notes `push` takes.
+    fn read(&mut self, offset: usize, midi: &Midi2Event, push: &mut impl FnMut(Event<'_>) -> bool) {
+        if midi.port_index() != NOTE_PORT {
+            return;
+        }
+        let Some(mut packets) = self.packets.take() else {
+            return;
+        };
+        packets.read(midi.data(), |message| {
+            if push(Event::new(offset, message)) {
+                self.took(&message);
+            }
+        });
+        self.packets = Some(packets);
     }
 
     /// Gives `named` the channel, the key and the id it was started with of each note held that `pckn` names, channel
@@ -370,6 +414,10 @@ pub(crate) fn receive(
     mut push: impl FnMut(Event<'_>) -> bool,
 ) {
     for event in input {
+        if let Some(CoreEventSpace::Midi2(midi)) = event.as_core_event() {
+            held.read(event.header().time() as usize, midi, &mut push);
+            continue;
+        }
         match received(event) {
             Some(Received::Event(event)) => {
                 if push(event) {
@@ -421,10 +469,15 @@ fn target(id: Option<u32>, channel: u8, key: u8) -> Option<Pckn> {
 }
 
 /// Sends the processor's `events` to the host in `output`, after what is already there, in their order: notes and
-/// expressions as CLAP's note events, the rest as MIDI's. An event the host has no room for, or that neither says, as a
+/// expressions as CLAP's note events, the rest as MIDI 2.0's events that `packets` writes, for a host that takes them,
+/// or else as MIDI 1.0's, which has no controllers of a note. An event the host has no room for, or that neither says, as a
 /// note of a channel or key MIDI has not, is lost. System exclusive data points into `events`' bytes, which last until
 /// the processor's next block. A note's end is its note off: no NOTE_END goes out. Allocates nothing.
-pub(crate) fn send(events: Events<'_>, output: &mut OutputEvents) {
+pub(crate) fn send(
+    events: Events<'_>,
+    mut packets: Option<&mut PacketWriter>,
+    output: &mut OutputEvents,
+) {
     for event in events {
         let time = u32::try_from(event.offset).unwrap_or(u32::MAX);
         // An event the host has no room for is lost, as the host's own would be.
@@ -458,6 +511,12 @@ pub(crate) fn send(events: Events<'_>, output: &mut OutputEvents) {
             Message::SysEx(bytes) => {
                 // SAFETY: the bytes outlast the push, past which the host does not read them.
                 output.try_push(unsafe { MidiSysExEvent::new(time, NOTE_PORT, bytes) })
+            }
+            message if let Some(packets) = packets.as_deref_mut() => {
+                packets.write(&message, |words| {
+                    let _ = output.try_push(Midi2Event::new(time, NOTE_PORT, words));
+                });
+                continue;
             }
             message => {
                 let Some(bytes) = to_midi(&message) else {
@@ -520,7 +579,7 @@ mod tests {
         ));
         input.push(&NoteChokeEvent::new(10, Pckn::from_raw(1, -1, -1, -1)));
         let mut received = Room::new();
-        let mut held = Held::new();
+        let mut held = Held::new(true);
         receive(&input.as_input(), &mut held, |event| received.push(event));
         assert!(!held.any());
         let events: Vec<_> = received.events().iter().collect();
@@ -572,7 +631,7 @@ mod tests {
         // Every note, as a host's "all notes off" chokes them.
         input.push(&NoteChokeEvent::new(7, pckn(-1, -1, -1)));
         let mut received = Room::new();
-        let mut held = Held::new();
+        let mut held = Held::new(true);
         let mut offs = Vec::new();
         receive(&input.as_input(), &mut held, |event| {
             if let Message::NoteOff(note) = event.message {
@@ -610,7 +669,7 @@ mod tests {
             input.push(&NoteOnEvent::new(0, pckn(0, 62, 3), 1.0));
             input.push(&MidiEvent::new(0, NOTE_PORT, [0x91, 64, 127]));
             input.push(&MidiEvent::new(1, NOTE_PORT, [0xB0, controller, 0]));
-            let mut held = Held::new();
+            let mut held = Held::new(true);
             receive(&input.as_input(), &mut held, |_| true);
             assert!(
                 held.any(),
@@ -652,7 +711,7 @@ mod tests {
         // Every note, as a host's panic chokes them, none held now: the notes released may still sound.
         input.push(&NoteChokeEvent::new(4, pckn(-1, -1, -1)));
         let mut received = Room::new();
-        let mut held = Held::new();
+        let mut held = Held::new(true);
         receive(&input.as_input(), &mut held, |event| received.push(event));
         assert!(!held.any());
         let events: Vec<_> = received.events().iter().skip(3).collect();
@@ -688,7 +747,7 @@ mod tests {
         input.push(&NoteOffEvent::new(7, pckn(2, 60, 11), 0.0));
         input.push(&tuning(8, pckn(-1, -1, 11)));
         let mut received = Room::new();
-        let mut held = Held::new();
+        let mut held = Held::new(true);
         receive(&input.as_input(), &mut held, |event| received.push(event));
         let changes: Vec<_> = received
             .events()
@@ -767,7 +826,7 @@ mod tests {
             Pckn::match_all(),
             1.0,
         ));
-        send(room.events(), &mut output);
+        send(room.events(), None, &mut output);
         let times: Vec<u32> = sent.iter().map(|event| event.header().time()).collect();
         assert_eq!(times, [0, 2, 5, 5, 6, 6, 8, 9]);
         let mut events = sent.iter().map(UnknownEvent::as_core_event);
@@ -810,6 +869,47 @@ mod tests {
         assert_eq!(unsafe { bytes.data() }, sysex);
     }
 
+    #[test]
+    fn midi_2_0_comes_as_messages_and_goes_to_a_host_that_takes_it_as_packets() {
+        let mut input = EventBuffer::new();
+        input.push(&Midi2Event::new(
+            1,
+            NOTE_PORT,
+            [0x4090_3C00, 0x8000_0000, 0, 0],
+        ));
+        input.push(&Midi2Event::new(
+            2,
+            NOTE_PORT,
+            [0x40B0_0700, 0x4000_0000, 0, 0],
+        ));
+        input.push(&Midi2Event::new(3, 1, [0x4080_3C00, 0, 0, 0]));
+        let mut received = Room::new();
+        let mut held = Held::new(true);
+        receive(&input.as_input(), &mut held, |event| received.push(event));
+        assert!(held.any(), "another port's note off ends no note");
+        let volume = Message::ControlChange {
+            channel: 0,
+            controller: 7,
+            value: 0.25,
+        };
+        let events: Vec<_> = received.events().iter().collect();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(events[0].message, Message::NoteOn(note) if note.key == 60));
+        assert_eq!(events[1], Event::new(2, volume));
+
+        let mut sent = EventBuffer::new();
+        let mut packets = PacketWriter::default();
+        send(received.events(), Some(&mut packets), &mut sent.as_output());
+        let sent: Vec<_> = sent
+            .iter()
+            .map(|event| event.as_core_event().expect("the test panics"))
+            .collect();
+        let [CoreEventSpace::NoteOn(_), CoreEventSpace::Midi2(midi)] = sent[..] else {
+            panic!("a note goes as CLAP's and a controller as MIDI 2.0's: {sent:?}");
+        };
+        assert_eq!(midi.data(), [0x40B0_0700, 0x4000_0000, 0, 0]);
+    }
+
     /// The names of `P`'s note ports, inputs and outputs.
     fn note_ports<P: ClapPlugin>() -> (Vec<&'static [u8]>, Vec<&'static [u8]>) {
         with_main_thread::<P, _>(|main_thread| {
@@ -820,7 +920,7 @@ mod tests {
                             .expect("the test panics");
                         assert_eq!(
                             port.supported_dialects,
-                            NoteDialects::CLAP | NoteDialects::MIDI
+                            NoteDialects::CLAP | NoteDialects::MIDI | NoteDialects::MIDI2
                         );
                         assert_eq!(port.preferred_dialect, Some(NoteDialect::Clap));
                         port.name

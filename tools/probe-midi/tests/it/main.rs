@@ -20,6 +20,10 @@ const TESTS: &[Test] = &[
         midi::controllers_pressure_and_bend_pass_on_each_at_its_offset,
     ),
     (
+        "midi_2_0_passes_on_with_its_finer_values",
+        midi::midi_2_0_passes_on_with_its_finer_values,
+    ),
+    (
         "what_the_plugin_sends_comes_in_the_order_of_its_offsets",
         midi::what_the_plugin_sends_comes_in_the_order_of_its_offsets,
     ),

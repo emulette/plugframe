@@ -127,6 +127,38 @@ pub fn controllers_pressure_and_bend_pass_on_each_at_its_offset(format: Format) 
     assert_eq!(sent(&mut plugin, &played), expected);
 }
 
+/// A controller of 32 bits and one of a note alone, which MIDI 1.0 has not, through the formats that carry MIDI 2.0.
+pub fn midi_2_0_passes_on_with_its_finer_values(format: Format) {
+    if !matches!(format, Format::Clap) {
+        return;
+    }
+    let mut plugin = midi(format);
+    let transpose = parameter(TRANSPOSE);
+    plugin.set(transpose.numeric_id(), transpose.normalized(2.0));
+    let played = events(&[
+        Event::new(20, EventData::Ump([0x40B0_0700, 0x1234_5678, 0, 0])),
+        Event::new(300, EventData::Ump([0x4010_3CC8, 0xC000_0000, 0, 0])),
+    ]);
+    let output = plugin.play_with(Play::new(LENGTH).events(&played)).events;
+    let sent: Vec<_> = output
+        .iter()
+        .map(|event| match event.data {
+            EventData::Ump([first, value, ..]) => (event.offset, first, value),
+            data => panic!("MIDI 2.0 comes back as it: {data:?}"),
+        })
+        .collect();
+    let expected = [
+        (20, 0x40B0_0700, 0x1234_5678u32),
+        (300, 0x4010_3EC8, 0xC000_0000),
+    ];
+    assert_eq!(sent.len(), expected.len(), "{sent:?}");
+    for ((offset, first, value), wanted) in sent.into_iter().zip(expected) {
+        assert_eq!((offset, first), (wanted.0, wanted.1));
+        // Well within a step of MIDI 1.0's, 2^25: a message's value has 24 of the 32 bits.
+        assert!(value.abs_diff(wanted.2) < 1 << 8, "{value:08X}");
+    }
+}
+
 pub fn what_the_plugin_sends_comes_in_the_order_of_its_offsets(format: Format) {
     let mut plugin = midi(format);
     plugin.set(parameter(ECHO).numeric_id(), 1.0);

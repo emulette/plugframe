@@ -41,8 +41,9 @@ fixed layout, as an instrument's separate outputs or the bands a splitter sends 
 
 Any plugin may send notes and MIDI too. A block gives the processor the host's notes, controllers, channel and poly
 pressure, pitch bend, program changes, system exclusive data and each note's expressions at their frames, and takes
-what it sends, without allocating. CLAP takes every layout but 9.1.6. Linux, Intel Macs, AU v3, MIDI 2.0
-and MIDI's system messages (clock, start, stop and song position; the transport stands for them) are not supported.
+what it sends, without allocating. MIDI 2.0 comes and goes as the same messages with finer values, in CLAP. CLAP takes
+every layout but 9.1.6. Linux, Intel Macs, AU v3 and MIDI's system messages (clock, start, stop and song position; the
+transport stands for them) are not supported.
 plugframe is young, and its API still changes between releases; the
 [changelog](https://github.com/emulette/plugframe/blob/v0.3.6/CHANGELOG.md) lists every change.
 

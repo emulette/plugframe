@@ -1,0 +1,771 @@
+//! MIDI 2.0 as the formats that carry it give and take it, in Universal MIDI Packets, and the messages it is to a
+//! plugin (`Message`), which are the ones MIDI 1.0 gives it, with MIDI 2.0's finer values.
+//!
+//! A registered or an assignable controller is to the plugin the controllers MIDI 1.0 says it by, 101 and 100 or 99 and
+//! 98, then 6 and 38, and a program change's bank controllers 0 and 32 before it, so that a plugin that reads them
+//! reads both; joined again as the plugin sends them. What a message has for a note, a per-note pitch bend, the pitch a
+//! note starts at and the per-note controllers of pan, expression and brightness, is the note's expression.
+//!
+//! The packets are of group 0, the channels a plugin's messages have; those of other groups are left out. So are the
+//! relative controllers, whose step only their receiver knows, and per-note management.
+
+use crate::event::{Expression, MAX_BLOCK_SYSEX, Message, Note, NoteExpression};
+use crate::event::{from_midi, seven_bit};
+
+/// A packet's message types: a MIDI 1.0 channel message, system exclusive data and a MIDI 2.0 channel message.
+const MIDI1: u32 = 0x2;
+const DATA64: u32 = 0x3;
+const MIDI2: u32 = 0x4;
+
+const REGISTERED_PER_NOTE: u8 = 0x0;
+const ASSIGNABLE_PER_NOTE: u8 = 0x1;
+const REGISTERED: u8 = 0x2;
+const ASSIGNABLE: u8 = 0x3;
+const PER_NOTE_PITCH_BEND: u8 = 0x6;
+const NOTE_OFF: u8 = 0x8;
+const NOTE_ON: u8 = 0x9;
+const POLY_PRESSURE: u8 = 0xA;
+const CONTROL_CHANGE: u8 = 0xB;
+const PROGRAM_CHANGE: u8 = 0xC;
+const CHANNEL_PRESSURE: u8 = 0xD;
+const PITCH_BEND: u8 = 0xE;
+
+/// The system exclusive packets of a whole message, and of a longer one's start, middle and end.
+const SYSEX_COMPLETE: u8 = 0x0;
+const SYSEX_START: u8 = 0x1;
+const SYSEX_CONTINUE: u8 = 0x2;
+const SYSEX_END: u8 = 0x3;
+/// The most bytes of system exclusive data a packet holds.
+const SYSEX_PACKET_BYTES: usize = 6;
+
+/// The bit of a program change's options that says its bank is valid.
+const BANK_VALID: u8 = 1;
+/// A note's attribute that is the pitch it starts at, in semitones of 1/512.
+const PITCH_ATTRIBUTE: u8 = 3;
+/// The registered per-note controller that is a note's pitch, in semitones of 1/2^25.
+const PITCH_PER_NOTE: u8 = 3;
+
+/// MIDI 1.0's controllers that select a bank, choose a registered or an assignable controller, and set it.
+const BANK: u8 = 0;
+const BANK_FINE: u8 = 32;
+const DATA_ENTRY: u8 = 6;
+const DATA_ENTRY_FINE: u8 = 38;
+const ASSIGNABLE_INDEX: u8 = 98;
+const ASSIGNABLE_BANK: u8 = 99;
+const REGISTERED_INDEX: u8 = 100;
+const REGISTERED_BANK: u8 = 101;
+/// The bank and index that choose no controller.
+const NONE_CHOSEN: u8 = 127;
+
+/// How far a per-note pitch bend reaches each way, in semitones: what a registered controller sets it to until it is
+/// sent, which MPE's member channels have too.
+const BEND_SEMITONES: f64 = 48.0;
+
+/// The registered per-note controllers that are a note's expressions, numbered as MIDI 1.0's controllers.
+const PER_NOTE_EXPRESSIONS: [(u8, Expression); 3] = [
+    (10, Expression::Pan),
+    (11, Expression::Expression),
+    (74, Expression::Brightness),
+];
+
+/// The centre of a 32-bit pitch bend.
+const CENTRE: f64 = (1u32 << 31) as f64;
+
+/// A 32-bit value as 0 to 1.
+fn unit(value: u32) -> f32 {
+    (f64::from(value) / f64::from(u32::MAX)) as f32
+}
+
+/// `value`, 0 to 1, as 32 bits.
+fn thirty_two_bit(value: f32) -> u32 {
+    (f64::from(value).clamp(0.0, 1.0) * f64::from(u32::MAX)).round() as u32
+}
+
+/// A 32-bit pitch bend as -1 to 1.
+fn bend(value: u32) -> f64 {
+    (f64::from(value) - CENTRE) / CENTRE
+}
+
+/// `value`, -1 to 1, as a 32-bit pitch bend.
+fn bend_bits(value: f64) -> u32 {
+    (CENTRE + value.clamp(-1.0, 1.0) * CENTRE).round() as u32
+}
+
+/// `key` tuned to `pitch`, in semitones as keys are.
+fn tuned(channel: u8, key: u8, pitch: f64) -> Message<'static> {
+    let off = (pitch - f64::from(key)) as f32;
+    Message::Expression(NoteExpression::new(channel, key, Expression::Tuning, off))
+}
+
+/// How many words the packet whose first is `first` has.
+pub fn packet_words(first: u32) -> usize {
+    match first >> 28 {
+        0x0..=0x2 | 0x6 | 0x7 => 1,
+        0x3 | 0x4 | 0x8..=0xA => 2,
+        0xB | 0xC => 3,
+        _ => 4,
+    }
+}
+
+/// Reads the messages of the packets a host gives, a system exclusive message's over as many as it takes.
+#[derive(Debug)]
+pub struct PacketReader {
+    /// The bytes of the system exclusive message under way, from its F0.
+    sysex: Vec<u8>,
+    /// Whether a system exclusive message is under way.
+    open: bool,
+}
+
+impl PacketReader {
+    /// A reader with room for a block's system exclusive data. Allocates; make it before processing starts.
+    pub fn new() -> Self {
+        Self {
+            sysex: Vec::with_capacity(MAX_BLOCK_SYSEX),
+            open: false,
+        }
+    }
+
+    /// Forgets the system exclusive message under way.
+    pub fn clear(&mut self) {
+        self.open = false;
+    }
+
+    /// Gives `give` the messages of the packet `words` hold, as many words as its type has and the rest unread: none
+    /// for a packet that is nothing to a plugin, or that has a data byte out of MIDI's range, one for most, and for a
+    /// note started at a pitch of its own the note, then its tuning. A system exclusive message is given with its last
+    /// packet, and left out where it is longer than a block's room for them. Allocates nothing.
+    pub fn read(&mut self, words: [u32; 4], mut give: impl FnMut(Message<'_>)) {
+        let [first, value, ..] = words;
+        let [head, status, index, extra] = first.to_be_bytes();
+        if head & 0x0F != 0 {
+            return;
+        }
+        match first >> 28 {
+            MIDI1 => {
+                if let Some(message) = from_midi(&[status, index, extra]) {
+                    give(message);
+                }
+            }
+            DATA64 => {
+                let [a, b, c, d] = value.to_be_bytes();
+                let bytes = [index, extra, a, b, c, d];
+                let count = usize::from(status & 0x0F).min(SYSEX_PACKET_BYTES);
+                self.system_exclusive(status >> 4, &bytes[..count], give);
+            }
+            MIDI2 if index < 128 || matches!(status >> 4, PROGRAM_CHANGE..=PITCH_BEND) => {
+                voice(status >> 4, status & 0x0F, index, extra, value, &mut give);
+            }
+            _ => {}
+        }
+    }
+
+    fn system_exclusive(&mut self, part: u8, bytes: &[u8], mut give: impl FnMut(Message<'_>)) {
+        if matches!(part, SYSEX_COMPLETE | SYSEX_START) {
+            self.sysex.clear();
+            self.sysex.push(0xF0);
+            self.open = true;
+        }
+        // Room is left for the F7 that ends the message.
+        if part > SYSEX_END
+            || bytes.iter().any(|&byte| byte >= 128)
+            || self.sysex.len() + bytes.len() >= MAX_BLOCK_SYSEX
+        {
+            self.open = false;
+        }
+        if !self.open {
+            return;
+        }
+        self.sysex.extend_from_slice(bytes);
+        if matches!(part, SYSEX_COMPLETE | SYSEX_END) {
+            self.sysex.push(0xF7);
+            self.open = false;
+            give(Message::SysEx(&self.sysex));
+        }
+    }
+}
+
+impl Default for PacketReader {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Gives `give` the messages of a MIDI 2.0 channel message.
+fn voice(
+    opcode: u8,
+    channel: u8,
+    index: u8,
+    extra: u8,
+    value: u32,
+    give: &mut impl FnMut(Message<'_>),
+) {
+    let expression =
+        |kind, value| Message::Expression(NoteExpression::new(channel, index, kind, value));
+    let control = |controller, byte: u8| Message::ControlChange {
+        channel,
+        controller,
+        value: f32::from(byte & 0x7F) / 127.0,
+    };
+    match opcode {
+        NOTE_ON | NOTE_OFF => {
+            let velocity = f32::from((value >> 16) as u16) / f32::from(u16::MAX);
+            let note = Note::new(channel, index, velocity);
+            if opcode == NOTE_OFF {
+                give(Message::NoteOff(note));
+                return;
+            }
+            give(Message::NoteOn(note));
+            if extra == PITCH_ATTRIBUTE {
+                give(tuned(channel, index, f64::from(value & 0xFFFF) / 512.0));
+            }
+        }
+        POLY_PRESSURE => give(expression(Expression::Pressure, unit(value))),
+        PER_NOTE_PITCH_BEND => give(expression(
+            Expression::Tuning,
+            (bend(value) * BEND_SEMITONES) as f32,
+        )),
+        REGISTERED_PER_NOTE if extra == PITCH_PER_NOTE => {
+            give(tuned(
+                channel,
+                index,
+                f64::from(value) / f64::from(1u32 << 25),
+            ));
+        }
+        REGISTERED_PER_NOTE | ASSIGNABLE_PER_NOTE => {
+            let assignable = opcode == ASSIGNABLE_PER_NOTE;
+            let known = PER_NOTE_EXPRESSIONS
+                .into_iter()
+                .find(|&(controller, _)| !assignable && controller == extra);
+            give(match known {
+                Some((_, kind)) => expression(kind, unit(value)),
+                None => Message::NoteController {
+                    channel,
+                    key: index,
+                    controller: extra,
+                    assignable,
+                    value: unit(value),
+                },
+            });
+        }
+        REGISTERED | ASSIGNABLE if extra < 128 => {
+            let (bank, chosen) = if opcode == REGISTERED {
+                (REGISTERED_BANK, REGISTERED_INDEX)
+            } else {
+                (ASSIGNABLE_BANK, ASSIGNABLE_INDEX)
+            };
+            give(control(bank, index));
+            give(control(chosen, extra));
+            give(control(DATA_ENTRY, (value >> 25) as u8));
+            give(control(DATA_ENTRY_FINE, (value >> 18) as u8));
+        }
+        CONTROL_CHANGE => give(Message::ControlChange {
+            channel,
+            controller: index,
+            value: unit(value),
+        }),
+        PROGRAM_CHANGE => {
+            let [program, _, bank, bank_fine] = value.to_be_bytes();
+            if program >= 128 {
+                return;
+            }
+            if extra & BANK_VALID != 0 {
+                give(control(BANK, bank));
+                give(control(BANK_FINE, bank_fine));
+            }
+            give(Message::ProgramChange { channel, program });
+        }
+        CHANNEL_PRESSURE => give(Message::ChannelPressure {
+            channel,
+            pressure: unit(value),
+        }),
+        PITCH_BEND => give(Message::PitchBend {
+            channel,
+            value: bend(value) as f32,
+        }),
+        _ => {}
+    }
+}
+
+/// What a channel's controllers chose, for the messages MIDI 2.0 joins with them.
+#[derive(Debug, Clone, Copy, Default)]
+struct Chosen {
+    /// Whether the controller chosen is an assignable one.
+    assignable: bool,
+    /// Its bank and its index, each once it is given.
+    controller: (Option<u8>, Option<u8>),
+    /// The coarse half of the value last set for it.
+    coarse: u8,
+    bank: Option<(u8, u8)>,
+}
+
+/// Writes the packets of the messages a plugin sends, joining the controllers that MIDI 2.0 says with one message.
+#[derive(Debug, Default)]
+pub struct PacketWriter {
+    channels: [Chosen; 16],
+}
+
+impl PacketWriter {
+    /// Forgets what the controllers sent before chose.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Gives `give` the packets of `message`, of group 0, each of `packet_words` words with the rest 0. A controller
+    /// that only chooses what a later message sets gives none. Nor does what MIDI 2.0 cannot say: the expressions of
+    /// volume and vibrato, one of a single note's id, and a channel, key, controller or program out of MIDI's range. A
+    /// tuning past 48 semitones is sent as 48. Allocates nothing.
+    pub fn write(&mut self, message: &Message<'_>, mut give: impl FnMut([u32; 4])) {
+        let mut send = |opcode: u8, channel: u8, index: u8, extra: u8, value: u32| {
+            let head = (MIDI2 as u8) << 4;
+            let status = opcode << 4 | channel;
+            if channel < 16 && index < 128 {
+                give([
+                    u32::from_be_bytes([head, status, index, extra]),
+                    value,
+                    0,
+                    0,
+                ]);
+            }
+        };
+        let velocity =
+            |velocity: f32| ((velocity.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u32) << 16;
+        match *message {
+            Message::NoteOn(note) => {
+                send(NOTE_ON, note.channel, note.key, 0, velocity(note.velocity));
+            }
+            Message::NoteOff(note) => {
+                send(NOTE_OFF, note.channel, note.key, 0, velocity(note.velocity));
+            }
+            Message::Expression(NoteExpression { id: Some(_), .. }) => {}
+            Message::Expression(NoteExpression {
+                channel,
+                key,
+                kind,
+                value,
+                ..
+            }) => match kind {
+                Expression::Pressure => {
+                    send(POLY_PRESSURE, channel, key, 0, thirty_two_bit(value));
+                }
+                Expression::Tuning => {
+                    let value = bend_bits(f64::from(value) / BEND_SEMITONES);
+                    send(PER_NOTE_PITCH_BEND, channel, key, 0, value);
+                }
+                _ => {
+                    if let Some((controller, _)) = PER_NOTE_EXPRESSIONS
+                        .into_iter()
+                        .find(|&(_, each)| each == kind)
+                    {
+                        let value = thirty_two_bit(value);
+                        send(REGISTERED_PER_NOTE, channel, key, controller, value);
+                    }
+                }
+            },
+            Message::NoteController {
+                channel,
+                key,
+                controller,
+                assignable,
+                value,
+            } => {
+                let opcode = if assignable {
+                    ASSIGNABLE_PER_NOTE
+                } else {
+                    REGISTERED_PER_NOTE
+                };
+                send(opcode, channel, key, controller, thirty_two_bit(value));
+            }
+            Message::ControlChange {
+                channel,
+                controller,
+                value,
+            } => {
+                let Some(chosen) = self.channels.get_mut(usize::from(channel)) else {
+                    return;
+                };
+                match chosen.take(controller, seven_bit(value)) {
+                    Taken::Plain => {
+                        let value = thirty_two_bit(value);
+                        send(CONTROL_CHANGE, channel, controller, 0, value);
+                    }
+                    Taken::Chooses => {}
+                    Taken::Sets {
+                        assignable,
+                        bank,
+                        index,
+                        value,
+                    } => {
+                        let opcode = if assignable { ASSIGNABLE } else { REGISTERED };
+                        send(opcode, channel, bank, index, fourteen_up(value));
+                    }
+                }
+            }
+            Message::ChannelPressure { channel, pressure } => {
+                send(CHANNEL_PRESSURE, channel, 0, 0, thirty_two_bit(pressure));
+            }
+            Message::PitchBend { channel, value } => {
+                send(PITCH_BEND, channel, 0, 0, bend_bits(f64::from(value)));
+            }
+            Message::ProgramChange { channel, program } => {
+                let Some(chosen) = self.channels.get(usize::from(channel)) else {
+                    return;
+                };
+                if program >= 128 {
+                    return;
+                }
+                let (options, (bank, bank_fine)) = match chosen.bank {
+                    Some(bank) => (BANK_VALID, bank),
+                    None => (0, (0, 0)),
+                };
+                let value = u32::from_be_bytes([program, 0, bank, bank_fine]);
+                send(PROGRAM_CHANGE, channel, 0, options, value);
+            }
+            Message::SysEx(bytes) => write_system_exclusive(bytes, give),
+        }
+    }
+}
+
+/// What a controller a plugin sends is in MIDI 2.0.
+enum Taken {
+    /// A controller of its own.
+    Plain,
+    /// The choice of what a later message sets, of which nothing is sent.
+    Chooses,
+    /// The value, of 14 bits, of the registered or assignable controller chosen before.
+    Sets {
+        assignable: bool,
+        bank: u8,
+        index: u8,
+        value: u32,
+    },
+}
+
+impl Chosen {
+    /// Takes `controller` at `value`, 0 to 127. Each half of a value sets the whole, the coarse one with the fine half
+    /// 0, so that a plugin that sends the coarse half alone is heard.
+    fn take(&mut self, controller: u8, value: u8) -> Taken {
+        match controller {
+            BANK => self.bank = Some((value, self.bank.map_or(0, |(_, fine)| fine))),
+            BANK_FINE => self.bank = Some((self.bank.map_or(0, |(coarse, _)| coarse), value)),
+            ASSIGNABLE_INDEX..=REGISTERED_BANK => {
+                let assignable = matches!(controller, ASSIGNABLE_INDEX | ASSIGNABLE_BANK);
+                if assignable != self.assignable {
+                    self.assignable = assignable;
+                    self.controller = (None, None);
+                }
+                if matches!(controller, ASSIGNABLE_BANK | REGISTERED_BANK) {
+                    self.controller.0 = Some(value);
+                } else {
+                    self.controller.1 = Some(value);
+                }
+                self.coarse = 0;
+            }
+            DATA_ENTRY | DATA_ENTRY_FINE => {
+                let (Some(bank), Some(index)) = self.controller else {
+                    return Taken::Plain;
+                };
+                if (bank, index) == (NONE_CHOSEN, NONE_CHOSEN) {
+                    return Taken::Chooses;
+                }
+                let fine = if controller == DATA_ENTRY {
+                    self.coarse = value;
+                    0
+                } else {
+                    value
+                };
+                return Taken::Sets {
+                    assignable: self.assignable,
+                    bank,
+                    index,
+                    value: u32::from(self.coarse) << 7 | u32::from(fine),
+                };
+            }
+            _ => return Taken::Plain,
+        }
+        Taken::Chooses
+    }
+}
+
+/// `value`, of 14 bits, as 32: 0, the centre and the largest value stay what they are.
+fn fourteen_up(value: u32) -> u32 {
+    let shifted = value << 18;
+    if value <= 1 << 13 {
+        return shifted;
+    }
+    // The 13 bits below the centre's repeated into the 18 the value has not.
+    let low = value & 0x1FFF;
+    shifted | low << 5 | low >> 8
+}
+
+/// Gives `give` the packets of the system exclusive message `bytes`, from its F0 to its F7.
+fn write_system_exclusive(bytes: &[u8], mut give: impl FnMut([u32; 4])) {
+    let Some(data) = bytes
+        .strip_prefix(&[0xF0])
+        .and_then(|bytes| bytes.strip_suffix(&[0xF7]))
+    else {
+        return;
+    };
+    let last = data.len().div_ceil(SYSEX_PACKET_BYTES).max(1) - 1;
+    for packet in 0..=last {
+        let start = packet * SYSEX_PACKET_BYTES;
+        let part = &data[start..data.len().min(start + SYSEX_PACKET_BYTES)];
+        let kind = match packet {
+            0 if last == 0 => SYSEX_COMPLETE,
+            0 => SYSEX_START,
+            _ if packet == last => SYSEX_END,
+            _ => SYSEX_CONTINUE,
+        };
+        let mut held = [0; 8];
+        held[0] = (DATA64 as u8) << 4;
+        held[1] = kind << 4 | part.len() as u8;
+        held[2..2 + part.len()].copy_from_slice(part);
+        let [a, b, c, d, e, f, g, h] = held;
+        give([
+            u32::from_be_bytes([a, b, c, d]),
+            u32::from_be_bytes([e, f, g, h]),
+            0,
+            0,
+        ]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::{Event, EventBuffer};
+
+    /// The events `reader` gives of `packets`, each at its place among them, of two words with the rest 0.
+    fn read(reader: &mut PacketReader, packets: &[[u32; 2]]) -> EventBuffer {
+        let mut events = EventBuffer::new();
+        for (offset, &[first, second]) in packets.iter().enumerate() {
+            reader.read([first, second, 0, 0], |message| {
+                events.push(Event::new(offset, message));
+            });
+        }
+        events
+    }
+
+    fn written(messages: &[Message<'_>]) -> Vec<[u32; 2]> {
+        let mut writer = PacketWriter::default();
+        let mut packets = Vec::new();
+        for message in messages {
+            writer.write(message, |[first, second, third, fourth]| {
+                assert_eq!((third, fourth), (0, 0), "{message:?}");
+                packets.push([first, second]);
+            });
+        }
+        packets
+    }
+
+    fn control(channel: u8, controller: u8, value: u8) -> Message<'static> {
+        Message::ControlChange {
+            channel,
+            controller,
+            value: f32::from(value) / 127.0,
+        }
+    }
+
+    #[test]
+    fn a_message_is_the_same_both_ways() {
+        let note_controller = |assignable| Message::NoteController {
+            channel: 2,
+            key: 60,
+            controller: 200,
+            assignable,
+            value: 1.0,
+        };
+        let expression = |kind, value| Message::Expression(NoteExpression::new(2, 60, kind, value));
+        let cases = [
+            // The velocity 0 of a note on stays one.
+            ([0x4092_3C00, 0], Message::NoteOn(Note::new(2, 60, 0.0))),
+            (
+                [0x4082_3C00, 0xFFFF_0000],
+                Message::NoteOff(Note::new(2, 60, 1.0)),
+            ),
+            (
+                [0x40A2_3C00, 0x8000_0000],
+                expression(Expression::Pressure, 0.5),
+            ),
+            (
+                [0x4062_3C00, 0xC000_0000],
+                expression(Expression::Tuning, 24.0),
+            ),
+            ([0x4002_3C0A, 0x8000_0000], expression(Expression::Pan, 0.5)),
+            (
+                [0x4002_3C4A, u32::MAX],
+                expression(Expression::Brightness, 1.0),
+            ),
+            ([0x4002_3CC8, u32::MAX], note_controller(false)),
+            ([0x4012_3CC8, u32::MAX], note_controller(true)),
+            (
+                [0x40B2_0700, 0x4000_0000],
+                Message::ControlChange {
+                    channel: 2,
+                    controller: 7,
+                    value: 0.25,
+                },
+            ),
+            (
+                [0x40D2_0000, 0x8000_0000],
+                Message::ChannelPressure {
+                    channel: 2,
+                    pressure: 0.5,
+                },
+            ),
+            (
+                [0x40E2_0000, 0x4000_0000],
+                Message::PitchBend {
+                    channel: 2,
+                    value: -0.5,
+                },
+            ),
+            (
+                [0x40C2_0000, 0x0500_0000],
+                Message::ProgramChange {
+                    channel: 2,
+                    program: 5,
+                },
+            ),
+        ];
+        for (packet, message) in cases {
+            let mut events = read(&mut PacketReader::new(), &[packet]);
+            let events: Vec<_> = events.events().iter().collect();
+            assert_eq!(events, [Event::new(0, message)], "{packet:08X?}");
+            assert_eq!(written(&[message]), [packet], "{message:?}");
+        }
+    }
+
+    #[test]
+    fn a_midi_1_0_value_comes_back_from_the_packet_written_of_it() {
+        for value in 0..128u8 {
+            let [[_, sent]] = written(&[control(0, 7, value)])[..] else {
+                panic!("a controller is one packet");
+            };
+            assert_eq!(sent >> 25, u32::from(value));
+        }
+        for value in 0..1u16 << 14 {
+            let bend = Message::PitchBend {
+                channel: 0,
+                value: (f32::from(value) - 8192.0) / 8192.0,
+            };
+            let [[_, sent]] = written(&[bend])[..] else {
+                panic!("a pitch bend is one packet");
+            };
+            assert_eq!(sent >> 18, u32::from(value));
+        }
+    }
+
+    #[test]
+    fn a_note_started_at_a_pitch_of_its_own_is_tuned_to_it() {
+        // 60.5, as the note's attribute and as its registered controller.
+        let packets = [
+            [0x4090_3C03, 0xFFFF_7900],
+            [0x4000_3C03, (60 << 25) | (1 << 24)],
+        ];
+        let mut events = read(&mut PacketReader::new(), &packets);
+        let events: Vec<_> = events.events().iter().collect();
+        let tuning = Message::Expression(NoteExpression::new(0, 60, Expression::Tuning, 0.5));
+        assert_eq!(
+            events,
+            [
+                Event::new(0, Message::NoteOn(Note::new(0, 60, 1.0))),
+                Event::new(0, tuning),
+                Event::new(1, tuning),
+            ]
+        );
+    }
+
+    #[test]
+    fn controllers_that_choose_and_set_are_one_message() {
+        // Registered controller 0, the pitch bend's range, at its centre, and a program of bank 3, 4.
+        let packets = [[0x4021_0000, 0x8000_0000], [0x40C1_0001, 0x0900_0304]];
+        let mut events = read(&mut PacketReader::new(), &packets);
+        let messages = [
+            control(1, 101, 0),
+            control(1, 100, 0),
+            control(1, 6, 64),
+            control(1, 38, 0),
+            control(1, 0, 3),
+            control(1, 32, 4),
+            Message::ProgramChange {
+                channel: 1,
+                program: 9,
+            },
+        ];
+        let read: Vec<_> = events.events().iter().map(|event| event.message).collect();
+        assert_eq!(read, messages);
+        // Each half of the value sets it.
+        assert_eq!(written(&messages), [packets[0], packets[0], packets[1]]);
+        // A value with no controller chosen is a controller's, and one of the choice of none is nobody's.
+        assert_eq!(written(&[control(0, 6, 127)]), [[0x40B0_0600, u32::MAX]]);
+        let none = [control(0, 99, 127), control(0, 98, 127), control(0, 6, 1)];
+        assert_eq!(written(&none), [[0; 2]; 0]);
+    }
+
+    #[test]
+    fn system_exclusive_data_is_whole_over_its_packets() {
+        for length in [0, 5, 6, 7, 12, 40] {
+            let message: Vec<u8> = [0xF0]
+                .into_iter()
+                .chain((0..length).map(|byte| byte as u8))
+                .chain([0xF7])
+                .collect();
+            let packets = written(&[Message::SysEx(&message)]);
+            let mut reader = PacketReader::new();
+            // The start of one never ended is forgotten.
+            read(&mut reader, &[[0x3016_0102, 0]]);
+            let mut events = read(&mut reader, &packets);
+            let read: Vec<_> = events.events().iter().map(|event| event.message).collect();
+            assert_eq!(read, [Message::SysEx(&message)], "{length}");
+        }
+        // Longer than a block's room.
+        let long = vec![[0x3026_0000, 0]; MAX_BLOCK_SYSEX / SYSEX_PACKET_BYTES + 1];
+        let mut reader = PacketReader::new();
+        read(&mut reader, &[[0x3016_0000, 0]]);
+        read(&mut reader, &long);
+        assert!(read(&mut reader, &[[0x3030_0000, 0]]).events().is_empty());
+    }
+
+    #[test]
+    fn a_packet_that_is_nothing_to_a_plugin_gives_no_message() {
+        for packet in [
+            // Another group, a system message, the relative controllers, per-note management, and data out of range.
+            [0x4190_3C00, u32::MAX],
+            [0x10F8_0000, 0],
+            [0x4040_0000, 1],
+            [0x4050_0000, 1],
+            [0x40F0_3C03, 0],
+            [0x4090_8000, u32::MAX],
+            [0x4020_0080, 0],
+            [0x40C0_0000, 0x8000_0000],
+            [0x3001_8000, 0],
+            [0x3031_0100, 0],
+            [0xF000_0000, 0],
+        ] {
+            let mut events = read(&mut PacketReader::new(), &[packet]);
+            assert!(events.events().is_empty(), "{packet:08X?}");
+        }
+        // And MIDI 1.0's channel messages come in packets too.
+        let mut events = read(&mut PacketReader::new(), &[[0x2090_3C7F, 0]]);
+        let on = Event::new(0, Message::NoteOn(Note::new(0, 60, 1.0)));
+        assert_eq!(events.events().iter().collect::<Vec<_>>(), [on]);
+    }
+
+    #[test]
+    fn what_midi_2_0_cannot_say_gives_no_packet() {
+        for message in [
+            Message::Expression(NoteExpression::new(0, 60, Expression::Volume, 1.0)),
+            Message::Expression(NoteExpression::new(0, 60, Expression::Pan, 1.0).with_id(3)),
+            Message::NoteOn(Note::new(16, 60, 1.0)),
+            Message::NoteOn(Note::new(0, 128, 1.0)),
+            control(16, 7, 0),
+            Message::ProgramChange {
+                channel: 0,
+                program: 128,
+            },
+            Message::SysEx(&[0xF0, 1]),
+        ] {
+            assert_eq!(written(&[message]), [[0; 2]; 0], "{message:?}");
+        }
+    }
+}
