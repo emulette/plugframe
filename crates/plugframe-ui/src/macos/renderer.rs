@@ -176,7 +176,13 @@ impl Gpu {
         attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::One);
         let pipeline = device
             .newRenderPipelineStateWithDescriptor_error(&descriptor)
-            .map_err(|_| NoMetal)?;
+            .map_err(|error| {
+                log::error!(
+                    "Metal made no pipeline for the editor: {}",
+                    error.localizedDescription()
+                );
+                NoMetal
+            })?;
         Ok(Self {
             device,
             queue,

@@ -100,8 +100,8 @@ fn adapters(package: &Package, formats: &[Format]) -> Result<Vec<(&'static str, 
     if !output.status.success() {
         return Err(format!("{}: {}", errors::METADATA_RUNS, output.status));
     }
-    let metadata: Value =
-        serde_json::from_slice(&output.stdout).map_err(|_| errors::METADATA_READS)?;
+    let metadata: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("{}: {error}", errors::METADATA_READS))?;
     formats
         .iter()
         .map(|&format| {
