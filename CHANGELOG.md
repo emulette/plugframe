@@ -7,6 +7,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.7] - 2026-12-22
+
 ### Added
 
 - plugframe-ui: a click on the hot reload badge opens a menu that moves it to another corner of the editor or makes it small, which every plugin's editor then keeps.
@@ -586,7 +588,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.6...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.7...HEAD
+[0.3.7]: https://github.com/emulette/plugframe/releases/tag/v0.3.7
 [0.3.6]: https://github.com/emulette/plugframe/releases/tag/v0.3.6
 [0.3.5]: https://github.com/emulette/plugframe/releases/tag/v0.3.5
 [0.3.4]: https://github.com/emulette/plugframe/releases/tag/v0.3.4

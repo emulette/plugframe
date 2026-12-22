@@ -2,7 +2,7 @@
 
 > Build VST3, CLAP, Audio Unit and AAX effects, instruments and MIDI effects in Rust, with egui editors.
 
-This file describes plugframe 0.3.6 (Rust 1.99 or newer). Types and functions are documented on docs.rs; this file
+This file describes plugframe 0.3.7 (Rust 1.99 or newer). Types and functions are documented on docs.rs; this file
 covers what spans several of them. Targets: `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`;
 Audio Units are macOS-only. Not supported: buses whose layout the host chooses beyond the main input and output and the
 key input, MIDI 2.0 outside CLAP and AU, MIDI's system messages but system exclusive data, CLAP's note end and polyphonic
@@ -11,9 +11,9 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
 
 ## Start
 
-- `cargo install --locked cargo-plugframe --version 0.3.6` installs `cargo plugframe`.
-- [Start guide](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/template/README.md): copy `template/`, make its names, ids and codes yours, then build.
-- [Instrument start guide](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/template-instrument/README.md): the same from `template-instrument/`, for an instrument.
+- `cargo install --locked cargo-plugframe --version 0.3.7` installs `cargo plugframe`.
+- [Start guide](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/template/README.md): copy `template/`, make its names, ids and codes yours, then build.
+- [Instrument start guide](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/template-instrument/README.md): the same from `template-instrument/`, for an instrument.
 - A plugin crate has `[lib] crate-type = ["lib", "cdylib", "staticlib"]`, `[package.metadata.plugframe]` with `name`
   and `bundle-id`, and ends with `plugframe_vst3::export!(T); plugframe_clap::export!(T); plugframe_glue::export!(T);`.
 - Build with `cargo plugframe bundle --release` (and `au`, `aax`). Inside plugframe's own repository, add
@@ -21,22 +21,22 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
 
 ## Reference
 
-- [README](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/README.md): overview, formats, building, AAX
-- [Plugin API](https://docs.rs/plugframe/0.3.6/plugframe/)
-- [Editor API](https://docs.rs/plugframe-ui/0.3.6/plugframe_ui/)
-- [`cargo plugframe` commands and manifest keys](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/crates/cargo-plugframe/README.md)
+- [README](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/README.md): overview, formats, building, AAX
+- [Plugin API](https://docs.rs/plugframe/0.3.7/plugframe/)
+- [Editor API](https://docs.rs/plugframe-ui/0.3.7/plugframe_ui/)
+- [`cargo plugframe` commands and manifest keys](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/crates/cargo-plugframe/README.md)
 
 ## Examples
 
-- [gain](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/examples/gain/README.md): the first plugin: a parameter, a ramp, the bypass, an editor, every format
-- [meter](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/examples/meter/README.md): a worker thread, an editor that redraws when its data changes
-- [lookahead](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/examples/lookahead/README.md): latency the user changes, a tail, the delayed input, processing AudioSuite
-- [ducker](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/examples/ducker/README.md): a key (sidechain) input, on an insert and in AudioSuite
-- [presets](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/examples/presets/README.md): factory presets, the user's default, user presets and A/B
-- [analysis](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/examples/analysis/README.md): an analysis AudioSuite plugin
-- [window](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/examples/window/README.md): the editor in an app window of its own
-- [synth](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/examples/synth/README.md): an instrument: voices, notes at their frames, velocity, pitch bend, note expressions, the tail
-- [chords](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/examples/chords/README.md): a MIDI effect without audio, which sends a chord for each note and ends what it started
+- [gain](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/examples/gain/README.md): the first plugin: a parameter, a ramp, the bypass, an editor, every format
+- [meter](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/examples/meter/README.md): a worker thread, an editor that redraws when its data changes
+- [lookahead](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/examples/lookahead/README.md): latency the user changes, a tail, the delayed input, processing AudioSuite
+- [ducker](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/examples/ducker/README.md): a key (sidechain) input, on an insert and in AudioSuite
+- [presets](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/examples/presets/README.md): factory presets, the user's default, user presets and A/B
+- [analysis](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/examples/analysis/README.md): an analysis AudioSuite plugin
+- [window](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/examples/window/README.md): the editor in an app window of its own
+- [synth](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/examples/synth/README.md): an instrument: voices, notes at their frames, velocity, pitch bend, note expressions, the tail
+- [chords](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/examples/chords/README.md): a MIDI effect without audio, which sends a chord for each note and ends what it started
 
 ## Shape of a plugin
 
@@ -90,22 +90,22 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
 
 Each type's documentation holds the rest:
 
-- The plugin and its processing: [`Plugin`](https://docs.rs/plugframe/0.3.6/plugframe/trait.Plugin.html), [`Processor`](https://docs.rs/plugframe/0.3.6/plugframe/trait.Processor.html),
-  [`Setup`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Setup.html), [`Block`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Block.html), [`Tail`](https://docs.rs/plugframe/0.3.6/plugframe/enum.Tail.html).
-- Layouts and buses: [`Layout`](https://docs.rs/plugframe/0.3.6/plugframe/enum.Layout.html), [`Buses`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Buses.html), [`AuxBus`](https://docs.rs/plugframe/0.3.6/plugframe/struct.AuxBus.html).
-- Parameters: [`Parameter`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Parameter.html), [`Range`](https://docs.rs/plugframe/0.3.6/plugframe/enum.Range.html), [`Param`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Param.html),
-  [`Function`](https://docs.rs/plugframe/0.3.6/plugframe/enum.Function.html), [CLAP's `RemoteControls`](https://docs.rs/plugframe-clap/0.3.6/plugframe_clap/struct.RemoteControls.html).
-- Notes and MIDI: [`Message`](https://docs.rs/plugframe/0.3.6/plugframe/enum.Message.html); what
-  [VST3](https://docs.rs/plugframe-vst3/0.3.6/plugframe_vst3/) and
-  [CLAP](https://docs.rs/plugframe-clap/0.3.6/plugframe_clap/) make of the host's.
-- The host: [`HostNotifier`](https://docs.rs/plugframe/0.3.6/plugframe/struct.HostNotifier.html), [`ParameterEdits`](https://docs.rs/plugframe/0.3.6/plugframe/struct.ParameterEdits.html),
-  [`Track`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Track.html), [`Host`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Host.html), [`Meter`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Meter.html).
-- State and presets: [`StateKind`](https://docs.rs/plugframe/0.3.6/plugframe/enum.StateKind.html), [`Preset`](https://docs.rs/plugframe/0.3.6/plugframe/struct.Preset.html), [`state`](https://docs.rs/plugframe/0.3.6/plugframe/state/index.html).
-- AudioSuite analysis: [`Analysis`](https://docs.rs/plugframe/0.3.6/plugframe/trait.Analysis.html).
-- Editors: [`EguiEditor`](https://docs.rs/plugframe-ui/0.3.6/plugframe_ui/struct.EguiEditor.html) (resizing, scaling, redraws, an app's window),
-  [`Frame`](https://docs.rs/plugframe-ui/0.3.6/plugframe_ui/struct.Frame.html) (keys, sizes, windows, popups, menus), [`widgets`](https://docs.rs/plugframe-ui/0.3.6/plugframe_ui/widgets/index.html).
-- Tests: [`testing`](https://docs.rs/plugframe/0.3.6/plugframe/testing/index.html), and [`audit`](https://docs.rs/plugframe/0.3.6/plugframe/audit/index.html), which counts audio-thread allocations.
-- The log: [`logging`](https://docs.rs/plugframe/0.3.6/plugframe/logging/index.html).
+- The plugin and its processing: [`Plugin`](https://docs.rs/plugframe/0.3.7/plugframe/trait.Plugin.html), [`Processor`](https://docs.rs/plugframe/0.3.7/plugframe/trait.Processor.html),
+  [`Setup`](https://docs.rs/plugframe/0.3.7/plugframe/struct.Setup.html), [`Block`](https://docs.rs/plugframe/0.3.7/plugframe/struct.Block.html), [`Tail`](https://docs.rs/plugframe/0.3.7/plugframe/enum.Tail.html).
+- Layouts and buses: [`Layout`](https://docs.rs/plugframe/0.3.7/plugframe/enum.Layout.html), [`Buses`](https://docs.rs/plugframe/0.3.7/plugframe/struct.Buses.html), [`AuxBus`](https://docs.rs/plugframe/0.3.7/plugframe/struct.AuxBus.html).
+- Parameters: [`Parameter`](https://docs.rs/plugframe/0.3.7/plugframe/struct.Parameter.html), [`Range`](https://docs.rs/plugframe/0.3.7/plugframe/enum.Range.html), [`Param`](https://docs.rs/plugframe/0.3.7/plugframe/struct.Param.html),
+  [`Function`](https://docs.rs/plugframe/0.3.7/plugframe/enum.Function.html), [CLAP's `RemoteControls`](https://docs.rs/plugframe-clap/0.3.7/plugframe_clap/struct.RemoteControls.html).
+- Notes and MIDI: [`Message`](https://docs.rs/plugframe/0.3.7/plugframe/enum.Message.html); what
+  [VST3](https://docs.rs/plugframe-vst3/0.3.7/plugframe_vst3/) and
+  [CLAP](https://docs.rs/plugframe-clap/0.3.7/plugframe_clap/) make of the host's.
+- The host: [`HostNotifier`](https://docs.rs/plugframe/0.3.7/plugframe/struct.HostNotifier.html), [`ParameterEdits`](https://docs.rs/plugframe/0.3.7/plugframe/struct.ParameterEdits.html),
+  [`Track`](https://docs.rs/plugframe/0.3.7/plugframe/struct.Track.html), [`Host`](https://docs.rs/plugframe/0.3.7/plugframe/struct.Host.html), [`Meter`](https://docs.rs/plugframe/0.3.7/plugframe/struct.Meter.html).
+- State and presets: [`StateKind`](https://docs.rs/plugframe/0.3.7/plugframe/enum.StateKind.html), [`Preset`](https://docs.rs/plugframe/0.3.7/plugframe/struct.Preset.html), [`state`](https://docs.rs/plugframe/0.3.7/plugframe/state/index.html).
+- AudioSuite analysis: [`Analysis`](https://docs.rs/plugframe/0.3.7/plugframe/trait.Analysis.html).
+- Editors: [`EguiEditor`](https://docs.rs/plugframe-ui/0.3.7/plugframe_ui/struct.EguiEditor.html) (resizing, scaling, redraws, an app's window),
+  [`Frame`](https://docs.rs/plugframe-ui/0.3.7/plugframe_ui/struct.Frame.html) (keys, sizes, windows, popups, menus), [`widgets`](https://docs.rs/plugframe-ui/0.3.7/plugframe_ui/widgets/index.html).
+- Tests: [`testing`](https://docs.rs/plugframe/0.3.7/plugframe/testing/index.html), and [`audit`](https://docs.rs/plugframe/0.3.7/plugframe/audit/index.html), which counts audio-thread allocations.
+- The log: [`logging`](https://docs.rs/plugframe/0.3.7/plugframe/logging/index.html).
 
 ## Hosts
 
@@ -126,11 +126,11 @@ Each type's documentation holds the rest:
 
 ## Building and checking
 
-The [`cargo plugframe` README](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/crates/cargo-plugframe/README.md)
+The [`cargo plugframe` README](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/crates/cargo-plugframe/README.md)
 has the commands, their options and the manifest's keys. Avid's AAX Validator and Pro Tools Developer check the AAX;
 neither `validate` nor plughost takes it.
 
 ## Optional
 
-- [The probe](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/tools/probe/README.md): every feature in one plugin, for checking plugframe rather than learning it
-- [Changelog](https://raw.githubusercontent.com/emulette/plugframe/v0.3.6/CHANGELOG.md)
+- [The probe](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/tools/probe/README.md): every feature in one plugin, for checking plugframe rather than learning it
+- [Changelog](https://raw.githubusercontent.com/emulette/plugframe/v0.3.7/CHANGELOG.md)
