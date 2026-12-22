@@ -1,9 +1,9 @@
 //! Where the editor's last frame drew the controls of the plugin's parameters, for a host that asks which parameter is at
-//! a place.
+//! a place, and for its menu of the one clicked.
 
 use std::cell::RefCell;
 
-use egui::{Context, LayerId, Pos2, Rect};
+use egui::{Context, LayerId, Popup, Pos2, Rect};
 
 /// A parameter's control as a frame drew it.
 #[derive(Debug, Clone, Copy)]
@@ -13,6 +13,17 @@ pub(crate) struct Control {
     pub(crate) layer: LayerId,
     /// The parameter's index.
     pub(crate) index: usize,
+}
+
+/// Where the pass of `egui` that ends has a click of the secondary button, in points.
+pub(crate) fn secondary_click(egui: &Context) -> Option<Pos2> {
+    egui.input(|input| {
+        input
+            .pointer
+            .secondary_clicked()
+            .then(|| input.pointer.interact_pos())
+            .flatten()
+    })
 }
 
 /// The controls of the editor's last frame, which the window and the open editor the host holds share.
@@ -47,6 +58,16 @@ impl Controls {
             .map(|control| control.index)
     }
 
+    /// The host's menu a click of the secondary button at `at`, in points, opens: the parameter whose control is there, by
+    /// its index, and where in logical pixels; none while a menu or a popup drawn with egui is open, as one the click
+    /// opened.
+    pub(crate) fn menu_at(&self, at: Pos2) -> Option<(usize, Pos2)> {
+        let index = self.at(at)?;
+        let egui = self.egui.borrow();
+        let egui = egui.as_ref()?;
+        (!Popup::is_any_open(egui)).then(|| (index, (at.to_vec2() * egui.zoom_factor()).to_pos2()))
+    }
+
     /// The index of the parameter whose control is `x` and `y` logical pixels from the editor's top left corner.
     pub(crate) fn at_logical(&self, x: f64, y: f64) -> Option<usize> {
         let zoom = self.egui.borrow().as_ref()?.zoom_factor();
@@ -59,7 +80,7 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use egui::{Area, Id, Order, RawInput, pos2, vec2};
+    use egui::{Area, Event, Id, Modifiers, Order, PointerButton, RawInput, pos2, vec2};
     use plugframe::{EditorContext, NoHost, Param, Parameter, Parameters, Range};
 
     use super::*;
@@ -117,5 +138,56 @@ mod tests {
         }
         assert!(covered, "an area over the control hides it");
         assert_eq!(controls.at(pos2(399.0, 199.0)), None);
+    }
+
+    #[test]
+    fn a_secondary_click_on_a_control_opens_the_host_s_menu_unless_the_editor_opens_its_own() {
+        let context = EditorContext::new(Arc::new(Parameters::new(&LIST)), Rc::new(NoHost));
+        let egui = Context::default();
+        egui.options_mut(|options| options.zoom_factor = 2.0);
+        let controls = Controls::default();
+        let mut places = [Rect::NOTHING; 2];
+        // A frame of the gain's control, and the mute's, which has a menu of its own; the menu of the host's it opens.
+        let mut run = |events: Vec<Event>| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0))),
+                events,
+                ..RawInput::default()
+            };
+            let (mut drawn, mut clicked) = (Vec::new(), None);
+            let mut output = egui.run_ui(input, |ui| {
+                let frame = Frame::<()>::detached(&context, vec2(800.0, 400.0));
+                let gain = widgets::slider(ui, &frame, GAIN);
+                let mute = widgets::toggle(ui, &frame, MUTE);
+                mute.context_menu(|ui| {
+                    ui.label("The editor's own");
+                });
+                places = [gain.rect, mute.rect];
+                drawn = frame.finish().controls;
+                clicked = secondary_click(ui.ctx()).or(clicked);
+            });
+            // No renderer takes the font atlas.
+            output.textures_delta.clear();
+            controls.follow(&egui, drawn);
+            (places, clicked.and_then(|at| controls.menu_at(at)))
+        };
+        let (places, _) = run(Vec::new());
+        let mut click = |pos: Pos2, button: PointerButton| {
+            let at = |pressed| Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            run(vec![Event::PointerMoved(pos), at(true)]);
+            run(vec![at(false)]).1
+        };
+        let gain = places[0].center();
+        assert_eq!(click(gain, PointerButton::Primary), None);
+        assert_eq!(
+            click(gain, PointerButton::Secondary),
+            Some((0, (gain.to_vec2() * 2.0).to_pos2()))
+        );
+        assert_eq!(click(places[1].center(), PointerButton::Secondary), None);
     }
 }

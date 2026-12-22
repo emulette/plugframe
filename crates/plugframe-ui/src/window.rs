@@ -46,7 +46,7 @@ use keyboard_types::{Key, KeyState, KeyboardEvent, NamedKey};
 use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits, panics};
 
 use crate::accessibility::Accessibility;
-use crate::controls::Controls;
+use crate::controls::{self, Controls};
 use crate::drawing::{Drawing, Drawn, Framed, Pass};
 use crate::edges;
 use crate::errors;
@@ -744,6 +744,7 @@ impl<S: 'static> EditorWindow<S> {
             keys: false,
             controls: Vec::new(),
         };
+        let mut clicked = None;
         let mut output = {
             let mut content = self.content.borrow_mut();
             let content = &mut *content;
@@ -832,6 +833,7 @@ impl<S: 'static> EditorWindow<S> {
                 asked.keys |= pass.keys;
                 // The last pass is the one shown.
                 asked.controls = pass.controls;
+                clicked = controls::secondary_click(ui.ctx()).or(clicked);
             })
         };
         let repaint = output
@@ -851,6 +853,16 @@ impl<S: 'static> EditorWindow<S> {
         if let Kind::Hosted { keys, controls } = &self.kind {
             keys.set(asked.keys || self.egui.egui_wants_keyboard_input());
             controls.follow(&self.egui, std::mem::take(&mut asked.controls));
+            // A menu of the editor's own that the click opened is in place of the host's.
+            if asked.popup.is_none()
+                && asked.after.is_empty()
+                && let Some((index, at)) = clicked.and_then(|at| controls.menu_at(at))
+            {
+                asked.after.push(After::Run(Box::new(move |context| {
+                    context.open_host_menu(index, f64::from(at.x), f64::from(at.y));
+                    Box::new(|_| {})
+                })));
+            }
         }
         // On macOS the mark has a field take the edit shortcuts before a host's menus, which a slider with the focus
         // leaves to them; on Windows the host's window gives the keyboard to the editor's view in it, for the widget

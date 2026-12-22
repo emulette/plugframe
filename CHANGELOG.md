@@ -13,6 +13,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - CLAP: the note ports take and give MIDI 2.0, whose values come as the messages of MIDI 1.0 with 16 and 32 bits; the new `Message::NoteController` is a per-note controller that no `Expression` is.
 - AU: a unit that takes or sends notes and MIDI does so in MIDI 2.0 event lists too, which bring system exclusive data at its frame, and in MIDI 1.0 for a host without them.
 - VST3: a host learns which parameter's control is under the pointer, as Cubase does for its AI Knob: of plugframe-ui's widgets on its own, of a widget the editor draws itself with `Frame::control`, and of an editor of another toolkit with `OpenEditor::parameter_at`.
+- VST3: a click of the secondary mouse button on a parameter's control opens the host's menu of the parameter, as for its automation, in the hosts that have one: on plugframe-ui's widgets and on a widget told of with `Frame::control`, unless the click opens a menu of the editor's own. An editor opens it itself with `EditorContext::open_host_menu`.
 
 ### Fixed
 

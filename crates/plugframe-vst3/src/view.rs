@@ -20,7 +20,10 @@ use vst3::Steinberg::IPlugViewContentScaleSupport;
 use vst3::Steinberg::IPlugViewContentScaleSupport_::ScaleFactor;
 #[cfg(windows)]
 use vst3::Steinberg::IPlugViewContentScaleSupportTrait;
-use vst3::Steinberg::Vst::{IParameterFinder, IParameterFinderTrait, ParamID};
+use vst3::Steinberg::Vst::{
+    IComponentHandler3, IComponentHandler3Trait, IContextMenuTrait, IParameterFinder,
+    IParameterFinderTrait, ParamID,
+};
 #[cfg(windows)]
 use vst3::Steinberg::kPlatformTypeHWND;
 #[cfg(target_os = "macos")]
@@ -403,16 +406,49 @@ impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
     fn preset_applied(&self, preset: &Preset) {
         self.shared.preset_applied(preset);
     }
+
+    /// The menu the host fills with its own items for the parameter, as for its automation, with none of the plugin's.
+    fn open_menu(&self, index: usize, x: f64, y: f64) -> bool {
+        let Some(id) = self.shared.id(index) else {
+            return false;
+        };
+        let Some(handler) = self
+            .shared
+            .handler()
+            .and_then(|handler| handler.cast::<IComponentHandler3>())
+        else {
+            return false;
+        };
+        // SAFETY: the host's handler is alive while it is held and is called on the UI thread, the view is alive while
+        // its editor is open, and `id` outlives the call.
+        let menu = unsafe { handler.createContextMenu(self.frame.view.get(), &id) };
+        // SAFETY: the host gives a menu with a reference for the caller, or null.
+        let Some(menu) = (unsafe { ComPtr::from_raw(menu) }) else {
+            return false;
+        };
+        let scale = self.frame.scale.get().unwrap_or(1.0);
+        let units = |logical: f64| (logical * scale).round() as i32;
+        // SAFETY: the menu is alive while it is held, which it is until the call returns.
+        unsafe { menu.popup(units(x), units(y)) == kResultOk }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use plugframe::{
         Editor, EditorContext, Parameter, Parameters, Plugin, PluginError, Range, Setup,
     };
 
+    use vst3::Steinberg::Vst::{
+        IComponentHandler, IComponentHandlerTrait, IContextMenu, IContextMenuItem,
+        IContextMenuTarget, ParamValue,
+    };
+    use vst3::Steinberg::int32;
+
     use super::*;
-    use crate::component::Component;
+    use crate::component::{Component, Handler};
     use crate::stream::tests::Passing;
 
     const LIST: [Parameter; 2] = [
@@ -453,6 +489,12 @@ mod tests {
         const SUBCATEGORIES: &'static str = "Fx";
     }
 
+    thread_local! {
+        /// The context the editor opened with.
+        static CONTEXT: RefCell<Option<EditorContext>> = const { RefCell::new(None) };
+    }
+
+    /// An editor that keeps its context in `CONTEXT` and draws nothing.
     struct Controls;
 
     impl Editor for Controls {
@@ -464,8 +506,9 @@ mod tests {
             &mut self,
             _parent: ParentWindow,
             _scale: Option<f64>,
-            _context: EditorContext,
+            context: EditorContext,
         ) -> Result<Box<dyn OpenEditor>, PluginError> {
+            CONTEXT.set(Some(context));
             Ok(Box::new(Shown))
         }
     }
@@ -532,6 +575,139 @@ mod tests {
             assert_eq!(find(150), None);
             assert_eq!(find(250), Some(LIST[1].numeric_id()));
         }
+        // SAFETY: the view is alive.
+        assert_eq!(unsafe { view.removed() }, kResultOk);
+    }
+
+    /// The parameter and the place of the menu a host opened.
+    type Opened = Arc<Mutex<Option<(ParamID, i32, i32)>>>;
+
+    /// A host's component handler that has a menu for the first parameter alone.
+    struct Menus(Opened);
+
+    impl Class for Menus {
+        type Interfaces = (IComponentHandler, IComponentHandler3);
+    }
+
+    impl IComponentHandlerTrait for Menus {
+        unsafe fn beginEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn performEdit(&self, _id: ParamID, _value: ParamValue) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn endEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn restartComponent(&self, _flags: int32) -> tresult {
+            kResultOk
+        }
+    }
+
+    impl IComponentHandler3Trait for Menus {
+        unsafe fn createContextMenu(
+            &self,
+            view: *mut IPlugView,
+            id: *const ParamID,
+        ) -> *mut IContextMenu {
+            assert!(!view.is_null());
+            // SAFETY: the view gives an id that outlives the call.
+            let id = unsafe { *id };
+            if id != LIST[0].numeric_id() {
+                return std::ptr::null_mut();
+            }
+            ComWrapper::new(Menu {
+                id,
+                opened: Arc::clone(&self.0),
+            })
+            .to_com_ptr::<IContextMenu>()
+            .expect("the class implements the interface it is cast to")
+            .into_raw()
+        }
+    }
+
+    struct Menu {
+        id: ParamID,
+        opened: Opened,
+    }
+
+    impl Class for Menu {
+        type Interfaces = (IContextMenu,);
+    }
+
+    impl IContextMenuTrait for Menu {
+        unsafe fn getItemCount(&self) -> int32 {
+            0
+        }
+
+        unsafe fn getItem(
+            &self,
+            _index: int32,
+            _item: *mut IContextMenuItem,
+            _target: *mut *mut IContextMenuTarget,
+        ) -> tresult {
+            kResultFalse
+        }
+
+        unsafe fn addItem(
+            &self,
+            _item: *const IContextMenuItem,
+            _target: *mut IContextMenuTarget,
+        ) -> tresult {
+            kResultFalse
+        }
+
+        unsafe fn removeItem(
+            &self,
+            _item: *const IContextMenuItem,
+            _target: *mut IContextMenuTarget,
+        ) -> tresult {
+            kResultFalse
+        }
+
+        unsafe fn popup(&self, x: i32, y: i32) -> tresult {
+            *self.opened.lock().expect("no test thread panicked") = Some((self.id, x, y));
+            kResultOk
+        }
+    }
+
+    #[test]
+    fn the_editor_opens_the_host_s_menu_of_a_parameter() {
+        let component = Component::<Controlled>::new();
+        let editor = Rc::new(KeptEditor::new(Box::new(Controls)));
+        // SAFETY: `create` gives the view with one reference, which this takes.
+        let view = unsafe { ComPtr::from_raw(View::create(editor, Arc::clone(&component.shared))) }
+            .expect("the view is made");
+        // SAFETY: the editor ignores its parent, which only needs to be a pointer, and the view is alive.
+        let attached =
+            unsafe { view.attached(NonNull::<c_void>::dangling().as_ptr(), PLATFORM_TYPE) };
+        assert_eq!(attached, kResultOk);
+        let context = CONTEXT.take().expect("the editor opened with its context");
+        assert!(
+            !context.open_host_menu(0usize, 10.0, 20.0),
+            "no handler yet"
+        );
+
+        let opened = Opened::default();
+        let handler = ComWrapper::new(Menus(Arc::clone(&opened)))
+            .to_com_ptr::<IComponentHandler>()
+            .expect("the class implements the interface it is cast to");
+        component.shared.set_handler(Some(Handler(handler)));
+        assert!(context.open_host_menu(0usize, 10.0, 20.0));
+        let last = || opened.lock().expect("no test thread panicked").take();
+        assert_eq!(last(), Some((LIST[0].numeric_id(), 10, 20)));
+        assert!(
+            !context.open_host_menu(1usize, 10.0, 20.0),
+            "the host has none"
+        );
+        assert!(
+            !context.open_host_menu(9usize, 10.0, 20.0),
+            "no such parameter"
+        );
+        assert_eq!(last(), None);
         // SAFETY: the view is alive.
         assert_eq!(unsafe { view.removed() }, kResultOk);
     }

@@ -54,6 +54,11 @@ pub trait HostEdits {
     /// Asks the host to run the analysis over the clips selected, without rendering them, as the analysis AudioSuite
     /// plugin's Analyze does. Nothing by default.
     fn request_analysis(&self) {}
+    /// Asks the host to open its menu of the parameter at `index`, `x` and `y` logical pixels from the editor's top left
+    /// corner; whether it did. It may return once the menu has closed. A host without one by default.
+    fn open_menu(&self, _index: usize, _x: f64, _y: f64) -> bool {
+        false
+    }
 }
 
 /// No host: it takes no edits, which set the parameters alone, and refuses every resize. For an editor's tests, which
@@ -330,6 +335,14 @@ impl EditorContext {
     /// where nothing is selected. Nothing happens in an insert, in the other formats, or while the window is closed.
     pub fn request_analysis(&self) {
         self.host.request_analysis();
+    }
+
+    /// Asks the host to open its menu of the parameter at `index`, an index or a `Param`, as for its automation and its
+    /// controllers, `x` and `y` logical pixels from the editor's top left corner; whether it did, which it does in the
+    /// VST3 hosts that have one. The call may return once the menu has closed, and the host may close the editor
+    /// meanwhile. plugframe-ui opens it for a secondary click on a parameter's control (`Frame::control`).
+    pub fn open_host_menu(&self, index: impl Into<usize>, x: f64, y: f64) -> bool {
+        self.host.open_menu(index.into(), x, y)
     }
 }
 

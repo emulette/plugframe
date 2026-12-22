@@ -571,6 +571,9 @@ pub enum HostEdit {
     Resize(f64, f64),
     /// The editor set the parameters to the factory preset of this id.
     PresetApplied(&'static str),
+    /// The editor asked for the host's menu of the parameter at this index, this far right and down of its top left
+    /// corner, in logical pixels.
+    Menu(usize, f64, f64),
 }
 
 /// What taking back a saved state changed, as `TestHost::take_back` gives it.
@@ -733,10 +736,10 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
     }
 }
 
-/// A host that records each edit, size request and applied preset an editor's context tells it of, and each edit of
-/// the plugin's `ParameterEdits` that `TestHost::tell_edits` tells it of, in order, and refuses every resize, as
-/// `NoHost` does. A test gives it to the instance with `TestHost::with_host`, or to an editor's context made with
-/// `EditorContext::new`.
+/// A host that records each edit, size request, applied preset and menu request an editor's context tells it of, and
+/// each edit of the plugin's `ParameterEdits` that `TestHost::tell_edits` tells it of, in order, and refuses every
+/// resize and menu, as `NoHost` does. A test gives it to the instance with `TestHost::with_host`, or to an editor's
+/// context made with `EditorContext::new`.
 #[derive(Debug, Default)]
 pub struct RecordingHost {
     edits: RefCell<Vec<HostEdit>>,
@@ -773,6 +776,11 @@ impl HostEdits for RecordingHost {
 
     fn preset_applied(&self, preset: &Preset) {
         self.record(HostEdit::PresetApplied(preset.id()));
+    }
+
+    fn open_menu(&self, index: usize, x: f64, y: f64) -> bool {
+        self.record(HostEdit::Menu(index, x, y));
+        false
     }
 }
 

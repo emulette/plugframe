@@ -77,7 +77,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   state, size and zoom outlive a window. `update` lays out each frame with egui itself. Edits reach the host through
   `frame.context()` or the `widgets`; what a frame asks for besides (a size, a menu, a window) is done once it is drawn.
   Sizes are logical pixels, the layout points at the editor's zoom.
-  A widget the editor draws itself is told to the host as its parameter's control with `Frame::control`.
+  A widget the editor draws itself is told to the host as its parameter's control with `Frame::control`, for the host's
+  menu of the parameter and for what it does with the one under the pointer.
 - **Tests.** `testing::TestHost` holds an instance as a host does, without a format; `testing::RecordingHost` and
   `Frame::detached` run an editor's update without a window.
 
