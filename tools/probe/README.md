@@ -199,8 +199,9 @@ Pro Tools (AAX, Pro Tools Developer):
 - Scrub: the panel shows scrubbing while the Scrubber drags across the track and while shuttling, and not while
   playing or stopped.
 - Measure: turned on, the insert's latency in the track's delay compensation grows by 32 samples.
-- Dirty: type in the Name field only and close the session; Pro Tools asks to save it. Changing the zoom alone, or
-  Analyze, a measurement, does not.
+- Dirty: save the session, then type in the Name field only; File > Save Session lights, and Pro Tools asks to save as
+  the session closes. A click on an empty part of the editor, Analyze or a measurement leaves it dark. A zoom lights it,
+  though the probe tells nothing of it: Pro Tools counts a move or a resize of a plug-in's window as a change.
 - Fine Steps: the AAX Validator passes its parameters test, and automation reaches every one of its values.
 - A control surface, if there is one: the short names, the gain in steps of 0.1 dB, and the frequency across its whole
   range.
