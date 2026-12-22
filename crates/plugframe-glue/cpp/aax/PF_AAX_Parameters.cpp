@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <cmath>
 #include <cstring>
 #include <optional>
 #include <thread>
@@ -288,7 +287,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	, mTakesMIDI((plugframe_shape() & PF_SHAPE_MIDI_INPUT) != 0)
 	, mSendsMIDI((plugframe_shape() & PF_SHAPE_MIDI_OUTPUT) != 0)
 {
-	plugframe_glue_abi_18();
+	plugframe_glue_abi_19();
 	// A plugin that panicked as it was made, or that is another kind than the bundle, fails in EffectInit, which the
 	// host stops at.
 	if (!mPlugin)
@@ -765,10 +764,9 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		if (node)
 			plugframe_output_midi(mPlugin, PfMidiSender{ node, &PF_AAX_Parameters::PostMIDI });
 	}
-	// The gain reduction meter takes one value a buffer, from 0 for none toward 1, as 1 less the gain.
-	// The taps are one array, which the field points to.
+	// The gain reduction meter takes one value a buffer. The taps are one array, which the field points to.
 	if (mGainReductionMeter)
-		(*ioRenderInfo->mMeters)[0] = 1.0f - std::pow(10.0f, -plugframe_gain_reduction(mPlugin) / 20.0f);
+		(*ioRenderInfo->mMeters)[0] = plugframe_gain_reduction_level(mPlugin);
 	// The plugin's other meters after it, as plugframe gives them, from 0 for none toward 1.
 	if (mMeters > 0)
 	{

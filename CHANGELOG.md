@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- AAX: a gain reduction that is not a number shows as none on Pro Tools' gain reduction meter, as the plugin's other meters show one, where the meter was given NaN.
+
 ## [0.3.6] - 2026-12-21
 
 ### Added

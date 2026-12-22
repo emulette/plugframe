@@ -12,7 +12,7 @@ use plugframe::wrapper::{
 };
 use plugframe::{
     Analysis, AuxBus, Buses, Editor, EditorContext, Event, Host, HostEdits, Layout, Message,
-    Parameters, Plugin, Preset, ProcessMode, Role, StateKind, Tail, Track, Transport,
+    MeterKind, Parameters, Plugin, Preset, ProcessMode, Role, StateKind, Tail, Track, Transport,
 };
 
 /// What the glue does with an instance, whatever its plugin. The glue calls it from its host's threads through a raw
@@ -105,8 +105,9 @@ pub(crate) trait Glued {
     /// On the audio thread, after `process`: hands `send` each event the block sent that MIDI can say, in order, with
     /// its offset from the block's first frame and its bytes, a whole system exclusive message as one.
     fn output_midi(&self, send: &mut dyn FnMut(usize, &[u8]));
-    /// On the audio thread, after `process`: how far the processor lowered the gain over the block, in decibels.
-    fn gain_reduction(&self) -> f32;
+    /// On the audio thread, after `process`: how far the processor lowered the gain over the block, as a host's
+    /// meter takes it, from 0 to 1.
+    fn gain_reduction_level(&self) -> f32;
     /// On the audio thread, after `process`: each of the plugin's meters over the block, as a host's meter takes it,
     /// from 0 to 1, into `levels`, as many as both have.
     fn meter_levels(&self, levels: &mut [f32]);
@@ -410,8 +411,8 @@ impl<P: Plugin> Glued for Glue<P> {
         });
     }
 
-    fn gain_reduction(&self) -> f32 {
-        self.audio.gain_reduction()
+    fn gain_reduction_level(&self) -> f32 {
+        wrapper::meter_level(MeterKind::CompressorReduction, self.audio.gain_reduction())
     }
 
     fn meter_levels(&self, levels: &mut [f32]) {

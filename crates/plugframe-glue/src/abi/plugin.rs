@@ -25,7 +25,7 @@ use crate::glued::{Glue, Glued};
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub extern "C" fn plugframe_glue_abi_18() {}
+pub extern "C" fn plugframe_glue_abi_19() {}
 
 /// The kind of plugin a bundle is built as, from its manifest's `kind`, which `plugframe_new` takes: an effect.
 pub const PF_KIND_EFFECT: u32 = 0;
@@ -858,17 +858,17 @@ pub unsafe extern "C" fn plugframe_input_layout(plugin: *const PfPlugin) -> u32 
     })
 }
 
-/// On the audio thread, after `plugframe_process`: how far the processor lowered the gain over the block, at most, in
-/// decibels: 0 for none, 6 for a gain 6 dB down.
+/// On the audio thread, after `plugframe_process`: how far the processor lowered the gain over the block, at most, as
+/// a host's meter takes it, from 0 for none toward 1, as 1 less the gain.
 ///
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_gain_reduction(plugin: *const PfPlugin) -> f32 {
+pub unsafe extern "C" fn plugframe_gain_reduction_level(plugin: *const PfPlugin) -> f32 {
     panics::caught(0.0, || {
         // SAFETY: the caller passes a live instance.
-        unsafe { glued(plugin) }.gain_reduction()
+        unsafe { glued(plugin) }.gain_reduction_level()
     })
 }
 
@@ -1713,7 +1713,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Leaves each block as it came, and meters its peak.
+    /// Leaves each block as it came, meters its peak, and gives a gain reduction that is no number.
     struct Peak(f32);
 
     impl Processor for Peak {
@@ -1729,6 +1729,10 @@ pub(crate) mod tests {
 
         fn meters(&self, values: &mut [f32]) {
             values.copy_from_slice(&[self.0, 6.0206]);
+        }
+
+        fn gain_reduction(&self) -> f32 {
+            f32::NAN
         }
     }
 
@@ -1785,6 +1789,11 @@ pub(crate) mod tests {
                 transport(),
             );
             plugframe_meter_levels(plugin, levels.as_mut_ptr(), 3);
+            assert_eq!(
+                plugframe_gain_reduction_level(plugin),
+                0.0,
+                "a reduction that is no number is none"
+            );
             plugframe_free(plugin);
         }
         assert_eq!(levels[0], 0.75);

@@ -5,7 +5,7 @@ struct PfImage {
 	unsigned generation;
 	// plugframe's plugframe_hot_reload_notice_1, which takes the library's status; null in an older plugframe's.
 	void (*notice)(uint32_t generation, const char* refusal);
-	void (*plugframe_glue_abi_18)();
+	void (*plugframe_glue_abi_19)();
 	uint32_t (*plugframe_layouts)(uint32_t* layouts, uint32_t capacity);
 	uint32_t (*plugframe_buses)(uint32_t* inputs, uint32_t* outputs, uint32_t capacity);
 	uint32_t (*plugframe_shape)();
@@ -60,7 +60,7 @@ struct PfImage {
 	void (*plugframe_process)(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport);
 	bool (*plugframe_push_midi)(const PfPlugin* plugin, uint32_t offset, const uint8_t* data, size_t len);
 	void (*plugframe_output_midi)(const PfPlugin* plugin, PfMidiSender sender);
-	float (*plugframe_gain_reduction)(const PfPlugin* plugin);
+	float (*plugframe_gain_reduction_level)(const PfPlugin* plugin);
 	void (*plugframe_meter_levels)(const PfPlugin* plugin, float* levels, uint32_t count);
 	uint32_t (*plugframe_latency)(const PfPlugin* plugin);
 	bool (*plugframe_update_latency)(const PfPlugin* plugin);
@@ -99,7 +99,7 @@ struct PfImage {
 
 static void PF_ResolveImage(PfImage& image)
 {
-	image.plugframe_glue_abi_18 = reinterpret_cast<void (*)()>(PF_Symbol(image.library, "plugframe_glue_abi_18"));
+	image.plugframe_glue_abi_19 = reinterpret_cast<void (*)()>(PF_Symbol(image.library, "plugframe_glue_abi_19"));
 	image.plugframe_layouts = reinterpret_cast<uint32_t (*)(uint32_t* layouts, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_layouts"));
 	image.plugframe_buses = reinterpret_cast<uint32_t (*)(uint32_t* inputs, uint32_t* outputs, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_buses"));
 	image.plugframe_shape = reinterpret_cast<uint32_t (*)()>(PF_Symbol(image.library, "plugframe_shape"));
@@ -154,7 +154,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_process = reinterpret_cast<void (*)(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport)>(PF_Symbol(image.library, "plugframe_process"));
 	image.plugframe_push_midi = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t offset, const uint8_t* data, size_t len)>(PF_Symbol(image.library, "plugframe_push_midi"));
 	image.plugframe_output_midi = reinterpret_cast<void (*)(const PfPlugin* plugin, PfMidiSender sender)>(PF_Symbol(image.library, "plugframe_output_midi"));
-	image.plugframe_gain_reduction = reinterpret_cast<float (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_gain_reduction"));
+	image.plugframe_gain_reduction_level = reinterpret_cast<float (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_gain_reduction_level"));
 	image.plugframe_meter_levels = reinterpret_cast<void (*)(const PfPlugin* plugin, float* levels, uint32_t count)>(PF_Symbol(image.library, "plugframe_meter_levels"));
 	image.plugframe_latency = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_latency"));
 	image.plugframe_update_latency = reinterpret_cast<bool (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_update_latency"));
@@ -193,8 +193,8 @@ static void PF_ResolveImage(PfImage& image)
 
 static const char* PF_MissingSymbol(const PfImage& image)
 {
-	if (!image.plugframe_glue_abi_18)
-		return "plugframe_glue_abi_18";
+	if (!image.plugframe_glue_abi_19)
+		return "plugframe_glue_abi_19";
 	if (!image.plugframe_layouts)
 		return "plugframe_layouts";
 	if (!image.plugframe_buses)
@@ -303,8 +303,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_push_midi";
 	if (!image.plugframe_output_midi)
 		return "plugframe_output_midi";
-	if (!image.plugframe_gain_reduction)
-		return "plugframe_gain_reduction";
+	if (!image.plugframe_gain_reduction_level)
+		return "plugframe_gain_reduction_level";
 	if (!image.plugframe_meter_levels)
 		return "plugframe_meter_levels";
 	if (!image.plugframe_latency)
@@ -360,12 +360,12 @@ static const char* PF_MissingSymbol(const PfImage& image)
 
 extern "C" {
 
-void plugframe_glue_abi_18()
+void plugframe_glue_abi_19()
 {
 	PfImage* const image = PF_CurrentImage();
 	if (!image)
 		return;
-	image->plugframe_glue_abi_18();
+	image->plugframe_glue_abi_19();
 }
 
 uint32_t plugframe_layouts(uint32_t* layouts, uint32_t capacity)
@@ -636,10 +636,10 @@ void plugframe_output_midi(const PfPlugin* plugin, PfMidiSender sender)
 	guard.image->plugframe_output_midi(guard.inner, sender);
 }
 
-float plugframe_gain_reduction(const PfPlugin* plugin)
+float plugframe_gain_reduction_level(const PfPlugin* plugin)
 {
 	const PF_Guard guard(plugin);
-	return guard.image->plugframe_gain_reduction(guard.inner);
+	return guard.image->plugframe_gain_reduction_level(guard.inner);
 }
 
 void plugframe_meter_levels(const PfPlugin* plugin, float* levels, uint32_t count)

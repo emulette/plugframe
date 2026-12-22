@@ -114,7 +114,7 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_18();
+void plugframe_glue_abi_19();
 
 /// The kind of plugin a bundle is built as, which plugframe_new takes: an effect, an effect that takes notes and MIDI,
 /// an instrument, and a MIDI effect.
@@ -345,9 +345,9 @@ struct PfMidiSender {
 /// of their offsets, a channel message's two or three bytes or a whole system exclusive message's; none when the call
 /// processed no block.
 void plugframe_output_midi(const PfPlugin* plugin, PfMidiSender sender);
-/// After plugframe_process, on the audio thread: how far the processor lowered the gain over the block, at most, in
-/// decibels: 0 for none, 6 for a gain 6 dB down.
-float plugframe_gain_reduction(const PfPlugin* plugin);
+/// After plugframe_process, on the audio thread: how far the processor lowered the gain over the block, at most, as a
+/// host's meter takes it, from 0 for none toward 1, as 1 less the gain.
+float plugframe_gain_reduction_level(const PfPlugin* plugin);
 /// After plugframe_process, on the audio thread: each of the plugin's meters over the block, in its order, as a host's
 /// meter takes it, from 0 for none to 1 for full (a gain reduction as 1 less the gain), into levels, up to count.
 void plugframe_meter_levels(const PfPlugin* plugin, float* levels, uint32_t count);
