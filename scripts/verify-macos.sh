@@ -5,8 +5,8 @@
 # `scripts/packages.txt` marks `aax`, runs the format validators on the probes' and `plughost check` on the probes' and
 # those examples', builds Gain in release, its AAX too given the SDK, checks the exports and paths of the probes', the
 # AAX and that release build's binaries, and the local symbols of the release build's, builds
-# the editor without egui's fonts, then every test, Clippy and documentation check. Stops at the first failure, and at
-# a warning of `plughost check`. `scripts/packages.txt` lists the packages and what is done with each.
+# the editor without egui's fonts, then every test, Clippy and documentation check. Stops at the first failure.
+# `scripts/packages.txt` lists the packages and what is done with each.
 #
 # The format validators take the probes, each of which takes its own path through the formats, an effect's with every
 # feature, an instrument's, a MIDI effect's and a MIDI-controlled effect's, and leave out the examples and the
@@ -37,9 +37,8 @@ if [ -z "$plughost_version" ]; then
     exit 1
 fi
 plughost=target/plughost/bin/plughost
-# A warning on plugframe's own bundles, as output that goes on after the tail the plugin reports, is a defect.
 check() {
-    run "$plughost" check --strict "$@"
+    run "$plughost" check "$@"
 }
 # The binaries of a plugin's bundles as `cargo plugframe` builds them: the VST3 and CLAP binary exports the formats'
 # entry points alone, the AU's its factory alone and the AAX's the ACF entry points alone, and no string of theirs

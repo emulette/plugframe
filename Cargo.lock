@@ -1546,9 +1546,9 @@ dependencies = [
 
 [[package]]
 name = "plughost"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dee72483038315e269464f9041dc1078be916632ebc19f0014e01aea9fb6e62"
+checksum = "6df98caa05e15d448bcb49794e1a00869a4c7b9d9b3ba347405b4b24c1aef79b"
 dependencies = [
  "base64",
  "interprocess",
@@ -1566,9 +1566,9 @@ dependencies = [
 
 [[package]]
 name = "plughost-core"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6506c99542e4a8d95791f42633d209178ec3cb17cb3542a29445c8903ab1fe33"
+checksum = "5575a29a3cb3270b09c5aaf5b3bede743df36ee98c729d45c5eb4c6ed38afdf2"
 dependencies = [
  "bitflags",
  "postcard",

@@ -151,7 +151,7 @@ cargo plugframe bundle -p plugframe-example-gain      # target/bundles/plugframe
 cargo plugframe validate -p plugframe-example-gain    # Steinberg's validator, clap-validator, pluginval
 cargo plugframe au -p plugframe-example-gain          # macOS: plugframe Gain.component
 cargo plugframe aax -p plugframe-example-gain         # with AAX_SDK_DIR: plugframe Gain.aaxplugin
-plughost check "target/bundles/plugframe Gain.vst3"   # what a host sees, at six sample rates
+plughost check "target/bundles/plugframe Gain.vst3"   # loads and plays it as a host does
 ```
 
 Copy a bundle into the system's plugin folder to load it in a DAW; an AAX plugin loads only in Pro Tools Developer until its

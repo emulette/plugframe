@@ -24,7 +24,7 @@ Install the two commands the rest of this guide uses: `cargo plugframe`, which b
 
 ```sh
 cargo install --locked cargo-plugframe --version ~0.3
-cargo install --locked plughost-cli --version 0.5.0
+cargo install --locked plughost-cli --version 0.6.0
 ```
 
 ## 2. Make a project from the template
@@ -121,9 +121,8 @@ plughost check "target/bundles/My Instrument.vst3"    # also .clap and, on macOS
 The validators are built or downloaded the first time they run. `validate-au` installs a copy of the Audio Unit in your
 user's Components folder while it runs, with a manufacturer code of its own, so that a release you installed is not
 checked in its place.
-`plughost check` loads each class of the bundle, processes at six sample rates and tests the latency, the tail, the
-state, reset and the parameters; an instrument has no input for it to test the host's bypass with. Avid's AAX Validator
-and Pro Tools Developer check the AAX plugin, which none of these commands do.
+`plughost check` loads each class of the bundle as a host does: it plays it, brings its state back, and opens and closes
+its editor. Avid's AAX Validator and Pro Tools Developer check the AAX plugin, which none of these commands do.
 
 Before you hand the bundles to anyone, give them your dependencies' notices: your bundles carry their code, and their
 licenses ask for it. Generate the notices, for example with cargo-about, and name the file in the manifest's

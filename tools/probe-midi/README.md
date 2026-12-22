@@ -15,8 +15,7 @@ cargo plugframe au -p plugframe-probe-midi         # macOS: plugframe Probe MIDI
 cargo plugframe aax -p plugframe-probe-midi        # with AAX_SDK_DIR: plugframe Probe MIDI.aaxplugin
 ```
 
-`plughost check` checks its VST3 and CLAP plugins by the events they send, and its bundle tests play it through
-plughost.
+Its bundle tests play it through plughost.
 
 ## Checks in a DAW
 

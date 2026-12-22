@@ -161,7 +161,7 @@ cargo plugframe validate -p plugframe-example-synth    # Steinberg's validator, 
 cargo plugframe au -p plugframe-example-synth          # macOS: plugframe Synth.component, a music device
 cargo plugframe validate-au -p plugframe-example-synth # macOS: auval and pluginval on the AU
 cargo plugframe aax -p plugframe-example-synth         # with AAX_SDK_DIR: plugframe Synth.aaxplugin
-plughost check "target/bundles/plugframe Synth.vst3"   # what a host sees, at six sample rates
+plughost check "target/bundles/plugframe Synth.vst3"   # loads and plays it as a host does
 cargo test -p plugframe-example-synth                  # the voices, then the bundles
 ```
 

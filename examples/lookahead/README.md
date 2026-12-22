@@ -137,7 +137,7 @@ From the workspace root, with cargo-plugframe installed:
 cargo plugframe bundle -p plugframe-example-lookahead      # target/bundles/plugframe Lookahead.vst3 and .clap
 cargo plugframe validate -p plugframe-example-lookahead    # Steinberg's validator, clap-validator, pluginval
 cargo plugframe aax -p plugframe-example-lookahead         # with AAX_SDK_DIR: the insert and the AudioSuite plugin
-plughost check "target/bundles/plugframe Lookahead.vst3"   # what a host sees, at six sample rates
+plughost check "target/bundles/plugframe Lookahead.vst3"   # loads and plays it as a host does
 ```
 
 An AAX plugin loads only in Pro Tools Developer until its distributor
