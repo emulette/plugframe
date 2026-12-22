@@ -14,13 +14,15 @@ public API or a change in behavior in an issue before writing the code, and repo
 
 ## Checking a change
 
-The verify scripts run what CI runs on each OS and stop at the first failure. Both install plughost's command, which the
-bundle tests load the bundles with, build the bundles the tests load and the editor without egui's fonts, then run
-every test and Clippy. The macOS script also builds the Audio Units it checks, runs the format validators on the probes'
-bundles, `plughost check` on the probes' bundles and the examples' that no test of their own loads, rustfmt, rustdoc and
-cargo-deny's license, ban and source checks. CI also runs cargo-deny's advisories check, which does not fail the run,
-as a new advisory can come at any time, and checks the workspace with the minimum supported Rust version, the
-`rust-version` of `Cargo.toml`: `cargo +<rust-version> check --workspace --all-targets --all-features --locked`.
+The verify scripts run what CI runs on each OS and stop at the first failure. Both install plughost's command, whose
+helper the bundle tests load the bundles with, build the bundles the tests load, given the AAX SDK some AAX plugins too,
+check that a probe's binaries export the formats' entry points alone, then run every test and Clippy. The macOS script
+also builds Audio Units, runs the format validators on the probes' bundles and `plughost check` on the examples' that no
+test of their own loads and on Gain's release build, checks that the binaries hold no path of this machine, and runs
+rustfmt, rustdoc and cargo-deny's license, ban and source checks. CI also runs cargo-deny's advisories check, which does
+not fail the run, as a new advisory can come at any time, and checks the workspace with the minimum supported Rust
+version, the `rust-version` of `Cargo.toml`:
+`cargo +<rust-version> check --workspace --all-targets --all-features --locked`.
 
 ```sh
 scripts/verify-macos.sh                              # macOS
@@ -96,11 +98,19 @@ again unless the code changes after it.
 1. On the last code commit, the verify scripts on both systems, then their examples run (`--examples`, `-Examples`),
    which stands for the CI workflow started with `examples`, and the other checks above that the release's changes
    touch. A patch release breaks no public API; a change to the glue's C ABI raised the number in
-   `plugframe_glue_abi_N`. A fix after this is checked by what it touches.
+   `plugframe_glue_abi_N`. A fix after this is checked by what it touches. When the tests grew more than the code since
+   the last tag, read the tests the release adds again by the Tests rules in `AGENTS.md`:
+
+   ```sh
+   PREV=$(git describe --tags --abbrev=0)
+   git diff --shortstat "$PREV" -- ':(glob)**/tests/**' ':(glob)**/*tests.rs'
+   git diff --shortstat "$PREV" -- ':(glob)crates/*/src/**' ':(exclude,glob)**/*tests.rs'
+   ```
+
 2. On `main`, `scripts/bump-version.sh X.Y.Z`, which moves the workspace version and every place that names it and dates
    the `Unreleased` changelog section as `## [X.Y.Z] - YYYY-MM-DD`. A minor release says in that section how to move to
    it. A release that moves to another plughost moves the version the bundle tests and the templates name
-   (`tools/test-host/Cargo.toml`, `template/.github/workflows/ci.yml`, the templates' READMEs) in step 1, as code. The
+   (`tools/test-host/Cargo.toml`, `template/.github/workflows/ci.yml`, `template/README.md`) in step 1, as code. The
    bump changes no code, so the checks are not run again.
 3. Push `main` alone, without the tag and without pushing the same commit to another branch, and wait for that commit's
    CI. If it fails, there is no tag: fix it and push again.

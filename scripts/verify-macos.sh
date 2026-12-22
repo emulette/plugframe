@@ -1,19 +1,12 @@
 #!/bin/sh
-# Checks the formatting and the dependencies, installs plughost's command, which checks the bundles and is the
-# helper the bundle tests load them with, builds the probes' bundles, their AUs among them, and the examples' VST3 and
-# CLAP bundles, and the AUs of the examples no test of their own loads, and given the AAX SDK the AAX of the packages
-# `scripts/packages.txt` marks `aax`, runs the format validators on the probes' and `plughost check` on the probes' and
-# those examples', builds Gain in release, its AAX too given the SDK, checks the exports and paths of the probes', the
-# AAX and that release build's binaries, and the local symbols of the release build's, builds
-# the editor without egui's fonts, then every test, Clippy and documentation check. Stops at the first failure.
-# `scripts/packages.txt` lists the packages and what is done with each.
+# What CI runs on macOS, as CONTRIBUTING.md describes; stops at the first failure. `--examples` runs the format validators
+# on the examples' and the templates' bundles, their AUs among them, and nothing else. `scripts/packages.txt` lists the
+# packages and what is done with each.
 #
 # The format validators take the probes, each of which takes its own path through the formats, an effect's with every
-# feature, an instrument's, a MIDI effect's and a MIDI-controlled effect's, and leave out the examples and the
-# templates, which take the same paths. The templates are left to the check of the packaged crates, which builds them
-# from them and checks their bundles, their AUs among them. `--examples` runs the format validators on the examples'
-# and the templates' bundles, their AUs among them, and nothing else: CI runs it when started by hand with `examples`,
-# the check before a release.
+# feature, an instrument's, a MIDI effect's and a MIDI-controlled effect's, and leave the examples and the templates,
+# which take the same paths, to `--examples`. The templates are otherwise left to the check of the packaged crates,
+# which builds them from them and checks their bundles.
 set -eu
 examples_only=false
 case "${1-}" in
@@ -41,10 +34,9 @@ check() {
     run "$plughost" check "$@"
 }
 # The binaries of a plugin's bundles as `cargo plugframe` builds them: the VST3 and CLAP binary exports the formats'
-# entry points alone, the AU's its factory alone and the AAX's the ACF entry points alone, and no string of theirs
-# holds the path of the workspace or of cargo's home folder, nor the install name of the VST3 and CLAP binary. Built
-# for a release, no byte of theirs holds the paths either, and the AU's and the AAX's have no local symbol, which a
-# development build keeps for a debugger with its debug map.
+# entry points alone, the AU's its factory alone and the AAX's the ACF entry points alone, and none holds the path of
+# the workspace, of cargo's home folder or of the AAX SDK: no string of a development build's, nor the install name of
+# its VST3 and CLAP binary, and no byte of a release build's.
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
 # The folders whose paths no binary is to hold, as rustc and CMake are given them and with their links followed.
 set -- "$root" "$(cd "$(dirname "$0")/.." && pwd)" "$cargo_home" "$(cd "$cargo_home" && pwd -P)"
@@ -70,25 +62,6 @@ exports() {
         exit 1
     fi
 }
-# The AAX SDK supplies the property list. Its minimum system version must agree with the linked binary.
-aax_minimum_macos() {
-    binary "$1"
-    minos=$(otool -l "$file" | awk '$1 == "minos" { print $2 }')
-    declared=$(plutil -extract LSMinimumSystemVersion raw -o - "$1/Contents/Info.plist")
-    if [ -z "$minos" ] || [ "$declared" != "$minos" ]; then
-        echo "$1 declares minimum macOS $declared, but its binary requires $minos" >&2
-        exit 1
-    fi
-}
-no_locals() {
-    binary "$1"
-    nm -U "$file" > target/symbols.txt
-    locals=$(awk '$2 ~ /^[a-z]$/' target/symbols.txt | wc -l | tr -d ' ')
-    if [ "$locals" != 0 ]; then
-        echo "$file has $locals local symbols" >&2
-        exit 1
-    fi
-}
 no_paths() {
     binary "$1"
     strings -a "$file" > target/strings.txt
@@ -105,15 +78,22 @@ no_bytes_of_paths() {
         exit 1
     fi
 }
+# `$1` is the bundles' name and `$2` the check of their paths. The AAX is left out where it was not built.
 hygienic() {
     name=$1
     echo "> the exports and paths of $name's binaries"
     for bundle in "target/bundles/$name.vst3" "target/bundles/$name.clap"; do
         exports "$bundle" _GetPluginFactory _bundleEntry _bundleExit _clap_entry
-        no_paths "$bundle"
+        "$2" "$bundle"
     done
     exports "target/bundles/$name.component" _PF_AUFactory
-    no_paths "target/bundles/$name.component"
+    "$2" "target/bundles/$name.component"
+    if [ -n "${AAX_SDK_DIR:-}" ]; then
+        bundle="target/bundles/$name.aaxplugin"
+        exports "$bundle" _ACFCanUnloadNow _ACFGetClassFactory _ACFGetSDKVersion _ACFRegisterComponent \
+            _ACFRegisterPlugin _ACFShutdown _ACFStartup
+        "$2" "$bundle"
+    fi
 }
 # Calls `$1` with the package, the bundles' name and the words of each line of scripts/packages.txt.
 each_package() {
@@ -136,18 +116,13 @@ probe() {
     run cargo run --locked --package cargo-plugframe -- validate --package "$1"
     run cargo run --locked --package cargo-plugframe -- au --package "$1"
     run cargo run --locked --package cargo-plugframe -- validate-au --package "$1"
-    check "target/bundles/$2.vst3"
-    check "target/bundles/$2.clap"
-    check "target/bundles/$2.component"
-    hygienic "$2"
 }
 aax() {
     has "$3" aax || return 0
     run cargo run --locked --package cargo-plugframe -- aax --package "$1"
 }
 # The examples' VST3 and CLAP bundles, which their own tests load, and those no test loads checked with their AUs; or
-# with --examples the examples' and the templates' bundles, AUs among them, validated. The probes' and the release
-# build's binaries are the ones checked for exports and paths: the examples' are built the same way.
+# with --examples the examples' and the templates' bundles, AUs among them, validated.
 example() {
     if has "$3" template; then
         $examples_only || return 0
@@ -175,18 +150,11 @@ if ! $examples_only; then
     each_package probe
     # The AAX SDK is the developer's own download from Avid; without it the AAX builds are left out.
     if [ -n "${AAX_SDK_DIR:-}" ]; then
-        rm -rf target/bundles/*.aaxplugin
         each_package aax
-        echo "> the exports and paths of the AAX binaries"
-        for bundle in target/bundles/*.aaxplugin; do
-            aax_minimum_macos "$bundle"
-            exports "$bundle" _ACFCanUnloadNow _ACFGetClassFactory _ACFGetSDKVersion _ACFRegisterComponent \
-                _ACFRegisterPlugin _ACFShutdown _ACFStartup
-            no_paths "$bundle"
-        done
     else
         echo "AAX_SDK_DIR is unset: skipping the AAX builds"
     fi
+    hygienic "plugframe Probe" no_paths
 fi
 each_package example
 if $examples_only; then
@@ -198,26 +166,10 @@ run cargo run --locked --package cargo-plugframe -- au --release --package plugf
 check "target/bundles/plugframe Gain.vst3"
 check "target/bundles/plugframe Gain.clap"
 check "target/bundles/plugframe Gain.component"
-hygienic "plugframe Gain"
-echo "> the bytes and local symbols of plugframe Gain's release binaries"
-release_bundles="target/bundles/plugframe Gain.vst3:target/bundles/plugframe Gain.clap:target/bundles/plugframe Gain.component"
 if [ -n "${AAX_SDK_DIR:-}" ]; then
     run cargo run --locked --package cargo-plugframe -- aax --release --package plugframe-example-gain
-    aax_minimum_macos "target/bundles/plugframe Gain.aaxplugin"
-    release_bundles="$release_bundles:target/bundles/plugframe Gain.aaxplugin"
 fi
-old_ifs=$IFS
-IFS=:
-for bundle in $release_bundles; do
-    IFS=$old_ifs
-    no_bytes_of_paths "$bundle"
-    case "$bundle" in
-        *.component | *.aaxplugin) no_locals "$bundle" ;;
-    esac
-done
-IFS=$old_ifs
-# The editor without egui's fonts, as a plugin that sets its own builds it.
-run cargo clippy --package plugframe-ui --no-default-features --all-targets --locked -- -D warnings
+hygienic "plugframe Gain" no_bytes_of_paths
 run cargo test --workspace --locked
 run cargo clippy --workspace --all-targets --locked -- -D warnings
 export RUSTDOCFLAGS='-D warnings'

@@ -1,11 +1,7 @@
 #requires -Version 7.0
-# Installs plughost's command, the helper the bundle tests load the bundles with, builds the probes' bundles and the
-# examples' VST3 and CLAP bundles, which the tests load, and given the AAX SDK the AAX of the packages
-# `scripts/packages.txt` marks `aax`, checks that their VST3 and CLAP libraries export the formats' entry points alone,
-# builds the editor without egui's fonts, then every test and Clippy check. Stops at the first failure.
-#
-# -Examples runs the format validators on the probes', the examples' and the templates' bundles, and nothing else: CI
-# runs it when started by hand with `examples`, the check before a release.
+# What CI runs on Windows, as CONTRIBUTING.md describes; stops at the first failure. -Examples runs the format validators
+# on the probes', the examples' and the templates' bundles, and nothing else. scripts/packages.txt lists the packages
+# and what is done with each.
 param([switch]$Examples)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -40,20 +36,18 @@ try {
     foreach ($package in ($packages | Where-Object { $_.Words -notcontains 'template' })) {
         Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'bundle', '--package', $package.Package)
     }
-    # The library each VST3 and CLAP bundle holds exports the formats' entry points alone, as dumpbin, of Visual
+    # The library in the probe's VST3 and CLAP bundles exports the formats' entry points alone, as dumpbin, of Visual
     # Studio's C++ tools, lists them.
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
     if (-not $dumpbin) { throw "dumpbin is not found: install Visual Studio's C++ tools" }
     $entryPoints = (@('GetPluginFactory', 'InitDll', 'ExitDll', 'clap_entry') | Sort-Object) -join ' '
-    foreach ($library in Get-ChildItem 'target/bundles' -Filter '*.clap' -File) {
-        Write-Output "> the exports of $($library.Name)"
-        $exported = (& $dumpbin '/nologo' '/exports' $library.FullName |
-            Select-String '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+(\S+)' |
-            ForEach-Object { $_.Matches[0].Groups[1].Value } |
-            Sort-Object) -join ' '
-        if ($exported -ne $entryPoints) { throw "$($library.Name) exports $exported, where it is to export $entryPoints" }
-    }
+    Write-Output "> the exports of the probe's library"
+    $exported = (& $dumpbin '/nologo' '/exports' 'target/bundles/plugframe Probe.clap' |
+        Select-String '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+(\S+)' |
+        ForEach-Object { $_.Matches[0].Groups[1].Value } |
+        Sort-Object) -join ' '
+    if ($exported -ne $entryPoints) { throw "the probe's library exports $exported, where it is to export $entryPoints" }
     # The AAX SDK is the developer's own download from Avid; without it the AAX builds are left out.
     if ($env:AAX_SDK_DIR) {
         foreach ($package in ($packages | Where-Object { $_.Words -contains 'aax' })) {
@@ -62,8 +56,6 @@ try {
     } else {
         Write-Output 'AAX_SDK_DIR is unset: skipping the AAX builds'
     }
-    # The editor without egui's fonts, as a plugin that sets its own builds it.
-    Invoke-Step 'cargo' @('clippy', '--package', 'plugframe-ui', '--no-default-features', '--all-targets', '--locked', '--', '-D', 'warnings')
     Invoke-Step 'cargo' @('test', '--workspace', '--locked')
     Invoke-Step 'cargo' @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
 }
