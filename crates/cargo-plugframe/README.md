@@ -63,9 +63,10 @@ the host keeps of the plugin, its parameters' ids, ranges and flags, its buses, 
 build the bundle again and load the plugin again in the host. Build the library with the features the bundle was
 built with.
 
-An editor drawn with plugframe-ui shows a badge at its top right corner with the generation of the library it runs,
-which stands out for a moment as a new build comes in, and the last build that was not swapped in, with why. A build
-the host loads without a shell shows none.
+An editor drawn with plugframe-ui shows a badge in a corner, the top right at first, with the generation of the library
+it runs, which stands out for a moment as a new build comes in, and the last build that was not swapped in, with why.
+Click it to move it to another corner or to make it small, its generation alone, in orange while a build was not swapped
+in; every plugin's editor keeps the choice. A build the host loads without a shell shows none.
 
 - `bundle --hot-reload` writes the shell as a crate in `target/plugframe-hot-reload` and builds it against the
   `plugframe-vst3` and `plugframe-clap` the package depends on. The shell writes to the plugin's log.

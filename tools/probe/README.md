@@ -129,6 +129,8 @@ Every host:
 - Editor's edits recorded: with the track's automation in Touch or Latch, playing, turn Move Gain on with the editor
   open; the editor moves the gain from -12 dB to 0 dB each second, and the host records it in the gain's envelope, the
   knob not snapping back to the envelope while it moves.
+- Hot reload badge: with the probe's bundles built with `--hot-reload`, a click on the badge opens its menu; the corner
+  and the size chosen stay as `cargo build -p plugframe-probe --lib` swaps a new build in, and in the next editor opened.
 
 Pro Tools (AAX, Pro Tools Developer):
 

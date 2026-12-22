@@ -12,7 +12,7 @@ use plugframe::ResizeLimits;
 /// How wide an edge is, in points.
 const EDGE: f32 = 4.0;
 /// How large the grip at the corner is, in points.
-const GRIP: f32 = 16.0;
+pub(crate) const GRIP: f32 = 16.0;
 /// How far the grip's lines stay from the editor's right and bottom, in points.
 const GRIP_INSET: f32 = 3.0;
 /// How wide the grip's lines are, in points.
