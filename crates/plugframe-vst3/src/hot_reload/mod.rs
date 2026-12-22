@@ -92,17 +92,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Image {
     generation: u32,
     factory: ComPtr<IPluginFactory>,
-    /// The library's function that takes its status, which a library of an older plugframe has not.
-    notice: Option<Notice>,
+    /// The library's function that takes its status.
+    notice: Notice,
 }
 
 impl Image {
     /// Tells the library its status: its generation, or why `generation` was not swapped in for it.
     fn tell(&self, generation: u32, refusal: Option<&str>) {
-        if let Some(notice) = self.notice {
-            // SAFETY: the library's function, loaded always.
-            unsafe { plugframe::wrapper::hot_reload::tell(notice, generation, refusal) };
-        }
+        // SAFETY: the library's function, loaded always.
+        unsafe { plugframe::wrapper::hot_reload::tell(self.notice, generation, refusal) };
     }
 }
 
@@ -175,6 +173,14 @@ fn load(loaded: &mut Loaded) -> Option<&'static Image> {
     let library = library
         .inspect_err(|error| log::warn!("hot reload: could not load {}: {error}", copy.display()))
         .ok()?;
+    // SAFETY: a plugframe library's function of this name has this type.
+    let notice = match unsafe { library.get::<Notice>(NOTICE_SYMBOL) } {
+        Ok(symbol) => *symbol,
+        Err(error) => {
+            log::warn!("hot reload: the library takes no status from the shell: {error}");
+            return None;
+        }
+    };
     // SAFETY: a plugframe plugin's VST3 entry points, of these types, called as VST3 has it: the module's entry first.
     let factory = unsafe {
         #[cfg(target_os = "macos")]
@@ -197,10 +203,6 @@ fn load(loaded: &mut Loaded) -> Option<&'static Image> {
         };
         ComPtr::from_raw(get().cast::<IPluginFactory>())
     };
-    // SAFETY: a plugframe library's function of this name has this type.
-    let notice = unsafe { library.get::<Notice>(NOTICE_SYMBOL) }
-        .ok()
-        .map(|notice| *notice);
     // Never unloaded: see `Library`.
     std::mem::forget(library);
     let Some(factory) = factory else {

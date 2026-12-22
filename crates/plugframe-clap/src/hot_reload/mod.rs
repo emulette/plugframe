@@ -130,8 +130,8 @@ struct Image {
     generation: u32,
     entry: *const clap_plugin_entry,
     factory: *const clap_plugin_factory,
-    /// The library's function that takes its status, which a library of an older plugframe has not.
-    notice: Option<Notice>,
+    /// The library's function that takes its status.
+    notice: Notice,
 }
 
 // SAFETY: the entry and the factory are the library's statics, which CLAP has called from any thread.
@@ -147,10 +147,8 @@ impl Image {
 
     /// Tells the library its status: its generation, or why `generation` was not swapped in for it.
     fn tell(&self, generation: u32, refusal: Option<&str>) {
-        if let Some(notice) = self.notice {
-            // SAFETY: the library's function, loaded always.
-            unsafe { plugframe::wrapper::hot_reload::tell(notice, generation, refusal) };
-        }
+        // SAFETY: the library's function, loaded always.
+        unsafe { plugframe::wrapper::hot_reload::tell(self.notice, generation, refusal) };
     }
 }
 
@@ -232,9 +230,13 @@ fn load(loaded: &mut Loaded) -> Option<&'static Image> {
         }
     };
     // SAFETY: a plugframe library's function of this name has this type.
-    let notice = unsafe { library.get::<Notice>(NOTICE_SYMBOL) }
-        .ok()
-        .map(|notice| *notice);
+    let notice = match unsafe { library.get::<Notice>(NOTICE_SYMBOL) } {
+        Ok(symbol) => *symbol,
+        Err(error) => {
+            log::warn!("hot reload: the library takes no status from the shell: {error}");
+            return None;
+        }
+    };
     // Never unloaded: see `Library`.
     std::mem::forget(library);
     // SAFETY: the library's entry, called as CLAP has it: `init` once, before its factory, with the bundle's path.

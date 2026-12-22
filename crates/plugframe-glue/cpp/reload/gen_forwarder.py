@@ -100,7 +100,7 @@ def main():
         "struct PfImage {",
         "\tvoid* library;",
         "\tunsigned generation;",
-        "\t// plugframe's plugframe_hot_reload_notice_1, which takes the library's status; null in an older plugframe's.",
+        "\t// plugframe's plugframe_hot_reload_notice_1, which takes the library's status.",
         "\tvoid (*notice)(uint32_t generation, const char* refusal);",
     ]
     for ret, name, params in functions:
@@ -111,6 +111,10 @@ def main():
         if guard:
             lines.append("#endif")
     lines += ["};", "", "static void PF_ResolveImage(PfImage& image)", "{"]
+    lines.append(
+        "\timage.notice = reinterpret_cast<void (*)(uint32_t, const char*)>("
+        'PF_Symbol(image.library, "plugframe_hot_reload_notice_1"));'
+    )
     for ret, name, params in functions:
         guard = name in APPLE_ONLY
         if guard:
@@ -119,6 +123,7 @@ def main():
         if guard:
             lines.append("#endif")
     lines += ["}", "", "static const char* PF_MissingSymbol(const PfImage& image)", "{"]
+    lines.append('\tif (!image.notice)\n\t\treturn "plugframe_hot_reload_notice_1";')
     for ret, name, params in functions:
         if name in APPLE_ONLY:
             continue

@@ -241,8 +241,7 @@ void RemoveStaleCopies(const std::filesystem::path& folder)
 /// it, which its editor shows.
 void Tell(const PfImage* image, unsigned generation, const char* refusal)
 {
-	if (image && image->notice)
-		image->notice(generation, refusal);
+	image->notice(generation, refusal);
 }
 
 /// Copies the source library to a path of its own and loads it; null when it cannot.
@@ -307,8 +306,6 @@ PfImage* LoadLibraryImage(unsigned generation)
 		delete image;
 		return nullptr;
 	}
-	image->notice = reinterpret_cast<void (*)(uint32_t, const char*)>(
-	    PF_Symbol(library, "plugframe_hot_reload_notice_1"));
 	Tell(image, generation, nullptr);
 	PF_LOG("plugframe hot reload: loaded generation %u of " PF_S, generation, PF_RELOAD_DYLIB);
 	return image;

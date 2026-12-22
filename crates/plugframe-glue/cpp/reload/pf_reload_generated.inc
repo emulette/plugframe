@@ -3,7 +3,7 @@
 struct PfImage {
 	void* library;
 	unsigned generation;
-	// plugframe's plugframe_hot_reload_notice_1, which takes the library's status; null in an older plugframe's.
+	// plugframe's plugframe_hot_reload_notice_1, which takes the library's status.
 	void (*notice)(uint32_t generation, const char* refusal);
 	void (*plugframe_glue_abi_19)();
 	uint32_t (*plugframe_layouts)(uint32_t* layouts, uint32_t capacity);
@@ -99,6 +99,7 @@ struct PfImage {
 
 static void PF_ResolveImage(PfImage& image)
 {
+	image.notice = reinterpret_cast<void (*)(uint32_t, const char*)>(PF_Symbol(image.library, "plugframe_hot_reload_notice_1"));
 	image.plugframe_glue_abi_19 = reinterpret_cast<void (*)()>(PF_Symbol(image.library, "plugframe_glue_abi_19"));
 	image.plugframe_layouts = reinterpret_cast<uint32_t (*)(uint32_t* layouts, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_layouts"));
 	image.plugframe_buses = reinterpret_cast<uint32_t (*)(uint32_t* inputs, uint32_t* outputs, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_buses"));
@@ -193,6 +194,8 @@ static void PF_ResolveImage(PfImage& image)
 
 static const char* PF_MissingSymbol(const PfImage& image)
 {
+	if (!image.notice)
+		return "plugframe_hot_reload_notice_1";
 	if (!image.plugframe_glue_abi_19)
 		return "plugframe_glue_abi_19";
 	if (!image.plugframe_layouts)
