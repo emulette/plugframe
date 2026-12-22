@@ -461,7 +461,7 @@ impl<P: Plugin> Instance<P> {
     ///
     /// # Errors
     ///
-    /// An `Err` for bytes that are not a state plugframe saved, of a newer `Plugin::STATE_VERSION`, that the plugin's
+    /// An `Err` for bytes that are neither a state plugframe saved nor one the plugin adopts, of a newer `Plugin::STATE_VERSION`, that the plugin's
     /// `migrate` cannot take to its version or that its `check_state` refuses, which leaves the instance as it was, or
     /// the plugin's `Err` from `Plugin::restore`, after the parameters took the state's values.
     pub fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
@@ -473,9 +473,18 @@ impl<P: Plugin> Instance<P> {
 
     /// Takes back a saved state: asks the plugin's `check_state` of its own part, then sets the parameters' values,
     /// then has the plugin take its own part back, which may fail after the parameters took theirs. Bytes that are not
-    /// a state plugframe saved, or that `check_state` refuses, change nothing.
+    /// a state plugframe saved nor one the plugin adopts (`adopt_state`), or that `check_state` refuses, change nothing.
     pub fn take_back(&self, bytes: &[u8], kind: StateKind) -> Restored {
-        let saved = match state::decode(bytes) {
+        let decoded = state::decode(bytes).or_else(|error| {
+            if error != StateError::NotPlugframe {
+                return Err(error);
+            }
+            let mut adopted = self.plugin.adopt_state(bytes, kind).ok_or(error)?;
+            adopted.plugin_version = P::STATE_VERSION;
+            log::info!("the plugin took a state plugframe did not save");
+            Ok(adopted)
+        });
+        let saved = match decoded {
             Ok(saved) => saved,
             Err(error) => {
                 log::warn!("{}: {error}", errors::STATE_NOT_RESTORED);
@@ -555,6 +564,8 @@ impl<P: Plugin> Instance<P> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
     use crate::block::Block;
     use crate::parameter::{Automation, Parameter, Range};
@@ -772,6 +783,71 @@ mod tests {
         ));
         assert_eq!(instance.parameters.plain(0usize), 0.0);
         assert_eq!(instance.parameters.taken_back(), 0);
+    }
+
+    /// A lookahead that takes the place of a plugin whose states are `OLD` and the lookahead, on or off, and which has
+    /// raised its own state's version since it took a layout of its own.
+    struct Adopting(Mutex<Vec<u8>>);
+
+    impl Plugin for Adopting {
+        const NAME: &'static str = "Adopting";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
+        const STATE_VERSION: u32 = 3;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Adopting(Mutex::default())
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn migrate(
+            &self,
+            _from: u32,
+            _bytes: &[u8],
+            _kind: StateKind,
+        ) -> Result<Vec<u8>, PluginError> {
+            Err("the bytes adopted are laid out as the plugin lays them out now".into())
+        }
+
+        fn adopt_state(&self, bytes: &[u8], _kind: StateKind) -> Option<Saved> {
+            let &[on] = bytes.strip_prefix(b"OLD")? else {
+                return None;
+            };
+            Some(Saved::new(
+                vec![("lookahead".to_owned(), f64::from(on))],
+                b"adopted".to_vec(),
+            ))
+        }
+
+        fn restore(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+            *self.0.lock().expect("the test panics") = bytes.to_vec();
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_state_of_the_plugin_s_predecessor_is_taken_back_as_the_plugin_reads_it() {
+        let instance = Instance::<Adopting>::new();
+        assert!(instance.restore(b"OLD\x01", StateKind::Project).is_ok());
+        assert_eq!(instance.parameters.plain(0usize), 1.0);
+        assert_eq!(
+            *instance.plugin.0.lock().expect("the test panics"),
+            b"adopted"
+        );
+        assert!(matches!(
+            instance.take_back(b"OLD", StateKind::Project),
+            Restored::Nothing(_)
+        ));
+        assert_eq!(instance.parameters.plain(0usize), 1.0);
     }
 
     #[test]

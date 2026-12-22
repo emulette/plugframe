@@ -16,6 +16,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3: a click of the secondary mouse button on a parameter's control opens the host's menu of the parameter, as for its automation, in the hosts that have one: on plugframe-ui's widgets and on a widget told of with `Frame::control`, unless the click opens a menu of the editor's own. An editor opens it itself with `EditorContext::open_host_menu`.
 - AAX: Pro Tools takes its own clicks on a parameter's control, of plugframe-ui's widgets and of those told of with `Frame::control`: ⌃⌥⌘-click opens the parameter's automation menu, and ⌃-right-click shows its automation in the Edit window. An editor of another toolkit offers it the mouse with `EditorContext::offer_mouse`.
 - VST3: a plugin takes the place of older classes, as those of its VST2 version or of one built with another framework, and of their parameters, with `Vst3Plugin::REPLACES`, for a host that looks for a session's missing plugin so.
+- VST3 and CLAP: a plugin reads the states of the version it takes the place of, one built with another framework, with `Plugin::adopt_state`, where a state plugframe did not save was refused.
 
 ### Fixed
 

@@ -71,6 +71,9 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
 - **State.** The parameters by id, plus `Plugin::save`'s bytes and their `STATE_VERSION`. A restore goes through `migrate`
   (bytes of an earlier version), `check_state` (which refuses before anything is set), the parameters, then `restore`.
   Pro Tools keeps one state for a session and a .tfx preset, so `restore` gets a project's bytes as `StateKind::Preset`.
+- **Moving a product from another framework.** `Vst3Plugin::REPLACES` lists the older VST3 classes with their parameters'
+  places, and `Plugin::adopt_state` reads the states they saved. AU and AAX hosts, and CLAP ones, know a plugin by its
+  codes or its id, which the new version keeps.
 - **AudioSuite.** A block neither plays nor has a position, and each clip starts over from a new processor. An analysis
   run is an `Analysis` on the main thread, told of from Pro Tools 12.0 on.
 - **Editors.** plugframe keeps the editor of `plugframe_ui::editor(size, state, update)` for the instance's life, so its

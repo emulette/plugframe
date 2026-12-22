@@ -28,6 +28,7 @@ use crate::notifier::HostNotifier;
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 use crate::preset::Preset;
+use crate::state::Saved;
 use crate::track::Track;
 
 /// Whether the host processes in real time.
@@ -419,6 +420,19 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// `check_state` refuses, and the host is told the restore failed.
     fn migrate(&self, _from: u32, bytes: &[u8], _kind: StateKind) -> Result<Vec<u8>, PluginError> {
         Ok(bytes.to_vec())
+    }
+
+    /// What `bytes`, a state of `kind` that plugframe did not save, holds: each parameter's value by id, plain, and the
+    /// plugin's own bytes as `save` gives them now, in a `state::Saved::new`. For a plugin that takes the place of one
+    /// built with another framework, whose sessions hold that one's states. plugframe takes back what it gives as a
+    /// state of its own, `check_state` first; a parameter it does not name goes to its default. `None`, the default,
+    /// for bytes the plugin does not know: the host is told the restore failed.
+    ///
+    /// The bytes come as a VST3 or CLAP host saved them, a host's own header around a VST2 plugin's among them, and are
+    /// read as hostile. An AU's and an AAX plugin's do not come: a host gives those under a name each framework
+    /// chooses.
+    fn adopt_state(&self, _bytes: &[u8], _kind: StateKind) -> Option<Saved> {
+        None
     }
 
     /// The bytes the factory preset at `preset`, an index into `PRESETS`, keeps beside its parameters' values, as its
