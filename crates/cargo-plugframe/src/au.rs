@@ -144,7 +144,7 @@ pub(crate) fn validate(package: &Package) -> Result<(), String> {
         return Err(errors::AU_BUNDLE_NOT_BUILT.to_owned());
     }
     crate::hot_reload::refuse_shell(&bundle::binary(package, &bundle))?;
-    let installed = install(package)?;
+    let installed = install(package, &bundle)?;
     // pluginval reads the copy's codes and loads the AU the registry has of them, which is the copy.
     let result =
         run_auval(au, package.kind).and_then(|()| pluginval::validate(package, &installed));
@@ -153,20 +153,16 @@ pub(crate) fn validate(package: &Package) -> Result<(), String> {
     result.and(removed)
 }
 
-/// Installs a copy of the bundle with the validation codes in the user's AU folder, in place of one an earlier
+/// Installs a copy of `bundle` with the validation codes in the user's AU folder, in place of one an earlier
 /// validation left; where it is.
-fn install(package: &Package) -> Result<PathBuf, String> {
-    let bundle = path(package);
-    if !bundle.exists() {
-        return Err(errors::AU_BUNDLE_NOT_BUILT.to_owned());
-    }
+fn install(package: &Package, bundle: &Path) -> Result<PathBuf, String> {
     let home = std::env::var_os("HOME").ok_or(errors::AU_NOT_INSTALLED)?;
     let components = PathBuf::from(home).join(USER_COMPONENTS);
     let installed = components.join(format!(
         "{}{VALIDATION_NAME}.component",
         package.bundle_name
     ));
-    copy_validated(&bundle, &installed, &package.bundle_id)?;
+    copy_validated(bundle, &installed, &package.bundle_id)?;
     Ok(installed)
 }
 

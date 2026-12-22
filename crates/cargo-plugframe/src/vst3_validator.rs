@@ -30,9 +30,6 @@ const PLATFORM: &[&str] = &[];
 
 /// Runs the validator on `bundle`; an error unless every test passes.
 pub(crate) fn validate(package: &Package, bundle: &Path) -> Result<(), String> {
-    if !bundle.exists() {
-        return Err(errors::BUNDLE_NOT_BUILT.to_owned());
-    }
     let validator = build(package)?;
     command::run(
         Command::new(validator).arg(bundle),

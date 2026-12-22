@@ -20,9 +20,6 @@ const COMMIT: &str = "e11b52b57d44f6304108fd0bfa269ea4a804d7c2";
 
 /// Runs the validator on `bundle`; an error unless every test passes or is skipped.
 pub(crate) fn validate(package: &Package, bundle: &Path) -> Result<(), String> {
-    if !bundle.exists() {
-        return Err(errors::BUNDLE_NOT_BUILT.to_owned());
-    }
     let validator = build(package)?;
     command::run(
         Command::new(validator).arg("validate").arg(bundle),
