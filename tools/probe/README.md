@@ -94,6 +94,8 @@ Every host:
 - Track: the log's "track told" names the probe's track as the probe is inserted, and again after the track is renamed
   (VST3, CLAP, AU, AAX); its colour after the track's colour changes (VST3, CLAP); and Return on a return track
   (CLAP, where the host tells it).
+- Host: the probe's panel shows the host's name and version as each format tells them: Logic's bundle identifier and
+  version, Pro Tools' name with its version in it.
 - Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature
   follow it where the host gives them.
 - Zoom kept: save a session with the editor at 150%, and open it again; the editor opens at 150%, without flickering at
@@ -207,11 +209,6 @@ Logic Pro (AU):
 - Offline Wait: with Offline Wait on, an offline Bounce stands still for 3 seconds as it starts, the log saying
   "offline block waited 3 s", and bounces what it bounces with it off. Playback and a real-time Bounce do not wait.
 
-A CLAP host that shows remote controls, which none of the hosts above does:
-
-- Remote controls: each knob of the probe's pages moves its parameter. The bundle tests read the pages and their
-  order, as plughost does.
-
 REAPER (VST3 and CLAP):
 
 - Groups: the parameter list shows the gain under Level and the lookahead under Timing.
@@ -235,8 +232,6 @@ Cubase (VST3):
 - Low Latency: with Lookahead at 256 and Constrain Delay Compensation on, arm the track and record: Low Latency turns
   on, the delay compensation of the track drops by 256 samples, and Low Latency turns off again once Constrain Delay
   Compensation is off.
-- Host: the probe's panel shows the host's name and version as each format tells them: Logic's bundle identifier and
-  version, Pro Tools' name with its version in it.
 - Track: the probe's panel shows the track's id, its place among the Channels and its slot, Pre-fader in a slot above
   the fader and Post-fader below it; Move to Post-Fader Slot changes the slot, and a duplicated track has another id.
 - Direct Offline Processing: add the probe to a clip's Direct Offline Processing; its editor's panel says it was made
