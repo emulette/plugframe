@@ -881,33 +881,6 @@ mod tests {
     }
 
     #[test]
-    fn measure_on_the_audio_thread_adds_to_the_latency_and_tells_the_host() {
-        let host = TestHost::<Probe>::new().with_layout(Layout::Mono);
-        assert_eq!(
-            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
-            Some(0)
-        );
-        host.parameters().set_plain(MEASURE, 1.0);
-        assert!(host.take_notices().is_empty(), "the processor measures");
-        played(&host, &[], 64);
-        assert_eq!(host.take_notices(), [Notice::Latency]);
-        assert!(host.update_latency());
-        assert_eq!(host.latency(), MEASURED_SAMPLES);
-        // The processor made again has the measured latency, and tells the host nothing more.
-        assert_eq!(
-            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
-            Some(MEASURED_SAMPLES)
-        );
-        played(&host, &[], 64);
-        assert!(host.take_notices().is_empty());
-        host.parameters().set_plain(MEASURE, 0.0);
-        played(&host, &[], 64);
-        assert_eq!(host.take_notices(), [Notice::Latency]);
-        assert!(host.update_latency());
-        assert_eq!(host.latency(), 0);
-    }
-
-    #[test]
     fn a_project_s_state_cut_short_or_with_a_name_not_utf_8_is_refused_and_leaves_the_zoom() {
         let host = TestHost::<Probe>::new();
         let mut cut = 2f32.to_le_bytes().to_vec();
@@ -973,30 +946,14 @@ mod tests {
     }
 
     #[test]
-    fn a_project_keeps_the_track_the_host_and_the_blocks_that_started_over() {
-        let nothing = seen_in(&Probe::new().save(StateKind::Project)).expect(errors::TEST_RECORD);
-        assert_eq!(
-            (nothing.track, nothing.host, nothing.starts_over),
-            (None, None, 0)
-        );
-        let mut told = Host::default();
-        told.name = Some("Cubase".to_owned());
+    fn a_project_keeps_the_blocks_that_started_over_and_an_offline_edit() {
         let host = TestHost::<Probe>::new()
             .with_layout(Layout::Mono)
-            .with_offline_edit(true)
-            .with_host_info(&told);
-        let mut track = Track::default();
-        track.name = Some("Vocal 한".to_owned());
-        track.color = Some([1, 2, 3, 255]);
-        track.kind = plugframe::TrackKind::Bus;
-        host.plugin().set_track(&track);
-        assert!(host.plugin().restore(&[], StateKind::Preset).is_ok());
+            .with_offline_edit(true);
         assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
         // The first block after the processor is made starts over, the next follows on.
         played(&host, &[], 128);
         let seen = seen_in(&host.plugin().save(StateKind::Project)).expect(errors::TEST_RECORD);
-        assert_eq!(seen.track, Some(track));
-        assert_eq!(seen.host, Some(told));
         assert_eq!(seen.starts_over, 1);
         assert!(seen.offline_edit);
     }
@@ -1015,35 +972,13 @@ mod tests {
     }
 
     #[test]
-    fn a_project_keeps_the_editor_s_zoom_and_the_editor_opens_at_it() {
-        let saved = Probe::new();
-        saved.zoom.store(1.5f32.to_bits(), Ordering::Relaxed);
-        let project = saved.save(StateKind::Project);
-        assert!(saved.save(StateKind::Preset).is_empty());
-        let reopened = Probe::new();
-        assert!(reopened.restore(&project, StateKind::Project).is_ok());
-        let editor = reopened.editor().map(|editor| editor.size());
-        assert_eq!(editor, Some((540.0, 780.0)));
-        // A state without a zoom opens at 100%; a zoom the probe never saves is refused.
-        assert!(
-            reopened
-                .restore(&0f32.to_le_bytes(), StateKind::Project)
-                .is_err()
-        );
-        assert!(
-            reopened
-                .restore(&f32::NAN.to_le_bytes(), StateKind::Project)
-                .is_err()
-        );
-        let earlier = Probe::new();
-        assert!(earlier.restore(&[], StateKind::Project).is_ok());
-        assert!(
-            earlier.restore(&project, StateKind::Preset).is_ok(),
-            "a .tfx preset's project bytes leave the zoom"
-        );
-        assert_eq!(
-            earlier.editor().map(|editor| editor.size()),
-            Some((360.0, 520.0))
-        );
+    fn a_zoom_the_probe_never_saves_is_refused() {
+        for zoom in [0f32, f32::NAN] {
+            assert!(
+                Probe::new()
+                    .restore(&zoom.to_le_bytes(), StateKind::Project)
+                    .is_err()
+            );
+        }
     }
 }

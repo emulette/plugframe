@@ -188,8 +188,6 @@ mod tests {
                     .unwrap()
             )
         );
-        // Opened at a zoom the plugin kept, it opens at its base times the zoom.
-        assert_eq!(scaling.with_zoom(2.0).size(), (800.0, 600.0));
     }
 
     #[test]

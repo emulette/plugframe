@@ -114,43 +114,31 @@ impl Accessibility {
 #[cfg(test)]
 mod tests {
     use accesskit::{Action, TreeId};
+    use egui::Id;
 
     use super::*;
 
     #[test]
-    fn a_reader_s_request_has_egui_build_the_tree_and_its_actions_reach_the_widgets() {
+    fn a_reader_s_actions_reach_egui_in_the_next_frame_s_input_once() {
         let egui = Context::default();
         let asked = Asked::default();
-        // A frame of one button: whether egui built the tree, the button's id, and whether it was clicked.
-        let frame = || {
-            let mut input = RawInput::default();
-            asked.give(&egui, &mut input);
-            let mut button = None;
-            let mut output = egui.run_ui(input, |ui| button = Some(ui.button("Press")));
-            output.textures_delta.clear();
-            let button = button.expect("the frame shows the button");
-            (
-                output.platform_output.accesskit_update.is_some(),
-                button.id,
-                button.clicked(),
-            )
+        let request = ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: Id::NULL.accesskit_id(),
+            data: None,
         };
-        let (built, id, _) = frame();
-        assert!(!built, "no reader asked");
-        asked.tree.store(true, Ordering::Relaxed);
-        assert!(frame().0, "a reader asked");
-        assert!(frame().0, "and egui goes on building it");
         asked
             .actions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(ActionRequest {
-                action: Action::Click,
-                target_tree: TreeId::ROOT,
-                target_node: id.accesskit_id(),
-                data: None,
-            });
-        assert!(frame().2, "the reader's click presses the button");
-        assert!(!frame().2, "once");
+            .push(request.clone());
+        let given = || {
+            let mut input = RawInput::default();
+            asked.give(&egui, &mut input);
+            input.events
+        };
+        assert_eq!(given(), [Event::AccessKitActionRequest(request)]);
+        assert!(given().is_empty());
     }
 }

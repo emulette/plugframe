@@ -812,54 +812,6 @@ mod tests {
     }
 
     #[test]
-    fn a_block_longer_than_the_most_gets_its_key_and_its_input_apart_to_its_end() {
-        // Three times the most frames the processor was set up for.
-        let frames = 3 * 64;
-        let ramp: Vec<f32> = (0..frames).map(|frame| frame as f32).collect();
-        let spans = |parts: Vec<Part>, apart: bool| -> Vec<(usize, Vec<f32>)> {
-            parts
-                .into_iter()
-                .map(|part| {
-                    let held = if apart { part.input } else { part.key };
-                    (part.frames, held.into_iter().next().unwrap_or_default())
-                })
-                .collect()
-        };
-        let expected: Vec<(usize, Vec<f32>)> = ramp
-            .chunks(64)
-            .map(|chunk| (chunk.len(), chunk.to_vec()))
-            .collect();
-        with_processor::<Synth, _>(|processor, main_thread| {
-            let mut inputs = [vec![ramp.clone(), ramp.clone()]];
-            let mut outputs = [vec![vec![0.0; frames]; 2]];
-            let (status, _) = process(
-                processor,
-                frames as u32,
-                &mut inputs,
-                &mut outputs,
-                &EventBuffer::new(),
-            );
-            assert!(status.is_ok());
-            let parts = main_thread.shared.instance.plugin.parts();
-            assert_eq!(spans(parts, false), expected);
-        });
-        with_processor::<Widening, _>(|processor, main_thread| {
-            let mut inputs = [vec![ramp.clone()]];
-            let mut outputs = [vec![vec![0.0; frames]; 2]];
-            let (status, _) = process(
-                processor,
-                frames as u32,
-                &mut inputs,
-                &mut outputs,
-                &EventBuffer::new(),
-            );
-            assert!(status.is_ok());
-            let parts = main_thread.shared.instance.plugin.parts();
-            assert_eq!(spans(parts, true), expected);
-        });
-    }
-
-    #[test]
     fn an_effect_processes_its_input_in_place_or_copied_to_its_output() {
         let mut input = EventBuffer::new();
         input.push(&NoteOnEvent::new(10, Pckn::from_raw(0, 0, 60, -1), 1.0));

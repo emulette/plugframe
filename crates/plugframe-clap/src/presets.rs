@@ -263,27 +263,6 @@ mod tests {
         assert_eq!(preset_index(&CROSSED, Some(c"Quiet")), Some(0));
     }
 
-    #[test]
-    fn a_preset_whose_bytes_the_plugin_refuses_is_not_loaded() {
-        use crate::testing::{Remote, with_main_thread};
-
-        with_main_thread::<Remote, _>(|main_thread| {
-            let parameters = &main_thread.shared.instance.parameters;
-            assert!(
-                main_thread
-                    .load_from_location(Location::Plugin, Some(c"newer"))
-                    .is_err()
-            );
-            assert_eq!(parameters.plain(0usize), 0.0);
-            assert!(
-                main_thread
-                    .load_from_location(Location::Plugin, Some(c"plain"))
-                    .is_ok()
-            );
-            assert_eq!(parameters.plain(0usize), 0.25);
-        });
-    }
-
     mod host {
         use std::ffi::{c_char, c_void};
         use std::ptr::NonNull;

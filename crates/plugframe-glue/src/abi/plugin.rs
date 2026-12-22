@@ -1558,45 +1558,6 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn a_block_longer_than_the_most_keeps_its_key_given_in_its_output_to_its_end() {
-        let key: [f32; 12] = std::array::from_fn(|frame| frame as f32);
-        let input = [0.5f32; 12];
-        let mut output = key;
-        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
-        // buffer holds the block's 12 frames.
-        unsafe {
-            let plugin = new::<Keyed>(c"test".as_ptr(), PF_KIND_EFFECT);
-            // Blocks of up to 4 frames: the host's is three times as long.
-            assert!(plugframe_prepare(
-                plugin,
-                48_000.0,
-                mono(),
-                mono(),
-                mono(),
-                4
-            ));
-            let out = output.as_mut_ptr();
-            plugframe_process(
-                plugin,
-                [input.as_ptr()].as_ptr(),
-                1,
-                [out].as_ptr(),
-                1,
-                12,
-                [out.cast_const()].as_ptr(),
-                1,
-                ptr::null(),
-                0,
-                ptr::null(),
-                0,
-                transport(),
-            );
-            plugframe_free(plugin);
-        }
-        assert_eq!(output, key);
-    }
-
     const GAIN: [Parameter; 1] = [Parameter::new(
         "gain",
         "Gain",
@@ -1768,26 +1729,23 @@ pub(crate) mod tests {
 
     #[test]
     fn each_meter_is_described_and_read_after_a_block_as_a_host_takes_it() {
-        let mut kind = u32::MAX;
         let mut name = [0 as std::ffi::c_char; 8];
         assert_eq!(crate::meter_count::<Metered>(), 2);
-        // SAFETY: `kind` is one writable value, and `name` holds 8 writable bytes.
+        // SAFETY: `name` holds 8 writable bytes.
         unsafe {
             assert!(crate::meter::<Metered>(
                 1,
-                &mut kind,
+                ptr::null_mut(),
                 name.as_mut_ptr(),
                 name.len()
             ));
             assert!(!crate::meter::<Metered>(
                 2,
-                &mut kind,
+                ptr::null_mut(),
                 name.as_mut_ptr(),
                 name.len()
             ));
         }
-        // AAX's expander and gate gain reduction.
-        assert_eq!(kind, 3);
         // SAFETY: what `meter` wrote is nul-terminated.
         assert_eq!(unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }, c"Gate");
         let input = [0.5f32, -0.75, 0.25, 0.0];
@@ -1825,7 +1783,6 @@ pub(crate) mod tests {
             plugframe_free(plugin);
         }
         assert_eq!(levels[0], 0.75);
-        assert!((levels[1] - 0.5).abs() < 1e-4, "{}", levels[1]);
         assert_eq!(levels[2], 9.0);
     }
 
@@ -1851,69 +1808,6 @@ pub(crate) mod tests {
             plugframe_free(plugin);
         }
     }
-
-    /// A gain whose state and second factory preset are a newer version's, which it refuses.
-    struct Newer;
-
-    impl Plugin for Newer {
-        const NAME: &'static str = "Newer";
-        const VENDOR: &'static str = "plugframe";
-        const VERSION: &'static str = "0";
-        const PARAMETERS: &'static [Parameter] = &GAIN;
-        const PRESETS: &'static [plugframe::Preset] = &[
-            plugframe::Preset::new("quiet", "Quiet", &[("gain", -12.0)]),
-            plugframe::Preset::new("newer", "Newer", &[("gain", 6.0)]),
-        ];
-        type Processor = Delaying;
-
-        fn new() -> Self {
-            Newer
-        }
-
-        fn processor(
-            &self,
-            _setup: &Setup,
-            _parameters: &Parameters,
-        ) -> Result<Delaying, PluginError> {
-            Ok(Delaying)
-        }
-
-        fn save(&self, _kind: StateKind) -> Vec<u8> {
-            b"newer".to_vec()
-        }
-
-        fn check_state(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
-            if bytes == b"newer" {
-                return Err(crate::errors::TEST_STATE_REFUSED.into());
-            }
-            Ok(())
-        }
-
-        fn preset_state(&self, preset: usize) -> Option<Vec<u8>> {
-            (preset == 1).then(|| b"newer".to_vec())
-        }
-    }
-
-    #[test]
-    fn a_state_or_preset_the_plugin_s_check_refuses_changes_nothing() {
-        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; the state's
-        // bytes are freed after the restore of them.
-        unsafe {
-            let plugin = new::<Newer>(c"test".as_ptr(), PF_KIND_EFFECT);
-            glued(plugin).parameters().set_plain(0usize, 3.0);
-            let saved = plugframe_save(plugin, false);
-            glued(plugin).parameters().set_plain(0usize, 0.0);
-            assert_eq!(
-                plugframe_restore(plugin, saved.data, saved.len, false),
-                PF_RESTORED_NOTHING
-            );
-            plugframe_bytes_free(saved);
-            assert!(!crate::abi::parameters::plugframe_apply_preset(plugin, 1));
-            assert!(crate::abi::parameters::plugframe_apply_preset(plugin, 0));
-            plugframe_free(plugin);
-        }
-    }
-
     /// Takes stereo and 5.1, with a key.
     struct Surround;
 

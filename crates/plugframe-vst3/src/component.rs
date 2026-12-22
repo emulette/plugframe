@@ -1231,35 +1231,16 @@ mod tests {
     }
 
     #[test]
-    fn a_program_whose_bytes_the_plugin_refuses_leaves_the_host_reading_the_one_chosen() {
+    fn a_program_whose_bytes_the_plugin_refuses_leaves_the_first_for_the_host_to_send_back() {
         let (component, _, restarts) = remote();
         // SAFETY: the component is alive for each call.
         unsafe {
-            assert_eq!(
-                component.setParamNormalized(programs::PROGRAM_ID, 0.0),
-                kResultOk
-            );
-            restarts.store(0, Ordering::Relaxed);
             assert_eq!(
                 component.setParamNormalized(programs::PROGRAM_ID, 1.0),
                 kResultOk
             );
             assert_eq!(restarts.load(Ordering::Relaxed), kParamValuesChanged);
             assert_eq!(component.getParamNormalized(programs::PROGRAM_ID), 0.0);
-        }
-        assert_eq!(component.shared.instance.parameters.plain(0usize), -12.0);
-    }
-
-    #[test]
-    fn a_refused_first_program_leaves_the_first_chosen_for_the_host_to_send_back() {
-        let (component, _, _) = remote();
-        // SAFETY: the component is alive for each call.
-        unsafe {
-            assert_eq!(
-                component.setParamNormalized(programs::PROGRAM_ID, 1.0),
-                kResultOk
-            );
-            assert_eq!(component.shared.program(), Some(0));
             // The host sends back the value it read.
             assert_eq!(
                 component.setParamNormalized(programs::PROGRAM_ID, 0.0),

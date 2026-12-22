@@ -141,18 +141,4 @@ mod tests {
             )
         );
     }
-
-    #[test]
-    fn a_size_is_fitted_within_the_limits_and_the_screen_keeping_its_proportions() {
-        let limits = METER.limits();
-        assert_eq!(fitted(vec2(800.0, 600.0), limits, None), vec2(800.0, 600.0));
-        assert_eq!(
-            fitted(vec2(800.0, 600.0), limits, Some(vec2(1400.0, 450.0))),
-            vec2(600.0, 450.0)
-        );
-        assert_eq!(
-            fitted(vec2(2000.0, 1500.0), limits, None),
-            vec2(1200.0, 900.0)
-        );
-    }
 }

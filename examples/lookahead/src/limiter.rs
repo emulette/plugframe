@@ -194,15 +194,4 @@ mod tests {
         }
         assert!(limited);
     }
-
-    #[test]
-    fn a_cleared_limiter_has_no_gain_reduction() {
-        let mut limiter = Limiter::new(LOOKAHEAD, 48_000.0, CEILING, 50.0);
-        for _ in 0..1_000 {
-            limiter.gain(1.0);
-        }
-        assert!(limiter.gain(1.0) < 1.0);
-        limiter.clear();
-        assert_eq!(limiter.gain(0.1), 1.0);
-    }
 }

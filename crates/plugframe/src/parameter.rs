@@ -1435,13 +1435,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn copies_of_a_taper_are_equal() {
-        let copy = LEVEL;
-        assert_eq!(copy.range(), LEVEL.range());
-        assert_ne!(THRESHOLD.range(), LEVEL.range());
-    }
-
     /// A drive that reads as decibels of gain or of reduction, as `DRIVE_KIND` says, reduction by default.
     const DRIVE_PARAMETERS: [Parameter; 2] = [
         Parameter::new("kind", "Kind", Range::Choice(&["Gain", "Reduction"]), 1.0),

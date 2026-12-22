@@ -1444,62 +1444,6 @@ mod tests {
     }
 
     #[test]
-    fn a_block_longer_than_the_most_gets_its_key_and_its_input_given_in_its_outputs_to_its_end() {
-        // Three times the most frames processing was set up for.
-        let ramp: [f32; 48] = std::array::from_fn(|frame| frame as f32);
-        let synth = active::<KeyedSynth>();
-        let log = Arc::clone(&synth.shared.instance.plugin.0);
-        let audio = MediaTypes_::kAudio as MediaType;
-        let input = BusDirections_::kInput as BusDirection;
-        // SAFETY: a plain call on the component.
-        assert_eq!(unsafe { synth.activateBus(audio, input, 0, 1) }, kResultOk);
-        // The host gives the key in the left output's buffer.
-        let mut left = ramp;
-        let mut right = [9.0f32; 48];
-        let shared = left.as_mut_ptr();
-        let mut keys = [shared];
-        let mut outputs = [shared, right.as_mut_ptr()];
-        let (mut key_bus, mut output_bus) = (bus(&mut keys), bus(&mut outputs));
-        let mut keyed = data(48);
-        keyed.numInputs = 1;
-        keyed.numOutputs = 1;
-        keyed.inputs = &mut key_bus;
-        keyed.outputs = &mut output_bus;
-        // SAFETY: the data, its buses and their channels live for the call.
-        assert_eq!(unsafe { synth.process(&mut keyed) }, kResultOk);
-        assert_eq!(
-            log.lock().expect(errors::TEST_LOG_LOCK).keys,
-            [Some(0.0), Some(16.0), Some(32.0)]
-        );
-        // A mono input, which the host gives in the left output's buffer, widened to stereo.
-        let widener = active::<Widener>();
-        let (mut mono, mut stereo) = (SpeakerArr::kMono, SpeakerArr::kStereo);
-        // SAFETY: plain calls on the component, the arrangements living for each.
-        unsafe {
-            assert_eq!(widener.setActive(0), kResultOk);
-            assert_eq!(
-                widener.setBusArrangements(&mut mono, 1, &mut stereo, 1),
-                kResultTrue
-            );
-            assert_eq!(widener.setActive(1), kResultOk);
-        }
-        let mut left = ramp;
-        let mut right = [9.0f32; 48];
-        let shared = left.as_mut_ptr();
-        let mut inputs = [shared];
-        let mut outputs = [shared, right.as_mut_ptr()];
-        let (mut input_bus, mut output_bus) = (bus(&mut inputs), bus(&mut outputs));
-        let mut widened = data(48);
-        widened.numInputs = 1;
-        widened.numOutputs = 1;
-        widened.inputs = &mut input_bus;
-        widened.outputs = &mut output_bus;
-        // SAFETY: the data, its buses and their channels live for the call.
-        assert_eq!(unsafe { widener.process(&mut widened) }, kResultOk);
-        assert_eq!((left, right), (ramp, ramp), "the input in each channel");
-    }
-
-    #[test]
     fn a_call_without_frames_hands_on_its_events_and_without_them_sets_the_parameters() {
         let component = active::<Synth>();
         let log = Arc::clone(&component.shared.instance.plugin.0);

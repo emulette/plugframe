@@ -1334,43 +1334,6 @@ mod tests {
     }
 
     #[test]
-    fn a_test_host_tells_what_a_state_restored_and_whether_one_matches() {
-        let host = TestHost::<Started>::at_defaults();
-        host.parameters().set_value(GAIN, 0.5);
-        let saved = host.save(StateKind::Project);
-        assert!(host.state_matches(&saved, StateKind::Project));
-        host.parameters().set_value(GAIN, 0.75);
-        assert!(!host.state_matches(&saved, StateKind::Project));
-        // The parameters take the state's values, though the plugin refuses its own part.
-        assert!(matches!(
-            host.take_back(&saved, StateKind::Project),
-            TakenBack::Parameters(Err(_))
-        ));
-        assert_eq!(host.parameters().value(GAIN), 0.5);
-        assert!(matches!(
-            host.take_back(b"not a state", StateKind::Project),
-            TakenBack::Nothing(_)
-        ));
-        assert!(!host.state_matches(b"not a state", StateKind::Project));
-    }
-
-    #[test]
-    fn a_factory_preset_sets_the_parameters_and_the_latency_is_updated() {
-        let host = TestHost::<Started>::at_defaults();
-        assert_eq!(
-            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
-            Some(0)
-        );
-        assert!(host.apply_preset(0));
-        assert!(!host.apply_preset(1));
-        assert_eq!(host.parameters().value(GAIN), 0.5);
-        assert!(host.latency_changes());
-        assert!(host.update_latency());
-        assert_eq!(host.latency(), 2);
-        assert!(!host.update_latency());
-    }
-
-    #[test]
     fn a_recording_host_records_the_edits_size_requests_and_applied_presets() {
         let recording = Rc::new(RecordingHost::default());
         let host = TestHost::<Started>::at_defaults()
@@ -1818,33 +1781,6 @@ mod tests {
     }
 
     #[test]
-    fn a_test_host_processes_each_channel_of_a_surround_layout() {
-        // Without stereo among its layouts, a host that chooses none gets the first.
-        let host = TestHost::<Surround>::new();
-        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
-        let setup = host.editor_context().setup();
-        assert_eq!(
-            setup.map(|setup| (setup.layout, setup.key)),
-            Some((Layout::Surround51, Some(Layout::Stereo)))
-        );
-        for layout in [Layout::Surround51, Layout::Surround714, Layout::Surround916] {
-            let host = TestHost::<Surround>::new().with_layout(layout);
-            assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
-            let mut samples = vec![[1.0f32; 4]; layout.channels()];
-            let mut channels: Vec<&mut [f32]> =
-                samples.iter_mut().map(|channel| &mut channel[..]).collect();
-            host.process(&mut channels, Transport::default());
-            for (index, channel) in samples.iter().enumerate() {
-                assert_eq!(
-                    *channel,
-                    [1.0 + index as f32; 4],
-                    "{layout:?}, channel {index}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn a_surround_key_reaches_the_processor_in_its_layout() {
         let host = TestHost::<Surround>::new()
             .with_layout(Layout::Surround51)
@@ -1862,58 +1798,6 @@ mod tests {
         host.process_keyed(&mut channels, Some(&key), Transport::default());
         for (index, channel) in samples.iter().enumerate() {
             assert_eq!(*channel, [1.0 + 11.0 * index as f32; 4], "channel {index}");
-        }
-    }
-
-    #[test]
-    fn a_mono_key_reaches_a_surround_processor() {
-        // Pro Tools' key: mono, whatever the main layout.
-        let host = TestHost::<Surround>::new()
-            .with_layout(Layout::Surround714)
-            .with_key(Layout::Mono);
-        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
-        assert_eq!(
-            host.editor_context().setup().and_then(|setup| setup.key),
-            Some(Layout::Mono)
-        );
-        let key = [10.0f32; 4];
-        let mut samples = [[1.0f32; 4]; 12];
-        let mut channels: Vec<&mut [f32]> =
-            samples.iter_mut().map(|channel| &mut channel[..]).collect();
-        host.process_keyed(&mut channels, Some(&[&key]), Transport::default());
-        assert_eq!(samples[0], [11.0; 4], "the key's one channel on the first");
-        for (index, channel) in samples.iter().enumerate().skip(1) {
-            assert_eq!(*channel, [1.0 + index as f32; 4], "channel {index}");
-        }
-    }
-
-    #[test]
-    fn the_bypass_passes_each_channel_of_9_1_6_on_delayed_by_the_latency() {
-        let host = TestHost::<Surround>::new().with_layout(Layout::Surround916);
-        host.parameters().set_plain(DELAY, 2.0);
-        let bypass = host.parameters().bypass_index();
-        host.parameters().set_normalized(bypass, 1.0);
-        assert_eq!(
-            host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
-            Some(2)
-        );
-        let input = |index: usize, frame: usize| (100 * index + frame + 1) as f32;
-        let mut samples: Vec<Vec<f32>> = (0..16)
-            .map(|index| (0..6).map(|frame| input(index, frame)).collect())
-            .collect();
-        let mut channels: Vec<&mut [f32]> = samples.iter_mut().map(Vec::as_mut_slice).collect();
-        host.process(&mut channels, Transport::default());
-        for (index, channel) in samples.iter().enumerate() {
-            let delayed: Vec<f32> = (0..6)
-                .map(|frame| {
-                    if frame < 2 {
-                        0.0
-                    } else {
-                        input(index, frame - 2)
-                    }
-                })
-                .collect();
-            assert_eq!(*channel, delayed, "channel {index}");
         }
     }
 

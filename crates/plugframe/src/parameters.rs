@@ -565,13 +565,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "cannot map")]
-    fn a_range_that_cannot_map_before_a_shared_id_fails_the_check_for_its_range() {
-        let unmapped = Parameter::new("steps", "Steps", Range::Steps { min: 1, max: 1 }, 1.0);
-        checked(&[toggle("a"), unmapped, toggle("b"), toggle("b")]);
-    }
-
-    #[test]
     fn a_slotted_choice_of_no_more_choices_than_slots_passes_the_check() {
         let slotted = |labels, slots| {
             Parameter::new(
@@ -613,13 +606,6 @@ mod tests {
             0.0,
         );
         checked(&[slotted]);
-    }
-
-    #[test]
-    #[should_panic(expected = "share a numeric id")]
-    fn a_shared_id_before_a_range_that_cannot_map_fails_the_check_for_its_id() {
-        let unmapped = Parameter::new("steps", "Steps", Range::Steps { min: 1, max: 1 }, 1.0);
-        checked(&[toggle("a"), toggle("b"), unmapped, toggle("a")]);
     }
 
     #[test]

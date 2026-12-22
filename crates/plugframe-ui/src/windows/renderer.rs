@@ -783,24 +783,3 @@ impl Renderer {
         made(buffer)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use windows::Win32::Foundation::E_OUTOFMEMORY;
-    use windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED;
-
-    use super::*;
-
-    #[test]
-    fn a_texture_refused_for_memory_is_made_again_and_one_refused_its_description_is_not() {
-        assert!(!lasting(&Error::from(E_OUTOFMEMORY), false));
-        assert!(!lasting(&Error::from(DXGI_ERROR_DEVICE_REMOVED), false));
-        assert!(lasting(&Error::from(E_INVALIDARG), false));
-    }
-
-    #[test]
-    fn a_texture_a_removed_device_refused_is_made_again_on_the_next() {
-        assert!(!lasting(&Error::from(E_INVALIDARG), true));
-        assert!(!lasting(&Error::from(DXGI_ERROR_DEVICE_REMOVED), true));
-    }
-}

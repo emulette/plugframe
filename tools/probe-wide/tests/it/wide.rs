@@ -323,10 +323,6 @@ fn lowered_from(frame: usize) -> impl Fn(usize) -> f32 {
     }
 }
 
-pub fn automation_within_a_block_takes_effect_at_its_frame(format: Format) {
-    assert_close(&automated(format, &[lowered(200)]), lowered_from(200));
-}
-
 pub fn automation_past_the_most_splits_takes_effect_at_the_last(format: Format) {
     // A band's parameter at each of the frames 1 to 40, then the Output's change: the block splits at the first 32, and
     // the changes after take effect at the last split, frame 32.

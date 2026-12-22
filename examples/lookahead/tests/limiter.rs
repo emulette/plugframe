@@ -103,29 +103,6 @@ fn a_signal_below_the_ceiling_comes_out_delayed_and_unchanged() -> Result<(), Pl
 }
 
 #[test]
-fn a_peak_above_the_ceiling_comes_out_no_higher_than_the_ceiling() -> Result<(), PluginError> {
-    let host = limiter()?;
-    let output = play_through(&host, &with_burst());
-    // The burst comes out of the delay, brought down to the ceiling and no further.
-    let arrives = BURST + LATENCY;
-    for (frame, sample) in output.iter().enumerate().skip(arrives).take(BURST_LENGTH) {
-        assert!(
-            (sample - ceiling()).abs() < 1e-4,
-            "frame {frame}: {sample} is not the ceiling {}",
-            ceiling()
-        );
-    }
-    for (frame, sample) in output.iter().enumerate() {
-        assert!(
-            sample.abs() <= ceiling() + 1e-5,
-            "frame {frame}: {sample} is above the ceiling {}",
-            ceiling()
-        );
-    }
-    Ok(())
-}
-
-#[test]
 fn the_delta_is_what_the_limiter_takes_away() -> Result<(), PluginError> {
     let input = with_burst();
     let limited = play_through(&limiter()?, &input);

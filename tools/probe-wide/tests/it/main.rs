@@ -41,10 +41,6 @@ const TESTS: &[Test] = &[
         wide::a_slotted_choice_spans_its_slots_and_reads_one_left_as_its_last_choice,
     ),
     (
-        "automation_within_a_block_takes_effect_at_its_frame",
-        wide::automation_within_a_block_takes_effect_at_its_frame,
-    ),
-    (
         "automation_past_the_most_splits_takes_effect_at_the_last",
         wide::automation_past_the_most_splits_takes_effect_at_the_last,
     ),

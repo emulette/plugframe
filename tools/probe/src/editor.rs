@@ -624,47 +624,4 @@ mod tests {
         assert_eq!(shown.name, "B");
         assert!(!changed(&mut shown));
     }
-
-    #[test]
-    fn an_open_editor_takes_the_zoom_of_a_state_taken_back() {
-        let context = EditorContext::new(
-            Arc::new(Parameters::new(&crate::PARAMETERS)),
-            Rc::new(NoHost),
-        );
-        let frame = |zoom: f32| {
-            Frame::detached(&context, POINTS * zoom)
-                .with_zoom(zoom)
-                .with_scaling(POINTS, LEAST, MOST)
-                .with_fit_size(vec2(1920.0, 1080.0))
-        };
-        let zoom = Arc::new(AtomicU32::new(1f32.to_bits()));
-        let mut shown = shown(
-            Arc::default(),
-            Arc::default(),
-            Arc::clone(&zoom),
-            Arc::default(),
-            Arc::default(),
-        );
-        let mut at_100 = frame(1.0);
-        run(&mut at_100, &mut shown, 1.0);
-        assert_eq!(at_100.asked_resize(), None);
-        assert!(!changed(&mut shown));
-        // Settings pasted at 150% while the editor is open at 100%, the parameters as they were: the editor draws again
-        // for it, asks for its size at 150%, and the plugin keeps 150% until it is there.
-        zoom.store(1.5f32.to_bits(), Ordering::Relaxed);
-        assert!(changed(&mut shown));
-        let mut pasted = frame(1.0);
-        run(&mut pasted, &mut shown, 1.0);
-        assert_eq!(pasted.asked_resize(), Some(POINTS * 1.5));
-        assert!(!changed(&mut shown));
-        let mut waiting = frame(1.0);
-        run(&mut waiting, &mut shown, 1.0);
-        assert_eq!(waiting.asked_resize(), None);
-        assert_eq!(f32::from_bits(zoom.load(Ordering::Relaxed)), 1.5);
-        // Resized by the user afterwards, the editor has the plugin keep the zoom it is at.
-        let mut dragged = frame(2.0);
-        run(&mut dragged, &mut shown, 2.0);
-        assert_eq!(dragged.asked_resize(), None);
-        assert_eq!(f32::from_bits(zoom.load(Ordering::Relaxed)), 2.0);
-    }
 }

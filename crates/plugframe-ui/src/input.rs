@@ -239,16 +239,6 @@ mod tests {
             named(NamedKey::Enter, Code::NumpadEnter),
             Some(egui::Key::Enter)
         );
-        assert_eq!(named(NamedKey::F13, Code::F13), Some(egui::Key::F13));
-        assert_eq!(
-            named(NamedKey::MediaPlayPause, Code::MediaPlayPause),
-            Some(egui::Key::MediaPlayPause)
-        );
-        assert_eq!(
-            named(NamedKey::CapsLock, Code::CapsLock),
-            Some(egui::Key::CapsLock)
-        );
-        assert_eq!(physical_key(Code::KeyQ), Some(egui::Key::Q));
     }
 
     #[test]

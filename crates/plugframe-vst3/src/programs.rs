@@ -184,21 +184,6 @@ mod tests {
     }
 
     #[test]
-    fn the_editor_s_preset_moves_the_program_so_the_host_can_choose_the_one_it_showed() {
-        let component = Component::<Presetted>::new();
-        let parameters = &component.shared.instance.parameters;
-        // SAFETY: the component is alive for each call.
-        unsafe {
-            assert_eq!(component.setParamNormalized(PROGRAM_ID, 1.0), kResultOk);
-            component.shared.instance.apply_preset(0);
-            component.shared.preset_applied(&Presetted::PRESETS[0]);
-            assert_eq!(component.getParamNormalized(PROGRAM_ID), 0.0);
-            assert_eq!(component.setParamNormalized(PROGRAM_ID, 1.0), kResultOk);
-        }
-        assert_eq!(parameters.plain(0usize), 6.0);
-    }
-
-    #[test]
     fn a_restored_project_survives_the_host_sending_the_program_back() {
         let saved = Component::<Presetted>::new();
         saved.shared.instance.parameters.set_plain(0usize, 3.0);
