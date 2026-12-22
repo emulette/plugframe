@@ -76,6 +76,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -1628,6 +1629,8 @@ private:
 		Call call;
 		/// Told as a call of the timer's ends.
 		std::condition_variable_any called;
+		/// Told as the main thread found whether the plugin has an editor.
+		std::condition_variable_any editorFound;
 		PF_Unit* owner{ nullptr };
 		PfTimer* timer{ nullptr };
 		/// Set where processing was set up off the main thread, for the timer to tell the host its latency.
@@ -1645,6 +1648,16 @@ private:
 			const std::lock_guard<std::recursive_mutex> held(notices.lock);
 			plugframe_timer_stop(notices.timer);
 			notices.timer = nullptr;
+		}
+
+		static void FindEditor(Notices& notices)
+		{
+			{
+				const std::lock_guard<std::recursive_mutex> held(notices.lock);
+				if (notices.owner)
+					notices.owner->FindEditor();
+			}
+			notices.editorFound.notify_all();
 		}
 
 		/// Whether the unit lives: its destructor clears the owner first. For the plugin's edits, told one by one.
@@ -1731,17 +1744,30 @@ private:
 	}
 
 	/// Whether the plugin has an editor, for the view property. The plugin is asked on the main thread alone, as its
-	/// editor is made there, and its answer kept for a host that asks on another thread; one that asks there before the
-	/// main thread did is told it has one, and a plugin without one leaves the view it opens empty.
+	/// editor is made there. A host that asks first on another thread, as Logic Pro's hosting process does, waits for
+	/// the main thread's answer: Logic goes on waiting for the view of a unit that says it has one and gives none. A
+	/// host whose main thread waits for the asking one meanwhile is told after cPF_EditorWait that there is one, and a
+	/// plugin without one leaves the view it opens empty.
 	bool HasEditor()
 	{
 		if (pthread_main_np() != 0)
+			FindEditor();
+		else if (mHasEditor.load(std::memory_order_relaxed) == cPF_Unknown)
 		{
-			const bool has = plugframe_has_editor(mPlugin);
-			mHasEditor.store(has ? cPF_Yes : cPF_No, std::memory_order_relaxed);
-			return has;
+			OnMain(mNotices, &Notices::FindEditor);
+			std::unique_lock<std::recursive_mutex> held(mNotices->lock);
+			if (!mNotices->editorFound.wait_for(held, cPF_EditorWait, [this] {
+				    return mHasEditor.load(std::memory_order_relaxed) != cPF_Unknown;
+			    }))
+				mHasEditor.store(cPF_Yes, std::memory_order_relaxed);
 		}
 		return mHasEditor.load(std::memory_order_relaxed) != cPF_No;
+	}
+
+	/// Asks the plugin whether it has an editor; on the main thread.
+	void FindEditor()
+	{
+		mHasEditor.store(plugframe_has_editor(mPlugin) ? cPF_Yes : cPF_No, std::memory_order_relaxed);
 	}
 
 	/// 2^32 and 2^63, the first floats past the range of uint32_t and int64_t, which a cast to them takes only below.
@@ -1850,7 +1876,10 @@ private:
 	bool mSendsMIDI{ false };
 	/// The plugin takes notes and MIDI.
 	bool mTakesMIDI{ false };
-	/// What `HasEditor` found on the main thread: cPF_Yes, cPF_No, or cPF_Unknown before it asked.
+	/// How long `HasEditor` waits for the main thread: far past the answer in Logic Pro's hosting process, which takes
+	/// less than a millisecond, and short enough for a host whose main thread waits meanwhile.
+	static constexpr std::chrono::seconds cPF_EditorWait{ 1 };
+	/// What `HasEditor` answers: cPF_Yes, cPF_No, or cPF_Unknown before the plugin was asked.
 	static constexpr int cPF_Unknown = -1;
 	static constexpr int cPF_No = 0;
 	static constexpr int cPF_Yes = 1;

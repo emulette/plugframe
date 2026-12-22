@@ -16,6 +16,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - VST3: automation takes effect at its frame while the transport plays, whenever the host tells the plugin's controller the same values, where a value could be heard before its frame or an earlier one come back for part of a block.
+- AU: a plugin without an editor shows Logic Pro's own controls again, where its window stayed empty since 0.3.6.
 - AAX: a gain reduction that is not a number shows as none on Pro Tools' gain reduction meter, as the plugin's other meters show one, where the meter was given NaN.
 
 ## [0.3.6] - 2026-12-21

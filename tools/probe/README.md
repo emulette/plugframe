@@ -205,6 +205,7 @@ Logic Pro (AU):
 - The preset menu lists Quiet and Look ahead, and choosing one sets the parameters.
 - The panel's beats and bar follow the playhead.
 - Value text: the generic view shows the gain as "-6.0 dB" and the frequency in Hz, the unit once.
+- No editor: the window of the instrument and MIDI probes, which have none, shows Logic's own controls.
 - Tail: with Echo on, the sound a bounce renders (Bounce in Place, Include Audio Tail) ends 50 ms later.
 - Latency change: change the lookahead during playback; the log shows the processing set up with the new latency at
   once.
