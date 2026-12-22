@@ -1,10 +1,16 @@
 //! The plugin factory the host gets from the bundle: the plugin's class, whose class info it gives in UTF-16 too, and
 //! after it, for a plugin that takes the place of older classes, the class that lists them.
 
+#[cfg(target_os = "linux")]
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::marker::PhantomData;
 
 use plugframe::panics;
+#[cfg(target_os = "linux")]
+use vst3::ComPtr;
+#[cfg(target_os = "linux")]
+use vst3::Steinberg::Linux::IRunLoop;
 use vst3::Steinberg::{
     FIDString, FUnknown, IPluginFactory2Trait, IPluginFactory3, IPluginFactory3Trait,
     IPluginFactoryTrait, PClassInfo, PClassInfo_, PClassInfo2, PClassInfoW, PFactoryInfo,
@@ -16,6 +22,8 @@ use crate::Vst3Plugin;
 use crate::component::Component;
 use crate::enums;
 use crate::replaced::Compatibility;
+#[cfg(target_os = "linux")]
+use crate::run_loop;
 use crate::strings;
 
 const CATEGORY: &str = "Audio Module Class";
@@ -23,11 +31,20 @@ const CATEGORY: &str = "Audio Module Class";
 const COMPATIBILITY_CATEGORY: &str = "Plugin Compatibility Class";
 const SDK_VERSION: &str = "VST 3.8.0";
 
-pub(crate) struct Factory<P>(PhantomData<fn() -> P>);
+pub(crate) struct Factory<P> {
+    plugin: PhantomData<fn() -> P>,
+    /// The run loop of the context the host set, for the instances made after; on the host's UI thread alone.
+    #[cfg(target_os = "linux")]
+    run_loop: RefCell<Option<ComPtr<IRunLoop>>>,
+}
 
 impl<P: Vst3Plugin> Factory<P> {
     pub(crate) fn new() -> Self {
-        Self(PhantomData)
+        Self {
+            plugin: PhantomData,
+            #[cfg(target_os = "linux")]
+            run_loop: RefCell::new(None),
+        }
     }
 }
 
@@ -119,7 +136,10 @@ impl<P: Vst3Plugin> IPluginFactoryTrait for Factory<P> {
             // SAFETY: a class id is 16 bytes, checked not null above.
             let cid = unsafe { *cid.cast::<TUID>() };
             let instance = if cid == class_id::<P>() {
-                ComWrapper::new(Component::<P>::new()).to_com_ptr::<FUnknown>()
+                let component = Component::<P>::new();
+                #[cfg(target_os = "linux")]
+                component.set_run_loop(self.run_loop.borrow().clone());
+                ComWrapper::new(component).to_com_ptr::<FUnknown>()
             } else if !P::REPLACES.is_empty() && cid == Compatibility::<P>::class_id() {
                 ComWrapper::new(Compatibility::<P>::new()).to_com_ptr::<FUnknown>()
             } else {
@@ -181,8 +201,22 @@ impl<P: Vst3Plugin> IPluginFactory3Trait for Factory<P> {
         })
     }
 
-    /// The factory keeps no host context: each instance takes its own as the host initializes it.
-    unsafe fn setHostContext(&self, _context: *mut FUnknown) -> tresult {
+    /// The factory keeps nothing of the host's context but its run loop, on Linux: each instance takes a context of
+    /// its own as the host initializes it.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(unused_variables, reason = "only Linux hosts give a run loop")
+    )]
+    unsafe fn setHostContext(&self, context: *mut FUnknown) -> tresult {
+        #[cfg(target_os = "linux")]
+        return panics::caught(kInternalError, || {
+            // SAFETY: the host passes its live context, or null.
+            let run_loop = unsafe { run_loop::given(context) };
+            // The one before is released once the factory is no longer borrowed, as its release calls the host.
+            let _before = self.run_loop.replace(run_loop);
+            kResultOk
+        });
+        #[cfg(not(target_os = "linux"))]
         kResultOk
     }
 }

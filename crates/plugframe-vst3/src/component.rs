@@ -14,10 +14,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plugframe::panics;
-use plugframe::wrapper::{
-    Active, AudioSlot, Instance, MAX_AUX, MainTimer, NOTICE_PERIOD, Restored, Shape,
-};
+#[cfg(not(target_os = "linux"))]
+use plugframe::wrapper::MainTimer as NoticesTimer;
+use plugframe::wrapper::{Active, AudioSlot, Instance, MAX_AUX, NOTICE_PERIOD, Restored, Shape};
 use plugframe::{AuxBus, Host, HostEdits, Layout, Notice, Plugin};
+#[cfg(target_os = "linux")]
+use vst3::Steinberg::Linux::IRunLoop;
 use vst3::Steinberg::Vst::ChannelContext::IInfoListener;
 use vst3::Steinberg::Vst::RestartFlags_::{
     kLatencyChanged, kParamTitlesChanged, kParamValuesChanged,
@@ -43,6 +45,8 @@ use crate::events::Incoming;
 use crate::midi;
 use crate::programs;
 use crate::replaced;
+#[cfg(target_os = "linux")]
+use crate::run_loop::{self, Timer as NoticesTimer};
 use crate::stream;
 use crate::strings;
 
@@ -133,7 +137,11 @@ pub(crate) struct Component<P: Vst3Plugin> {
     #[cfg(not(target_os = "linux"))]
     pub(crate) editor: RefCell<Option<std::rc::Rc<plugframe::wrapper::KeptEditor>>>,
     /// What tells the host the plugin's notices, on its UI thread, from `initialize` to `terminate`.
-    notices: RefCell<Option<MainTimer>>,
+    notices: RefCell<Option<NoticesTimer>>,
+    /// The run loop of the context the host set on the factory, for a host that gives none as it initializes the
+    /// component; on its UI thread alone.
+    #[cfg(target_os = "linux")]
+    run_loop: RefCell<Option<ComPtr<IRunLoop>>>,
 }
 
 /// Every interface the class has, those for notes and MIDI last.
@@ -220,7 +228,15 @@ impl<P: Vst3Plugin> Component<P> {
             #[cfg(not(target_os = "linux"))]
             editor: RefCell::new(None),
             notices: RefCell::new(None),
+            #[cfg(target_os = "linux")]
+            run_loop: RefCell::new(None),
         }
+    }
+
+    /// Takes the run loop of the context the host set on the factory, before the host initializes the component.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn set_run_loop(&self, run_loop: Option<ComPtr<IRunLoop>>) {
+        *self.run_loop.borrow_mut() = run_loop;
     }
 }
 
@@ -531,6 +547,10 @@ impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
     /// On the host's UI thread, as the SDK calls it.
     unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {
         panics::caught(kInternalError, || {
+            #[cfg(target_os = "linux")]
+            // SAFETY: as below.
+            let run_loop =
+                unsafe { run_loop::given(context) }.or_else(|| self.run_loop.borrow().clone());
             // SAFETY: the host passes its live context, or null.
             if let Some(context) = unsafe { ComRef::from_raw(context) }
                 && let Some(application) = context.cast::<IHostApplication>()
@@ -545,9 +565,19 @@ impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
                 }
             }
             let shared = Arc::clone(&self.shared);
-            let timer = MainTimer::start(NOTICE_PERIOD, Box::new(move || shared.tell_notices()));
+            let tick = Box::new(move || shared.tell_notices());
+            #[cfg(not(target_os = "linux"))]
+            let timer = NoticesTimer::start(NOTICE_PERIOD, tick);
+            #[cfg(target_os = "linux")]
+            let timer =
+                run_loop.and_then(|run_loop| NoticesTimer::start(run_loop, NOTICE_PERIOD, tick));
             if timer.is_none() {
+                #[cfg(not(target_os = "linux"))]
                 log::warn!("the system made no timer: the host is not told the plugin's notices");
+                #[cfg(target_os = "linux")]
+                log::warn!(
+                    "the host gave no run loop that takes a timer: it is not told the plugin's notices"
+                );
             }
             *self.notices.borrow_mut() = timer;
             kResultOk

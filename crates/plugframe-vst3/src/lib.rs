@@ -40,6 +40,8 @@ mod parameters;
 mod processor;
 mod programs;
 mod replaced;
+#[cfg(target_os = "linux")]
+mod run_loop;
 mod stream;
 mod strings;
 mod track;
