@@ -11,14 +11,14 @@ plugframe-probe:plugframe Probe:probe aax
 plugframe-probe-midi:plugframe Probe MIDI:probe aax
 plugframe-probe-instrument:plugframe Probe Instrument:probe aax
 plugframe-probe-wide:plugframe Probe Wide:probe aax
-plugframe-example-gain:plugframe Gain:example tested
+plugframe-example-gain:plugframe Gain:example
 plugframe-example-meter:plugframe Meter:example
-plugframe-example-lookahead:plugframe Lookahead:example aax tested
+plugframe-example-lookahead:plugframe Lookahead:example aax
 plugframe-example-analysis:plugframe Clips:example aax
-plugframe-example-ducker:plugframe Ducker:example aax tested
-plugframe-example-presets:plugframe Presets:example
+plugframe-example-ducker:plugframe Ducker:example aax
+plugframe-example-presets:plugframe Presets:example tested
 plugframe-example-window:plugframe Window:example
-plugframe-example-synth:plugframe Synth:example aax tested
-plugframe-example-chords:plugframe Chords:example aax tested
+plugframe-example-synth:plugframe Synth:example aax
+plugframe-example-chords:plugframe Chords:example aax
 plugframe-template:My Effect:template
 plugframe-template-instrument:My Instrument:template

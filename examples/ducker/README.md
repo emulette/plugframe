@@ -6,7 +6,7 @@ that input: asking for it, reading it beside the main input, a key that is not t
 same key in a processing AudioSuite plugin in Pro Tools. It assumes you read [the gain's how-to](../gain/README.md) and
 does not repeat it.
 
-Code: [`src/lib.rs`](src/lib.rs). Manifest: [`Cargo.toml`](Cargo.toml). Tests: [`tests/it`](tests/it) (the bundles).
+Code: [`src/lib.rs`](src/lib.rs). Manifest: [`Cargo.toml`](Cargo.toml). Tests: [`tests/key.rs`](tests/key.rs).
 
 ## 1. Asking for a key
 

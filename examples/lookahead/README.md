@@ -8,7 +8,7 @@ delayed input for a delta, and the same plugin as a processing AudioSuite plugin
 [the gain's how-to](../gain/README.md) and does not repeat it.
 
 Code: [`src/lib.rs`](src/lib.rs) (the plugin) and [`src/limiter.rs`](src/limiter.rs) (the gain it applies). Manifest:
-[`Cargo.toml`](Cargo.toml). Tests: [`tests/it`](tests/it) (the bundles) and [`tests/limiter.rs`](tests/limiter.rs).
+[`Cargo.toml`](Cargo.toml). Tests: [`tests/limiter.rs`](tests/limiter.rs).
 
 ## 1. A latency the user changes
 

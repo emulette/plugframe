@@ -1,5 +1,5 @@
-//! What the bundles do not show: the keys MIDI has not, the notes' ids, the notes an expression reaches, a note off the
-//! processor did not see the start of, and the bypass.
+//! The notes a key plays and ends, the keys MIDI has not, the notes' ids, the notes an expression reaches, a note off the
+//! processor did not see the start of, the events that pass on, and the bypass.
 
 use plugframe::testing::TestHost;
 use plugframe::{
@@ -156,5 +156,24 @@ fn bypassed_the_host_s_notes_pass_on_as_they_came() -> Result<(), PluginError> {
     host.parameters().set_value(BYPASS, true);
     let sent = process(&host, &[Event::new(0, on(60)), Event::new(9, off(60))]);
     assert_eq!(sent, [(0, on(60)), (9, off(60))]);
+    Ok(())
+}
+
+#[test]
+fn other_events_pass_on_as_they_came() -> Result<(), PluginError> {
+    let host = chords()?;
+    let events = [
+        Event::new(
+            0,
+            Message::ControlChange {
+                channel: 0,
+                controller: 1,
+                value: 0.5,
+            },
+        ),
+        Event::new(20, Message::SysEx(&[0xF0, 0x7D, 0x01, 0xF7])),
+    ];
+    let mut sent = host.process_events(BLOCK, &mut [], None, &events, Transport::default());
+    assert!(sent.events().iter().eq(events));
     Ok(())
 }

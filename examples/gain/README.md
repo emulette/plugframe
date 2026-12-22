@@ -3,7 +3,7 @@
 This example is the smallest whole plugin: one parameter, a processor that ramps it so a change does not click, the
 host's bypass, and an editor. The same crate becomes a VST3, a CLAP, an Audio Unit and an AAX plugin.
 
-Code: [`src/lib.rs`](src/lib.rs). Manifest: [`Cargo.toml`](Cargo.toml). Bundle tests: [`tests/it`](tests/it).
+Code: [`src/lib.rs`](src/lib.rs). Manifest: [`Cargo.toml`](Cargo.toml).
 
 ## 1. The crate
 

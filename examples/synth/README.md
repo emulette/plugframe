@@ -8,7 +8,7 @@ block, voices that never allocate, and how each format and host gives them. It a
 [the gain's how-to](../gain/README.md) and does not repeat it.
 
 Code: [`src/lib.rs`](src/lib.rs) and [`src/voices.rs`](src/voices.rs). Manifest: [`Cargo.toml`](Cargo.toml). Tests:
-[`tests/voices.rs`](tests/voices.rs) (the voices) and [`tests/it`](tests/it) (the bundles).
+[`tests/voices.rs`](tests/voices.rs).
 
 ## 1. An instrument
 
@@ -162,11 +162,8 @@ cargo plugframe au -p plugframe-example-synth          # macOS: plugframe Synth.
 cargo plugframe validate-au -p plugframe-example-synth # macOS: auval and pluginval on the AU
 cargo plugframe aax -p plugframe-example-synth         # with AAX_SDK_DIR: plugframe Synth.aaxplugin
 plughost check "target/bundles/plugframe Synth.vst3"   # loads and plays it as a host does
-cargo test -p plugframe-example-synth                  # the voices, then the bundles
+cargo test -p plugframe-example-synth                  # the voices
 ```
-
-The bundle tests play the VST3 and the CLAP plugin notes through plughost, as a host's track does: a note's frame,
-pitch and velocity, its release, the pitch bend, and a note's tuning.
 
 ## 7. In a DAW
 

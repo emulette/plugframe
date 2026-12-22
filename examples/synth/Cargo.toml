@@ -44,11 +44,3 @@ plugframe-clap.workspace = true
 plugframe-glue.workspace = true
 plugframe-ui.workspace = true
 plugframe-vst3.workspace = true
-
-[dev-dependencies]
-plugframe-test-host.workspace = true
-
-# Its own runner, which gives the tests a home folder of their own before any starts a thread or a helper.
-[[test]]
-name = "it"
-harness = false

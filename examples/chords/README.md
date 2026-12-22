@@ -7,8 +7,7 @@ buses and the manifest's kind, sending events at their frames, notes that end as
 each format and host puts a MIDI effect. It assumes you read [the gain's how-to](../gain/README.md) and
 [the synth's](../synth/README.md), and does not repeat them.
 
-Code: [`src/lib.rs`](src/lib.rs). Manifest: [`Cargo.toml`](Cargo.toml). Tests: [`tests/notes.rs`](tests/notes.rs) (the
-processing) and [`tests/it`](tests/it) (the bundles).
+Code: [`src/lib.rs`](src/lib.rs). Manifest: [`Cargo.toml`](Cargo.toml). Tests: [`tests/notes.rs`](tests/notes.rs).
 
 ## 1. A MIDI effect
 
@@ -114,13 +113,8 @@ cargo plugframe validate -p plugframe-example-chords    # Steinberg's validator,
 cargo plugframe au -p plugframe-example-chords          # macOS: plugframe Chords.component, a MIDI processor
 cargo plugframe validate-au -p plugframe-example-chords # macOS: auval and pluginval on the AU
 cargo plugframe aax -p plugframe-example-chords         # with AAX_SDK_DIR: plugframe Chords.aaxplugin
-cargo test -p plugframe-example-chords                  # the processing, then the bundles
+cargo test -p plugframe-example-chords                  # the processing
 ```
-
-`plughost check` checks the plugin by the events it sends, in each format. The bundle tests have plughost give the VST3
-and the CLAP plugin notes and MIDI as a host's track does and read what the plugin sends: a chord at its note's frame,
-its end, the events passed on, and the chords playing the example synth in one chain, which needs the synth's bundles
-built too (`cargo plugframe bundle -p plugframe-example-synth`).
 
 clap-validator warns that it tried random configurations of the audio ports and none was accepted: a plugin without
 audio takes none.

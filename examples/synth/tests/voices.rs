@@ -1,4 +1,4 @@
-//! What the bundles do not show: the voices a note takes, which notes a note off and an expression name, the notes MIDI's
+//! The voices a note takes, its level, pitch and release, which notes a note off and an expression name, the notes MIDI's
 //! "all notes off" ends, and a mono output.
 
 use plugframe::testing::TestHost;
@@ -6,7 +6,7 @@ use plugframe::{
     Buses, Event, Expression, Layout, Message, Note, NoteExpression, PluginError, ProcessMode,
     Transport,
 };
-use plugframe_example_synth::{ATTACK, RELEASE, Synth, VOICES, WAVEFORM};
+use plugframe_example_synth::{ATTACK, BEND_RANGE, RELEASE, Synth, VOICES, WAVEFORM};
 
 const SAMPLE_RATE: f64 = 48_000.0;
 const MAX_FRAMES: usize = 1_024;
@@ -49,6 +49,67 @@ fn note_on(offset: usize, key: u8) -> Event<'static> {
 
 fn note_off(offset: usize, key: u8) -> Event<'static> {
     Event::new(offset, Message::NoteOff(Note::new(0, key, 0.0)))
+}
+
+/// The highest magnitude in `samples`.
+fn peak(samples: &[f32]) -> f32 {
+    samples
+        .iter()
+        .fold(0.0, |peak, sample| peak.max(sample.abs()))
+}
+
+#[test]
+fn a_note_s_velocity_sets_its_level() -> Result<(), PluginError> {
+    let level = |velocity| -> Result<f32, PluginError> {
+        let host = synth()?;
+        let note = Message::NoteOn(Note::new(0, 69, velocity));
+        play(&host, &[Event::new(0, note)]);
+        Ok(peak(&play(&host, &[]).0))
+    };
+    let ratio = level(0.5)? / level(1.0)?;
+    assert!((ratio - 0.5).abs() < 0.01, "{ratio} is not half");
+    Ok(())
+}
+
+#[test]
+fn a_note_ends_through_its_release() -> Result<(), PluginError> {
+    let host = synth()?;
+    // 10 ms, 480 frames.
+    host.parameters().set_value(RELEASE, 10.0);
+    // A 3 kHz sine, 16 frames a cycle, so that a few cycles show the level where they are.
+    play(&host, &[note_on(0, 102)]);
+    let held = peak(&play(&host, &[]).0);
+    let (left, _) = play(&host, &[note_off(100, 102)]);
+    let releasing = peak(&left[340 - 16..340 + 16]);
+    assert!(
+        (releasing / held - 0.5).abs() < 0.05,
+        "half way through its release, {releasing} is not half of {held}"
+    );
+    assert!(silent(&left[100 + 480 + 1..]), "silent after its release");
+    Ok(())
+}
+
+#[test]
+fn the_pitch_bend_tunes_the_channel_s_notes() -> Result<(), PluginError> {
+    let host = synth()?;
+    host.parameters().set_value(BEND_RANGE, 2);
+    let bend = Message::PitchBend {
+        channel: 0,
+        value: 0.5,
+    };
+    play(&host, &[Event::new(0, bend), note_on(0, 69)]);
+    // Half the range of 2 up plays what the key a semitone up does.
+    let bent = play(&host, &[]);
+    let host = synth()?;
+    play(&host, &[note_on(0, 70)]);
+    let expected = play(&host, &[]);
+    assert!(
+        bent.0
+            .iter()
+            .zip(&expected.0)
+            .all(|(bent, expected)| (bent - expected).abs() < 1e-3)
+    );
+    Ok(())
 }
 
 #[test]
