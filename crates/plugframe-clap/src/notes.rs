@@ -479,7 +479,6 @@ mod tests {
     use plugframe::EventBuffer as Room;
 
     use super::*;
-    use crate::errors::TEST_PANICS;
     use crate::testing::{Arpeggiator, Effect, Synth, Vocoder, with_main_thread};
 
     fn pckn(channel: i16, key: i16, id: i32) -> Pckn {
@@ -780,14 +779,14 @@ mod tests {
             Some(Some(CoreEventSpace::ParamValue(_)))
         ));
         let Some(Some(CoreEventSpace::NoteOn(on))) = events.next() else {
-            panic!("{TEST_PANICS}");
+            panic!("the test panics");
         };
         assert_eq!(
             (on.pckn(), on.velocity()),
             (Pckn::new(0u16, 0u16, 60u16, 3u32), 1.0)
         );
         let Some(Some(CoreEventSpace::NoteExpression(change))) = events.next() else {
-            panic!("{TEST_PANICS}");
+            panic!("the test panics");
         };
         assert_eq!(
             (change.pckn(), change.expression_type(), change.value()),
@@ -799,16 +798,16 @@ mod tests {
         );
         for expected in [[0xB1, 7, 127], [0xC1, 5, 0], [0xD1, 127, 0]] {
             let Some(Some(CoreEventSpace::Midi(midi))) = events.next() else {
-                panic!("{TEST_PANICS}");
+                panic!("the test panics");
             };
             assert_eq!((midi.port_index(), midi.data()), (NOTE_PORT, expected));
         }
         let Some(Some(CoreEventSpace::NoteOff(off))) = events.next() else {
-            panic!("{TEST_PANICS}");
+            panic!("the test panics");
         };
         assert_eq!(off.pckn(), Pckn::new(0u16, 0u16, 60u16, Match::All));
         let Some(Some(CoreEventSpace::MidiSysEx(bytes))) = events.next() else {
-            panic!("{TEST_PANICS}");
+            panic!("the test panics");
         };
         // SAFETY: the bytes are `room`'s, which outlasts the read.
         assert_eq!(unsafe { bytes.data() }, sysex);
@@ -821,7 +820,7 @@ mod tests {
                 (0..PluginNotePortsImpl::count(main_thread, is_input))
                     .map(|index| {
                         let port = note_port(P::MIDI_INPUT, P::MIDI_OUTPUT, is_input, index)
-                            .expect(TEST_PANICS);
+                            .expect("the test panics");
                         assert_eq!(
                             port.supported_dialects,
                             NoteDialects::CLAP | NoteDialects::MIDI
@@ -848,7 +847,7 @@ mod tests {
         );
         assert!(note_port(true, false, true, 1).is_none());
         with_main_thread::<Synth, _>(|main_thread| {
-            let voices = PluginVoiceInfoImpl::get(main_thread).expect(TEST_PANICS);
+            let voices = PluginVoiceInfoImpl::get(main_thread).expect("the test panics");
             assert_eq!(
                 (voices.voice_count, voices.voice_capacity, voices.flags),
                 (16, 16, VoiceInfoFlags::empty())

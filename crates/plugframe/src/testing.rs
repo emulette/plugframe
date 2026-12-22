@@ -50,7 +50,6 @@ use std::ops::Range;
 use crate::block::{Block, Transport};
 use crate::bypass::{Bypassable, spans};
 use crate::editor::{EditorContext, HostEdits, NoHost};
-use crate::errors;
 use crate::event::{Event, EventBuffer, Events};
 use crate::host::Host;
 use crate::layout::{Buses, Layout};
@@ -223,8 +222,7 @@ impl<P: Plugin> TestHost<P> {
     pub fn with_layout(self, layout: Layout) -> Self {
         assert!(
             self.instance.set_layout(layout),
-            "{}: {layout:?}",
-            errors::LAYOUT_REFUSED
+            "the plugin does not take the layout the same in and out, not one of its BUSES, or of its LAYOUTS where it lists none: {layout:?}"
         );
         self
     }
@@ -239,8 +237,7 @@ impl<P: Plugin> TestHost<P> {
     pub fn with_buses(self, buses: Buses) -> Self {
         assert!(
             self.instance.set_buses(buses),
-            "{}: {buses:?}",
-            errors::BUSES_REFUSED
+            "the plugin does not take the pair of buses, not one of its BUSES, or of its LAYOUTS where it lists none: {buses:?}"
         );
         self
     }
@@ -255,8 +252,7 @@ impl<P: Plugin> TestHost<P> {
     pub fn with_key(self, key: Layout) -> Self {
         assert!(
             self.instance.set_key(key),
-            "{}: {key:?}",
-            errors::KEY_LAYOUT_REFUSED
+            "the plugin does not take the key layout: it has no key input, or the layout is neither mono, stereo nor one of its LAYOUTS, or of its BUSES' inputs and outputs where it lists them: {key:?}"
         );
         self
     }
@@ -422,8 +418,7 @@ impl<P: Plugin> TestHost<P> {
         for &event in events {
             assert!(
                 active.push_event(event) || !P::MIDI_INPUT,
-                "{}",
-                errors::EVENTS_OVERFLOW
+                "a block's events do not fit in its room: at most MAX_BLOCK_EVENTS events and MAX_BLOCK_SYSEX bytes of system exclusive data"
             );
         }
         process_in_spans(
@@ -897,7 +892,7 @@ mod tests {
         fn set_role(&self, role: Role) {
             self.roles
                 .lock()
-                .expect(crate::errors::TEST_LOCK)
+                .expect("no test thread panicked while holding the lock")
                 .push(role);
         }
     }
@@ -1029,7 +1024,7 @@ mod tests {
             host.plugin()
                 .roles
                 .lock()
-                .expect(crate::errors::TEST_LOCK)
+                .expect("no test thread panicked while holding the lock")
                 .as_slice(),
             [Role::AudioSuite]
         );
@@ -1274,7 +1269,7 @@ mod tests {
         }
 
         fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
-            Err(crate::errors::TEST_STATE_REFUSED.into())
+            Err("the test plugin takes back no state of its own".into())
         }
     }
 
@@ -1408,16 +1403,11 @@ mod tests {
                 .edits_before_initial_values
                 .load(Ordering::Relaxed)
         );
-        let edits = host
-            .plugin()
-            .edits
-            .get()
-            .cloned()
-            .expect(errors::TEST_PANICS);
+        let edits = host.plugin().edits.get().cloned().expect("the test panics");
         let remote = edits.clone();
         std::thread::spawn(move || remote.edit(GAIN, 0.5))
             .join()
-            .expect(errors::TEST_PANICS);
+            .expect("the test panics");
         assert_eq!(host.parameters().value(GAIN), 0.5, "at once");
         assert!(recording.take().is_empty(), "the host is told later");
         host.tell_edits();
@@ -1487,12 +1477,15 @@ mod tests {
         }
 
         fn save(&self, _kind: StateKind) -> Vec<u8> {
-            self.saving.lock().expect(errors::TEST_LOCK).clone()
+            self.saving
+                .lock()
+                .expect("no test thread panicked while holding the lock")
+                .clone()
         }
 
         fn check_state(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
             if bytes.starts_with(b"newer") {
-                return Err(errors::TEST_STATE_NEWER.into());
+                return Err("the test plugin takes back no newer version's state".into());
             }
             Ok(())
         }
@@ -1504,7 +1497,7 @@ mod tests {
                 .map_or(f64::NAN, |parameters| parameters.value(GAIN));
             self.restored
                 .lock()
-                .expect(errors::TEST_LOCK)
+                .expect("no test thread panicked while holding the lock")
                 .push((bytes.to_vec(), kind, gain));
             if bytes == b"kick"
                 && let Some(parameters) = self.parameters.get()
@@ -1532,7 +1525,13 @@ mod tests {
     }
 
     fn restored(host: &TestHost<Sampled>) -> Vec<(Vec<u8>, StateKind, f64)> {
-        std::mem::take(&mut *host.plugin().restored.lock().expect(errors::TEST_LOCK))
+        std::mem::take(
+            &mut *host
+                .plugin()
+                .restored
+                .lock()
+                .expect("no test thread panicked while holding the lock"),
+        )
     }
 
     #[test]
@@ -1592,9 +1591,17 @@ mod tests {
         let recording = Rc::new(RecordingHost::default());
         let saved = sampled(&recording);
         saved.parameters().set_value(GAIN, 0.25);
-        *saved.plugin().saving.lock().expect(errors::TEST_LOCK) = b"newer".to_vec();
+        *saved
+            .plugin()
+            .saving
+            .lock()
+            .expect("no test thread panicked while holding the lock") = b"newer".to_vec();
         let newer = saved.save(StateKind::Project);
-        *saved.plugin().saving.lock().expect(errors::TEST_LOCK) = b"mine".to_vec();
+        *saved
+            .plugin()
+            .saving
+            .lock()
+            .expect("no test thread panicked while holding the lock") = b"mine".to_vec();
         let mine = saved.save(StateKind::Project);
         let host = sampled(&recording);
         assert!(host.restore(&newer, StateKind::Project).is_err());
@@ -1643,7 +1650,10 @@ mod tests {
         }
 
         fn save(&self, _kind: StateKind) -> Vec<u8> {
-            self.saving.lock().expect(errors::TEST_LOCK).clone()
+            self.saving
+                .lock()
+                .expect("no test thread panicked while holding the lock")
+                .clone()
         }
 
         fn migrate(
@@ -1653,7 +1663,7 @@ mod tests {
             _kind: StateKind,
         ) -> Result<Vec<u8>, PluginError> {
             if bytes == b"broken" {
-                return Err(errors::TEST_STATE_NOT_MIGRATED.into());
+                return Err("the test plugin takes no broken state to its version".into());
             }
             Ok([format!("from {from}: ").as_bytes(), bytes].concat())
         }
@@ -1662,14 +1672,14 @@ mod tests {
             if bytes.starts_with(b"from ") || bytes == format!("v{V}").as_bytes() {
                 Ok(())
             } else {
-                Err(errors::TEST_STATE_NOT_MIGRATED.into())
+                Err("the test plugin takes no broken state to its version".into())
             }
         }
 
         fn restore(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
             self.restored
                 .lock()
-                .expect(errors::TEST_LOCK)
+                .expect("no test thread panicked while holding the lock")
                 .push(bytes.to_vec());
             Ok(())
         }
@@ -1688,11 +1698,19 @@ mod tests {
         assert_eq!(host.parameters().value(GAIN), 0.25);
         assert!(host.restore(&first, StateKind::Preset).is_ok());
         assert_eq!(
-            *host.plugin().restored.lock().expect(errors::TEST_LOCK),
+            *host
+                .plugin()
+                .restored
+                .lock()
+                .expect("no test thread panicked while holding the lock"),
             [b"from 0: v0".to_vec(), b"from 1: v1".to_vec()]
         );
         assert!(!host.state_matches(&first, StateKind::Project));
-        *host.plugin().saving.lock().expect(errors::TEST_LOCK) = b"from 1: v1".to_vec();
+        *host
+            .plugin()
+            .saving
+            .lock()
+            .expect("no test thread panicked while holding the lock") = b"from 1: v1".to_vec();
         assert!(
             host.state_matches(&first, StateKind::Project),
             "the migrated bytes are compared"
@@ -1713,7 +1731,11 @@ mod tests {
             1.0,
             "the parameters are left alone"
         );
-        *unversioned.plugin().saving.lock().expect(errors::TEST_LOCK) = b"broken".to_vec();
+        *unversioned
+            .plugin()
+            .saving
+            .lock()
+            .expect("no test thread panicked while holding the lock") = b"broken".to_vec();
         let broken = unversioned.save(StateKind::Project);
         assert!(matches!(
             host.take_back(&broken, StateKind::Project),
@@ -1724,7 +1746,7 @@ mod tests {
             host.plugin()
                 .restored
                 .lock()
-                .expect(errors::TEST_LOCK)
+                .expect("no test thread panicked while holding the lock")
                 .len(),
             2
         );
@@ -1770,7 +1792,7 @@ mod tests {
             _parameters: &Parameters,
         ) -> Result<Marked, PluginError> {
             if (setup.layout, setup.key) == (Layout::Surround916, Some(Layout::Surround51)) {
-                return Err(errors::TEST_LAYOUT_REFUSED.into());
+                return Err("the test plugin has no processor for the layout".into());
             }
             Ok(Marked)
         }
@@ -2046,7 +2068,11 @@ mod tests {
         host.set_mode(ProcessMode::Offline);
         host.process(&mut [&mut samples], Transport::default());
         assert_eq!(
-            *host.plugin().modes.lock().expect(errors::TEST_LOCK),
+            *host
+                .plugin()
+                .modes
+                .lock()
+                .expect("no test thread panicked while holding the lock"),
             [ProcessMode::Realtime, ProcessMode::Offline]
         );
         assert_eq!(

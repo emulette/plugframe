@@ -41,7 +41,7 @@ pub(crate) fn validate(package: &Package, plugin: &Path) -> Result<(), String> {
         pluginval
             .args(["--strictness-level", STRICTNESS, "--validate"])
             .arg(plugin),
-        errors::PLUGINVAL_FAILED,
+        "the plugin failed pluginval",
     )
 }
 
@@ -80,7 +80,9 @@ fn fetch(package: &Package) -> Result<PathBuf, String> {
         .collect();
     if digest != ARCHIVE_SHA256 {
         written(fs::remove_file(&archive))?;
-        return Err(format!("{}: {digest}", errors::PLUGINVAL_ARCHIVE_DIFFERS));
+        return Err(format!(
+            "the pluginval archive downloaded is not the one plugframe checked; its SHA-256 is: {digest}"
+        ));
     }
     command::run(&mut unzip(&archive, &folder), errors::PLUGINVAL_NOT_FETCHED)?;
     written(fs::remove_file(&archive))?;

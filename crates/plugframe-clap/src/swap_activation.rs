@@ -69,7 +69,6 @@ mod tests {
     use clap_sys::plugin::clap_plugin;
 
     use super::{SWAP_ACTIVATION, SwapActivationTable};
-    use crate::errors::TEST_PANICS;
     use crate::testing::{BARE_HOST, Late, with_initialized};
 
     static CHANGES: AtomicUsize = AtomicUsize::new(0);
@@ -116,19 +115,21 @@ mod tests {
             unsafe {
                 let raw: &clap_plugin = &*plugin;
                 if swap {
-                    let table =
-                        raw.get_extension.expect(TEST_PANICS)(plugin, SWAP_ACTIVATION.as_ptr())
-                            .cast::<SwapActivationTable>()
-                            .as_ref()
-                            .expect(TEST_PANICS);
-                    table.mark.expect(TEST_PANICS)(plugin);
+                    let table = raw.get_extension.expect("the test panics")(
+                        plugin,
+                        SWAP_ACTIVATION.as_ptr(),
+                    )
+                    .cast::<SwapActivationTable>()
+                    .as_ref()
+                    .expect("the test panics");
+                    table.mark.expect("the test panics")(plugin);
                 }
                 rates
                     .iter()
                     .map(|&rate| {
                         let before = CHANGES.load(Ordering::Relaxed);
-                        assert!(raw.activate.expect(TEST_PANICS)(plugin, rate, 1, 64));
-                        raw.deactivate.expect(TEST_PANICS)(plugin);
+                        assert!(raw.activate.expect("the test panics")(plugin, rate, 1, 64));
+                        raw.deactivate.expect("the test panics")(plugin);
                         CHANGES.load(Ordering::Relaxed) - before
                     })
                     .collect()

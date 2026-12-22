@@ -27,7 +27,6 @@ use plugframe::{
 };
 
 use crate::ClapPlugin;
-use crate::errors::TEST_PANICS;
 use crate::plugin::{Clap, MainThread};
 use crate::processor::AudioProcessor;
 
@@ -112,7 +111,7 @@ impl Processor for Recording {
             events: heard,
             transport: *block.transport(),
         };
-        self.0.lock().expect(TEST_PANICS).push(part);
+        self.0.lock().expect("the test panics").push(part);
     }
 
     fn reset(&mut self) {}
@@ -154,7 +153,7 @@ impl Plugin for Remote {
 
     fn check_state(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
         if bytes == b"newer" {
-            return Err(TEST_PANICS.into());
+            return Err("the test panics".into());
         }
         Ok(())
     }
@@ -236,7 +235,7 @@ macro_rules! shaped {
 
         impl Recorded for $name {
             fn parts(&self) -> Vec<Part> {
-                self.0.lock().expect(TEST_PANICS).clone()
+                self.0.lock().expect("the test panics").clone()
             }
         }
     };
@@ -341,11 +340,11 @@ pub(crate) fn with_main_thread<P: ClapPlugin, R>(test: impl FnOnce(&MainThread<'
     let raw = NonNull::from(&HOST);
     // SAFETY: the host is a static, valid for the test.
     let shared =
-        Clap::<P>::new_shared(unsafe { HostSharedHandle::from_raw(raw) }).expect(TEST_PANICS);
+        Clap::<P>::new_shared(unsafe { HostSharedHandle::from_raw(raw) }).expect("the test panics");
     // SAFETY: as above.
     let main_thread =
         Clap::<P>::new_main_thread(unsafe { HostMainThreadHandle::from_raw(raw) }, &shared)
-            .expect(TEST_PANICS);
+            .expect("the test panics");
     test(&main_thread)
 }
 
@@ -355,7 +354,7 @@ pub(crate) fn offers<P: ClapPlugin>(id: &CStr) -> bool {
     with_initialized::<P, _>(&HOST, |plugin| {
         // SAFETY: clack's function of the plugin it made, on the test's thread, its main thread, with a nul-terminated
         // id.
-        unsafe { !(*plugin).get_extension.expect(TEST_PANICS)(plugin, id.as_ptr()).is_null() }
+        unsafe { !(*plugin).get_extension.expect("the test panics")(plugin, id.as_ptr()).is_null() }
     })
 }
 
@@ -380,14 +379,14 @@ pub(crate) fn with_initialized<P: ClapPlugin, R>(
     // SAFETY: the plugin is clack's, valid until it is destroyed, last.
     let (init, destroy) = unsafe {
         (
-            (*plugin).init.expect(TEST_PANICS),
-            (*plugin).destroy.expect(TEST_PANICS),
+            (*plugin).init.expect("the test panics"),
+            (*plugin).destroy.expect("the test panics"),
         )
     };
     // SAFETY: clack's functions of the plugin it made, called on the test's thread, its main thread, the plugin
     // destroyed once and used no more.
     unsafe {
-        assert!(init(plugin), "{}", TEST_PANICS);
+        assert!(init(plugin), "the test panics");
         let result = test(plugin);
         destroy(plugin);
         result
@@ -411,7 +410,7 @@ pub(crate) fn with_processor<P: ClapPlugin, R>(
                 max_frames_count: 64,
             },
         )
-        .expect(TEST_PANICS);
+        .expect("the test panics");
         let result = test(&mut processor, main_thread);
         processor.deactivate(main_thread);
         result

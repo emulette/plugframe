@@ -19,8 +19,6 @@ use plugframe_test_host::audiotoolbox::{
     pthread_main_np, run_main_until,
 };
 
-use super::errors;
-
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Probe",
     clap_id: "dev.plugframe.probe",
@@ -242,7 +240,10 @@ fn open(component: Component) -> AudioUnit {
     let mut unit: AudioUnit = std::ptr::null_mut();
     // SAFETY: the component is registered; the caller disposes of the unit.
     let status = unsafe { AudioComponentInstanceNew(component.raw(), &raw mut unit) };
-    assert_eq!(status, 0, "{}", errors::UNIT_OPENS);
+    assert_eq!(
+        status, 0,
+        "AudioToolbox opens and initializes the probe's AU"
+    );
     unit
 }
 
@@ -252,7 +253,7 @@ fn wait_on(unit: AudioUnit, property: u32) {
     let status = unsafe {
         AudioUnitAddPropertyListener(unit, property, wait_for_a_reader, std::ptr::null_mut())
     };
-    assert_eq!(status, 0, "{}", errors::LISTENER_ADDS);
+    assert_eq!(status, 0, "the AU takes the property listener");
 }
 
 /// The waiting listeners' answers once one is in, running the main thread's run loop for 10 s at the most; none after
@@ -288,7 +289,7 @@ fn listened(component: Component) -> Unit {
         let status = unsafe {
             AudioUnitAddPropertyListener(unit.raw(), property, listen, std::ptr::null_mut())
         };
-        assert_eq!(status, 0, "{}", errors::LISTENER_ADDS);
+        assert_eq!(status, 0, "the AU takes the property listener");
     }
     unit
 }
@@ -308,7 +309,7 @@ fn told_on_main(property: u32, seconds: f64) -> bool {
             .find(|told| told.property == property && (told.seconds - seconds).abs() < 1e-9)
             .map(|told| told.on_main)
     })
-    .unwrap_or_else(|| panic!("{}: property {property} at {seconds} s", errors::NOT_TOLD))
+    .unwrap_or_else(|| panic!("the AU told its listeners of the property within 10 s: property {property} at {seconds} s"))
 }
 
 /// A CFString of `text`, which the caller releases.
@@ -349,7 +350,7 @@ fn a_state_s_element_names_keyed_other_than_by_text_are_left_out(component: Comp
             (&raw mut info).cast(),
             &raw mut size,
         );
-        assert_eq!(status, 0, "{}", errors::STATE_SAVES);
+        assert_eq!(status, 0, "the AU gives its class info");
         let state = CFDictionaryCreateMutableCopy(std::ptr::null(), 0, info);
         CFRelease(info);
         let new_names = || {
@@ -384,7 +385,10 @@ fn a_state_s_element_names_keyed_other_than_by_text_are_left_out(component: Comp
             (&raw const state).cast(),
             size_of::<*const c_void>() as u32,
         );
-        assert_eq!(status, 0, "{}", errors::STATE_RESTORES);
+        assert_eq!(
+            status, 0,
+            "the AU takes back its class info with element names"
+        );
         let named = element_name(unit.raw(), INPUT_SCOPE);
         assert!(named.is_some_and(|name| CFEqual(name, main) != 0));
         let unnamed = element_name(unit.raw(), OUTPUT_SCOPE);
@@ -439,7 +443,7 @@ fn echo(unit: AudioUnit) -> f32 {
     // SAFETY: the unit is alive; the value is written to a live f32.
     let status =
         unsafe { AudioUnitGetParameter(unit, echo.numeric_id(), GLOBAL_SCOPE, 0, &raw mut value) };
-    assert_eq!(status, 0, "{}", errors::PARAMETER_READS);
+    assert_eq!(status, 0, "the AU gives the parameter");
     value
 }
 
@@ -451,13 +455,13 @@ fn the_class_info_from_a_document_is_the_class_info_and_is_taken_back(component:
         let status = unsafe {
             AudioUnitSetParameter(unit.raw(), echo.numeric_id(), GLOBAL_SCOPE, 0, value, 0)
         };
-        assert_eq!(status, 0, "{}", errors::PARAMETER_SETS);
+        assert_eq!(status, 0, "the AU takes the parameter");
     };
     set_echo(1.0);
     let document = class_info(unit.raw(), CLASS_INFO_FROM_DOCUMENT)
-        .unwrap_or_else(|status| panic!("{}: {status}", errors::DOCUMENT_STATE_SAVES));
+        .unwrap_or_else(|status| panic!("the AU gives its class info from a document: {status}"));
     let info = class_info(unit.raw(), CLASS_INFO)
-        .unwrap_or_else(|status| panic!("{}: {status}", errors::STATE_SAVES));
+        .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"));
     set_echo(0.0);
     // SAFETY: the unit is alive; each CF object is released once, after its last use.
     unsafe {
@@ -470,7 +474,10 @@ fn the_class_info_from_a_document_is_the_class_info_and_is_taken_back(component:
             (&raw const document).cast(),
             size_of::<*const c_void>() as u32,
         );
-        assert_eq!(status, 0, "{}", errors::DOCUMENT_STATE_RESTORES);
+        assert_eq!(
+            status, 0,
+            "the AU takes back its class info from a document"
+        );
         CFRelease(document);
         CFRelease(info);
     }
@@ -507,26 +514,32 @@ fn the_host_s_identifier_reaches_the_plugin_as_its_bundle_identifier_and_dotted_
             size_of::<HostIdentifier>() as u32,
         );
         CFRelease(name);
-        assert_eq!(status, 0, "{}", errors::HOST_IDENTIFIED);
+        assert_eq!(status, 0, "the AU takes the host identifier");
         let info = class_info(unit.raw(), CLASS_INFO)
-            .unwrap_or_else(|status| panic!("{}: {status}", errors::STATE_SAVES));
+            .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"));
         let key = cf_string(c"PlugframeState");
         let data = CFDictionaryGetValue(info, key);
         CFRelease(key);
-        assert!(!data.is_null(), "{}", errors::SEEN_KEPT);
-        let length = usize::try_from(CFDataGetLength(data)).expect(errors::SEEN_KEPT);
+        assert!(
+            !data.is_null(),
+            "the AU's class info keeps what the probe saw"
+        );
+        let length = usize::try_from(CFDataGetLength(data))
+            .expect("the AU's class info keeps what the probe saw");
         let bytes = std::slice::from_raw_parts(CFDataGetBytePtr(data), length).to_vec();
         CFRelease(info);
         let mark = bytes
             .windows(SEEN_MARK.len())
             .position(|window| window == SEEN_MARK)
-            .expect(errors::SEEN_KEPT);
+            .expect("the AU's class info keeps what the probe saw");
         bytes
             .get(mark.saturating_sub(4)..)
             .and_then(seen_in)
-            .expect(errors::SEEN_KEPT)
+            .expect("the AU's class info keeps what the probe saw")
     };
-    let host = seen.host.expect(errors::SEEN_KEPT);
+    let host = seen
+        .host
+        .expect("the AU's class info keeps what the probe saw");
     assert_eq!(
         (host.name.as_deref(), host.version.as_deref()),
         (Some("com.apple.logic.pro"), Some("13.0.1"))
@@ -542,7 +555,7 @@ fn a_changed_tail_is_told_on_the_main_thread(component: Component) {
     // SAFETY: the unit is alive.
     let status =
         unsafe { AudioUnitSetParameter(unit.raw(), echo.numeric_id(), GLOBAL_SCOPE, 0, 1.0, 0) };
-    assert_eq!(status, 0, "{}", errors::PARAMETER_SETS);
+    assert_eq!(status, 0, "the AU takes the parameter");
     let tail = echo_samples(SAMPLE_RATE) as f64 / SAMPLE_RATE;
     assert!(told_on_main(TAIL_TIME, tail));
 }
@@ -567,8 +580,8 @@ fn a_latency_scheduled_on_another_thread_is_told_on_the_main_thread(component: C
         unsafe { AudioUnitScheduleParameters(sent.0, &event, 1) }
     })
     .join()
-    .expect(errors::PARAMETER_SETS);
-    assert_eq!(status, 0, "{}", errors::PARAMETER_SETS);
+    .expect("the AU takes the parameter");
+    assert_eq!(status, 0, "the AU takes the parameter");
     let latency = f64::from(LOOKAHEAD_SAMPLES[1]) / SAMPLE_RATE;
     assert!(told_on_main(LATENCY, latency));
 }
@@ -581,7 +594,7 @@ fn a_latency_set_up_as_the_unit_initializes_on_another_thread_is_told_on_the_mai
     // SAFETY: the unit is alive; the listener goes with it.
     let status =
         unsafe { AudioUnitAddPropertyListener(unit.raw(), LATENCY, listen, std::ptr::null_mut()) };
-    assert_eq!(status, 0, "{}", errors::LISTENER_ADDS);
+    assert_eq!(status, 0, "the AU takes the property listener");
     let sent = Sent(unit.raw());
     // As a host that initializes its units off its main thread.
     let status = thread::spawn(move || {
@@ -590,8 +603,11 @@ fn a_latency_set_up_as_the_unit_initializes_on_another_thread_is_told_on_the_mai
         unsafe { AudioUnitInitialize(sent.0) }
     })
     .join()
-    .expect(errors::UNIT_OPENS);
-    assert_eq!(status, 0, "{}", errors::UNIT_OPENS);
+    .expect("AudioToolbox opens and initializes the probe's AU");
+    assert_eq!(
+        status, 0,
+        "AudioToolbox opens and initializes the probe's AU"
+    );
     let latency = f64::from(LOOKAHEAD_SAMPLES[0]) / SAMPLE_RATE;
     assert!(told_on_main(LATENCY, latency));
 }
@@ -609,7 +625,10 @@ fn a_listener_told_of_the_latency_as_the_unit_initializes_may_wait_for_a_thread_
         AudioUnitUninitialize(unit);
         AudioComponentInstanceDispose(unit);
     }
-    assert_eq!(status, 0, "{}", errors::UNIT_OPENS);
+    assert_eq!(
+        status, 0,
+        "AudioToolbox opens and initializes the probe's AU"
+    );
     assert_eq!(answers, [true]);
 }
 
@@ -622,7 +641,7 @@ fn a_listener_the_timer_tells_of_the_tail_may_wait_for_a_thread_that_reads_it(
     // SAFETY: the unit is alive.
     let status =
         unsafe { AudioUnitSetParameter(unit.raw(), echo.numeric_id(), GLOBAL_SCOPE, 0, 1.0, 0) };
-    assert_eq!(status, 0, "{}", errors::PARAMETER_SETS);
+    assert_eq!(status, 0, "the AU takes the parameter");
     assert_eq!(answers(), [true]);
 }
 
@@ -650,7 +669,7 @@ fn a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread(comp
         unsafe { AudioComponentInstanceDispose(sent.0) }
     })
     .join()
-    .expect(errors::UNIT_DISPOSES);
+    .expect("the AU is disposed of on another thread");
     let drops = run_main_until(|| {
         let drops = DROPS.lock().map(|drops| drops.clone()).unwrap_or_default();
         (!drops.is_empty()).then_some(drops)

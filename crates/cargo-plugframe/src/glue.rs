@@ -39,7 +39,7 @@ pub(crate) fn clear_stale_build(build: &Path, source: &Path) -> Result<(), Strin
         return Ok(());
     }
     fs::remove_dir_all(build)
-        .map_err(|error| format!("{}: {error}", errors::CMAKE_BUILD_NOT_REMOVED))
+        .map_err(|error| format!("the CMake build folder, configured from another plugframe-glue, could not be removed: {error}"))
 }
 
 /// The folder of the plugframe-glue the package depends on, as `cargo metadata` resolves it with the features `build`
@@ -60,8 +60,7 @@ pub(crate) fn folder(package: &Package, build: &cargo::Build) -> Result<PathBuf,
         .map_err(|error| format!("{}: {error}", errors::METADATA_RUNS))?;
     if !output.status.success() {
         return Err(format!(
-            "{}: {}",
-            errors::METADATA_FAILED,
+            "cargo metadata failed: {}",
             String::from_utf8_lossy(&output.stderr)
         ));
     }
@@ -147,8 +146,7 @@ pub(crate) fn reload_library(
     let dynamic = library.with_extension("dll");
     if !dynamic.exists() {
         return Err(format!(
-            "{}: {}",
-            errors::HOT_RELOAD_LIBRARY_MISSING,
+            "cargo built the package without the dynamic library a hot reload shell loads: make it a cdylib besides: {}",
             dynamic.display()
         ));
     }
@@ -251,19 +249,21 @@ mod tests {
 
     /// Writes the manifest `manifest` and an empty library of a package in `folder`.
     fn write_package(folder: &Path, manifest: &str) {
-        fs::create_dir_all(folder.join("src")).expect(errors::TEST_FOLDER_WRITTEN);
-        fs::write(folder.join("Cargo.toml"), manifest).expect(errors::TEST_FOLDER_WRITTEN);
-        fs::write(folder.join("src/lib.rs"), "").expect(errors::TEST_FOLDER_WRITTEN);
+        fs::create_dir_all(folder.join("src")).expect("the test's temporary folder can be written");
+        fs::write(folder.join("Cargo.toml"), manifest)
+            .expect("the test's temporary folder can be written");
+        fs::write(folder.join("src/lib.rs"), "")
+            .expect("the test's temporary folder can be written");
     }
 
     #[test]
     fn a_glue_a_feature_of_a_workspace_s_package_brings_is_found_with_the_feature() {
-        let workspace = tempfile::tempdir().expect(errors::TEST_FOLDER_WRITTEN);
+        let workspace = tempfile::tempdir().expect("the test's temporary folder can be written");
         fs::write(
             workspace.path().join("Cargo.toml"),
             "[workspace]\nmembers = [\"plugin\", \"other\"]\nresolver = \"3\"\n",
         )
-        .expect(errors::TEST_FOLDER_WRITTEN);
+        .expect("the test's temporary folder can be written");
         write_package(
             &workspace.path().join("plugin"),
             "[package]\nname = \"plugin\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
@@ -300,12 +300,12 @@ mod tests {
     /// A folder of CMake sources that configure without a compiler, named `name`, in `parent`.
     fn sources(parent: &Path, name: &str) -> PathBuf {
         let folder = parent.join(name);
-        fs::create_dir_all(&folder).expect(errors::TEST_FOLDER_WRITTEN);
+        fs::create_dir_all(&folder).expect("the test's temporary folder can be written");
         fs::write(
             folder.join("CMakeLists.txt"),
             "cmake_minimum_required(VERSION 3.20)\nproject(sources NONE)\n",
         )
-        .expect(errors::TEST_FOLDER_WRITTEN);
+        .expect("the test's temporary folder can be written");
         folder
     }
 
@@ -317,14 +317,14 @@ mod tests {
             .arg("-B")
             .arg(build)
             .output()
-            .expect(errors::TEST_CMAKE_RUNS)
+            .expect("cmake runs")
             .status
             .success()
     }
 
     #[test]
     fn a_folder_configured_from_other_sources_configures_from_the_new_ones() {
-        let folder = tempfile::tempdir().expect(errors::TEST_FOLDER_WRITTEN);
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
         let (old, new) = (sources(folder.path(), "old"), sources(folder.path(), "new"));
         let build = folder.path().join("build");
         assert!(configures(&build, &old));
@@ -332,31 +332,31 @@ mod tests {
             !configures(&build, &new),
             "CMake refuses the folder as it is"
         );
-        clear_stale_build(&build, &new).expect(errors::TEST_FOLDER_WRITTEN);
+        clear_stale_build(&build, &new).expect("the test's temporary folder can be written");
         assert!(configures(&build, &new));
     }
 
     #[test]
     fn a_folder_configured_from_the_same_sources_is_kept() {
-        let folder = tempfile::tempdir().expect(errors::TEST_FOLDER_WRITTEN);
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
         let source = sources(folder.path(), "sources");
         let build = folder.path().join("build");
         assert!(configures(&build, &source));
         let built = build.join("built");
-        fs::write(&built, "").expect(errors::TEST_FOLDER_WRITTEN);
-        clear_stale_build(&build, &source).expect(errors::TEST_FOLDER_WRITTEN);
+        fs::write(&built, "").expect("the test's temporary folder can be written");
+        clear_stale_build(&build, &source).expect("the test's temporary folder can be written");
         assert!(configures(&build, &source));
         assert!(built.exists());
     }
 
     #[test]
     fn a_folder_whose_sources_are_gone_is_removed() {
-        let folder = tempfile::tempdir().expect(errors::TEST_FOLDER_WRITTEN);
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
         let (old, new) = (sources(folder.path(), "old"), sources(folder.path(), "new"));
         let build = folder.path().join("build");
         assert!(configures(&build, &old));
-        fs::remove_dir_all(&old).expect(errors::TEST_FOLDER_WRITTEN);
-        clear_stale_build(&build, &new).expect(errors::TEST_FOLDER_WRITTEN);
+        fs::remove_dir_all(&old).expect("the test's temporary folder can be written");
+        clear_stale_build(&build, &new).expect("the test's temporary folder can be written");
         assert!(!build.exists());
     }
 }

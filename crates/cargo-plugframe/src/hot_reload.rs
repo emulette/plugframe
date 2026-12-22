@@ -19,8 +19,12 @@ pub(crate) const MARKER: &str = "plugframe_hot_reload_shell";
 
 /// Whether the binary at `path` is a hot reload shell's: whether it carries `MARKER`.
 pub(crate) fn is_shell(path: &Path) -> Result<bool, String> {
-    let bytes = fs::read(path)
-        .map_err(|error| format!("{}: {}: {error}", errors::BUNDLE_NOT_READ, path.display()))?;
+    let bytes = fs::read(path).map_err(|error| {
+        format!(
+            "the bundle's binary could not be read: {}: {error}",
+            path.display()
+        )
+    })?;
     Ok(bytes
         .windows(MARKER.len())
         .any(|window| window == MARKER.as_bytes()))
@@ -31,8 +35,7 @@ pub(crate) fn is_shell(path: &Path) -> Result<bool, String> {
 pub(crate) fn refuse_shell(binary: &Path) -> Result<(), String> {
     if is_shell(binary)? {
         return Err(format!(
-            "{}: {}",
-            errors::HOT_RELOAD_SHELL_VALIDATED,
+            "the bundle is a hot reload shell, a development build that loads the package's library: build it without --hot-reload to validate it: {}",
             binary.display()
         ));
     }
@@ -76,8 +79,7 @@ pub(crate) fn build_shell(
     };
     written().map_err(|error| {
         format!(
-            "{}: {}: {error}",
-            errors::HOT_RELOAD_SHELL_NOT_WRITTEN,
+            "the hot reload shell's crate could not be written in the target folder: {}: {error}",
             folder.display()
         )
     })?;
@@ -106,7 +108,7 @@ fn adapters(package: &Package, formats: &[Format]) -> Result<Vec<(&'static str, 
             let name = adapter(format);
             dependency(&metadata, &package.name, name)
                 .map(|folder| (name, folder))
-                .ok_or_else(|| format!("{}: {name}", errors::HOT_RELOAD_ADAPTER_MISSING))
+                .ok_or_else(|| format!("the package does not depend on the adapter crate a hot reload shell of its formats builds against: {name}"))
         })
         .collect()
 }
@@ -234,10 +236,12 @@ mod tests {
 
     #[test]
     fn a_shell_is_known_by_its_marker() {
-        let folder = tempfile::tempdir().expect(errors::TEST_FOLDER_WRITTEN);
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
         let (shell, plugin) = (folder.path().join("shell"), folder.path().join("plugin"));
-        fs::write(&shell, format!("\0\0{MARKER}\0")).expect(errors::TEST_FOLDER_WRITTEN);
-        fs::write(&plugin, "\0plugframe_hot_reload\0").expect(errors::TEST_FOLDER_WRITTEN);
+        fs::write(&shell, format!("\0\0{MARKER}\0"))
+            .expect("the test's temporary folder can be written");
+        fs::write(&plugin, "\0plugframe_hot_reload\0")
+            .expect("the test's temporary folder can be written");
         assert!(refuse_shell(&shell).is_err());
         assert!(refuse_shell(&plugin).is_ok());
     }

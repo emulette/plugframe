@@ -138,7 +138,7 @@ fn artifact(command: &mut Command, target: &str, name: &str) -> Result<PathBuf, 
         .flatten()
         .filter_map(|file| file.as_str().map(PathBuf::from))
         .find(|file| file.file_name().is_some_and(|file_name| file_name == name))
-        .ok_or_else(|| format!("{}: {name}", errors::LIBRARY_NOT_BUILT))
+        .ok_or_else(|| format!("cargo built the package without the library its crate types name: make it a cdylib and a staticlib: {name}"))
 }
 
 /// Gives the build `command` the flags that write the paths of the sources as `built` says.

@@ -660,7 +660,6 @@ mod tests {
     use plugframe::{Parameter, Parameters, Plugin, PluginError, Setup};
 
     use super::*;
-    use crate::errors;
     use crate::stream::tests::{Kinds, Passing};
 
     /// Each speaker of plugframe's layouts as a VST3 speaker bit.
@@ -790,8 +789,7 @@ mod tests {
         ) -> Result<Passing, PluginError> {
             assert!(
                 !PANICS.swap(false, Ordering::Relaxed),
-                "{}",
-                errors::TEST_PANICS_ONCE
+                "the test plugin panics making a processor, as it was set to"
             );
             Ok(Passing)
         }

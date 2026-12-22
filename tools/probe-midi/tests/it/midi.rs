@@ -4,7 +4,7 @@ use plugframe::{Param, Parameter, Plugin};
 use plugframe_probe_midi::{DELAY, ECHO, ProbeMidi, TRANSPOSE};
 
 use plugframe_test_host::plughost::{Event, EventData, Events, Layout};
-use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, errors, eventually};
+use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, eventually};
 
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Probe MIDI",
@@ -37,7 +37,10 @@ fn heard(events: &Events) -> Vec<(usize, Vec<u8>)> {
         .map(|event| {
             let bytes = match event.data {
                 EventData::SysEx(bytes) => bytes.to_vec(),
-                data => data.to_midi().expect(errors::MIDI_FORM).to_vec(),
+                data => data
+                    .to_midi()
+                    .expect("each event the plugin sends has a MIDI form")
+                    .to_vec(),
             };
             (event.offset, bytes)
         })

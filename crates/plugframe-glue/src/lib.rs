@@ -19,7 +19,6 @@ mod abi;
 #[cfg_attr(plugframe_bundle, allow(dead_code))]
 mod au_view;
 #[cfg_attr(plugframe_bundle, allow(dead_code))]
-mod errors;
 mod glued;
 
 pub use abi::{

@@ -93,7 +93,6 @@ mod tests {
     use vst3::{Class, ComWrapper};
 
     use super::*;
-    use crate::errors::TEST_PANICS;
     use crate::stream::tests::Passing;
 
     /// A host's attribute list of a channel: the texts and the integers it holds, by key.
@@ -150,7 +149,10 @@ mod tests {
             match self.texts.iter().find(|&&(key, _)| is(id, key)) {
                 Some(&(_, text)) => {
                     let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
-                    assert!(units.len() * 2 <= size_in_bytes as usize, "{TEST_PANICS}");
+                    assert!(
+                        units.len() * 2 <= size_in_bytes as usize,
+                        "the plugin is given its notifier as it is made"
+                    );
                     // SAFETY: the plugin passes a buffer of `size_in_bytes`, which holds the name and its nul.
                     unsafe {
                         string.copy_from_nonoverlapping(units.as_ptr() as *const TChar, units.len())
@@ -210,7 +212,10 @@ mod tests {
         }
 
         fn set_track(&self, track: &Track) {
-            self.0.lock().expect(TEST_PANICS).push(track.clone());
+            self.0
+                .lock()
+                .expect("the plugin is given its notifier as it is made")
+                .push(track.clone());
         }
     }
 
@@ -247,7 +252,7 @@ mod tests {
         ] {
             let list = ComWrapper::new(attributes)
                 .to_com_ptr::<IAttributeList>()
-                .expect(TEST_PANICS);
+                .expect("the plugin is given its notifier as it is made");
             // SAFETY: the list is alive for the call.
             let result = unsafe { component.setChannelContextInfos(list.as_ptr()) };
             assert_eq!(result, kResultOk);
@@ -258,7 +263,7 @@ mod tests {
             .plugin
             .0
             .lock()
-            .expect(TEST_PANICS)
+            .expect("the plugin is given its notifier as it is made")
             .clone();
         assert_eq!(told[0].name.as_deref(), Some("Vocals"));
         assert_eq!(told[0].color, Some([0xC8, 0x1E, 0x0A, 0xFF]));

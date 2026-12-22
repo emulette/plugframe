@@ -709,11 +709,7 @@ mod tests {
             let ports = Ports::of::<P>();
             let bus = main_thread.shared.instance.prepared().bus;
             (0..ports.count(is_input))
-                .map(|index| {
-                    ports
-                        .info(bus, is_input, index)
-                        .expect(crate::errors::TEST_PANICS)
-                })
+                .map(|index| ports.info(bus, is_input, index).expect("the test panics"))
                 .collect()
         })
     }

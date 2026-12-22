@@ -31,7 +31,6 @@ use vst3::{Class, ComPtr, ComRef, ComWrapper};
 
 use crate::Vst3Plugin;
 use crate::component::Shared;
-use crate::errors;
 
 /// The kind of view the editor opens in.
 #[cfg(target_os = "macos")]
@@ -145,7 +144,7 @@ impl<P: Vst3Plugin> View<P> {
         });
         let pointer = view
             .to_com_ptr::<IPlugView>()
-            .expect(errors::VST3_INTERFACE)
+            .expect("the class implements the interface it is cast to")
             .into_raw();
         view.frame.view.set(pointer);
         pointer
@@ -513,12 +512,12 @@ mod tests {
         let asked = Arc::new(AtomicI32::new(kInvalidArgument));
         let frame = ComWrapper::new(AskingFrame(Arc::clone(&asked)))
             .to_com_ptr::<IPlugFrame>()
-            .expect(errors::VST3_INTERFACE);
+            .expect("the class implements the interface it is cast to");
         // SAFETY: the view type is the SDK's nul-terminated constant; the view, the frame and the component are alive for
         // each call, and the editor takes any parent.
         unsafe {
             let view = ComPtr::<IPlugView>::from_raw(component.createView(ViewType::kEditor))
-                .expect(errors::VST3_INTERFACE);
+                .expect("the class implements the interface it is cast to");
             assert_eq!(view.setFrame(frame.as_ptr()), kResultOk);
             let parent = NonNull::<c_void>::dangling().as_ptr();
             assert_eq!(view.attached(parent, PLATFORM_TYPE), kResultOk);

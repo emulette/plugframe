@@ -7,7 +7,6 @@
 
 mod chain;
 mod instrument;
-mod skipped;
 
 use std::process::ExitCode;
 

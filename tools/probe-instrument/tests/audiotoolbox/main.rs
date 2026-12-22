@@ -7,8 +7,6 @@
 
 #[cfg(target_os = "macos")]
 mod au;
-#[cfg(target_os = "macos")]
-mod errors;
 
 use std::process::ExitCode;
 

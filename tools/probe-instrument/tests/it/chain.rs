@@ -2,7 +2,7 @@
 //! its slot, plays the instrument.
 
 use plugframe_test_host::plughost::{Event, Layout};
-use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, errors};
+use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted};
 
 use crate::instrument::{self, assert_levels, events, level, levels};
 
@@ -30,18 +30,18 @@ fn transpose(plugin: &mut Hosted, semitones: i32) {
     let (info, _) = plugin
         .chain
         .parameters(0)
-        .expect(errors::PLUGIN_LOADS)
+        .expect("plughost loads the plugin")
         .into_iter()
         .find(|(info, _)| info.title == "Transpose")
-        .expect(errors::PARAMETER_LISTED);
+        .expect("the plugin lists the parameter");
     let normalized = plugin
         .chain
         .parameter_from_text(0, info.id, &semitones.to_string())
-        .expect(errors::PARAMETER_TEXT);
+        .expect("plughost gives the parameter's text and reads it back");
     plugin
         .chain
         .set_parameter(0, info.id, normalized)
-        .expect(errors::PARAMETER_SETS);
+        .expect("plughost sets the parameter");
 }
 
 pub fn a_midi_effect_s_notes_play_the_instrument_after_it(format: Format) {

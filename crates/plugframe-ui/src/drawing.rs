@@ -275,16 +275,13 @@ mod tests {
         let drawing = Drawing::default();
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             drawing.frame(
-                |_| -> Option<Drawn<(), Infallible>> { panic!("{}", crate::errors::TEST_PANICS) },
+                |_| -> Option<Drawn<(), Infallible>> { panic!("the test panics") },
                 |()| {},
             )
         }));
         assert!(panicked.is_err());
         let followed_panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            drawing.frame(
-                |_| drawn((), Err("lost")),
-                |()| panic!("{}", crate::errors::TEST_PANICS),
-            )
+            drawing.frame(|_| drawn((), Err("lost")), |()| panic!("the test panics"))
         }));
         assert!(followed_panicked.is_err());
         assert_eq!(

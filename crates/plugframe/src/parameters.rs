@@ -5,7 +5,6 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use crate::errors;
 use crate::hashes::{self, Hashes};
 use crate::param::{Param, Value};
 use crate::parameter::{self, Automation, Function, Parameter, Range};
@@ -49,21 +48,27 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
             Range::Tapered(taper) => taper.maps(),
         };
         if !range_maps {
-            panic!("{}", errors::PARAMETER_RANGE_UNMAPPED);
+            panic!(
+                "a parameter's range cannot map its values: a logarithmic one must be above 0, a skewed one's factor finite and above 0, a continuous one's and a taper's least and most finite and its segments in order, rising and ending at 1, a slotted choice's choices at least one and no more than its slots, and every least below its most"
+            );
         }
         if index == shared {
-            panic!("{}", errors::PARAMETER_IDS_SHARED);
+            panic!(
+                "two parameters, the host bypass among them, share a numeric id: their ids are the same, or hash the same; give one another id"
+            );
         }
         // A saved state gives each id's length in 16 bits.
         if list[index].id.len() > u16::MAX as usize {
-            panic!("{}", errors::PARAMETER_ID_TOO_LONG);
+            panic!("a parameter's id is longer than a saved state holds one, 65,535 bytes");
         }
         if let Some(function) = list[index].function {
             check_function(list, index, function);
         }
         // A latency the host is told of anew at each modulation would restart a CLAP plugin as often.
         if list[index].modulatable && matches!(list[index].automation, Automation::ChangesLatency) {
-            panic!("{}", errors::PARAMETER_MODULATES_LATENCY);
+            panic!(
+                "a parameter that changes the latency is modulatable: a CLAP host would restart the plugin at each modulation; leave with_modulation off it"
+            );
         }
         index += 1;
     }
@@ -80,7 +85,9 @@ const fn check_function(list: &[Parameter], index: usize, function: Function) {
         }
     };
     if !fits {
-        panic!("{}", errors::PARAMETER_FUNCTION_UNFIT);
+        panic!(
+            "a parameter with the function LowLatencyMode is a toggle that changes the latency: give it Range::Toggle and Automation::ChangesLatency"
+        );
     }
     let mut other = index + 1;
     while other < list.len() {
@@ -89,7 +96,9 @@ const fn check_function(list: &[Parameter], index: usize, function: Function) {
             (None, _) => false,
         };
         if shared {
-            panic!("{}", errors::PARAMETER_FUNCTION_SHARED);
+            panic!(
+                "two parameters have one function, which a host finds one parameter by: give it to one"
+            );
         }
         other += 1;
     }

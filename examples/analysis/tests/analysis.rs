@@ -3,7 +3,6 @@
 
 use plugframe::{Analysis, Layout, Plugin};
 use plugframe_example_analysis::ClipAnalysis;
-use plugframe_example_analysis::errors::ANALYSIS_MADE;
 
 /// The frames in a block the host hands over. No clip's length is a multiple of it, so each clip's last block is short.
 const BLOCK: usize = 1_000;
@@ -48,7 +47,7 @@ fn assert_close(actual: f64, expected: f64) {
 #[test]
 fn a_run_measures_each_clip() {
     let plugin = ClipAnalysis::new();
-    let mut analysis = plugin.analysis().expect(ANALYSIS_MADE);
+    let mut analysis = plugin.analysis().expect("the plugin makes an analysis");
     assert!(plugin.results().clips().is_empty());
     analysis.begin_run();
     clip(analysis.as_mut(), 48_000.0, Layout::Stereo, &square_wave());
@@ -68,7 +67,7 @@ fn a_run_measures_each_clip() {
 #[test]
 fn a_new_run_replaces_the_clips_of_the_last() {
     let plugin = ClipAnalysis::new();
-    let mut analysis = plugin.analysis().expect(ANALYSIS_MADE);
+    let mut analysis = plugin.analysis().expect("the plugin makes an analysis");
     analysis.begin_run();
     clip(analysis.as_mut(), 48_000.0, Layout::Stereo, &square_wave());
     clip(analysis.as_mut(), 44_100.0, Layout::Mono, &click());
@@ -83,7 +82,7 @@ fn a_new_run_replaces_the_clips_of_the_last() {
 #[test]
 fn a_silent_clip_measures_negative_infinity() {
     let plugin = ClipAnalysis::new();
-    let mut analysis = plugin.analysis().expect(ANALYSIS_MADE);
+    let mut analysis = plugin.analysis().expect("the plugin makes an analysis");
     analysis.begin_run();
     clip(
         analysis.as_mut(),

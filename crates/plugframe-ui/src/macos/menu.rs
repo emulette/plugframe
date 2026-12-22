@@ -19,7 +19,6 @@ use raw_window_handle::HasWindowHandle;
 use crate::menu::Item;
 use plugframe::panics;
 
-use super::errors;
 use super::view;
 
 const CLASS_PREFIX: &str = "PlugframeMenuTarget_";
@@ -37,7 +36,7 @@ pub(crate) fn pop_up<T>(window: &impl HasWindowHandle, at: Pos2, items: Vec<Item
 }
 
 fn pop_up_in<T>(view: &NSView, at: Pos2, items: Vec<Item<T>>) -> Option<T> {
-    let mtm = MainThreadMarker::new().expect(errors::MENU_ON_MAIN_THREAD);
+    let mtm = MainThreadMarker::new().expect("the editor opens menus on the main thread");
     let target: Retained<AnyObject> = {
         let class = target_class();
         // SAFETY: the class derives from NSObject, whose `new` makes an initialised instance.
@@ -109,11 +108,13 @@ fn target_class() -> &'static AnyClass {
     static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
         let address = choose as unsafe extern "C-unwind" fn(_, _, _) as usize;
-        let name =
-            CString::new(format!("{CLASS_PREFIX}{address:x}")).expect(errors::MENU_CLASS_NAME);
+        let name = CString::new(format!("{CLASS_PREFIX}{address:x}"))
+            .expect("the menu target's class name has no nul byte");
         let Some(mut builder) = ClassBuilder::new(&name, NSObject::class()) else {
             // This image was loaded at the same address before and registered the class then.
-            return AnyClass::get(&name).expect(errors::MENU_CLASS_REGISTERED);
+            return AnyClass::get(&name).expect(
+                "a menu target class that could not be registered again was registered before",
+            );
         };
         // SAFETY: `choose` has the signature of an action method: the receiver, the selector and the sender;
         // `works_when_modal` that of `worksWhenModal`, which takes no argument and gives a BOOL.

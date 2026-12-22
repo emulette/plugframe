@@ -73,7 +73,6 @@ mod tests {
     use plugframe::{Parameter, Parameters, Plugin, PluginError, Setup};
 
     use super::*;
-    use crate::errors::TEST_PANICS;
     use crate::plugin::Clap;
     use crate::testing::{BARE_HOST, GAIN, Passing};
 
@@ -157,7 +156,7 @@ mod tests {
         }
 
         fn set_track(&self, track: &Track) {
-            self.0.lock().expect(TEST_PANICS).push(track.clone());
+            self.0.lock().expect("the test panics").push(track.clone());
         }
     }
 
@@ -172,16 +171,22 @@ mod tests {
         let raw = NonNull::from(&HOST);
         // SAFETY: the host is a static, valid for the test.
         let shared = Clap::<Tracked>::new_shared(unsafe { HostSharedHandle::from_raw(raw) })
-            .expect(TEST_PANICS);
+            .expect("the test panics");
         // SAFETY: as above.
         let main_thread = Clap::<Tracked>::new_main_thread(
             unsafe { HostMainThreadHandle::from_raw(raw) },
             &shared,
         )
-        .expect(TEST_PANICS);
+        .expect("the test panics");
         RENAMED.store(true, Ordering::Relaxed);
         main_thread.changed();
-        let told = shared.instance.plugin.0.lock().expect(TEST_PANICS).clone();
+        let told = shared
+            .instance
+            .plugin
+            .0
+            .lock()
+            .expect("the test panics")
+            .clone();
         let names: Vec<_> = told.iter().map(|track| track.name.as_deref()).collect();
         assert_eq!(names, [Some("Vocals"), Some("Lead")]);
         assert_eq!(told[0].color, Some([200, 30, 10, 255]));

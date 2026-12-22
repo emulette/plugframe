@@ -4,7 +4,6 @@
 //! The runner moves the user's folders aside for the plugin before any test starts a thread or a helper, then runs
 //! every test in turn, each for every format.
 
-mod skipped;
 mod wide;
 
 use std::process::ExitCode;

@@ -4,7 +4,6 @@
 //! their preset menus. Bytes the plugin keeps beside a preset's values (`Plugin::preset_state`) come back to it after
 //! them.
 
-use crate::errors;
 use crate::hashes::{self, Hashes};
 use crate::parameter::{self, Parameter};
 use crate::plugin::{Plugin, StateKind};
@@ -145,14 +144,18 @@ pub(crate) fn apply<P: Plugin>(
     if let Some(bytes) = &bytes
         && let Err(error) = plugin.check_state(bytes, StateKind::Preset)
     {
-        log::warn!("{}: {error}", errors::PRESET_REFUSED);
+        log::warn!(
+            "the plugin refused the factory preset's state, and the preset was not applied: {error}"
+        );
         return false;
     }
     set_values();
     if let Some(bytes) = &bytes
         && let Err(error) = plugin.restore(bytes, StateKind::Preset)
     {
-        log::warn!("{}: {error}", errors::PRESET_STATE_NOT_RESTORED);
+        log::warn!(
+            "the factory preset's values were set, but the plugin did not take back its state: {error}"
+        );
     }
     true
 }
@@ -177,13 +180,19 @@ pub(crate) const fn check(parameters: &[Parameter], ids: &Hashes, presets: &[Pre
     let mut preset = 0;
     while preset < presets.len() {
         if !usable_id(presets[preset].id) {
-            panic!("{}", errors::PRESET_ID_UNUSABLE);
+            panic!(
+                "a factory preset's id is empty or holds a nul, which ends the text a host reads: give it one of letters and dashes"
+            );
         }
         if preset == identified_again {
-            panic!("{}", errors::PRESET_ID_SHARED);
+            panic!(
+                "two factory presets share an id, which hosts know a preset by: give one another id"
+            );
         }
         if preset == named_again {
-            panic!("{}", errors::PRESET_NAME_SHARED);
+            panic!(
+                "two factory presets share a name, which the user knows a preset by: give one another name"
+            );
         }
         // A preset lists its values in the parameters' order, as a rule: each id is compared with the parameter after
         // the last one found before it is looked up, which takes the compiler fewer of the steps it limits.
@@ -195,7 +204,9 @@ pub(crate) const fn check(parameters: &[Parameter], ids: &Hashes, presets: &[Pre
             } else {
                 match held(parameters, ids, id) {
                     Some(index) => index + 1,
-                    None => panic!("{}", errors::PRESET_ID_UNKNOWN),
+                    None => panic!(
+                        "a factory preset names no parameter of the plugin it holds: the ids its values name are the parameters' ids, the host bypass and the parameters excluded from presets not among them"
+                    ),
                 }
             };
             values = rest;

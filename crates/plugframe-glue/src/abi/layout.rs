@@ -516,7 +516,7 @@ mod tests {
         for (layout, native) in tags {
             let ours = &AU[number(layout) as usize].labels;
             let labels: Vec<_> = native.iter().map(|&channel| ours[channel]).collect();
-            let (found, order) = au_layout(&labels).expect(crate::errors::TEST_LABELS_NAME_LAYOUT);
+            let (found, order) = au_layout(&labels).expect("the labels name a layout");
             assert_eq!(found, layout);
             for (channel, &theirs) in native.iter().enumerate() {
                 assert_eq!(order[theirs], channel, "{layout:?}");

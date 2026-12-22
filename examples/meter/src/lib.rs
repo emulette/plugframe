@@ -4,7 +4,6 @@
 //! Compare ignores it.
 
 mod editor;
-mod errors;
 mod levels;
 
 use std::sync::Arc;
@@ -110,7 +109,9 @@ impl Plugin for Meter {
     /// Takes back the highest peak a project saved; a preset holds none, and leaves the peak as it is.
     fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
         if kind == StateKind::Project {
-            let peak: [u8; 4] = bytes.try_into().map_err(|_| errors::PEAK_NOT_FOUR_BYTES)?;
+            let peak: [u8; 4] = bytes
+                .try_into()
+                .map_err(|_| "the saved highest peak is not four bytes")?;
             self.levels.set_highest(f32::from_le_bytes(peak));
         }
         Ok(())

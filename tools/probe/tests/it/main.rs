@@ -5,7 +5,6 @@
 //! every test in turn, each for every format.
 
 mod probe;
-mod skipped;
 
 use std::process::ExitCode;
 

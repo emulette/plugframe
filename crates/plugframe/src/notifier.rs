@@ -242,7 +242,7 @@ mod tests {
         let held = notifier.clone();
         std::thread::spawn(move || held.notify(Notice::Tail))
             .join()
-            .expect(crate::errors::TEST_PANICS);
+            .expect("the test panics");
         assert!(notifier.take().contains(Notice::Tail));
     }
 }

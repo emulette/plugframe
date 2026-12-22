@@ -31,7 +31,7 @@ pub(crate) fn formats(package: &Package) -> Result<Vec<Format>, String> {
         .map(|name| match name.as_str() {
             "vst3" => Ok(Format::Vst3),
             "clap" => Ok(Format::Clap),
-            _ => Err(format!("{}: {name:?}", errors::FORMAT_UNKNOWN)),
+            _ => Err(format!("[package.metadata.plugframe] formats names a format other than vst3 and clap: {name:?}")),
         })
         .collect()
 }
@@ -45,8 +45,7 @@ pub(crate) fn copy_resources(package: &Package, folder: &Path) -> Result<(), Str
         });
         copied.map_err(|error| {
             format!(
-                "{}: {}: {error}",
-                errors::RESOURCE_NOT_COPIED,
+                "a file [package.metadata.plugframe] resources names could not be copied into the bundle: {}: {error}",
                 resource.display()
             )
         })?;
@@ -180,7 +179,7 @@ fn name_library(binary: &Path, name: &str) -> Result<(), String> {
             .arg("-id")
             .arg(name)
             .arg(binary),
-        errors::INSTALL_NAME_NOT_SET,
+        "install_name_tool did not name the bundle's dynamic library",
     )
 }
 
@@ -194,7 +193,7 @@ pub(crate) fn strip_locals(binary: &Path, build: &crate::cargo::Build) -> Result
     }
     command::run(
         Command::new("strip").arg("-x").arg(binary),
-        errors::STRIP_FAILED,
+        "strip did not take the local symbols out of the bundle's binary",
     )
 }
 
@@ -205,7 +204,7 @@ pub(crate) fn sign(bundle: &Path) -> Result<(), String> {
         Command::new("codesign")
             .args(["--force", "--sign", "-"])
             .arg(bundle),
-        errors::CODESIGN_FAILED,
+        "codesign did not sign the bundle",
     )
 }
 

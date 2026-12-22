@@ -190,14 +190,12 @@ impl Log for FileLogger {
 mod tests {
     use super::*;
 
-    use crate::errors;
-
     #[test]
     fn other_crates_log_only_their_warnings() {
         let folder = std::env::temp_dir().join(format!("plugframe-log-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         let logger = open_in(folder.clone(), "Test", "test", &["own_plugin", "own_ui"])
-            .expect(errors::TEST_LOG_OPENS);
+            .expect("the test's log folder can be made");
         let lines = [
             (Level::Info, "own_plugin::dsp", "own"),
             (Level::Info, "own_ui::meter", "named"),
@@ -214,7 +212,8 @@ mod tests {
                     .build(),
             );
         }
-        let logged = fs::read_to_string(folder.join("Test.log")).expect(errors::TEST_LOG_READS);
+        let logged =
+            fs::read_to_string(folder.join("Test.log")).expect("the test's log was written");
         assert!(logged.contains("INFO own"));
         assert!(logged.contains("INFO named"));
         assert!(logged.contains("INFO framework"));

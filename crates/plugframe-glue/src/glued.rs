@@ -314,7 +314,7 @@ impl<P: Plugin> Glued for Glue<P> {
     }
 
     fn set_role(&self, role: Role) {
-        log::info!("{} {role:?}", crate::errors::INSTANCE_ROLE);
+        log::info!("the host made an instance of role {role:?}");
         if wrapper::renders_offline(role) {
             self.audiosuite.store(true, Ordering::Release);
             self.set_offline(true);

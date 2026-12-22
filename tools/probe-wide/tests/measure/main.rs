@@ -6,8 +6,6 @@
 //! bundles and test alike, it measures the probe without them, its baseline. Its own runner, which gives the plugins a
 //! home folder of their own.
 
-mod errors;
-
 use std::io::Write;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -31,7 +29,7 @@ const RUNS: usize = 9;
 const BLOCKS: usize = 200;
 
 fn report(line: &str) {
-    writeln!(std::io::stdout(), "  {line}").expect(plugframe_test_host::errors::OUTPUT_WRITES);
+    writeln!(std::io::stdout(), "  {line}").expect("the test's output can be written");
 }
 
 /// How long `what` takes, run once to warm up and then `RUNS` times: each run's time, the least first.
@@ -89,7 +87,7 @@ fn in_format(format: Format) {
     let parameters = plugin
         .chain
         .parameters(0)
-        .expect(plugframe_test_host::errors::PLUGIN_LOADS);
+        .expect("plughost loads the plugin");
     let hidden = parameters
         .iter()
         .filter(|(info, _)| info.flags.hidden)
@@ -102,8 +100,7 @@ fn in_format(format: Format) {
     assert_eq!(
         parameters.len() - hidden,
         ProbeWide::PARAMETERS.len() + bypass,
-        "{}",
-        errors::BUNDLES_OF_THIS_BUILD
+        "the wide probe's bundles have the bands of this build: build them and run this with the same PROBE_WIDE_BANDS"
     );
     report(&format!(
         "{} parameters listed, {hidden} of them hidden",
@@ -127,13 +124,13 @@ fn in_format(format: Format) {
             plugin
                 .chain
                 .parameters(0)
-                .expect(plugframe_test_host::errors::PLUGIN_LOADS);
+                .expect("plughost loads the plugin");
         }))
     ));
     let state = plugin
         .chain
         .save_state(0, StatePurpose::Project)
-        .expect(plugframe_test_host::errors::STATE_SAVES);
+        .expect("the plugin saves its state");
     report(&format!(
         "state: {} bytes as plughost writes it",
         state.to_bytes().len()
@@ -144,7 +141,7 @@ fn in_format(format: Format) {
             plugin
                 .chain
                 .save_state(0, StatePurpose::Project)
-                .expect(plugframe_test_host::errors::STATE_SAVES);
+                .expect("the plugin saves its state");
         }))
     ));
     report(&format!(
@@ -153,7 +150,7 @@ fn in_format(format: Format) {
             plugin
                 .chain
                 .restore_state(0, &state, StatePurpose::Project)
-                .expect(plugframe_test_host::errors::STATE_RESTORES);
+                .expect("the plugin restores its state");
         }))
     ));
     let silence = vec![vec![0.0; BLOCKS * BLOCK]; 2];
@@ -195,7 +192,7 @@ fn blocks(host: &TestHost<ProbeWide>, splits: usize) {
 fn in_process() {
     let host = TestHost::<ProbeWide>::new().with_buses(Buses::effect(Layout::Stereo));
     host.activate(48_000.0, BLOCK, ProcessMode::Realtime)
-        .expect(plugframe_test_host::errors::PROCESSOR_MADE);
+        .expect("the plugin makes its processor");
     report(&format!(
         "TestHost, blocks of {BLOCK}: {}",
         per_block(&measured(|| blocks(&host, 0)))
@@ -207,7 +204,7 @@ fn in_process() {
 }
 
 fn measure(format: Format) {
-    let out = plugframe_test_host::errors::OUTPUT_WRITES;
+    let out = "the test's output can be written";
     writeln!(
         std::io::stdout(),
         "{format:?}, the probe of {} parameters:",

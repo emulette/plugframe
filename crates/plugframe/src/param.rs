@@ -5,7 +5,6 @@
 
 use std::marker::PhantomData;
 
-use crate::errors;
 use crate::parameter::{Parameter, Range};
 
 mod sealed {
@@ -126,7 +125,9 @@ impl<T: Value> Param<T> {
     /// Where `index` is past the last parameter, or `T` does not read the parameter's range.
     pub const fn new(parameters: &[Parameter], index: usize) -> Self {
         if Kind::of(&parameters[index].range) as u8 != T::KIND as u8 {
-            panic!("{}", errors::PARAMETER_TYPE_UNFIT);
+            panic!(
+                "a parameter handle's type does not fit the parameter's range: f64 reads a linear, logarithmic, skewed or tapered range, i32 steps, bool a toggle, usize a choice"
+            );
         }
         Self {
             index,

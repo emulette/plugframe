@@ -102,7 +102,9 @@ impl<P: ClapPlugin> PresetDiscoveryFactoryImpl for Presets<P> {
                         flags: Flags::IS_FACTORY_CONTENT,
                         location: Location::Plugin,
                     })
-                    .map_err(|_| PluginError::Message(errors::PRESET_LOCATION_REFUSED))?;
+                    .map_err(|_| {
+                        PluginError::Message("the host refused the factory presets' location")
+                    })?;
                 Provider::<P>::new()
             },
         ))
@@ -137,7 +139,7 @@ impl<'a, P: ClapPlugin> ProviderImpl<'a> for Provider<P> {
         for (name, key) in listed(P::PRESETS)? {
             receiver
                 .begin_preset(Some(&name), Some(&key))
-                .map_err(|_| PluginError::Message(errors::PRESET_REFUSED))?
+                .map_err(|_| PluginError::Message("the host refused a factory preset"))?
                 .add_plugin_id(UniversalPluginId::clap(&self.id))
                 .set_flags(Flags::IS_FACTORY_CONTENT);
         }
@@ -278,7 +280,6 @@ mod tests {
         use clap_sys::host::clap_host;
 
         use super::*;
-        use crate::errors::TEST_PANICS;
         use crate::testing::BARE_HOST;
         use crate::testing::Remote;
 
@@ -323,7 +324,7 @@ mod tests {
                     Some((os_error, owned(message))),
                 )
             };
-            TOLD.lock().expect(TEST_PANICS).push(told);
+            TOLD.lock().expect("the test panics").push(told);
         }
 
         /// # Safety
@@ -337,7 +338,7 @@ mod tests {
         ) {
             // SAFETY: clack passes nul-terminated strings or null.
             let told = unsafe { (kind, owned(location), owned(load_key), None) };
-            TOLD.lock().expect(TEST_PANICS).push(told);
+            TOLD.lock().expect("the test panics").push(told);
         }
 
         static HOST_PRESET_LOAD: clap_host_preset_load = clap_host_preset_load {
@@ -377,13 +378,13 @@ mod tests {
             let raw = NonNull::from(&HOST);
             // SAFETY: the host is a static, valid for the test.
             let shared = Clap::<Remote>::new_shared(unsafe { HostSharedHandle::from_raw(raw) })
-                .expect(TEST_PANICS);
+                .expect("the test panics");
             // SAFETY: as above.
             let main_thread = Clap::<Remote>::new_main_thread(
                 unsafe { HostMainThreadHandle::from_raw(raw) },
                 &shared,
             )
-            .expect(TEST_PANICS);
+            .expect("the test panics");
             for (location, load_key, loads) in [
                 (Location::Plugin, c"newer", false),
                 (Location::Plugin, c"older", false),
@@ -403,7 +404,7 @@ mod tests {
             };
             let plugin = CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN;
             assert_eq!(
-                *TOLD.lock().expect(TEST_PANICS),
+                *TOLD.lock().expect("the test panics"),
                 [
                     told(plugin, "", "newer", Some(errors::PRESET_STATE_REFUSED)),
                     told(plugin, "", "older", Some(errors::PRESET_UNKNOWN)),

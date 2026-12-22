@@ -10,8 +10,6 @@ use objc2_v05::declare::ClassBuilder;
 use objc2_v05::runtime::{AnyClass, AnyObject, Ivar, Sel};
 use objc2_v05::{Message, msg_send, sel};
 
-use super::super::errors;
-
 /// The instance variable that holds an object's state.
 const STATE: &str = "plugframeState";
 /// How many random names to try: one that is taken is the only expected failure, and another suffix avoids it.
@@ -48,7 +46,7 @@ pub(super) fn register<T: Stateful>(
             let suffix = RandomState::new().build_hasher().finish();
             ClassBuilder::new(&format!("{base}_{suffix:016x}"), superclass)
         })
-        .expect(errors::ACCESSIBILITY_CLASS);
+        .expect("the runtime registers an accessibility class under a random name, with its state's instance variable");
     builder.add_ivar::<*mut c_void>(STATE);
     // SAFETY: `dealloc` has the signature of NSObject's `dealloc`: the receiver and the selector, giving nothing.
     unsafe {
@@ -58,7 +56,7 @@ pub(super) fn register<T: Stateful>(
     let class = builder.register();
     let state = class
         .instance_variable(STATE)
-        .expect(errors::ACCESSIBILITY_CLASS);
+        .expect("the runtime registers an accessibility class under a random name, with its state's instance variable");
     Registered {
         class,
         superclass,
@@ -90,7 +88,8 @@ pub(super) fn state<T: Stateful>(object: &T) -> &T::State {
     // SAFETY: the object is of `T`'s class, which has the instance variable, a pointer to a `T::State` or null.
     let state = unsafe { *T::registered().state.load::<*mut c_void>(object) };
     // SAFETY: a pointer `set_state` stored is to a `T::State` it boxed, freed only as the object is deallocated.
-    unsafe { state.cast::<T::State>().as_ref() }.expect(errors::ACCESSIBILITY_STATE)
+    unsafe { state.cast::<T::State>().as_ref() }
+        .expect("an accessibility object is given its state as it is made")
 }
 
 /// `object` as the runtime sees it.

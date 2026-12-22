@@ -17,7 +17,6 @@ use plugframe_ui::egui::{self, Ui, Vec2, vec2};
 use plugframe_ui::{EguiEditor, Frame, widgets};
 
 use crate::analysis::LastPeak;
-use crate::errors;
 use crate::popup_menu::{self, Menu};
 use crate::seen::Seen;
 use crate::{
@@ -366,7 +365,9 @@ fn add_hangul_font(context: &egui::Context) {
         let path = Some(std::path::PathBuf::from(HANGUL_FONT));
         let read = path.and_then(|path| std::fs::read(path).ok());
         if read.is_none() {
-            log::warn!("{}", errors::NO_HANGUL_FONT);
+            log::warn!(
+                "the system's Hangul font could not be read: the editor shows Hangul as boxes"
+            );
         }
         read
     });

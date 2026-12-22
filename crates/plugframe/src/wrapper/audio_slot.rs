@@ -619,7 +619,7 @@ mod tests {
             let input = block.input().first().map(|channel| channel[0]);
             self.0
                 .lock()
-                .expect(crate::errors::TEST_LOCK)
+                .expect("no test thread panicked while holding the lock")
                 .push((block.frames(), key, input));
             for channel in block.channels() {
                 channel.fill(9.0);
@@ -755,7 +755,13 @@ mod tests {
             Transport::default(),
             ProcessMode::Realtime,
         );
-        assert_eq!(third.lock().expect(crate::errors::TEST_LOCK).len(), 1);
+        assert_eq!(
+            third
+                .lock()
+                .expect("no test thread panicked while holding the lock")
+                .len(),
+            1
+        );
         slot.drop_retired();
     }
 
@@ -809,7 +815,12 @@ mod tests {
                 ProcessMode::Realtime,
             );
         };
-        let calls = |parts: &Parts| parts.lock().expect(crate::errors::TEST_LOCK).len();
+        let calls = |parts: &Parts| {
+            parts
+                .lock()
+                .expect("no test thread panicked while holding the lock")
+                .len()
+        };
         assert!(!slot.take_handed_over(), "none handed over");
         slot.hand_over(noting(&second));
         play();
@@ -879,7 +890,9 @@ mod tests {
         };
         assert!(processed);
         assert_eq!(
-            *parts.lock().expect(crate::errors::TEST_LOCK),
+            *parts
+                .lock()
+                .expect("no test thread panicked while holding the lock"),
             [
                 (4, Some(0.0), Some(-1.0)),
                 (4, Some(4.0), Some(-5.0)),

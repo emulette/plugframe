@@ -7,13 +7,10 @@ use plugframe_probe::{
     SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
 };
 
-use plugframe_test_host::errors;
 use plugframe_test_host::plughost::{self, Layout, ParameterEvent};
 use plugframe_test_host::{
     BLOCK, Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, eventually, skip, state,
 };
-
-use crate::skipped;
 
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Probe",
@@ -124,7 +121,7 @@ pub fn a_reset_clears_what_the_plugin_holds(format: Format) {
     assert_eq!(plugin.take_restart(), 64);
     let input = ramp();
     plugin.play(&input);
-    plugin.chain.reset().expect(errors::PLUGIN_RESETS);
+    plugin.chain.reset().expect("plughost resets the plugin");
     // The lookahead starts empty again: silence, then the input, not the end of what was played before.
     assert_close(&plugin.play(&input), &delayed(&input, 64, 1.0));
 }
@@ -137,7 +134,7 @@ pub fn a_saved_state_brings_the_parameters_back(format: Format) {
     let state = plugin
         .chain
         .save_state(0, plughost::StatePurpose::Project)
-        .expect(errors::STATE_SAVES);
+        .expect("the plugin saves its state");
     let mut reopened = Hosted::new(&BUNDLE, format, Some(state));
     assert_eq!(
         reopened.value(gain.numeric_id()),
@@ -155,22 +152,43 @@ pub fn the_editor_opens_closes_and_opens_again(format: Format) {
     plugin
         .chain
         .open_editor_without_focus(0)
-        .expect(errors::EDITOR_OPENS);
-    assert!(plugin.chain.editor_open(0).expect(errors::EDITOR_OPENS));
+        .expect("plughost opens and closes the plugin's editor");
+    assert!(
+        plugin
+            .chain
+            .editor_open(0)
+            .expect("plughost opens and closes the plugin's editor")
+    );
     // It draws and takes the host's changes while open.
     let gain = parameter(GAIN);
     plugin.set(gain.numeric_id(), gain.normalized(-3.0));
     plugin.play(&ramp());
-    plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
-    assert!(!plugin.chain.editor_open(0).expect(errors::EDITOR_OPENS));
+    plugin
+        .chain
+        .close_editor(0)
+        .expect("plughost opens and closes the plugin's editor");
+    assert!(
+        !plugin
+            .chain
+            .editor_open(0)
+            .expect("plughost opens and closes the plugin's editor")
+    );
     // The instance keeps its editor, which opens again in a new window.
     plugin
         .chain
         .open_editor_without_focus(0)
-        .expect(errors::EDITOR_OPENS);
-    assert!(plugin.chain.editor_open(0).expect(errors::EDITOR_OPENS));
+        .expect("plughost opens and closes the plugin's editor");
+    assert!(
+        plugin
+            .chain
+            .editor_open(0)
+            .expect("plughost opens and closes the plugin's editor")
+    );
     plugin.play(&ramp());
-    plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
+    plugin
+        .chain
+        .close_editor(0)
+        .expect("plughost opens and closes the plugin's editor");
 }
 
 /// The size the open editor reports.
@@ -178,8 +196,8 @@ fn editor_size(plugin: &mut Hosted) -> (u32, u32) {
     plugin
         .chain
         .editor_size(0)
-        .expect(errors::EDITOR_SIZED)
-        .expect(errors::EDITOR_SIZED)
+        .expect("the open editor reports its size")
+        .expect("the open editor reports its size")
 }
 
 /// Asks the open editor for `size`; the size it took.
@@ -187,8 +205,8 @@ fn resize_editor(plugin: &mut Hosted, (width, height): (u32, u32)) -> (u32, u32)
     plugin
         .chain
         .resize_editor(0, width, height)
-        .expect(errors::EDITOR_RESIZED)
-        .expect(errors::EDITOR_RESIZED)
+        .expect("the open editor takes a size the host asks for")
+        .expect("the open editor takes a size the host asks for")
 }
 
 /// `size` times `factor`.
@@ -209,13 +227,15 @@ fn keeps_the_ratio(size: (u32, u32), base: (u32, u32)) -> bool {
 pub fn the_editor_takes_each_size_the_host_asks_at_its_aspect_ratio(format: Format) {
     #[cfg(target_os = "macos")]
     if matches!(format, Format::Au) {
-        skip(skipped::AU_VIEW_SIZE);
+        skip(
+            "plughost gives an AU's view no size it asks for: the view takes the size of the window plughost opens it in",
+        );
     }
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     plugin
         .chain
         .open_editor_without_focus(0)
-        .expect(errors::EDITOR_OPENS);
+        .expect("plughost opens and closes the plugin's editor");
     let opened = editor_size(&mut plugin);
     // The least, which the editor's limits bring in, sizes between, and the most, which the screen brings in too: last,
     // once the editor has drawn its first frame, which fits a size larger than the screen to it. On macOS plughost
@@ -234,7 +254,10 @@ pub fn the_editor_takes_each_size_the_host_asks_at_its_aspect_ratio(format: Form
             "asked {asked:?}, took {took:?} from {opened:?}"
         );
     }
-    plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
+    plugin
+        .chain
+        .close_editor(0)
+        .expect("plughost opens and closes the plugin's editor");
 }
 
 /// `state` with the probe's zoom `zoom` in place of its own: the four bytes before `SEEN_MARK`.
@@ -244,9 +267,9 @@ fn at_zoom(state: &plughost::PluginState, zoom: f32) -> plughost::PluginState {
     let mark = bytes
         .windows(SEEN_MARK.len())
         .position(|bytes| bytes == SEEN_MARK)
-        .expect(errors::STATE_READ);
+        .expect("the state file holds a state plughost saved");
     bytes[mark - 4..mark].copy_from_slice(&zoom.to_le_bytes());
-    plughost::PluginState::from_bytes(&bytes).expect(errors::STATE_READ)
+    plughost::PluginState::from_bytes(&bytes).expect("the state file holds a state plughost saved")
 }
 
 pub fn the_open_editor_takes_the_size_of_a_state_s_zoom(format: Format) {
@@ -257,36 +280,39 @@ pub fn the_open_editor_takes_the_size_of_a_state_s_zoom(format: Format) {
         plugin
             .chain
             .open_editor_without_focus(0)
-            .expect(errors::EDITOR_OPENS);
+            .expect("plughost opens and closes the plugin's editor");
         let opened = editor_size(&mut plugin);
         let state = plugin
             .chain
             .save_state(0, plughost::StatePurpose::Project)
-            .expect(errors::STATE_SAVES);
+            .expect("the plugin saves its state");
         plugin
             .chain
             .restore_state(0, &at_zoom(&state, 1.25), plughost::StatePurpose::Project)
-            .expect(errors::STATE_RESTORES);
+            .expect("the plugin restores its state");
         // A zoom the screen holds: the editor fits a larger size to the screen.
         let zoomed = scaled(opened, 1.25);
         eventually(
             &format!("the open AU view takes the state's zoom, from {opened:?} to {zoomed:?}"),
             || (editor_size(&mut plugin) == zoomed).then_some(()),
         );
-        plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
+        plugin
+            .chain
+            .close_editor(0)
+            .expect("plughost opens and closes the plugin's editor");
         return;
     }
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     plugin
         .chain
         .open_editor_without_focus(0)
-        .expect(errors::EDITOR_OPENS);
+        .expect("plughost opens and closes the plugin's editor");
     let opened = editor_size(&mut plugin);
     let project = |plugin: &mut Hosted| {
         plugin
             .chain
             .save_state(0, plughost::StatePurpose::Project)
-            .expect(errors::STATE_SAVES)
+            .expect("the plugin saves its state")
     };
     let before = project(&mut plugin);
     let zoomed = resize_editor(&mut plugin, scaled(opened, 1.25));
@@ -302,7 +328,7 @@ pub fn the_open_editor_takes_the_size_of_a_state_s_zoom(format: Format) {
     plugin
         .chain
         .restore_state(0, &at_zoom, plughost::StatePurpose::Project)
-        .expect(errors::STATE_RESTORES);
+        .expect("the plugin restores its state");
     let restored = editor_size(&mut plugin);
     assert!(
         restored == zoomed
@@ -311,7 +337,10 @@ pub fn the_open_editor_takes_the_size_of_a_state_s_zoom(format: Format) {
                 && keeps_the_ratio(restored, opened)),
         "the editor opens at the state's zoom, {zoomed:?} or fitted to the screen, from {opened:?}: {restored:?}"
     );
-    plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
+    plugin
+        .chain
+        .close_editor(0)
+        .expect("plughost opens and closes the plugin's editor");
 }
 
 pub fn each_parameter_is_listed_in_its_group(format: Format) {
@@ -321,7 +350,7 @@ pub fn each_parameter_is_listed_in_its_group(format: Format) {
         let details = plugin
             .chain
             .parameter_details(0, u64::from(parameter.numeric_id()))
-            .expect(errors::PLUGIN_LOADS);
+            .expect("plughost loads the plugin");
         // From the root, which VST3 and AU name too, to the group the parameter is in.
         let innermost = details
             .groups
@@ -372,14 +401,14 @@ pub fn a_state_saved_by_0_1_0_brings_its_parameters_back(format: Format) {
 #[cfg(target_os = "macos")]
 pub fn an_au_state_whose_parameter_data_runs_short_brings_its_parameters_back(format: Format) {
     if !matches!(format, Format::Au) {
-        skip(skipped::AU_STATE);
+        skip("the class info's parameter data is an AU's alone");
     }
     let mut saved = include_bytes!("states/0.1.0/au.state").to_vec();
     let count: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];
     let at = saved
         .windows(count.len())
         .position(|bytes| bytes == count)
-        .expect(errors::PARAMETER_DATA_FOUND);
+        .expect("the AU state holds the parameter data of the global scope's first element");
     saved[at + 8..at + 12].copy_from_slice(&0x7FFF_FFFF_u32.to_be_bytes());
     let mut plugin = Hosted::new(&BUNDLE, format, Some(state(&saved)));
     let (gain, lookahead) = (parameter(GAIN), parameter(LOOKAHEAD));
@@ -488,7 +517,7 @@ pub fn the_send_carries_the_return(format: Format) {
 #[cfg(target_os = "macos")]
 pub fn a_mono_return_on_its_stereo_input_reaches_both_channels(format: Format) {
     if !matches!(format, Format::Au) {
-        skip(skipped::AU_AUX_CHANNELS);
+        skip("an auxiliary input takes another layout than its own in an AU alone");
     }
     let mut plugin = Hosted::with_aux(
         &BUNDLE,
@@ -678,10 +707,12 @@ pub fn a_latency_the_processor_measures_is_told_to_the_host(format: Format) {
 /// instance, which has measured nothing, where a CLAP host activates the one that asked again.
 pub fn a_measured_latency_the_host_takes_delays_the_output(format: Format) {
     if matches!(format, Format::Clap) {
-        skip(skipped::CLAP_PREPARED_ANEW);
+        skip(
+            "plughost prepares a CLAP plugin again only as a new instance, which has measured nothing, where a CLAP host activates the one that asked again",
+        );
     }
     let (mut plugin, input) = measured(format);
-    plugin.chain.reset().expect(errors::PLUGIN_RESETS);
+    plugin.chain.reset().expect("plughost resets the plugin");
     assert_eq!(plugin.chain.latency(), MEASURED_SAMPLES);
     assert_close(
         &plugin.play(&input),
@@ -701,11 +732,11 @@ pub fn a_parameter_s_text_is_plugframe_s_in_every_format(format: Format) {
         let normalized = plugin
             .chain
             .parameter_to_normalized(0, id, plain)
-            .expect(errors::PARAMETER_TEXT);
+            .expect("plughost gives the parameter's text and reads it back");
         let text = plugin
             .chain
             .parameter_text(0, id, normalized)
-            .expect(errors::PARAMETER_TEXT);
+            .expect("plughost gives the parameter's text and reads it back");
         // A CLAP host shows the text alone, so CLAP's has the unit; the others' hosts show the unit beside it.
         let expected = match (format, parameter.unit()) {
             (Format::Clap, unit) if !unit.is_empty() => format!("{} {unit}", parameter.text(plain)),
@@ -715,7 +746,7 @@ pub fn a_parameter_s_text_is_plugframe_s_in_every_format(format: Format) {
         let read = plugin
             .chain
             .parameter_from_text(0, id, &text)
-            .expect(errors::PARAMETER_TEXT);
+            .expect("plughost gives the parameter's text and reads it back");
         assert!(
             (read - normalized).abs() < 1e-6,
             "{}: {read}",
@@ -730,7 +761,7 @@ pub fn a_parameter_of_more_steps_than_a_surface_takes_keeps_every_step(format: F
     let details = plugin
         .chain
         .parameter_details(0, u64::from(fine.numeric_id()))
-        .expect(errors::PLUGIN_LOADS);
+        .expect("plughost loads the plugin");
     // An AU parameter has steps only as a list of names; a stepped one is a range of whole values.
     #[cfg(target_os = "macos")]
     let steps = if matches!(format, Format::Au) {
@@ -755,7 +786,7 @@ pub fn a_taper_s_ends_read_as_negative_infinity_and_its_label_in_every_format(fo
         let shown = plugin
             .chain
             .parameter_text(0, id, normalized)
-            .expect(errors::PARAMETER_TEXT);
+            .expect("plughost gives the parameter's text and reads it back");
         // A CLAP host shows the text alone, its unit after a number but not after a label of the taper's own.
         let expected = match format {
             Format::Clap => threshold.text_with_unit(plain),
@@ -765,7 +796,7 @@ pub fn a_taper_s_ends_read_as_negative_infinity_and_its_label_in_every_format(fo
         let read = plugin
             .chain
             .parameter_from_text(0, id, &shown)
-            .expect(errors::PARAMETER_TEXT);
+            .expect("plughost gives the parameter's text and reads it back");
         assert_eq!(read, normalized, "{shown}");
         plugin.set(threshold.numeric_id(), normalized);
         assert_eq!(plugin.value(threshold.numeric_id()), Some(normalized));
@@ -779,11 +810,11 @@ fn seen(state: &plughost::PluginState) -> SeenRecord {
     let mark = component
         .windows(SEEN_MARK.len())
         .position(|bytes| bytes == SEEN_MARK)
-        .expect(errors::STATE_READ);
+        .expect("the state file holds a state plughost saved");
     component
         .get(mark.saturating_sub(4)..)
         .and_then(plugframe_probe::seen_in)
-        .expect(errors::STATE_READ)
+        .expect("the state file holds a state plughost saved")
 }
 
 pub fn a_project_keeps_the_mode_transport_and_host_the_processor_last_saw(format: Format) {
@@ -792,7 +823,7 @@ pub fn a_project_keeps_the_mode_transport_and_host_the_processor_last_saw(format
     let state = plugin
         .chain
         .save_state(0, plughost::StatePurpose::Project)
-        .expect(errors::STATE_SAVES);
+        .expect("the plugin saves its state");
     let seen = seen(&state);
     // Offline, as plughost processes unless told otherwise, playing, at the last block's start.
     let last_block = (LENGTH - 1) / plugframe_test_host::BLOCK * plugframe_test_host::BLOCK;
@@ -835,12 +866,14 @@ pub fn the_track_the_host_tells_reaches_the_plugin_as_its_format_carries_it(form
         plugin
             .chain
             .set_track_info(Some(track))
-            .expect(errors::TRACK_TOLD);
+            .expect("plughost tells the plugin the track, which its state then keeps");
         let state = plugin
             .chain
             .save_state(0, plughost::StatePurpose::Project)
-            .expect(errors::STATE_SAVES);
-        let told = seen(&state).track.expect(errors::TRACK_TOLD);
+            .expect("the plugin saves its state");
+        let told = seen(&state)
+            .track
+            .expect("plughost tells the plugin the track, which its state then keeps");
         // An AU is told the name alone; only CLAP tells what the track is.
         #[cfg(target_os = "macos")]
         let au = matches!(format, Format::Au);
@@ -862,13 +895,13 @@ pub fn the_track_the_host_tells_reaches_the_plugin_as_its_format_carries_it(form
 
 pub fn a_vst3_host_finds_the_low_latency_switch_by_its_function(format: Format) {
     if !matches!(format, Format::Vst3) {
-        skip(skipped::VST3_FUNCTIONS);
+        skip("only VST3 lets a host find a parameter by its function");
     }
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     let found = plugin
         .chain
         .parameter_for_function(0, plughost::ParameterFunction::LowLatencyMode)
-        .expect(errors::FUNCTION_FOUND);
+        .expect("plughost asks the plugin for the parameter of a function");
     assert_eq!(
         found,
         Some(u64::from(parameter(LOW_LATENCY.index()).numeric_id()))
@@ -877,13 +910,13 @@ pub fn a_vst3_host_finds_the_low_latency_switch_by_its_function(format: Format) 
 
 pub fn the_remote_control_pages_are_the_probe_s_in_order(format: Format) {
     if !matches!(format, Format::Clap) {
-        skip(skipped::CLAP_REMOTE_CONTROLS);
+        skip("only CLAP has remote control pages");
     }
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     let pages = plugin
         .chain
         .remote_control_pages(0)
-        .expect(errors::REMOTE_CONTROLS_READ);
+        .expect("plughost reads the plugin's remote control pages");
     let id = |name: &str| {
         Probe::PARAMETERS
             .iter()
@@ -937,15 +970,15 @@ pub fn a_text_that_reads_another_parameter_follows_it_in_every_format(format: Fo
         let normalized = plugin
             .chain
             .parameter_to_normalized(0, drive, 6.0)
-            .expect(errors::PARAMETER_TEXT);
+            .expect("plughost gives the parameter's text and reads it back");
         let text = plugin
             .chain
             .parameter_text(0, drive, normalized)
-            .expect(errors::PARAMETER_TEXT);
+            .expect("plughost gives the parameter's text and reads it back");
         let read = plugin
             .chain
             .parameter_from_text(0, drive, &text)
-            .expect(errors::PARAMETER_TEXT);
+            .expect("plughost gives the parameter's text and reads it back");
         assert!((read - normalized).abs() < 1e-6, "{text}: {read}");
         text
     };
@@ -953,7 +986,7 @@ pub fn a_text_that_reads_another_parameter_follows_it_in_every_format(format: Fo
     let reduction = plugin
         .chain
         .parameter_to_normalized(0, u64::from(kind), 1.0)
-        .expect(errors::PARAMETER_TEXT);
+        .expect("plughost gives the parameter's text and reads it back");
     plugin.set(kind, reduction);
     assert_eq!(text(&mut plugin), "6.0 dB less");
 }
@@ -966,22 +999,22 @@ pub fn a_name_that_reads_another_parameter_reaches_the_host_as_it_changes(format
         plugin
             .chain
             .parameters(0)
-            .expect(errors::PLUGIN_LOADS)
+            .expect("plughost loads the plugin")
             .into_iter()
             .find(|(info, _)| info.id == drive)
             .map(|(info, _)| info.title)
-            .expect(errors::PARAMETER_LISTED)
+            .expect("the plugin lists the parameter")
     };
     assert_eq!(name(&mut plugin), parameter(DRIVE).name());
     // What the plugin told as it loaded, left out.
     let _ = plugin
         .chain
         .take_parameter_events(0)
-        .expect(errors::EVENTS_READ);
+        .expect("plughost reports what the plugin told it");
     let reduction = plugin
         .chain
         .parameter_to_normalized(0, u64::from(kind), 1.0)
-        .expect(errors::PARAMETER_TEXT);
+        .expect("plughost gives the parameter's text and reads it back");
     plugin.set(kind, reduction);
     // The processor sees Drive Kind change as it processes, and tells the host, which hears of it on its main thread.
     plugin.play(&[0.0; BLOCK]);
@@ -989,7 +1022,7 @@ pub fn a_name_that_reads_another_parameter_reaches_the_host_as_it_changes(format
         plugin
             .chain
             .take_parameter_events(0)
-            .expect(errors::EVENTS_READ)
+            .expect("plughost reports what the plugin told it")
             .events
             .contains(&ParameterEvent::MetadataChanged)
             .then_some(())
@@ -999,14 +1032,14 @@ pub fn a_name_that_reads_another_parameter_reaches_the_host_as_it_changes(format
     let gain = plugin
         .chain
         .parameter_to_normalized(0, u64::from(kind), 0.0)
-        .expect(errors::PARAMETER_TEXT);
+        .expect("plughost gives the parameter's text and reads it back");
     plugin.set(kind, gain);
     plugin.play(&[0.0; BLOCK]);
     eventually("the host is told the names changed back", || {
         plugin
             .chain
             .take_parameter_events(0)
-            .expect(errors::EVENTS_READ)
+            .expect("plughost reports what the plugin told it")
             .events
             .contains(&ParameterEvent::MetadataChanged)
             .then_some(())
@@ -1016,7 +1049,7 @@ pub fn a_name_that_reads_another_parameter_reaches_the_host_as_it_changes(format
 
 pub fn a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value(format: Format) {
     if !matches!(format, Format::Clap) {
-        skip(skipped::CLAP_MODULATION);
+        skip("only CLAP has parameter modulation");
     }
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     let gain = parameter(GAIN);
@@ -1033,6 +1066,8 @@ pub fn a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value(format: For
         &delayed(&input, 0, 10f32.powf(-6.0 / 20.0))[ramped..],
     );
     // The value the host shows stays at 0 dB.
-    let value = plugin.value(gain.numeric_id()).expect(errors::VALUE_READ);
+    let value = plugin
+        .value(gain.numeric_id())
+        .expect("plughost reads the parameter's value");
     assert!((value - gain.normalized(0.0)).abs() < 1e-9, "{value}");
 }

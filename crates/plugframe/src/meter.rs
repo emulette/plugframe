@@ -1,7 +1,5 @@
 //! The meters a plugin shows its host beside its own editor.
 
-use crate::errors;
-
 /// A meter the plugin shows the host, as Pro Tools shows an AAX plugin's in its mixer and on its insert: its name, and
 /// what it measures, which tells the host how to show it. Its value over each block is the processor's
 /// (`Processor::meters`).
@@ -57,15 +55,15 @@ const MAX_NAME_BYTES: usize = 255;
 /// `MAX_NAME_BYTES`.
 pub(crate) const fn check(meters: &[Meter]) {
     if meters.len() > MAX_METERS {
-        panic!("{}", errors::METERS_TOO_MANY);
+        panic!("a plugin lists more than 16 meters (METERS): list at most 16");
     }
     let mut each = 0;
     while each < meters.len() {
         if meters[each].name.is_empty() {
-            panic!("{}", errors::METER_NAME_EMPTY);
+            panic!("a meter's name is empty (METERS): hosts show the user each meter by its name");
         }
         if meters[each].name.len() > MAX_NAME_BYTES {
-            panic!("{}", errors::METER_NAME_TOO_LONG);
+            panic!("a meter's name is longer than 255 bytes (METERS): shorten it");
         }
         each += 1;
     }

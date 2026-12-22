@@ -7,8 +7,6 @@ use std::time::{Duration, Instant};
 
 use clack_plugin::host::HostSharedHandle;
 
-use crate::errors;
-
 /// How long the instance, as it goes, waits for a call within the host's `request_callback` to return. A host's
 /// `request_callback` returns without waiting for its main thread, as CLAP's thread-safe calls do; one that waits for a
 /// lock its main thread holds as it destroys the instance would never let the wait end.
@@ -99,7 +97,9 @@ impl Waking {
     /// return, for at most `CLOSE_WAIT`: after it, no call reads the host, and one the host keeps is logged.
     pub(crate) fn close(&self) {
         if !self.close_within(CLOSE_WAIT) {
-            log::warn!("{}", errors::WAKING_UNFINISHED);
+            log::warn!(
+                "the host's request_callback had not returned a second after the instance began to be destroyed: the instance is destroyed without waiting for it"
+            );
         }
     }
 
@@ -148,7 +148,7 @@ mod tests {
         let other = Arc::clone(&waking);
         std::thread::spawn(move || other.wake())
             .join()
-            .expect(crate::errors::TEST_PANICS);
+            .expect("the test panics");
         assert_eq!(CALLBACKS.load(Ordering::Relaxed), 1);
         waking.close();
         waking.wake();
@@ -188,7 +188,7 @@ mod tests {
             "the host keeps its call"
         );
         RELEASED.store(true, Ordering::SeqCst);
-        asking.join().expect(crate::errors::TEST_PANICS);
+        asking.join().expect("the test panics");
         assert!(waking.close_within(Duration::ZERO), "the call ended");
     }
 
@@ -197,7 +197,7 @@ mod tests {
         // SAFETY: the host is a static, valid for the test.
         let waking = Waking::new(unsafe { HostSharedHandle::from_raw(NonNull::from(&HOST)) });
         // A call that saw the instance live, and has yet to read the host's `request_callback`.
-        let asking = waking.ask().expect(crate::errors::TEST_PANICS);
+        let asking = waking.ask().expect("the test panics");
         let other = Arc::clone(&waking);
         // No time at all for a call within the host's `request_callback`, of which there is none.
         let closing = std::thread::spawn(move || other.close_within(Duration::ZERO));
@@ -211,7 +211,7 @@ mod tests {
         // The call reads no `request_callback`, as for a host without one, and enters nothing.
         drop(asking);
         assert!(
-            closing.join().expect(crate::errors::TEST_PANICS),
+            closing.join().expect("the test panics"),
             "no call is within the host's request_callback"
         );
         assert!(waking.ask().is_none(), "the instance is gone");

@@ -6,7 +6,6 @@ use plugframe_probe_instrument::{
     REMOTE_GAIN, SHAPE, SHAPE_LEVEL, SOFT_LEVEL,
 };
 
-use plugframe_test_host::errors;
 use plugframe_test_host::plughost::{
     Event, EventData, Events, ExpressionKind, Layout, Note, NoteExpression, ParameterEvent,
     StatePurpose,
@@ -45,7 +44,7 @@ pub fn levels(plugin: &mut Hosted, slot: usize) {
         plugin
             .chain
             .set_parameter(slot, u64::from(param.numeric_id()), param.normalized(value))
-            .expect(errors::PARAMETER_SETS);
+            .expect("plughost sets the parameter");
     }
 }
 
@@ -149,7 +148,9 @@ pub fn a_stereo_key_reaches_the_plugin(format: Format) {
 pub fn note_expressions_shape_the_note_of_their_id(format: Format) {
     #[cfg(target_os = "macos")]
     if matches!(format, Format::Au) {
-        plugframe_test_host::skip(crate::skipped::AU_MIDI_ALONE);
+        plugframe_test_host::skip(
+            "an AU takes MIDI alone: notes have no ids, and of their expressions only pressure comes",
+        );
     }
     let mut plugin = instrument(format);
     let note = |velocity| Note::new(0, 60, velocity).with_id(7);
@@ -178,7 +179,9 @@ pub fn note_expressions_shape_the_note_of_their_id(format: Format) {
 
 pub fn mpe_s_bend_tunes_the_notes_of_its_channel_alone(format: Format) {
     if !matches!(format, Format::Vst3) {
-        plugframe_test_host::skip(crate::skipped::MPE_VST3_ALONE);
+        plugframe_test_host::skip(
+            "plughost turns MPE into note expressions for VST3 alone, by the plugin's physical mapping; a CLAP or AU instrument takes MPE as MIDI",
+        );
     }
     let mut plugin = instrument(format);
     plugin.set_mpe(true);
@@ -202,7 +205,9 @@ pub fn mpe_s_bend_tunes_the_notes_of_its_channel_alone(format: Format) {
 pub fn bypassed_the_instrument_falls_silent(format: Format) {
     #[cfg(target_os = "macos")]
     if matches!(format, Format::Au) {
-        plugframe_test_host::skip(crate::skipped::AU_INSTRUMENT_BYPASS);
+        plugframe_test_host::skip(
+            "plughost refuses to bypass an AU instrument without asking the unit, where a host sets the bypass property the instrument offers, as it sets an effect's",
+        );
     }
     let mut plugin = instrument(format);
     let held = events(&[Event::note_on(0, 0, 60, 127)]);
@@ -233,7 +238,7 @@ fn middle_c(plugin: &mut Hosted) -> f32 {
 fn value_of<T: plugframe::Value>(plugin: &mut Hosted, param: Param<T>) -> f64 {
     plugin
         .value(parameter(param).numeric_id())
-        .expect(errors::VALUE_READ)
+        .expect("plughost reads the parameter's value")
 }
 
 fn assert_value<T: plugframe::Value>(plugin: &mut Hosted, param: Param<T>, plain: f64) {
@@ -273,13 +278,13 @@ pub fn a_state_saved_marked_is_refused_and_changes_nothing(format: Format) {
     let marked = plugin
         .chain
         .save_state(0, StatePurpose::Project)
-        .expect(errors::STATE_SAVES);
+        .expect("the plugin saves its state");
     plugin.set(parameter(MARK).numeric_id(), 0.0);
     plugin.play_with(Play::new(BLOCK));
     let unmarked = plugin
         .chain
         .save_state(0, StatePurpose::Project)
-        .expect(errors::STATE_SAVES);
+        .expect("the plugin saves its state");
     let mut other = instrument(format);
     let refused = other.chain.restore_state(0, &marked, StatePurpose::Project);
     // plughost restores a state into a fresh instance, which takes the plugin's place unless the restore fails: an AU's
@@ -296,11 +301,13 @@ pub fn a_state_saved_marked_is_refused_and_changes_nothing(format: Format) {
     other
         .chain
         .restore_state(0, &unmarked, StatePurpose::Project)
-        .expect(errors::STATE_RESTORES);
+        .expect("the plugin restores its state");
     assert_value(&mut other, GAIN, -6.0);
     #[cfg(target_os = "macos")]
     if au {
-        plugframe_test_host::skip(crate::skipped::AU_STATE_REFUSED);
+        plugframe_test_host::skip(
+            "plughost restores an AU's state through AUAudioUnit's fullStateForDocument, which tells it no error, into a fresh instance that then takes the unit's place, where a host that sets the class info is told the unit refused it and keeps the unit as it was",
+        );
     }
     assert!(refused.is_err());
 }
@@ -309,12 +316,12 @@ pub fn a_state_saved_marked_is_refused_and_changes_nothing(format: Format) {
 /// far are all that are awaited, for up to 10 s; those taken.
 fn told(plugin: &mut Hosted, done: impl Fn(&[ParameterEvent]) -> bool) -> Vec<ParameterEvent> {
     let mut taken = Vec::new();
-    eventually(errors::EVENTS_READ, || {
+    eventually("plughost reports what the plugin told it", || {
         taken.extend(
             plugin
                 .chain
                 .take_parameter_events(0)
-                .expect(errors::EVENTS_READ)
+                .expect("plughost reports what the plugin told it")
                 .events,
         );
         done(&taken).then(|| taken.clone())
@@ -329,7 +336,7 @@ pub fn an_edit_outside_the_editor_reaches_the_host_as_a_gesture(format: Format) 
     let _ = plugin
         .chain
         .take_parameter_events(0)
-        .expect(errors::EVENTS_READ);
+        .expect("plughost reports what the plugin told it");
     // The processor edits the gain at the change that turns the remote controller on.
     let turned_on = events(&[Event::control_change(0, 0, REMOTE_CONTROLLER, 127)]);
     plugin.play_with(Play::new(BLOCK).events(&turned_on));

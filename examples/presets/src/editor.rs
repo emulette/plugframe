@@ -5,7 +5,7 @@ use plugframe::{EditorContext, Settings};
 use plugframe_ui::egui::{self, CornerRadius, Sense, Shape, StrokeKind, Ui, Vec2, pos2, vec2};
 use plugframe_ui::{EguiEditor, Frame, widgets};
 
-use crate::{CURVE, DRIVE, FACTORY_PRESETS, MIX, OUTPUT, TONE, errors, linear, save_default};
+use crate::{CURVE, DRIVE, FACTORY_PRESETS, MIX, OUTPUT, TONE, linear, save_default};
 
 /// The editor's size in points.
 const SIZE: Vec2 = vec2(380.0, 410.0);
@@ -95,7 +95,7 @@ fn update(ui: &mut Ui, editing: &mut Editing, frame: &mut Frame<'_, Editing>) {
 fn save(context: &EditorContext) -> String {
     match save_default(&context.settings()) {
         Ok(()) => SAVED.to_owned(),
-        Err(error) => format!("{}: {error}", errors::DEFAULT_NOT_SAVED),
+        Err(error) => format!("The default could not be saved: {error}"),
     }
 }
 

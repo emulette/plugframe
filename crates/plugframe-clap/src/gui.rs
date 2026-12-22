@@ -137,7 +137,9 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
     /// editor draws at and the host is asked for. A Cocoa view is sized in points and takes no scale.
     fn set_scale(&self, scale: f64) -> Result<(), PluginError> {
         if API.uses_logical_size() || !scale.is_finite() || scale <= 0.0 {
-            return Err(PluginError::Message(errors::GUI_SCALE));
+            return Err(PluginError::Message(
+                "the editor takes a scale only on Windows, a positive one",
+            ));
         }
         let sizing = &self.gui.sizing;
         let (width, height) = sizing.logical();
@@ -607,13 +609,13 @@ mod tests {
         let shared = crate::plugin::Clap::<Resizable>::new_shared(unsafe {
             HostSharedHandle::from_raw(raw)
         })
-        .expect(errors::TEST_PANICS);
+        .expect("the test panics");
         // SAFETY: as above.
         let main_thread = crate::plugin::Clap::<Resizable>::new_main_thread(
             unsafe { HostMainThreadHandle::from_raw(raw) },
             &shared,
         )
-        .expect(errors::TEST_PANICS);
+        .expect("the test panics");
         let configuration = GuiConfiguration {
             api_type: API,
             is_floating: false,
@@ -644,13 +646,13 @@ mod tests {
         let shared = crate::plugin::Clap::<Resizable>::new_shared(unsafe {
             HostSharedHandle::from_raw(raw)
         })
-        .expect(errors::TEST_PANICS);
+        .expect("the test panics");
         // SAFETY: as above.
         let main_thread = crate::plugin::Clap::<Resizable>::new_main_thread(
             unsafe { HostMainThreadHandle::from_raw(raw) },
             &shared,
         )
-        .expect(errors::TEST_PANICS);
+        .expect("the test panics");
         shared.instance.set_up(plugframe::wrapper::Processing {
             sample_rate: 48_000.0,
             max_frames: 64,

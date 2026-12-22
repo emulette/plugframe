@@ -400,7 +400,9 @@ mod tests {
             plugframe_host_connected(plugin);
             CONTEXT.with(|kept| {
                 let kept = kept.borrow();
-                let context = kept.as_ref().expect(crate::errors::TEST_CONTEXT_GIVEN);
+                let context = kept
+                    .as_ref()
+                    .expect("the glue gave the plugin its context outside the editor");
                 context.edit(GAIN, -6.0);
                 assert_eq!(context.value(GAIN), -6.0);
                 context.request_analysis();
@@ -550,7 +552,7 @@ mod tests {
             let plugin = new::<Remote>(c"test".as_ptr(), PF_KIND_EFFECT);
             let edits = HANDLE.with(|kept| kept.borrow().clone());
             edits
-                .expect(crate::errors::TEST_EDITS_GIVEN)
+                .expect("the instance gave the plugin its parameter edits")
                 .edit(0usize, 0.5);
             plugframe_take_edits(plugin);
             plugframe_set_edits(
@@ -608,7 +610,7 @@ mod tests {
             let plugin = new::<Remote>(c"test".as_ptr(), PF_KIND_EFFECT);
             let edits = HANDLE.with(|kept| kept.borrow().clone());
             edits
-                .expect(crate::errors::TEST_EDITS_GIVEN)
+                .expect("the instance gave the plugin its parameter edits")
                 .edit(0usize, 0.5);
             let live = Rc::new(Cell::new(plugin));
             tell_gathered(

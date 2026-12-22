@@ -6,9 +6,7 @@ use std::fs;
 
 use plugframe::testing::TestHost;
 use plugframe::{Plugin, Settings};
-use plugframe_example_presets::errors;
 use plugframe_example_presets::{CURVE, DRIVE, MIX, OUTPUT, Saturator, TONE, save_default};
-use plugframe_test_host::errors as host_errors;
 
 /// Whether `actual` is `expected`, within the rounding of a range's mapping.
 fn close(actual: f64, expected: f64) -> bool {
@@ -18,7 +16,7 @@ fn close(actual: f64, expected: f64) -> bool {
 #[test]
 fn a_new_instance_starts_from_the_users_default() {
     let home = std::env::temp_dir().join(format!("plugframe-presets-home-{}", std::process::id()));
-    fs::create_dir_all(&home).expect(host_errors::HOME_MADE);
+    fs::create_dir_all(&home).expect("the test's home folder can be made");
     // SAFETY: this is the only test of the binary, so no other thread reads the environment while it changes.
     unsafe {
         std::env::set_var("HOME", &home);
@@ -37,7 +35,7 @@ fn a_new_instance_starts_from_the_users_default() {
 
     // A file that names the drive and the tone, and the view setting, which presets leave out.
     let saved = Settings::from_values([("drive", 20.0), ("tone", 1_000.0), ("curve", 1.0)]);
-    save_default(&saved).expect(errors::TEST_DEFAULT_SAVES);
+    save_default(&saved).expect("the test's Default.preset can be saved");
 
     let started = TestHost::<Saturator>::new();
     let parameters = started.parameters();
@@ -55,5 +53,5 @@ fn a_new_instance_starts_from_the_users_default() {
         "the view setting is not the default's"
     );
 
-    fs::remove_dir_all(&home).expect(errors::TEST_HOME_REMOVED);
+    fs::remove_dir_all(&home).expect("the test's home folder can be removed");
 }

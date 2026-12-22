@@ -29,7 +29,6 @@ use objc2_foundation::{NSBundle, NSPoint, NSRect, NSSize, NSString};
 use plugframe::{HostEdits, Parameters, ParentWindow, panics, wrapper};
 
 use crate::abi::{PfEditor, PfPlugin, tell_gathered};
-use crate::errors;
 
 const FACTORY_PREFIX: &str = "PlugframeAUViewFactory_";
 const VIEW_PREFIX: &str = "PlugframeAUView_";
@@ -181,9 +180,10 @@ fn register(
     build: impl FnOnce(&mut ClassBuilder),
 ) -> &'static AnyClass {
     let address = interface_version as extern "C-unwind" fn(_, _) -> _ as usize;
-    let name = CString::new(format!("{prefix}{address:x}")).expect(errors::AU_VIEW_CLASS_NAME);
+    let name = CString::new(format!("{prefix}{address:x}"))
+        .expect("the AU view classes' names have no nul byte");
     let Some(mut builder) = ClassBuilder::new(&name, superclass) else {
-        return AnyClass::get(&name).expect(errors::AU_VIEW_CLASS_REGISTERED);
+        return AnyClass::get(&name).expect("an AU view class that could not be registered again was registered before, with its instance variable");
     };
     build(&mut builder);
     builder.register()
@@ -256,7 +256,7 @@ unsafe extern "C-unwind" fn view_for_unit(
 unsafe fn editor_slot(view: &NSView) -> *mut *mut c_void {
     let ivar = view_class()
         .instance_variable(EDITOR_IVAR)
-        .expect(errors::AU_VIEW_CLASS_REGISTERED);
+        .expect("an AU view class that could not be registered again was registered before, with its instance variable");
     // SAFETY: the view's class has the instance variable, a pointer, as the caller promises.
     unsafe { ivar.load_ptr::<*mut c_void>(view) }
 }

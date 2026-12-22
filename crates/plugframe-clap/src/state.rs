@@ -14,7 +14,6 @@ use plugframe::StateKind;
 use plugframe::wrapper::Restored;
 
 use crate::ClapPlugin;
-use crate::errors;
 use crate::plugin::MainThread;
 
 /// The most bytes a state read takes: a plugin's own part holds 4 GiB less a byte at most, and as much again leaves room
@@ -26,7 +25,9 @@ fn read_at_most(input: impl Read, most: u64) -> Result<Vec<u8>, PluginError> {
     let mut bytes = Vec::new();
     input.take(most.saturating_add(1)).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > most {
-        return Err(PluginError::Message(errors::STATE_TOO_LONG));
+        return Err(PluginError::Message(
+            "the host's stream holds more than 8 GiB less 2 bytes, which no state plugframe saved holds",
+        ));
     }
     Ok(bytes)
 }
@@ -100,7 +101,6 @@ mod tests {
     use plugframe::{Parameter, Parameters, Plugin, Range, Setup, wrapper};
 
     use super::*;
-    use crate::errors;
     use crate::gui::Gui;
     use crate::plugin::Shared;
     use crate::testing::{BARE_HOST, Passing};
@@ -141,7 +141,7 @@ mod tests {
         }
 
         fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), plugframe::PluginError> {
-            Err(errors::TEST_STATE_REFUSED.into())
+            Err("the test plugin takes back no state of its own".into())
         }
     }
 

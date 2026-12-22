@@ -431,13 +431,13 @@ mod tests {
         let raw = NonNull::from(&HOST);
         // SAFETY: the host is a static, valid for the test.
         let shared = Clap::<Lookahead>::new_shared(unsafe { HostSharedHandle::from_raw(raw) })
-            .expect(crate::errors::TEST_PANICS);
+            .expect("the test panics");
         // SAFETY: as above.
         let main_thread = Clap::<Lookahead>::new_main_thread(
             unsafe { HostMainThreadHandle::from_raw(raw) },
             &shared,
         )
-        .expect(crate::errors::TEST_PANICS);
+        .expect("the test panics");
         let lookahead = |plain| shared.instance.parameters.set_plain(0usize, plain);
         shared.instance.set_up(plugframe::wrapper::Processing {
             sample_rate: 48_000.0,
@@ -463,12 +463,7 @@ mod tests {
         );
 
         assert_eq!(DIRTIES.load(Ordering::Relaxed), 0);
-        let notifier = shared
-            .instance
-            .plugin
-            .0
-            .get()
-            .expect(crate::errors::TEST_PANICS);
+        let notifier = shared.instance.plugin.0.get().expect("the test panics");
         notifier.notify(Notice::State);
         notifier.notify(Notice::State);
         assert_eq!(
@@ -492,7 +487,7 @@ mod tests {
                 max_frames_count: 64,
             },
         )
-        .expect(crate::errors::TEST_PANICS);
+        .expect("the test panics");
         let id = ClapId::new(LOOKAHEAD[0].numeric_id());
         let mut events = EventBuffer::new();
         events.push(&ParamValueEvent::new(0, id, Pckn::match_all(), 1.0));
@@ -549,10 +544,7 @@ mod tests {
         }
 
         fn set_host(&self, host: &Host) {
-            self.0
-                .lock()
-                .expect(crate::errors::TEST_PANICS)
-                .push(host.clone());
+            self.0.lock().expect("the test panics").push(host.clone());
         }
     }
 
@@ -572,19 +564,19 @@ mod tests {
         let raw = NonNull::from(&NAMED);
         // SAFETY: the host is a static, valid for the test.
         let shared = Clap::<Hosted>::new_shared(unsafe { HostSharedHandle::from_raw(raw) })
-            .expect(crate::errors::TEST_PANICS);
+            .expect("the test panics");
         // SAFETY: as above.
         let _main_thread = Clap::<Hosted>::new_main_thread(
             unsafe { HostMainThreadHandle::from_raw(raw) },
             &shared,
         )
-        .expect(crate::errors::TEST_PANICS);
+        .expect("the test panics");
         let told = shared
             .instance
             .plugin
             .0
             .lock()
-            .expect(crate::errors::TEST_PANICS)
+            .expect("the test panics")
             .clone();
         let hosts: Vec<_> = told
             .iter()

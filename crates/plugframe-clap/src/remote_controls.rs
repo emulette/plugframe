@@ -8,7 +8,6 @@ use clack_plugin::utils::ClapId;
 use plugframe::{BYPASS, Parameter};
 
 use crate::ClapPlugin;
-use crate::errors;
 use crate::plugin::MainThread;
 use crate::text;
 
@@ -73,7 +72,7 @@ pub(crate) const fn check(parameters: &[Parameter], pages: &[RemoteControls]) {
     while page < pages.len() {
         let ids = pages[page].ids;
         if ids.len() > KNOBS {
-            panic!("{}", errors::REMOTE_CONTROLS_TOO_MANY);
+            panic!("a page of remote controls has more than eight ids, one for each of its knobs");
         }
         let mut knob = 0;
         while knob < ids.len() {
@@ -85,7 +84,9 @@ pub(crate) const fn check(parameters: &[Parameter], pages: &[RemoteControls]) {
                 index += 1;
             }
             if !known {
-                panic!("{}", errors::REMOTE_CONTROLS_ID_UNKNOWN);
+                panic!(
+                    "a page of remote controls has an id that names no parameter of the plugin, nor the bypass: give it one that does, or \"\" for a knob left empty"
+                );
             }
             knob += 1;
         }
@@ -127,7 +128,6 @@ mod tests {
     use plugframe::{Parameters, Plugin, PluginError, Range, Setup};
 
     use super::*;
-    use crate::errors::TEST_PANICS;
     use crate::testing::{Passing, offers, with_main_thread};
 
     const PARAMETERS: [Parameter; 2] = [
@@ -181,8 +181,8 @@ mod tests {
         let mut writer = RemoteControlsPageWriter::from_raw_buf(&mut buffer);
         main_thread.get(index, &mut writer);
         // SAFETY: `get` sets every field of the page for the index of one.
-        let page =
-            RemoteControlsPage::from_raw(unsafe { buffer.assume_init_ref() }).expect(TEST_PANICS);
+        let page = RemoteControlsPage::from_raw(unsafe { buffer.assume_init_ref() })
+            .expect("the test panics");
         (
             page.section_name.to_vec(),
             page.page_id.get(),

@@ -227,9 +227,9 @@ pub(crate) fn build(
 ) -> Result<(), String> {
     // Before the build, which a version CMake does not take would fail after.
     let version = package.glue_version()?;
-    let aax = package.aax.as_ref().ok_or(errors::AAX_METADATA_MISSING)?;
+    let aax = package.aax.as_ref().ok_or("the package's [package.metadata.plugframe.aax] names no manufacturer, product, vendor and category")?;
     let category = category(&aax.category)
-        .ok_or_else(|| format!("{}: {:?}", errors::AAX_CATEGORY_UNKNOWN, aax.category))?;
+        .ok_or_else(|| format!("aax.category is none of effect, eq, dynamics, pitch-shift, reverb, delay, modulation, harmonic, noise-reduction, dither, sound-field, sw-generators, hw-generators and midi-effect: {:?}", aax.category))?;
     check_layouts(aax)?;
     // An instrument's or a MIDI effect's AudioSuite keys are refused as such before what the effect's would need.
     check_kind(aax, package.kind)?;
@@ -374,7 +374,7 @@ fn set_minimum_macos(binary: &Path, plist: &Path) -> Result<(), String> {
         Command::new("plutil")
             .args(["-replace", "LSMinimumSystemVersion", "-string", minimum])
             .arg(plist),
-        errors::AAX_MINIMUM_NOT_SET,
+        "plutil did not set the AAX bundle's minimum macOS version",
     )
 }
 

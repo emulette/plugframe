@@ -7,7 +7,6 @@ use std::fmt;
 
 use super::TestHost;
 use crate::block::Transport;
-use crate::errors;
 use crate::plugin::Plugin;
 
 /// Block lengths to compare a plugin's output in against one long block: 1; primes up to 257, which no power of two
@@ -113,15 +112,13 @@ impl<P: Plugin> TestHost<P> {
     ) {
         assert!(
             !blocks.is_empty() && !blocks.contains(&0),
-            "{}",
-            errors::RENDER_BLOCKS
+            "the blocks to render in are none, or one of them has no frames"
         );
         let frames = channels.first().map_or(0, |channel| channel.len());
         assert!(
             channels.iter().all(|channel| channel.len() == frames)
                 && key.is_none_or(|key| key.iter().all(|channel| channel.len() == frames)),
-            "{}",
-            errors::RENDER_LENGTHS
+            "a channel to render, or of its key, is not as long as the first channel"
         );
         let mut changes: Vec<&Change> = changes.iter().collect();
         changes.sort_by_key(|change| change.frame);
@@ -584,7 +581,7 @@ mod tests {
         let mut output = vec![0.0; 4096];
         output[100..].copy_from_slice(&input[..3996]);
         let latency =
-            measured_latency(&input, &output, 512).expect(crate::errors::TEST_INPUT_SOUNDS);
+            measured_latency(&input, &output, 512).expect("the test's input is not silent");
         assert_eq!(latency.frames(), 100);
         assert!((latency.correlation() - 1.0).abs() < 1e-9, "{latency}");
     }
@@ -597,7 +594,7 @@ mod tests {
             *out = -0.5 * sample;
         }
         let latency =
-            measured_latency(&input, &output, 64).expect(crate::errors::TEST_INPUT_SOUNDS);
+            measured_latency(&input, &output, 64).expect("the test's input is not silent");
         assert_eq!(latency.frames(), 7);
         assert!((latency.correlation() + 1.0).abs() < 1e-9, "{latency}");
     }

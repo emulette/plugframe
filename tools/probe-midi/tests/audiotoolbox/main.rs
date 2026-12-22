@@ -5,8 +5,6 @@
 
 #![cfg(target_os = "macos")]
 
-mod errors;
-
 use std::ffi::c_void;
 use std::sync::Mutex;
 
@@ -117,10 +115,16 @@ fn each_message_goes_to_the_host_in_packets_of_its_own_of_256_bytes_at_most() {
         (set, initialized, taken)
     };
     let rendered = unit.render();
-    assert_eq!(set, 0, "{}", errors::CALLBACK_SETS);
-    assert_eq!(initialized, 0, "{}", errors::UNIT_OPENS);
-    assert_eq!(taken, 0, "{}", errors::MIDI_TAKEN);
-    assert_eq!(rendered, 0, "{}", errors::RENDERS);
+    assert_eq!(set, 0, "the AU takes the MIDI output callback");
+    assert_eq!(
+        initialized, 0,
+        "AudioToolbox opens and initializes the MIDI probe's AU"
+    );
+    assert_eq!(
+        taken, 0,
+        "the AU takes the MIDI events and the system exclusive data"
+    );
+    assert_eq!(rendered, 0, "the AU renders");
     let expected: Vec<Vec<u8>> = sysex
         .chunks(PACKET_BYTES)
         .map(<[u8]>::to_vec)

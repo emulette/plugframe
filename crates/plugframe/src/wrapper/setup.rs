@@ -3,7 +3,6 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, TryLockError};
 
-use crate::errors;
 use crate::layout::{self, Buses, Layout};
 use crate::plugin::{ProcessMode, Role, Setup, Tail};
 
@@ -90,7 +89,10 @@ impl Configured {
     }
 
     pub(crate) fn prepared(&self) -> Prepared {
-        *self.prepared.lock().expect(errors::PREPARED_LOCK)
+        *self
+            .prepared
+            .lock()
+            .expect("no thread panicked while holding the processing set-up")
     }
 
     /// What `prepared` gives, without waiting: `None` while another thread changes it, and once a thread panicked
@@ -118,7 +120,12 @@ impl Configured {
     }
 
     pub(crate) fn change(&self, change: impl FnOnce(&mut Prepared)) {
-        change(&mut self.prepared.lock().expect(errors::PREPARED_LOCK));
+        change(
+            &mut self
+                .prepared
+                .lock()
+                .expect("no thread panicked while holding the processing set-up"),
+        );
     }
 
     pub(crate) fn latency(&self) -> u32 {

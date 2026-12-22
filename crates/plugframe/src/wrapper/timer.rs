@@ -512,7 +512,7 @@ mod tests {
         let moved = timer.map(Moved);
         std::thread::spawn(move || drop(moved.map(|moved| moved.0)))
             .join()
-            .expect(crate::errors::TEST_PANICS);
+            .expect("the test panics");
         run_until(|| callback.upgrade().is_none());
         assert!(
             callback.upgrade().is_none(),

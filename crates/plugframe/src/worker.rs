@@ -10,7 +10,7 @@ use std::thread;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::{errors, panics};
+use crate::panics;
 
 /// A thread running a plugin's task off the audio thread, until the worker is dropped.
 pub struct Worker {
@@ -39,7 +39,7 @@ impl Worker {
         if name.contains('\0') {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                errors::WORKER_NAME_NUL,
+                "a worker's thread name has no nul",
             ));
         }
         let stop = Arc::new(AtomicBool::new(false));
@@ -113,9 +113,7 @@ mod tests {
             "test",
             Duration::from_millis(1),
             Duration::from_millis(1),
-            move || {
-                counted.fetch_add(1, Ordering::Relaxed) < 3 || panic!("{}", errors::TEST_PANICS)
-            },
+            move || counted.fetch_add(1, Ordering::Relaxed) < 3 || panic!("the test panics"),
         )
         .unwrap();
         let running = worker.running();

@@ -954,7 +954,9 @@ mod tests {
             );
         });
         assert_eq!(frame.asked_popups_closed(), None);
-        let mut popup = frame.take_popup().expect(crate::errors::TEST_POPUP);
+        let mut popup = frame
+            .take_popup()
+            .expect("the test's frame asked for a popup");
         assert!(frame.take_popup().is_none());
         assert_eq!((popup.anchor(), popup.size()), (anchor, vec2(120.0, 200.0)));
         let mut popup_frame = Frame::detached(&context, popup.size());
@@ -963,7 +965,9 @@ mod tests {
         });
         // A frame that closes its child and opens another reads back both, the window closing first.
         assert_eq!(popup_frame.asked_popups_closed(), Some(PopupsClosed::Child));
-        let mut child = popup_frame.take_popup().expect(crate::errors::TEST_POPUP);
+        let mut child = popup_frame
+            .take_popup()
+            .expect("the test's frame asked for a popup");
         assert_eq!(child.size(), vec2(100.0, 60.0));
         let mut child_frame = Frame::detached(&context, child.size());
         run(&mut child_frame, &mut menu, |ui, menu, frame| {

@@ -10,7 +10,6 @@ use accesskit::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
 use baseview::{WindowContext, WindowWaker};
 use egui::{Context, Event, RawInput};
 
-use crate::errors;
 use crate::platform::accessibility::Adapter;
 
 /// What a reader asked for, from whichever thread the platform calls the handlers on.
@@ -87,7 +86,9 @@ impl Accessibility {
             waker: window.waker(),
         };
         let Some(adapter) = Adapter::new(window, activation, actions) else {
-            log::warn!("{}", errors::NO_ACCESSIBILITY);
+            log::warn!(
+                "screen readers do not see the editor's window: the platform's accessibility adapter could not take it"
+            );
             return None;
         };
         Some(Self { adapter, asked })

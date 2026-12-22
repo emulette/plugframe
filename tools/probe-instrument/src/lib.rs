@@ -109,7 +109,9 @@ fn read_state(bytes: &[u8]) -> Result<(f32, bool), PluginError> {
 fn unmarked(bytes: &[u8]) -> Result<f32, PluginError> {
     let (level, marked) = read_state(bytes)?;
     if marked {
-        return Err(errors::STATE_MARKED.into());
+        return Err(
+            "the state was saved marked, and the instrument probe refuses to take it back".into(),
+        );
     }
     Ok(level)
 }

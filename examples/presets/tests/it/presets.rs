@@ -1,9 +1,7 @@
 //! The states a host saves and restores, through each format.
 
 use plugframe::{Parameter, Plugin};
-use plugframe_example_presets::errors;
 use plugframe_example_presets::{CURVE, DRIVE, MIX, OUTPUT, Saturator, TONE};
-use plugframe_test_host::errors as host_errors;
 use plugframe_test_host::plughost::StatePurpose;
 use plugframe_test_host::{Bundle, Format, Plugin as Hosted};
 
@@ -28,7 +26,7 @@ fn plain(plugin: &mut Hosted, param: impl Into<usize>) -> f64 {
     let parameter = parameter(param);
     let normalized = plugin
         .value(parameter.numeric_id())
-        .expect(errors::TEST_PARAMETER_READS);
+        .expect("the host lists the parameter and reads its value");
     parameter.plain(normalized)
 }
 
@@ -42,17 +40,17 @@ pub fn a_hosts_preset_holds_the_sound_and_leaves_the_view_out(format: Format) {
     let preset = plugin
         .chain
         .save_state(0, StatePurpose::Preset)
-        .expect(host_errors::STATE_SAVES);
+        .expect("the plugin saves its state");
     let project = plugin
         .chain
         .save_state(0, StatePurpose::Project)
-        .expect(host_errors::STATE_SAVES);
+        .expect("the plugin saves its state");
 
     // plughost restores a state onto a new instance, which starts at the plugin's defaults.
     plugin
         .chain
         .restore_state(0, &preset, StatePurpose::Preset)
-        .expect(errors::TEST_STATE_RESTORES);
+        .expect("plughost restores the state it saved");
     for (param, expected) in sound {
         let restored = plain(&mut plugin, param);
         assert!(
@@ -70,6 +68,6 @@ pub fn a_hosts_preset_holds_the_sound_and_leaves_the_view_out(format: Format) {
     plugin
         .chain
         .restore_state(0, &project, StatePurpose::Project)
-        .expect(errors::TEST_STATE_RESTORES);
+        .expect("plughost restores the state it saved");
     assert!(plain(&mut plugin, CURVE) > 0.5, "the project lost the view");
 }

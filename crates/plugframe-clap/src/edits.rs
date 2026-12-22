@@ -18,8 +18,6 @@ use clack_plugin::utils::ClapId;
 use plugframe::{HostEdits, Parameters, wrapper};
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use crate::errors;
-
 /// The room for the editor's edits between two calls that send them, beside one telling of the plugin's. Chosen past
 /// what an editor makes between two of the host's calls, which come at each block or flush: a drag's value in each
 /// frame, or a begin, a value and an end for each of some 340 parameters, as a preset the editor loads sets them.
@@ -47,7 +45,9 @@ impl Queued<'_> {
     /// Queues `edit` and asks the host to take it.
     fn send(&self, edit: Edit) {
         if !self.edits.push(edit) {
-            log::warn!("{}", errors::EDITS_FULL);
+            log::warn!(
+                "the editor's or the plugin's edits came faster than the host took them; one was lost"
+            );
         }
         if let Some(params) = &self.params {
             params.request_flush(&self.host);
@@ -172,7 +172,6 @@ mod tests {
     use clack_plugin::events::spaces::CoreEventSpace;
     use clack_plugin::plugin::PluginMainThread;
 
-    use crate::errors::TEST_PANICS;
     use crate::testing::{GAIN, Remote, with_main_thread};
 
     /// The edits sent, as their kind, their parameter's id and a value.
@@ -203,7 +202,7 @@ mod tests {
                 .edits
                 .get()
                 .cloned()
-                .expect(TEST_PANICS);
+                .expect("the test panics");
             edits.edit(0usize, 0.5);
             let mut buffer = EventBuffer::new();
             main_thread
@@ -239,7 +238,7 @@ mod tests {
                 .edits
                 .get()
                 .cloned()
-                .expect(TEST_PANICS);
+                .expect("the test panics");
             edits.edit(0usize, 0.5);
             main_thread.on_main_thread();
             let mut buffer = EventBuffer::new();

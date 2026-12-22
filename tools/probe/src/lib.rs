@@ -531,7 +531,7 @@ impl Plugin for Probe {
         }
         let (zoom, rest) = bytes.split_at_checked(4).ok_or(errors::ZOOM_UNSAVED)?;
         if !rest.is_empty() && saved.is_none() {
-            return Err(errors::STATE_UNREAD.into());
+            return Err("the state's part after the zoom is not one the probe saves: the mark, the record's length and the record, then a UTF-8 Name".into());
         }
         let zoom = <[u8; 4]>::try_from(zoom)
             .ok()
@@ -846,7 +846,7 @@ mod tests {
     fn a_run_s_end_sets_the_gain_through_the_context_outside_the_editor() {
         let host = TestHost::<Probe>::new();
         host.give_host_context();
-        let mut analysis = host.plugin().analysis().expect(errors::TEST_ANALYSIS);
+        let mut analysis = host.plugin().analysis().expect("the probe has an analysis");
         assert!(analysis.begin_clip(48_000.0, Layout::Mono));
         analysis.add(&[&[0.5, -0.25]]);
         analysis.end_clip();
@@ -953,7 +953,8 @@ mod tests {
         assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
         // The first block after the processor is made starts over, the next follows on.
         played(&host, &[], 128);
-        let seen = seen_in(&host.plugin().save(StateKind::Project)).expect(errors::TEST_RECORD);
+        let seen = seen_in(&host.plugin().save(StateKind::Project))
+            .expect("a project's state keeps the record of what the probe saw");
         assert_eq!(seen.starts_over, 1);
         assert!(seen.offline_edit);
     }

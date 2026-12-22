@@ -6,7 +6,6 @@
 //! the mix and scaled to the output level.
 
 mod editor;
-pub mod errors;
 
 use std::fs;
 use std::io;

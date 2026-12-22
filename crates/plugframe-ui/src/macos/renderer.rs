@@ -53,7 +53,7 @@ use objc2_metal::{
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
 
-use super::errors::{NoMetal, SHADERS_UNCOMPILED, Unmade};
+use super::errors::{NoMetal, Unmade};
 use super::view;
 
 const SHADERS: &str = r"
@@ -131,7 +131,10 @@ fn library(
     device
         .newLibraryWithSource_options_error(&NSString::from_str(SHADERS), Some(&options))
         .map_err(|error| {
-            log::error!("{}: {}", SHADERS_UNCOMPILED, error.localizedDescription());
+            log::error!(
+                "Metal did not compile the editor's shaders: {}",
+                error.localizedDescription()
+            );
             NoMetal
         })
 }

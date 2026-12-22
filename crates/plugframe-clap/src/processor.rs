@@ -56,7 +56,9 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         if !(config.sample_rate >= 1.0 && config.sample_rate.is_finite())
             || config.max_frames_count == 0
         {
-            return Err(PluginError::Message(errors::AUDIO_CONFIGURATION));
+            return Err(PluginError::Message(
+                "the host activates the plugin at a sample rate below 1 Hz or not finite, or for blocks of no frames",
+            ));
         }
         let mode = shared.mode();
         let before = shared.instance.latency();
@@ -69,7 +71,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
             .instance
             .prepared()
             .setup()
-            .expect(errors::PROCESSING_SET_UP);
+            .expect("processing is set up as the plugin activates");
         let (active, latency) = shared
             .instance
             .activate()
@@ -540,7 +542,6 @@ mod tests {
 
     use super::*;
     use crate::edits::Edit;
-    use crate::errors::TEST_PANICS;
     use crate::testing::{
         Arpeggiator, Effect, GAIN, Heard, Modulated, Part, Recorded, Synth, Vocoder, Widening,
         activates, process, process_at, process_in_place, with_processor,
@@ -768,7 +769,7 @@ mod tests {
                 CoreEventSpace::Midi(midi) if midi.data() == [0xB0, 1, 127]
             ));
             let CoreEventSpace::MidiSysEx(bytes) = events[3] else {
-                panic!("{TEST_PANICS}");
+                panic!("the test panics");
             };
             // SAFETY: the bytes are the processor's, which outlasts the read.
             assert_eq!(unsafe { bytes.data() }, sysex);

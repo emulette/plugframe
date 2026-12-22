@@ -26,7 +26,7 @@ pub(crate) fn validate(package: &Package, bundle: &Path) -> Result<(), String> {
     let validator = build(package)?;
     command::run(
         Command::new(validator).arg("validate").arg(bundle),
-        errors::CLAP_VALIDATOR_FAILED,
+        "the CLAP bundle failed clap-validator",
     )
 }
 

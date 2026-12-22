@@ -11,8 +11,6 @@ use plugframe_test_host::audiotoolbox::{
     OsStatus, Test, Unit, run_main_until,
 };
 
-use super::errors;
-
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Probe Instrument",
     clap_id: "dev.plugframe.probe.instrument",
@@ -81,7 +79,7 @@ fn a_changed_state_is_told_as_the_class_info_and_the_present_preset_changing(com
         let status = unsafe {
             AudioUnitAddPropertyListener(unit.raw(), property, listen, std::ptr::null_mut())
         };
-        assert_eq!(status, 0, "{}", errors::LISTENER_ADDS);
+        assert_eq!(status, 0, "the AU takes the property listener");
     }
     // The quiet controller, turned on, changes the state and tells the host so.
     // SAFETY: the unit is alive.
@@ -94,8 +92,8 @@ fn a_changed_state_is_told_as_the_class_info_and_the_present_preset_changing(com
             0,
         )
     };
-    assert_eq!(status, 0, "{}", errors::MIDI_TAKEN);
-    assert_eq!(unit.render(), 0, "{}", errors::RENDERS);
+    assert_eq!(status, 0, "the AU takes the MIDI event");
+    assert_eq!(unit.render(), 0, "the AU renders");
     let told = run_main_until(|| {
         let told = TOLD.lock().map(|told| told.clone()).unwrap_or_default();
         told.contains(&PRESENT_PRESET).then_some(told)

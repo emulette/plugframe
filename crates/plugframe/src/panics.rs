@@ -6,8 +6,6 @@
 use std::panic;
 use std::panic::AssertUnwindSafe;
 
-use crate::errors;
-
 /// What `body` returns, or `fallback` if it panics.
 pub fn caught<T>(fallback: T, body: impl FnOnce() -> T) -> T {
     panic::catch_unwind(AssertUnwindSafe(body)).unwrap_or(fallback)
@@ -17,7 +15,7 @@ pub fn caught<T>(fallback: T, body: impl FnOnce() -> T) -> T {
 pub(crate) fn log_panics() {
     let before = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
-        log::error!("{}: {info}", errors::PANICKED);
+        log::error!("panicked: {info}");
         before(info);
     }));
 }

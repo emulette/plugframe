@@ -26,7 +26,6 @@ use vst3::Steinberg::{
 use crate::Vst3Plugin;
 use crate::component::Component;
 use crate::enums;
-use crate::errors;
 use crate::programs;
 use crate::strings;
 
@@ -54,7 +53,9 @@ pub(crate) const fn check(list: &[Parameter]) {
     let mut index = 0;
     while index < list.len() {
         if list[index].numeric_id() >= FIRST_ID {
-            panic!("{}", errors::MIDI_CONTROLLER_ID_SHARED);
+            panic!(
+                "a parameter's id hashes into the ids of the VST3 MIDI controllers' parameters, from 2^31 - 2,080 up, which a plugin that takes notes and MIDI has: give the parameter another id"
+            );
         }
         index += 1;
     }
@@ -299,8 +300,9 @@ mod tests {
         assert_eq!(id(0, 130), None, "the program change");
         assert_eq!((id(16, 0), id(-1, 0), id(0, -1)), (None, None, None));
         for index in 0..COUNT {
-            let id = id_at(index).expect(errors::TEST_CONTROLLER_MAPPED);
-            let (channel, controller) = controller(id).expect(errors::TEST_CONTROLLER_MAPPED);
+            let id = id_at(index).expect("the controller has a parameter of its own");
+            let (channel, controller) =
+                controller(id).expect("the controller has a parameter of its own");
             assert_eq!(
                 super::id(i16::from(channel), CtrlNumber::from(controller)),
                 Some(id)
@@ -342,8 +344,8 @@ mod tests {
 
     #[test]
     fn a_controller_s_text_is_its_midi_value() {
-        let cc = id(0, 7).expect(errors::TEST_CONTROLLER_MAPPED);
-        let bend = id(0, 129).expect(errors::TEST_CONTROLLER_MAPPED);
+        let cc = id(0, 7).expect("the controller has a parameter of its own");
+        let bend = id(0, 129).expect("the controller has a parameter of its own");
         assert_eq!(text(cc, 1.0), "127");
         assert_eq!(text(bend, default_normalized(bend)), "0");
         assert_eq!(parse(cc, " 127 "), Some(1.0));
@@ -355,7 +357,7 @@ mod tests {
     fn the_parameters_hosts_list_are_hidden_and_not_automatable() {
         // SAFETY: ParameterInfo is plain C data, all of it zero.
         let mut parameter: ParameterInfo = unsafe { std::mem::zeroed() };
-        let bend = id(15, 129).expect(errors::TEST_CONTROLLER_MAPPED);
+        let bend = id(15, 129).expect("the controller has a parameter of its own");
         info(bend, &mut parameter);
         assert_eq!(parameter.id, bend);
         assert_eq!(parameter.flags, kIsHidden);

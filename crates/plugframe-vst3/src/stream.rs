@@ -13,7 +13,7 @@ use vst3::Steinberg::Vst::{
 };
 use vst3::Steinberg::{IBStream, IBStreamTrait, kResultOk, tresult};
 
-use super::{errors, strings};
+use super::strings;
 
 /// What the host keeps the state in `stream` for: a preset if its attributes say so, otherwise the project.
 pub(super) fn kind(stream: ComRef<'_, IBStream>) -> StateKind {
@@ -74,7 +74,9 @@ fn read_at_most(stream: ComRef<'_, IBStream>, most: usize) -> Option<Vec<u8>> {
         };
         let read = (read.max(0) as usize).min(chunk.len());
         if bytes.len() + read > most {
-            log::error!("{}", errors::STATE_TOO_LONG);
+            log::error!(
+                "the state is not restored: the host's stream holds 2 GiB or more, which no VST3 state saved"
+            );
             return None;
         }
         bytes.extend_from_slice(&chunk[..read]);
@@ -88,7 +90,9 @@ fn read_at_most(stream: ComRef<'_, IBStream>, most: usize) -> Option<Vec<u8>> {
 /// more.
 pub(super) fn write_all(stream: ComRef<'_, IBStream>, bytes: &[u8]) -> tresult {
     let Ok(length) = i32::try_from(bytes.len()) else {
-        log::error!("{}", errors::STATE_TOO_LARGE);
+        log::error!(
+            "the state is not saved: it is 2 GiB or more, which a VST3 stream does not take"
+        );
         return vst3::Steinberg::kResultFalse;
     };
     let mut written = 0;
@@ -191,14 +195,14 @@ pub(crate) mod tests {
         ) -> vst3::ComPtr<IBStream> {
             let attributes = ComWrapper::new(Attributes(state_type))
                 .to_com_ptr::<IAttributeList>()
-                .expect(errors::VST3_INTERFACE);
+                .expect("the class implements the interface it is cast to");
             ComWrapper::new(Stream {
                 bytes: RefCell::new(bytes),
                 at: Cell::new(0),
                 attributes,
             })
             .to_com_ptr::<IBStream>()
-            .expect(errors::VST3_INTERFACE)
+            .expect("the class implements the interface it is cast to")
         }
     }
 
@@ -335,7 +339,7 @@ pub(crate) mod tests {
         let read_from = |stream: vst3::ComPtr<IBStream>, state_type| {
             Stream::host(
                 state_type,
-                read_all(stream.as_com_ref()).expect(errors::TEST_STATE_READ),
+                read_all(stream.as_com_ref()).expect("a test state is shorter than a state holds"),
             )
         };
         restore(&read_from(preset, Some("Default")));

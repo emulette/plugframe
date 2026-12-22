@@ -14,7 +14,6 @@ use vst3::{Class, ComWrapper};
 use crate::Vst3Plugin;
 use crate::component::Component;
 use crate::enums;
-use crate::errors;
 use crate::strings;
 
 const CATEGORY: &str = "Audio Module Class";
@@ -91,7 +90,7 @@ impl<P: Vst3Plugin> IPluginFactoryTrait for Factory<P> {
             }
             let instance = ComWrapper::new(Component::<P>::new())
                 .to_com_ptr::<FUnknown>()
-                .expect(errors::VST3_INTERFACE);
+                .expect("the class implements the interface it is cast to");
             let pointer = instance.as_ptr();
             // SAFETY: `pointer` is a live object; `queryInterface` takes its own reference for the host, and `instance`
             // releases the one it holds when it goes out of scope.

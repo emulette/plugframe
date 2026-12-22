@@ -4,7 +4,6 @@
 
 mod analysis;
 mod editor;
-pub mod errors;
 
 use std::sync::Arc;
 

@@ -39,7 +39,7 @@ pub use plughost;
 ///
 /// If `bytes` are no such state.
 pub fn state(bytes: &[u8]) -> PluginState {
-    PluginState::from_bytes(bytes).expect(errors::STATE_READ)
+    PluginState::from_bytes(bytes).expect("the state file holds a state plughost saved")
 }
 
 pub const SAMPLE_RATE: f64 = 48_000.0;
@@ -204,14 +204,14 @@ pub fn run(tests: &[Test], formats: &[Format]) -> ExitCode {
                 },
             };
             writeln!(stdout, "test {name} ({format:?}) ... {verdict}")
-                .expect(errors::OUTPUT_WRITES);
+                .expect("the test's output can be written");
         }
     }
     writeln!(
         stdout,
         "{passed} passed, {failed} failed, {skipped} skipped, {filtered} filtered out"
     )
-    .expect(errors::OUTPUT_WRITES);
+    .expect("the test's output can be written");
     // What is left behind, from a helper still writing, takes nothing from the tests' verdict.
     let _ = fs::remove_dir_all(home);
     if failed == 0 {
@@ -225,7 +225,7 @@ pub fn run(tests: &[Test], formats: &[Format]) -> ExitCode {
 /// under the user's folders, which a test is not to fill. plughost's helpers inherit it.
 fn isolate_home() -> PathBuf {
     let home = std::env::temp_dir().join(format!("plugframe-test-home-{}", std::process::id()));
-    fs::create_dir_all(&home).expect(errors::HOME_MADE);
+    fs::create_dir_all(&home).expect("the test's home folder can be made");
     // SAFETY: called from `main` before any test runs, so no other thread reads the environment yet.
     unsafe {
         std::env::set_var("HOME", &home);
@@ -272,14 +272,14 @@ pub fn reference(bundle: &Bundle, format: Format) -> PluginRef {
             ));
             let scanned = Scanner::new(&helper(), &cache)
                 .inspect(&path(bundle, "vst3"))
-                .expect(errors::PLUGIN_LOADS);
+                .expect("plughost loads the plugin");
             let _ = fs::remove_file(&cache);
             scanned
                 .plugins()
                 .into_iter()
                 .next()
                 .map(|(plugin, _)| plugin)
-                .expect(errors::PLUGIN_LOADS)
+                .expect("plughost loads the plugin")
         }
     }
 }
@@ -309,7 +309,7 @@ fn spawn(bundles: &[&Bundle], format: Format, state: Option<PluginState>) -> Cha
             }
         })
         .collect();
-    Chain::spawn(&helper(), &slots, &SpawnOptions::default()).expect(errors::PLUGIN_LOADS)
+    Chain::spawn(&helper(), &slots, &SpawnOptions::default()).expect("plughost loads the plugin")
 }
 
 /// The configuration of `chain` through each slot's main buses, its main input of `input` and each slot's main output
@@ -328,7 +328,7 @@ fn configured(
 ) -> RoutedChainConfig {
     let mut config = chain
         .main_bus_config(SAMPLE_RATE, BLOCK, input, outputs)
-        .expect(errors::PLUGIN_LOADS);
+        .expect("plughost loads the plugin");
     if outputs.len() > 1 {
         config = config.with_event_output_slots((0..outputs.len() - 1).collect());
     }
@@ -345,12 +345,12 @@ fn configured(
         };
         let input = chain
             .audio_buses(0)
-            .expect(errors::PLUGIN_LOADS)
+            .expect("plughost loads the plugin")
             .into_iter()
             .find(|bus| {
                 bus.direction == AudioDirection::Input && bus.role == role && bus.name == KEY_NAME
             })
-            .expect(errors::KEY_BUS);
+            .expect("the plugin has an input for the key");
         let bus = config.inputs.len();
         config.inputs.push(key);
         config.slots[0].inputs.push(AudioInputRoute::new(
@@ -361,10 +361,10 @@ fn configured(
     let named = |chain: &mut Chain, direction, name: &str| {
         chain
             .audio_buses(0)
-            .expect(errors::PLUGIN_LOADS)
+            .expect("plughost loads the plugin")
             .into_iter()
             .find(|bus| bus.direction == direction && bus.name == name)
-            .expect(errors::AUX_BUS)
+            .expect("the plugin has an auxiliary bus of the name")
             .id
     };
     if let Some((name, layout)) = aux.input {
@@ -506,13 +506,11 @@ impl<'a> Play<'a> {
                 assert_eq!(
                     lengths.iter().sum::<usize>(),
                     self.frames,
-                    "{}",
-                    errors::BLOCKS_PLAYED
+                    "the blocks a test names add up to the frames it plays"
                 );
                 assert!(
                     lengths.iter().all(|&length| length <= BLOCK),
-                    "{}",
-                    errors::BLOCK_LENGTH
+                    "no block a test names is longer than BLOCK"
                 );
                 lengths.to_vec()
             }
@@ -637,7 +635,9 @@ impl Plugin {
     ) -> Self {
         let mut chain = spawn(bundles, format, state);
         let config = configured(&mut chain, format, input, outputs, key, aux);
-        chain.prepare_audio(&config).expect(errors::PLUGIN_LOADS);
+        chain
+            .prepare_audio(&config)
+            .expect("plughost loads the plugin");
         let channels = |bus: Option<(&str, Layout)>| bus.map_or(0, |(_, layout)| layout.channels());
         Self {
             chain,
@@ -695,7 +695,7 @@ impl Plugin {
     ) -> (bool, Option<Layout>, Option<Layout>) {
         let (mut chain, config) = keyed(bundle, format, main, key);
         let took = chain.prepare_audio(&config).is_ok();
-        let buses = chain.audio_buses(0).expect(errors::PLUGIN_LOADS);
+        let buses = chain.audio_buses(0).expect("plughost loads the plugin");
         let input = |role| {
             buses
                 .iter()
@@ -724,7 +724,7 @@ impl Plugin {
             return self
                 .chain
                 .factory_presets(0)
-                .expect(errors::PRESETS_LISTED)
+                .expect("the plugin's factory presets are listed")
                 .into_iter()
                 .map(|preset| FactoryPreset {
                     name: preset.name,
@@ -736,20 +736,24 @@ impl Plugin {
             .with_host(HostIdentity::default())
             .with_timeout(DISCOVERY);
         let providers = plughost::preset_providers(&helper(), &self.clap_bundle, &options)
-            .expect(errors::PRESETS_LISTED);
+            .expect("the plugin's factory presets are listed");
         let mut presets = Vec::new();
         for provider in providers {
             for location in provider.locations {
                 let target = PresetDiscoveryTarget::new(provider.id.clone(), location.location);
                 let discovered =
                     plughost::discover_presets(&helper(), &self.clap_bundle, &target, &options)
-                        .expect(errors::PRESETS_LISTED);
-                presets.extend(discovered.presets.into_iter().map(|preset| FactoryPreset {
-                    name: preset.name.expect(errors::PRESET_NAMED),
-                    choice: Choice::Discovered {
-                        location: preset.location,
-                        load_key: preset.load_key,
-                    },
+                        .expect("the plugin's factory presets are listed");
+                presets.extend(discovered.presets.into_iter().map(|preset| {
+                    FactoryPreset {
+                        name: preset
+                            .name
+                            .expect("each factory preset the provider lists has a name"),
+                        choice: Choice::Discovered {
+                            location: preset.location,
+                            load_key: preset.load_key,
+                        },
+                    }
                 }));
             }
         }
@@ -769,7 +773,7 @@ impl Plugin {
                     .load_discovered_preset(0, location, load_key.as_deref())
             }
         }
-        .expect(errors::PRESET_CHOSEN);
+        .expect("the factory preset is chosen");
     }
 
     /// Bypasses the plugin as the host's own bypass does.
@@ -780,7 +784,7 @@ impl Plugin {
     pub fn bypass(&mut self) {
         self.chain
             .set_bypass(0, true)
-            .expect(errors::PARAMETER_SETS);
+            .expect("plughost sets the parameter");
     }
 
     /// Turns plughost's MPE on or off for the blocks after: for a VST3 plugin, the notes of an MPE zone's member
@@ -791,7 +795,9 @@ impl Plugin {
     ///
     /// If plughost refuses it.
     pub fn set_mpe(&mut self, on: bool) {
-        self.chain.set_mpe(on).expect(errors::MPE_SETS);
+        self.chain
+            .set_mpe(on)
+            .expect("plughost turns MPE on or off");
     }
 
     /// Sets the parameter whose numeric id is `id` to `normalized`.
@@ -802,7 +808,7 @@ impl Plugin {
     pub fn set(&mut self, id: u32, normalized: f64) {
         self.chain
             .set_parameter(0, u64::from(id), normalized)
-            .expect(errors::PARAMETER_SETS);
+            .expect("plughost sets the parameter");
     }
 
     /// The normalized value of the parameter whose numeric id is `id`.
@@ -813,7 +819,7 @@ impl Plugin {
     pub fn value(&mut self, id: u32) -> Option<f64> {
         self.chain
             .parameters(0)
-            .expect(errors::PLUGIN_LOADS)
+            .expect("plughost loads the plugin")
             .into_iter()
             .find(|(info, _)| info.id == u64::from(id))
             .and_then(|(_, value)| value)
@@ -831,7 +837,9 @@ impl Plugin {
     pub fn take_restart(&mut self) -> u32 {
         if matches!(self.format, Format::Clap) {
             if self.restart_asked() {
-                self.chain.reprepare_slot(0).expect(errors::PLUGIN_LOADS);
+                self.chain
+                    .reprepare_slot(0)
+                    .expect("plughost loads the plugin");
             }
             return self.chain.latency();
         }
@@ -840,11 +848,17 @@ impl Plugin {
         let latency_changed = timing.is_some_and(|timing| timing.latency_changed);
         match self.format {
             #[cfg(target_os = "macos")]
-            Format::Au if latency_changed => self.chain.reset().expect(errors::PLUGIN_RESETS),
-            Format::Vst3 if latency_changed => {
-                self.chain.reprepare_slot(0).expect(errors::PLUGIN_LOADS)
+            Format::Au if latency_changed => {
+                self.chain.reset().expect("plughost resets the plugin")
             }
-            _ if restart => self.chain.reprepare_slot(0).expect(errors::PLUGIN_LOADS),
+            Format::Vst3 if latency_changed => self
+                .chain
+                .reprepare_slot(0)
+                .expect("plughost loads the plugin"),
+            _ if restart => self
+                .chain
+                .reprepare_slot(0)
+                .expect("plughost loads the plugin"),
             _ => {}
         }
         self.chain.latency()
@@ -866,7 +880,7 @@ impl Plugin {
             _ => self
                 .chain
                 .take_parameter_events(0)
-                .expect(errors::EVENTS_READ)
+                .expect("plughost reports what the plugin told it")
                 .events
                 .contains(&ParameterEvent::LatencyChanged),
         }
@@ -878,7 +892,7 @@ impl Plugin {
         match self.try_play_with(Play::new(1).key(&key).aux(&aux)) {
             Ok(_) => false,
             Err(error) if error.kind() == FailureKind::RestartRequired => true,
-            Err(error) => panic!("{}: {error}", errors::PLUGIN_PROCESSES),
+            Err(error) => panic!("the plugin processes the block: {error}"),
         }
     }
 
@@ -886,7 +900,7 @@ impl Plugin {
     fn timing(&mut self) -> Option<PluginTiming> {
         self.chain
             .take_changes()
-            .expect(errors::CHANGES_READ)
+            .expect("plughost reports the plugin's changes")
             .snapshot
             .first()
             .copied()
@@ -968,7 +982,8 @@ impl Plugin {
     /// gives one, is not a channel as long as the play for each of the bus's, an event or a change of its automation is
     /// at or past its frames, or the blocks it names do not add up to its frames or one is longer than `BLOCK`.
     pub fn play_with(&mut self, play: Play<'_>) -> Played {
-        self.try_play_with(play).expect(errors::PLUGIN_PROCESSES)
+        self.try_play_with(play)
+            .expect("the plugin processes the block")
     }
 
     /// Plays `play` block by block; what the chain gave back, or plughost's error of the first block that failed,
@@ -1012,8 +1027,7 @@ impl Plugin {
         events.sort_by_offset();
         assert!(
             events.iter().all(|event| event.offset < frames),
-            "{}",
-            errors::EVENTS_PLAYED
+            "the events a test plays fall within the frames it plays"
         );
         // Each change with whether it is a modulation, in the order of their frames, stably.
         let mut automation: Vec<_> = play
@@ -1029,8 +1043,7 @@ impl Plugin {
         automation.sort_by_key(|&(_, frame, _, _)| frame);
         assert!(
             automation.iter().all(|&(_, frame, _, _)| frame < frames),
-            "{}",
-            errors::AUTOMATION_PLAYED
+            "the automation a test plays falls within the frames it plays"
         );
         let mut played = Played {
             channels: vec![Vec::with_capacity(frames); self.outputs],
@@ -1070,7 +1083,7 @@ impl Plugin {
             while let Some(event) = events.get(next_event).filter(|event| event.offset < end) {
                 taken
                     .push(event.at(event.offset - start))
-                    .expect(errors::EVENTS_PLAYED);
+                    .expect("the events a test plays fall within the frames it plays");
                 next_event += 1;
             }
             let context =
@@ -1102,7 +1115,7 @@ impl Plugin {
 fn moved(events: &Events, start: usize, all: &mut Events) {
     for event in events {
         all.push(event.at(event.offset + start))
-            .expect(errors::EVENTS_READ);
+            .expect("plughost reports what the plugin told it");
     }
 }
 

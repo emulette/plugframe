@@ -373,7 +373,9 @@ impl<P: Plugin> Instance<P> {
     /// was last told then stays as it was.
     pub fn activate(&self) -> Result<(Active<P>, u32), PluginError> {
         let prepared = self.prepared();
-        let setup = prepared.setup().ok_or(errors::PROCESSING_NOT_SET_UP)?;
+        let setup = prepared
+            .setup()
+            .ok_or("processing was not set up before it was activated")?;
         let buses = prepared.bus.buses;
         // The processor and its latency from the same values: a host or the editor may change them meanwhile.
         let parameters = self.parameters.snapshot();
@@ -486,14 +488,14 @@ impl<P: Plugin> Instance<P> {
                 let prefix = if error.is::<StateError>() {
                     errors::STATE_NOT_RESTORED
                 } else {
-                    errors::STATE_NOT_MIGRATED
+                    "the plugin could not take its state from an older version, which was not restored"
                 };
                 log::warn!("{prefix}: {error}");
                 return Restored::Nothing(error);
             }
         };
         if let Err(error) = self.plugin.check_state(&plugin, kind) {
-            log::warn!("{}: {error}", errors::STATE_REFUSED);
+            log::warn!("the plugin refused the state, which was not restored: {error}");
             return Restored::Nothing(error);
         }
         for (index, _) in state::kept(&self.parameters, kind) {
@@ -655,14 +657,14 @@ mod tests {
             })
         };
         for _ in 0..20_000 {
-            let (_, latency) = instance.activate().expect(errors::TEST_PANICS);
+            let (_, latency) = instance.activate().expect("the test panics");
             assert_eq!(
                 latency,
                 64 * instance.plugin.made_with.load(Ordering::Relaxed)
             );
         }
         done.store(true, Ordering::Relaxed);
-        toggling.join().expect(errors::TEST_PANICS);
+        toggling.join().expect("the test panics");
     }
 
     const SHORTENED: [Parameter; 1] =
@@ -694,7 +696,7 @@ mod tests {
         }
 
         fn parameter_name(&self, index: usize, parameters: &Parameters) -> Option<String> {
-            assert!(index < SHORTENED.len(), "{}", errors::TEST_PANICS);
+            assert!(index < SHORTENED.len(), "the test panics");
             (parameters.plain(index) > 0.0).then(|| "64 Late".to_owned())
         }
     }
@@ -714,7 +716,7 @@ mod tests {
         let own = instance
             .parameters
             .info(bypass)
-            .expect(errors::TEST_PANICS)
+            .expect("the test panics")
             .name()
             .to_owned();
         assert_eq!(names(bypass).map(|(name, _)| name), Some(own));
@@ -744,7 +746,7 @@ mod tests {
         }
 
         fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
-            Err(errors::TEST_STATE_REFUSED.into())
+            Err("the test plugin takes back no state of its own".into())
         }
     }
 
@@ -1138,7 +1140,7 @@ mod tests {
             .split_at(WIDE_ID);
         match std::str::from_utf8(id) {
             Ok(id) => id,
-            Err(_) => panic!("{}", errors::TEST_ID_TEXT),
+            Err(_) => panic!("a test parameter's id is hexadecimal digits, which are text"),
         }
     }
 
@@ -1342,7 +1344,7 @@ mod tests {
             _parameters: &Parameters,
         ) -> Result<Rereading, PluginError> {
             Ok(Rereading {
-                parameters: Arc::clone(self.shared.get().ok_or(errors::TEST_PANICS)?),
+                parameters: Arc::clone(self.shared.get().ok_or("the test panics")?),
                 reads: Arc::clone(&self.reads),
             })
         }
@@ -1357,7 +1359,7 @@ mod tests {
             max_frames: 64,
             mode: ProcessMode::Realtime,
         });
-        let (mut active, _) = instance.activate().expect(errors::TEST_PANICS);
+        let (mut active, _) = instance.activate().expect("the test panics");
         let mut samples = [0.0f32; 64];
         active.process(
             &mut [&mut samples],
@@ -1366,7 +1368,11 @@ mod tests {
             ProcessMode::Realtime,
         );
         assert_eq!(
-            *instance.plugin.reads.lock().expect(errors::TEST_LOCK),
+            *instance
+                .plugin
+                .reads
+                .lock()
+                .expect("no test thread panicked while holding the lock"),
             [(0.0, 0.0)]
         );
     }
@@ -1424,9 +1430,9 @@ mod tests {
                 });
                 instance.activate().is_ok()
             })
-            .expect(errors::TEST_PANICS)
+            .expect("the test panics")
             .join()
-            .expect(errors::TEST_PANICS);
+            .expect("the test panics");
         assert!(started);
     }
 

@@ -9,7 +9,6 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use crate::editor::HostEdits;
-use crate::errors;
 use crate::notifier::HostNotifier;
 use crate::param::{Param, Value};
 use crate::parameters::Parameters;
@@ -350,7 +349,9 @@ impl Deref for Owner {
     type Target = Shared;
 
     fn deref(&self) -> &Shared {
-        self.0.as_deref().expect(errors::EDITS_HELD)
+        self.0
+            .as_deref()
+            .expect("the instance holds its edits until it is dropped")
     }
 }
 
@@ -366,7 +367,9 @@ impl Owner {
             match Arc::try_unwrap(shared) {
                 Ok(_) => return,
                 Err(held) if deadline.is_some_and(|deadline| Instant::now() >= deadline) => {
-                    log::warn!("{}", errors::EDITS_HELD_PAST_DROP);
+                    log::warn!(
+                        "a call of the plugin's ParameterEdits held the instance's edits a second after the instance began to be dropped: the call frees them as it returns, on its own thread"
+                    );
                     drop(held);
                     return;
                 }
@@ -760,7 +763,7 @@ mod tests {
     #[test]
     fn a_call_that_holds_the_edits_past_the_wait_frees_them() {
         let mut owner = owner();
-        let held = owner.downgrade().upgrade().expect(errors::TEST_PANICS);
+        let held = owner.downgrade().upgrade().expect("the test panics");
         owner.release(Duration::from_millis(1));
         assert_eq!(Arc::strong_count(&held), 1);
         let freed = Arc::downgrade(&held);
@@ -924,7 +927,7 @@ mod tests {
             let _ = &noting;
         }));
         let owner = Owner::new(Shared::new(Arc::new(Parameters::new(&LIST)), notifier));
-        let held = owner.downgrade().upgrade().expect(errors::TEST_PANICS);
+        let held = owner.downgrade().upgrade().expect("the test panics");
         let (release, released) = mpsc::channel::<()>();
         let calling = std::thread::spawn(move || {
             let _ = released.recv();
@@ -938,8 +941,8 @@ mod tests {
             drop(owner);
             std::thread::current().id()
         });
-        calling.join().expect(errors::TEST_PANICS);
-        let dropper = dropping.join().expect(errors::TEST_PANICS);
+        calling.join().expect("the test panics");
+        let dropper = dropping.join().expect("the test panics");
         assert_eq!(freed_on.recv().ok(), Some(dropper));
     }
 
@@ -971,7 +974,7 @@ mod tests {
             all.extend(told(&shared));
         }
         for thread in threads {
-            thread.join().expect(errors::TEST_PANICS);
+            thread.join().expect("the test panics");
         }
         all.extend(told(&shared));
         let mut open = false;

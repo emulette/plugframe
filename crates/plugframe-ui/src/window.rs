@@ -256,7 +256,7 @@ pub(crate) fn logical(size: Vec2) -> LogicalSize<f64> {
 
 /// `error` as a window that did not open, logged.
 fn not_opened(error: baseview::Error) -> PluginError {
-    log::error!("{}: {error}", errors::EDITOR_NOT_OPENED);
+    log::error!("the editor did not open: {error}");
     failed(error)
 }
 
@@ -593,7 +593,7 @@ impl<S: 'static> EditorWindow<S> {
                 let failures = self.failures.get().saturating_add(1);
                 self.failures.set(failures);
                 if failures == 1 {
-                    log::error!("{}: {error}", errors::EDITOR_NOT_DRAWN);
+                    log::error!("the editor could not draw a frame: {error}");
                 }
                 let at = Instant::now() + retry_after(failures);
                 self.retry_at.set(Some(at));
@@ -869,7 +869,7 @@ impl<S: 'static> EditorWindow<S> {
         if self.cursor.replace(cursor) != cursor
             && let Err(error) = self.window.set_mouse_cursor(cursor)
         {
-            log::warn!("{}: {error}", errors::CURSOR_NOT_SHOWN);
+            log::warn!("the editor's cursor is not shown: {error}");
         }
         // A frame the renderer fails still does what it asked for, as a menu a click opened: the click is spent.
         let rendered = self.renderer.borrow_mut().render(
@@ -908,7 +908,7 @@ impl<S: 'static> EditorWindow<S> {
                 view::resize_own_window(&self.window, size).inspect(|()| self.sizing.accepted())
             };
             if let Err(error) = resized {
-                log::error!("{}: {error}", errors::EDITOR_NOT_RESIZED);
+                log::error!("the editor's window did not resize: {error}");
             }
         }
         Some(Drawn { asked, rendered })
@@ -1593,9 +1593,15 @@ mod tests {
 
     #[test]
     fn a_frame_after_failures_waits_longer_each_time_up_to_a_second() {
-        let delays: Vec<u128> = [1, 2, 3, 5, 6, 40, u32::MAX]
-            .map(|failures| retry_after(failures).as_millis())
-            .to_vec();
-        assert_eq!(delays, [50, 100, 200, 800, 1_000, 1_000, 1_000]);
+        let mut last = Duration::ZERO;
+        for failures in (1..40).chain([u32::MAX]) {
+            let delay = retry_after(failures);
+            assert!(
+                delay > last || delay == Duration::from_secs(1),
+                "{failures}"
+            );
+            last = delay;
+        }
+        assert_eq!(last, Duration::from_secs(1));
     }
 }

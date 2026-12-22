@@ -36,7 +36,7 @@ pub(crate) fn validate(package: &Package, bundle: &Path) -> Result<(), String> {
     let validator = build(package)?;
     command::run(
         Command::new(validator).arg(bundle),
-        errors::VST3_VALIDATOR_FAILED,
+        "the VST3 bundle failed the VST3 validator",
     )
 }
 
@@ -54,7 +54,7 @@ fn build(package: &Package) -> Result<PathBuf, String> {
         // A checkout stopped part-way, as by a failed fetch, starts over.
         if source.exists() {
             fs::remove_dir_all(&source)
-                .map_err(|error| format!("{}: {error}", errors::VST3_SDK_NOT_REMOVED))?;
+                .map_err(|error| format!("the VST3 SDK's unfinished checkout in the target folder could not be removed: {error}"))?;
         }
         command::run(
             Command::new("git").args(["init", "--quiet"]).arg(&source),

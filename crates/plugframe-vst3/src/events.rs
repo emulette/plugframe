@@ -489,7 +489,6 @@ mod tests {
     use super::*;
     use crate::Vst3Plugin;
     use crate::component::Component;
-    use crate::errors;
     use crate::stream::tests::Kinds;
 
     /// An event as the processor got it, its system exclusive data, if any, apart.
@@ -540,7 +539,10 @@ mod tests {
 
     impl Processor for Recorder {
         fn process(&mut self, block: &mut Block<'_, '_>) {
-            let mut log = self.0.lock().expect(errors::TEST_LOG_LOCK);
+            let mut log = self
+                .0
+                .lock()
+                .expect("no test thread panicked while holding the processor's log");
             log.frames.push(block.frames());
             let key = block.key().and_then(|key| key.first()?.first().copied());
             log.keys.push(key);
@@ -800,12 +802,12 @@ mod tests {
             .map(|(id, points)| {
                 ComWrapper::new(Queue(id, points))
                     .to_com_ptr::<IParamValueQueue>()
-                    .expect(errors::VST3_INTERFACE)
+                    .expect("the class implements the interface it is cast to")
             })
             .collect();
         ComWrapper::new(Changes(queues))
             .to_com_ptr::<IParameterChanges>()
-            .expect(errors::VST3_INTERFACE)
+            .expect("the class implements the interface it is cast to")
     }
 
     /// A host's event list of `events`.
@@ -930,7 +932,8 @@ mod tests {
                 enums::as_u32(kNoteExpressionValueEvent),
                 Event__type0 {
                     noteExpressionValue: NoteExpressionValueEvent {
-                        typeId: tuning.expect(errors::TEST_EXPRESSION_TAKEN),
+                        typeId: tuning
+                            .expect("the note expression is one VST3 hosts give the plugin"),
                         noteId: 3,
                         value: 0.75,
                     },
@@ -967,10 +970,10 @@ mod tests {
             },
         ])
         .to_com_ptr::<IEventList>()
-        .expect(errors::VST3_INTERFACE);
+        .expect("the class implements the interface it is cast to");
         let gain = GAIN[0].numeric_id();
-        let modulation = midi::id(0, 1).expect(errors::TEST_CONTROLLER_MAPPED);
-        let bend = midi::id(0, 129).expect(errors::TEST_CONTROLLER_MAPPED);
+        let modulation = midi::id(0, 1).expect("the controller has a parameter of its own");
+        let bend = midi::id(0, 129).expect("the controller has a parameter of its own");
         let changes = changes(vec![
             (modulation, vec![(1, 0.0), (4, 1.0)]),
             (gain, vec![(0, 1.0)]),
@@ -1003,7 +1006,9 @@ mod tests {
             ))
         };
         {
-            let log = log.lock().expect(errors::TEST_LOG_LOCK);
+            let log = log
+                .lock()
+                .expect("no test thread panicked while holding the processor's log");
             assert_eq!(
                 log.events,
                 [
@@ -1048,8 +1053,8 @@ mod tests {
     #[test]
     fn a_note_s_id_is_kept_while_it_plays_and_its_tuning_follows_it() {
         let mut incoming = Incoming::new(true);
-        let tuning =
-            crate::expressions::type_id(Expression::Tuning).expect(errors::TEST_EXPRESSION_TAKEN);
+        let tuning = crate::expressions::type_id(Expression::Tuning)
+            .expect("the note expression is one VST3 hosts give the plugin");
         let expression = |offset| {
             host_event(
                 offset,
@@ -1075,7 +1080,7 @@ mod tests {
             expression(3),
         ])
         .to_com_ptr::<IEventList>()
-        .expect(errors::VST3_INTERFACE);
+        .expect("the class implements the interface it is cast to");
         let (given, taken) = given(&mut incoming, None, Some(&events), usize::MAX);
         let note = Note::new(0, 60, 1.0).with_id(5);
         let expression = |value| {
@@ -1111,8 +1116,8 @@ mod tests {
     #[test]
     fn controllers_past_a_block_s_room_reach_the_processor_last_which_drops_them() {
         let mut incoming = Incoming::new(true);
-        let modulation = midi::id(0, 1).expect(errors::TEST_CONTROLLER_MAPPED);
-        let volume = midi::id(0, 7).expect(errors::TEST_CONTROLLER_MAPPED);
+        let modulation = midi::id(0, 1).expect("the controller has a parameter of its own");
+        let volume = midi::id(0, 7).expect("the controller has a parameter of its own");
         // Each point changes its controller's value.
         let changes = changes(vec![
             (
@@ -1130,7 +1135,7 @@ mod tests {
             note_on(60, 1.0, -1),
         )])
         .to_com_ptr::<IEventList>()
-        .expect(errors::VST3_INTERFACE);
+        .expect("the class implements the interface it is cast to");
         let (given, taken) = given(
             &mut incoming,
             Some(&changes),
@@ -1162,8 +1167,8 @@ mod tests {
             .filter_map(midi::id_at)
             .map(|id| AtomicU64::new(midi::default_normalized(id).to_bits()))
             .collect();
-        let modulation = midi::id(0, 1).expect(errors::TEST_CONTROLLER_MAPPED);
-        let sustain = midi::id(0, 64).expect(errors::TEST_CONTROLLER_MAPPED);
+        let modulation = midi::id(0, 1).expect("the controller has a parameter of its own");
+        let sustain = midi::id(0, 64).expect("the controller has a parameter of its own");
         let call = |incoming: &mut Incoming, queues| {
             let changes = changes(queues);
             let mut given = Vec::new();
@@ -1193,7 +1198,7 @@ mod tests {
             [cc(10, 1, half as f32)]
         );
         let value = |id| {
-            let index = midi::index(id).expect(errors::TEST_CONTROLLER_MAPPED);
+            let index = midi::index(id).expect("the controller has a parameter of its own");
             f64::from_bits(noted[index].load(Ordering::Relaxed))
         };
         assert_eq!(value(modulation), half, "as the host reads it back");
@@ -1220,8 +1225,8 @@ mod tests {
             [cc(0, 64, 1.0)],
             "the plugin, reset, gets the value again"
         );
-        let notes_off = midi::id(0, 123).expect(errors::TEST_CONTROLLER_MAPPED);
-        let sound_off = midi::id(0, 120).expect(errors::TEST_CONTROLLER_MAPPED);
+        let notes_off = midi::id(0, 123).expect("the controller has a parameter of its own");
+        let sound_off = midi::id(0, 120).expect("the controller has a parameter of its own");
         for _ in 0..2 {
             assert_eq!(
                 call(
@@ -1238,8 +1243,8 @@ mod tests {
     fn a_pitch_bend_starts_at_its_centre_and_each_controller_at_its_default_again_after_a_reset() {
         let component = active::<Synth>();
         let log = Arc::clone(&component.shared.instance.plugin.0);
-        let bend = midi::id(0, 129).expect(errors::TEST_CONTROLLER_MAPPED);
-        let volume = midi::id(0, 7).expect(errors::TEST_CONTROLLER_MAPPED);
+        let bend = midi::id(0, 129).expect("the controller has a parameter of its own");
+        let volume = midi::id(0, 7).expect("the controller has a parameter of its own");
         let centre = midi::default_normalized(bend);
         let call = |queues| {
             let changes = changes(queues);
@@ -1253,7 +1258,12 @@ mod tests {
             data.inputParameterChanges = changes.as_ptr();
             // SAFETY: the data, its bus and its changes live for the call.
             assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
-            std::mem::take(&mut log.lock().expect(errors::TEST_LOG_LOCK).events)
+            std::mem::take(
+                &mut log
+                    .lock()
+                    .expect("no test thread panicked while holding the processor's log")
+                    .events,
+            )
         };
         let bent = |offset, value| (offset, Ok(Message::PitchBend { channel: 0, value }));
         // SAFETY: plain calls on the component.
@@ -1305,9 +1315,12 @@ mod tests {
         };
         assert!(send(pressure(16, 60, 0.5)).is_none());
         assert!(send(pressure(0, 128, 0.5)).is_none());
-        let on = send(Message::NoteOn(Note::new(15, 127, 2.0))).expect(errors::TEST_EVENT_IN_RANGE);
-        let off = send(Message::NoteOff(Note::new(0, 0, -1.0))).expect(errors::TEST_EVENT_IN_RANGE);
-        let pressed = send(pressure(0, 60, 1.5)).expect(errors::TEST_EVENT_IN_RANGE);
+        let on = send(Message::NoteOn(Note::new(15, 127, 2.0)))
+            .expect("an event within MIDI's range goes to the host");
+        let off = send(Message::NoteOff(Note::new(0, 0, -1.0)))
+            .expect("an event within MIDI's range goes to the host");
+        let pressed =
+            send(pressure(0, 60, 1.5)).expect("an event within MIDI's range goes to the host");
         // SAFETY: each event holds the data its type says.
         let (on, off, pressed) = unsafe {
             (
@@ -1331,7 +1344,7 @@ mod tests {
             note_on(60, 1.0, -1),
         )])
         .to_com_ptr::<IEventList>()
-        .expect(errors::VST3_INTERFACE);
+        .expect("the class implements the interface it is cast to");
         // A host that gives a bus without buffers in a call of no frames, and one without the second's in another.
         let mut none = [std::ptr::null_mut(); 2];
         let mut output = bus(&mut none);
@@ -1352,7 +1365,12 @@ mod tests {
             left, [0.5; 8],
             "the channels up to the first without a buffer"
         );
-        assert_eq!(log.lock().expect(errors::TEST_LOG_LOCK).frames, [0, 8]);
+        assert_eq!(
+            log.lock()
+                .expect("no test thread panicked while holding the processor's log")
+                .frames,
+            [0, 8]
+        );
     }
 
     #[test]
@@ -1370,11 +1388,11 @@ mod tests {
             note_on(60, 1.0, -1),
         )])
         .to_com_ptr::<IEventList>()
-        .expect(errors::VST3_INTERFACE);
+        .expect("the class implements the interface it is cast to");
         let sent = list(Vec::new());
         let sent_list = sent
             .to_com_ptr::<IEventList>()
-            .expect(errors::VST3_INTERFACE);
+            .expect("the class implements the interface it is cast to");
         let mut data = data(16);
         data.inputEvents = events.as_ptr();
         data.outputEvents = sent_list.as_ptr();
@@ -1382,11 +1400,22 @@ mod tests {
         unsafe {
             assert_eq!(component.activateBus(event, input, 0, 0), kResultOk);
             assert_eq!(component.process(&mut data), kResultOk);
-            assert!(log.lock().expect(errors::TEST_LOG_LOCK).events.is_empty());
+            assert!(
+                log.lock()
+                    .expect("no test thread panicked while holding the processor's log")
+                    .events
+                    .is_empty()
+            );
             assert_eq!(component.activateBus(event, input, 0, 1), kResultOk);
             assert_eq!(component.activateBus(event, output, 0, 0), kResultOk);
             assert_eq!(component.process(&mut data), kResultOk);
-            assert_eq!(log.lock().expect(errors::TEST_LOG_LOCK).events.len(), 1);
+            assert_eq!(
+                log.lock()
+                    .expect("no test thread panicked while holding the processor's log")
+                    .events
+                    .len(),
+                1
+            );
             assert!(sent.0.borrow().is_empty(), "the processor sent events");
             assert_eq!(component.activateBus(event, output, 0, 1), kResultOk);
             assert_eq!(component.process(&mut data), kResultOk);
@@ -1439,7 +1468,12 @@ mod tests {
         data.outputs = &mut output_bus;
         // SAFETY: the data, its buses and their channels live for the call.
         assert_eq!(unsafe { synth.process(&mut data) }, kResultOk);
-        assert_eq!(log.lock().expect(errors::TEST_LOG_LOCK).keys, [Some(0.75)]);
+        assert_eq!(
+            log.lock()
+                .expect("no test thread panicked while holding the processor's log")
+                .keys,
+            [Some(0.75)]
+        );
         assert_eq!((left, right), ([0.5; 8], [0.5; 8]), "no main input");
     }
 
@@ -1453,13 +1487,15 @@ mod tests {
             note_on(60, 1.0, -1),
         )])
         .to_com_ptr::<IEventList>()
-        .expect(errors::VST3_INTERFACE);
+        .expect("the class implements the interface it is cast to");
         let mut with_events = data(0);
         with_events.inputEvents = events.as_ptr();
         // SAFETY: the data and its events live for the call.
         assert_eq!(unsafe { component.process(&mut with_events) }, kResultOk);
         {
-            let log = log.lock().expect(errors::TEST_LOG_LOCK);
+            let log = log
+                .lock()
+                .expect("no test thread panicked while holding the processor's log");
             assert_eq!(log.frames, [0]);
             assert_eq!(
                 log.events,
@@ -1471,7 +1507,12 @@ mod tests {
         without_events.inputParameterChanges = changes.as_ptr();
         // SAFETY: the data and its changes live for the call.
         assert_eq!(unsafe { component.process(&mut without_events) }, kResultOk);
-        assert_eq!(log.lock().expect(errors::TEST_LOG_LOCK).frames, [0]);
+        assert_eq!(
+            log.lock()
+                .expect("no test thread panicked while holding the processor's log")
+                .frames,
+            [0]
+        );
         let parameters = &component.shared.instance.parameters;
         assert_eq!(parameters.normalized(0usize), 1.0);
     }
@@ -1514,11 +1555,11 @@ mod tests {
             note_on(60, 1.0, -1),
         )])
         .to_com_ptr::<IEventList>()
-        .expect(errors::VST3_INTERFACE);
+        .expect("the class implements the interface it is cast to");
         let sent = list(Vec::new());
         let sent_list = sent
             .to_com_ptr::<IEventList>()
-            .expect(errors::VST3_INTERFACE);
+            .expect("the class implements the interface it is cast to");
         let mut data = data(16);
         data.inputEvents = events.as_ptr();
         data.outputEvents = sent_list.as_ptr();
@@ -1599,7 +1640,7 @@ mod tests {
             .shared
             .instance
             .activate()
-            .expect(errors::TEST_PROCESSOR);
+            .expect("the test plugin makes a processor for the processing set up");
         synth.shared.audio.hand_over(made);
         // SAFETY: plain calls on a live component, the data living for the call.
         let after = unsafe {
@@ -1629,7 +1670,7 @@ mod tests {
         let synth = ComWrapper::new(Component::<Synth>::new());
         let mapping = synth
             .to_com_ptr::<INoteExpressionPhysicalUIMapping>()
-            .expect(errors::VST3_INTERFACE);
+            .expect("the class implements the interface it is cast to");
         let mut maps =
             [kPUIXMovement, kPUIYMovement, kPUIPressure, kPUITypeCount].map(|id| PhysicalUIMap {
                 physicalUITypeID: enums::as_u32(id),
@@ -1678,7 +1719,7 @@ mod tests {
         assert!(synth.to_com_ptr::<INoteExpressionController>().is_some());
         let mapping = synth
             .to_com_ptr::<IMidiMapping>()
-            .expect(errors::VST3_INTERFACE);
+            .expect("the class implements the interface it is cast to");
         let mut id = 0;
         // SAFETY: plain calls on live components, what they write living for each.
         unsafe {
@@ -1931,10 +1972,10 @@ mod tests {
                     host_event(last, enums::as_u32(kNoteOffEvent), note_off(60, 1)),
                 ])
                 .to_com_ptr::<IEventList>()
-                .expect(errors::VST3_INTERFACE);
+                .expect("the class implements the interface it is cast to");
                 let sent = ComWrapper::new(List(RefCell::new(Vec::with_capacity(1024))))
                     .to_com_ptr::<IEventList>()
-                    .expect(errors::VST3_INTERFACE);
+                    .expect("the class implements the interface it is cast to");
                 let mut context = playing(position);
                 position += frames as i64;
                 let mut channels: Vec<*mut f32> = samples

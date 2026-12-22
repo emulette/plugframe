@@ -654,7 +654,7 @@ mod tests {
         let text = unsafe { CStr::from_ptr(buffer.as_ptr()) };
         let text = text
             .to_str()
-            .expect(crate::errors::TEST_TEXT_UTF8)
+            .expect("the glue writes a parameter's text as UTF-8")
             .to_owned();
         (text, fit)
     }
@@ -691,7 +691,7 @@ mod tests {
         // SAFETY: the glue wrote a nul-terminated string into `buffer`.
         let text = unsafe { CStr::from_ptr(buffer.as_ptr()) };
         text.to_str()
-            .expect(crate::errors::TEST_TEXT_UTF8)
+            .expect("the glue writes a parameter's text as UTF-8")
             .to_owned()
     }
 

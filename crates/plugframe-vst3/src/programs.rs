@@ -9,7 +9,6 @@ use plugframe::{Parameter, Parameters, Preset, Range};
 use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{kIsList, kIsProgramChange};
 use vst3::Steinberg::Vst::{ParameterInfo, ProgramListID, ProgramListInfo, kRootUnitId};
 
-use crate::errors;
 use crate::strings;
 
 /// The program list's id, the root unit's only one.
@@ -27,7 +26,9 @@ pub(crate) const fn check(list: &[Parameter]) {
     let mut index = 0;
     while index < list.len() {
         if list[index].numeric_id() == PROGRAM_ID {
-            panic!("{}", errors::PROGRAM_ID_SHARED);
+            panic!(
+                "a parameter's id hashes to the numeric id of the VST3 program change parameter, plugframe.program"
+            );
         }
         index += 1;
     }
@@ -251,7 +252,7 @@ mod tests {
             .split_at(WIDE_ID);
         match std::str::from_utf8(id) {
             Ok(id) => id,
-            Err(_) => panic!("{}", errors::TEST_ID_TEXT),
+            Err(_) => panic!("a test parameter's id is hexadecimal digits, which are text"),
         }
     }
 

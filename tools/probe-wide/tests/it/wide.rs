@@ -5,13 +5,10 @@ use plugframe_probe_wide::{
     BAND_PARAMETERS, BANDS, FIRST_BAND, GATE, GATE_NOTES, OUTPUT, ProbeWide,
 };
 
-use plugframe_test_host::errors;
 use plugframe_test_host::plughost::{
     AudioBusRole, AudioDirection, Event, Events, Layout, StatePurpose,
 };
 use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, skip};
-
-use crate::skipped;
 
 const BUNDLE: Bundle = Bundle {
     name: "plugframe Probe Wide",
@@ -119,7 +116,7 @@ fn main_layout(plugin: &mut Hosted, direction: AudioDirection) -> Option<Layout>
     plugin
         .chain
         .audio_buses(0)
-        .expect(errors::PLUGIN_LOADS)
+        .expect("plughost loads the plugin")
         .into_iter()
         .find(|bus| bus.direction == direction && bus.role == AudioBusRole::Main)
         .and_then(|bus| bus.layout)
@@ -127,7 +124,9 @@ fn main_layout(plugin: &mut Hosted, direction: AudioDirection) -> Option<Layout>
 
 pub fn a_host_that_asks_for_the_input_alone_keeps_the_output(format: Format) {
     if matches!(format, Format::Vst3) {
-        skip(skipped::BOTH_SIDES_VST3);
+        skip(
+            "a VST3 host sets the input's and the output's arrangements in one call (setBusArrangements), so it cannot ask for one side alone",
+        );
     }
     // plughost asks a CLAP plugin only for the ports whose layout is not the one wanted: the output, stereo in each of
     // the plugin's configurations, never, and the input alone, from mono to stereo and back. An AU host sets each
@@ -144,11 +143,11 @@ pub fn a_host_that_asks_for_the_input_alone_keeps_the_output(format: Format) {
     let config = plugin
         .chain
         .main_bus_config(SAMPLE_RATE, BLOCK, Layout::Mono, &[Layout::Stereo])
-        .expect(errors::PLUGIN_LOADS);
+        .expect("plughost loads the plugin");
     plugin
         .chain
         .prepare_audio(&config)
-        .expect(errors::PLUGIN_LOADS);
+        .expect("plughost loads the plugin");
     assert_eq!(
         main_layout(&mut plugin, AudioDirection::Input),
         Some(Layout::Mono)
@@ -161,7 +160,10 @@ pub fn a_host_that_asks_for_the_input_alone_keeps_the_output(format: Format) {
 
 pub fn every_parameter_is_listed_in_its_group(format: Format) {
     let mut plugin = Hosted::with_buses(&BUNDLE, format, Layout::Stereo, Layout::Stereo);
-    let parameters = plugin.chain.parameters(0).expect(errors::PLUGIN_LOADS);
+    let parameters = plugin
+        .chain
+        .parameters(0)
+        .expect("plughost loads the plugin");
     let (hidden, listed): (Vec<_>, Vec<_>) =
         parameters.iter().partition(|(info, _)| info.flags.hidden);
     // The plugin's, then the bypass, which an AU has as a property of its own rather than a parameter.
@@ -184,7 +186,7 @@ pub fn every_parameter_is_listed_in_its_group(format: Format) {
         let details = plugin
             .chain
             .parameter_details(0, u64::from(parameter.numeric_id()))
-            .expect(errors::PLUGIN_LOADS);
+            .expect("plughost loads the plugin");
         let innermost = details
             .groups
             .and_then(|groups| groups.last().map(|group| group.name.clone()));
@@ -233,7 +235,7 @@ pub fn a_slotted_choice_spans_its_slots_and_reads_one_left_as_its_last_choice(fo
     let details = plugin
         .chain
         .parameter_details(0, id)
-        .expect(errors::PLUGIN_LOADS);
+        .expect("plughost loads the plugin");
     // An AU host saves plain values, so the slots left for later choices keep nothing in place there: it lists the 6
     // choices alone. The other formats' hosts save normalized values, which span the 24 slots.
     #[cfg(target_os = "macos")]
@@ -248,7 +250,7 @@ pub fn a_slotted_choice_spans_its_slots_and_reads_one_left_as_its_last_choice(fo
         let normalized = plugin
             .chain
             .parameter_to_normalized(0, id, plain)
-            .expect(errors::PARAMETER_TEXT);
+            .expect("plughost gives the parameter's text and reads it back");
         assert!(
             (normalized - plain / steps).abs() < 1e-9,
             "{plain}: {normalized}"
@@ -264,7 +266,7 @@ pub fn a_slotted_choice_spans_its_slots_and_reads_one_left_as_its_last_choice(fo
         let text = plugin
             .chain
             .parameter_text(0, id, step / steps)
-            .expect(errors::PARAMETER_TEXT);
+            .expect("plughost gives the parameter's text and reads it back");
         assert_eq!(text, expected, "{step}");
     }
 }
@@ -277,15 +279,18 @@ pub fn a_saved_state_brings_many_parameters_back(format: Format) {
     let saved = plugin
         .chain
         .save_state(0, StatePurpose::Project)
-        .expect(errors::STATE_SAVES);
+        .expect("the plugin saves its state");
     let mut restored = Hosted::new(&BUNDLE, format, Some(saved));
-    let values = restored.chain.parameters(0).expect(errors::PLUGIN_LOADS);
+    let values = restored
+        .chain
+        .parameters(0)
+        .expect("plughost loads the plugin");
     for (index, parameter) in ProbeWide::PARAMETERS.iter().enumerate() {
         let value = values
             .iter()
             .find(|(info, _)| info.id == u64::from(parameter.numeric_id()))
             .and_then(|(_, value)| *value)
-            .expect(errors::PLUGIN_LOADS);
+            .expect("plughost loads the plugin");
         assert!(
             (value - hosted(format, index)).abs() < 1e-6,
             "{}: {value} is not {}",

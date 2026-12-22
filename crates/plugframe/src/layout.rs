@@ -4,8 +4,6 @@
 //! mask, which VST3 and CLAP keep, and for ambisonics the Ambisonic Channel Number's (ACN). The AU and AAX adapters
 //! reorder their hosts' channels into it.
 
-use crate::errors;
-
 /// A speaker layout of a bus: its channels, each feeding one speaker, in the order its variant lists, or an ambisonic
 /// order's, each a component of the sound field.
 ///
@@ -387,14 +385,14 @@ pub(crate) const MAX_AUX: usize = 8;
 /// Checks a plugin's layouts as it builds: at least one, none twice.
 pub(crate) const fn check(layouts: &[Layout]) {
     if layouts.is_empty() {
-        panic!("{}", errors::LAYOUTS_NONE);
+        panic!("a plugin takes no layout: its LAYOUTS lists at least one");
     }
     let mut each = 0;
     while each < layouts.len() {
         let mut other = each + 1;
         while other < layouts.len() {
             if layouts[each] as u8 == layouts[other] as u8 {
-                panic!("{}", errors::LAYOUTS_REPEATED);
+                panic!("a plugin's LAYOUTS lists a layout twice: list each once");
             }
             other += 1;
         }
@@ -425,14 +423,16 @@ pub(crate) const fn check_buses(
         if buses[each].input.is_some() != buses[0].input.is_some()
             || buses[each].output.is_some() != buses[0].output.is_some()
         {
-            panic!("{}", errors::BUSES_MIXED);
+            panic!(
+                "a plugin's BUSES lists pairs with and without an input, or with and without an output: an effect lists inputs and outputs, an instrument outputs alone, a MIDI effect Buses::NONE"
+            );
         }
         let mut other = each + 1;
         while other < buses.len() {
             if same(buses[each].input, buses[other].input)
                 && same(buses[each].output, buses[other].output)
             {
-                panic!("{}", errors::BUSES_REPEATED);
+                panic!("a plugin's BUSES lists a pair twice: list each once");
             }
             other += 1;
         }
@@ -442,10 +442,14 @@ pub(crate) const fn check_buses(
         && first.output.is_none()
     {
         if buses.len() > 1 || !midi_input || !midi_output {
-            panic!("{}", errors::BUSES_NONE);
+            panic!(
+                "a plugin's BUSES lists no audio (Buses::NONE) beside other pairs, or for a plugin that does not both take and send MIDI: a MIDI effect lists it alone, with MIDI_INPUT and MIDI_OUTPUT"
+            );
         }
         if sidechain {
-            panic!("{}", errors::SIDECHAIN_WITHOUT_AUDIO);
+            panic!(
+                "a plugin without audio (Buses::NONE) has a key input (SIDECHAIN): it has no audio to key"
+            );
         }
     }
 }
@@ -476,7 +480,9 @@ pub(crate) const fn check_default(default: Option<Buses>, buses: &[Buses], layou
         taken
     };
     if !taken {
-        panic!("{}", errors::DEFAULT_BUSES_UNTAKEN);
+        panic!(
+            "a plugin's DEFAULT_BUSES is not a pair it takes: name one of its BUSES, or where it lists none, one of its LAYOUTS the same in and out"
+        );
     }
 }
 
@@ -488,10 +494,14 @@ pub(crate) const fn check_aux(inputs: &[AuxBus], outputs: &[AuxBus], buses: &[Bu
         [] => true,
     };
     if !output && !(inputs.is_empty() && outputs.is_empty()) {
-        panic!("{}", errors::AUX_WITHOUT_AUDIO);
+        panic!(
+            "a plugin without audio (Buses::NONE) has auxiliary buses (AUX_INPUTS, AUX_OUTPUTS): it has no audio for them"
+        );
     }
     if inputs.len() > MAX_AUX || outputs.len() > MAX_AUX {
-        panic!("{}", errors::AUX_TOO_MANY);
+        panic!(
+            "a plugin lists more than 8 auxiliary inputs or outputs (AUX_INPUTS, AUX_OUTPUTS): list at most 8 of each"
+        );
     }
     let mut each = 0;
     while each < inputs.len() + outputs.len() {
@@ -501,7 +511,9 @@ pub(crate) const fn check_aux(inputs: &[AuxBus], outputs: &[AuxBus], buses: &[Bu
             outputs[each - inputs.len()]
         };
         if bus.name.is_empty() {
-            panic!("{}", errors::AUX_NAME_EMPTY);
+            panic!(
+                "an auxiliary bus's name is empty (AUX_INPUTS, AUX_OUTPUTS): hosts show the user each bus by its name"
+            );
         }
         each += 1;
     }

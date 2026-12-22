@@ -43,7 +43,7 @@ fn au(package: &Package) -> Result<&Au, String> {
     package
         .au
         .as_ref()
-        .ok_or_else(|| errors::AU_METADATA_MISSING.to_owned())
+        .ok_or_else(|| "the package's [package.metadata.plugframe.au] names no subtype, manufacturer and vendor".to_owned())
 }
 
 /// Builds the static library and the bundle, and signs it.
@@ -196,8 +196,7 @@ fn copy_validated(bundle: &Path, installed: &Path, bundle_id: &str) -> Result<()
         Ok(()) => Err(error),
         Err(removal) if removal.kind() == std::io::ErrorKind::NotFound => Err(error),
         Err(removal) => Err(format!(
-            "{error}; {}: {}: {removal}",
-            errors::AU_COPY_NOT_REMOVED,
+            "{error}; the copy validated could not be removed, and hosts may find it in place of the release: remove it: {}: {removal}",
             installed.display()
         )),
     }
@@ -272,7 +271,7 @@ mod tests {
     fn component(folder: &Path) -> PathBuf {
         let bundle = folder.join("Probe.component");
         let contents = bundle.join("Contents");
-        fs::create_dir_all(&contents).expect(errors::TEST_FOLDER_WRITTEN);
+        fs::create_dir_all(&contents).expect("the test's temporary folder can be written");
         let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -295,7 +294,8 @@ mod tests {
 </dict>
 </plist>
 "#;
-        fs::write(contents.join("Info.plist"), plist).expect(errors::TEST_FOLDER_WRITTEN);
+        fs::write(contents.join("Info.plist"), plist)
+            .expect("the test's temporary folder can be written");
         bundle
     }
 
@@ -305,7 +305,7 @@ mod tests {
             .args(["-extract", key, "raw", "-o", "-"])
             .arg(bundle.join("Contents/Info.plist"))
             .output()
-            .expect(errors::TEST_PLUTIL_RUNS);
+            .expect("plutil runs");
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
@@ -329,9 +329,10 @@ mod tests {
 
     #[test]
     fn a_copy_that_cannot_be_recoded_is_removed() {
-        let folder = tempfile::tempdir().expect(errors::TEST_FOLDER_WRITTEN);
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
         let bundle = component(folder.path());
-        fs::remove_file(bundle.join("Contents/Info.plist")).expect(errors::TEST_FOLDER_WRITTEN);
+        fs::remove_file(bundle.join("Contents/Info.plist"))
+            .expect("the test's temporary folder can be written");
         let installed = folder
             .path()
             .join("Components/Probe (validation).component");
@@ -341,9 +342,9 @@ mod tests {
 
     #[test]
     fn the_copy_validated_declares_the_validation_manufacturer_and_an_identifier_of_its_own() {
-        let folder = tempfile::tempdir().expect(errors::TEST_FOLDER_WRITTEN);
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
         let bundle = component(folder.path());
-        recode(&bundle, "org.plugframe.probe").expect(errors::TEST_PLUTIL_RUNS);
+        recode(&bundle, "org.plugframe.probe").expect("plutil runs");
         assert_eq!(
             [
                 value(&bundle, "AudioComponents.0.type"),

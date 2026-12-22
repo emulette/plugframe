@@ -12,7 +12,6 @@
 
 use std::fmt;
 
-use crate::errors;
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 use crate::plugin::StateKind;
@@ -41,14 +40,19 @@ pub enum StateError {
 impl fmt::Display for StateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            StateError::NotPlugframe => f.write_str(errors::STATE_NOT_PLUGFRAME),
+            StateError::NotPlugframe => f.write_str("not a state plugframe saved"),
             StateError::NewerVersion(version) => {
-                write!(f, "{}: {version}", errors::STATE_NEWER_VERSION)
+                write!(f, "saved in a newer state format: {version}")
             }
-            StateError::Truncated => f.write_str(errors::STATE_TRUNCATED),
-            StateError::NotCompressed => f.write_str(errors::STATE_NOT_COMPRESSED),
+            StateError::Truncated => f.write_str("the state ends early"),
+            StateError::NotCompressed => {
+                f.write_str("not compressed state, or larger than its limit")
+            }
             StateError::NewerPluginVersion(version) => {
-                write!(f, "{}: {version}", errors::STATE_NEWER_PLUGIN_VERSION)
+                write!(
+                    f,
+                    "saved by a newer version of the plugin, whose state version is: {version}"
+                )
             }
         }
     }
@@ -137,7 +141,9 @@ pub(crate) fn encode_versioned(
     let fits = |&(_, parameter): &(usize, &Parameter)| {
         let fits = u16::try_from(parameter.id.len()).is_ok();
         if !fits {
-            log::error!("{}", errors::STATE_ID_TOO_LONG);
+            log::error!(
+                "a parameter's id is longer than a state holds, 65,535 bytes, and was saved without the parameter"
+            );
         }
         fits
     };
@@ -158,7 +164,9 @@ pub(crate) fn encode_versioned(
     let plugin = if u32::try_from(plugin.len()).is_ok() {
         plugin
     } else {
-        log::error!("{}", errors::STATE_PLUGIN_TOO_LONG);
+        log::error!(
+            "the plugin's own state is longer than a state holds, 4 GiB less a byte, and was saved without it"
+        );
         &[]
     };
     bytes.extend_from_slice(&(plugin.len() as u32).to_le_bytes());
@@ -291,7 +299,7 @@ mod tests {
         parameters.set_plain(0usize, -6.0);
         parameters.set_plain(1usize, 1.0);
         let saved = decode(&encode(&parameters, b"own", StateKind::Project))
-            .expect(errors::TEST_STATE_DECODES);
+            .expect("the state just encoded decodes");
         let restored = Parameters::new(&LIST);
         apply(&saved, &restored, StateKind::Project);
         assert_eq!(restored.plain(0usize), -6.0);
@@ -308,7 +316,7 @@ mod tests {
         let parameters = Parameters::new(&LIST);
         parameters.set_plain(0usize, -6.0);
         let saved = decode(&encode(&parameters, &long, StateKind::Project))
-            .expect(errors::TEST_STATE_DECODES);
+            .expect("the state just encoded decodes");
         drop(long);
         let restored = Parameters::new(&LIST);
         apply(&saved, &restored, StateKind::Project);
@@ -326,7 +334,7 @@ mod tests {
         let parameters = Parameters::new(list);
         parameters.set_plain(1usize, 1.0);
         let saved = decode(&encode(&parameters, b"own", StateKind::Preset))
-            .expect(errors::TEST_STATE_DECODES);
+            .expect("the state just encoded decodes");
         let (values, plugin) = saved.into_parts();
         assert_eq!(values, [("mode".to_owned(), 1.0)]);
         assert_eq!(plugin, b"own");
@@ -343,7 +351,7 @@ mod tests {
             3,
             StateKind::Project,
         ))
-        .expect(errors::TEST_STATE_DECODES);
+        .expect("the state just encoded decodes");
         assert_eq!(saved.plugin_version(), 3);
         assert_eq!(saved.plugin(), b"own");
         assert_eq!(saved.values().len(), 3);
@@ -353,8 +361,8 @@ mod tests {
     fn unknown_ids_are_skipped_and_missing_ones_take_their_defaults() {
         let older = Parameters::new(&LIST);
         older.set_plain(0usize, 3.0);
-        let saved =
-            decode(&encode(&older, &[], StateKind::Project)).expect(errors::TEST_STATE_DECODES);
+        let saved = decode(&encode(&older, &[], StateKind::Project))
+            .expect("the state just encoded decodes");
         let newer = Parameters::new(&NEWER);
         newer.set_normalized(1usize, 1.0);
         apply(&saved, &newer, StateKind::Project);
@@ -370,8 +378,8 @@ mod tests {
         ];
         let saved_from = Parameters::new(&VIEW);
         saved_from.set_plain(0usize, -6.0);
-        let saved =
-            decode(&encode(&saved_from, &[], StateKind::Preset)).expect(errors::TEST_STATE_DECODES);
+        let saved = decode(&encode(&saved_from, &[], StateKind::Preset))
+            .expect("the state just encoded decodes");
         assert_eq!(saved.values.len(), 1);
         let taking = Parameters::new(&VIEW);
         taking.set_plain(1usize, 1.0);
@@ -379,8 +387,8 @@ mod tests {
         assert_eq!(taking.plain(0usize), -6.0);
         assert_eq!(taking.plain(1usize), 1.0);
         assert!(matches(&saved, &taking, StateKind::Preset));
-        let project =
-            decode(&encode(&taking, &[], StateKind::Project)).expect(errors::TEST_STATE_DECODES);
+        let project = decode(&encode(&taking, &[], StateKind::Project))
+            .expect("the state just encoded decodes");
         assert_eq!(project.values.len(), 3);
     }
 
@@ -389,8 +397,8 @@ mod tests {
         let saved_from = Parameters::new(&LIST);
         saved_from.set_plain(0usize, -6.0);
         saved_from.set_normalized(saved_from.bypass_index(), 1.0);
-        let preset =
-            decode(&encode(&saved_from, &[], StateKind::Preset)).expect(errors::TEST_STATE_DECODES);
+        let preset = decode(&encode(&saved_from, &[], StateKind::Preset))
+            .expect("the state just encoded decodes");
         assert!(preset.values.iter().all(|(id, _)| id != "bypass"));
         let bypassed = Parameters::new(&LIST);
         bypassed.set_normalized(bypassed.bypass_index(), 1.0);

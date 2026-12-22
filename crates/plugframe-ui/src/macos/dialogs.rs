@@ -11,8 +11,6 @@ use objc2_app_kit::{NSAlert, NSModalResponseOK, NSOpenPanel, NSSavePanel, NSWork
 use objc2_foundation::{NSArray, NSFileManager, NSString, NSURL};
 use objc2_uniform_type_identifiers::UTType;
 
-use super::errors;
-
 /// Asks in a save panel opened on `folder`, or where the system last saved without one, saying `message`, its button
 /// `prompt`, for a file of `extension` named as `suggested` at first, and returns the path chosen. The panel saves the
 /// type the system knows by `extension` and no other: the path ends in one of that type's extensions, which it adds as
@@ -31,7 +29,7 @@ pub fn save_path(
     message: &str,
     prompt: &str,
 ) -> Option<PathBuf> {
-    let mtm = MainThreadMarker::new().expect(errors::PANEL_ON_MAIN_THREAD);
+    let mtm = MainThreadMarker::new().expect("the editor opens panels on the main thread");
     let panel = NSSavePanel::savePanel(mtm);
     if let Some(folder) = folder {
         panel.setDirectoryURL(Some(&file_url(folder)));
@@ -62,7 +60,7 @@ pub fn save_path(
 ///
 /// If called on a thread other than the main thread, where AppKit's panels and alerts live.
 pub fn open_path(folder: Option<&Path>, message: &str, prompt: &str) -> Option<PathBuf> {
-    let mtm = MainThreadMarker::new().expect(errors::PANEL_ON_MAIN_THREAD);
+    let mtm = MainThreadMarker::new().expect("the editor opens panels on the main thread");
     let panel = NSOpenPanel::openPanel(mtm);
     if let Some(folder) = folder {
         panel.setDirectoryURL(Some(&file_url(folder)));
@@ -90,7 +88,7 @@ pub fn open_paths(
     prompt: &str,
     folders: bool,
 ) -> Vec<PathBuf> {
-    let mtm = MainThreadMarker::new().expect(errors::PANEL_ON_MAIN_THREAD);
+    let mtm = MainThreadMarker::new().expect("the editor opens panels on the main thread");
     let panel = NSOpenPanel::openPanel(mtm);
     if let Some(folder) = folder {
         panel.setDirectoryURL(Some(&file_url(folder)));
@@ -140,7 +138,7 @@ pub fn show_folder(folder: &Path) {
 /// If called on a thread other than the main thread, where AppKit's panels and alerts live.
 pub fn alert(message: &str, detail: &str) {
     log::warn!("{message}");
-    let mtm = MainThreadMarker::new().expect(errors::PANEL_ON_MAIN_THREAD);
+    let mtm = MainThreadMarker::new().expect("the editor opens panels on the main thread");
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(message));
     alert.setInformativeText(&NSString::from_str(detail));

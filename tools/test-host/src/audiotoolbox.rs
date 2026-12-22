@@ -165,11 +165,13 @@ impl Component {
 /// If the bundle is not built, or AudioToolbox does not register its AU.
 pub fn component(bundle: &Bundle, package: &str) -> Component {
     let binary = path(bundle, "component").join(format!("Contents/MacOS/{}", bundle.name));
-    let binary = CString::new(binary.into_os_string().into_encoded_bytes()).expect(errors::AU_PATH);
-    let name = CString::new(format!("{MANUFACTURER}: {}", bundle.name)).expect(errors::AU_PATH);
+    let binary = CString::new(binary.into_os_string().into_encoded_bytes())
+        .expect("the AU bundle's path has no nul");
+    let name = CString::new(format!("{MANUFACTURER}: {}", bundle.name))
+        .expect("the AU bundle's path has no nul");
     let codes: Vec<u32> = bundle.au_unit.split(':').map(code).collect();
     let [component_type, sub_type, manufacturer] = codes[..] else {
-        panic!("{}", errors::AU_UNIT);
+        panic!("the AU's unit is its type, subtype and manufacturer, joined by colons");
     };
     // SAFETY: the path and the names are nul-terminated; the bundle stays loaded for the process, and its
     // `PF_AUFactory` is an AU factory, as `cargo plugframe au` builds it.
@@ -278,7 +280,8 @@ pub type Test = (&'static str, fn(Component));
 /// If it is not called on the process's main thread, or the AU is not registered.
 pub fn run(bundle: &Bundle, package: &str, tests: &[Test], reset: fn()) -> ExitCode {
     // SAFETY: a plain query of the calling thread.
-    assert!(unsafe { pthread_main_np() } != 0, "{}", errors::MAIN_THREAD);
+    let on_main = unsafe { pthread_main_np() } != 0;
+    assert!(on_main, "the test runs on the process's main thread");
     let component = component(bundle, package);
     let selection = crate::Selection::new(std::env::args().skip(1));
     #[expect(
@@ -295,7 +298,7 @@ pub fn run(bundle: &Bundle, package: &str, tests: &[Test], reset: fn()) -> ExitC
         reset();
         let passed = std::panic::catch_unwind(|| test(component)).is_ok();
         let verdict = if passed { "ok" } else { "FAILED" };
-        writeln!(stdout, "test {name} ... {verdict}").expect(errors::OUTPUT_WRITES);
+        writeln!(stdout, "test {name} ... {verdict}").expect("the test's output can be written");
         failed += usize::from(!passed);
     }
     writeln!(
@@ -304,7 +307,7 @@ pub fn run(bundle: &Bundle, package: &str, tests: &[Test], reset: fn()) -> ExitC
         ran - failed,
         tests.len() - ran
     )
-    .expect(errors::OUTPUT_WRITES);
+    .expect("the test's output can be written");
     if failed == 0 {
         ExitCode::SUCCESS
     } else {

@@ -20,7 +20,6 @@ use plugframe::{
 };
 
 use super::layout::{self, PF_LAYOUT_NONE};
-use crate::errors;
 use crate::glued::{Glue, Glued};
 
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
@@ -250,14 +249,10 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
         ]
         .into_iter()
         .find(|&each| kind_number(each) == kind)
-        .map_or(errors::KIND_UNKNOWN, Kind::name);
+        .map_or("unknown", Kind::name);
         log::error!(
-            "{}: {} {}, {} {built}; {}",
-            errors::KIND_DIFFERS,
-            errors::KIND_DIFFERS_DETAIL,
-            shaped.name(),
-            errors::KIND_DIFFERS_BUNDLE,
-            errors::KIND_DIFFERS_HINT
+            "the bundle was built as another kind of plugin than the plugin's buses and MIDI make it, so the host is not given an instance: the plugin is a {}, the bundle a {built}; set the manifest's `kind` to the plugin's",
+            shaped.name()
         );
         return ptr::null_mut();
     }
@@ -469,7 +464,9 @@ pub unsafe extern "C" fn plugframe_switch_offline(
 ) -> bool {
     panics::caught(false, || {
         if deferred {
-            log::info!("{} {offline}", errors::OFFLINE_SWITCH_DEFERRED);
+            log::info!(
+                "the host told of a switch between offline and real-time processing off its main thread, so the processing was set up again at the timer's next tick, the blocks until then in the mode before; offline: {offline}"
+            );
         }
         // SAFETY: the caller passes a live instance.
         unsafe { glued(plugin) }.switch_offline(offline)
@@ -1162,7 +1159,10 @@ pub unsafe extern "C" fn plugframe_timer_start(
             return ptr::null_mut();
         };
         if elsewhere(&TIMER_THREAD) {
-            log_once(&STARTED_ELSEWHERE, errors::TIMER_STARTED_ELSEWHERE);
+            log_once(
+                &STARTED_ELSEWHERE,
+                "the plugin's main-thread timer was started on a thread other than the first timer's, taken for the host's main thread: the plugin's notices, as a changed latency or state, may not reach the host",
+            );
         }
         MainTimer::start(NOTICE_PERIOD, Box::new(move || tick(context))).map_or(
             ptr::null_mut(),
@@ -1189,7 +1189,10 @@ pub unsafe extern "C" fn plugframe_timer_stop(timer: *mut PfTimer) {
             // SAFETY: the caller hands back the timer `plugframe_timer_start` made, once.
             let timer = unsafe { Box::from_raw(timer) };
             if timer.thread != std::thread::current().id() {
-                log_once(&STOPPED_ELSEWHERE, errors::TIMER_STOPPED_ELSEWHERE);
+                log_once(
+                    &STOPPED_ELSEWHERE,
+                    "the plugin's main-thread timer was stopped on a thread other than its own, as the host freed an instance there: a notice its own thread was telling may reach the freed instance",
+                );
             }
             drop(timer);
         }
@@ -1293,7 +1296,7 @@ pub(crate) mod tests {
         type Processor = Delaying;
 
         fn new() -> Self {
-            panic!("{}", crate::errors::TEST_PANICKED)
+            panic!("the test plugin panics as it is made")
         }
 
         fn processor(
@@ -1591,7 +1594,7 @@ pub(crate) mod tests {
         }
 
         fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
-            Err(crate::errors::TEST_STATE_REFUSED.into())
+            Err("the test plugin takes back no state of its own".into())
         }
     }
 
@@ -1646,7 +1649,9 @@ pub(crate) mod tests {
             plugframe_free(plugin);
         }
         assert_eq!(
-            *TRACK_NAMES.lock().expect(crate::errors::TEST_PANICKED),
+            *TRACK_NAMES
+                .lock()
+                .expect("the test plugin panics as it is made"),
             [Some("Vocals".to_owned()), None]
         );
     }
@@ -1668,7 +1673,7 @@ pub(crate) mod tests {
         }
         let hosts: Vec<_> = HOSTS
             .lock()
-            .expect(crate::errors::TEST_PANICKED)
+            .expect("the test plugin panics as it is made")
             .iter()
             .map(|host| (host.name.clone(), host.version.clone()))
             .collect();
@@ -2107,7 +2112,7 @@ pub(crate) mod tests {
             parameters: &Parameters,
         ) -> Result<Halving, PluginError> {
             if parameters.plain(0_usize) == 3.0 {
-                return Err(crate::errors::TEST_PROCESSOR_REFUSED.into());
+                return Err("the test plugin makes no processor at that latency".into());
             }
             Ok(Halving)
         }
@@ -2298,7 +2303,7 @@ pub(crate) mod tests {
                 .lock()
                 .ok()
                 .and_then(|kept| kept.clone())
-                .expect(crate::errors::TEST_NOTIFIER_GIVEN);
+                .expect("the instance gave the plugin its notifier");
             for notice in [Notice::State, Notice::Latency, Notice::State] {
                 notifier.notify(notice);
             }

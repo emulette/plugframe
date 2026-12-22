@@ -185,9 +185,11 @@ fn analysis_required(value: &Value) -> Result<bool, String> {
     if value.is_null() {
         return Ok(false);
     }
-    value
-        .as_bool()
-        .ok_or_else(|| format!("{}: {value}", errors::AAX_ANALYSIS_REQUIRED_NOT_BOOL))
+    value.as_bool().ok_or_else(|| {
+        format!(
+            "[package.metadata.plugframe.aax] analysis-required is neither true nor false: {value}"
+        )
+    })
 }
 
 /// The workspace's plugin package named `name`, or its one plugin package.
@@ -328,9 +330,9 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, String> {
     }
     let [package] = <[Package; 1]>::try_from(found).map_err(|found| {
         if found.is_empty() {
-            errors::PACKAGE_NOT_FOUND
+            "no plugin package: name one with -p, whose library is a cdylib and whose manifest has [package.metadata.plugframe] with name and bundle-id"
         } else {
-            errors::PACKAGES_SEVERAL
+            "the workspace has more than one plugin package: name one with -p"
         }
         .to_owned()
     })?;
@@ -358,7 +360,10 @@ impl Package {
             {
                 Ok(format!("{major}.{minor}.{patch}"))
             }
-            _ => Err(format!("{}: {}", errors::VERSION_UNPACKED, self.version)),
+            _ => Err(format!(
+                "the package's version is past what an AU's and an AAX plugin's version holds: a major version up to 65535, and a minor version and a patch up to 255 each: {}",
+                self.version
+            )),
         }
     }
 
@@ -390,7 +395,9 @@ impl Package {
                     || ['/', '\\', '<', '>', ':', '"', '|', '?', '*'].contains(&character)
             });
         if unfit {
-            return Err(format!("{}: name = {name:?}", errors::NAME_NOT_A_FILE_NAME));
+            return Err(format!(
+                "[package.metadata.plugframe] name is not a file name the bundles can have: give one without / \\ < > : \" | ? * or control characters, not starting with a dot or ending in a dot or a space, and not a name Windows keeps for a device, as CON, NUL or COM1: name = {name:?}"
+            ));
         }
         Ok(())
     }

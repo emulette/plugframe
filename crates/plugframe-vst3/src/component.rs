@@ -39,7 +39,6 @@ use vst3::{Class, ComPtr, ComRef, Interface};
 
 use crate::Vst3Plugin;
 use crate::enums;
-use crate::errors;
 use crate::events::Incoming;
 use crate::midi;
 use crate::programs;
@@ -219,14 +218,17 @@ impl<P: Vst3Plugin> Component<P> {
 
 impl<P: Vst3Plugin> Shared<P> {
     pub(crate) fn set_handler(&self, handler: Option<Handler>) {
-        *self.handler.lock().expect(errors::HANDLER_LOCK) = handler;
+        *self
+            .handler
+            .lock()
+            .expect("no thread panicked while holding the host's component handler") = handler;
     }
 
     /// The host's handler, if it gave one, taken out of its lock so that the host may call back while it is used.
     pub(crate) fn handler(&self) -> Option<ComPtr<IComponentHandler>> {
         self.handler
             .lock()
-            .expect(errors::HANDLER_LOCK)
+            .expect("no thread panicked while holding the host's component handler")
             .as_ref()
             .map(|handler| handler.0.clone())
     }
@@ -535,7 +537,7 @@ impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
             let shared = Arc::clone(&self.shared);
             let timer = MainTimer::start(NOTICE_PERIOD, Box::new(move || shared.tell_notices()));
             if timer.is_none() {
-                log::warn!("{}", errors::NOTICES_TIMER);
+                log::warn!("the system made no timer: the host is not told the plugin's notices");
             }
             *self.notices.borrow_mut() = timer;
             kResultOk
@@ -796,7 +798,7 @@ mod tests {
         }
 
         fn restore(&self, _bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
-            Err(errors::TEST_STATE_REFUSED.into())
+            Err("the test plugin takes back no state of its own".into())
         }
     }
 
@@ -839,7 +841,7 @@ mod tests {
         let restarts = Arc::new(AtomicI32::new(0));
         let handler = ComWrapper::new(Restarts(Arc::clone(&restarts)))
             .to_com_ptr::<IComponentHandler>()
-            .expect(errors::VST3_INTERFACE);
+            .expect("the class implements the interface it is cast to");
         let restored = Component::<Refusing>::new();
         // SAFETY: the component, the handler and the streams are alive for each call.
         unsafe {
@@ -901,7 +903,7 @@ mod tests {
             self.made.fetch_add(1, Ordering::Relaxed);
             let delay = self.delay.load(Ordering::Relaxed);
             if delay == Self::REFUSED {
-                return Err(errors::TEST_STATE_REFUSED.into());
+                return Err("the test plugin takes back no state of its own".into());
             }
             self.made_with.store(delay, Ordering::Relaxed);
             Ok(Passing)
@@ -996,7 +998,7 @@ mod tests {
             .plugin
             .notifier
             .get()
-            .expect(errors::TEST_PANICS)
+            .expect("the plugin is given its notifier as it is made")
     }
 
     #[test]
@@ -1018,7 +1020,7 @@ mod tests {
             dirty: Arc::clone(&dirty),
         })
         .to_com_ptr::<IComponentHandler>()
-        .expect(errors::VST3_INTERFACE);
+        .expect("the class implements the interface it is cast to");
         // SAFETY: the component and the handler are alive for the call.
         let connected = unsafe { component.setComponentHandler(handler.as_ptr()) };
         assert_eq!(connected, kResultOk);
@@ -1042,7 +1044,7 @@ mod tests {
         let restarts = Arc::new(AtomicI32::new(0));
         let handler = ComWrapper::new(Restarts(Arc::clone(&restarts)))
             .to_com_ptr::<IComponentHandler>()
-            .expect(errors::VST3_INTERFACE);
+            .expect("the class implements the interface it is cast to");
         set_up(&component);
         // SAFETY: the component and the handler are alive for each call.
         unsafe {
@@ -1121,7 +1123,7 @@ mod tests {
 
         fn check_state(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
             if bytes == b"newer" {
-                return Err(errors::TEST_NEWER_STATE_REFUSED.into());
+                return Err("the test plugin takes no state a newer version saved".into());
             }
             Ok(())
         }
@@ -1156,7 +1158,12 @@ mod tests {
 
     impl Edits {
         fn record(&self, edit: Edit) {
-            self.edits.lock().expect(errors::TEST_EDITS_LOCK).push(edit);
+            self.edits
+                .lock()
+                .expect(
+                    "no test thread panicked while holding the edits the host's handler recorded",
+                )
+                .push(edit);
         }
     }
 
@@ -1192,7 +1199,7 @@ mod tests {
             restarts: Arc::clone(&restarts),
         })
         .to_com_ptr::<IComponentHandler>()
-        .expect(errors::VST3_INTERFACE);
+        .expect("the class implements the interface it is cast to");
         // SAFETY: the component and the handler are alive for the call.
         let connected = unsafe { component.setComponentHandler(handler.as_ptr()) };
         assert_eq!(connected, kResultOk);
@@ -1209,7 +1216,7 @@ mod tests {
             .edits
             .get()
             .cloned()
-            .expect(errors::TEST_PARAMETER_EDITS);
+            .expect("the plugin is given its parameter edits as it is made");
         plugin_edits.edit(0usize, 0.5);
         shared.tell_notices();
         let recorded = Arc::new(Mutex::new(Vec::new()));
@@ -1218,14 +1225,16 @@ mod tests {
             restarts: Arc::new(AtomicI32::new(0)),
         })
         .to_com_ptr::<IComponentHandler>()
-        .expect(errors::VST3_INTERFACE);
+        .expect("the class implements the interface it is cast to");
         // SAFETY: the component and the handler are alive for the call.
         let connected = unsafe { component.setComponentHandler(handler.as_ptr()) };
         assert_eq!(connected, kResultOk);
         shared.tell_notices();
         let id = GAIN[0].numeric_id();
         assert_eq!(
-            *recorded.lock().expect(errors::TEST_EDITS_LOCK),
+            *recorded.lock().expect(
+                "no test thread panicked while holding the edits the host's handler recorded"
+            ),
             [Edit::Begin(id), Edit::Perform(id, 0.5), Edit::End(id)]
         );
     }
@@ -1312,7 +1321,10 @@ mod tests {
         }
 
         fn set_host(&self, host: &Host) {
-            self.0.lock().expect(errors::TEST_PANICS).push(host.clone());
+            self.0
+                .lock()
+                .expect("the plugin is given its notifier as it is made")
+                .push(host.clone());
         }
     }
 
@@ -1325,7 +1337,7 @@ mod tests {
     fn the_plugin_is_told_the_host_application_s_name_as_it_is_initialized() {
         let application = ComWrapper::new(Application("Cubase"))
             .to_com_ptr::<FUnknown>()
-            .expect(errors::TEST_PANICS);
+            .expect("the plugin is given its notifier as it is made");
         for context in [application.as_ptr(), ptr::null_mut()] {
             let component = Component::<Hosted>::new();
             // SAFETY: the context is alive for the calls, or null.
@@ -1339,7 +1351,7 @@ mod tests {
                 .plugin
                 .0
                 .lock()
-                .expect(errors::TEST_PANICS)
+                .expect("the plugin is given its notifier as it is made")
                 .clone();
             let names: Vec<_> = told
                 .iter()

@@ -10,8 +10,6 @@ use std::iter;
 
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use crate::errors;
-
 /// The fewest frames blocks are taken to hold on average: the header ring has room for a header for every this many
 /// frames the sample ring holds.
 const MIN_AVERAGE_FRAMES: usize = 32;
@@ -51,11 +49,11 @@ fn write_through<T: Copy>(writer: &mut Producer<T>, reader: &mut Consumer<T>, va
     let slots = writer.slots();
     writer
         .write_chunk_uninit(slots)
-        .expect(errors::RING_WRITES_THROUGH)
+        .expect("a new ring has room for every slot")
         .fill_from_iter(iter::repeat(value));
     reader
         .read_chunk(slots)
-        .expect(errors::RING_WRITES_THROUGH)
+        .expect("a new ring has room for every slot")
         .commit_all();
 }
 
@@ -95,13 +93,13 @@ impl<H: Copy> Writer<H> {
         let chunk = self
             .samples
             .write_chunk_uninit(frames * self.channels)
-            .expect(errors::RING_FITS);
+            .expect("a block is written only when it fits");
         let interleaved =
             (0..frames).flat_map(|frame| channels.iter().map(move |channel| channel[frame]));
         chunk.fill_from_iter(interleaved);
         self.headers
             .push((header, frames))
-            .expect(errors::RING_FITS);
+            .expect("a block is written only when it fits");
         true
     }
 }
@@ -130,7 +128,7 @@ impl<H: Copy> Reader<H> {
         let chunk = self
             .samples
             .read_chunk(frames * self.channels)
-            .expect(errors::RING_SAMPLES_FOLLOW_HEADER);
+            .expect("a block's samples are written before its header");
         let (first, second) = chunk.as_slices();
         samples.clear();
         samples.extend_from_slice(first);
