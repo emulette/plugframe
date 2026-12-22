@@ -5,9 +5,10 @@
 use std::cell::RefCell;
 
 use baseview::WindowContext;
-use egui::{Rect, Ui, Vec2, vec2};
+use egui::{Rect, Response, Ui, Vec2, vec2};
 use plugframe::{EditorContext, ResizeLimits};
 
+use crate::controls::Control;
 use crate::errors;
 use crate::input::RawKey;
 use crate::menu::Item;
@@ -155,6 +156,8 @@ pub(crate) struct Asked<S> {
     pub(crate) popups_closed: Option<PopupsClosed>,
     /// The editor takes the keys until the next frame.
     pub(crate) keys: bool,
+    /// The parameters' controls the frame drew, in order.
+    pub(crate) controls: Vec<Control>,
 }
 
 /// One frame of the editor whose state is `S`.
@@ -189,6 +192,8 @@ pub struct Frame<'a, S> {
     popup: Option<AskedPopup<S>>,
     popups_closed: Option<PopupsClosed>,
     keys: bool,
+    /// In a cell, as the widgets that take the frame shared tell theirs too.
+    controls: RefCell<Vec<Control>>,
     waker: Waker,
     raw_keys: &'a [RawKey],
 }
@@ -268,6 +273,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             popup: None,
             popups_closed: None,
             keys: false,
+            controls: RefCell::new(Vec::new()),
             waker: Waker::new(),
             raw_keys: &[],
         }
@@ -624,6 +630,18 @@ impl<'a, S: 'static> Frame<'a, S> {
         })));
     }
 
+    /// Tells the host that `response` is the control of the parameter at `index`, an index or a `Param`, so that a VST3
+    /// host learns which parameter is under the pointer, as Cubase does for its AI Knob: for a widget the editor draws
+    /// itself, in each frame it draws it. The `widgets` do so on their own. Only the controls in the editor's own view in
+    /// a host count, not those in a popup or a window it opened.
+    pub fn control(&self, response: &Response, index: impl Into<usize>) {
+        self.controls.borrow_mut().push(Control {
+            rect: response.interact_rect,
+            layer: response.layer_id,
+            index: index.into(),
+        });
+    }
+
     /// Has the editor take the keys in a host's view until the next frame: Esc to close a panel it draws over itself,
     /// or keys of its own.
     ///
@@ -802,6 +820,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             popup: self.popup,
             popups_closed: self.popups_closed,
             keys: self.keys,
+            controls: self.controls.into_inner(),
         }
     }
 }

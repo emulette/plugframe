@@ -46,6 +46,7 @@ use keyboard_types::{Key, KeyState, KeyboardEvent, NamedKey};
 use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits, panics};
 
 use crate::accessibility::Accessibility;
+use crate::controls::Controls;
 use crate::drawing::{Drawing, Drawn, Framed, Pass};
 use crate::edges;
 use crate::errors;
@@ -131,8 +132,12 @@ pub(crate) type Changed<S> = dyn FnMut(&mut S) -> bool;
 
 /// What a window is.
 pub(crate) enum Kind<S> {
-    /// The editor in the host's view, which the open editor is told takes the keys while each frame says so.
-    Hosted { keys: Rc<Cell<bool>> },
+    /// The editor in the host's view, which the open editor is told takes the keys while each frame says so, and where
+    /// each frame drew the parameters' controls.
+    Hosted {
+        keys: Rc<Cell<bool>>,
+        controls: Rc<Controls>,
+    },
     /// The editor in a window of its own.
     Standalone,
     /// A window the editor opened beside it, laid out by its own update, over the window `over` that opened it.
@@ -201,6 +206,7 @@ pub(crate) fn open<S: 'static>(
     });
     let beside = Besides::default();
     let keys = Rc::new(Cell::new(false));
+    let controls = Rc::new(Controls::default());
     // The window library makes the window hidden: on Windows it shows only when asked.
     let window = create(
         settings,
@@ -209,6 +215,7 @@ pub(crate) fn open<S: 'static>(
         context,
         Kind::Hosted {
             keys: Rc::clone(&keys),
+            controls: Rc::clone(&controls),
         },
         Rc::clone(&beside),
         sizing,
@@ -220,6 +227,7 @@ pub(crate) fn open<S: 'static>(
         parent: ParentView(parent.handle()),
         beside,
         keys,
+        controls,
     }))
 }
 
@@ -286,6 +294,8 @@ struct Opened {
     beside: Besides,
     /// Whether the editor takes the keys, as its last frame said.
     keys: Rc<Cell<bool>>,
+    /// Where its last frame drew the parameters' controls.
+    controls: Rc<Controls>,
 }
 
 impl OpenEditor for Opened {
@@ -337,6 +347,10 @@ impl OpenEditor for Opened {
         return self.keys.get() && view::pass_key(&self.parent);
         #[cfg(windows)]
         self.keys.get()
+    }
+
+    fn parameter_at(&self, x: f64, y: f64) -> Option<usize> {
+        self.controls.at_logical(x, y)
     }
 }
 
@@ -728,6 +742,7 @@ impl<S: 'static> EditorWindow<S> {
             popup: None,
             popups_closed: None,
             keys: false,
+            controls: Vec::new(),
         };
         let mut output = {
             let mut content = self.content.borrow_mut();
@@ -815,6 +830,8 @@ impl<S: 'static> EditorWindow<S> {
                 }
                 asked.popups_closed = asked.popups_closed.max(pass.popups_closed);
                 asked.keys |= pass.keys;
+                // The last pass is the one shown.
+                asked.controls = pass.controls;
             })
         };
         let repaint = output
@@ -831,8 +848,9 @@ impl<S: 'static> EditorWindow<S> {
             }
         }
         self.keys.set(asked.keys);
-        if let Kind::Hosted { keys } = &self.kind {
+        if let Kind::Hosted { keys, controls } = &self.kind {
             keys.set(asked.keys || self.egui.egui_wants_keyboard_input());
+            controls.follow(&self.egui, std::mem::take(&mut asked.controls));
         }
         // On macOS the mark has a field take the edit shortcuts before a host's menus, which a slider with the focus
         // leaves to them; on Windows the host's window gives the keyboard to the editor's view in it, for the widget

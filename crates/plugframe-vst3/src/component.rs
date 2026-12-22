@@ -390,7 +390,7 @@ impl<P: Vst3Plugin> Shared<P> {
     }
 
     /// The numeric id of the parameter at `index`.
-    fn id(&self, index: usize) -> Option<u32> {
+    pub(crate) fn id(&self, index: usize) -> Option<u32> {
         self.instance
             .parameters
             .info(index)

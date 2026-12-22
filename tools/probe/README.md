@@ -242,6 +242,8 @@ Cubase (VST3):
 - Offline Wait: with Offline Wait on, Export Audio Mixdown with real-time export off stands still for 3 seconds as it
   starts, the log saying "offline block waited 3 s", and exports what it exports with it off. With real-time export on,
   which sets the probe up for real-time processing, it does not wait.
+- AI Knob: with the pointer over the gain's slider in the probe's editor, a controller's AI Knob moves the gain; over
+  Solo's button it changes Solo, and between the controls nothing.
 
 The editor in a window of its own, [`examples/window`](../../examples/window)'s app (`cargo run -p
 plugframe-example-window --bin plugframe-window`), on macOS and Windows:

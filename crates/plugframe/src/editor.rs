@@ -472,6 +472,12 @@ pub trait OpenEditor {
     fn take_key(&self) -> bool {
         false
     }
+    /// The index of the parameter whose control is `x` and `y` logical pixels from the editor's top left corner, for a
+    /// host that asks what is under the pointer, as a VST3 host does (`IParameterFinder`): Cubase for its AI Knob. None
+    /// by default.
+    fn parameter_at(&self, _x: f64, _y: f64) -> Option<usize> {
+        None
+    }
 }
 
 #[cfg(test)]

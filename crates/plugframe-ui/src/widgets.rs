@@ -2,7 +2,8 @@
 //! to `end`, and a click, a key or typed text is an edit of its own. A slider shows the parameter's name and its value
 //! as the host shows it, with its unit, moves along the parameter's taper, as the host's control does, and takes typed
 //! text as the parameter reads it. A toggle's check box shows its name, and a choice's button its name and label.
-//! `presets` is bound to the plugin's factory presets instead.
+//! `presets` is bound to the plugin's factory presets instead. Each parameter's widget is told to the host as the
+//! parameter's control (`Frame::control`).
 
 use egui::{Response, Sense, Slider, Ui, Vec2};
 use plugframe::{EditorContext, Param, Parameter, Preset};
@@ -12,12 +13,20 @@ use crate::menu::Item;
 
 /// A slider for a continuous parameter.
 pub fn slider<S: 'static>(ui: &mut Ui, frame: &Frame<'_, S>, param: Param<f64>) -> Response {
-    along_taper(ui, frame.context(), param.index())
+    controlling(
+        frame,
+        param,
+        along_taper(ui, frame.context(), param.index()),
+    )
 }
 
 /// A slider for a parameter of whole-number steps, which stops at each.
 pub fn steps<S: 'static>(ui: &mut Ui, frame: &Frame<'_, S>, param: Param<i32>) -> Response {
-    along_taper(ui, frame.context(), param.index())
+    controlling(
+        frame,
+        param,
+        along_taper(ui, frame.context(), param.index()),
+    )
 }
 
 /// A check box for a toggle, labelled with its name.
@@ -31,7 +40,7 @@ pub fn toggle<S: 'static>(ui: &mut Ui, frame: &Frame<'_, S>, param: Param<bool>)
     if response.changed() {
         context.edit(param, on);
     }
-    response
+    controlling(frame, param, response)
 }
 
 /// A button showing a choice's name and label, which opens the system's menu of its labels, the current one checked.
@@ -60,7 +69,7 @@ pub fn choice<S: 'static>(ui: &mut Ui, frame: &mut Frame<'_, S>, param: Param<us
             context.edit(param, chosen)
         });
     }
-    response
+    controlling(frame, param, response)
 }
 
 /// A button that opens the system's menu of `presets`, the plugin's `PRESETS`; the one chosen sets the parameters as
@@ -127,6 +136,16 @@ fn along_taper(ui: &mut Ui, context: &EditorContext, index: usize) -> Response {
         response.surrender_focus();
         context.end(index);
     }
+    response
+}
+
+/// `response`, told to the host as the control of the parameter `param`.
+fn controlling<S: 'static>(
+    frame: &Frame<'_, S>,
+    param: impl Into<usize>,
+    response: Response,
+) -> Response {
+    frame.control(&response, param);
     response
 }
 

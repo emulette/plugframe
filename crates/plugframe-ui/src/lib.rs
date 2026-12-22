@@ -14,6 +14,7 @@
 #![warn(clippy::unwrap_used)]
 
 mod accessibility;
+mod controls;
 mod drawing;
 mod edges;
 mod editor;

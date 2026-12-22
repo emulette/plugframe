@@ -20,6 +20,7 @@ use vst3::Steinberg::IPlugViewContentScaleSupport;
 use vst3::Steinberg::IPlugViewContentScaleSupport_::ScaleFactor;
 #[cfg(windows)]
 use vst3::Steinberg::IPlugViewContentScaleSupportTrait;
+use vst3::Steinberg::Vst::{IParameterFinder, IParameterFinderTrait, ParamID};
 #[cfg(windows)]
 use vst3::Steinberg::kPlatformTypeHWND;
 #[cfg(target_os = "macos")]
@@ -116,9 +117,9 @@ pub(crate) struct View<P: Vst3Plugin> {
 
 impl<P: Vst3Plugin> Class for View<P> {
     #[cfg(target_os = "macos")]
-    type Interfaces = (IPlugView,);
+    type Interfaces = (IPlugView, IParameterFinder);
     #[cfg(windows)]
-    type Interfaces = (IPlugView, IPlugViewContentScaleSupport);
+    type Interfaces = (IPlugView, IParameterFinder, IPlugViewContentScaleSupport);
 }
 
 impl<P: Vst3Plugin> View<P> {
@@ -298,6 +299,31 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
     }
 }
 
+impl<P: Vst3Plugin> IParameterFinderTrait for View<P> {
+    /// The parameter whose control the open editor has at the place, in the host's units from the view's top left corner.
+    unsafe fn findParameter(&self, x: i32, y: i32, id: *mut ParamID) -> tresult {
+        panics::caught(kInternalError, || {
+            // SAFETY: the host passes a writable id or null.
+            let Some(id) = (unsafe { id.as_mut() }) else {
+                return kInvalidArgument;
+            };
+            let scale = self.frame.scale.get().unwrap_or(1.0);
+            let (x, y) = (f64::from(x) / scale, f64::from(y) / scale);
+            let found = self
+                .open
+                .borrow()
+                .as_ref()
+                .and_then(|open| open.parameter_at(x, y))
+                .and_then(|index| self.shared.id(index));
+            let Some(found) = found else {
+                return kResultFalse;
+            };
+            *id = found;
+            kResultOk
+        })
+    }
+}
+
 #[cfg(windows)]
 impl<P: Vst3Plugin> IPlugViewContentScaleSupportTrait for View<P> {
     /// Takes the host's scale: the editor keeps its logical size, now so many pixels more or fewer, which the open
@@ -381,7 +407,134 @@ impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
 
 #[cfg(test)]
 mod tests {
+    use plugframe::{
+        Editor, EditorContext, Parameter, Parameters, Plugin, PluginError, Range, Setup,
+    };
+
     use super::*;
+    use crate::component::Component;
+    use crate::stream::tests::Passing;
+
+    const LIST: [Parameter; 2] = [
+        Parameter::new("gain", "Gain", Range::Linear { min: 0.0, max: 1.0 }, 0.5),
+        Parameter::new("mute", "Mute", Range::Toggle, 0.0),
+    ];
+
+    /// A plugin whose editor has the control of its second parameter from 100 logical pixels to the right on, that of a
+    /// parameter it does not have from 200 on, and none before.
+    struct Controlled;
+
+    impl Plugin for Controlled {
+        const NAME: &'static str = "Controlled";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LIST;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Controlled
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn editor(&self) -> Option<Box<dyn Editor>> {
+            Some(Box::new(Controls))
+        }
+    }
+
+    impl Vst3Plugin for Controlled {
+        const CLASS_ID: [u32; 4] = [17, 18, 19, 20];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    struct Controls;
+
+    impl Editor for Controls {
+        fn size(&self) -> (f64, f64) {
+            (300.0, 200.0)
+        }
+
+        fn open(
+            &mut self,
+            _parent: ParentWindow,
+            _scale: Option<f64>,
+            _context: EditorContext,
+        ) -> Result<Box<dyn OpenEditor>, PluginError> {
+            Ok(Box::new(Shown))
+        }
+    }
+
+    struct Shown;
+
+    impl OpenEditor for Shown {
+        fn set_size(&self, _width: f64, _height: f64) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn set_scale(&self, _scale: f64) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn show(&self) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn hide(&self) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn parameter_at(&self, x: f64, _y: f64) -> Option<usize> {
+            match x {
+                200.0.. => Some(9),
+                100.0.. => Some(1),
+                _ => None,
+            }
+        }
+    }
+
+    #[test]
+    fn a_host_finds_the_parameter_at_a_place_in_its_own_units() {
+        let component = Component::<Controlled>::new();
+        let editor = Rc::new(KeptEditor::new(Box::new(Controls)));
+        // SAFETY: `create` gives the view with one reference, which this takes.
+        let view = unsafe { ComPtr::from_raw(View::create(editor, Arc::clone(&component.shared))) }
+            .expect("the view is made");
+        let finder = view
+            .cast::<IParameterFinder>()
+            .expect("the view implements the interface");
+        let find = |x| {
+            let mut id = 0;
+            // SAFETY: the view is alive, and `id` outlives the call.
+            let result = unsafe { finder.findParameter(x, 0, &mut id) };
+            (result == kResultOk).then_some(id)
+        };
+        assert_eq!(find(150), None, "the editor is not open");
+        // SAFETY: the editor ignores its parent, which only needs to be a pointer, and the view is alive.
+        let attached =
+            unsafe { view.attached(NonNull::<c_void>::dangling().as_ptr(), PLATFORM_TYPE) };
+        assert_eq!(attached, kResultOk);
+        assert_eq!(find(50), None);
+        assert_eq!(find(150), Some(LIST[1].numeric_id()));
+        assert_eq!(find(250), None);
+        #[cfg(windows)]
+        {
+            let scaled = view
+                .cast::<IPlugViewContentScaleSupport>()
+                .expect("the view implements the interface");
+            // SAFETY: the view is alive.
+            assert_eq!(unsafe { scaled.setContentScaleFactor(2.0) }, kResultOk);
+            assert_eq!(find(150), None);
+            assert_eq!(find(250), Some(LIST[1].numeric_id()));
+        }
+        // SAFETY: the view is alive.
+        assert_eq!(unsafe { view.removed() }, kResultOk);
+    }
 
     #[test]
     fn a_rect_at_the_ends_of_the_range_has_its_size_without_overflowing() {
