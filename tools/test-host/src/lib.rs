@@ -34,6 +34,10 @@ pub mod errors;
 pub use plughost;
 
 /// The state plughost saved in `bytes`, as `PluginState::to_bytes` writes it to a file.
+///
+/// # Panics
+///
+/// If `bytes` are no such state.
 pub fn state(bytes: &[u8]) -> PluginState {
     PluginState::from_bytes(bytes).expect(errors::STATE_READ)
 }
@@ -111,6 +115,10 @@ pub fn eventually<T>(what: &str, mut poll: impl FnMut() -> Option<T>) -> T {
             return polled;
         }
         assert!(Instant::now() < deadline, "{what}");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a poll: a host is told of nothing that ends the wait"
+        )]
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -167,6 +175,10 @@ impl Selection {
 pub fn run(tests: &[Test], formats: &[Format]) -> ExitCode {
     let selection = Selection::new(std::env::args().skip(1));
     let home = isolate_home();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the runner prints each test's verdict, as libtest does"
+    )]
     let mut stdout = std::io::stdout();
     let (mut passed, mut failed, mut skipped, mut filtered) = (0, 0, 0, 0);
     for (name, test) in tests {
@@ -224,6 +236,10 @@ fn isolate_home() -> PathBuf {
 }
 
 /// How plughost finds `bundle` in `format`: a VST3 bundle scanned, as a host scans it, the others by their ids.
+///
+/// # Panics
+///
+/// If the bundle or plughost's command is not built, or the bundle holds no such plugin.
 pub fn reference(bundle: &Bundle, format: Format) -> PluginRef {
     assert!(helper().exists(), "{}", errors::BUNDLES_BUILT);
     match format {
@@ -667,6 +683,10 @@ impl Plugin {
 
     /// What a host that asks `bundle` in `format` for a main input and output of `main` with a key of `key`, all at
     /// once, gets: whether the plugin took them, and then the layouts its main input and its key have.
+    ///
+    /// # Panics
+    ///
+    /// If the plugin does not load.
     pub fn asked_layouts(
         bundle: &Bundle,
         format: Format,
@@ -695,6 +715,10 @@ impl Plugin {
 
     /// The plugin's factory presets, as its format's hosts list them: a VST3 plugin's programs and an AU's presets from
     /// the instance, a CLAP plugin's from the preset-discovery providers in its bundle.
+    ///
+    /// # Panics
+    ///
+    /// If the plugin or its provider fails to list them, or names none.
     pub fn factory_presets(&mut self) -> Vec<FactoryPreset> {
         if !matches!(self.format, Format::Clap) {
             return self
@@ -733,6 +757,10 @@ impl Plugin {
     }
 
     /// Chooses `preset` as the format's hosts do.
+    ///
+    /// # Panics
+    ///
+    /// If the plugin refuses it.
     pub fn choose(&mut self, preset: &FactoryPreset) {
         match &preset.choice {
             Choice::Native(id) => self.chain.select_factory_preset(0, id),
@@ -745,6 +773,10 @@ impl Plugin {
     }
 
     /// Bypasses the plugin as the host's own bypass does.
+    ///
+    /// # Panics
+    ///
+    /// If plughost fails to bypass it.
     pub fn bypass(&mut self) {
         self.chain
             .set_bypass(0, true)
@@ -754,11 +786,19 @@ impl Plugin {
     /// Turns plughost's MPE on or off for the blocks after: for a VST3 plugin, the notes of an MPE zone's member
     /// channels get ids, and their channels' bend, CC74 and pressure become the note expressions the plugin maps them
     /// to, those of VST3's own; a gesture mapped to none, or to one of the plugin's own, goes on as MIDI.
+    ///
+    /// # Panics
+    ///
+    /// If plughost refuses it.
     pub fn set_mpe(&mut self, on: bool) {
         self.chain.set_mpe(on).expect(errors::MPE_SETS);
     }
 
     /// Sets the parameter whose numeric id is `id` to `normalized`.
+    ///
+    /// # Panics
+    ///
+    /// If the plugin has no such parameter or `normalized` is not in 0 to 1.
     pub fn set(&mut self, id: u32, normalized: f64) {
         self.chain
             .set_parameter(0, u64::from(id), normalized)
@@ -766,6 +806,10 @@ impl Plugin {
     }
 
     /// The normalized value of the parameter whose numeric id is `id`.
+    ///
+    /// # Panics
+    ///
+    /// If plughost fails to read the parameters.
     pub fn value(&mut self, id: u32) -> Option<f64> {
         self.chain
             .parameters(0)
@@ -780,6 +824,10 @@ impl Plugin {
     /// unit running and takes the latency it reports, which the unit's processing has already. For a CLAP plugin it
     /// plays a frame of silence, whose output it drops, to learn of the request (`latency_told`). Of a chain's plugins
     /// it takes the first's alone.
+    ///
+    /// # Panics
+    ///
+    /// If the plugin cannot be prepared again.
     pub fn take_restart(&mut self) -> u32 {
         if matches!(self.format, Format::Clap) {
             if self.restart_asked() {
@@ -808,6 +856,10 @@ impl Plugin {
     /// request stands until the plugin is; plughost tells of it only as it refuses a block, so for a CLAP plugin this
     /// plays a frame of silence, whose output it drops, and which a plugin that did not ask processes. Of a chain's
     /// plugins it asks of the first's alone.
+    ///
+    /// # Panics
+    ///
+    /// If plughost fails to read the records, or a CLAP plugin fails the block otherwise.
     pub fn latency_told(&mut self) -> bool {
         match self.format {
             Format::Clap => self.restart_asked(),
@@ -848,6 +900,10 @@ impl Plugin {
 
     /// Plays `channels`, one for each of the main buses' channels and as long as each other, block by block; every
     /// channel out.
+    ///
+    /// # Panics
+    ///
+    /// If there are not as many channels as the main input has, or the plugin fails to process them.
     pub fn play_channels(&mut self, channels: &[Vec<f32>]) -> Vec<Vec<f32>> {
         assert_eq!(channels.len(), self.inputs, "{}", errors::CHANNELS_PLAYED);
         let frames = channels.first().map_or(0, Vec::len);

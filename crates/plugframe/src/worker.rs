@@ -120,7 +120,7 @@ mod tests {
         .unwrap();
         let running = worker.running();
         while running.load(Ordering::Acquire) {
-            thread::sleep(Duration::from_millis(1));
+            thread::yield_now();
         }
         assert_eq!(runs.load(Ordering::Relaxed), 4);
     }

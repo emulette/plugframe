@@ -81,6 +81,10 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             // A failure to write the error leaves the exit code to report it.
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the command reports its error there"
+            )]
             let _ = writeln!(io::stderr(), "error: {error}");
             ExitCode::FAILURE
         }
@@ -90,6 +94,10 @@ fn main() -> ExitCode {
 fn run() -> Result<(), String> {
     let Some(arguments) = parse(env::args().skip(1).collect())? else {
         // A failure to write the usage leaves nothing else to report it.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the usage is the command's output"
+        )]
         let _ = writeln!(io::stdout(), "{}", errors::USAGE);
         return Ok(());
     };

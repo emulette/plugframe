@@ -57,6 +57,10 @@ fn assert_close(actual: f32, expected: f32) {
 fn settle(condition: impl Fn() -> bool) {
     let deadline = Instant::now() + WAIT;
     while !condition() && Instant::now() < deadline {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a poll: the worker tells no one that it took a block"
+        )]
         thread::sleep(Duration::from_millis(1));
     }
 }

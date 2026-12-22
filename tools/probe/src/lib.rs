@@ -648,6 +648,10 @@ impl Processor for GainProcessor {
         // Only offline, where a block may wait and log: the host renders as fast as the plugin goes.
         if !self.waited && block.mode() == ProcessMode::Offline && block.value(OFFLINE_WAIT) {
             self.waited = true;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Offline Wait is to hold the host's render up"
+            )]
             std::thread::sleep(std::time::Duration::from_secs(OFFLINE_WAIT_SECONDS));
             log::info!("offline block waited {OFFLINE_WAIT_SECONDS} s");
         }

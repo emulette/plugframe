@@ -10,7 +10,7 @@
 //! refused: loading the plugin again takes it. A swap is not seamless: the old instance's output stops at a block and
 //! the new one's starts, and what the host sends the old one while the new one is made is lost.
 
-#![allow(non_snake_case)]
+#![expect(non_snake_case, reason = "the methods have the C++ interfaces' names")]
 
 use std::cell::RefCell;
 use std::ffi::{CStr, c_void};
@@ -132,7 +132,7 @@ static LAST_LOOK: Mutex<Option<Instant>> = Mutex::new(None);
 static OFFERED: AtomicU32 = AtomicU32::new(0);
 
 /// The timer, kept where the module's exit finds it.
-struct Timer(#[allow(dead_code)] MainTimer);
+struct Timer(#[expect(dead_code, reason = "held for its drop, which stops the timer")] MainTimer);
 
 // SAFETY: the timer is made on the main thread and dropped as the module is let go, on whatever thread the host does
 // that; one dropped on another thread stops, as `MainTimer` has it, its callback freed on its own thread or never.
@@ -945,7 +945,7 @@ struct ViewTold {
 /// A view the host holds: the instance's, which a swap replaces.
 struct ViewProxy {
     /// The component, kept while the host holds the view.
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "held for its reference")]
     component: ComPtr<FUnknown>,
     proxy: *const Proxy,
     inner: RefCell<Option<ComPtr<IPlugView>>>,

@@ -80,6 +80,10 @@ impl<H: Copy> Writer<H> {
     /// Writes a block that fits, its header and its channels, interleaved; whether it fit. A block of another channel
     /// count than the ring's, or whose channels are not all as long, is not written.
     #[must_use = "a block that is not written is dropped"]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "`fits` said that both queues have room"
+    )]
     pub fn write(&mut self, header: H, channels: &[&[f32]]) -> bool {
         let frames = channels.first().map_or(0, |channel| channel.len());
         if channels.len() != self.channels
@@ -117,6 +121,10 @@ impl<H: Copy> Reader<H> {
 
     /// The next block's header and frame count, its interleaved samples copied into `samples`; `None` when the ring is
     /// empty.
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "a header is pushed after its samples"
+    )]
     pub fn read(&mut self, samples: &mut Vec<f32>) -> Option<(H, usize)> {
         let (header, frames) = self.headers.pop().ok()?;
         let chunk = self

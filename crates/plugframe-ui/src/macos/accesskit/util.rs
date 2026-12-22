@@ -35,8 +35,9 @@ pub(crate) fn to_ns_range_for_character(pos: &TextPosition) -> NSRange {
     to_ns_range(&range)
 }
 
-pub(crate) fn from_ns_point(view: &NSView, node: &NodeRef, point: NSPoint) -> Point {
-    let window = view.window().unwrap();
+/// `point` on the screen in `node`'s coordinates; `None` while the view is in no window.
+pub(crate) fn from_ns_point(view: &NSView, node: &NodeRef, point: NSPoint) -> Option<Point> {
+    let window = view.window()?;
     let point = window.convertPointFromScreen(point);
     let point = view.convertPoint_fromView(point, None);
     // AccessKit coordinates are in physical (DPI-dependent) pixels, but
@@ -51,11 +52,12 @@ pub(crate) fn from_ns_point(view: &NSView, node: &NodeRef, point: NSPoint) -> Po
             (view_bounds.size.height - point.y) * factor
         },
     );
-    node.transform().inverse() * point
+    Some(node.transform().inverse() * point)
 }
 
-pub(crate) fn to_ns_rect(view: &NSView, rect: Rect) -> NSRect {
-    let window = view.window().unwrap();
+/// `rect` in the view on the screen; `None` while the view is in no window.
+pub(crate) fn to_ns_rect(view: &NSView, rect: Rect) -> Option<NSRect> {
+    let window = view.window()?;
     // AccessKit coordinates are in physical (DPI-dependent)
     // pixels, but macOS expects logical (DPI-independent)
     // coordinates here.
@@ -76,8 +78,7 @@ pub(crate) fn to_ns_rect(view: &NSView, rect: Rect) -> NSRect {
         },
     };
     let rect = view.convertRect_toView(rect, None);
-    let window = view.window().unwrap();
-    window.convertRectToScreen(rect)
+    Some(window.convertRectToScreen(rect))
 }
 
 fn color_channel_to_f64(channel: u8) -> f64 {
@@ -109,5 +110,5 @@ pub(crate) fn to_color_attribute(color: Color) -> Id<AnyObject> {
     let cg_color: *const CGColor = unsafe { msg_send![&ns_color, CGColor] };
     // SAFETY: a `CGColorRef` is a Core Foundation object, which an Objective-C retain retains, from the color, still
     // alive.
-    unsafe { Id::retain(cg_color as *mut AnyObject).unwrap() }
+    unsafe { Id::retain(cg_color as *mut AnyObject) }.expect("a color has its CGColor")
 }

@@ -238,6 +238,10 @@ fn run_auval(au: &Au, kind: Kind) -> Result<(), String> {
             .output()
             .map_err(|error| format!("{}: {error}", errors::AUVAL_FAILED))?;
         if !String::from_utf8_lossy(&output.stdout).contains(NOT_REGISTERED) {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "what auval says is the command's output"
+            )]
             std::io::stdout()
                 .write_all(&output.stdout)
                 .map_err(|error| error.to_string())?;
@@ -247,6 +251,10 @@ fn run_auval(au: &Au, kind: Kind) -> Result<(), String> {
                 Err(errors::AUVAL_FAILED.to_owned())
             };
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "nothing signals that the registry has the bundle"
+        )]
         thread::sleep(REGISTRY_WAIT);
     }
     command::run(

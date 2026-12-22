@@ -1,11 +1,9 @@
 //! The clip analysis: each clip's peak, RMS level and length, measured as the host hands the clip over block by block,
 //! and the clips of the last run, which the editor reads while the analysis writes them.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use plugframe::{Analysis, Layout};
-
-use crate::errors;
 
 /// What was measured of one clip.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,17 +27,26 @@ pub struct Results {
 impl Results {
     /// The clips of the last run, in the order the host gave them; none before a run.
     pub fn clips(&self) -> Vec<Measurement> {
-        self.clips.lock().expect(errors::RESULTS_LOCK).clone()
+        self.clips
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Forgets the last run's clips.
     fn start_run(&self) {
-        self.clips.lock().expect(errors::RESULTS_LOCK).clear();
+        self.clips
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 
     /// Adds a clip to the run.
     fn keep(&self, clip: Measurement) {
-        self.clips.lock().expect(errors::RESULTS_LOCK).push(clip);
+        self.clips
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(clip);
     }
 }
 

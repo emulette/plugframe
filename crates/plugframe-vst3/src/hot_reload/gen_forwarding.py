@@ -93,7 +93,7 @@ def main():
     out = [
         "// Written by gen_forwarding.py beside it, from the vst3 crate's bindings; edit that, not this.",
         "",
-        "#![allow(non_snake_case, clippy::all, unused_unsafe)]",
+        "#![allow(non_snake_case, clippy::all, unused_unsafe, reason = \"written for every method alike, by its C++ name\")]",
         "",
         "use vst3::Steinberg::Vst::ChannelContext::*;",
         "use vst3::Steinberg::Vst::CString;",

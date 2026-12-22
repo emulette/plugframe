@@ -269,19 +269,9 @@ pub fn the_open_editor_takes_the_size_of_a_state_s_zoom(format: Format) {
             .expect(errors::STATE_RESTORES);
         // A zoom the screen holds: the editor fits a larger size to the screen.
         let zoomed = scaled(opened, 1.25);
-        let mut last = opened;
-        let took = (0..500).find_map(|_| {
-            last = editor_size(&mut plugin);
-            if last == zoomed {
-                return Some(last);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            None
-        });
-        assert_eq!(
-            took,
-            Some(zoomed),
-            "the open AU view takes the state's zoom, from {opened:?}, last {last:?}"
+        eventually(
+            &format!("the open AU view takes the state's zoom, from {opened:?} to {zoomed:?}"),
+            || (editor_size(&mut plugin) == zoomed).then_some(()),
         );
         plugin.chain.close_editor(0).expect(errors::EDITOR_OPENS);
         return;

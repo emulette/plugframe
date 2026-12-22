@@ -66,7 +66,7 @@ def main():
         "// Written by gen_extensions.py beside it, from clap-sys; edit that, not this.",
         "",
         "// Every extension has its index named, which mod.rs uses where it needs one.",
-        "#![allow(unused_imports, dead_code, clippy::all)]",
+        "#![allow(unused_imports, dead_code, clippy::all, reason = \"written for every extension alike, used or not\")]",
         "",
         "use std::ffi::{c_char, c_void};",
         "",

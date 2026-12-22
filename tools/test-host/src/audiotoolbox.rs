@@ -281,6 +281,10 @@ pub fn run(bundle: &Bundle, package: &str, tests: &[Test], reset: fn()) -> ExitC
     assert!(unsafe { pthread_main_np() } != 0, "{}", errors::MAIN_THREAD);
     let component = component(bundle, package);
     let selection = crate::Selection::new(std::env::args().skip(1));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the runner prints each test's verdict, as libtest does"
+    )]
     let mut stdout = std::io::stdout();
     let (mut ran, mut failed) = (0, 0);
     for (name, test) in tests {

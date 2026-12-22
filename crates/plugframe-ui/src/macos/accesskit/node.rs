@@ -482,7 +482,7 @@ impl PlatformNode {
                         NSRect::ZERO
                     }
                 },
-                |rect| to_ns_rect(&view, rect),
+                |rect| to_ns_rect(&view, rect).unwrap_or(NSRect::ZERO),
             )
         })
         .unwrap_or(NSRect::ZERO)
@@ -786,8 +786,9 @@ impl PlatformNode {
                 }
             };
 
-            if node.supports_text_ranges() {
-                let point = from_ns_point(&view, node, point);
+            if node.supports_text_ranges()
+                && let Some(point) = from_ns_point(&view, node, point)
+            {
                 let pos = node.text_position_at_point(point);
                 return to_ns_range_for_character(&pos);
             }
@@ -956,7 +957,7 @@ impl PlatformNode {
             {
                 let rects = range.bounding_boxes();
                 if let Some(rect) = rects.into_iter().reduce(|rect1, rect2| rect1.union(rect2)) {
-                    return to_ns_rect(&view, rect);
+                    return to_ns_rect(&view, rect).unwrap_or(NSRect::ZERO);
                 }
             }
             NSRect::ZERO
@@ -1060,17 +1061,15 @@ impl PlatformNode {
 
     fn accessibility_attribute_value(&self, attr: &NSString) -> Option<Id<NSString>> {
         self.resolve(|node| {
-            if attr == ns_string!("AXBrailleLabel") && node.has_braille_label() {
-                return Some(NSString::from_str(node.braille_label().unwrap()));
-            } else if attr == ns_string!("AXBrailleRoleDescription")
-                && node.has_braille_role_description()
-            {
-                return Some(NSString::from_str(node.braille_role_description().unwrap()));
-            } else if attr == ns_string!("AXDOMIdentifier") && node.has_html_id() {
-                return Some(NSString::from_str(node.html_id().unwrap()));
+            if attr == ns_string!("AXBrailleLabel") {
+                node.braille_label().map(NSString::from_str)
+            } else if attr == ns_string!("AXBrailleRoleDescription") {
+                node.braille_role_description().map(NSString::from_str)
+            } else if attr == ns_string!("AXDOMIdentifier") {
+                node.html_id().map(NSString::from_str)
+            } else {
+                None
             }
-
-            None
         })
         .flatten()
     }
