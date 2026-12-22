@@ -195,6 +195,9 @@ fi
 # A release build of an example's bundles, AAX among them given the SDK, as a plugin ships them.
 run cargo run --locked --package cargo-plugframe -- bundle --release --package plugframe-example-gain
 run cargo run --locked --package cargo-plugframe -- au --release --package plugframe-example-gain
+check "target/bundles/plugframe Gain.vst3"
+check "target/bundles/plugframe Gain.clap"
+check "target/bundles/plugframe Gain.component"
 hygienic "plugframe Gain"
 echo "> the bytes and local symbols of plugframe Gain's release binaries"
 release_bundles="target/bundles/plugframe Gain.vst3:target/bundles/plugframe Gain.clap:target/bundles/plugframe Gain.component"
