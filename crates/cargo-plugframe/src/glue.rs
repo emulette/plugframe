@@ -17,7 +17,8 @@ use crate::errors;
 use crate::package::Package;
 
 const GLUE_PACKAGE: &str = "plugframe-glue";
-/// This cargo-plugframe's version, which it passes to the glue's build: a glue that needs a newer one stops there.
+/// This cargo-plugframe's version, which it passes to the glue's build: glue up to 0.3.6 does not build without it, and
+/// later glue writes it in the build's log.
 pub(crate) const CARGO_PLUGFRAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The cache CMake writes in a build folder, and its line naming the sources the folder was configured from.
 const CMAKE_CACHE: &str = "CMakeCache.txt";

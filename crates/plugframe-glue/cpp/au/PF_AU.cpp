@@ -92,16 +92,11 @@
 #include "pf_reload.h"
 #endif
 
-#ifndef PF_KIND
-#error "PF_KIND must be defined: the PF_KIND_* number of the kind of plugin the bundle is built as"
-#endif
-
 namespace
 {
 
 /// The kind of plugin the bundle is built as.
 constexpr uint32_t cPF_Kind = PF_KIND;
-static_assert(cPF_Kind <= PF_KIND_MIDI_EFFECT, "PF_KIND is one of the PF_KIND_* numbers");
 /// An effect, with a main input element, as against a music device.
 constexpr bool cPF_Effect = cPF_Kind == PF_KIND_EFFECT || cPF_Kind == PF_KIND_MIDI_CONTROLLED_EFFECT;
 /// A unit whose output element carries audio: all but a MIDI effect.

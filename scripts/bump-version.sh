@@ -37,8 +37,6 @@ if [ "$NEW_MINOR" != "$OLD_MINOR" ]; then
         s/--version ~\Q$ENV{OLD_MINOR}\E(?!\.?\d)/--version ~$ENV{NEW_MINOR}/g' \
         README.md template/README.md template-instrument/README.md template/Cargo.toml \
         template-instrument/Cargo.toml template/.github/workflows/ci.yml crates/plugframe-glue/cpp/cargo-plugframe.cmake
-    perl -pi -e 's/^set\(PF_LEAST_CARGO_PLUGFRAME .*\)$/set(PF_LEAST_CARGO_PLUGFRAME $ENV{NEW_MINOR}.0)/' \
-        crates/plugframe-glue/cpp/cargo-plugframe.cmake
 fi
 
 # Unreleased becomes the new version's section, with an empty Unreleased above it, and the links follow.
