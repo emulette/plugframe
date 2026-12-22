@@ -10,6 +10,7 @@
 //! plugframe-ui.
 
 #![warn(missing_docs)]
+#![warn(unreachable_pub)]
 #![warn(clippy::unwrap_used)]
 
 mod accessibility;

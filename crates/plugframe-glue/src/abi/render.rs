@@ -49,7 +49,7 @@ const _: () = assert!(size_of::<PfClipReader>() == 16 && offset_of!(PfClipReader
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_render_begin(
+pub(super) unsafe extern "C" fn plugframe_render_begin(
     plugin: *const PfPlugin,
     sample_rate: f64,
     layout: u32,
@@ -96,7 +96,7 @@ pub unsafe extern "C" fn plugframe_render_begin(
 /// `plugin` is a live instance from `plugframe_new`; `outputs` holds `channels` pointers, each to `frames` writable
 /// samples, not overlapping one another; `reader` reads into them.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_render(
+pub(super) unsafe extern "C" fn plugframe_render(
     plugin: *const PfPlugin,
     reader: PfClipReader,
     outputs: *const *mut f32,

@@ -9,7 +9,7 @@ use plugframe::wrapper::MAX_CHANNELS;
 use plugframe::{Buses, Layout, Speaker, panics};
 
 /// No layout, where the C ABI takes or gives a layout's number.
-pub const PF_LAYOUT_NONE: u32 = u32::MAX;
+pub(super) const PF_LAYOUT_NONE: u32 = u32::MAX;
 
 /// The number of `layout` across the C ABI; `PF_LAYOUT_NONE` for one it has none for.
 pub(crate) fn number(layout: Layout) -> u32 {
@@ -77,7 +77,7 @@ pub(crate) unsafe fn write_buses(
 
 /// The channels of the layout numbered `layout`; 0 for none.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub extern "C" fn plugframe_layout_channels(layout: u32) -> u32 {
+pub(super) extern "C" fn plugframe_layout_channels(layout: u32) -> u32 {
     self::layout(layout).map_or(0, |layout| layout.channels() as u32)
 }
 
@@ -445,7 +445,11 @@ fn au_layout(labels: &[u32]) -> Option<(Layout, [usize; MAX_CHANNELS])> {
 ///
 /// `tags` is null or holds `capacity` writable tags.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_au_tags(layout: u32, tags: *mut u32, capacity: u32) -> u32 {
+pub(super) unsafe extern "C" fn plugframe_au_tags(
+    layout: u32,
+    tags: *mut u32,
+    capacity: u32,
+) -> u32 {
     panics::caught(0, || {
         let Some(named) = named(layout) else {
             return 0;
@@ -468,7 +472,7 @@ pub unsafe extern "C" fn plugframe_au_tags(layout: u32, tags: *mut u32, capacity
 ///
 /// `labels` holds `count` labels; `order` holds `PF_MAX_CHANNELS` writable indices.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_au_layout(
+pub(super) unsafe extern "C" fn plugframe_au_layout(
     labels: *const u32,
     count: u32,
     order: *mut u32,

@@ -9,6 +9,7 @@
 //! the developer downloads from Avid.
 
 #![warn(missing_docs)]
+#![warn(unreachable_pub)]
 #![warn(clippy::unwrap_used)]
 
 // A VST3 or CLAP bundle's build leaves the C ABI unexported, and nothing in it calls the ABI's functions, nor the

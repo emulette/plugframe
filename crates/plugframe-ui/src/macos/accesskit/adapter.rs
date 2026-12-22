@@ -73,7 +73,7 @@ impl ActionHandler for PlaceholderActionHandler {
 }
 
 #[derive(Debug)]
-pub struct Adapter {
+pub(super) struct Adapter {
     state: State,
 }
 
@@ -105,7 +105,7 @@ impl Adapter {
     ///
     /// If a [`QueuedEvents`] instance is returned, the caller must call
     /// [`QueuedEvents::raise`] on it.
-    pub fn update_if_active(
+    pub(super) fn update_if_active(
         &mut self,
         update_factory: impl FnOnce() -> TreeUpdate,
     ) -> Option<QueuedEvents> {
@@ -142,7 +142,7 @@ impl Adapter {
     ///
     /// If a [`QueuedEvents`] instance is returned, the caller must call
     /// [`QueuedEvents::raise`] on it.
-    pub fn update_view_focus_state(&mut self, is_focused: bool) -> Option<QueuedEvents> {
+    pub(super) fn update_view_focus_state(&mut self, is_focused: bool) -> Option<QueuedEvents> {
         match &mut self.state {
             State::Inactive {
                 is_view_focused, ..
@@ -214,7 +214,7 @@ impl Adapter {
         }
     }
 
-    pub fn view_children<H: ActivationHandler + ?Sized>(
+    pub(super) fn view_children<H: ActivationHandler + ?Sized>(
         &mut self,
         activation_handler: &mut H,
     ) -> *mut NSArray<NSObject> {
@@ -239,7 +239,7 @@ impl Adapter {
         Id::autorelease_return(array)
     }
 
-    pub fn focus<H: ActivationHandler + ?Sized>(
+    pub(super) fn focus<H: ActivationHandler + ?Sized>(
         &mut self,
         activation_handler: &mut H,
     ) -> *mut NSObject {
@@ -266,7 +266,7 @@ impl Adapter {
         }
     }
 
-    pub fn hit_test<H: ActivationHandler + ?Sized>(
+    pub(super) fn hit_test<H: ActivationHandler + ?Sized>(
         &mut self,
         point: NSPoint,
         activation_handler: &mut H,

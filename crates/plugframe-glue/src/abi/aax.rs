@@ -8,7 +8,7 @@ use super::plugin::{PfPlugin, glued};
 
 /// The AAX stem format of the layout numbered `layout`; 0 for none.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub extern "C" fn plugframe_aax_stem(layout: u32) -> u32 {
+pub(super) extern "C" fn plugframe_aax_stem(layout: u32) -> u32 {
     layout::named(layout).map_or(0, |named| named.stem)
 }
 
@@ -19,7 +19,7 @@ pub extern "C" fn plugframe_aax_stem(layout: u32) -> u32 {
 ///
 /// `order` holds `PF_MAX_CHANNELS` writable indices.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_aax_layout(stem: u32, order: *mut u32) -> u32 {
+pub(super) unsafe extern "C" fn plugframe_aax_layout(stem: u32, order: *mut u32) -> u32 {
     panics::caught(PF_LAYOUT_NONE, || {
         let Some((layout, channels)) = stem_layout(stem) else {
             return PF_LAYOUT_NONE;
@@ -60,7 +60,7 @@ fn stem_layout(format: u32) -> Option<(Layout, [usize; MAX_CHANNELS])> {
 ///
 /// `plugin` is a live instance from `plugframe_new`, and `slots` holds `capacity` writable slots.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_aax_pages(
+pub(super) unsafe extern "C" fn plugframe_aax_pages(
     plugin: *const PfPlugin,
     size: u32,
     slots: *mut u32,

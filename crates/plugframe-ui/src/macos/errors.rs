@@ -4,7 +4,7 @@ use std::fmt;
 
 /// The editor could not get a Metal device, its queue, its shaders or its layer to draw with.
 #[derive(Debug)]
-pub struct NoMetal;
+pub(super) struct NoMetal;
 
 impl fmt::Display for NoMetal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -314,7 +314,7 @@ unsafe fn plugin_of(unit: *mut c_void) -> Option<NonNull<PfPlugin>> {
 /// `plugin` is the live instance of `unit`, the unit the host made, as the call begins; `alive` says whether they still
 /// live, and may be called until the call returns.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_au_take_edits(
+pub(crate) unsafe extern "C" fn plugframe_au_take_edits(
     plugin: *const PfPlugin,
     unit: *mut c_void,
     context: *mut c_void,
@@ -346,7 +346,7 @@ pub unsafe extern "C" fn plugframe_au_take_edits(
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_au_gesture_open(plugin: *const PfPlugin) -> bool {
+pub(crate) unsafe extern "C" fn plugframe_au_gesture_open(plugin: *const PfPlugin) -> bool {
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
         unsafe { &*plugin }.gestures.get() > 0

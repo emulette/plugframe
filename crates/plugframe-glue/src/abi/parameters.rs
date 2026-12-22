@@ -71,7 +71,7 @@ const _: () = assert!(
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_parameter_count(plugin: *const PfPlugin) -> u32 {
+pub(super) unsafe extern "C" fn plugframe_parameter_count(plugin: *const PfPlugin) -> u32 {
     panics::caught(0, || {
         // SAFETY: the caller passes a live instance.
         let parameters = unsafe { glued(plugin) }.parameters();
@@ -85,7 +85,7 @@ pub unsafe extern "C" fn plugframe_parameter_count(plugin: *const PfPlugin) -> u
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_parameter_info(
+pub(super) unsafe extern "C" fn plugframe_parameter_info(
     plugin: *const PfPlugin,
     index: u32,
 ) -> PfParameterInfo {
@@ -149,7 +149,7 @@ fn plugin_parameter(parameters: &Parameters, index: u32) -> Option<&Parameter> {
 ///
 /// `plugin` is a live instance from `plugframe_new`; `buffer` holds `capacity` writable bytes.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_parameter_label(
+pub(super) unsafe extern "C" fn plugframe_parameter_label(
     plugin: *const PfPlugin,
     index: u32,
     kind: u32,
@@ -190,7 +190,10 @@ pub unsafe extern "C" fn plugframe_parameter_label(
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_parameter_group(plugin: *const PfPlugin, index: u32) -> u32 {
+pub(super) unsafe extern "C" fn plugframe_parameter_group(
+    plugin: *const PfPlugin,
+    index: u32,
+) -> u32 {
     panics::caught(0, || {
         // SAFETY: the caller passes a live instance.
         let parameters = unsafe { glued(plugin) }.parameters();
@@ -205,7 +208,7 @@ pub unsafe extern "C" fn plugframe_parameter_group(plugin: *const PfPlugin, inde
 ///
 /// `plugin` is a live instance from `plugframe_new`; `buffer` holds `capacity` writable bytes.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_group_name(
+pub(super) unsafe extern "C" fn plugframe_group_name(
     plugin: *const PfPlugin,
     group: u32,
     buffer: *mut c_char,
@@ -231,7 +234,7 @@ pub unsafe extern "C" fn plugframe_group_name(
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_preset_count(plugin: *const PfPlugin) -> u32 {
+pub(super) unsafe extern "C" fn plugframe_preset_count(plugin: *const PfPlugin) -> u32 {
     panics::caught(0, || {
         // SAFETY: the caller passes a live instance.
         unsafe { glued(plugin) }.presets().len() as u32
@@ -245,7 +248,7 @@ pub unsafe extern "C" fn plugframe_preset_count(plugin: *const PfPlugin) -> u32 
 ///
 /// `plugin` is a live instance from `plugframe_new`; `buffer` holds `capacity` writable bytes.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_preset_name(
+pub(super) unsafe extern "C" fn plugframe_preset_name(
     plugin: *const PfPlugin,
     index: u32,
     buffer: *mut c_char,
@@ -270,7 +273,10 @@ pub unsafe extern "C" fn plugframe_preset_name(
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_apply_preset(plugin: *const PfPlugin, index: u32) -> bool {
+pub(super) unsafe extern "C" fn plugframe_apply_preset(
+    plugin: *const PfPlugin,
+    index: u32,
+) -> bool {
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
         unsafe { glued(plugin) }.apply_preset(index as usize)
@@ -284,7 +290,7 @@ pub unsafe extern "C" fn plugframe_apply_preset(plugin: *const PfPlugin, index: 
 ///
 /// `plugin` is a live instance from `plugframe_new`; `buffer` holds `capacity` writable bytes.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_parameter_text(
+pub(super) unsafe extern "C" fn plugframe_parameter_text(
     plugin: *const PfPlugin,
     index: u32,
     value: f64,
@@ -316,7 +322,7 @@ pub unsafe extern "C" fn plugframe_parameter_text(
 ///
 /// `plugin` is a live instance from `plugframe_new`; `buffer` holds `capacity` writable bytes.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_parameter_text_with_unit(
+pub(super) unsafe extern "C" fn plugframe_parameter_text_with_unit(
     plugin: *const PfPlugin,
     index: u32,
     value: f64,
@@ -346,7 +352,7 @@ pub unsafe extern "C" fn plugframe_parameter_text_with_unit(
 ///
 /// `plugin` is a live instance from `plugframe_new`; `text` is nul-terminated; `value` is writable.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_parameter_parse(
+pub(super) unsafe extern "C" fn plugframe_parameter_parse(
     plugin: *const PfPlugin,
     index: u32,
     text: *const c_char,
@@ -380,7 +386,10 @@ pub unsafe extern "C" fn plugframe_parameter_parse(
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_parameter_value(plugin: *const PfPlugin, index: u32) -> f64 {
+pub(super) unsafe extern "C" fn plugframe_parameter_value(
+    plugin: *const PfPlugin,
+    index: u32,
+) -> f64 {
     panics::caught(0.0, || {
         // SAFETY: the caller passes a live instance.
         let parameters = unsafe { glued(plugin) }.parameters();
@@ -400,7 +409,7 @@ pub unsafe extern "C" fn plugframe_parameter_value(plugin: *const PfPlugin, inde
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_set_parameter_at(
+pub(super) unsafe extern "C" fn plugframe_set_parameter_at(
     plugin: *const PfPlugin,
     index: u32,
     value: f64,
@@ -428,7 +437,7 @@ pub unsafe extern "C" fn plugframe_set_parameter_at(
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_parameter_normalized(
+pub(super) unsafe extern "C" fn plugframe_parameter_normalized(
     plugin: *const PfPlugin,
     index: u32,
 ) -> f64 {
@@ -462,7 +471,7 @@ fn from_aax_host(given: f64, current: f64) -> f64 {
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_set_normalized(
+pub(super) unsafe extern "C" fn plugframe_set_normalized(
     plugin: *const PfPlugin,
     index: u32,
     value: f64,
@@ -487,7 +496,7 @@ pub unsafe extern "C" fn plugframe_set_normalized(
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_parameter_to_normalized(
+pub(super) unsafe extern "C" fn plugframe_parameter_to_normalized(
     plugin: *const PfPlugin,
     index: u32,
     value: f64,
@@ -506,7 +515,7 @@ pub unsafe extern "C" fn plugframe_parameter_to_normalized(
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_parameter_to_plain(
+pub(super) unsafe extern "C" fn plugframe_parameter_to_plain(
     plugin: *const PfPlugin,
     index: u32,
     value: f64,

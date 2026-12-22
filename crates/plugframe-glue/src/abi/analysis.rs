@@ -16,7 +16,7 @@ use super::plugin::{PfPlugin, glued};
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_analysis_run(plugin: *const PfPlugin) {
+pub(super) unsafe extern "C" fn plugframe_analysis_run(plugin: *const PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
         let glued = unsafe { glued(plugin) };
@@ -34,7 +34,7 @@ pub unsafe extern "C" fn plugframe_analysis_run(plugin: *const PfPlugin) {
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_analysis_begin(
+pub(super) unsafe extern "C" fn plugframe_analysis_begin(
     plugin: *const PfPlugin,
     sample_rate: f64,
     layout: u32,
@@ -57,7 +57,7 @@ pub unsafe extern "C" fn plugframe_analysis_begin(
 ///
 /// `plugin` is a live instance from `plugframe_new`; `inputs` holds `channels` pointers, each to `frames` samples.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_analysis_add(
+pub(super) unsafe extern "C" fn plugframe_analysis_add(
     plugin: *const PfPlugin,
     inputs: *const *const f32,
     channels: u32,
@@ -86,7 +86,7 @@ pub unsafe extern "C" fn plugframe_analysis_add(
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_analysis_end_run(plugin: *const PfPlugin) {
+pub(super) unsafe extern "C" fn plugframe_analysis_end_run(plugin: *const PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
         let glued = unsafe { glued(plugin) };
@@ -103,7 +103,7 @@ pub unsafe extern "C" fn plugframe_analysis_end_run(plugin: *const PfPlugin) {
 ///
 /// `plugin` is a live instance from `plugframe_new`.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub unsafe extern "C" fn plugframe_analysis_end(plugin: *const PfPlugin) {
+pub(super) unsafe extern "C" fn plugframe_analysis_end(plugin: *const PfPlugin) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
         let glued = unsafe { glued(plugin) };

@@ -17,6 +17,7 @@
 //! MIDI effect passes the host's events on delayed by the latency, and the notes the plugin left playing end.
 
 #![warn(missing_docs)]
+#![warn(unreachable_pub)]
 #![warn(clippy::unwrap_used)]
 
 mod analysis;
