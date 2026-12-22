@@ -171,9 +171,8 @@ Pro Tools (AAX, Pro Tools Developer):
   "processing set up" follows an "analysis ended, the run rendering next" that comes after the "analysis clip begun"
   and "analysis clip ended" of the clip or channel it renders. The editor's Analyze analyses the clips selected without
   rendering them, and logs no "analysis ended".
-- Offline switch: commit the probe's insert, bounce offline and freeze its track; the log has no "the host told of a
-  switch between offline and real-time processing off its main thread", which Pro Tools would make the glue switch at
-  its next timer tick, the first blocks in real time.
+- Offline switch: commit the probe's insert, bounce offline and freeze its track; for each, the log has a "processing
+  set up" with "Offline" as it starts and one with "Realtime" once it is done.
 - Offline Wait: with Offline Wait on, Commit, Freeze, an offline Bounce Mix and an AudioSuite Render stand still for 3
   seconds as they start, the log saying "offline block waited 3 s", and render what they render with it off; Pro Tools
   reports no error. An insert's offline render shows "Preparing bounce plugin" for the wait. An AudioSuite Render runs

@@ -6,9 +6,8 @@ use std::mem::offset_of;
 use std::ptr;
 use std::rc::Rc;
 use std::slice;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
-use std::thread::ThreadId;
+use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::sync::{Mutex, PoisonError};
 
 use plugframe::wrapper::{
     self, HostBuffers, Kind, MAX_AUX, MAX_CHANNELS, MainTimer, NOTICE_PERIOD, Restored, Shape,
@@ -484,8 +483,7 @@ pub(super) unsafe extern "C" fn plugframe_set_offline(plugin: *const PfPlugin, o
 /// without setting it up again: processes offline from now, or in real time again, as `offline` says, and sets the
 /// processing up again in that mode with the same buses and blocks, so that the latency is the mode's; whether it did,
 /// after which the glue tells the host the latency. It does not for an AudioSuite instance, where the mode is already
-/// `offline`'s, or before processing is set up, which then takes the mode. `deferred` says the host told of the switch
-/// on another thread, and the glue switches only now: logged, as the blocks until now were in the mode before.
+/// `offline`'s, or before processing is set up, which then takes the mode.
 ///
 /// # Safety
 ///
@@ -494,14 +492,8 @@ pub(super) unsafe extern "C" fn plugframe_set_offline(plugin: *const PfPlugin, o
 pub(super) unsafe extern "C" fn plugframe_switch_offline(
     plugin: *const PfPlugin,
     offline: bool,
-    deferred: bool,
 ) -> bool {
     panics::caught(false, || {
-        if deferred {
-            log::info!(
-                "the host told of a switch between offline and real-time processing off its main thread, so the processing was set up again at the timer's next tick, the blocks until then in the mode before; offline: {offline}"
-            );
-        }
         // SAFETY: the caller passes a live instance.
         unsafe { glued(plugin) }.switch_offline(offline)
     })
@@ -1258,35 +1250,11 @@ pub(super) unsafe extern "C" fn plugframe_take_notices(plugin: *const PfPlugin) 
 /// A timer on the host's main thread, from `plugframe_timer_start` to `plugframe_timer_stop`.
 pub(super) struct PfTimer {
     _timer: MainTimer,
-    /// The thread it was made on, which it fires on.
-    thread: ThreadId,
-}
-
-/// The thread the first timer was made on, taken for the host's main thread, which a format may not name: AAX does
-/// not say which thread makes and destroys its data model.
-static TIMER_THREAD: OnceLock<ThreadId> = OnceLock::new();
-/// A timer was made off the first timer's thread, and the host was told so in the log.
-static STARTED_ELSEWHERE: AtomicBool = AtomicBool::new(false);
-/// A timer was stopped off its own thread, and the host was told so in the log.
-static STOPPED_ELSEWHERE: AtomicBool = AtomicBool::new(false);
-
-/// Whether this thread is not `first`'s, setting `first` to it where none was.
-fn elsewhere(first: &OnceLock<ThreadId>) -> bool {
-    let current = std::thread::current().id();
-    *first.get_or_init(|| current) != current
-}
-
-/// Logs `message` the first time `logged` is set, once in the process's life.
-fn log_once(logged: &AtomicBool, message: &str) {
-    if !logged.swap(true, Ordering::Relaxed) {
-        log::warn!("{message}");
-    }
 }
 
 /// Calls `tick` with `context` every few tens of milliseconds on this thread, the host's main thread, as it runs its
 /// run loop or dispatches its messages, until `plugframe_timer_stop` on this thread; a tick that comes within a tick is
-/// skipped. Null where the system makes no timer, or `tick` is null. The first timer made on a thread other than the
-/// first timer's, taken for the host's main thread, is logged.
+/// skipped. Null where the system makes no timer, or `tick` is null.
 ///
 /// # Safety
 ///
@@ -1300,26 +1268,14 @@ pub(super) unsafe extern "C" fn plugframe_timer_start(
         let Some(tick) = tick else {
             return ptr::null_mut();
         };
-        if elsewhere(&TIMER_THREAD) {
-            log_once(
-                &STARTED_ELSEWHERE,
-                "the plugin's main-thread timer was started on a thread other than the first timer's, taken for the host's main thread: the plugin's notices, as a changed latency or state, may not reach the host",
-            );
-        }
-        MainTimer::start(NOTICE_PERIOD, Box::new(move || tick(context))).map_or(
-            ptr::null_mut(),
-            |timer| {
-                Box::into_raw(Box::new(PfTimer {
-                    _timer: timer,
-                    thread: std::thread::current().id(),
-                }))
-            },
-        )
+        MainTimer::start(NOTICE_PERIOD, Box::new(move || tick(context)))
+            .map_or(ptr::null_mut(), |timer| {
+                Box::into_raw(Box::new(PfTimer { _timer: timer }))
+            })
     })
 }
 
-/// Stops the timer: its tick is not called again. Null stops nothing. The first timer stopped on a thread other than
-/// its own is logged.
+/// Stops the timer: its tick is not called again. Null stops nothing.
 ///
 /// # Safety
 ///
@@ -1329,14 +1285,7 @@ pub(super) unsafe extern "C" fn plugframe_timer_stop(timer: *mut PfTimer) {
     panics::caught((), || {
         if !timer.is_null() {
             // SAFETY: the caller hands back the timer `plugframe_timer_start` made, once.
-            let timer = unsafe { Box::from_raw(timer) };
-            if timer.thread != std::thread::current().id() {
-                log_once(
-                    &STOPPED_ELSEWHERE,
-                    "the plugin's main-thread timer was stopped on a thread other than its own, as the host freed an instance there: a notice its own thread was telling may reach the freed instance",
-                );
-            }
-            drop(timer);
+            drop(unsafe { Box::from_raw(timer) });
         }
     });
 }
@@ -2404,19 +2353,16 @@ pub(crate) mod tests {
                 64
             ));
             assert_eq!(plugframe_latency(plugin), 0);
-            assert!(plugframe_switch_offline(plugin, true, false));
+            assert!(plugframe_switch_offline(plugin, true));
             assert_eq!(plugframe_latency(plugin), OFFLINE_LATENCY);
-            assert!(
-                !plugframe_switch_offline(plugin, true, false),
-                "already offline"
-            );
-            assert!(plugframe_switch_offline(plugin, false, false));
+            assert!(!plugframe_switch_offline(plugin, true), "already offline");
+            assert!(plugframe_switch_offline(plugin, false));
             assert_eq!(plugframe_latency(plugin), 0);
             plugframe_free(plugin);
 
             // Before processing is set up, the set-up takes the mode.
             let plugin = new::<Offline>(c"test".as_ptr(), PF_KIND_EFFECT);
-            assert!(!plugframe_switch_offline(plugin, true, false));
+            assert!(!plugframe_switch_offline(plugin, true));
             assert!(plugframe_prepare(
                 plugin,
                 48_000.0,
@@ -2439,7 +2385,7 @@ pub(crate) mod tests {
                 PF_LAYOUT_NONE,
                 64
             ));
-            assert!(!plugframe_switch_offline(plugin, false, false));
+            assert!(!plugframe_switch_offline(plugin, false));
             assert_eq!(plugframe_latency(plugin), OFFLINE_LATENCY);
             plugframe_free(plugin);
         }

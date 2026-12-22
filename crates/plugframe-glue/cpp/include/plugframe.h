@@ -306,9 +306,8 @@ void plugframe_set_offline(const PfPlugin* plugin, bool offline);
 /// setting it up again: processes offline from now, or in real time again, and sets the processing up again in that
 /// mode with the same buses and blocks, so that the latency is the mode's; whether it did, after which the glue tells
 /// the host the latency. It does not for an AudioSuite instance, where the mode is already so, or before processing is
-/// set up, which then takes the mode. deferred says the host told of the switch on another thread, which the glue logs:
-/// the blocks until then are in the mode before.
-bool plugframe_switch_offline(const PfPlugin* plugin, bool offline, bool deferred);
+/// set up, which then takes the mode.
+bool plugframe_switch_offline(const PfPlugin* plugin, bool offline);
 /// Tells the plugin the name of the track the host has the instance on, as UTF-8; null for a track the host gives no
 /// name: at once on the host's main thread, as on_main_thread says this is, and otherwise at the next
 /// plugframe_tell_deferred.

@@ -261,7 +261,7 @@ void Rename(AAX_IParameter& parameter, const PF_AAX_Parameters::Names& names)
 
 /// Whether this is the thread the first data model's timer was made on, taken for the host's main thread, where the
 /// timers fire: the SDK does not say which thread makes and destroys a data model, which Pro Tools does on its main
-/// thread. The Rust side logs a timer started or stopped elsewhere.
+/// thread.
 bool OnTimerThread()
 {
 	static const std::thread::id timerThread = std::this_thread::get_id();
@@ -341,9 +341,6 @@ void PF_AAX_Parameters::TellNotices()
 	// The plugin's edits outside its editor, as touch, value and release, as the editor's are.
 	plugframe_take_edits(mPlugin);
 	plugframe_tell_deferred(mPlugin);
-	const int offline = mOfflineToSwitch.exchange(cPF_NoSwitch, std::memory_order_acq_rel);
-	if (offline != cPF_NoSwitch)
-		SwitchOffline(offline != 0, true);
 	const uint32_t notices = plugframe_take_notices(mPlugin);
 	if ((notices & PF_NOTICE_STATE) != 0)
 		mStateChanges.fetch_add(1, std::memory_order_relaxed);
@@ -556,12 +553,6 @@ void PF_AAX_Parameters::PushValues()
 		                            plugframe_parameter_normalized(mPlugin, static_cast<uint32_t>(index)));
 }
 
-void PF_AAX_Parameters::SwitchOffline(bool offline, bool deferred)
-{
-	if (plugframe_switch_offline(mPlugin, offline, deferred) && mTellsLatency)
-		RequestLatency();
-}
-
 void PF_AAX_Parameters::RequestLatency()
 {
 	const auto latency = static_cast<int32_t>(plugframe_latency(mPlugin));
@@ -633,16 +624,15 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	if (inNotificationType == AAX_eNotificationEvent_TrackNameChanged && inNotificationData)
 		plugframe_set_track_name(mPlugin, static_cast<const AAX_IString*>(inNotificationData)->Get(), OnTimerThread());
 	// Commit, an offline bounce and Freeze process with the insert's instance, which the host does not set up again: the
-	// glue sets its processing up in the mode, whose latency the host takes before the first block. The processing is
-	// set up on the main thread, where the timer is.
+	// glue sets its processing up in the mode, whose latency the host takes before the first block. Pro Tools tells of
+	// each on its main thread, where processing is set up.
 	if (inNotificationType == AAX_eNotificationEvent_EnteringOfflineMode ||
 	    inNotificationType == AAX_eNotificationEvent_ExitingOfflineMode)
 	{
+		assert(OnTimerThread());
 		const bool offline = inNotificationType == AAX_eNotificationEvent_EnteringOfflineMode;
-		if (OnTimerThread())
-			SwitchOffline(offline, false);
-		else
-			mOfflineToSwitch.store(offline ? 1 : 0, std::memory_order_release);
+		if (plugframe_switch_offline(mPlugin, offline) && mTellsLatency)
+			RequestLatency();
 	}
 	// The chunks a .tfx preset gives come next. Pasted settings, a duplicated track and an undo come without a word, as
 	// a session's chunks do: the word is for the next chunk of plugframe's alone.

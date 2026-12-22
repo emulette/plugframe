@@ -952,11 +952,11 @@ void plugframe_set_offline(const PfPlugin* plugin, bool offline)
 	guard.image->plugframe_set_offline(guard.inner, offline);
 }
 
-bool plugframe_switch_offline(const PfPlugin* plugin, bool offline, bool deferred)
+bool plugframe_switch_offline(const PfPlugin* plugin, bool offline)
 {
 	PF_Handle* const handle = HandleOf(plugin);
 	const PF_Guard guard(plugin);
-	const bool switched = guard.image->plugframe_switch_offline(guard.inner, offline, deferred);
+	const bool switched = guard.image->plugframe_switch_offline(guard.inner, offline);
 	if (switched)
 	{
 		const std::lock_guard<std::mutex> told(handle->told);

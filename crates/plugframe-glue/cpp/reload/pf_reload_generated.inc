@@ -53,7 +53,7 @@ struct PfImage {
 	bool (*plugframe_restart_for_latency)(const PfPlugin* plugin);
 	void (*plugframe_reset)(const PfPlugin* plugin);
 	void (*plugframe_set_offline)(const PfPlugin* plugin, bool offline);
-	bool (*plugframe_switch_offline)(const PfPlugin* plugin, bool offline, bool deferred);
+	bool (*plugframe_switch_offline)(const PfPlugin* plugin, bool offline);
 	void (*plugframe_set_track_name)(const PfPlugin* plugin, const char* name, bool on_main_thread);
 	void (*plugframe_set_host)(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread);
 	void (*plugframe_tell_deferred)(const PfPlugin* plugin);
@@ -154,7 +154,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_restart_for_latency = reinterpret_cast<bool (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_restart_for_latency"));
 	image.plugframe_reset = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_reset"));
 	image.plugframe_set_offline = reinterpret_cast<void (*)(const PfPlugin* plugin, bool offline)>(PF_Symbol(image.library, "plugframe_set_offline"));
-	image.plugframe_switch_offline = reinterpret_cast<bool (*)(const PfPlugin* plugin, bool offline, bool deferred)>(PF_Symbol(image.library, "plugframe_switch_offline"));
+	image.plugframe_switch_offline = reinterpret_cast<bool (*)(const PfPlugin* plugin, bool offline)>(PF_Symbol(image.library, "plugframe_switch_offline"));
 	image.plugframe_set_track_name = reinterpret_cast<void (*)(const PfPlugin* plugin, const char* name, bool on_main_thread)>(PF_Symbol(image.library, "plugframe_set_track_name"));
 	image.plugframe_set_host = reinterpret_cast<void (*)(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread)>(PF_Symbol(image.library, "plugframe_set_host"));
 	image.plugframe_tell_deferred = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_tell_deferred"));
