@@ -1,9 +1,18 @@
 name: CI
 
+# A change to nothing but these documents, which no build or test reads, runs no checks.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "*.md"
+      - llms.txt
+      - .github/PULL_REQUEST_TEMPLATE.md
   pull_request:
+    paths-ignore:
+      - "*.md"
+      - llms.txt
+      - .github/PULL_REQUEST_TEMPLATE.md
   workflow_dispatch:
 
 permissions:
