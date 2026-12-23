@@ -42,7 +42,7 @@ const MOVE_EVERY: f64 = 1.0;
 /// How many of the panel's last keys and its text it shows.
 const PANEL_KEYS: usize = 8;
 
-/// The system's Hangul font, which egui's own fonts lack: in the Windows folder, and on macOS.
+/// The system's Hangul font, which egui's own fonts lack: in the Windows folder, and on macOS. Linux opens no editor.
 #[cfg(windows)]
 const HANGUL_FONT: &str = "Fonts/malgun.ttf";
 #[cfg(target_os = "macos")]
@@ -363,6 +363,9 @@ fn add_hangul_font(context: &egui::Context) {
             .map(|windows| std::path::Path::new(&windows).join(HANGUL_FONT));
         #[cfg(target_os = "macos")]
         let path = Some(std::path::PathBuf::from(HANGUL_FONT));
+        // No editor opens on Linux.
+        #[cfg(target_os = "linux")]
+        let path: Option<std::path::PathBuf> = None;
         let read = path.and_then(|path| std::fs::read(path).ok());
         if read.is_none() {
             log::warn!(
