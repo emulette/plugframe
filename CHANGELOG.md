@@ -7,6 +7,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The glue's C ABI is `plugframe_glue_abi_20`, as it gained the changes kept for the audio: the glue's C++ and Rust of one version go together, as before.
+
+### Fixed
+
+- AAX: a control of an insert with up to 31 controls, and the bypass of any insert, keeps the value set last when playback starts, where it could go back to an earlier one after many changes made while Pro Tools did not run the insert.
+
 ## [0.3.7] - 2026-12-22
 
 ### Added

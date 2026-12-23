@@ -122,7 +122,7 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_19();
+void plugframe_glue_abi_20();
 
 /// The kind of plugin a bundle is built as, which plugframe_new takes: an effect, an effect that takes notes and MIDI,
 /// an instrument, and a MIDI effect.
@@ -265,6 +265,13 @@ double plugframe_parameter_to_plain(const PfPlugin* plugin, uint32_t index, doub
 bool plugframe_set_normalized(const PfPlugin* plugin, uint32_t index, double value, bool check_latency);
 /// Sets the host bypass, on any thread: AAX sets it on the audio thread, with the buffer it applies to.
 void plugframe_set_bypass(const PfPlugin* plugin, bool bypassed);
+/// Keeps the plain value the host gave the parameter at index, the host bypass's being the plugin's parameter count, for
+/// plugframe_take_change to give with the audio of state or later, in place of the change kept before. States count up
+/// from one change of the audio's parameters to the next.
+void plugframe_keep_change(const PfPlugin* plugin, uint32_t index, double value, int64_t state);
+/// Writes into value the plain value last kept for the parameter at index, where the audio at state has come to its
+/// state; whether there was one, which is given once. On the audio thread, neither waiting nor allocating.
+bool plugframe_take_change(const PfPlugin* plugin, uint32_t index, int64_t state, double* value);
 /// Gives the callbacks the editor's edits reach the host by; they may be called until the instance is freed.
 void plugframe_set_edits(const PfPlugin* plugin, PfEdits edits);
 /// Gives the plugin its context outside the editor, whose edits reach the host through the callbacks plugframe_set_edits

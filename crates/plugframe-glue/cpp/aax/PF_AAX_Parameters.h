@@ -47,6 +47,7 @@ public:
 	AAX_Result EffectInit() AAX_OVERRIDE;
 	AAX_Result UpdateParameterNormalizedValue(AAX_CParamID iParameterID, double iValue,
 	                                          AAX_EUpdateSource iSource) AAX_OVERRIDE;
+	AAX_Result GenerateCoefficients() AAX_OVERRIDE;
 	AAX_Result NotificationReceived(AAX_CTypeID inNotificationType, const void* inNotificationData,
 	                                uint32_t inNotificationDataSize) AAX_OVERRIDE;
 	void RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo, const TParamValPair* inSynchronizedParamValues[],
@@ -93,6 +94,9 @@ private:
 	int IndexOf(AAX_CParamID id) const;
 	/// What the host calls the parameter at index: the master bypass past the plugin's.
 	AAX_CParamID IdOf(uint32_t index) const;
+	/// On the audio thread: sets the parameter at index, the master bypass past the plugin's, to the plain value the
+	/// host gave it with this buffer.
+	void SetWithAudio(size_t index, double value);
 	/// Sets each host parameter to the Rust instance's value.
 	void PushValues();
 	/// Gives the plugin the MIDI the host sent the block on input, a system exclusive message once whole.
@@ -116,6 +120,9 @@ private:
 	mutable std::recursive_mutex mNamesLock;
 	/// Parameters whose values the SDK delivers with the corresponding audio. Reserve one slot for bypass.
 	std::array<bool, kSynchronizedParameterQueueSize - 1> mSynchronized{};
+	/// The number the SDK gives the next state it generates, which the changes until then belong to: it counts them from
+	/// 0 and keeps the count to itself.
+	int64_t mNextState = 0;
 	/// The input and output stems' channels, which differ for a pair's version.
 	uint32_t mInputChannels;
 	uint32_t mOutputChannels;

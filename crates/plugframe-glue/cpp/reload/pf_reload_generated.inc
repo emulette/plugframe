@@ -5,7 +5,7 @@ struct PfImage {
 	unsigned generation;
 	// plugframe's plugframe_hot_reload_notice_1, which takes the library's status.
 	void (*notice)(uint32_t generation, const char* refusal);
-	void (*plugframe_glue_abi_19)();
+	void (*plugframe_glue_abi_20)();
 	uint32_t (*plugframe_layouts)(uint32_t* layouts, uint32_t capacity);
 	uint32_t (*plugframe_buses)(uint32_t* inputs, uint32_t* outputs, uint32_t capacity);
 	uint32_t (*plugframe_shape)();
@@ -41,6 +41,8 @@ struct PfImage {
 	double (*plugframe_parameter_to_plain)(const PfPlugin* plugin, uint32_t index, double value);
 	bool (*plugframe_set_normalized)(const PfPlugin* plugin, uint32_t index, double value, bool check_latency);
 	void (*plugframe_set_bypass)(const PfPlugin* plugin, bool bypassed);
+	void (*plugframe_keep_change)(const PfPlugin* plugin, uint32_t index, double value, int64_t state);
+	bool (*plugframe_take_change)(const PfPlugin* plugin, uint32_t index, int64_t state, double* value);
 	void (*plugframe_set_edits)(const PfPlugin* plugin, PfEdits edits);
 	void (*plugframe_host_connected)(const PfPlugin* plugin);
 	void (*plugframe_take_edits)(const PfPlugin* plugin);
@@ -106,7 +108,7 @@ struct PfImage {
 static void PF_ResolveImage(PfImage& image)
 {
 	image.notice = reinterpret_cast<void (*)(uint32_t, const char*)>(PF_Symbol(image.library, "plugframe_hot_reload_notice_1"));
-	image.plugframe_glue_abi_19 = reinterpret_cast<void (*)()>(PF_Symbol(image.library, "plugframe_glue_abi_19"));
+	image.plugframe_glue_abi_20 = reinterpret_cast<void (*)()>(PF_Symbol(image.library, "plugframe_glue_abi_20"));
 	image.plugframe_layouts = reinterpret_cast<uint32_t (*)(uint32_t* layouts, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_layouts"));
 	image.plugframe_buses = reinterpret_cast<uint32_t (*)(uint32_t* inputs, uint32_t* outputs, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_buses"));
 	image.plugframe_shape = reinterpret_cast<uint32_t (*)()>(PF_Symbol(image.library, "plugframe_shape"));
@@ -142,6 +144,8 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_parameter_to_plain = reinterpret_cast<double (*)(const PfPlugin* plugin, uint32_t index, double value)>(PF_Symbol(image.library, "plugframe_parameter_to_plain"));
 	image.plugframe_set_normalized = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t index, double value, bool check_latency)>(PF_Symbol(image.library, "plugframe_set_normalized"));
 	image.plugframe_set_bypass = reinterpret_cast<void (*)(const PfPlugin* plugin, bool bypassed)>(PF_Symbol(image.library, "plugframe_set_bypass"));
+	image.plugframe_keep_change = reinterpret_cast<void (*)(const PfPlugin* plugin, uint32_t index, double value, int64_t state)>(PF_Symbol(image.library, "plugframe_keep_change"));
+	image.plugframe_take_change = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t index, int64_t state, double* value)>(PF_Symbol(image.library, "plugframe_take_change"));
 	image.plugframe_set_edits = reinterpret_cast<void (*)(const PfPlugin* plugin, PfEdits edits)>(PF_Symbol(image.library, "plugframe_set_edits"));
 	image.plugframe_host_connected = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_host_connected"));
 	image.plugframe_take_edits = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_take_edits"));
@@ -208,8 +212,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 {
 	if (!image.notice)
 		return "plugframe_hot_reload_notice_1";
-	if (!image.plugframe_glue_abi_19)
-		return "plugframe_glue_abi_19";
+	if (!image.plugframe_glue_abi_20)
+		return "plugframe_glue_abi_20";
 	if (!image.plugframe_layouts)
 		return "plugframe_layouts";
 	if (!image.plugframe_buses)
@@ -280,6 +284,10 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_set_normalized";
 	if (!image.plugframe_set_bypass)
 		return "plugframe_set_bypass";
+	if (!image.plugframe_keep_change)
+		return "plugframe_keep_change";
+	if (!image.plugframe_take_change)
+		return "plugframe_take_change";
 	if (!image.plugframe_set_edits)
 		return "plugframe_set_edits";
 	if (!image.plugframe_host_connected)
@@ -387,12 +395,12 @@ static const char* PF_MissingSymbol(const PfImage& image)
 
 extern "C" {
 
-void plugframe_glue_abi_19()
+void plugframe_glue_abi_20()
 {
 	PfImage* const image = PF_CurrentImage();
 	if (!image)
 		return;
-	image->plugframe_glue_abi_19();
+	image->plugframe_glue_abi_20();
 }
 
 uint32_t plugframe_layouts(uint32_t* layouts, uint32_t capacity)
@@ -613,6 +621,18 @@ bool plugframe_set_normalized(const PfPlugin* plugin, uint32_t index, double val
 {
 	const PF_Guard guard(plugin);
 	return guard.image->plugframe_set_normalized(guard.inner, index, value, check_latency);
+}
+
+void plugframe_keep_change(const PfPlugin* plugin, uint32_t index, double value, int64_t state)
+{
+	const PF_Guard guard(plugin);
+	guard.image->plugframe_keep_change(guard.inner, index, value, state);
+}
+
+bool plugframe_take_change(const PfPlugin* plugin, uint32_t index, int64_t state, double* value)
+{
+	const PF_Guard guard(plugin);
+	return guard.image->plugframe_take_change(guard.inner, index, state, value);
 }
 
 uint32_t plugframe_layout(const PfPlugin* plugin)

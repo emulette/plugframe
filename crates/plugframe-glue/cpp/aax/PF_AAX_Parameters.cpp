@@ -249,6 +249,23 @@ PF_AAX_Parameters::Names NamesOf(const PfPlugin* plugin, uint32_t index)
 	return { name.data(), shortened ? shortName.data() : "" };
 }
 
+/// The plain value of a host's parameter, or of a change of one: MakeParameter uses plain floats for continuous
+/// controls, integers for steps and bools for switches.
+template <typename Value>
+std::optional<double> PlainOf(const Value& value)
+{
+	float continuous = 0;
+	int32_t step = 0;
+	bool toggle = false;
+	if (value.GetValueAsFloat(&continuous))
+		return continuous;
+	if (value.GetValueAsInt32(&step))
+		return step;
+	if (value.GetValueAsBool(&toggle))
+		return toggle ? 1.0 : 0.0;
+	return std::nullopt;
+}
+
 /// Names the host's parameter names: its short name first, so that Pro Tools, which the new name is told through the
 /// parameter's automation delegate, reads both.
 void Rename(AAX_IParameter& parameter, const PF_AAX_Parameters::Names& names)
@@ -301,7 +318,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	, mTakesMIDI((plugframe_shape() & PF_SHAPE_MIDI_INPUT) != 0)
 	, mSendsMIDI((plugframe_shape() & PF_SHAPE_MIDI_OUTPUT) != 0)
 {
-	plugframe_glue_abi_19();
+	plugframe_glue_abi_20();
 	// A plugin that panicked as it was made, or that is another kind than the bundle, fails in EffectInit, which the
 	// host stops at.
 	if (!mPlugin)
@@ -576,16 +593,41 @@ AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParam
 		plugframe_set_curve_parameter(mPlugin, static_cast<uint32_t>(index), iValue);
 		mCurveChanges.fetch_add(1, std::memory_order_release);
 	}
-	if (bypass)
-		return result;
 	// Publishing here would change the preceding audio before RenderAudio receives the switch.
-	if (index >= 0 && static_cast<size_t>(index) < mSynchronized.size() && mSynchronized[index] && !mRendersClips)
+	if (bypass || (index >= 0 && static_cast<size_t>(index) < mSynchronized.size() && mSynchronized[index] &&
+	               !mRendersClips))
+	{
+		const AAX_IParameter* const parameter = mParameterManager.GetParameterByID(iParameterID);
+		if (const std::optional<double> value = parameter ? PlainOf(*parameter) : std::nullopt)
+			plugframe_keep_change(mPlugin, static_cast<uint32_t>(index), *value, mNextState);
 		return result;
+	}
 	// A change of the latency reaches the processing once the host has taken it. An AudioSuite plugin tells the host no
 	// latency: it aligns each clip it renders by itself, at the latency it has as the clip starts.
 	if (index >= 0 && plugframe_set_normalized(mPlugin, static_cast<uint32_t>(index), iValue, mTellsLatency))
 		RequestLatency();
 	return result;
+}
+
+AAX_Result PF_AAX_Parameters::GenerateCoefficients()
+{
+	mNextState++;
+	return AAX_CMonolithicParameters::GenerateCoefficients();
+}
+
+void PF_AAX_Parameters::SetWithAudio(size_t index, double value)
+{
+	if (index == mIds.size())
+	{
+		plugframe_set_bypass(mPlugin, value != 0.0);
+		return;
+	}
+	if (mRendersClips)
+		return;
+	const auto parameter = static_cast<uint32_t>(index);
+	// Keep the editor's exact value when the host echoes it at its own precision.
+	if (value != static_cast<double>(static_cast<float>(plugframe_parameter_value(mPlugin, parameter))))
+		plugframe_set_parameter_at(mPlugin, parameter, value, 0);
 }
 
 AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationType, const void* inNotificationData,
@@ -651,35 +693,29 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
                                     int32_t inNumSynchronizedParamValues)
 {
 	// Parameter snapshots since the last buffer, in order. The model can already hold a later value.
-	for (int32_t index = 0; index < inNumSynchronizedParamValues; index++)
+	for (int32_t change = 0; change < inNumSynchronizedParamValues; change++)
 	{
-		bool bypassed = false;
-		const TParamValPair* const change = inSynchronizedParamValues[index];
-		if (AAX::IsParameterIDEqual(change->first, cDefaultMasterBypassID))
-		{
-			if (change->second->GetValueAsBool(&bypassed))
-				plugframe_set_bypass(mPlugin, bypassed);
-			continue;
-		}
-		const int slot = IndexOf(change->first);
-		if (slot < 0 || mRendersClips)
-			continue;
-		const auto parameter = static_cast<uint32_t>(slot);
-		// MakeParameter uses plain floats for continuous controls, integers for steps and bools for switches.
-		// Keep the editor's exact value when the host echoes it at its own precision.
-		float continuous = 0;
-		int32_t step = 0;
-		bool toggle = false;
-		if (change->second->GetValueAsFloat(&continuous))
-		{
-			if (continuous != static_cast<float>(plugframe_parameter_value(mPlugin, parameter)))
-				plugframe_set_parameter_at(mPlugin, parameter, continuous, 0);
-		}
-		else if (change->second->GetValueAsInt32(&step))
-			plugframe_set_parameter_at(mPlugin, parameter, step, 0);
-		else if (change->second->GetValueAsBool(&toggle))
-			plugframe_set_parameter_at(mPlugin, parameter, toggle ? 1.0 : 0.0, 0);
+		const auto& [id, value] = *inSynchronizedParamValues[change];
+		const int index = AAX::IsParameterIDEqual(id, cDefaultMasterBypassID) ? static_cast<int>(mIds.size())
+		                                                                      : IndexOf(id);
+		if (const std::optional<double> plain = PlainOf(*value); plain && index >= 0)
+			SetWithAudio(static_cast<size_t>(index), *plain);
 	}
+	// The SDK drops the newest of the changes that gather past its queues' lengths while the host does not render, which
+	// would leave a parameter at an older one. The last of each, kept apart, is this buffer's once its state is.
+	const int64_t state = *ioRenderInfo->mCurrentStateNum;
+	const auto setLast = [this, state](size_t index)
+	{
+		double value = 0;
+		if (plugframe_take_change(mPlugin, static_cast<uint32_t>(index), state, &value))
+			SetWithAudio(index, value);
+	};
+	for (size_t index = 0; index < mSynchronized.size(); index++)
+	{
+		if (mSynchronized[index])
+			setLast(index);
+	}
+	setLast(mIds.size());
 	PfTransport transport{};
 	const AAX_ITransport* const host = ioRenderInfo->mTransportNode->GetTransport();
 	if (host)

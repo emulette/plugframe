@@ -18,13 +18,14 @@ use plugframe::{
     TimeSignature, Timecode, Track, Transport, logging, panics,
 };
 
+use super::changes::PendingChanges;
 use super::layout::{self, PF_LAYOUT_NONE};
 use crate::glued::{Glue, Glued};
 
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub(super) extern "C" fn plugframe_glue_abi_19() {}
+pub(super) extern "C" fn plugframe_glue_abi_20() {}
 
 /// The kind of plugin a bundle is built as, from its manifest's `kind`, which `plugframe_new` takes: an effect.
 pub const PF_KIND_EFFECT: u32 = 0;
@@ -91,6 +92,8 @@ pub struct PfPlugin {
     track: Deferred<Track>,
     /// The host told of off its main thread, as the track.
     host: Deferred<Host>,
+    /// The last change of each parameter that has yet to reach the audio, for a host that gives changes ahead of it.
+    pub(super) pending_changes: PendingChanges,
 }
 
 /// What a host said off its main thread, the last of it, until the plugin is told it on that thread.
@@ -277,8 +280,10 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
         return ptr::null_mut();
     }
     panics::caught(ptr::null_mut(), || {
+        let glued = Glue::<P>::new(format == c"AAX" && kind == PF_KIND_EFFECT);
         Box::into_raw(Box::new(PfPlugin {
-            glued: Box::new(Glue::<P>::new(format == c"AAX" && kind == PF_KIND_EFFECT)),
+            pending_changes: PendingChanges::new(glued.parameters()),
+            glued: Box::new(glued),
             edits: Rc::default(),
             editor: RefCell::new(None),
             #[cfg(target_os = "macos")]
