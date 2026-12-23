@@ -162,6 +162,10 @@ const TESTS: &[Test] = &[
         probe::a_name_that_reads_another_parameter_reaches_the_host_as_it_changes,
     ),
     (
+        "a_text_the_instance_gives_reaches_the_host_as_it_changes",
+        probe::a_text_the_instance_gives_reaches_the_host_as_it_changes,
+    ),
+    (
         "a_block_the_processor_fails_is_a_processing_error_to_the_host",
         probe::a_block_the_processor_fails_is_a_processing_error_to_the_host,
     ),

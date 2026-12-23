@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use plugframe::wrapper::{
     self, AudioSlot, HostBuffers, Instance, Notices, Outcome, PacketReader, PacketWriter,
-    Processing, Restored, Shape, to_midi,
+    Processing, Restored, Shape, ValueText, to_midi,
 };
 use plugframe::{
     Analysis, AuxBus, Buses, Curve, CurveKind, Editor, EditorContext, Event, Host, HostEdits,
@@ -150,6 +150,10 @@ pub(crate) trait Glued {
     fn take_notices(&self) -> Notices;
     /// The name and the short name hosts show for the parameter at `index` (`Instance::parameter_names`).
     fn parameter_names(&self, index: usize) -> Option<(Cow<'_, str>, Cow<'_, str>)>;
+    /// The text hosts show for the value `plain` of the parameter at `index` (`Instance::value_text`).
+    fn value_text(&self, index: usize, plain: f64, with_unit: bool) -> Option<ValueText>;
+    /// The plain value of `text`, typed in the host for the parameter at `index` (`Instance::parse_value`).
+    fn parse_value(&self, index: usize, text: &str) -> Option<f64>;
     /// On the host's main thread: tells `host` the edits the plugin made through its `ParameterEdits` since the last
     /// time.
     fn take_edits(&self, host: &dyn HostEdits);
@@ -558,6 +562,14 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn parameter_names(&self, index: usize) -> Option<(Cow<'_, str>, Cow<'_, str>)> {
         self.instance.parameter_names(index)
+    }
+
+    fn value_text(&self, index: usize, plain: f64, with_unit: bool) -> Option<ValueText> {
+        self.instance.value_text(index, plain, with_unit)
+    }
+
+    fn parse_value(&self, index: usize, text: &str) -> Option<f64> {
+        self.instance.parse_value(index, text)
     }
 
     fn take_edits(&self, host: &dyn HostEdits) {

@@ -1215,6 +1215,8 @@ pub(super) const PF_NOTICE_TAIL: u32 = 2;
 pub(super) const PF_NOTICE_STATE: u32 = 4;
 /// `plugframe_take_notices`' bit for the names the plugin gives its parameters changed.
 pub(super) const PF_NOTICE_PARAMETER_NAMES: u32 = 8;
+/// `plugframe_take_notices`' bit for the texts the plugin gives its parameters' values changed.
+pub(super) const PF_NOTICE_PARAMETER_TEXTS: u32 = 16;
 
 /// On the host's main thread: the notices the plugin gave since the last call, each once, as `PF_NOTICE_*` bits; none
 /// are left. The glue tells its host of those its format has a call for, the latency through
@@ -1234,6 +1236,7 @@ pub(super) unsafe extern "C" fn plugframe_take_notices(plugin: *const PfPlugin) 
                 Notice::Tail => PF_NOTICE_TAIL,
                 Notice::State => PF_NOTICE_STATE,
                 Notice::ParameterNames => PF_NOTICE_PARAMETER_NAMES,
+                Notice::ParameterTexts => PF_NOTICE_PARAMETER_TEXTS,
                 _ => 0,
             }
         })
@@ -2437,6 +2440,8 @@ pub(crate) mod tests {
             assert_eq!(plugframe_take_notices(plugin), PF_NOTICE_TAIL);
             notifier.notify(Notice::ParameterNames);
             assert_eq!(plugframe_take_notices(plugin), PF_NOTICE_PARAMETER_NAMES);
+            notifier.notify(Notice::ParameterTexts);
+            assert_eq!(plugframe_take_notices(plugin), PF_NOTICE_PARAMETER_TEXTS);
             plugframe_free(plugin);
         }
     }

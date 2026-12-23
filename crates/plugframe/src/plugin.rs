@@ -365,6 +365,42 @@ pub trait Plugin: Send + Sync + Sized + 'static {
         None
     }
 
+    /// The text hosts show now for the value `plain` of the parameter at `index` of `PARAMETERS` (`Param::index`), in
+    /// place of the parameter's own (`Parameter::text_in`), without its unit, which hosts show after it; `None`, the
+    /// default, keeps that. For a text that follows what the instance holds, as one another program names the values of,
+    /// where a function of the value (`Parameter::with_text`) or of other parameters (`Parameter::with_text_of`) cannot
+    /// give it. `plain` is within the parameter's range and on its steps, and any of them: a host asks for values the
+    /// parameter does not have now, and for every choice of a list.
+    ///
+    /// When what it gives changes, the plugin tells the host (`Notice::ParameterTexts` through its `HostNotifier`),
+    /// which then reads the texts again. Asked where the host shows a value: on its main thread for VST3 and CLAP, and
+    /// possibly on another for AU and AAX, but not on the audio thread; each value shown asks, so it answers from what
+    /// the instance holds rather than wait for it. AU and AAX hosts get up to 255 bytes of it. Hosts differ in when they
+    /// show the new text, and some keep the one they show until they open the view again; plugframe-ui's widgets show the
+    /// parameter's own.
+    fn parameter_text(
+        &self,
+        _index: usize,
+        _plain: f64,
+        _parameters: &Parameters,
+    ) -> Option<String> {
+        None
+    }
+
+    /// The plain value of `text`, typed in the host for the parameter at `index` of `PARAMETERS`, without its unit and
+    /// the spaces around it: `parameter_text` read back, which a host expects of each text it shows. `None`, the
+    /// default, has the parameter's own parse read it (`Parameter::parse_in`). A value past the range is taken to its
+    /// nearest end, and one between steps to the nearest; NaN is no value, and the host refuses the text. Asked where
+    /// `parameter_text` is.
+    fn parse_parameter_text(
+        &self,
+        _index: usize,
+        _text: &str,
+        _parameters: &Parameters,
+    ) -> Option<f64> {
+        None
+    }
+
     /// The state the instance keeps beside its parameters, for `kind`; plugframe saves the parameters itself. Less than 4
     /// GiB: a longer one is logged and left out of the state.
     ///

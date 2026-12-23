@@ -377,6 +377,11 @@ void PF_AAX_Parameters::TellNotices()
 			Rename(*parameter, names);
 			mNames[index] = std::move(names);
 		}
+	// Pro Tools has no call for a value's text alone: it reads the text as it is given the value, which stays.
+	if ((notices & PF_NOTICE_PARAMETER_TEXTS) != 0 && AutomationDelegate())
+		for (const std::string& id : mIds)
+			if (const AAX_IParameter* parameter = mParameterManager.GetParameterByID(id.c_str()))
+				AutomationDelegate()->PostCurrentValue(id.c_str(), parameter->GetNormalizedValue());
 }
 
 AAX_Result PF_AAX_Parameters::GetParameterName(AAX_CParamID iParameterID, AAX_IString* oName) const

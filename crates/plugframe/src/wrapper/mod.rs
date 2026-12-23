@@ -20,7 +20,7 @@ pub use audio_slot::{AudioSlot, HostBuffers, Outcome, process_host};
 pub use formats::{
     RangeShape, aax_meter_type, host_plain, meter_level, range_shape, renders_offline, tail_samples,
 };
-pub use instance::{Active, Instance, Restored};
+pub use instance::{Active, Instance, Restored, ValueText};
 pub use kept_editor::KeptEditor;
 pub(crate) use setup::Configured;
 pub use setup::{Bus, MAX_AUX, MAX_CHANNELS, Prepared, Processing};

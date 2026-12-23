@@ -147,13 +147,13 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
                 return kResultOk;
             }
             let parameters = &self.shared.instance.parameters;
-            let Some((_, parameter)) = parameters.by_id(id) else {
+            let Some(value) = parameters.by_id(id).and_then(|(index, parameter)| {
+                let plain = parameter.plain(value_normalized);
+                self.shared.instance.value_text(index, plain, false)
+            }) else {
                 return kInvalidArgument;
             };
-            strings::copy_utf16(
-                &parameter.text_in(parameter.plain(value_normalized), &parameters.values()),
-                string,
-            );
+            strings::copy_utf16(&value.text, string);
             kResultOk
         })
     }
@@ -195,10 +195,10 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
                 };
             }
             let parameters = &self.shared.instance.parameters;
-            let Some((_, parameter)) = parameters.by_id(id) else {
+            let Some((index, parameter)) = parameters.by_id(id) else {
                 return kInvalidArgument;
             };
-            match parameter.parse_in(&text, &parameters.values()) {
+            match self.shared.instance.parse_value(index, &text) {
                 Some(plain) => {
                     *value_normalized = parameter.normalized(plain);
                     kResultOk

@@ -10,6 +10,7 @@ use std::slice;
 use plugframe::{Parameter, Parameters, Range, panics, wrapper};
 
 use super::plugin::{PfPlugin, glued};
+use crate::glued::Glued;
 
 /// `plugframe_parameter_label` writes the parameter's name.
 pub const PF_LABEL_NAME: u32 = 0;
@@ -283,8 +284,39 @@ pub(super) unsafe extern "C" fn plugframe_apply_preset(
     })
 }
 
+/// Writes the plain `value` of the plugin's parameter at `index` as text, with its unit if `with_unit`, into `buffer`,
+/// `capacity` bytes, nul-terminated; whether it did: not one of the parameter's own that does not fit. One the plugin
+/// gives (`Plugin::parameter_text`) is cut between characters to what fits.
+///
+/// # Safety
+///
+/// `buffer` holds `capacity` writable bytes.
+unsafe fn write_value(
+    glued: &dyn Glued,
+    index: u32,
+    value: f64,
+    with_unit: bool,
+    buffer: *mut c_char,
+    capacity: usize,
+) -> bool {
+    let Some(value) = plugin_parameter(glued.parameters(), index)
+        .and_then(|_| glued.value_text(index as usize, value, with_unit))
+    else {
+        return false;
+    };
+    // SAFETY: the caller passes `capacity` writable bytes.
+    unsafe {
+        if value.given {
+            write_cut(&value.text, buffer, capacity);
+            !buffer.is_null() && capacity > 0
+        } else {
+            write(&value.text, buffer, capacity)
+        }
+    }
+}
+
 /// Writes the parameter's plain `value` as text, without its unit, into `buffer`, `capacity` bytes, nul-terminated;
-/// whether it fit.
+/// whether it did: not a text of the parameter's own that does not fit; one the plugin gives is cut to what does.
 ///
 /// # Safety
 ///
@@ -298,25 +330,14 @@ pub(super) unsafe extern "C" fn plugframe_parameter_text(
     capacity: usize,
 ) -> bool {
     panics::caught(false, || {
-        // SAFETY: the caller passes a live instance.
-        let parameters = unsafe { glued(plugin) }.parameters();
-        let Some(parameter) = plugin_parameter(parameters, index) else {
-            return false;
-        };
-        // SAFETY: the caller passes `capacity` writable bytes.
-        unsafe {
-            write(
-                &parameter.text_in(value, &parameters.values()),
-                buffer,
-                capacity,
-            )
-        }
+        // SAFETY: the caller passes a live instance and `capacity` writable bytes.
+        unsafe { write_value(glued(plugin), index, value, false, buffer, capacity) }
     })
 }
 
 /// Writes the parameter's plain `value` as text with its unit after a space, but a taper's top label alone, into
-/// `buffer`, `capacity` bytes, nul-terminated; whether it fit: the text a host that shows no unit of its own shows, as
-/// an AAX host does.
+/// `buffer`, `capacity` bytes, nul-terminated, and whether it did, as `plugframe_parameter_text` does: the text a host
+/// that shows no unit of its own shows, as an AAX host does.
 ///
 /// # Safety
 ///
@@ -330,19 +351,8 @@ pub(super) unsafe extern "C" fn plugframe_parameter_text_with_unit(
     capacity: usize,
 ) -> bool {
     panics::caught(false, || {
-        // SAFETY: the caller passes a live instance.
-        let parameters = unsafe { glued(plugin) }.parameters();
-        let Some(parameter) = plugin_parameter(parameters, index) else {
-            return false;
-        };
-        // SAFETY: the caller passes `capacity` writable bytes.
-        unsafe {
-            write(
-                &parameter.text_with_unit_in(value, &parameters.values()),
-                buffer,
-                capacity,
-            )
-        }
+        // SAFETY: the caller passes a live instance and `capacity` writable bytes.
+        unsafe { write_value(glued(plugin), index, value, true, buffer, capacity) }
     })
 }
 
@@ -360,8 +370,8 @@ pub(super) unsafe extern "C" fn plugframe_parameter_parse(
 ) -> bool {
     panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
-        let parameters = unsafe { glued(plugin) }.parameters();
-        let Some(parameter) = plugin_parameter(parameters, index) else {
+        let glued = unsafe { glued(plugin) };
+        let Some(parameter) = plugin_parameter(glued.parameters(), index) else {
             return false;
         };
         if text.is_null() || value.is_null() {
@@ -369,7 +379,7 @@ pub(super) unsafe extern "C" fn plugframe_parameter_parse(
         }
         // SAFETY: the caller passes a nul-terminated string.
         let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
-        match parameter.parse_in(&text, &parameters.values()) {
+        match glued.parse_value(index as usize, &text) {
             Some(plain) => {
                 // SAFETY: the caller passes a writable value, checked not null above.
                 unsafe { *value = wrapper::host_plain(parameter, plain) };
@@ -625,7 +635,8 @@ mod tests {
     const DRIVE: [Parameter; 1] =
         [Parameter::new("drive", "Drive", Range::Toggle, 0.0).with_short_name("Drv")];
 
-    /// Its drive named, while on, in more bytes than hosts give a name, in characters of two bytes each.
+    /// Its drive named, while on, in more bytes than hosts give a name, in characters of two bytes each, and its on read
+    /// as such a text too.
     struct Renamed;
 
     impl Plugin for Renamed {
@@ -649,6 +660,10 @@ mod tests {
 
         fn parameter_name(&self, index: usize, parameters: &Parameters) -> Option<String> {
             (parameters.plain(index) > 0.0).then(|| "é".repeat(200))
+        }
+
+        fn parameter_text(&self, _: usize, plain: f64, _: &Parameters) -> Option<String> {
+            (plain > 0.0).then(|| "é".repeat(200))
         }
     }
 
@@ -689,7 +704,7 @@ mod tests {
         }
     }
 
-    /// The level's text with its unit at plain `value`, as the glue writes it.
+    /// The first parameter's text with its unit at plain `value`, as the glue writes it.
     fn text_with_unit(plugin: *const PfPlugin, value: f64) -> String {
         let mut buffer = [0 as c_char; 64];
         // SAFETY: the test passes a live instance, and `buffer` holds its length in writable bytes.
@@ -724,6 +739,19 @@ mod tests {
                 short.as_mut_ptr(),
                 short.len()
             ));
+            plugframe_free(plugin);
+        }
+    }
+
+    #[test]
+    fn a_text_the_plugin_gives_is_cut_to_what_fits() {
+        // SAFETY: the format is a nul-terminated string, and the instance is freed once, after its last use.
+        unsafe {
+            let plugin = new::<Renamed>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(!plugin.is_null());
+            assert_eq!(text_with_unit(plugin, 0.0), "Off");
+            // Of the 64 bytes the test gives, the last for the nul.
+            assert_eq!(text_with_unit(plugin, 1.0), "é".repeat(31));
             plugframe_free(plugin);
         }
     }

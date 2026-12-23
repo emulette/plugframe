@@ -280,7 +280,8 @@ pub const SOLO: Param<usize> = Param::new(&PARAMETERS, 5);
 pub const ECHO: Param<bool> = Param::new(&PARAMETERS, 6);
 /// While on, the latency is `MEASURED_SAMPLES` more than the lookahead's, as the processor finds and tells the host.
 pub const MEASURE: Param<bool> = Param::new(&PARAMETERS, 7);
-/// A step of `FINE_STEPS`, which changes nothing of the sound.
+/// A step of `FINE_STEPS`, which changes nothing of the sound. Its text is the instance's: `MEASURED_TEXT` follows the
+/// step while the processor has a latency measured.
 pub const FINE: Param<i32> = Param::new(&PARAMETERS, 8);
 /// A level in dB that changes nothing of the sound, along a taper of segments: −∞ at its least and Auto at its most.
 pub const THRESHOLD: Param<f64> = Param::new(&PARAMETERS, 9);
@@ -296,6 +297,8 @@ pub const DRIVE: Param<f64> = Param::new(&PARAMETERS, 12);
 const DRIVE_KIND_DEFAULT: usize = 0;
 /// Drive's name while Drive Kind is Reduction.
 pub const DRIVE_REDUCTION: &str = "Reduction";
+/// What follows Fine Steps' step in its text while a latency is measured.
+pub const MEASURED_TEXT: &str = " measured";
 /// While on, a processor's first offline block waits `OFFLINE_WAIT_SECONDS` before it is processed, as a plugin that
 /// waits for its worker before it processes an offline render: for a host's handling of a long offline block.
 pub const OFFLINE_WAIT: Param<bool> = Param::new(&PARAMETERS, 13);
@@ -503,6 +506,24 @@ impl Plugin for Probe {
     fn parameter_name(&self, index: usize, parameters: &Parameters) -> Option<String> {
         (index == DRIVE.index() && parameters.value(DRIVE_KIND) != 0)
             .then(|| DRIVE_REDUCTION.to_owned())
+    }
+
+    /// Fine Steps' text follows the latency measured, which the instance holds and the processor tells the host of.
+    fn parameter_text(&self, index: usize, plain: f64, _parameters: &Parameters) -> Option<String> {
+        (index == FINE.index() && self.measured.load(Ordering::Relaxed) != 0)
+            .then(|| format!("{plain}{MEASURED_TEXT}"))
+    }
+
+    /// Fine Steps' step of a text with the measurement, whether or not there is one now.
+    fn parse_parameter_text(
+        &self,
+        index: usize,
+        text: &str,
+        _parameters: &Parameters,
+    ) -> Option<f64> {
+        (index == FINE.index())
+            .then(|| text.strip_suffix(MEASURED_TEXT)?.parse().ok())
+            .flatten()
     }
 
     fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
@@ -719,6 +740,7 @@ impl Processor for GainProcessor {
             && let Some(notifier) = &self.notifier
         {
             notifier.notify(Notice::Latency);
+            notifier.notify(Notice::ParameterTexts);
         }
         let drive_kind = block.value(DRIVE_KIND);
         if drive_kind != self.drive_kind {

@@ -241,10 +241,11 @@ uint32_t plugframe_aax_pages(const PfPlugin* plugin, uint32_t size, uint32_t* sl
 uint32_t plugframe_preset_count(const PfPlugin* plugin);
 bool plugframe_preset_name(const PfPlugin* plugin, uint32_t index, char* buffer, size_t capacity);
 bool plugframe_apply_preset(const PfPlugin* plugin, uint32_t index);
-/// Writes the plain value as text, without the unit, nul-terminated; whether it fit.
+/// Writes the plain value as text, without the unit, nul-terminated; whether it did: not a text of the parameter's own
+/// that does not fit, while one the plugin gives is cut to what does.
 bool plugframe_parameter_text(const PfPlugin* plugin, uint32_t index, double value, char* buffer, size_t capacity);
-/// Writes the plain value as text with the unit after a space, but a taper's top label alone, nul-terminated; whether it
-/// fit: the text for a host that shows no unit of its own.
+/// Writes the plain value as text with the unit after a space, but a taper's top label alone, as
+/// plugframe_parameter_text does: the text for a host that shows no unit of its own.
 bool plugframe_parameter_text_with_unit(const PfPlugin* plugin, uint32_t index, double value, char* buffer,
                                         size_t capacity);
 bool plugframe_parameter_parse(const PfPlugin* plugin, uint32_t index, const char* text, double* value);
@@ -426,12 +427,13 @@ uint32_t plugframe_head_at(const PfPlugin* plugin, double sample_rate, uint32_t 
 /// tells its host.
 bool plugframe_update_tail(const PfPlugin* plugin);
 
-/// What plugframe_take_notices gives: the plugin's latency, its tail, its state beside its parameters, or the names it
-/// gives its parameters changed.
+/// What plugframe_take_notices gives: the plugin's latency, its tail, its state beside its parameters, the names it
+/// gives its parameters, or the texts it gives their values changed.
 const uint32_t PF_NOTICE_LATENCY = 1;
 const uint32_t PF_NOTICE_TAIL = 2;
 const uint32_t PF_NOTICE_STATE = 4;
 const uint32_t PF_NOTICE_PARAMETER_NAMES = 8;
+const uint32_t PF_NOTICE_PARAMETER_TEXTS = 16;
 /// On the host's main thread: the notices the plugin gave since the last call, each once, as PF_NOTICE_* bits. The glue
 /// tells its host of those its format has a call for, the latency through plugframe_update_latency; AAX has none for
 /// the tail, which it reads at each AudioSuite render without handles.

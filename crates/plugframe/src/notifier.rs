@@ -1,5 +1,5 @@
 //! What a plugin tells its host outside its parameters' values: that its latency, its tail, the state it keeps beside
-//! its parameters or the names it gives them changed.
+//! its parameters, or the names or the texts it gives them changed.
 
 use std::fmt;
 use std::sync::atomic::{self, AtomicU8, Ordering};
@@ -24,15 +24,21 @@ pub enum Notice {
     /// told that the titles changed (`kParamTitlesChanged`), a CLAP host to rescan the parameters' info, an AU host
     /// that the parameter list changed, and an AAX plugin names its parameters again, which tells Pro Tools.
     ParameterNames,
+    /// The texts `Plugin::parameter_text` gives changed: the host reads the values' texts again. A VST3 host is told that
+    /// the values changed (`kParamValuesChanged`), a CLAP host to rescan the values' text, an AU host that each
+    /// parameter's value strings changed (`kAudioUnitProperty_ParameterValueStrings`), and Pro Tools is given each
+    /// parameter's value again.
+    ParameterTexts,
 }
 
 impl Notice {
     /// Every notice, in the order a host is told them.
-    pub(crate) const ALL: [Notice; 4] = [
+    pub(crate) const ALL: [Notice; 5] = [
         Notice::Latency,
         Notice::Tail,
         Notice::State,
         Notice::ParameterNames,
+        Notice::ParameterTexts,
     ];
 
     fn bit(self) -> u8 {
@@ -41,12 +47,13 @@ impl Notice {
             Notice::Tail => 2,
             Notice::State => 4,
             Notice::ParameterNames => 8,
+            Notice::ParameterTexts => 16,
         }
     }
 }
 
-/// What tells the host of an instance that its latency, its tail, its state or its parameters' names changed, outside
-/// its parameters' values, which plugframe tells the host of itself. `Plugin::set_host_notifier` gives it.
+/// What tells the host of an instance that its latency, its tail, its state, or its parameters' names or texts changed,
+/// outside its parameters' values, which plugframe tells the host of itself. `Plugin::set_host_notifier` gives it.
 ///
 /// It is cheap to clone, and any thread may hold it and call it, the audio thread too: a call neither blocks nor
 /// allocates, as it notes the notice, which the format's adapter tells the host on the host's main thread soon after;

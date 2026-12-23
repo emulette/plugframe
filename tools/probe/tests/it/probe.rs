@@ -3,8 +3,8 @@
 use plugframe::{Parameter, Plugin};
 use plugframe_probe::{
     DRIVE, DRIVE_KIND, DRIVE_REDUCTION, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN,
-    LOOKAHEAD, LOW_LATENCY, MEASURE, MEASURED_SAMPLES, OFFLINE_FAIL, OLD_CLASS, Probe,
-    RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
+    LOOKAHEAD, LOW_LATENCY, MEASURE, MEASURED_SAMPLES, MEASURED_TEXT, OFFLINE_FAIL, OLD_CLASS,
+    Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
 };
 
 use plugframe_test_host::plughost::{self, FailureKind, Layout, ParameterEvent};
@@ -1068,6 +1068,52 @@ pub fn a_name_that_reads_another_parameter_reaches_the_host_as_it_changes(format
             .then_some(())
     });
     assert_eq!(name(&mut plugin), parameter(DRIVE).name());
+}
+
+pub fn a_text_the_instance_gives_reaches_the_host_as_it_changes(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let fine = parameter(FINE);
+    let id = u64::from(fine.numeric_id());
+    let text = |plugin: &mut Hosted| {
+        let normalized = plugin
+            .chain
+            .parameter_to_normalized(0, id, 12.0)
+            .expect("plughost gives the parameter's text and reads it back");
+        let text = plugin
+            .chain
+            .parameter_text(0, id, normalized)
+            .expect("plughost gives the parameter's text and reads it back");
+        let read = plugin
+            .chain
+            .parameter_from_text(0, id, &text)
+            .expect("plughost gives the parameter's text and reads it back");
+        assert!((read - normalized).abs() < 1e-6, "{text}: {read}");
+        text
+    };
+    assert_eq!(text(&mut plugin), fine.text(12.0));
+    // What the plugin told as it loaded, left out.
+    let _ = plugin
+        .chain
+        .take_parameter_events(0)
+        .expect("plughost reports what the plugin told it");
+    // The processor measures as it processes, and tells the host, which hears of it on its main thread. A VST3 host is
+    // told that the values changed, whose texts it reads with them.
+    plugin.set(parameter(MEASURE).numeric_id(), 1.0);
+    plugin.play(&[0.0; BLOCK]);
+    let told = match format {
+        Format::Vst3 => ParameterEvent::ValuesChanged,
+        _ => ParameterEvent::MetadataChanged,
+    };
+    eventually("the host is told the texts changed", || {
+        plugin
+            .chain
+            .take_parameter_events(0)
+            .expect("plughost reports what the plugin told it")
+            .events
+            .contains(&told)
+            .then_some(())
+    });
+    assert_eq!(text(&mut plugin), format!("12{MEASURED_TEXT}"));
 }
 
 pub fn a_block_the_processor_fails_is_a_processing_error_to_the_host(format: Format) {

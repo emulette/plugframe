@@ -33,6 +33,14 @@ pub(crate) const MAX_BLOCK_FRAMES: usize = 1 << 16;
 /// The processor the audio thread runs, with its host bypass.
 pub type Active<P> = Bypassable<<P as Plugin>::Processor>;
 
+/// A value's text for the host, as `Instance::value_text` gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueText {
+    pub text: String,
+    /// Whether the plugin gave it (`Plugin::parameter_text`), which may be of any length, rather than the parameter.
+    pub given: bool,
+}
+
 /// What taking back a saved state changed, as `Instance::take_back` gives it.
 #[derive(Debug)]
 #[must_use]
@@ -154,6 +162,56 @@ impl<P: Plugin> Instance<P> {
                 Cow::Borrowed(parameter.short_name()),
             ),
         })
+    }
+
+    /// The text hosts show for the value `plain` of the parameter at `index`, with the unit after it if `with_unit`: the
+    /// one the plugin gives (`Plugin::parameter_text`), or the parameter's own; `None` for an index past the parameters.
+    /// plugframe's bypass keeps its own. Where the format asks for a value's text.
+    pub fn value_text(&self, index: usize, plain: f64, with_unit: bool) -> Option<ValueText> {
+        let parameter = self.parameters.info(index)?;
+        let given = (index < P::PARAMETERS.len())
+            .then(|| {
+                let plain = parameter.plain(parameter.normalized(plain));
+                self.plugin.parameter_text(index, plain, &self.parameters)
+            })
+            .flatten();
+        let values = self.parameters.values();
+        Some(match given {
+            Some(text) => ValueText {
+                text: if with_unit {
+                    parameter.with_unit_after(text)
+                } else {
+                    text
+                },
+                given: true,
+            },
+            None => ValueText {
+                text: if with_unit {
+                    parameter.text_with_unit_in(plain, &values)
+                } else {
+                    parameter.text_in(plain, &values)
+                },
+                given: false,
+            },
+        })
+    }
+
+    /// The plain value of `text`, typed in the host for the parameter at `index`, with or without the unit: as the
+    /// plugin reads it (`Plugin::parse_parameter_text`), or the parameter's own parse where it does not; `None` if it is
+    /// not one, and for an index past the parameters.
+    pub fn parse_value(&self, index: usize, text: &str) -> Option<f64> {
+        let parameter = self.parameters.info(index)?;
+        let read = (index < P::PARAMETERS.len())
+            .then(|| {
+                let text = parameter.without_unit(text);
+                self.plugin
+                    .parse_parameter_text(index, text, &self.parameters)
+            })
+            .flatten();
+        match read {
+            Some(_) => parameter.taken(read),
+            None => parameter.parse_in(text, &self.parameters.values()),
+        }
     }
 
     /// On the host's main thread, where the format adapter takes the notices (`take_notices`), as its timer fires or
@@ -698,8 +756,10 @@ mod tests {
                 .with_short_name("Look"),
         ];
 
-    /// Its lookahead named for how late it is while it is on.
-    struct Named;
+    /// Its lookahead named for how late it is while it is on, and its values' texts the plugin's while `texts` is on.
+    struct Named {
+        texts: std::sync::atomic::AtomicBool,
+    }
 
     impl Plugin for Named {
         const NAME: &'static str = "Named";
@@ -709,7 +769,9 @@ mod tests {
         type Processor = Passing;
 
         fn new() -> Self {
-            Named
+            Named {
+                texts: std::sync::atomic::AtomicBool::new(false),
+            }
         }
 
         fn processor(
@@ -724,6 +786,44 @@ mod tests {
             assert!(index < SHORTENED.len(), "the test panics");
             (parameters.plain(index) > 0.0).then(|| "64 Late".to_owned())
         }
+
+        fn parameter_text(&self, index: usize, plain: f64, _: &Parameters) -> Option<String> {
+            assert!(index < SHORTENED.len(), "the test panics");
+            self.texts
+                .load(Ordering::Relaxed)
+                .then(|| format!("{plain} blocks"))
+        }
+
+        fn parse_parameter_text(&self, index: usize, text: &str, _: &Parameters) -> Option<f64> {
+            assert!(index < SHORTENED.len(), "the test panics");
+            text.strip_suffix("blocks")?.trim().parse().ok()
+        }
+    }
+
+    #[test]
+    fn a_value_reads_as_the_plugin_gives_it_and_back_as_long_as_it_does() {
+        let instance = Instance::<Named>::new();
+        let text = |index, plain| {
+            instance
+                .value_text(index, plain, true)
+                .map(|value| value.text)
+        };
+        assert_eq!(text(0, 1.0).as_deref(), Some("On"));
+        instance.plugin.texts.store(true, Ordering::Relaxed);
+        // A value off the steps or past the range is asked for at the parameter's nearest.
+        for plain in [0.8, 1.0, 7.0] {
+            assert_eq!(text(0, plain).as_deref(), Some("1 blocks"));
+        }
+        assert_eq!(instance.parse_value(0, " 1 blocks "), Some(1.0));
+        assert_eq!(instance.parse_value(0, "7 blocks"), Some(1.0));
+        assert_eq!(instance.parse_value(0, "NaN blocks"), None);
+        // What the plugin does not read, the parameter's own parse does.
+        assert_eq!(instance.parse_value(0, "On"), Some(1.0));
+        let bypass = instance.parameters.bypass_index();
+        assert_eq!(text(bypass, 1.0).as_deref(), Some("On"));
+        assert_eq!(instance.parse_value(bypass, "On"), Some(1.0));
+        assert_eq!(text(bypass + 1, 1.0), None);
+        assert_eq!(instance.parse_value(bypass + 1, "On"), None);
     }
 
     #[test]

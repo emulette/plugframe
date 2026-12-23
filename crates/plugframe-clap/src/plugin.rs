@@ -270,7 +270,7 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
     /// The host's call on its main thread, which a notice of the plugin's, an edit through its `ParameterEdits` or a
     /// change of a parameter that changes the latency asked for: the plugin's edits are queued for the host, as the
     /// editor's are, an active plugin whose latency changed asks to be restarted, the host marks a changed state as
-    /// not saved, and rescans the parameters' info for new names.
+    /// not saved, and rescans the parameters' info for new names and their values' text for new texts.
     fn on_main_thread(&self) {
         let notices = self.shared.instance.take_notices();
         if self.shared.edits.room_to_tell() {
@@ -291,6 +291,11 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
             && let Some(params) = &self.params
         {
             params.rescan(&self.host, ParamRescanFlags::INFO);
+        }
+        if notices.contains(Notice::ParameterTexts)
+            && let Some(params) = &self.params
+        {
+            params.rescan(&self.host, ParamRescanFlags::TEXT);
         }
     }
 }

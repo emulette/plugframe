@@ -157,16 +157,19 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
         value: f64,
         writer: &mut ParamDisplayWriter,
     ) -> fmt::Result {
-        let parameters = &self.shared.instance.parameters;
-        let (_, parameter) = parameters.by_id(param_id.get()).ok_or(fmt::Error)?;
-        let text = parameter.text_with_unit_in(value, &parameters.values());
-        writer.write_str(text::fitting(&text, writer.remaining_len()))
+        let instance = &self.shared.instance;
+        let (index, _) = instance
+            .parameters
+            .by_id(param_id.get())
+            .ok_or(fmt::Error)?;
+        let value = instance.value_text(index, value, true).ok_or(fmt::Error)?;
+        writer.write_str(text::fitting(&value.text, writer.remaining_len()))
     }
 
     fn text_to_value(&self, param_id: ClapId, text: &CStr) -> Option<f64> {
-        let parameters = &self.shared.instance.parameters;
-        let (_, parameter) = parameters.by_id(param_id.get())?;
-        let plain = parameter.parse_in(text.to_str().ok()?, &parameters.values())?;
+        let instance = &self.shared.instance;
+        let (index, parameter) = instance.parameters.by_id(param_id.get())?;
+        let plain = instance.parse_value(index, text.to_str().ok()?)?;
         Some(wrapper::host_plain(parameter, plain))
     }
 

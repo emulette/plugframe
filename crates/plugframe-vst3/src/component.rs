@@ -303,7 +303,7 @@ impl<P: Vst3Plugin> Shared<P> {
     /// On the host's UI thread: drops the processor the audio thread took a new one's place of, and tells the host
     /// the plugin's notices, and the edits it made through its `ParameterEdits`, once it gave its handler, which takes
     /// them; before, they wait. A new latency reaches the processing as `update_latency` says; a tail the host reads
-    /// again itself, and new names as it is told the titles changed.
+    /// again itself, new names as it is told the titles changed, and new texts as it is told the values did.
     pub(crate) fn tell_notices(&self) {
         self.audio.drop_retired();
         let Some(handler) = self.handler() else {
@@ -317,6 +317,10 @@ impl<P: Vst3Plugin> Shared<P> {
         if notices.contains(Notice::ParameterNames) {
             // SAFETY: as above.
             unsafe { handler.restartComponent(kParamTitlesChanged) };
+        }
+        if notices.contains(Notice::ParameterTexts) {
+            // SAFETY: as above.
+            unsafe { handler.restartComponent(kParamValuesChanged) };
         }
         if notices.contains(Notice::State)
             && let Some(handler) = handler.cast::<IComponentHandler2>()

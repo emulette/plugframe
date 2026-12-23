@@ -86,6 +86,7 @@
 #include <mutex>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "plugframe.h"
@@ -1546,8 +1547,8 @@ private:
 		if (notices.owner != this)
 			return;
 		plugframe_tell_deferred(mPlugin);
-		std::array<AudioUnitPropertyID, 6> changed{};
-		size_t count = 0;
+		// Each property that changed, with its element in the global scope.
+		std::vector<std::pair<AudioUnitPropertyID, AudioUnitElement>> changed;
 		PropertyListeners listeners;
 		{
 			const std::unique_lock<std::recursive_mutex> work(notices.work, std::try_to_lock);
@@ -1557,36 +1558,41 @@ private:
 			const bool noted = !mLatencyChecked.exchange(true, std::memory_order_acq_rel);
 			const bool setUp = notices.latencyToTell.exchange(false, std::memory_order_acq_rel);
 			if ((((taken & PF_NOTICE_LATENCY) != 0 || noted) && UpdateLatency()) || setUp)
-				changed[count++] = kAudioUnitProperty_Latency;
+				changed.emplace_back(kAudioUnitProperty_Latency, 0);
 			if (plugframe_update_tail(mPlugin))
-				changed[count++] = kAudioUnitProperty_TailTime;
+				changed.emplace_back(kAudioUnitProperty_TailTime, 0);
 			if ((taken & PF_NOTICE_STATE) != 0)
 				mStateToTell = true;
 			// A host reads the parameters' names again as either changes, which the v2 bridge takes as a new
 			// parameter tree.
 			if ((taken & PF_NOTICE_PARAMETER_NAMES) != 0)
 			{
-				changed[count++] = kAudioUnitProperty_ParameterList;
-				changed[count++] = kAudioUnitProperty_ParameterInfo;
+				changed.emplace_back(kAudioUnitProperty_ParameterList, 0);
+				changed.emplace_back(kAudioUnitProperty_ParameterInfo, 0);
 			}
+			// The property's element is the parameter whose values' texts changed. The parameters' info does not tell
+			// of them: the v2 bridge keeps its tree while the info reads the same.
+			if ((taken & PF_NOTICE_PARAMETER_TEXTS) != 0)
+				for (const AudioUnitParameterID id : mIds)
+					changed.emplace_back(kAudioUnitProperty_ParameterValueStrings, id);
 			// Logic Pro hears of a changed state only as the present preset changing, and takes the values of a
 			// gesture under way when it does as a preset's, recording none of them: the state waits for the
 			// gestures to end.
 			if (mStateToTell && !plugframe_au_gesture_open(mPlugin))
 			{
 				mStateToTell = false;
-				changed[count++] = kAudioUnitProperty_ClassInfo;
-				changed[count++] = kAudioUnitProperty_PresentPreset;
+				changed.emplace_back(kAudioUnitProperty_ClassInfo, 0);
+				changed.emplace_back(kAudioUnitProperty_PresentPreset, 0);
 			}
-			if (count == 0)
+			if (changed.empty())
 				return;
 			listeners = this->GetPropertyListeners();
 		}
 		const AudioComponentInstance unit = this->GetComponentInstance();
-		for (size_t index = 0; index < count; index++)
+		for (const auto& [property, element] : changed)
 			for (const PropertyListener& listener : listeners)
 			{
-				if (listener.propertyID != changed[index])
+				if (listener.propertyID != property)
 					continue;
 				{
 					const std::lock_guard<std::recursive_mutex> work(notices.work);
@@ -1596,7 +1602,7 @@ private:
 						typename Notices::Call{ true, listener.propertyID, listener.listenerProc, listener.listenerRefCon };
 				}
 				held.unlock();
-				listener.listenerProc(listener.listenerRefCon, unit, changed[index], kAudioUnitScope_Global, 0);
+				listener.listenerProc(listener.listenerRefCon, unit, property, kAudioUnitScope_Global, element);
 				{
 					const std::lock_guard<std::recursive_mutex> work(notices.work);
 					notices.call = typename Notices::Call{};

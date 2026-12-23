@@ -788,16 +788,14 @@ impl Parameter {
     /// in `values`.
     pub fn parse_in(&self, text: &str, values: &Values<'_>) -> Option<f64> {
         let text = text.trim();
-        let number = text.strip_suffix(self.unit).unwrap_or(text).trim();
+        let number = self.without_unit(text);
         let own = match self.own_text {
             Some(OwnText::Alone(_, parse)) => Some(parse(number)),
             Some(OwnText::Of(_, parse)) => Some(parse(number, values)),
             None => None,
         };
         if let Some(parsed) = own {
-            return parsed
-                .filter(|plain| !plain.is_nan())
-                .map(|plain| self.plain(self.normalized(plain)));
+            return self.taken(parsed);
         }
         match self.range {
             Range::Tapered(taper) if taper.negative_infinity && reads_negative_infinity(number) => {
@@ -830,6 +828,19 @@ impl Parameter {
         }
     }
 
+    /// `text` as a user types it, without the unit after it and the spaces around it.
+    pub(crate) fn without_unit<'t>(&self, text: &'t str) -> &'t str {
+        let text = text.trim();
+        text.strip_suffix(self.unit).unwrap_or(text).trim()
+    }
+
+    /// The value a plugin's parse gave, within the range and on a step; `None` where it gave none, or NaN.
+    pub(crate) fn taken(&self, parsed: Option<f64>) -> Option<f64> {
+        parsed
+            .filter(|plain| !plain.is_nan())
+            .map(|plain| self.plain(self.normalized(plain)))
+    }
+
     /// `plain` as `text` gives it and the unit after a space, as a host or a widget shows a value in one text, but for
     /// a taper's top label, which names a value of its own ("Auto", not "Auto dB").
     pub fn text_with_unit(&self, plain: f64) -> String {
@@ -846,7 +857,16 @@ impl Parameter {
             }
             _ => false,
         };
-        if top || self.unit.is_empty() {
+        if top {
+            text
+        } else {
+            self.with_unit_after(text)
+        }
+    }
+
+    /// `text` with the unit after a space, or alone for a parameter without one.
+    pub(crate) fn with_unit_after(&self, text: String) -> String {
+        if self.unit.is_empty() {
             text
         } else {
             format!("{text} {}", self.unit)
