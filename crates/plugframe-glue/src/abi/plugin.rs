@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Mutex, PoisonError};
 
 use plugframe::wrapper::{
-    self, HostBuffers, Kind, MAX_AUX, MAX_CHANNELS, MainTimer, NOTICE_PERIOD, Restored, Shape,
-    from_midi,
+    self, HostBuffers, Kind, MAX_AUX, MAX_CHANNELS, MainTimer, NOTICE_PERIOD, Outcome, Restored,
+    Shape, from_midi,
 };
 use plugframe::{
     AuxBus, Buses, Editor, Event, FrameRate, Host, Message, Notice, Role, StateKind, Tail,
@@ -613,7 +613,8 @@ pub(super) unsafe extern "C" fn plugframe_set_role(plugin: *const PfPlugin, role
 /// that has outputs, or an input of the output's layout, the block is not processed: the parameter changes it held take
 /// effect at once, the events it held reach the plugin in a block of no frames, at its start, and the auxiliary outputs
 /// are silence. While processing is not active, outputs apart from the input and the auxiliary outputs are silence;
-/// while it is being set up or reset, every output is. Allocates nothing.
+/// while it is being set up or reset, every output is. Whether the host is to go on as ever: not where the processor
+/// could not process the block (`Block::fail`), which the outputs then hold as it left them. Allocates nothing.
 ///
 /// # Safety
 ///
@@ -640,8 +641,8 @@ pub(super) unsafe extern "C" fn plugframe_process(
     aux_outputs: *const *const *mut f32,
     aux_output_count: u32,
     transport: PfTransport,
-) {
-    panics::caught((), || {
+) -> bool {
+    panics::caught(false, || {
         // SAFETY: the caller passes a live instance.
         let glued = unsafe { glued(plugin) };
         let input_channels = if inputs.is_null() {
@@ -716,11 +717,10 @@ pub(super) unsafe extern "C" fn plugframe_process(
             }
             if events {
                 // Events left for a later block would reach it at offsets of this one.
-                glued.process(0, &mut [], transport);
-            } else {
-                glued.apply_changes();
+                return glued.process(0, &mut [], transport) != Outcome::Failed;
             }
-            return;
+            glued.apply_changes();
+            return true;
         }
         let key_channels = if key.is_null() {
             0
@@ -759,8 +759,8 @@ pub(super) unsafe extern "C" fn plugframe_process(
         // SAFETY: the caller passes `frames` samples in each channel, the outputs' writable, an output overlapping no
         // other and no input but its own, as the same buffer, and the key's and an input apart's an output only as the
         // same buffer.
-        unsafe { glued.process_host(frames, buffers, transport) };
-    });
+        unsafe { glued.process_host(frames, buffers, transport) != Outcome::Failed }
+    })
 }
 
 /// Reads the channel pointers of the first `count` of `buses`, as `buses_given` holds them, null or each to as many
@@ -2119,7 +2119,10 @@ pub(crate) mod tests {
                 let transport = plugframe::Transport::new()
                     .with_playing(true)
                     .with_position(Some(at));
-                assert!(glued(plugin).process(count, &mut [&mut data], transport));
+                assert_eq!(
+                    glued(plugin).process(count, &mut [&mut data], transport),
+                    Outcome::Processed
+                );
                 data
             };
             assert_eq!(play(0, false, 6), [0., 0., 0., 0., 0., -1.]);

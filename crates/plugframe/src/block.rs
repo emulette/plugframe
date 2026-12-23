@@ -301,6 +301,7 @@ pub struct Block<'a, 'b> {
     mode: ProcessMode,
     bypassed: bool,
     starts_over: bool,
+    failed: bool,
 }
 
 impl<'a, 'b> Block<'a, 'b> {
@@ -331,6 +332,7 @@ impl<'a, 'b> Block<'a, 'b> {
             mode,
             bypassed,
             starts_over,
+            failed: false,
         }
     }
 
@@ -558,6 +560,25 @@ impl<'a, 'b> Block<'a, 'b> {
     /// (Pro Tools does not reset an AAX plugin).
     pub fn starts_over(&self) -> bool {
         self.starts_over
+    }
+
+    /// Says that the processor could not process the block, as one whose sound comes from elsewhere does when it did
+    /// not come in time: the host's whole block then ends in its format's processing error, a VST3 call in
+    /// `kResultFalse`, a CLAP one in `CLAP_PROCESS_ERROR`, an AU render in an error, and an AudioSuite render in one
+    /// that ends it. What a host does with it is the host's: an offline render may stop, and playback may go on and
+    /// play what the block holds, so leave in it what is to be heard, silence or the input. Few hosts tell the user:
+    /// Pro Tools ends the AudioSuite render without a word and leaves an empty clip, and Logic Pro bounces silence for
+    /// the block, so say in the editor what went wrong. An AAX insert has no way to tell its host, which plays the
+    /// block. The parts of the host's block after this one are still processed, and the next block comes as ever. A
+    /// failure while bypassed is not told, as the output is then the input. Allocates nothing, though in CLAP each call
+    /// that ends in the error is a message to the host's log too, which allocates.
+    pub fn fail(&mut self) {
+        self.failed = true;
+    }
+
+    /// Whether the processor said it could not process the block (`fail`).
+    pub(crate) fn failed(&self) -> bool {
+        self.failed
     }
 }
 

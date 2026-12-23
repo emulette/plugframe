@@ -960,7 +960,15 @@ impl Plugin {
 
     /// Plays `play` block by block; what the chain gave back, or plughost's error of the first block that failed,
     /// after which it plays no more.
-    fn try_play_with(&mut self, play: Play<'_>) -> Result<Played, plughost::Error> {
+    ///
+    /// # Errors
+    ///
+    /// The block's, as one the plugin fails.
+    ///
+    /// # Panics
+    ///
+    /// If `play`'s channels, events or automation are not as `play_with` takes them.
+    pub fn try_play_with(&mut self, play: Play<'_>) -> Result<Played, plughost::Error> {
         let frames = play.frames;
         let silence;
         let input = if play.input.is_empty() && self.inputs != 0 {

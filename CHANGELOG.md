@@ -9,11 +9,12 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A processor that could not process a block says so with `Block::fail`, and the host gets its format's processing error, in VST3, CLAP, AU and AudioSuite; `testing::TestHost::failed` tells a test of it.
 - plugframe-ui: a web address an editor opens as egui does, with `Ui::hyperlink` or `Context::open_url`, opens in the user's browser, where it did nothing.
 
 ### Changed
 
-- The glue's C ABI is `plugframe_glue_abi_20`, as it gained the changes kept for the audio: the glue's C++ and Rust of one version go together, as before.
+- The glue's C ABI is `plugframe_glue_abi_20`, as it gained the changes kept for the audio and the blocks that fail: the glue's C++ and Rust of one version go together, as before.
 
 ### Fixed
 

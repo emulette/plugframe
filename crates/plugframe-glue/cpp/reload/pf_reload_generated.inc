@@ -60,7 +60,7 @@ struct PfImage {
 	void (*plugframe_set_host)(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread);
 	void (*plugframe_tell_deferred)(const PfPlugin* plugin);
 	void (*plugframe_set_role)(const PfPlugin* plugin, uint32_t role);
-	void (*plugframe_process)(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport);
+	bool (*plugframe_process)(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport);
 	bool (*plugframe_push_midi)(const PfPlugin* plugin, uint32_t offset, const uint8_t* data, size_t len);
 	void (*plugframe_output_midi)(const PfPlugin* plugin, PfMidiSender sender);
 	void (*plugframe_push_packets)(const PfPlugin* plugin, uint32_t offset, const uint32_t* words, size_t count);
@@ -89,7 +89,7 @@ struct PfImage {
 	void (*plugframe_analysis_end)(const PfPlugin* plugin);
 	void (*plugframe_analysis_end_run)(const PfPlugin* plugin);
 	bool (*plugframe_render_begin)(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t max_frames, uint32_t ahead, bool scan);
-	bool (*plugframe_render)(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels, bool keyed, int64_t location, uint32_t frames);
+	uint32_t (*plugframe_render)(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels, bool keyed, int64_t location, uint32_t frames);
 	bool (*plugframe_has_editor)(const PfPlugin* plugin);
 	PfSize (*plugframe_editor_size)(const PfPlugin* plugin);
 	PfEditor* (*plugframe_editor_open)(const PfPlugin* plugin, void* parent, PfEditorHost host);
@@ -163,7 +163,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_set_host = reinterpret_cast<void (*)(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread)>(PF_Symbol(image.library, "plugframe_set_host"));
 	image.plugframe_tell_deferred = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_tell_deferred"));
 	image.plugframe_set_role = reinterpret_cast<void (*)(const PfPlugin* plugin, uint32_t role)>(PF_Symbol(image.library, "plugframe_set_role"));
-	image.plugframe_process = reinterpret_cast<void (*)(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport)>(PF_Symbol(image.library, "plugframe_process"));
+	image.plugframe_process = reinterpret_cast<bool (*)(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport)>(PF_Symbol(image.library, "plugframe_process"));
 	image.plugframe_push_midi = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t offset, const uint8_t* data, size_t len)>(PF_Symbol(image.library, "plugframe_push_midi"));
 	image.plugframe_output_midi = reinterpret_cast<void (*)(const PfPlugin* plugin, PfMidiSender sender)>(PF_Symbol(image.library, "plugframe_output_midi"));
 	image.plugframe_push_packets = reinterpret_cast<void (*)(const PfPlugin* plugin, uint32_t offset, const uint32_t* words, size_t count)>(PF_Symbol(image.library, "plugframe_push_packets"));
@@ -192,7 +192,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_analysis_end = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_analysis_end"));
 	image.plugframe_analysis_end_run = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_analysis_end_run"));
 	image.plugframe_render_begin = reinterpret_cast<bool (*)(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t max_frames, uint32_t ahead, bool scan)>(PF_Symbol(image.library, "plugframe_render_begin"));
-	image.plugframe_render = reinterpret_cast<bool (*)(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels, bool keyed, int64_t location, uint32_t frames)>(PF_Symbol(image.library, "plugframe_render"));
+	image.plugframe_render = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels, bool keyed, int64_t location, uint32_t frames)>(PF_Symbol(image.library, "plugframe_render"));
 	image.plugframe_has_editor = reinterpret_cast<bool (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_has_editor"));
 	image.plugframe_editor_size = reinterpret_cast<PfSize (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_editor_size"));
 	image.plugframe_editor_open = reinterpret_cast<PfEditor* (*)(const PfPlugin* plugin, void* parent, PfEditorHost host)>(PF_Symbol(image.library, "plugframe_editor_open"));
@@ -671,10 +671,10 @@ void plugframe_tell_deferred(const PfPlugin* plugin)
 	guard.image->plugframe_tell_deferred(guard.inner);
 }
 
-void plugframe_process(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport)
+bool plugframe_process(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels, float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key, uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count, float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport)
 {
 	const PF_Guard guard(plugin);
-	guard.image->plugframe_process(guard.inner, inputs, input_channels, outputs, output_channels, frames, key, key_channels, aux_inputs, aux_input_count, aux_outputs, aux_output_count, transport);
+	return guard.image->plugframe_process(guard.inner, inputs, input_channels, outputs, output_channels, frames, key, key_channels, aux_inputs, aux_input_count, aux_outputs, aux_output_count, transport);
 }
 
 bool plugframe_push_midi(const PfPlugin* plugin, uint32_t offset, const uint8_t* data, size_t len)
@@ -803,7 +803,7 @@ bool plugframe_render_begin(const PfPlugin* plugin, double sample_rate, uint32_t
 	return guard.image->plugframe_render_begin(guard.inner, sample_rate, layout, max_frames, ahead, scan);
 }
 
-bool plugframe_render(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels, bool keyed, int64_t location, uint32_t frames)
+uint32_t plugframe_render(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels, bool keyed, int64_t location, uint32_t frames)
 {
 	const PF_Guard guard(plugin);
 	return guard.image->plugframe_render(guard.inner, reader, outputs, channels, keyed, location, frames);

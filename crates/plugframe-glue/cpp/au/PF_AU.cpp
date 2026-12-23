@@ -1147,8 +1147,9 @@ protected:
 					Silence(*buffers);
 		}
 		const OSStatus result = this->Render(ioActionFlags, inTimeStamp, inNumberFrames);
-		// A render that failed wrote nothing: the other buses pulled at this time stamp get silence, not the last block.
-		if (result != noErr)
+		// A render that failed before processing wrote nothing: the other buses pulled at this time stamp get silence, not
+		// the last block. One whose processor could not process the block left in every bus what is to be heard.
+		if (result != noErr && !mFailed)
 		{
 			mRendered.fill(false);
 			return result;
@@ -1176,6 +1177,7 @@ protected:
 	{
 		mTimeStamp = inTimeStamp;
 		mProcessed = false;
+		mFailed = false;
 		mKeyChannels = 0;
 		for (UInt32 index = 0; index < mAuxInputLayouts.size(); index++)
 		{
@@ -1230,7 +1232,8 @@ protected:
 	}
 
 	/// Processes a block of frames frames: the inputs, of input channels, in plugframe's order, and the outputs, of
-	/// output channels, in place; then gives the host the MIDI the block sent.
+	/// output channels, in place; then gives the host the MIDI the block sent. Notes a block the processor could not
+	/// process for the render's end: the SDK's effect base leaves out the parts of a render after one that fails.
 	void Process(const float* const* inputs, UInt32 inputChannels, float* const* outputs, UInt32 outputChannels,
 	             UInt32 frames) AUSDK_RTSAFE
 	{
@@ -1249,21 +1252,28 @@ protected:
 					static_cast<float*>(buffers->mBuffers[mAuxOutputOrders[index].order[channel]].mData);
 			auxOutputs[index] = mAuxOutputs[index].data();
 		}
-		plugframe_process(mPlugin, inputs, inputChannels, outputs, outputChannels, frames,
-		                  mKeyChannels > 0 ? mKey.data() : nullptr, mKeyChannels, mAuxInputsGiven.data(),
-		                  static_cast<uint32_t>(mAuxInputLayouts.size()), auxOutputs.data(),
-		                  static_cast<uint32_t>(mAuxOutputLayouts.size()), Transport());
+		if (!plugframe_process(mPlugin, inputs, inputChannels, outputs, outputChannels, frames,
+		                       mKeyChannels > 0 ? mKey.data() : nullptr, mKeyChannels, mAuxInputsGiven.data(),
+		                       static_cast<uint32_t>(mAuxInputLayouts.size()), auxOutputs.data(),
+		                       static_cast<uint32_t>(mAuxOutputLayouts.size()), Transport()))
+			mFailed = true;
 		if (mSendsMIDI)
 			SendMIDI();
 	}
 
 	/// Ends a render: one that failed before processing its block, as one whose input the host does not connect, hands
 	/// the plugin the events held for it in a block of no frames, rather than leave them for the next render, at this
-	/// one's offsets.
-	void EndRender() AUSDK_RTSAFE
+	/// one's offsets. The render's status, of result: an error where the processor could not process a block of it, which
+	/// a host may render later.
+	OSStatus EndRender(OSStatus result) AUSDK_RTSAFE
 	{
 		if (!mProcessed)
+		{
 			Process(nullptr, 0, nullptr, 0, 0);
+			// The render failed already, with nothing written.
+			mFailed = false;
+		}
+		return result == noErr && mFailed ? kAudioUnitErr_CannotDoInCurrentContext : result;
 	}
 
 	/// Puts a MIDI event a block sent at the end of the list, in packets of its own of cPF_PacketBytes at most: a host
@@ -1900,6 +1910,8 @@ private:
 	bool mInPlaceAsked{ true };
 	/// The render under way processed its block.
 	bool mProcessed{ false };
+	/// Whether the processor could not process a block of the render under way.
+	bool mFailed{ false };
 	/// The packets the render sends the host, made before rendering, and the last packet in them.
 	std::vector<UInt32> mPackets;
 	MIDIPacket* mPacket{ nullptr };
@@ -1929,9 +1941,7 @@ public:
 	                UInt32 nFrames) AUSDK_RTSAFE override
 	{
 		this->BeginRender(inTimeStamp, nFrames);
-		const OSStatus result = Base::Render(ioActionFlags, inTimeStamp, nFrames);
-		this->EndRender();
-		return result;
+		return this->EndRender(Base::Render(ioActionFlags, inTimeStamp, nFrames));
 	}
 
 	/// The base pulls the input with the render's flags, so a silent input sets the output's silence flag, and while it
@@ -1977,9 +1987,7 @@ public:
 	                UInt32 nFrames) AUSDK_RTSAFE override
 	{
 		this->BeginRender(inTimeStamp, nFrames);
-		const OSStatus result = RenderOutput(ioActionFlags, nFrames);
-		this->EndRender();
-		return result;
+		return this->EndRender(RenderOutput(ioActionFlags, nFrames));
 	}
 
 private:

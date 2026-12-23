@@ -188,8 +188,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
                 apart,
                 ..HostBuffers::default()
             };
-            self.run(frames, buffers, process, events);
-            return Ok(true);
+            return self.run(frames, buffers, process, events);
         }
         let mut inputs = [ptr::null(); MAX_CHANNELS];
         let mut outputs = [ptr::null_mut(); MAX_CHANNELS];
@@ -221,7 +220,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
                 aux_outputs,
                 apart,
             };
-            self.run(frames, buffers, process, events);
+            let processed = self.run(frames, buffers, process, events);
             if let Some(mut port) = audio.output_port(0)
                 && let Ok(channels) = port.channels()
                 && let Some(mut channels) = channels.into_f32()
@@ -230,7 +229,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
                     output.fill(0.0);
                 }
             }
-            return Ok(true);
+            return processed;
         }
         let Some(mut port) = audio.port_pair(0) else {
             return self.skip(Ok(false), frames, key, process, events);
@@ -273,8 +272,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             aux_outputs,
             apart,
         };
-        self.run(length, buffers, process, events);
-        Ok(true)
+        self.run(length, buffers, process, events)
     }
 
     /// Ends a call without audio to process with `result`. A plugin that takes notes processes a block of `frames`
@@ -294,7 +292,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
                 apart: true,
                 ..HostBuffers::default()
             };
-            self.run(frames, buffers, process, events);
+            self.run(frames, buffers, process, events)?;
         } else {
             self.active.apply_changes(&self.shared.instance.parameters);
         }
@@ -302,8 +300,18 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
     }
 
     /// Processes a block of `frames` frames of the host's `buffers`, in place, with the host's notes and MIDI, and
-    /// sends the host the processor's after what the call already sent. Allocates nothing.
-    fn run(&mut self, frames: usize, buffers: HostBuffers<'_>, process: Process, events: Events) {
+    /// sends the host the processor's after what the call already sent; `true`, as it processed. Allocates nothing.
+    ///
+    /// # Errors
+    ///
+    /// Where the processor could not process the block (`Block::fail`).
+    fn run(
+        &mut self,
+        frames: usize,
+        buffers: HostBuffers<'_>,
+        process: Process,
+        events: Events,
+    ) -> Result<bool, PluginError> {
         if P::MIDI_INPUT {
             let active = &mut self.active;
             // An event past the block's room is dropped, and counted.
@@ -344,6 +352,11 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
                 self.packets.as_mut(),
                 events.output,
             );
+        }
+        if self.active.failed() {
+            Err(PluginError::Message(errors::BLOCK_FAILED))
+        } else {
+            Ok(true)
         }
     }
 

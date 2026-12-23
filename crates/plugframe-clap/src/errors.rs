@@ -2,6 +2,7 @@
 
 pub(crate) const SAMPLES_NOT_F32: &str =
     "the host processes 64-bit samples, which the plugin does not take";
+pub(crate) const BLOCK_FAILED: &str = "the plugin could not process a block";
 pub(crate) const GUI_API: &str =
     "the editor opens embedded in a Cocoa view on macOS, a Win32 window on Windows";
 pub(crate) const GUI_NONE: &str = "the plugin has no editor";

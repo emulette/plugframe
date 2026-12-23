@@ -3,11 +3,11 @@
 use plugframe::{Parameter, Plugin};
 use plugframe_probe::{
     DRIVE, DRIVE_KIND, DRIVE_REDUCTION, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN,
-    LOOKAHEAD, LOW_LATENCY, MEASURE, MEASURED_SAMPLES, OLD_CLASS, Probe, RAMP_SECONDS, SEEN_MARK,
-    SOLO, SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
+    LOOKAHEAD, LOW_LATENCY, MEASURE, MEASURED_SAMPLES, OFFLINE_FAIL, OLD_CLASS, Probe,
+    RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
 };
 
-use plugframe_test_host::plughost::{self, Layout, ParameterEvent};
+use plugframe_test_host::plughost::{self, FailureKind, Layout, ParameterEvent};
 use plugframe_test_host::{
     BLOCK, Bundle, Format, Play, Plugin as Hosted, SAMPLE_RATE, eventually, scan_vst3, skip, state,
 };
@@ -1068,6 +1068,17 @@ pub fn a_name_that_reads_another_parameter_reaches_the_host_as_it_changes(format
             .then_some(())
     });
     assert_eq!(name(&mut plugin), parameter(DRIVE).name());
+}
+
+pub fn a_block_the_processor_fails_is_a_processing_error_to_the_host(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    plugin.play(&[0.0; BLOCK]);
+    plugin.set(parameter(OFFLINE_FAIL).numeric_id(), 1.0);
+    let failure = plugin
+        .try_play_with(Play::new(BLOCK))
+        .map(|_| ())
+        .map_err(|error| error.kind());
+    assert_eq!(failure, Err(FailureKind::Processing));
 }
 
 pub fn a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value(format: Format) {

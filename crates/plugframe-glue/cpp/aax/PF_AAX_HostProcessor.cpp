@@ -12,6 +12,13 @@
 #include "PF_AAX_Ids.h"
 #include "PF_AAX_Layouts.h"
 
+namespace {
+
+/// What a render whose block the processor could not process ends in, in the range the SDK leaves to plug-ins.
+constexpr AAX_Result cPF_BlockFailed = AAX_ERROR_PLUGIN_BEGIN - 1;
+
+} // namespace
+
 AAX_CHostProcessor* AAX_CALLBACK PF_AAX_HostProcessor::Create()
 {
 	return new PF_AAX_HostProcessor();
@@ -221,9 +228,15 @@ AAX_Result PF_AAX_HostProcessor::RenderAudio(const float* const inAudioIns[], in
 		outputs[static_cast<size_t>(channel)] = iAudioOuts[mOrder[static_cast<size_t>(channel)]];
 	// Past the input's range the reader gives silence, for the tail: the range is the selection's without handles, and
 	// has the handles' audio in it with them.
-	if (!plugframe_render(plugin, PfClipReader{ this, &PF_AAX_HostProcessor::Read }, outputs.data(),
-	                      static_cast<uint32_t>(channels), mKey >= 0, GetLocation(),
-	                      static_cast<uint32_t>(*ioWindowSize)))
-		return AAX_ERROR_INVALID_ARGUMENT;
-	return AAX_SUCCESS;
+	switch (plugframe_render(plugin, PfClipReader{ this, &PF_AAX_HostProcessor::Read }, outputs.data(),
+	                         static_cast<uint32_t>(channels), mKey >= 0, GetLocation(),
+	                         static_cast<uint32_t>(*ioWindowSize)))
+	{
+		case PF_RENDER_DONE:
+			return AAX_SUCCESS;
+		case PF_RENDER_REFUSED:
+			return AAX_ERROR_INVALID_ARGUMENT;
+		default:
+			return cPF_BlockFailed;
+	}
 }

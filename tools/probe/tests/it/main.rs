@@ -162,6 +162,10 @@ const TESTS: &[Test] = &[
         probe::a_name_that_reads_another_parameter_reaches_the_host_as_it_changes,
     ),
     (
+        "a_block_the_processor_fails_is_a_processing_error_to_the_host",
+        probe::a_block_the_processor_fails_is_a_processing_error_to_the_host,
+    ),
+    (
         "a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value",
         probe::a_modulation_of_the_gain_moves_the_sound_and_leaves_the_value,
     ),

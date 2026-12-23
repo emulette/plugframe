@@ -205,6 +205,8 @@ pub struct Bypassable<T: Processor> {
     transports: Vec<(usize, usize, Transport)>,
     /// The most the processor lowered the gain over the last block's parts it processed unbypassed, in decibels.
     reduction: f32,
+    /// Whether the processor could not process a part of the last block that was not bypassed (`Block::fail`).
+    failed: bool,
     /// The most each of the plugin's meters read over the last block's parts processed unbypassed, and the room their
     /// values for one part are read into.
     meters: Vec<f32>,
@@ -370,6 +372,7 @@ impl<T: Processor> Bypassable<T> {
             given: 0,
             transports: Vec::with_capacity(TRANSPORTS),
             reduction: 0.0,
+            failed: false,
             meters: Vec::new(),
             part_meters: Vec::new(),
             key: vec![vec![0.0; max_frames]; key_channels.min(MAX_CHANNELS)],
@@ -944,8 +947,10 @@ impl<T: Processor> Bypassable<T> {
             }
             starts_over = false;
             self.processor.process(&mut block);
+            let failed = block.failed();
             fade_aux(block.aux_outputs(), self.mix, self.step, length, bypassed);
             if !bypassed {
+                self.failed |= failed;
                 self.reduction = self.reduction.max(self.processor.gain_reduction());
                 if !self.meters.is_empty() {
                     self.part_meters.fill(0.0);
@@ -1048,6 +1053,7 @@ impl<T: Processor> Bypassable<T> {
         self.changes
             .sort_unstable_by_key(|change| (change.frame, change.order));
         self.reduction = 0.0;
+        self.failed = false;
         self.meters.fill(0.0);
         self.progress = Progress {
             starts_over,
@@ -1218,6 +1224,12 @@ impl<T: Processor> Bypassable<T> {
     /// parts processed while bypassed, whose output is not heard.
     pub fn gain_reduction(&self) -> f32 {
         self.reduction
+    }
+
+    /// Whether the processor could not process the last block (`Block::fail`), or a part of it: not for a part processed
+    /// while bypassed, whose output is the input.
+    pub fn failed(&self) -> bool {
+        self.failed
     }
 
     /// Each of the plugin's meters over the last block, as `Processor::meters` gives them: the most of the block's
@@ -1571,6 +1583,37 @@ mod tests {
         assert_eq!(play(&mut processor), 10.0, "each block's own");
         processor.change_at(&parameters, parameters.bypass_index(), 0, 1.0);
         assert_eq!(play(&mut processor), 0.0, "a bypassed block's is not heard");
+    }
+
+    /// Fails each part whose level is above the middle.
+    struct Failing;
+
+    impl Processor for Failing {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            if block.normalized(0usize) > 0.5 {
+                block.fail();
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn a_block_failed_where_a_part_heard_did() {
+        let parameters = Parameters::new(&LEVEL);
+        let mut processor = Bypassable::new(Failing, 1, 0, 0, 64, 48_000.0, false);
+        let failed = |processor: &mut Bypassable<Failing>| {
+            let mut samples = [0.0; 32];
+            process(processor, &mut [samples.as_mut_slice()], &parameters);
+            processor.failed()
+        };
+        processor.change_at(&parameters, 0, 10, 1.0);
+        processor.change_at(&parameters, 0, 20, 0.0);
+        assert!(failed(&mut processor), "in its middle alone");
+        assert!(!failed(&mut processor), "each block's own");
+        processor.change_at(&parameters, 0, 0, 1.0);
+        processor.change_at(&parameters, parameters.bypass_index(), 0, 1.0);
+        assert!(!failed(&mut processor), "a bypassed block is its input");
     }
 
     /// Notes, for each part, its key's channels and the key's first sample in each, or none, and writes 9 over its

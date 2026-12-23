@@ -61,7 +61,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   manifest gives them.
 - **Blocks.** A change of a parameter within a host's block splits it there, at most 32 times, so a processor sees each
   block with one set of values and its events at their frames; AAX applies a change at the start of its buffer. The
-  channels are in plugframe's order whatever the format's.
+  channels are in plugframe's order whatever the format's. A processor that could not process a block says so with
+  `Block::fail`, which every format but an AAX insert tells the host as an error.
 - **Latency and bypass.** Every plugin has a host bypass: the processor keeps running, and the output is the input delayed
   by the latency, which `Block::delayed_input` also gives. A processor keeps the latency `Plugin::latency` gave as it was
   made; a new latency, from a parameter with `Automation::ChangesLatency` or told with `Notice::Latency`, makes the next.

@@ -8,7 +8,7 @@ use std::slice;
 use std::sync::TryLockError;
 use std::sync::atomic::Ordering;
 
-use plugframe::wrapper::{self, HostBuffers, MAX_AUX, MAX_CHANNELS, Processing, Shape};
+use plugframe::wrapper::{self, HostBuffers, MAX_AUX, MAX_CHANNELS, Outcome, Processing, Shape};
 use plugframe::{
     Buses, FrameRate, Layout, ProcessMode, TimeSignature, Timecode, Transport, panics,
 };
@@ -611,7 +611,7 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             // SAFETY: each buffer the host gives holds the call's `frames` samples, the outputs' writable; an output,
             // auxiliary or main, overlaps no other and no input but its own, as the same buffer, and the key's
             // channels, the auxiliary inputs' and an input apart overlap an output only as the same buffer.
-            unsafe {
+            let outcome = unsafe {
                 self.shared
                     .audio
                     .process_host(block, buffers, parameters, transport, mode)
@@ -629,7 +629,11 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             }
             // SAFETY: the host passes valid process data for the call.
             unsafe { self.send_events(data) };
-            kResultOk
+            if outcome == Outcome::Failed {
+                kResultFalse
+            } else {
+                kResultOk
+            }
         })
     }
 

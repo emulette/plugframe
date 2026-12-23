@@ -35,6 +35,28 @@ pub struct HostBuffers<'a> {
     pub apart: bool,
 }
 
+/// What became of a block the host gave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Processing is not active, or another thread sets it up or resets it.
+    NotProcessed,
+    /// The processor could not process it, or a part of it (`Block::fail`).
+    Failed,
+    /// Processed.
+    Processed,
+}
+
+impl Outcome {
+    /// What became of the block `active` processed last.
+    fn of<T: Processor>(active: &Bypassable<T>) -> Self {
+        if active.failed() {
+            Self::Failed
+        } else {
+            Self::Processed
+        }
+    }
+}
+
 /// The channels of `pointers` up to the first null one, and no more than a layout's: each `range` of its samples, in
 /// `slices`; how many.
 ///
@@ -481,8 +503,8 @@ impl<T: Processor> AudioSlot<T> {
     }
 
     /// On the audio thread: processes a block of `frames` frames, `channels` in place, as `Bypassable::process_frames`
-    /// does, with what `hold_key`, `hold_input` and `push_event` held for it; whether it did. Gives false while
-    /// processing is not active, leaving them as they are, and while another thread sets it up or resets it, the
+    /// does, with what `hold_key`, `hold_input` and `push_event` held for it; what became of it. It is not processed
+    /// while processing is not active, leaving them as they are, nor while another thread sets it up or resets it, the
     /// processor that holds the latency's delay out of reach, making them silence.
     pub fn process_frames(
         &self,
@@ -491,24 +513,24 @@ impl<T: Processor> AudioSlot<T> {
         parameters: &Parameters,
         transport: Transport,
         mode: ProcessMode,
-    ) -> bool {
+    ) -> Outcome {
         match self.slot.try_borrow_mut() {
             Ok(mut slot) => match slot.as_mut() {
                 Some(active) => {
                     active.process_frames(frames, channels, parameters, transport, mode);
-                    true
+                    Outcome::of(active)
                 }
-                None => false,
+                None => Outcome::NotProcessed,
             },
             Err(_) => {
                 silence_channels(channels);
-                false
+                Outcome::NotProcessed
             }
         }
     }
 
     /// On the audio thread: processes a block of `frames` frames of the host's `buffers` as `process_host` does, with
-    /// the changes and events held for it; whether it did. While processing is not active, the outputs start as
+    /// the changes and events held for it; what became of it. While processing is not active, the outputs start as
     /// `HostBuffers` says, the auxiliary ones silent, and are not processed; while another thread sets it up or resets
     /// it, the processor that holds the latency's delay out of reach, they are silence. Allocates nothing.
     ///
@@ -522,13 +544,13 @@ impl<T: Processor> AudioSlot<T> {
         parameters: &Parameters,
         transport: Transport,
         mode: ProcessMode,
-    ) -> bool {
+    ) -> Outcome {
         match self.slot.try_borrow_mut() {
             Ok(mut slot) => match slot.as_mut() {
                 Some(active) => {
                     // SAFETY: the caller passes buffers as `process_host` takes them.
                     unsafe { process_host(active, frames, buffers, parameters, transport, mode) };
-                    true
+                    Outcome::of(active)
                 }
                 None => {
                     if frames > 0 {
@@ -540,7 +562,7 @@ impl<T: Processor> AudioSlot<T> {
                             silence_aux(&buffers, frames);
                         }
                     }
-                    false
+                    Outcome::NotProcessed
                 }
             },
             Err(_) => {
@@ -548,7 +570,7 @@ impl<T: Processor> AudioSlot<T> {
                     // SAFETY: as above.
                     unsafe { silence(&buffers, frames) };
                 }
-                false
+                Outcome::NotProcessed
             }
         }
     }
@@ -658,14 +680,14 @@ mod tests {
         );
         assert_eq!(samples, [0.0; 8]);
         let mut samples = [0.5; 8];
-        let processed = slot.process_frames(
+        let outcome = slot.process_frames(
             8,
             &mut [&mut samples],
             &parameters,
             Transport::default(),
             ProcessMode::Realtime,
         );
-        assert!(!processed);
+        assert_eq!(outcome, Outcome::NotProcessed);
         assert_eq!(samples, [0.0; 8]);
         let input = [0.5f32; 8];
         let mut output = [0.25f32; 8];
@@ -675,7 +697,7 @@ mod tests {
             ..HostBuffers::default()
         };
         // SAFETY: each buffer holds the block's 8 frames.
-        let processed = unsafe {
+        let outcome = unsafe {
             slot.process_host(
                 8,
                 buffers,
@@ -684,7 +706,7 @@ mod tests {
                 ProcessMode::Realtime,
             )
         };
-        assert!(!processed);
+        assert_eq!(outcome, Outcome::NotProcessed);
         assert_eq!(output, [0.0; 8]);
         drop(held);
         let mut samples = [0.5; 8];
@@ -879,7 +901,7 @@ mod tests {
             ..HostBuffers::default()
         };
         // SAFETY: each buffer holds the block's frames; the key and the input are outputs' same buffers.
-        let processed = unsafe {
+        let outcome = unsafe {
             slot.process_host(
                 frames,
                 buffers,
@@ -888,7 +910,7 @@ mod tests {
                 ProcessMode::Realtime,
             )
         };
-        assert!(processed);
+        assert_eq!(outcome, Outcome::Processed);
         assert_eq!(
             *parts
                 .lock()
@@ -914,7 +936,7 @@ mod tests {
             ..HostBuffers::default()
         };
         // SAFETY: each buffer holds the block's 6 frames.
-        let processed = unsafe {
+        let outcome = unsafe {
             slot.process_host(
                 6,
                 buffers,
@@ -923,7 +945,7 @@ mod tests {
                 ProcessMode::Realtime,
             )
         };
-        assert!(!processed, "nothing is active");
+        assert_eq!(outcome, Outcome::NotProcessed, "nothing is active");
         assert_eq!((first, second), ([0.5; 6], [0.0; 6]));
     }
 }

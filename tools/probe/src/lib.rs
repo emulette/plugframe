@@ -139,7 +139,7 @@ pub(crate) fn abbreviation(speaker: Speaker) -> &'static str {
         .map_or("?", |index| SOLO_CHOICES[index + 1])
 }
 
-const PARAMETERS: [Parameter; 14] = [
+const PARAMETERS: [Parameter; 15] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -228,6 +228,9 @@ const PARAMETERS: [Parameter; 14] = [
     Parameter::new("offline_wait", "Offline Wait", Range::Toggle, 0.0)
         .with_automation(Automation::NotAutomatable)
         .with_group("Checks"),
+    Parameter::new("offline_fail", "Offline Fail", Range::Toggle, 0.0)
+        .with_automation(Automation::NotAutomatable)
+        .with_group("Checks"),
 ];
 /// Drive's text: decibels of gain, "+6.0 dB", or of reduction, "6.0 dB less", as Drive Kind says.
 fn drive_text(plain: f64, values: &Values<'_>) -> String {
@@ -296,6 +299,10 @@ pub const DRIVE_REDUCTION: &str = "Reduction";
 /// While on, a processor's first offline block waits `OFFLINE_WAIT_SECONDS` before it is processed, as a plugin that
 /// waits for its worker before it processes an offline render: for a host's handling of a long offline block.
 pub const OFFLINE_WAIT: Param<bool> = Param::new(&PARAMETERS, 13);
+/// While on, the processor says it could not process each offline block, which it leaves as it is with it off: for what
+/// a host's render does with a plugin that fails. A real-time block does not fail, as the validators, which try every
+/// parameter's values, take a block that fails for a fault.
+pub const OFFLINE_FAIL: Param<bool> = Param::new(&PARAMETERS, 14);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
@@ -691,6 +698,9 @@ impl Processor for GainProcessor {
             )]
             std::thread::sleep(std::time::Duration::from_secs(OFFLINE_WAIT_SECONDS));
             log::info!("offline block waited {OFFLINE_WAIT_SECONDS} s");
+        }
+        if block.mode() == ProcessMode::Offline && block.value(OFFLINE_FAIL) {
+            block.fail();
         }
         // Only after an AudioSuite render's scan, on its thread, which is not a real-time one.
         if let Some((frames, peak)) = self.scanned.take() {

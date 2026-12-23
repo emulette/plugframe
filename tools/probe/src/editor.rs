@@ -20,7 +20,8 @@ use crate::analysis::LastPeak;
 use crate::popup_menu::{self, Menu};
 use crate::seen::Seen;
 use crate::{
-    BYPASS, GAIN, KEY, LAYOUTS, LOOKAHEAD, MOVE_GAIN, OFFLINE_WAIT, PRESETS, SOLO, abbreviation,
+    BYPASS, GAIN, KEY, LAYOUTS, LOOKAHEAD, MOVE_GAIN, OFFLINE_FAIL, OFFLINE_WAIT, PRESETS, SOLO,
+    abbreviation,
 };
 
 /// The editor's base size in points, its size at 100%.
@@ -279,7 +280,10 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
         widgets::choice(ui, frame, SOLO);
         widgets::toggle(ui, frame, BYPASS);
         widgets::toggle(ui, frame, MOVE_GAIN);
-        widgets::toggle(ui, frame, OFFLINE_WAIT);
+        ui.horizontal(|ui| {
+            widgets::toggle(ui, frame, OFFLINE_WAIT);
+            widgets::toggle(ui, frame, OFFLINE_FAIL);
+        });
         shown.drawn = report(shown);
         let (analysed, host) = shown.drawn.split_at(1);
         ui.label(&analysed[0]);

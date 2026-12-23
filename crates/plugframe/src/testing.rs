@@ -452,6 +452,15 @@ impl<P: Plugin> TestHost<P> {
         }
     }
 
+    /// Whether the processor could not process the last block (`Block::fail`), for which a host gets its format's
+    /// processing error; false while the instance is not active.
+    pub fn failed(&self) -> bool {
+        self.active
+            .borrow()
+            .as_ref()
+            .is_some_and(|(active, _)| active.failed())
+    }
+
     /// How far the processor lowered the gain over the last block, in decibels; 0 while the instance is not active.
     pub fn gain_reduction(&self) -> f32 {
         self.active

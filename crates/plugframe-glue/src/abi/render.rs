@@ -8,7 +8,7 @@ use std::ptr;
 use std::slice;
 use std::sync::atomic::Ordering;
 
-use plugframe::wrapper::MAX_CHANNELS;
+use plugframe::wrapper::{MAX_CHANNELS, Outcome};
 use plugframe::{Buses, Layout, Transport, panics};
 
 use super::layout;
@@ -84,12 +84,20 @@ pub(super) unsafe extern "C" fn plugframe_render_begin(
     })
 }
 
+/// What `plugframe_render` returns: the window is rendered.
+pub(super) const PF_RENDER_DONE: u32 = 0;
+/// The channels are not the layout's: nothing is written.
+pub(super) const PF_RENDER_REFUSED: u32 = 1;
+/// The processor could not process a block: the outputs hold what it left in them.
+pub(super) const PF_RENDER_FAILED: u32 = 2;
+
 /// Renders the window of `frames` frames at `location` of the clip, in frames from its start, negative ahead of it, into
 /// `outputs`: the processor's output for them, read from `reader` as far ahead as its latency; the clip's first frames,
 /// as many less how far ahead of the clip the render started, go to the processor before the first window's. Past the clip's end the processor is given silence. With `keyed`, the
-/// reader gives the key too, which the processor reads as the block's key, in step with the clip. Whether it rendered:
-/// not for `channels` other than the layout's `plugframe_render_begin` set up, which writes nothing. Without `outputs`
-/// or `frames` it writes nothing, and returns true.
+/// reader gives the key too, which the processor reads as the block's key, in step with the clip. One of
+/// `PF_RENDER_*`: `PF_RENDER_REFUSED` for `channels` other than the layout's `plugframe_render_begin` set up, which writes
+/// nothing, and `PF_RENDER_FAILED` where the processor could not process a block of it (`Block::fail`), one it was given
+/// before the first window among them. Without `outputs` or `frames` it writes nothing, and is done.
 ///
 /// # Safety
 ///
@@ -104,16 +112,16 @@ pub(super) unsafe extern "C" fn plugframe_render(
     keyed: bool,
     location: i64,
     frames: u32,
-) -> bool {
-    panics::caught(false, || {
+) -> u32 {
+    panics::caught(PF_RENDER_FAILED, || {
         // SAFETY: the caller passes a live instance.
         let (instance, glued) = unsafe { (&*plugin, glued(plugin)) };
         let channels = channels as usize;
         if channels != glued.layout().channels() {
-            return false;
+            return PF_RENDER_REFUSED;
         }
         if outputs.is_null() || frames == 0 {
-            return true;
+            return PF_RENDER_DONE;
         }
         let latency = i64::from(glued.latency());
         let ahead = i64::from(instance.ahead.load(Ordering::Relaxed));
@@ -127,6 +135,7 @@ pub(super) unsafe extern "C" fn plugframe_render(
             // SAFETY: each output holds `frames` writable samples.
             unsafe { scan(glued, reader, pointers, keyed, frames as usize) };
         }
+        let mut failed = false;
         // The processor's output for the frames ahead is not the clip's: the first window's writes over it.
         loop {
             let unprimed = instance.unprimed.load(Ordering::Relaxed);
@@ -135,7 +144,7 @@ pub(super) unsafe extern "C" fn plugframe_render(
             }
             let part = unprimed.min(frames);
             // SAFETY: each output holds `frames` writable samples, of which this writes `part`.
-            unsafe {
+            failed |= unsafe {
                 window(
                     glued,
                     reader,
@@ -148,7 +157,7 @@ pub(super) unsafe extern "C" fn plugframe_render(
             instance.unprimed.store(unprimed - part, Ordering::Relaxed);
         }
         // SAFETY: each output holds `frames` writable samples.
-        unsafe {
+        failed |= unsafe {
             window(
                 glued,
                 reader,
@@ -158,7 +167,11 @@ pub(super) unsafe extern "C" fn plugframe_render(
                 frames as usize,
             )
         };
-        true
+        if failed {
+            PF_RENDER_FAILED
+        } else {
+            PF_RENDER_DONE
+        }
     })
 }
 
@@ -211,8 +224,8 @@ unsafe fn scan(
 }
 
 /// Reads `frames` frames of the clip from `location` into `outputs`, and with `keyed` the key's into a block's key,
-/// silence past what the reader gave, and processes them in place. An offline render, so the key's buffer is made for
-/// the window.
+/// silence past what the reader gave, and processes them in place; whether the processor could not. An offline render, so
+/// the key's buffer is made for the window.
 ///
 /// # Safety
 ///
@@ -224,7 +237,7 @@ unsafe fn window(
     keyed: bool,
     location: i64,
     frames: usize,
-) {
+) -> bool {
     let mut key = if keyed { vec![0.0; frames] } else { Vec::new() };
     let key_pointer = if keyed {
         key.as_mut_ptr()
@@ -252,7 +265,7 @@ unsafe fn window(
         glued.hold_key(Some(&[&key[..]]));
     }
     // A clip has no playback: its transport says nothing.
-    glued.process(frames, &mut buffers[..outputs.len()], Transport::default());
+    glued.process(frames, &mut buffers[..outputs.len()], Transport::default()) == Outcome::Failed
 }
 
 #[cfg(test)]
@@ -319,15 +332,18 @@ mod tests {
                     false
                 ));
                 for location in (0..CLIP).step_by(WINDOW) {
-                    assert!(plugframe_render(
-                        plugin,
-                        reader,
-                        [window.as_mut_ptr()].as_ptr(),
-                        1,
-                        false,
-                        location as i64,
-                        WINDOW as u32,
-                    ));
+                    assert_eq!(
+                        plugframe_render(
+                            plugin,
+                            reader,
+                            [window.as_mut_ptr()].as_ptr(),
+                            1,
+                            false,
+                            location as i64,
+                            WINDOW as u32,
+                        ),
+                        PF_RENDER_DONE
+                    );
                     rendered.extend_from_slice(&window);
                 }
             }
@@ -439,15 +455,18 @@ mod tests {
                     false
                 ));
                 for location in (-i64::from(ahead)..CLIP as i64).step_by(WINDOW) {
-                    assert!(plugframe_render(
-                        plugin,
-                        reader,
-                        [window.as_mut_ptr()].as_ptr(),
-                        1,
-                        false,
-                        location,
-                        WINDOW as u32,
-                    ));
+                    assert_eq!(
+                        plugframe_render(
+                            plugin,
+                            reader,
+                            [window.as_mut_ptr()].as_ptr(),
+                            1,
+                            false,
+                            location,
+                            WINDOW as u32,
+                        ),
+                        PF_RENDER_DONE
+                    );
                     rendered.extend_from_slice(&window);
                 }
                 plugframe_free(plugin);
@@ -545,15 +564,18 @@ mod tests {
                 ));
                 let mut window = [0.0f32; WINDOW];
                 for location in (0..CLIP).step_by(WINDOW) {
-                    assert!(plugframe_render(
-                        plugin,
-                        reader,
-                        [window.as_mut_ptr()].as_ptr(),
-                        1,
-                        true,
-                        location as i64,
-                        WINDOW as u32,
-                    ));
+                    assert_eq!(
+                        plugframe_render(
+                            plugin,
+                            reader,
+                            [window.as_mut_ptr()].as_ptr(),
+                            1,
+                            true,
+                            location as i64,
+                            WINDOW as u32,
+                        ),
+                        PF_RENDER_DONE
+                    );
                     if location == 0 {
                         first.push(window);
                     }
@@ -677,15 +699,18 @@ mod tests {
                 false
             ));
             for location in (0..CLIP).step_by(WINDOW) {
-                assert!(plugframe_render(
-                    plugin,
-                    reader,
-                    [window.as_mut_ptr()].as_ptr(),
-                    1,
-                    true,
-                    location as i64,
-                    WINDOW as u32,
-                ));
+                assert_eq!(
+                    plugframe_render(
+                        plugin,
+                        reader,
+                        [window.as_mut_ptr()].as_ptr(),
+                        1,
+                        true,
+                        location as i64,
+                        WINDOW as u32,
+                    ),
+                    PF_RENDER_DONE
+                );
                 rendered.extend_from_slice(&window);
             }
             plugframe_free(plugin);
@@ -694,6 +719,92 @@ mod tests {
         for (frame, &sample) in rendered.iter().enumerate() {
             let expected = if frame < CLIP { key_at(frame) } else { 0.0 };
             assert_eq!(sample, expected, "frame {frame}");
+        }
+    }
+
+    /// Fails the first block it is given, and the one of the clip's third window; it holds how many frames it was given.
+    struct FailingTwice(usize);
+
+    impl plugframe::Processor for FailingTwice {
+        fn process(&mut self, block: &mut plugframe::Block<'_, '_>) {
+            if self.0 == 0 || self.0 == LATENCY + 2 * WINDOW {
+                block.fail();
+            }
+            self.0 += block.frames();
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    struct Failing;
+
+    impl plugframe::Plugin for Failing {
+        const NAME: &'static str = "Failing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [plugframe::Parameter] = &[];
+        type Processor = FailingTwice;
+
+        fn new() -> Self {
+            Failing
+        }
+
+        fn processor(
+            &self,
+            _setup: &plugframe::Setup,
+            _parameters: &plugframe::Parameters,
+        ) -> Result<FailingTwice, plugframe::PluginError> {
+            Ok(FailingTwice(0))
+        }
+
+        fn latency(&self, _setup: &plugframe::Setup, _parameters: &plugframe::Parameters) -> u32 {
+            LATENCY as u32
+        }
+    }
+
+    #[test]
+    fn a_window_fails_where_the_processor_could_not_process_a_block_given_for_it() {
+        let reader = PfClipReader {
+            context: ptr::null_mut(),
+            read,
+        };
+        let mut window = [0.0f32; WINDOW];
+        // SAFETY: as above.
+        unsafe {
+            let plugin = new::<Failing>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(plugframe_render_begin(
+                plugin,
+                48_000.0,
+                plugframe_layout_of(plugin, 1),
+                WINDOW as u32,
+                0,
+                false
+            ));
+            let rendered: Vec<u32> = (0..4 * WINDOW)
+                .step_by(WINDOW)
+                .map(|location| {
+                    plugframe_render(
+                        plugin,
+                        reader,
+                        [window.as_mut_ptr()].as_ptr(),
+                        1,
+                        false,
+                        location as i64,
+                        WINDOW as u32,
+                    )
+                })
+                .collect();
+            plugframe_free(plugin);
+            // The first is the one given ahead of the first window, for the latency.
+            assert_eq!(
+                rendered,
+                [
+                    PF_RENDER_FAILED,
+                    PF_RENDER_DONE,
+                    PF_RENDER_FAILED,
+                    PF_RENDER_DONE
+                ]
+            );
         }
     }
 
@@ -716,24 +827,22 @@ mod tests {
                 0,
                 false
             ));
-            assert!(!plugframe_render(
-                plugin,
-                reader,
-                [left.as_mut_ptr(), right.as_mut_ptr()].as_ptr(),
-                2,
-                false,
-                0,
-                WINDOW as u32,
-            ));
-            assert!(!plugframe_render(
-                plugin,
-                reader,
-                [].as_ptr(),
-                0,
-                false,
-                0,
-                WINDOW as u32,
-            ));
+            assert_eq!(
+                plugframe_render(
+                    plugin,
+                    reader,
+                    [left.as_mut_ptr(), right.as_mut_ptr()].as_ptr(),
+                    2,
+                    false,
+                    0,
+                    WINDOW as u32,
+                ),
+                PF_RENDER_REFUSED
+            );
+            assert_eq!(
+                plugframe_render(plugin, reader, [].as_ptr(), 0, false, 0, WINDOW as u32,),
+                PF_RENDER_REFUSED
+            );
             plugframe_free(plugin);
         }
         assert!(

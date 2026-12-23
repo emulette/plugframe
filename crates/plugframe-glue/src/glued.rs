@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use plugframe::wrapper::{
-    self, AudioSlot, HostBuffers, Instance, Notices, PacketReader, PacketWriter, Processing,
-    Restored, Shape, to_midi,
+    self, AudioSlot, HostBuffers, Instance, Notices, Outcome, PacketReader, PacketWriter,
+    Processing, Restored, Shape, to_midi,
 };
 use plugframe::{
     Analysis, AuxBus, Buses, Curve, CurveKind, Editor, EditorContext, Event, Host, HostEdits,
@@ -79,10 +79,10 @@ pub(crate) trait Glued {
     fn push_event(&self, event: Event<'_>) -> bool;
     /// On the audio thread: whether `push_event` took an event since the last time, which it forgets.
     fn take_events_held(&self) -> bool;
-    /// On the audio thread: processes a block of `frames` frames, `channels` in place; whether it did, which it does not
-    /// while the processing is not active, leaving `channels` as they are, or is being set up or reset, making them
-    /// silence.
-    fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport) -> bool;
+    /// On the audio thread: processes a block of `frames` frames, `channels` in place; what became of it. It is not
+    /// processed while the processing is not active, leaving `channels` as they are, or is being set up or reset, making
+    /// them silence.
+    fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport) -> Outcome;
     /// Whether the plugin scans each clip an AudioSuite render renders first (`Plugin::SCANS_CLIPS`).
     fn scans_clips(&self) -> bool;
     /// On the render's thread: gives the processor the next frames of the clip it is about to render, as
@@ -92,7 +92,7 @@ pub(crate) trait Glued {
     fn hold_key(&self, key: Option<&[&[f32]]>);
     /// On the audio thread: processes a block of `frames` frames of the host's `buffers`, its key and an input apart
     /// from the outputs (`input_apart`) among them, in spans of up to the most frames processing was set up for, as
-    /// `AudioSlot::process_host` does; whether it did, which it does not while the processing is not active, the
+    /// `AudioSlot::process_host` does; what became of it. It is not processed while the processing is not active, the
     /// outputs starting as `HostBuffers` says, or is being set up or reset, making them silence.
     ///
     /// # Safety
@@ -103,7 +103,7 @@ pub(crate) trait Glued {
         frames: usize,
         buffers: HostBuffers<'_>,
         transport: Transport,
-    ) -> bool;
+    ) -> Outcome;
     /// On the audio thread, after `process`: hands `send` each event the block sent that MIDI can say, in order, with
     /// its offset from the block's first frame and its bytes, a whole system exclusive message as one.
     fn output_midi(&self, send: &mut dyn FnMut(usize, &[u8]));
@@ -397,16 +397,17 @@ impl<P: Plugin> Glued for Glue<P> {
         self.audio.hold_key(key);
     }
 
-    fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport) -> bool {
-        let processed = self.audio.process_frames(
+    fn process(&self, frames: usize, channels: &mut [&mut [f32]], transport: Transport) -> Outcome {
+        let outcome = self.audio.process_frames(
             frames,
             channels,
             &self.instance.parameters,
             self.block_transport(transport),
             self.mode(),
         );
-        self.processed.store(processed, Ordering::Relaxed);
-        processed
+        self.processed
+            .store(outcome != Outcome::NotProcessed, Ordering::Relaxed);
+        outcome
     }
 
     fn scans_clips(&self) -> bool {
@@ -422,9 +423,9 @@ impl<P: Plugin> Glued for Glue<P> {
         frames: usize,
         buffers: HostBuffers<'_>,
         transport: Transport,
-    ) -> bool {
+    ) -> Outcome {
         // SAFETY: the caller passes buffers as `AudioSlot::process_host` takes them.
-        let processed = unsafe {
+        let outcome = unsafe {
             self.audio.process_host(
                 frames,
                 buffers,
@@ -433,8 +434,9 @@ impl<P: Plugin> Glued for Glue<P> {
                 self.mode(),
             )
         };
-        self.processed.store(processed, Ordering::Relaxed);
-        processed
+        self.processed
+            .store(outcome != Outcome::NotProcessed, Ordering::Relaxed);
+        outcome
     }
 
     fn output_midi(&self, send: &mut dyn FnMut(usize, &[u8])) {

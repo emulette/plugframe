@@ -345,7 +345,9 @@ void plugframe_set_role(const PfPlugin* plugin, uint32_t role);
 /// aux_output_count of its auxiliary outputs, in its order, each the channels of its layout, frames samples each, or
 /// null for one the host does not give or take; either array may be null for none. The auxiliary inputs are held before
 /// the outputs are written; the auxiliary outputs are written over, and are silence when no block is processed.
-void plugframe_process(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels,
+/// Returns whether the host is to go on as ever: not where the processor could not process the block, which the outputs
+/// then hold as it left them.
+bool plugframe_process(const PfPlugin* plugin, const float* const* inputs, uint32_t input_channels,
                        float* const* outputs, uint32_t output_channels, uint32_t frames, const float* const* key,
                        uint32_t key_channels, const float* const* const* aux_inputs, uint32_t aux_input_count,
                        float* const* const* aux_outputs, uint32_t aux_output_count, PfTransport transport);
@@ -474,6 +476,11 @@ struct PfClipReader {
 	void* context;
 	uint32_t (*read)(void* context, int64_t location, uint32_t frames, float* const* channels, float* key);
 };
+/// What plugframe_render returns: the window is rendered; the channels are not the layout's, and nothing is written; or
+/// the processor could not process a block, and the outputs hold what it left in them.
+const uint32_t PF_RENDER_DONE = 0;
+const uint32_t PF_RENDER_REFUSED = 1;
+const uint32_t PF_RENDER_FAILED = 2;
 /// An AudioSuite render through the processing, as each AudioSuite plugin, the processing one and the analysis one,
 /// runs it: before each clip, plugframe_render_begin with its layout, how far ahead of the clip the render starts and
 /// whether a plugin that scans clips scans it, which sets processing up afresh as plugframe_prepare does and returns
@@ -483,12 +490,11 @@ struct PfClipReader {
 /// window's render reads the whole clip for the processor to scan first, where it scans. The reader and the outputs
 /// have the channels in plugframe's order. With keyed, the reader gives the key too, which the processor reads as its
 /// block's key, in step with the clip.
-/// plugframe_render returns whether it rendered: not for channels other than the layout's, which it writes nothing to;
-/// without outputs or frames it writes nothing, and returns true.
+/// plugframe_render returns one of PF_RENDER_*; without outputs or frames it writes nothing, and is done.
 bool plugframe_render_begin(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t max_frames,
                             uint32_t ahead, bool scan);
-bool plugframe_render(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels,
-                      bool keyed, int64_t location, uint32_t frames);
+uint32_t plugframe_render(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels,
+                          bool keyed, int64_t location, uint32_t frames);
 
 /// Whether the plugin has an editor, which it makes the first time; on the host's main thread.
 bool plugframe_has_editor(const PfPlugin* plugin);
