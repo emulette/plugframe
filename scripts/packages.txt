@@ -3,7 +3,7 @@
 #
 #   probe     the format validators run on its bundles: each probe takes its own path through the formats, an effect's
 #             with every feature, an instrument's, a MIDI effect's and a MIDI-controlled effect's
-#   example   its bundles, which take the same paths, are built, and on macOS checked with plughost check
+#   example   its bundles, which take the same paths, are built, and on macOS and Linux checked with plughost check
 #   template  built and checked by the packaged crates' check alone
 #   aax       its AAX is built, given the AAX SDK
 #   tested    its own tests load its VST3 and CLAP bundles, so plughost check leaves them out and its AU is not built
