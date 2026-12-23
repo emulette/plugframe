@@ -22,8 +22,8 @@
 //! the host's menus do, and with Ctrl on Windows; a slider leaves them to the host. Files dragged over a window of the
 //! editor's own reach egui as `RawInput::hovered_files` and `dropped_files`.
 //!
-//! What the editor asks for besides drawing (a new size, a menu, something to run after the frame, a window beside it, a
-//! popup) is done once the frame is drawn, outside egui and the editor's own state: a menu or a dialog waits for the user, and
+//! What the editor asks for besides drawing (a new size, a menu, something to run after the frame, a link, a window
+//! beside it, a popup) is done once the frame is drawn, outside egui and the editor's own state: a menu or a dialog waits for the user, and
 //! the window may draw meanwhile. The windows an editor opens close with the window that opened them. No frame is drawn
 //! within another, as within the resize a frame asks for: the size that resize brings is drawn once the frame is done.
 
@@ -52,6 +52,7 @@ use crate::edges;
 use crate::errors;
 use crate::frame::{After, Asked, AskedPopup, AskedWindow, Frame, PopupsClosed};
 use crate::input::{self, RawKey, Typed};
+use crate::links;
 use crate::platform::clipboard;
 use crate::platform::renderer::Renderer;
 use crate::platform::typing;
@@ -848,8 +849,17 @@ impl<S: 'static> EditorWindow<S> {
             accessibility.after_frame(accesskit_update);
         }
         for command in &output.platform_output.commands {
-            if let egui::OutputCommand::CopyText(text) = command {
-                clipboard::set_text(text);
+            match command {
+                egui::OutputCommand::CopyText(text) => clipboard::set_text(text),
+                // After the frame: on Windows the system may run the window's messages as it opens an address.
+                egui::OutputCommand::OpenUrl(link) => {
+                    let url = link.url.clone();
+                    asked.after.push(After::Run(Box::new(move |_| {
+                        links::open(&url);
+                        Box::new(|_| {})
+                    })));
+                }
+                _ => {}
             }
         }
         self.keys.set(asked.keys);

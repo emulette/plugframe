@@ -241,7 +241,13 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
                 }
             }
         });
-        ui.heading("plugframe Probe");
+        ui.horizontal(|ui| {
+            ui.heading("plugframe Probe");
+            // egui's own command, which its links send as well.
+            if ui.button("Website").clicked() {
+                ui.open_url(egui::OpenUrl::new_tab(env!("CARGO_PKG_REPOSITORY")));
+            }
+        });
         sizes(ui, frame);
         ui.horizontal(|ui| {
             widgets::presets(ui, frame, &PRESETS);

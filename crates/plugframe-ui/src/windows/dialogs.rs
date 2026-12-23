@@ -1,8 +1,8 @@
 //! The system's dialogs on Windows: Explorer's save dialog that asks where to save a file, its open dialogs that pick
-//! files or folders, moving a file to the Recycle Bin, the Explorer window that shows a folder or a file, and a message
-//! box that tells the user something failed. Each runs on the window's thread. The dialogs, the message box and what
+//! files or folders, moving a file to the Recycle Bin, the Explorer window that shows a folder or a file, a web address
+//! in the user's browser, and a message box that tells the user something failed. Each runs on the window's thread. The dialogs, the message box and what
 //! the system asks before deleting a file are modal to its active window and wait for the user as menus do; showing a
-//! folder or a file asks the user nothing.
+//! folder or a file and opening an address ask the user nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -273,6 +273,23 @@ pub fn show_folder(folder: &Path) {
             SW_SHOWNORMAL,
         );
     }
+}
+
+/// Opens the web address `url` in the user's browser; whether the system took it.
+pub(crate) fn open_url(url: &str) -> bool {
+    // SAFETY: the strings outlive the call, which copies them.
+    let opened = unsafe {
+        ShellExecuteW(
+            Some(owner()),
+            w!("open"),
+            &HSTRING::from(url),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    // An error is a value of 32 or less in the place of the handle.
+    opened.0 as usize > 32
 }
 
 /// Shows the file at `path` in an Explorer window, selected.

@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- plugframe-ui: a web address an editor opens as egui does, with `Ui::hyperlink` or `Context::open_url`, opens in the user's browser, where it did nothing.
+
 ### Changed
 
 - The glue's C ABI is `plugframe_glue_abi_20`, as it gained the changes kept for the audio: the glue's C++ and Rust of one version go together, as before.

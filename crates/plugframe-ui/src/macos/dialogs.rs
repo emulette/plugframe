@@ -1,7 +1,7 @@
 //! Native panels on macOS: the save panel that asks where to save a file, the open panels that pick files or folders,
-//! moving a file to the Trash, the Finder window that shows a folder or a file, and an alert that tells the user
-//! something failed. Each runs on the main thread. The panels and the alert wait for the user as menus do; moving a
-//! file and showing one ask the user nothing.
+//! moving a file to the Trash, the Finder window that shows a folder or a file, a web address in the user's browser, and
+//! an alert that tells the user something failed. Each runs on the main thread. The panels and the alert wait for the user as menus do;
+//! moving a file, showing one and opening an address ask the user nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -128,6 +128,12 @@ pub fn trash(path: &Path) -> Result<(), String> {
 /// Shows `folder` in the Finder.
 pub fn show_folder(folder: &Path) {
     NSWorkspace::sharedWorkspace().openURL(&file_url(folder));
+}
+
+/// Opens the web address `url` in the user's browser; whether the system took it.
+pub(crate) fn open_url(url: &str) -> bool {
+    NSURL::URLWithString(&NSString::from_str(url))
+        .is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url))
 }
 
 /// Tells the user `message`, with `detail` under it, and waits until they close the alert. The log takes the message

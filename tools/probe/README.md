@@ -17,19 +17,19 @@ dB less", and whose name follows it, Reduction for reduction, which the processo
 repeats the output 50 ms later at half its level, which is its tail; a Measure that stands for a measurement the
 processor makes, adding 32 samples to the latency and telling the host so from the audio thread; an Offline Wait that
 has each processor's first offline block wait 3 seconds before it is processed, as a plugin waiting for its worker
-would; each parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps, Threshold,
-Drive Kind, Drive and Offline Wait, which share one, and Lookahead and Low Latency, which share Timing; factory presets,
-one AudioSuite plugin that both processes the clips and notes each clip's peak, an editor with zoom, resize limits and
-presets, and a panel of what the instance last saw: the track the host told, the kind of the last state taken back, the
-sample rate, the latency, whether the host processes it as an offline edit, the bypass, how many blocks started over,
-the layout and the speaker each channel feeds, the key, the transport, the musical position, the time signature, the
-loop and the timecode. A project keeps the editor's zoom, which it opens at; the process mode, the offline edit, the
-transport, the blocks that started over, the track and the last state's kind, which the bundle tests read; and the Name
-field's text, a setting, which the plugin tells the host of as it changes; the editor shows the size that fits the
-screen and asks for no more, and whether the host last refused its size or the user dragged it; its Name field takes
-typing, an input method's included, and logs its text as it changes; its About button opens a window beside the host's,
-its Panel button a panel over the editor that takes the keys, and its Menu button a menu of its own in popups outside
-the editor, with a submenu.
+would; each parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps, Threshold, Drive Kind, Drive
+and Offline Wait, which share one, and Lookahead and Low Latency, which share Timing; factory presets, one AudioSuite
+plugin that both processes the clips and notes each clip's peak, an editor with zoom, resize limits and presets, and a
+panel of what the instance last saw: the track the host told, the kind of the last state taken back, the sample rate,
+the latency, whether the host processes it as an offline edit, the bypass, how many blocks started over, the layout and
+the speaker each channel feeds, the key, the transport, the musical position, the time signature, the loop and the
+timecode. A project keeps the editor's zoom, which it opens at; the process mode, the offline edit, the transport, the
+blocks that started over, the track and the last state's kind, which the bundle tests read; and the Name field's text, a
+setting, which the plugin tells the host of as it changes; the editor shows the size that fits the screen and asks for
+no more, and whether the host last refused its size or the user dragged it; its Name field takes typing, an input
+method's included, and logs its text as it changes; its About button opens a window beside the host's, its Website
+button plugframe's web page in the browser, its Panel button a panel over the editor that takes the keys, and its Menu
+button a menu of its own in popups outside the editor, with a submenu.
 
 ## Building
 
@@ -74,6 +74,7 @@ Every host:
   sets it; after Drive Kind changes the host may keep the old text until Drive itself changes, as plugframe tells it
   nothing. With Drive Kind at Reduction, once the probe has processed a block, the host's automation lanes and
   parameter lists name Drive Reduction, and Drive again at Gain.
+- Website: the editor's Website button opens plugframe's page in the system's default browser, the editor staying open.
 - Host's menu: a click of the secondary button on the gain's slider in the probe's editor opens the host's menu of the
   gain, as for its automation, at the pointer, and leaves the gain as it was, in a VST3 host that has one, as Cubase and
   REAPER do. Nothing opens between the controls.

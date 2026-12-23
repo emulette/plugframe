@@ -206,7 +206,7 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   key input and Compare.
 - **egui editors.** The editor is [egui](https://github.com/emilk/egui) itself, drawn with Metal on macOS and
   Direct3D 11 on Windows: widgets bound to parameters, resizing, zoom, system menus and file dialogs. Text fields take
-  input methods such as Korean. The same editor also opens in an app window of its own.
+  input methods such as Korean, and links open in the browser. The same editor also opens in an app window of its own.
 - **Parameters.** Typed handles (`Param<f64>`, `Param<bool>`, …) with linear, logarithmic and stepped ranges, tapers
   of the plugin's own with −∞ and a named end, choices, units and groups. In VST3, CLAP and AU an automation change
   inside a block takes effect where it happens. A low-latency switch that VST3 hosts find, as Cubase does to record, and
