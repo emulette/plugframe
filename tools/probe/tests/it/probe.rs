@@ -147,7 +147,15 @@ pub fn a_saved_state_brings_the_parameters_back(format: Format) {
     assert_eq!(reopened.take_restart(), 64);
 }
 
+/// Skips a test of the editor on Linux, where the bundles offer hosts none.
+fn needs_an_editor() {
+    if cfg!(target_os = "linux") {
+        skip("plugframe offers hosts no editor on Linux");
+    }
+}
+
 pub fn the_editor_opens_closes_and_opens_again(format: Format) {
+    needs_an_editor();
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     plugin
         .chain
@@ -225,6 +233,7 @@ fn keeps_the_ratio(size: (u32, u32), base: (u32, u32)) -> bool {
 }
 
 pub fn the_editor_takes_each_size_the_host_asks_at_its_aspect_ratio(format: Format) {
+    needs_an_editor();
     #[cfg(target_os = "macos")]
     if matches!(format, Format::Au) {
         skip(
@@ -273,6 +282,7 @@ fn at_zoom(state: &plughost::PluginState, zoom: f32) -> plughost::PluginState {
 }
 
 pub fn the_open_editor_takes_the_size_of_a_state_s_zoom(format: Format) {
+    needs_an_editor();
     // plughost asks an AU's view for no size, so the zoom comes from a state saved at 100% with another zoom in its place.
     #[cfg(target_os = "macos")]
     if matches!(format, Format::Au) {
