@@ -313,7 +313,6 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
 
     #[cfg(not(target_os = "linux"))]
     unsafe fn createView(&self, name: FIDString) -> *mut IPlugView {
-        use std::cell::RefCell;
         use std::ffi::CStr;
         use std::rc::Rc;
         use std::sync::Arc;

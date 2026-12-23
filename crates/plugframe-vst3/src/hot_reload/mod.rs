@@ -130,7 +130,13 @@ static LAST_LOOK: Mutex<Option<Instant>> = Mutex::new(None);
 static OFFERED: AtomicU32 = AtomicU32::new(0);
 
 /// The timer, kept where the module's exit finds it.
-struct Timer(#[expect(dead_code, reason = "held for its drop, which stops the timer")] MainTimer);
+struct Timer(
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "held for its drop, which stops the timer")
+    )]
+    MainTimer,
+);
 
 // SAFETY: the timer is made on the main thread and dropped as the module is let go, on whatever thread the host does
 // that; one dropped on another thread stops, as `MainTimer` has it, its callback freed on its own thread or never.

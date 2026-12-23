@@ -178,7 +178,11 @@ static LAST_LOOK: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// The fallback timer, kept where the entry's `deinit` finds it.
 struct FallbackTimer(
-    #[expect(dead_code, reason = "held for its drop, which stops the timer")] MainTimer,
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "held for its drop, which stops the timer")
+    )]
+    MainTimer,
 );
 
 // SAFETY: the timer is made on the main thread and dropped as the entry is let go, on whatever thread the host does
