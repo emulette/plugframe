@@ -24,6 +24,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - AAX: a control of an insert with up to 31 controls, and the bypass of any insert, keeps the value set last when playback starts, where it could go back to an earlier one after many changes made while Pro Tools did not run the insert.
+- plugframe-ui: the first Korean syllable typed into an editor's field in a host on macOS is composed, where its first jamo stayed apart, as `ㅎㅏㄴ` for `한`.
 
 ## [0.3.7] - 2026-12-22
 

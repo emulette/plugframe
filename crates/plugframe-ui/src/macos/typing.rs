@@ -12,6 +12,10 @@
 //! method passes it on, after the text it commits. The candidates show by the field's cursor. A composition the
 //! editor's focus leaves, which egui keeps in the field it was in, is discarded, so that the method commits none of it
 //! elsewhere. Outside a field the marked text is not shown, and text the method inserts between keys is dropped.
+//!
+//! The Korean input method tries each app once: it inserts the first jamo typed there, and marks the text it composes
+//! from then on if the selection did not follow. The view keeps no text for the selection to follow in, so that jamo
+//! would stay apart from its syllable: it is dropped, and its key given to the method again, which now marks it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -166,8 +170,15 @@ pub(crate) fn interpret_key(window: &impl HasWindowHandle) -> Option<bool> {
         return None;
     }
     with_view(window, |view| {
+        let events = NSArray::from_retained_slice(&[event]);
         KEY.set(Some(false));
-        view.interpretKeyEvents(&NSArray::from_retained_slice(&[event]));
+        view.interpretKeyEvents(&events);
+        if let Some(composer) = composer_of(view)
+            && composer.composition.borrow().tried
+        {
+            view.interpretKeyEvents(&events);
+            composer.composition.borrow_mut().tried = false;
+        }
         KEY.take()
     })
     .flatten()
@@ -261,6 +272,15 @@ fn interrupts(ime: Option<&IMEOutput>) -> bool {
     ime.is_none_or(|ime| ime.should_interrupt_composition)
 }
 
+/// Whether `text` is one jamo, as a key of a Hangul layout types: of Unicode's Hangul Compatibility Jamo.
+fn is_jamo(text: &str) -> bool {
+    let mut chars = text.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some('\u{3131}'..='\u{318E}'), None)
+    )
+}
+
 /// An input method's composition, as egui is told of it.
 #[derive(Default)]
 struct Composition {
@@ -268,6 +288,8 @@ struct Composition {
     allowed: bool,
     /// The text being composed, which egui shows in the field; empty when none is.
     marked: String,
+    /// The input method inserted the key's jamo where it would mark it, which was dropped: the key is given to it again.
+    tried: bool,
 }
 
 impl Composition {
@@ -276,11 +298,15 @@ impl Composition {
         !self.marked.is_empty()
     }
 
-    /// The input method inserts `text`, with a key if `with_key`: it commits the composition, or the key types it.
+    /// The input method inserts `text`, with a key if `with_key`: it commits the composition, or the key types it, but
+    /// for a jamo, which is typed only if the method inserts it again.
     fn inserted(&mut self, text: String, with_key: bool) -> Vec<egui::Event> {
         if self.composing() {
             self.marked.clear();
             vec![egui::Event::Ime(ImeEvent::Commit(text))]
+        } else if with_key && self.allowed && !self.tried && is_jamo(&text) {
+            self.tried = true;
+            Vec::new()
         } else if with_key && !text.is_empty() {
             vec![egui::Event::Text(text)]
         } else {
@@ -550,6 +576,17 @@ mod tests {
             HAN.into_iter()
                 .chain([Marked("그"), Marked("글"), Inserted("글"), Inserted(" ")]);
         assert_eq!(typed("a", &said.collect::<Vec<_>>())[0], "a한글 ");
+    }
+
+    #[test]
+    fn a_first_jamo_the_method_inserts_is_composed_as_its_key_is_given_again() {
+        let said = [Inserted("ㅎ"), Marked("ㅎ"), Marked("하"), Marked("한")];
+        assert_eq!(typed("a", &said)[0], "a한");
+    }
+
+    #[test]
+    fn a_jamo_the_method_inserts_again_is_typed() {
+        assert_eq!(typed("a", &[Inserted("ㅎ"), Inserted("ㅎ")])[0], "aㅎ");
     }
 
     #[test]
