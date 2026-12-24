@@ -16,6 +16,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - The glue's C ABI is `plugframe_glue_abi_20`, as it gained the changes kept for the audio, the blocks that fail and the texts the plugin gives: the glue's C++ and Rust of one version go together, as before.
+- AU: a render whose processor panics gives the host an error, as VST3 does, where it went on as if the block were right.
 
 ### Fixed
 
