@@ -7,6 +7,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.9] - 2026-12-24
+
 ### Added
 
 - plugframe-ui: an editor in a host's view takes the keys it names, with their modifiers, with `Frame::take_shortcut`, as Esc to close a panel, while the host keeps the others, as the space bar; `Frame::take_keys` still takes every key, and `Frame::asked_shortcuts` tests which were named.
@@ -623,7 +625,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.8...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.9...HEAD
+[0.3.9]: https://github.com/emulette/plugframe/releases/tag/v0.3.9
 [0.3.8]: https://github.com/emulette/plugframe/releases/tag/v0.3.8
 [0.3.7]: https://github.com/emulette/plugframe/releases/tag/v0.3.7
 [0.3.6]: https://github.com/emulette/plugframe/releases/tag/v0.3.6
