@@ -271,7 +271,9 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
     /// change of a parameter that changes the latency asked for: the plugin's edits are queued for the host, as the
     /// editor's are, an active plugin whose latency changed asks to be restarted, the host marks a changed state as
     /// not saved, and rescans the parameters' info for new names and their values' text for new texts.
+    /// On Linux the open editor asks for it too, and takes what came to its windows.
     fn on_main_thread(&self) {
+        self.gui.take_events();
         let notices = self.shared.instance.take_notices();
         if self.shared.edits.room_to_tell() {
             self.shared.instance.take_edits(&Queued {

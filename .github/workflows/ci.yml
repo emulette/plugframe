@@ -37,12 +37,24 @@ jobs:
             verify: scripts/verify-macos.sh
           - os: windows-2022
             verify: pwsh -NoProfile -File scripts/verify-windows.ps1
+          # The oldest glibc of the runners; pluginval and the tests of the editor open a display.
+          - os: ubuntu-22.04
+            verify: xvfb-run --auto-servernum scripts/verify-linux.sh
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # CONTRIBUTING's packages, the display and the libraries pluginval's release links.
+      - name: Install the Linux prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            pkg-config libasound2-dev libfontconfig1 libfreetype6 \
+            libx11-6 libxcursor1 libxext6 libxinerama1 libxrandr2 xvfb xauth \
+            libegl1 libgl1 libgl1-mesa-dri libx11-xcb1 libxkbcommon-x11-0
       - name: Install the pinned toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -79,9 +91,9 @@ jobs:
         with:
           path: target/pluginval
           key: pluginval-${{ runner.os }}-${{ hashFiles('crates/cargo-plugframe/src/pluginval.rs') }}
-      # Formatting and the dependency checks run on macOS alone; cargo-deny checks both platforms' dependencies.
+      # Formatting and the dependency checks do not depend on the platform; cargo-deny checks every platform's dependencies.
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
-        if: runner.os == 'macOS'
+        if: runner.os != 'Windows'
         with:
           tool: cargo-deny@0.20.2
           fallback: none

@@ -145,6 +145,9 @@ fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, String> {
     {
         return Err(errors::USAGE.to_owned());
     }
+    if build.hot_reload && cfg!(target_os = "linux") {
+        return Err(errors::HOT_RELOAD_ON_LINUX.to_owned());
+    }
     Ok(Some(parsed))
 }
 
@@ -195,6 +198,15 @@ mod tests {
         assert!(bundle.build.release && bundle.build.locked);
         assert_eq!(bundle.build.features.as_deref(), Some("x"));
         assert_eq!(bundle.package.as_deref(), Some("y"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_refuses_a_hot_reload_shell() {
+        assert_eq!(
+            parsed(&["bundle", "--hot-reload"]).err(),
+            Some(errors::HOT_RELOAD_ON_LINUX.to_owned())
+        );
     }
 
     #[test]

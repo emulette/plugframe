@@ -79,8 +79,8 @@ pub(crate) fn typed(modifiers: &Modifiers) -> Typed {
 }
 
 /// A key with Ctrl is a shortcut, unless with Alt too: Windows sends AltGr, which types characters on many keyboards,
-/// as Ctrl and Alt.
-#[cfg(windows)]
+/// as Ctrl and Alt, and Linux takes the same rule.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn typed(modifiers: &Modifiers) -> Typed {
     if modifiers.ctrl && !modifiers.alt {
         Typed::Shortcut
@@ -198,23 +198,23 @@ mod tests {
         egui_key(&Key::Named(named), code, &Modifiers::NONE)
     }
 
-    /// The modifiers of an edit shortcut, as the window has them: Ctrl on Windows, ⌘ on macOS.
+    /// The modifiers of an edit shortcut, as the window has them: Ctrl on Windows and Linux, ⌘ on macOS.
     fn command() -> Modifiers {
         Modifiers {
-            ctrl: cfg!(windows),
+            ctrl: cfg!(not(target_os = "macos")),
             mac_cmd: cfg!(target_os = "macos"),
             command: true,
             ..Modifiers::NONE
         }
     }
 
-    /// The modifiers the window has with AltGr held on Windows, Ctrl and Alt, or on macOS with Option, which types
-    /// characters as AltGr does.
+    /// The modifiers the window has with AltGr held on Windows, Ctrl and Alt, which Linux takes as Windows does, or on
+    /// macOS with Option, which types characters as AltGr does.
     fn alt_graph() -> Modifiers {
         Modifiers {
             alt: true,
-            ctrl: cfg!(windows),
-            command: cfg!(windows),
+            ctrl: cfg!(not(target_os = "macos")),
+            command: cfg!(not(target_os = "macos")),
             ..Modifiers::NONE
         }
     }

@@ -3,6 +3,7 @@
 use std::fmt;
 
 pub(crate) const TITLE: &str = "plugframe editor";
+#[cfg(not(target_os = "linux"))]
 pub(crate) const TEXTURE_REFUSED: &str =
     "the GPU refused an editor texture for good, which is drawn without";
 pub(crate) const SCALING_RANGE: &str = "an editor scales within a zoom range whose least and most are finite and above 0, the least no more than the most";

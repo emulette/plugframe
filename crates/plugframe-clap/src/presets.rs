@@ -41,6 +41,8 @@ pub struct Entry<P: ClapPlugin> {
 
 impl<P: ClapPlugin> clack_plugin::entry::Entry for Entry<P> {
     fn new(plugin_path: Option<&CStr>) -> Result<Self, EntryLoadError> {
+        #[cfg(target_os = "linux")]
+        plugframe::wrapper::pin();
         Ok(Self {
             plugins: SinglePluginEntry::new(plugin_path)?,
             presets: PresetDiscoveryFactoryWrapper::new(Presets::new()),

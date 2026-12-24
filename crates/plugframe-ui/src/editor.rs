@@ -116,14 +116,22 @@ impl<S> EguiEditor<S> {
     }
 }
 
+#[cfg(target_os = "linux")]
+impl<S> EguiEditor<S> {
+    /// What the editor's windows lay out, for a window the platform opens itself.
+    pub(crate) fn into_content(self) -> Rc<RefCell<Content<S>>> {
+        self.content
+    }
+}
+
 impl<S: 'static> EguiEditor<S> {
     /// Opens the editor in a window of its own, as an app's, rather than in a host's view, and runs it until the user
     /// closes it, on the main thread. The window opens at the editor's size and zoom, in the middle of the screen: on
     /// Windows, of the primary monitor's work area, with the executable's icon resource 1, if it has one, in its title
-    /// bar and the taskbar; on macOS the app's bundle gives the icon. Its editor reads and changes the
-    /// parameters `standalone` gives, or none, its widgets' edits setting them alone, and `Frame::resize` resizes the
-    /// window itself. The keys go to egui (`Frame::take_keys`). Files dragged onto the window reach egui as
-    /// `RawInput::dropped_files`, and while they are dragged over it as `hovered_files`.
+    /// bar and the taskbar; on macOS the app's bundle gives the icon; on Linux the window manager places the window.
+    /// Its editor reads and changes the parameters `standalone` gives, or none, its widgets' edits setting them alone,
+    /// and `Frame::resize` resizes the window itself. The keys go to egui (`Frame::take_keys`). Files dragged onto the
+    /// window reach egui as `RawInput::dropped_files`, and while they are dragged over it as `hovered_files`.
     ///
     /// # Errors
     ///

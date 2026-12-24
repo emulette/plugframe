@@ -4,7 +4,6 @@
 
 use std::cell::RefCell;
 
-use baseview::WindowContext;
 use egui::{Rect, Response, Ui, Vec2, vec2};
 use plugframe::{EditorContext, ResizeLimits};
 
@@ -15,7 +14,11 @@ use crate::menu::Item;
 use crate::platform::menu;
 use crate::scaling::{self, Scaling};
 use crate::waker::Waker;
-use crate::window::{Content, Update};
+#[cfg(not(target_os = "linux"))]
+use crate::window::Content;
+use crate::window::Update;
+#[cfg(not(target_os = "linux"))]
+use crate::windowing::WindowContext;
 
 /// What waits for the user, as a dialog, giving what applies its result to the editor's state.
 type Run<S> = Box<dyn FnOnce(&EditorContext) -> Box<dyn FnOnce(&mut S)>>;
@@ -58,7 +61,44 @@ impl<S> AskedMenu<S> {
         (self.chosen)(index, state, context);
     }
 
+    /// The popup that shows the menu, of a window that draws with `egui`, and has `chosen` take the item the user chose,
+    /// if any, once the popup's frame is drawn.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn into_popup(self, egui: &egui::Context) -> AskedPopup<S>
+    where
+        S: 'static,
+    {
+        let Self {
+            anchor,
+            zoom,
+            items,
+            chosen,
+        } = self;
+        let mut chosen = Some(chosen);
+        AskedPopup {
+            anchor: anchor * (zoom / egui.zoom_factor()),
+            size: menu::size(egui, &items),
+            update: Box::new(move |ui, _, frame| {
+                if let Some(index) = menu::lay_out(ui, &items)
+                    && let Some(chosen) = chosen.take()
+                {
+                    let waker = frame.waker().clone();
+                    frame.after.push(After::Run(Box::new(move |context| {
+                        let context = context.clone();
+                        Box::new(move |state| {
+                            chosen(index, state, &context);
+                            // The editor's window shows what the choice changed.
+                            waker.wake();
+                        })
+                    })));
+                    frame.close_popup();
+                }
+            }),
+        }
+    }
+
     /// Shows the system's menu in `window`, and has `chosen` take the item the user chose, if any.
+    #[cfg(not(target_os = "linux"))]
     pub(crate) fn pop_up(
         self,
         window: &WindowContext,

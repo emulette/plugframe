@@ -13,10 +13,10 @@ cargo plugframe <validate | validate-au> [-p <package>]
 
 | Command | Platform | Makes |
 |---|---|---|
-| `bundle` | macOS, Windows | `target/bundles/<name>.vst3` and `<name>.clap`, signed ad hoc on macOS |
+| `bundle` | macOS, Windows, Linux | `target/bundles/<name>.vst3` and `<name>.clap`, signed ad hoc on macOS |
 | `au` | macOS | `target/bundles/<name>.component` |
-| `aax` | macOS, Windows | `<name>.aaxplugin`; needs `--aax-sdk <folder>` or `AAX_SDK_DIR` |
-| `validate` | macOS, Windows | Runs Steinberg's VST3 validator and pluginval on the VST3, and clap-validator on the CLAP |
+| `aax` | macOS, Windows | `<name>.aaxplugin`; needs `--aax-sdk <folder>` or `AAX_SDK_DIR`. Linux, where Pro Tools does not run, checks the manifest and builds nothing |
+| `validate` | macOS, Windows, Linux | Runs Steinberg's VST3 validator and pluginval on the VST3, and clap-validator on the CLAP |
 | `validate-au` | macOS | Runs auval and pluginval on the AU |
 
 Flags go after the command. `-p`/`--package` names the plugin package and is needed when the workspace has more than
@@ -79,6 +79,8 @@ A shell has the plugin's names and codes, so that a session saved with it opens 
 symbol `plugframe_hot_reload_shell`, by which `validate` and `validate-au` refuse it: a shell is not the build a user is
 given. Its library's source paths are as `cargo build` writes them.
 
+Linux refuses `--hot-reload`: a VST3 shell exports no module entry there, so its hosts load none.
+
 ## Manifest keys
 
 In `[package.metadata.plugframe]`:
@@ -89,7 +91,7 @@ In `[package.metadata.plugframe]`:
 | `kind` | The kind of plugin the AU and AAX are built as, which must be the kind its buses and MIDI make it: `effect` (by default), `midi-controlled-effect`, `instrument` or `midi-effect`. The AU is an `aufx`, `aumf`, `aumu` or `aumi` unit |
 | `formats` | The bundles `bundle` makes; `["vst3", "clap"]` by default |
 | `copyright` | The copyright the bundles show: the macOS VST3, CLAP and AU in their `Info.plist`, and the AAX on both systems, which shows `aax.vendor` where the manifest gives none |
-| `resources` | Files every bundle but the Windows CLAP file, which is one file, carries, such as third-party notices |
+| `resources` | Files every bundle but the Windows and Linux CLAP files, which are one file each, carries, such as third-party notices |
 
 In `[package.metadata.plugframe.au]`: `subtype`, `manufacturer` and `vendor`.
 
@@ -128,8 +130,8 @@ In `[package.metadata.plugframe.aax]`:
 `<name> (validation).component` with the manufacturer `PfVd`, so that an installed release of the plugin is not
 checked in its place.
 
-`au`, `aax` and the validators need CMake, plus Xcode on macOS or Visual Studio's C++ tools on Windows, and the
-validators Git too. The first `validate` fetches and builds the validators, so it needs a network connection. Signing
+`au`, `aax` and the validators need CMake, plus Xcode on macOS or Visual Studio's C++ tools on Windows and a C++ compiler, Make and unzip on
+Linux, and the validators Git too. The first `validate` fetches and builds the validators, so it needs a network connection. Signing
 is ad hoc only; Developer ID, Authenticode, PACE signing and notarization are up to you.
 
 [plugframe](https://github.com/emulette/plugframe/blob/v0.3.7/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.3.7/template/README.md)

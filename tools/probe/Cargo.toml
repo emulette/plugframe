@@ -65,6 +65,10 @@ plugframe-vst3.workspace = true
 [dev-dependencies]
 plugframe-test-host.workspace = true
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+clap-sys = "0.5.0"
+libc = "0.2.186"
+
 # Its own runner: it moves the user's folders aside for the plugin before any test starts a thread or a helper.
 [[test]]
 name = "it"

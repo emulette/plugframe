@@ -145,6 +145,8 @@ pub(crate) fn reload_library(
     let dynamic = library.with_extension("dylib");
     #[cfg(windows)]
     let dynamic = library.with_extension("dll");
+    #[cfg(target_os = "linux")]
+    let dynamic = library.with_extension("so");
     if !dynamic.exists() {
         return Err(format!(
             "cargo built the package without the dynamic library a hot reload shell loads: make it a cdylib besides: {}",

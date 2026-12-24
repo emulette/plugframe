@@ -333,7 +333,12 @@ impl<P: Vst3Plugin> IEditControllerTrait for Component<P> {
                     .map(|editor| Rc::new(KeptEditor::new(editor)));
             }
             match kept.as_ref() {
-                Some(editor) => View::create(Rc::clone(editor), Arc::clone(&self.shared)),
+                Some(editor) => View::create(
+                    Rc::clone(editor),
+                    Arc::clone(&self.shared),
+                    #[cfg(target_os = "linux")]
+                    self.run_loop.borrow().clone(),
+                ),
                 None => ptr::null_mut(),
             }
         })

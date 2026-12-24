@@ -50,6 +50,7 @@ impl std::fmt::Debug for MainTimer {
 struct Ticking {
     tick: Box<dyn Fn()>,
     running: std::cell::Cell<bool>,
+    #[cfg(any(target_os = "macos", windows))]
     thread: std::thread::ThreadId,
     /// Set as the timer is dropped on another thread: the callback runs no more.
     stopped: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -61,6 +62,7 @@ impl Ticking {
         Self {
             tick,
             running: std::cell::Cell::new(false),
+            #[cfg(any(target_os = "macos", windows))]
             thread: std::thread::current().id(),
             stopped: std::sync::Arc::default(),
         }
@@ -345,14 +347,17 @@ mod platform {
 mod tests {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
+    #[cfg(any(target_os = "macos", windows))]
     use std::time::{Duration, Instant};
 
     use super::*;
 
     /// Lets a test drop a timer on another thread, as a host may.
+    #[cfg(any(target_os = "macos", windows))]
     struct Moved(MainTimer);
 
     // SAFETY: the timer is only dropped on the other thread, which `MainTimer` stops for.
+    #[cfg(any(target_os = "macos", windows))]
     unsafe impl Send for Moved {}
 
     #[test]
@@ -399,6 +404,7 @@ mod tests {
     }
 
     /// Runs this thread's run loop, or dispatches its messages, for about `seconds`.
+    #[cfg(any(target_os = "macos", windows))]
     fn run_for(seconds: f64) {
         #[cfg(target_os = "macos")]
         // SAFETY: runs this thread's run loop in its default mode for at most `seconds`.
@@ -445,6 +451,7 @@ mod tests {
     }
 
     /// Runs this thread's loop until `done`, for at most ten seconds.
+    #[cfg(any(target_os = "macos", windows))]
     fn run_until(done: impl Fn() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !done() && Instant::now() < deadline {
@@ -452,6 +459,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(target_os = "macos", windows))]
     fn counting(ticks: &Rc<Cell<u32>>) -> Box<dyn Fn()> {
         let ticks = Rc::clone(ticks);
         Box::new(move || ticks.set(ticks.get() + 1))

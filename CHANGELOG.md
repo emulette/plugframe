@@ -12,6 +12,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - A processor that could not process a block says so with `Block::fail`, and the host gets its format's processing error, in VST3, CLAP, AU and AudioSuite; `testing::TestHost::failed` tells a test of it.
 - A plugin gives its parameters' values the texts hosts show from what the instance holds, with `Plugin::parameter_text` and `Plugin::parse_parameter_text`, and tells the host that they changed with `Notice::ParameterTexts`.
 - plugframe-ui: a web address an editor opens as egui does, with `Ui::hyperlink` or `Context::open_url`, opens in the user's browser, where it did nothing.
+- VST3 and CLAP plugins build and run on Linux x86_64. Ubuntu 26.04 and newer are supported; older releases and other distributions are not kept out, but may have issues.
+- VST3 and CLAP: a plugin's editor opens on Linux, in the host's X11 window, which a Wayland desktop shows through XWayland: plugframe-ui draws it with OpenGL, takes Korean and other input methods through IBus or Fcitx, and opens its menus, popups and windows, the desktop's file dialogs through `xdg-desktop-portal`, and an app's window of its own with `EguiEditor::run`; screen readers read it over AT-SPI.
+- A toolkit whose windows have threads of their own on Linux asks for the host's main thread with `EditorContext::event_wake`, and takes its events there in `OpenEditor::take_events`.
 
 ### Changed
 

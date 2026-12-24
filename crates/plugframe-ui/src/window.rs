@@ -31,12 +31,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "linux"))]
+use baseview::DamageArea;
 use baseview::dpi::{LogicalSize, PhysicalPosition};
-use baseview::host::{Host, HostCallbacks};
+use baseview::host::HostCallbacks;
 use baseview::{
-    DamageArea, DropEffect, Event, EventStatus, HandlerError, MouseButton, MouseCursor, MouseEvent,
-    PlatformHandle, ScrollDelta, TimerHandle, Window, WindowContext, WindowEvent, WindowHandler,
-    WindowSettings, WindowSize,
+    DropEffect, Event, EventStatus, HandlerError, MouseButton, MouseCursor, MouseEvent,
+    PlatformHandle, ScrollDelta, WindowEvent, WindowSettings, WindowSize,
 };
 use egui::{
     Context, HoveredFile, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2,
@@ -62,6 +63,7 @@ use crate::popups::{Group, Shown};
 use crate::resizing::{Asker, Learnt, Sizing, same};
 use crate::scaling::Scaling;
 use crate::waker::{Connection, Waker};
+use crate::windowing::{Host, TimerHandle, Window, WindowContext, WindowHandler};
 
 /// How often the window looks for a frame egui asked for after a delay, and for parameters the host changed: just under
 /// Windows' timer tick, as Windows fires a timer at the first tick after its period has passed.
@@ -243,6 +245,8 @@ pub(crate) fn create<S: 'static>(
     beside: Besides,
     sizing: Rc<Sizing>,
 ) -> Result<Window, PluginError> {
+    #[cfg(target_os = "linux")]
+    let host = host.with_wake(context.event_wake());
     let moved = OnThisThread((content, context, kind, beside, sizing));
     Window::create_with_host(
         settings,
@@ -277,8 +281,9 @@ impl<T> OnThisThread<T> {
 
 // SAFETY: on macOS and Windows, baseview runs the builder of a window within `Window::create_with_host`, or as the
 // window first shows, or drops it unrun, on the thread that makes the window: on macOS the main thread it requires, on
-// Windows the thread whose messages the window takes. The builder never reaches another thread, which its `Send`
-// bound allows for platforms whose windows have threads of their own.
+// Windows the thread whose messages the window takes. On Linux the editor's own window runs it there too, within the same
+// call. The builder never reaches another thread, which baseview's `Send` bound allows for its windows on Linux, which
+// have threads of their own.
 unsafe impl<T> Send for OnThisThread<T> {}
 
 /// `error` as a plugin's error: baseview's errors cannot cross threads, their text can.
@@ -346,12 +351,19 @@ impl OpenEditor for Opened {
     fn take_key(&self) -> bool {
         #[cfg(target_os = "macos")]
         return self.keys.get() && view::pass_key(&self.parent);
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         self.keys.get()
     }
 
     fn parameter_at(&self, x: f64, y: f64) -> Option<usize> {
         self.controls.at_logical(x, y)
+    }
+
+    /// Runs the editor's windows, those opened beside it and their popups included, whose input comes on threads of
+    /// their own on Linux.
+    #[cfg(target_os = "linux")]
+    fn take_events(&self) {
+        crate::platform::window::dispatch();
     }
 }
 
@@ -882,7 +894,7 @@ impl<S: 'static> EditorWindow<S> {
         // with the focus or for the editor that takes the keys.
         #[cfg(target_os = "macos")]
         let (marks_typing, typing) = (host_menus(&self.kind), self.egui.text_edit_focused());
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         let (marks_typing, typing) = (
             matches!(self.kind, Kind::Hosted { .. }),
             self.egui.egui_wants_keyboard_input() || asked.keys,
@@ -891,15 +903,26 @@ impl<S: 'static> EditorWindow<S> {
         // A host may give the view the keyboard on its own too, as REAPER gives a VST3 editor's view as it is clicked,
         // or as the host's window comes to the front again: the view, which keeps every key it has, gives it back in each
         // frame nothing of it takes the keys in.
-        #[cfg(windows)]
+        // On Linux the view has them from a popup that closed, too.
+        #[cfg(not(target_os = "macos"))]
         let changed = changed || !typing;
+        // A popup takes the keys from the view: a host given them for the moment between may take them from the popup,
+        // as REAPER on Linux gives them to its own window again a while after it gets them.
+        #[cfg(target_os = "linux")]
+        let changed = changed
+            && (typing
+                || asked.popup.is_none()
+                    && !asked
+                        .after
+                        .iter()
+                        .any(|after| matches!(after, After::Menu(_))));
         if changed && marks_typing {
             view::set_typing(&self.window, typing);
         }
         if let Some(composer) = &self.composer {
             #[cfg(target_os = "macos")]
             composer.follow(&self.window, output.platform_output.ime.as_ref(), zoom);
-            #[cfg(windows)]
+            #[cfg(not(target_os = "macos"))]
             composer.follow(
                 output.platform_output.ime.as_ref(),
                 zoom * size.scale_factor as f32,
@@ -965,7 +988,10 @@ impl<S: 'static> EditorWindow<S> {
         }
         for after in asked.after {
             match after {
+                #[cfg(not(target_os = "linux"))]
                 After::Menu(menu) => menu.pop_up(&self.window, &self.context, &self.content),
+                #[cfg(target_os = "linux")]
+                After::Menu(menu) => self.open_popup(menu.into_popup(&self.egui)),
                 After::Run(run) => {
                     let apply = run(&self.context);
                     Content::lend(&self.content, apply);
@@ -1219,7 +1245,7 @@ impl<S: 'static> EditorWindow<S> {
             }
             MouseEvent::ButtonPressed { button, modifiers } => {
                 // A click in the editor that takes the keys takes the keyboard back from the host's window.
-                #[cfg(windows)]
+                #[cfg(not(target_os = "macos"))]
                 if matches!(self.kind, Kind::Hosted { .. }) && self.keys.get() {
                     view::set_typing(&self.window, true);
                 }
@@ -1235,9 +1261,9 @@ impl<S: 'static> EditorWindow<S> {
                 self.set_modifiers(&modifiers);
                 let (unit, delta) = match delta {
                     ScrollDelta::Lines { x, y } => {
-                        // Windows counts a tilt of the wheel to the right as positive, a scroll to the right; egui
-                        // counts the content moving right as positive, a scroll to the left, as AppKit does.
-                        #[cfg(windows)]
+                        // Windows and X11 count a tilt of the wheel to the right as positive, a scroll to the right;
+                        // egui counts the content moving right as positive, a scroll to the left, as AppKit does.
+                        #[cfg(not(target_os = "macos"))]
                         let x = -x;
                         (MouseWheelUnit::Line, vec2(x, y))
                     }
@@ -1352,7 +1378,7 @@ impl<S: 'static> EditorWindow<S> {
                     if typing::interpret_key(&self.window).is_none() {
                         self.push(egui::Event::Text(text.clone()));
                     }
-                    #[cfg(windows)]
+                    #[cfg(not(target_os = "macos"))]
                     self.push(egui::Event::Text(text.clone()));
                 }
                 #[cfg(target_os = "macos")]
@@ -1377,8 +1403,9 @@ impl<S: 'static> EditorWindow<S> {
         typing::interpret_key(&self.window).unwrap_or(true)
     }
 
-    /// Whether a key that types nothing reaches egui: on Windows the input method takes its keys before the window.
-    #[cfg(windows)]
+    /// Whether a key that types nothing reaches egui: on Windows and Linux the input method takes its keys before the
+    /// window.
+    #[cfg(not(target_os = "macos"))]
     fn key_passed(&self, _key: &Key, _pressed: bool) -> bool {
         true
     }
@@ -1414,7 +1441,7 @@ impl<S: 'static> EditorWindow<S> {
         let at = view::event_position(&self.window)
             .map(|logical| (logical.to_vec2() / self.egui.zoom_factor()).to_pos2())
             .or(self.pointer.get());
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         let at = self.pointer.get();
         let Some(pos) = at else {
             return;
@@ -1459,7 +1486,7 @@ impl<S: 'static> EditorWindow<S> {
     fn set_modifiers(&self, modifiers: &keyboard_types::Modifiers) {
         #[cfg(target_os = "macos")]
         let (mac_cmd, command) = (modifiers.meta(), modifiers.meta());
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         let (mac_cmd, command) = (false, modifiers.ctrl());
         let modifiers = Modifiers {
             alt: modifiers.alt(),
@@ -1497,6 +1524,7 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
         })
     }
 
+    #[cfg(not(target_os = "linux"))]
     fn damage(&self, _area: DamageArea) {
         // In AppKit's display pass, which comes before the host shows the view; the window library has no result here.
         // On Windows a draw follows at once, in the same paint.
@@ -1538,7 +1566,7 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                     accessibility.focus(true);
                 }
                 // A frame gives the keyboard back to the host's window if nothing of the editor takes the keys.
-                #[cfg(windows)]
+                #[cfg(not(target_os = "macos"))]
                 if matches!(self.kind, Kind::Hosted { .. }) {
                     self.window.request_redraw();
                 }
@@ -1555,6 +1583,9 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 // key, a host control in it having taken the keyboard.
                 #[cfg(windows)]
                 let taken_back = true;
+                // X11 tells of the keys leaving as the desktop takes them for a shortcut of its own, too.
+                #[cfg(target_os = "linux")]
+                let taken_back = !view::has_keys(&self.window);
                 #[cfg(target_os = "macos")]
                 let taken_back = view::keys_within(std::slice::from_ref(&self.window));
                 if matches!(self.kind, Kind::Hosted { .. }) && taken_back {

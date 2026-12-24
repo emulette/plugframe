@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use accesskit::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
-use baseview::{WindowContext, WindowWaker};
 use egui::{Context, Event, RawInput};
 
 use crate::platform::accessibility::Adapter;
+use crate::windowing::{WindowContext, WindowWaker};
 
 /// What a reader asked for, from whichever thread the platform calls the handlers on.
 #[derive(Default)]

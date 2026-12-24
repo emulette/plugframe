@@ -8,11 +8,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use baseview::{PlatformHandle, Window, WindowContext};
+use baseview::PlatformHandle;
 use egui::Pos2;
 
 use crate::platform::view;
 use crate::window::Besides;
+use crate::windowing::{Window, WindowContext};
 
 /// What the group knows of one of its popups, which the popup keeps up to date, and what the group asks of it.
 #[derive(Default)]
