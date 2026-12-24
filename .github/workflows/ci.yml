@@ -37,7 +37,7 @@ jobs:
             verify: scripts/verify-macos.sh
           - os: windows-2022
             verify: pwsh -NoProfile -File scripts/verify-windows.ps1
-          # The oldest glibc of the runners; pluginval opens a display, though the bundles offer it no editor.
+          # The oldest glibc of the runners; pluginval and the tests of the editor open a display.
           - os: ubuntu-22.04
             verify: xvfb-run --auto-servernum scripts/verify-linux.sh
     runs-on: ${{ matrix.os }}
