@@ -16,7 +16,10 @@ Code: [`src/lib.rs`](src/lib.rs). Manifest: [`Cargo.toml`](Cargo.toml). CI:
   Unit builds with them, and the validators are fetched with Git and built with CMake's Xcode generator, which needs the
   Xcode app and not only its command line tools.
 - On Windows (x64): Visual Studio Build Tools with the "Desktop development with C++" workload, CMake and Git.
-- For AAX only: the AAX SDK, which you download from Avid's developer site; plugframe does not include it.
+- On Linux (x86_64, Ubuntu 26.04 or newer): a C++ compiler, CMake, Make, unzip and Git, and for `plughost` pkg-config
+  and the ALSA headers. On Ubuntu: `sudo apt install build-essential cmake git unzip pkg-config libasound2-dev`.
+- For AAX only, on macOS and Windows: the AAX SDK, which you download from Avid's developer site; plugframe does not
+  include it.
 
 Install the two commands the rest of this guide uses: `cargo plugframe`, which builds and validates the bundles, and
 `plughost`, which loads them as a host does:
@@ -88,7 +91,7 @@ widget in `update` shows it in the editor. The gain's how-to explains each, and 
 ```sh
 cargo plugframe bundle --release    # target/bundles/<name>.vst3 and <name>.clap
 cargo plugframe au --release        # macOS: target/bundles/<name>.component
-cargo plugframe aax --release --aax-sdk <folder>    # <name>.aaxplugin; or set AAX_SDK_DIR
+cargo plugframe aax --release --aax-sdk <folder>    # macOS, Windows: <name>.aaxplugin; or set AAX_SDK_DIR
 ```
 
 Without `--release` the plugin is built for debugging, which is too slow to use in a session. On macOS the VST3, CLAP
@@ -117,19 +120,19 @@ Before you hand the bundles to anyone, give them your dependencies' notices, as 
 
 Copy each bundle, whole, into the folder the DAW scans, then rescan:
 
-| Format | macOS | Windows |
-| --- | --- | --- |
-| VST3 | `~/Library/Audio/Plug-Ins/VST3` | `C:\Program Files\Common Files\VST3`, or `%LOCALAPPDATA%\Programs\Common\VST3` |
-| CLAP | `~/Library/Audio/Plug-Ins/CLAP` | `C:\Program Files\Common Files\CLAP`, or `%LOCALAPPDATA%\Programs\Common\CLAP` |
-| Audio Unit | `~/Library/Audio/Plug-Ins/Components` | Not on Windows |
-| AAX | `/Library/Application Support/Avid/Audio/Plug-Ins` | `C:\Program Files\Common Files\Avid\Audio\Plug-Ins` |
+| Format | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| VST3 | `~/Library/Audio/Plug-Ins/VST3` | `C:\Program Files\Common Files\VST3`, or `%LOCALAPPDATA%\Programs\Common\VST3` | `~/.vst3` |
+| CLAP | `~/Library/Audio/Plug-Ins/CLAP` | `C:\Program Files\Common Files\CLAP`, or `%LOCALAPPDATA%\Programs\Common\CLAP` | `~/.clap` |
+| Audio Unit | `~/Library/Audio/Plug-Ins/Components` | Not on Windows | Not on Linux |
+| AAX | `/Library/Application Support/Avid/Audio/Plug-Ins` | `C:\Program Files\Common Files\Avid\Audio\Plug-Ins` | Not on Linux |
 
 A host that does not scan the VST3 folder in your user folder takes the bundle in `/Library/Audio/Plug-Ins/VST3`, or in
 a folder added in its settings.
 
-While you work on the plugin, build the bundles with `--hot-reload` and install them once: each `cargo build --lib`
-after a change then swaps the plugin in the DAW for the new build, its state kept. A change to the parameters or buses
-needs the bundles built again. The cargo-plugframe README's Hot reload section has the rest.
+While you work on the plugin, on macOS and Windows, build the bundles with `--hot-reload` and install them once: each
+`cargo build --lib` after a change then swaps the plugin in the DAW for the new build, its state kept. A change to the
+parameters or buses needs the bundles built again. The cargo-plugframe README's Hot reload section has the rest.
 
 ## 8. Build and check on every push to main
 

@@ -40,8 +40,9 @@ widgets::presets(ui, frame, &FACTORY_PRESETS);
 
 A new instance starts at the parameters' declared defaults unless `Plugin::initial_values` sets them. Here it reads the
 file `Default.preset` in the plugin's folder among the user's application data, which `plugframe::support_folder::path`
-names (`~/Library/Application Support/<name>` on macOS, `%APPDATA%\<name>` on Windows), as `Settings`, and sets the
-parameters presets hold. A parameter the file does not name takes its default, and with no file the defaults stand:
+names (`~/Library/Application Support/<name>` on macOS, `%APPDATA%\<name>` on Windows, `~/.local/share/<name>` on
+Linux), as `Settings`, and sets the parameters presets hold. A parameter the file does not name takes its default, and
+with no file the defaults stand:
 
 ```rust
 fn initial_values(&self, parameters: &Parameters) {

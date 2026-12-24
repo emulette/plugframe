@@ -119,9 +119,9 @@ To start a plugin of your own, copy `template/` out of the clone and follow its
 format, and where each DAW looks for the bundles. For an instrument, copy `template-instrument/` and follow
 [its guide](https://github.com/emulette/plugframe/blob/v0.3.8/template-instrument/README.md).
 
-You need Rust 1.99 or newer. The Audio Unit, the AAX plugin and the validators also need CMake, plus Xcode on macOS or
-Visual Studio's C++ tools on Windows, and the validators Git. AAX also needs the AAX SDK from
-[Avid](https://developer.avid.com/aax/), which plugframe does not include.
+You need Rust 1.99 or newer. The Audio Unit, the AAX plugin and the validators also need CMake, plus Xcode on macOS,
+Visual Studio's C++ tools on Windows, or a C++ compiler, Make and unzip on Linux, and the validators Git. AAX also needs
+the AAX SDK from [Avid](https://developer.avid.com/aax/), which plugframe does not include.
 
 ## A plugin
 
@@ -204,9 +204,10 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
 - **Pro Tools.** An insert, and a processing AudioSuite plugin or one that analyses too, from one crate, with Pro
   Tools' gain-reduction meter and its other meters (input, output, compressor and gate reduction, analysis, other), a
   key input and Compare.
-- **egui editors.** The editor is [egui](https://github.com/emilk/egui) itself, drawn with Metal on macOS and
-  Direct3D 11 on Windows: widgets bound to parameters, resizing, zoom, system menus and file dialogs. Text fields take
-  input methods such as Korean, and links open in the browser. The same editor also opens in an app window of its own.
+- **egui editors.** The editor is [egui](https://github.com/emilk/egui) itself, drawn with Metal on macOS,
+  Direct3D 11 on Windows and OpenGL on Linux: widgets bound to parameters, resizing, zoom, menus and the system's file
+  dialogs. Text fields take input methods such as Korean, and links open in the browser. The same editor also opens in
+  an app window of its own.
 - **Parameters.** Typed handles (`Param<f64>`, `Param<bool>`, …) with linear, logarithmic and stepped ranges, tapers
   of the plugin's own with −∞ and a named end, choices, units and groups. In VST3, CLAP and AU an automation change
   inside a block takes effect where it happens. A low-latency switch that VST3 hosts find, as Cubase does to record, and
@@ -275,16 +276,16 @@ Each example has a how-to beside its code.
 | `plugframe-vst3` | Exports a plugin as a VST3 plugin |
 | `plugframe-clap` | Exports a plugin as a CLAP plugin |
 | `plugframe-glue` | Builds a plugin as an Audio Unit (macOS) and an AAX plugin |
-| `plugframe-ui` | An egui editor drawn by Metal and Direct3D 11, with widgets, system menus and dialogs |
+| `plugframe-ui` | An egui editor drawn by Metal, Direct3D 11 and OpenGL, with widgets, menus and system dialogs |
 | `cargo-plugframe` | `cargo plugframe`: builds the bundles and runs the format validators |
 
 ## Third-party notices
 
 Your bundles carry your dependencies' code, and their licenses ask for their notices. Generate them, for example with
 [cargo-about](https://github.com/EmbarkStudios/cargo-about), and list the file under `resources` in
-`[package.metadata.plugframe]`; `cargo plugframe` copies it into every bundle but the Windows CLAP file, which is one
-file and carries none, so ship the notices beside it. An Audio Unit also carries Apple's AudioUnitSDK (Apache-2.0). An
-editor carries egui's fonts unless `plugframe-ui`'s `default-fonts` feature is off: Ubuntu Light (Ubuntu Font Licence
+`[package.metadata.plugframe]`; `cargo plugframe` copies it into every bundle but the Windows and Linux CLAP files,
+which are one file each and carry none, so ship the notices beside them. An Audio Unit also carries Apple's
+AudioUnitSDK (Apache-2.0). An editor carries egui's fonts unless `plugframe-ui`'s `default-fonts` feature is off: Ubuntu Light (Ubuntu Font Licence
 1.0), Hack (MIT, and the Bitstream Vera License for the glyphs it takes from Bitstream Vera) and egui's icons, a subset
 of emoji-icon-font (MIT); with egui's `monochrome_emoji_fonts` feature on, also Noto Emoji (SIL Open Font License 1.1)
 and the whole of emoji-icon-font. On macOS an editor also carries the AccessKit macOS adapter that `plugframe-ui` has

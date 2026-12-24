@@ -40,8 +40,8 @@ cargo plugframe au -p plugframe-probe         # macOS: plugframe Probe.component
 cargo plugframe aax -p plugframe-probe        # with AAX_SDK_DIR: plugframe Probe.aaxplugin
 ```
 
-Its log is `~/Library/Logs/plugframe Probe/plugframe Probe.log` on macOS and `%LOCALAPPDATA%\plugframe
-Probe\Logs\plugframe Probe.log` on Windows.
+Its log is `~/Library/Logs/plugframe Probe/plugframe Probe.log` on macOS, `%LOCALAPPDATA%\plugframe
+Probe\Logs\plugframe Probe.log` on Windows and `~/.local/state/plugframe Probe/Logs/plugframe Probe.log` on Linux.
 
 ## Checks in a DAW
 
