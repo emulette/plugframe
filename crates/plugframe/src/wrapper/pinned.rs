@@ -1,6 +1,7 @@
-//! Keeps the plugin's library in the host's process once an editor opened: the threads the desktop's services are
-//! reached on (the clipboard, D-Bus and what screen readers see) may outlive the last window, and would run code that
-//! went with the library.
+//! Keeps the plugin's library in the host's process on Linux, where a host that closes it would unload it. Rust has a
+//! thread that took its own handle, as `std::thread::current` does, run code of the library's as the thread ends, and
+//! the host's threads outlive the plugin, as may those an editor reaches the desktop's services on (the clipboard, D-Bus
+//! and what screen readers see).
 
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
@@ -10,7 +11,7 @@ static PINNED: Once = Once::new();
 
 /// Has the library this code is in stay loaded until the process ends. A program, which is never unloaded, is left as
 /// it is.
-pub(super) fn pin() {
+pub fn pin() {
     PINNED.call_once(|| {
         let mut found = MaybeUninit::<libc::Dl_info>::uninit();
         let here = (&raw const PINNED).cast::<c_void>();

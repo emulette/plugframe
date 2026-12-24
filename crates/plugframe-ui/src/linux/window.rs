@@ -25,7 +25,6 @@ use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
 use x11rb::protocol::xproto;
 
 use super::painter::{self, Link, Order, Sent};
-use super::pinned;
 use super::typing::{Composer, Pressed};
 use super::x11::{self, Display};
 
@@ -378,7 +377,6 @@ impl Window {
         builder: impl FnOnce(WindowContext) -> Result<H, HandlerError>,
         host: Host,
     ) -> Result<Self, Error> {
-        pinned::pin();
         let display = x11::display()?;
         let scale = settings
             .fallback_scale_factor

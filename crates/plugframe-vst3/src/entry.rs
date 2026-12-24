@@ -21,8 +21,10 @@ pub fn plugin_factory<P: Vst3Plugin>() -> *mut c_void {
     })
 }
 
-/// Called once when the host loads the bundle; nothing needs setting up.
+/// Called once when the host loads the bundle, which stays loaded on Linux; nothing else needs setting up.
 pub fn bundle_entry() -> bool {
+    #[cfg(target_os = "linux")]
+    plugframe::wrapper::pin();
     true
 }
 

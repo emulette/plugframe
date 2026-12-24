@@ -9,7 +9,6 @@ mod keys;
 pub(crate) mod menu;
 mod message;
 mod painter;
-mod pinned;
 pub(crate) mod renderer;
 pub(crate) mod typing;
 pub(crate) mod view;

@@ -1742,6 +1742,7 @@ version = "0.3.7"
 dependencies = [
  "atomic_refcell",
  "jiff 1.1.1",
+ "libc",
  "log",
  "miniz_oxide",
  "rtrb",
@@ -1876,6 +1877,8 @@ dependencies = [
 name = "plugframe-probe"
 version = "0.3.7"
 dependencies = [
+ "clap-sys",
+ "libc",
  "log",
  "plugframe",
  "plugframe-clap",
