@@ -11,7 +11,7 @@ use keyboard_types::{Code, Key, KeyState, KeyboardEvent, NamedKey};
 /// A key pressed or released, as the system gave it to the editor's window, before egui reads it: a frame gives the
 /// editor the keys its window took since the frame before (`Frame::raw_keys`). Every key the window takes comes so,
 /// those egui has no key for or takes as text, and those an input method takes as it composes, included: in a host's
-/// view, those `Frame::take_keys` says go to egui. Esc pressed in a popup is the
+/// view, those `Frame::take_keys` and `Frame::take_shortcut` say go to egui. Esc pressed in a popup is the
 /// one exception: it closes the popups and comes to no frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -41,6 +41,21 @@ impl RawKey {
             repeat: false,
             modifiers: Modifiers::NONE,
         }
+    }
+}
+
+/// `modifiers` as egui has them.
+pub(crate) fn modifiers(modifiers: &keyboard_types::Modifiers) -> Modifiers {
+    #[cfg(target_os = "macos")]
+    let (mac_cmd, command) = (modifiers.meta(), modifiers.meta());
+    #[cfg(not(target_os = "macos"))]
+    let (mac_cmd, command) = (false, modifiers.ctrl());
+    Modifiers {
+        alt: modifiers.alt(),
+        ctrl: modifiers.ctrl(),
+        shift: modifiers.shift(),
+        mac_cmd,
+        command,
     }
 }
 

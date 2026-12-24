@@ -280,9 +280,9 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
         panics::caught(kInternalError, || kResultFalse)
     }
 
-    /// Whether the editor took the key: while it takes the keys, as while a field of it is typed in, so that the host
-    /// does not take it as its own shortcut too, as REAPER takes Esc to close the plug-in's window. REAPER sends a key
-    /// the editor took no further, not to the editor's view either, so the editor takes it from here.
+    /// Whether the editor took the key: while it takes the keys, as while a field of it is typed in, or this one, so
+    /// that the host does not take it as its own shortcut too, as REAPER takes Esc to close the plug-in's window. REAPER
+    /// sends a key the editor took no further, not to the editor's view either, so the editor takes it from here.
     unsafe fn onKeyDown(&self, _key: char16, _key_code: int16, _modifiers: int16) -> tresult {
         panics::caught(kInternalError, || self.took_key())
     }

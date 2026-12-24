@@ -5,7 +5,8 @@
 //! nothing; and a character sent as a key of its own (`VK_PACKET`), as an on-screen keyboard or a script sends it,
 //! comes only as the character message translating it makes. A hook of the editor's own, set after baseview's and so
 //! run before it, translates such a key sent to an editor's window. A character beyond UTF-16's first plane comes so in
-//! two halves, which the hook joins. The window, subclassed, gives egui the composition as `Event::Ime`: the text being
+//! two halves, which the hook joins. A key the editor leaves to the host, which baseview would keep, becomes the host's
+//! window's own. The window, subclassed, gives egui the composition as `Event::Ime`: the text being
 //! composed shows in the field, as egui draws it, rather than in the system's window, and the text committed goes into
 //! it.
 //!
@@ -31,8 +32,8 @@ use windows::Win32::UI::Input::Ime::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_PACKET, VK_PROCESSKEY};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, HC_ACTION, HHOOK, MSG,
-    PM_REMOVE, SetWindowLongPtrW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
+    CallNextHookEx, CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, GetParent, HC_ACTION, HHOOK,
+    MSG, PM_REMOVE, SetWindowLongPtrW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
     WH_GETMESSAGE, WM_CHAR, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
     WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_NCDESTROY, WM_USER, WNDPROC,
 };
@@ -97,6 +98,7 @@ pub(crate) fn take_text_input(
         halves: RefCell::new(Halves::default()),
         // A window has the thread's input method as it is made.
         allowed: Cell::new(true),
+        passed_on: Cell::new(false),
     });
     WINDOWS.with_borrow_mut(|windows| {
         windows.push(Subclassed {
@@ -111,7 +113,8 @@ pub(crate) fn take_text_input(
 /// The hook: translates a key an input method takes, or a character sent as a key, sent to an editor's window, as the
 /// message loop would, and joins the halves of a character, before baseview takes them. baseview gives its window the
 /// keys from its own hook, not through the window's procedure; a half joined becomes a message of no window's, which
-/// baseview, and the message loop, pass over.
+/// baseview, and the message loop, pass over. A key the editor did not take as baseview gave it becomes the host's
+/// window's, which the message loop then handles as if the host's window had the keyboard, its shortcuts included.
 ///
 /// # Safety
 ///
@@ -129,19 +132,39 @@ unsafe extern "system" fn translate(code: i32, wparam: WPARAM, lparam: LPARAM) -
                 .map(|ours| Rc::clone(&ours.composer))
         });
         if let Some(composer) = composer {
+            let mut translated = false;
             if message.message == WM_KEYDOWN
                 && [VK_PROCESSKEY, VK_PACKET]
                     .iter()
                     .any(|key| message.wParam.0 == usize::from(key.0))
             {
                 // SAFETY: the message is the one being taken, to a window of this thread.
-                let _ = unsafe { TranslateMessage(message) };
+                translated = unsafe { TranslateMessage(message) }.as_bool();
             } else if message.message == WM_CHAR && composer.joined(message.wParam.0 as u16) {
                 *message = MSG {
                     message: WM_USER,
                     ..MSG::default()
                 };
             }
+            let given = *message;
+            composer.passed_on.set(false);
+            // SAFETY: the hook passes on what it was given.
+            let result = unsafe { CallNextHookEx(None, code, wparam, lparam) };
+            // Of a key translated here, the character it made is passed on, which the host's loop would make again.
+            if composer.passed_on.take()
+                && !translated
+                // SAFETY: the window is the editor's, in the host's; the call only looks its parent up.
+                && let Ok(host) = unsafe { GetParent(given.hwnd) }
+            {
+                // SAFETY: as above; the hooks called are done with it.
+                unsafe {
+                    *(lparam.0 as *mut MSG) = MSG {
+                        hwnd: host,
+                        ..given
+                    };
+                }
+            }
+            return result;
         }
     }
     // SAFETY: the hook passes on what it was given.
@@ -233,9 +256,16 @@ pub(crate) struct Composer {
     halves: RefCell<Halves>,
     /// The window has an input method.
     allowed: Cell<bool>,
+    /// The editor did not take the key baseview gives it now, which the hook passes on to the host's window.
+    passed_on: Cell<bool>,
 }
 
 impl Composer {
+    /// Passes the key baseview gives the window now on to the host's window.
+    pub(crate) fn pass_key_on(&self) {
+        self.passed_on.set(true);
+    }
+
     /// Takes a `WM_CHAR` of the UTF-16 unit `unit` that is half of a character, and gives egui the character as its
     /// second half comes, for the field typed in, if any, to take: whether it took it. A half is no key without its
     /// other, in a field or out of one.

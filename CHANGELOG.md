@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- plugframe-ui: an editor in a host's view takes the keys it names, with their modifiers, with `Frame::take_shortcut`, as Esc to close a panel, while the host keeps the others, as the space bar; `Frame::take_keys` still takes every key.
+
 ### Changed
 
 - `Block::bypassed` follows the output in VST3, CLAP and AU too, as it did in AAX: it switches the latency after the bypass parameter that `Block::value` reads.

@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use plugframe::testing::HostEdit;
 use plugframe::{Param, Parameter, Range};
-use plugframe_ui::egui::{self, vec2};
+use plugframe_ui::egui::{self, KeyboardShortcut, Modifiers, vec2};
 use plugframe_ui::{Item, editor, widgets};
 
 use host::Host;
@@ -122,6 +122,29 @@ fn a_key_the_editor_does_not_take_goes_to_the_host() {
         reached.borrow_mut().extend(host.keys());
         *reached.borrow() == [A]
     });
+}
+
+#[test]
+fn a_shortcut_the_editor_asks_for_is_its_own_and_the_other_keys_go_to_the_host() {
+    const CLOSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, egui::Key::Escape);
+    let host = Host::new(&LIST);
+    let closed = Rc::new(Cell::new(false));
+    let seen = Rc::clone(&closed);
+    let open = host.open(editor(vec2(200.0, 100.0), (), move |ui, (), frame| {
+        frame.take_shortcut(CLOSE);
+        if ui.input_mut(|input| input.consume_shortcut(&CLOSE)) {
+            seen.set(true);
+        }
+    }));
+    host.until(&*open, || !host.has_keys());
+    host.strike(A);
+    host.strike(ESCAPE);
+    let reached = RefCell::new(Vec::new());
+    host.until(&*open, || {
+        reached.borrow_mut().extend(host.keys());
+        closed.get() && !reached.borrow().is_empty()
+    });
+    assert_eq!(*reached.borrow(), [A]);
 }
 
 /// An editor of one field, whose text is in the cell given back.

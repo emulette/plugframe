@@ -17,11 +17,11 @@
 //! that many logical pixels, so that a layout of fixed points grows with the zoom, and the window asks the host for the
 //! size and the limits the zoom makes.
 //!
-//! `Frame::take_keys` says which keys go to the host and which to egui. On Windows the window takes the keyboard from
-//! the host as a widget's focus, or the asking, starts and gives it back as it ends, or as it has it without either,
-//! and the focus ends when the host takes the keyboard back. A field takes the edit shortcuts with ⌘ on macOS, before
-//! the host's menus do, and with Ctrl on Windows; a slider leaves them to the host. Files dragged over a window of the
-//! editor's own reach egui as `RawInput::hovered_files` and `dropped_files`.
+//! `Frame::take_keys` and `Frame::take_shortcut` say which keys go to the host and which to egui. On Windows the window
+//! takes the keyboard from the host as a widget's focus, or the asking, starts and gives it back as it ends, or as it
+//! has it without either, and the focus ends when the host takes the keyboard back. A field takes the edit shortcuts
+//! with ⌘ on macOS, before the host's menus do, and with Ctrl on Windows; a slider leaves them to the host. Files
+//! dragged over a window of the editor's own reach egui as `RawInput::hovered_files` and `dropped_files`.
 //!
 //! What the editor asks for besides drawing (a new size, a menu, something to run after the frame, a link, a window
 //! beside it, a popup) is done once the frame is drawn, outside egui and the editor's own state: a menu or a dialog waits for the user, and
@@ -53,6 +53,7 @@ use crate::drawing::{Drawing, Drawn, Framed, Pass};
 use crate::edges;
 use crate::errors;
 use crate::frame::{After, Asked, AskedPopup, AskedWindow, Frame, PopupsClosed};
+use crate::host_keys::HostKeys;
 use crate::input::{self, RawKey, Typed};
 use crate::links;
 use crate::platform::clipboard;
@@ -139,7 +140,7 @@ pub(crate) enum Kind<S> {
     /// The editor in the host's view, which the open editor is told takes the keys while each frame says so, and where
     /// each frame drew the parameters' controls.
     Hosted {
-        keys: Rc<Cell<bool>>,
+        keys: Rc<HostKeys>,
         controls: Rc<Controls>,
     },
     /// The editor in a window of its own.
@@ -209,7 +210,7 @@ pub(crate) fn open<S: 'static>(
         sizing: Rc::clone(&sizing),
     });
     let beside = Besides::default();
-    let keys = Rc::new(Cell::new(false));
+    let keys = Rc::new(HostKeys::default());
     let controls = Rc::new(Controls::default());
     // The window library makes the window hidden: on Windows it shows only when asked.
     let window = create(
@@ -299,8 +300,8 @@ struct Opened {
     #[cfg(target_os = "macos")]
     parent: ParentView,
     beside: Besides,
-    /// Whether the editor takes the keys, as its last frame said.
-    keys: Rc<Cell<bool>>,
+    /// The keys the editor takes, as its last frame said.
+    keys: Rc<HostKeys>,
     /// Where its last frame drew the parameters' controls.
     controls: Rc<Controls>,
 }
@@ -346,14 +347,16 @@ impl OpenEditor for Opened {
         self.window.hide().map_err(failed)
     }
 
-    /// Takes the key while the editor takes the keys (`Frame::take_keys`), as its last frame said. On macOS the key's
-    /// event goes to the editor's view, as AppKit would have sent it, if the view takes the keys in its window, and the
-    /// key is not taken otherwise.
+    /// Takes the key if it is one the editor takes, as its last frame said (`Frame::take_keys`,
+    /// `Frame::take_shortcut`). On macOS the key's event goes to the editor's view, as AppKit would have sent it, if
+    /// the view takes the keys in its window, and the key is not taken otherwise. On Windows and Linux the view has the
+    /// keys before the host: one the host has is one the view passed on, or that came as the view did not have the
+    /// keyboard, and none of the editor's shortcuts.
     fn take_key(&self) -> bool {
         #[cfg(target_os = "macos")]
-        return self.keys.get() && view::pass_key(&self.parent);
+        return self.keys.offer(|| view::pass_key(&self.parent));
         #[cfg(not(target_os = "macos"))]
-        self.keys.get()
+        self.keys.takes_every()
     }
 
     fn parameter_at(&self, x: f64, y: f64) -> Option<usize> {
@@ -454,8 +457,6 @@ struct EditorWindow<S> {
     /// A field of the editor is being typed in, or on Windows a widget of it has the keyboard focus or the editor takes
     /// the keys, as the view was last told.
     typing: Cell<bool>,
-    /// The editor took the keys in the last frame, with `Frame::take_keys`.
-    keys: Cell<bool>,
     start: Instant,
     /// How many frames in a row failed: the log names the first, and the next is drawn later each time.
     failures: Cell<u32>,
@@ -574,7 +575,6 @@ impl<S: 'static> EditorWindow<S> {
             modifiers: Cell::new(Modifiers::default()),
             cursor: Cell::new(MouseCursor::Default),
             typing: Cell::new(false),
-            keys: Cell::new(false),
             start: Instant::now(),
             failures: Cell::new(0),
             drawing: Drawing::default(),
@@ -759,6 +759,7 @@ impl<S: 'static> EditorWindow<S> {
             popup: None,
             popups_closed: None,
             keys: false,
+            shortcuts: Vec::new(),
             controls: Vec::new(),
         };
         let mut clicked = None;
@@ -848,6 +849,7 @@ impl<S: 'static> EditorWindow<S> {
                 }
                 asked.popups_closed = asked.popups_closed.max(pass.popups_closed);
                 asked.keys |= pass.keys;
+                asked.shortcuts.extend(pass.shortcuts);
                 // The last pass is the one shown.
                 asked.controls = pass.controls;
                 clicked = controls::secondary_click(ui.ctx()).or(clicked);
@@ -875,9 +877,12 @@ impl<S: 'static> EditorWindow<S> {
                 _ => {}
             }
         }
-        self.keys.set(asked.keys);
         if let Kind::Hosted { keys, controls } = &self.kind {
-            keys.set(asked.keys || self.egui.egui_wants_keyboard_input());
+            keys.follow(
+                asked.keys,
+                std::mem::take(&mut asked.shortcuts),
+                self.egui.egui_wants_keyboard_input(),
+            );
             controls.follow(&self.egui, std::mem::take(&mut asked.controls));
             // A menu of the editor's own that the click opened is in place of the host's.
             if asked.popup.is_none()
@@ -892,14 +897,14 @@ impl<S: 'static> EditorWindow<S> {
         }
         // On macOS the mark has a field take the edit shortcuts before a host's menus, which a slider with the focus
         // leaves to them; on Windows the host's window gives the keyboard to the editor's view in it, for the widget
-        // with the focus or for the editor that takes the keys.
+        // with the focus or for the editor that takes the keys, all or some, and passes on those it leaves.
         #[cfg(target_os = "macos")]
         let (marks_typing, typing) = (host_menus(&self.kind), self.egui.text_edit_focused());
         #[cfg(not(target_os = "macos"))]
-        let (marks_typing, typing) = (
-            matches!(self.kind, Kind::Hosted { .. }),
-            self.egui.egui_wants_keyboard_input() || asked.keys,
-        );
+        let (marks_typing, typing) = match &self.kind {
+            Kind::Hosted { keys, .. } => (true, keys.asked() || keys.takes_every()),
+            _ => (false, self.egui.egui_wants_keyboard_input()),
+        };
         let changed = self.typing.replace(typing) != typing;
         // A host may give the view the keyboard on its own too, as REAPER gives a VST3 editor's view as it is clicked,
         // or as the host's window comes to the front again: the view, which keeps every key it has, gives it back in each
@@ -1247,7 +1252,9 @@ impl<S: 'static> EditorWindow<S> {
             MouseEvent::ButtonPressed { button, modifiers } => {
                 // A click in the editor that takes the keys takes the keyboard back from the host's window.
                 #[cfg(not(target_os = "macos"))]
-                if matches!(self.kind, Kind::Hosted { .. }) && self.keys.get() {
+                if let Kind::Hosted { keys, .. } = &self.kind
+                    && keys.asked()
+                {
                     view::set_typing(&self.window, true);
                 }
                 self.button(button, true, &modifiers);
@@ -1335,7 +1342,7 @@ impl<S: 'static> EditorWindow<S> {
         self.push(egui::Event::PointerMoved(position));
     }
 
-    /// Passes a key to egui, or in the host's view to the host, as `Frame::take_keys` says.
+    /// Passes a key to egui, or in the host's view to the host, as `Frame::take_keys` and `Frame::take_shortcut` say.
     fn on_key(&self, event: KeyboardEvent) -> EventStatus {
         // Esc closes the popups, from the deepest, which has the keys.
         if matches!(self.kind, Kind::Popup { .. })
@@ -1345,10 +1352,23 @@ impl<S: 'static> EditorWindow<S> {
             self.close_popups(PopupsClosed::All);
             return EventStatus::Captured;
         }
-        if matches!(self.kind, Kind::Hosted { .. })
-            && !self.keys.get()
-            && !self.egui.egui_wants_keyboard_input()
+        if let Kind::Hosted { keys, .. } = &self.kind
+            && !keys.takes(
+                &event,
+                &input::modifiers(&event.modifiers),
+                self.egui.egui_wants_keyboard_input(),
+            )
         {
+            // The host handles a key it offered once it is told the editor did not take it.
+            #[cfg(target_os = "macos")]
+            if keys.refuse_offered() {
+                return EventStatus::Captured;
+            }
+            // baseview keeps every key of its window on Windows.
+            #[cfg(windows)]
+            if let Some(composer) = &self.composer {
+                composer.pass_key_on();
+            }
             return EventStatus::Ignored;
         }
         self.set_modifiers(&event.modifiers);
@@ -1485,17 +1505,7 @@ impl<S: 'static> EditorWindow<S> {
     /// Takes the modifiers held with an event, and tells egui when they changed. The key for commands is ⌘ on macOS
     /// and Ctrl on Windows.
     fn set_modifiers(&self, modifiers: &keyboard_types::Modifiers) {
-        #[cfg(target_os = "macos")]
-        let (mac_cmd, command) = (modifiers.meta(), modifiers.meta());
-        #[cfg(not(target_os = "macos"))]
-        let (mac_cmd, command) = (false, modifiers.ctrl());
-        let modifiers = Modifiers {
-            alt: modifiers.alt(),
-            ctrl: modifiers.ctrl(),
-            shift: modifiers.shift(),
-            mac_cmd,
-            command,
-        };
+        let modifiers = input::modifiers(modifiers);
         if self.modifiers.replace(modifiers) != modifiers {
             self.push(egui::Event::ModifiersChanged(modifiers));
         }

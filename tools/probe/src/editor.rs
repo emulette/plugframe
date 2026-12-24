@@ -4,7 +4,7 @@
 //! of the host, the layout and the speaker each channel feeds included, drawn again only when what it shows changed.
 //! Its layout is in points, and its zoom follows its size: dragged larger, it draws larger, and its sizes are presets
 //! of the zoom, fitted to the screen. It opens at the zoom the plugin keeps, an About window beside it, a panel over
-//! itself that takes the keys, and a menu of its own in popups outside itself; it shows whether the host refused the
+//! itself that takes Esc, and a menu of its own in popups outside itself; it shows whether the host refused the
 //! size it last asked for, gave it another, or the user dragged it. While Move Gain is on, it moves the gain itself.
 //! Its first row is a Name field, typed in with the system's input methods, whose text goes to the log; the system's
 //! Hangul font shows a Korean name.
@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use plugframe::{HostNotifier, Layout, Notice, Timecode, Transport};
-use plugframe_ui::egui::{self, Ui, Vec2, vec2};
+use plugframe_ui::egui::{self, KeyboardShortcut, Modifiers, Ui, Vec2, vec2};
 use plugframe_ui::{EguiEditor, Frame, widgets};
 
 use crate::analysis::LastPeak;
@@ -40,6 +40,8 @@ const ABOUT_TITLE: &str = "About plugframe Probe";
 const MOVE_SECONDS: f64 = 0.5;
 const MOVE_EVERY: f64 = 1.0;
 
+/// The key that closes the panel.
+const CLOSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, egui::Key::Escape);
 /// How many of the panel's last keys and its text it shows.
 const PANEL_KEYS: usize = 8;
 
@@ -92,7 +94,7 @@ pub struct Shown {
     drawn: Vec<String>,
     /// What the editor's size last did other than as asked: refused by the host, given another, or dragged.
     sizing: &'static str,
-    /// The panel over the editor, which takes the keys, is open.
+    /// The panel over the editor, which takes Esc, is open.
     panel: bool,
     /// The keys the panel took, the last `PANEL_KEYS`, and the text typed into it.
     keys: Vec<String>,
@@ -217,9 +219,9 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     }
     move_gain(ui, shown, frame);
     if shown.panel {
-        // Esc closes the panel, not the host's window, in every host.
-        frame.take_keys();
-        if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+        // Esc closes the panel, not the host's window, in every host; the other keys stay the host's.
+        frame.take_shortcut(CLOSE);
+        if ui.input(|input| input.key_pressed(CLOSE.logical_key)) {
             shown.panel = false;
         }
     }
@@ -321,8 +323,8 @@ fn move_gain(ui: &Ui, shown: &mut Shown, frame: &Frame<'_, Shown>) {
     }
 }
 
-/// The panel over the editor, which takes the keys while it is open: the keys pressed and the text typed show on it,
-/// apart, and go to the log; Esc or its button closes it.
+/// The panel over the editor, which takes Esc alone while it is open: the keys and the text that reach the editor show
+/// on it, apart, and go to the log; Esc or its button closes it.
 fn panel(ui: &mut Ui, shown: &mut Shown) {
     let (keys, text) = ui.input(|input| {
         let mut keys = Vec::new();
@@ -355,7 +357,7 @@ fn panel(ui: &mut Ui, shown: &mut Shown) {
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .show(ui.ctx(), |ui| {
-            ui.label("The editor takes the keys: Esc closes this panel.");
+            ui.label("Esc closes this panel; the host gets the other keys.");
             ui.label(format!("Keys: {}", shown.keys.join(" ")));
             ui.label(format!("Text: {}", shown.text));
             if ui.button("Close").clicked() {

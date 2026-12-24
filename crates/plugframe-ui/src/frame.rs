@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 
-use egui::{Rect, Response, Ui, Vec2, vec2};
+use egui::{KeyboardShortcut, Rect, Response, Ui, Vec2, vec2};
 use plugframe::{EditorContext, ResizeLimits};
 
 use crate::controls::Control;
@@ -196,6 +196,8 @@ pub(crate) struct Asked<S> {
     pub(crate) popups_closed: Option<PopupsClosed>,
     /// The editor takes the keys until the next frame.
     pub(crate) keys: bool,
+    /// The keys the editor takes until the next frame, where it does not take them all.
+    pub(crate) shortcuts: Vec<KeyboardShortcut>,
     /// The parameters' controls the frame drew, in order.
     pub(crate) controls: Vec<Control>,
 }
@@ -232,6 +234,7 @@ pub struct Frame<'a, S> {
     popup: Option<AskedPopup<S>>,
     popups_closed: Option<PopupsClosed>,
     keys: bool,
+    shortcuts: Vec<KeyboardShortcut>,
     /// In a cell, as the widgets that take the frame shared tell theirs too.
     controls: RefCell<Vec<Control>>,
     waker: Waker,
@@ -313,6 +316,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             popup: None,
             popups_closed: None,
             keys: false,
+            shortcuts: Vec::new(),
             controls: RefCell::new(Vec::new()),
             waker: Waker::new(),
             raw_keys: &[],
@@ -686,8 +690,8 @@ impl<'a, S: 'static> Frame<'a, S> {
         });
     }
 
-    /// Has the editor take the keys in a host's view until the next frame: Esc to close a panel it draws over itself,
-    /// or keys of its own.
+    /// Has the editor take every key in a host's view until the next frame, as for a panel it draws over itself that is
+    /// typed in. For keys the editor knows, as Esc to close the panel, `take_shortcut` leaves the host the others.
     ///
     /// In a host's view the keys go to the host, so that its shortcuts (the space bar) reach it with the editor open,
     /// except while a widget of the editor has the keyboard focus, or in the frames that call this: then they go to
@@ -704,6 +708,37 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// Whether the frame asked for the keys with `take_keys`.
     pub fn asked_keys(&self) -> bool {
         self.keys
+    }
+
+    /// Has the editor take `shortcut`, a key with the modifiers held with it, in a host's view until the next frame, the
+    /// other keys going to the host as they do without it: Esc to close a panel, the space bar still playing the host.
+    /// An editor asks for each of its keys, in each frame it takes them in; egui then has them, as `take_keys` says of
+    /// every key.
+    ///
+    /// The key is `shortcut`'s if egui's `InputState::consume_shortcut` would have it so: with Shift or Alt held besides,
+    /// too. A key a host's menus have with ⌘ is the menus' on macOS. On Windows and Linux the editor's view takes the
+    /// keyboard from the host's window, as for `take_keys`, and passes the keys not asked for on to it.
+    ///
+    /// ```
+    /// use plugframe_ui::Frame;
+    /// use plugframe_ui::egui::{Key, KeyboardShortcut, Modifiers, Ui};
+    ///
+    /// const CLOSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::Escape);
+    ///
+    /// fn panel(ui: &Ui, open: &mut bool, frame: &mut Frame<'_, bool>) {
+    ///     frame.take_shortcut(CLOSE);
+    ///     if ui.input_mut(|input| input.consume_shortcut(&CLOSE)) {
+    ///         *open = false;
+    ///     }
+    /// }
+    /// ```
+    pub fn take_shortcut(&mut self, shortcut: KeyboardShortcut) {
+        self.shortcuts.push(shortcut);
+    }
+
+    /// The keys the frame asked for with `take_shortcut`, in the order it asked.
+    pub fn asked_shortcuts(&self) -> &[KeyboardShortcut] {
+        &self.shortcuts
     }
 
     /// The zoom the frame asked for with `set_zoom`, the last if it asked more than once.
@@ -864,6 +899,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             popup: self.popup,
             popups_closed: self.popups_closed,
             keys: self.keys,
+            shortcuts: self.shortcuts,
             controls: self.controls.into_inner(),
         }
     }

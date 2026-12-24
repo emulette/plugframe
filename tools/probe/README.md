@@ -30,7 +30,8 @@ the bundle tests read; and the Name field's text, a setting, which the plugin te
 editor shows the size that fits the screen and asks for no more, and whether the host last refused its size or the user
 dragged it; its Name field takes typing, an input method's included, and logs its text as it changes; its About button
 opens a window beside the host's, its Website button plugframe's web page in the browser, its Panel button a panel over
-the editor that takes the keys, and its Menu button a menu of its own in popups outside the editor, with a submenu.
+the editor that takes Esc and leaves the host the other keys, and its Menu button a menu of its own in popups outside
+the editor, with a submenu.
 
 ## Building
 
@@ -135,9 +136,10 @@ Every host:
 - Size answer: a drag of the editor's or the window's edges shows "dragged"; a size the host refuses shows "refused",
   and the editor keeps its size; a size the host takes but gives another for, as one that fits it to the screen, shows
   "given another by the host".
-- Keys: with the Panel open, Esc closes it and the host does nothing with it, and the panel shows the keys pressed and
-  the text typed apart, which the log has too; with it closed, the space bar reaches the host. On Windows, after a click
-  in the host's window and one back in the panel, Esc still closes it.
+- Keys: with the Panel open, after a click in it, the space bar plays the host, once a press, and the host's other
+  shortcuts work, none of them showing in the panel; Esc closes the panel, the log having the key, and the host does
+  nothing with it. With it closed, the space bar reaches the host, and in the Name field it types. On Windows, after a
+  click in the host's window and one back in the panel, Esc still closes it.
 - Editor's edits recorded: with the track's automation in Touch or Latch, playing, turn Move Gain on with the editor
   open; the editor moves the gain from -12 dB to 0 dB each second, and the host records it in the gain's envelope, the
   knob not snapping back to the envelope while it moves.
