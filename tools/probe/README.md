@@ -64,7 +64,8 @@ Every host:
   Repeat with the selection starting 1,024 and 4,096 samples earlier. Align the three files by their timeline
   positions. The gain transition must stay at the same sample, within the host's automation resolution.
   With Lookahead enabled, repeat with bypass automated: in the render, which the host has compensated, the switch is
-  at its automation, not the lookahead earlier. REAPER renders the VST3, the CLAP and the AU so.
+  at its automation, not the lookahead earlier. In REAPER automate the probe's Bypass, not REAPER's own of the same
+  name, which leaves the probe out; it has the probe's in VST3 and CLAP alone.
 - Null: a copy of the track with its polarity inverted, summed with the probe's, is silent at every lookahead, and stays
   silent after the lookahead changes during playback.
 - Presets: the editor's Presets menu sets the gain or the lookahead, and the host records the change as automation.
@@ -85,12 +86,10 @@ Every host:
   gain, as for its automation, at the pointer, and leaves the gain as it was, in a VST3 host that has one, as Cubase and
   REAPER do. Nothing opens between the controls.
 - Key: route a track to the probe's sidechain (REAPER: the key's pins, after as many as the track has channels, 3 and 4
-  on a stereo track; Pro Tools: the key input, mono) and set Key to Listen: the output is that track, delayed by the
-  lookahead, and the panel shows "Key: mono" or "Key: stereo"; with no key routed Listen is silent, and the panel shows
-  "Key: none" where the host gives no key, or the key's layout where it gives silence. Logic 13 shows the probe no Side
-  Chain menu, but does the ducker example, with a key and no Return: on a track that sounds, None shows "Key: none" and
-  leaves the level, a track that sounds ducks it as the project plays, and a silent one shows "Key: 2 channels" and
-  leaves it.
+  on a stereo track; Logic: the Side Chain menu; Pro Tools: the key input, mono) and set Key to Listen: the output is
+  that track, delayed by the lookahead, and the panel shows "Key: mono" or "Key: stereo"; with no key routed Listen is
+  silent, and the panel shows "Key: none" where the host gives no key, as Logic on a track that sounds, or the key's
+  layout where it gives silence.
 - Send and Return: route the probe's Send to another track (REAPER: the output pins after the main ones; Pro Tools: the
   track's input menu, under plug-in): that track plays the probe's input, at its level before the gain, where the host
   gives no Return, and is silent where the host gives Return silent with nothing routed to it. Route a third track to
@@ -137,9 +136,11 @@ Every host:
   and the editor keeps its size; a size the host takes but gives another for, as one that fits it to the screen, shows
   "given another by the host".
 - Keys: with the Panel open, after a click in it, the space bar plays the host, once a press, and the host's other
-  shortcuts work, none of them showing in the panel; Esc closes the panel, the log having the key, and the host does
-  nothing with it. With it closed, the space bar reaches the host, and in the Name field it types. On Windows, after a
-  click in the host's window and one back in the panel, Esc still closes it.
+  shortcuts work, none of them showing in the panel; Esc closes the panel, and the host does nothing with it. With
+  it closed, the space bar reaches the host, and in the Name field it types. On Windows, after a click in the host's
+  window and one back in the panel, Esc still closes it. In REAPER on macOS the CLAP and the AU get Esc and the space
+  bar only with "Send all keyboard input to plug-in" on, in the + menu of the plug-in's window, and the space bar then
+  does not play; without it Esc closes that window.
 - Editor's edits recorded: with the track's automation in Touch or Latch, playing, turn Move Gain on with the editor
   open; the editor moves the gain from -12 dB to 0 dB each second, and the host records it in the gain's envelope, the
   knob not snapping back to the envelope while it moves.

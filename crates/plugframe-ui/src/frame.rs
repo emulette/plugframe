@@ -701,6 +701,10 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// window as the editor starts asking, and gives it back as it stops; a click in the host's window takes it back
     /// meanwhile. A window of the editor's own, or beside it, gives egui every key, on macOS those the app's menus do
     /// not take.
+    ///
+    /// A host may keep a key before the editor's view has it: REAPER on macOS keeps Esc, which closes the plugin's
+    /// window, and the space bar from a CLAP or AU editor, unless the user turns on its "Send all keyboard input to
+    /// plug-in" for the plugin. It offers a VST3 editor each key first.
     pub fn take_keys(&mut self) {
         self.keys = true;
     }
