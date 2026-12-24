@@ -6,7 +6,7 @@
 use std::ffi::{CStr, CString, c_void};
 use std::path::Path;
 
-use clap_sys::entry::clap_plugin_entry;
+use plugframe_clap::clack_plugin::entry::EntryDescriptor;
 use plugframe_test_host::errors::BUNDLES_BUILT;
 
 /// The library at `path` in the folder of the bundles.
@@ -72,7 +72,7 @@ fn a_closed_clap_stays_loaded() {
     let handle = open(&library);
     // SAFETY: the symbol is CLAP's entry, whose functions are called in the order a host calls them.
     unsafe {
-        let entry = &*symbol(handle, c"clap_entry").cast::<clap_plugin_entry>();
+        let entry = &*symbol(handle, c"clap_entry").cast::<EntryDescriptor>();
         assert!(entry.init.unwrap()(library.as_ptr()));
         entry.deinit.unwrap()();
     }
