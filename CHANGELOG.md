@@ -7,6 +7,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.8] - 2026-12-24
+
 ### Added
 
 - A processor that could not process a block says so with `Block::fail`, and the host gets its format's processing error, in VST3, CLAP, AU and AudioSuite; `testing::TestHost::failed` tells a test of it.
@@ -607,7 +609,8 @@ Upgrading from 0.1:
 - `cargo-plugframe`: `bundle`, `validate`, `au`, `validate-au` and `aax`.
 - The examples, the template and `tools/probe`.
 
-[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.7...HEAD
+[Unreleased]: https://github.com/emulette/plugframe/compare/v0.3.8...HEAD
+[0.3.8]: https://github.com/emulette/plugframe/releases/tag/v0.3.8
 [0.3.7]: https://github.com/emulette/plugframe/releases/tag/v0.3.7
 [0.3.6]: https://github.com/emulette/plugframe/releases/tag/v0.3.6
 [0.3.5]: https://github.com/emulette/plugframe/releases/tag/v0.3.5
