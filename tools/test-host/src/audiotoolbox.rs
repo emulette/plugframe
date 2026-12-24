@@ -3,6 +3,7 @@
 //! interface, as much of it as more than one test binary uses. A test binary of its own (`harness = false`) runs its
 //! tests with `run`, on the main thread, whose run loop the unit's timer needs.
 
+use std::cell::Cell;
 use std::ffi::{CString, c_char, c_void};
 use std::io::Write;
 use std::process::ExitCode;
@@ -41,16 +42,17 @@ pub struct AudioTimeStamp {
 
 /// AudioToolbox's `AudioBufferList` of two buffers.
 #[repr(C)]
-struct StereoBuffers {
-    count: u32,
-    buffers: [AudioBuffer; 2],
+pub struct StereoBuffers {
+    pub count: u32,
+    pub buffers: [AudioBuffer; 2],
 }
 
+/// AudioToolbox's `AudioBuffer`.
 #[repr(C)]
-struct AudioBuffer {
-    channels: u32,
-    bytes: u32,
-    data: *mut c_void,
+pub struct AudioBuffer {
+    pub channels: u32,
+    pub bytes: u32,
+    pub data: *mut c_void,
 }
 
 pub const GLOBAL_SCOPE: u32 = 0;
@@ -196,7 +198,11 @@ pub fn component(bundle: &Bundle, package: &str) -> Component {
 }
 
 /// An instance of an AU, uninitialized and disposed of as it drops.
-pub struct Unit(AudioUnit);
+pub struct Unit {
+    unit: AudioUnit,
+    /// The sample time of the next block: a unit renders a block of the last one's time only once.
+    next: Cell<f64>,
+}
 
 impl Unit {
     /// A new instance of `component`, uninitialized.
@@ -210,7 +216,10 @@ impl Unit {
         // is disposed of as it drops.
         let status = unsafe { AudioComponentInstanceNew(component.0, &raw mut unit) };
         assert_eq!(status, 0, "{}", errors::AU_OPENS);
-        Self(unit)
+        Self {
+            unit,
+            next: Cell::new(0.0),
+        }
     }
 
     /// A new instance of `component`, initialized.
@@ -221,18 +230,18 @@ impl Unit {
     pub fn new(component: Component) -> Self {
         let unit = Self::open(component);
         // SAFETY: the unit is alive.
-        let status = unsafe { AudioUnitInitialize(unit.0) };
+        let status = unsafe { AudioUnitInitialize(unit.unit) };
         assert_eq!(status, 0, "{}", errors::AU_OPENS);
         unit
     }
 
     /// The instance, for AudioToolbox's calls, alive as long as `self`.
     pub fn raw(&self) -> AudioUnit {
-        self.0
+        self.unit
     }
 
-    /// Renders a block of 512 frames, silent, into two channels at sample time 0, which processes the MIDI events
-    /// given since the last; the status AudioToolbox returns.
+    /// Renders the next block, of 512 frames, silent, into two channels, the first at sample time 0, which processes the
+    /// MIDI events given since the last; the status AudioToolbox returns.
     pub fn render(&self) -> OsStatus {
         let mut left = vec![0.0f32; FRAMES as usize];
         let mut right = vec![0.0f32; FRAMES as usize];
@@ -245,7 +254,7 @@ impl Unit {
             }),
         };
         let time = AudioTimeStamp {
-            sample_time: 0.0,
+            sample_time: self.next.replace(self.next.get() + f64::from(FRAMES)),
             host_time: 0,
             rate_scalar: 0.0,
             word_clock_time: 0,
@@ -255,7 +264,16 @@ impl Unit {
         };
         let mut flags = 0u32;
         // SAFETY: the unit is alive, and the buffers, of `FRAMES` each, outlive the call.
-        unsafe { AudioUnitRender(self.0, &raw mut flags, &time, 0, FRAMES, &raw mut buffers) }
+        unsafe {
+            AudioUnitRender(
+                self.unit,
+                &raw mut flags,
+                &time,
+                0,
+                FRAMES,
+                &raw mut buffers,
+            )
+        }
     }
 }
 
@@ -263,8 +281,8 @@ impl Drop for Unit {
     fn drop(&mut self) {
         // SAFETY: the unit is alive and dropped once; uninitializing an uninitialized unit does nothing.
         unsafe {
-            AudioUnitUninitialize(self.0);
-            AudioComponentInstanceDispose(self.0);
+            AudioUnitUninitialize(self.unit);
+            AudioComponentInstanceDispose(self.unit);
         }
     }
 }

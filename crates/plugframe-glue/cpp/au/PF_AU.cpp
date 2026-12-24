@@ -14,8 +14,9 @@
 //   process in place.
 // - A plugin with a key input has another input element, Sidechain, mono, stereo or one of the layouts of the plugin's
 //   pairs: an effect's second, an instrument's only. Each render pulls it before the main input and hands the plugin
-//   the key; an element the host feeds nothing gives no key. The key's element is stereo until the host sets it. The
-//   channel configurations a unit reports give input element 0's channels, which hosts and auval read as the input's:
+//   the key; an element the host feeds nothing gives no key, nor does one Logic Pro feeds the main input's audio, as it
+//   does while its Side Chain menu has None. The key's element is stereo until the host sets it. The channel
+//   configurations a unit reports give input element 0's channels, which hosts and auval read as the input's:
 //   an instrument with a key reports each of the key's layouts with each output layout, as it initializes with any
 //   of them, one without a key its first auxiliary input's layout, and one without either no input.
 // - Each auxiliary input of the plugin is an input element after the key's, or after the main input's, and each
@@ -301,6 +302,12 @@ std::string Utf8(CFStringRef text)
 	if (!CFStringGetCString(text, utf8.data(), size, kCFStringEncodingUTF8))
 		return {};
 	return utf8.data();
+}
+
+/// Whether the host of the bundle identifier name is Logic Pro, whatever its version.
+bool IsLogic(const std::string& name)
+{
+	return name.rfind("com.apple.logic", 0) == 0;
 }
 
 /// `version`, a host's, as its numbers joined by dots: "13.0.1" for Logic's 0x13018000. Its first number is two
@@ -925,7 +932,9 @@ public:
 			AUHostIdentifier identifier{};
 			std::memcpy(&identifier, inData, sizeof(identifier));
 			const std::string version = VersionText(identifier.hostVersion);
-			plugframe_set_host(mPlugin, identifier.hostName ? Utf8(identifier.hostName).c_str() : nullptr, version.c_str(),
+			const std::string name = identifier.hostName ? Utf8(identifier.hostName) : std::string();
+			mInLogic.store(IsLogic(name), std::memory_order_relaxed);
+			plugframe_set_host(mPlugin, identifier.hostName ? name.c_str() : nullptr, version.c_str(),
 			                   pthread_main_np() != 0);
 			return noErr;
 		}
@@ -1230,6 +1239,28 @@ protected:
 				mKeyChannels = channels;
 			}
 		}
+	}
+
+	/// Gives no key for the block where Logic Pro fed the key's element the main input, input, of nFrames frames yet to be
+	/// processed: its callback, its flags and the element's properties are the same with None in the Side Chain menu as
+	/// with a track, so only the audio tells. A block of silence on both says neither, and goes on as the last that did.
+	/// A track that plays the very samples of the input is no key either; the menu leaves out the plugin's own.
+	void DropInputAsKey(const AudioBufferList& input, UInt32 nFrames) AUSDK_RTSAFE
+	{
+		if (!mInLogic.load(std::memory_order_relaxed) || input.mNumberBuffers < mKeyChannels)
+			return;
+		bool same = true;
+		bool silent = true;
+		for (UInt32 channel = 0; same && channel < mKeyChannels; channel++)
+		{
+			const auto* const key = mKeyCopy[channel].data();
+			same = std::memcmp(key, input.mBuffers[channel].mData, nFrames * sizeof(float)) == 0;
+			silent = silent && std::all_of(key, key + nFrames, [](float sample) { return sample == 0.0F; });
+		}
+		if (!same || !silent)
+			mInputIsKey = same;
+		if (mInputIsKey)
+			mKeyChannels = 0;
 	}
 
 	/// Processes a block of frames frames: the inputs, of input channels, in plugframe's order, and the outputs, of
@@ -1863,6 +1894,9 @@ private:
 	UInt32 mKeyLayoutChannels{ 0 };
 	/// The key as the host gave it in this render, in its element's order, held in buffers of the slice's most frames.
 	std::array<std::vector<float>, cPF_MaxChannels> mKeyCopy;
+	/// Logic Pro feeds the key's element the main input, as the last block that sounded had it; so from the start, as its
+	/// Side Chain menu has None then.
+	bool mInputIsKey{ true };
 	/// The key the render pulled, for the block it processes: its channels in plugframe's order, none where the host
 	/// feeds no key.
 	std::array<const float*, cPF_MaxChannels> mKey{};
@@ -1888,6 +1922,8 @@ private:
 	bool mOffline{ false };
 	/// The host bypasses the unit.
 	std::atomic<bool> mBypassed{ false };
+	/// The host is Logic Pro.
+	std::atomic<bool> mInLogic{ false };
 	/// The plugin sends notes and MIDI: the unit has a MIDI output.
 	bool mSendsMIDI{ false };
 	/// The plugin takes notes and MIDI.
@@ -1968,6 +2004,8 @@ public:
 			inputs[channel] = static_cast<const float*>(inBuffer.mBuffers[this->mInputLayout.order[channel]].mData);
 		for (UInt32 channel = 0; channel < outputChannels; channel++)
 			outputs[channel] = static_cast<float*>(outBuffer.mBuffers[this->mOutputLayout.order[channel]].mData);
+		// Before the output, which may be in the input's buffers, is written.
+		this->DropInputAsKey(inBuffer, inFramesToProcess);
 		this->Process(inputs.data(), inputChannels, outputs.data(), outputChannels, inFramesToProcess);
 		return noErr;
 	}

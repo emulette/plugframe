@@ -84,9 +84,12 @@ Every host:
   gain, as for its automation, at the pointer, and leaves the gain as it was, in a VST3 host that has one, as Cubase and
   REAPER do. Nothing opens between the controls.
 - Key: route a track to the probe's sidechain (REAPER: the key's pins, after as many as the track has channels, 3 and 4
-  on a stereo track; Logic: the Side Chain menu; Pro Tools: the key input, mono) and set Key to Listen: the output is
-  that track, delayed by the lookahead, and the panel shows "Key: mono" or "Key: stereo"; with no key routed Listen is
-  silent, and the panel shows "Key: none" where the host gives no key, or the key's layout where it gives silence.
+  on a stereo track; Pro Tools: the key input, mono) and set Key to Listen: the output is that track, delayed by the
+  lookahead, and the panel shows "Key: mono" or "Key: stereo"; with no key routed Listen is silent, and the panel shows
+  "Key: none" where the host gives no key, or the key's layout where it gives silence. Logic 13 shows the probe no Side
+  Chain menu, but does the ducker example, with a key and no Return: on a track that sounds, None shows "Key: none" and
+  leaves the level, a track that sounds ducks it as the project plays, and a silent one shows "Key: 2 channels" and
+  leaves it.
 - Send and Return: route the probe's Send to another track (REAPER: the output pins after the main ones; Pro Tools: the
   track's input menu, under plug-in): that track plays the probe's input, at its level before the gain, where the host
   gives no Return, and is silent where the host gives Return silent with nothing routed to it. Route a third track to

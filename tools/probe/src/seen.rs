@@ -96,6 +96,8 @@ pub struct SeenRecord {
     pub offline_edit: bool,
     /// The host the format last told.
     pub host: Option<Host>,
+    /// The channels of the last block's key; `None` for no key.
+    pub key_channels: Option<u32>,
 }
 
 /// `mode` as a byte: 1 for real time, 2 for prefetch, 3 for offline; 0 before a processor was made, and for a mode the
@@ -213,6 +215,7 @@ impl SeenRecord {
                 Some(host)
             }
         };
+        let key_channels = u32::from_le_bytes(reader.array()?);
         Some(Self {
             mode,
             playing,
@@ -221,6 +224,7 @@ impl SeenRecord {
             track,
             offline_edit,
             host,
+            key_channels: (key_channels > 0).then_some(key_channels),
         })
     }
 }
@@ -462,6 +466,7 @@ impl Seen {
                 write_text(&mut bytes, host.version.as_deref());
             }
         }
+        bytes.extend_from_slice(&self.key_channels().unwrap_or(0).to_le_bytes());
         bytes
     }
 

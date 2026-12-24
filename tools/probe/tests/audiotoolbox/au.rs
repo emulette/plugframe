@@ -1,5 +1,6 @@
 //! AudioToolbox's C interface, as much of it as the tests use, and the tests.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::process::ExitCode;
 use std::sync::Mutex;
@@ -9,14 +10,14 @@ use std::time::Duration;
 
 use plugframe::Plugin;
 use plugframe_probe::{
-    ECHO, LOOKAHEAD, LOOKAHEAD_SAMPLES, Probe, SEEN_MARK, echo_samples, seen_in,
+    ECHO, LOOKAHEAD, LOOKAHEAD_SAMPLES, Probe, SEEN_MARK, SeenRecord, echo_samples, seen_in,
 };
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
     self, AudioComponentInstanceDispose, AudioComponentInstanceNew, AudioUnit,
     AudioUnitAddPropertyListener, AudioUnitInitialize, AudioUnitSetProperty, AudioUnitUninitialize,
-    CFStringCreateWithCString, CfStringRef, Component, GLOBAL_SCOPE, OsStatus, Test, UTF8, Unit,
-    pthread_main_np, run_main_until,
+    CFStringCreateWithCString, CfStringRef, Component, GLOBAL_SCOPE, OsStatus, StereoBuffers, Test,
+    UTF8, Unit, pthread_main_np, run_main_until,
 };
 
 const BUNDLE: Bundle = Bundle {
@@ -46,6 +47,8 @@ const OUTPUT_SCOPE: u32 = 2;
 const CLASS_INFO: u32 = 0;
 const CLASS_INFO_FROM_DOCUMENT: u32 = 50;
 const HOST_IDENTIFIER: u32 = 46;
+const SET_RENDER_CALLBACK: u32 = 23;
+const SEEN: &str = "the AU's class info keeps what the probe saw";
 const ELEMENT_NAME: u32 = 30;
 const LATENCY: u32 = 12;
 const TAIL_TIME: u32 = 20;
@@ -492,19 +495,17 @@ struct HostIdentifier {
     version: u32,
 }
 
-fn the_host_s_identifier_reaches_the_plugin_as_its_bundle_identifier_and_dotted_version(
-    component: Component,
-) {
-    let unit = Unit::new(component);
-    let name = cf_string(c"com.apple.logic.pro");
+/// Tells `unit` its host is the one of the bundle identifier `name`, of version 13.0.1.
+fn identify(unit: &Unit, name: &std::ffi::CStr) {
+    let name = cf_string(name);
     // Logic 13.0.1's: 13 in binary-coded decimal, then 0 and 1, then the final stage.
     let identifier = HostIdentifier {
         name,
         version: 0x1301_8000,
     };
     // SAFETY: the unit is alive; the identifier is of the size given and outlives the call; the name is released once,
-    // after its last use, and the class info after the bytes read from it.
-    let seen = unsafe {
+    // after its last use.
+    let status = unsafe {
         let status = AudioUnitSetProperty(
             unit.raw(),
             HOST_IDENTIFIER,
@@ -514,32 +515,129 @@ fn the_host_s_identifier_reaches_the_plugin_as_its_bundle_identifier_and_dotted_
             size_of::<HostIdentifier>() as u32,
         );
         CFRelease(name);
-        assert_eq!(status, 0, "the AU takes the host identifier");
-        let info = class_info(unit.raw(), CLASS_INFO)
-            .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"));
+        status
+    };
+    assert_eq!(status, 0, "the AU takes the host identifier");
+}
+
+/// An `AURenderCallbackStruct`.
+#[repr(C)]
+struct RenderCallback {
+    call: unsafe extern "C" fn(
+        *mut c_void,
+        *mut u32,
+        *const c_void,
+        u32,
+        u32,
+        *mut StereoBuffers,
+    ) -> OsStatus,
+    context: *mut c_void,
+}
+
+/// Feeds the unit the level `context` points to, in every frame of the element's two channels.
+unsafe extern "C" fn feed(
+    context: *mut c_void,
+    _flags: *mut u32,
+    _time: *const c_void,
+    _element: u32,
+    frames: u32,
+    buffers: *mut StereoBuffers,
+) -> OsStatus {
+    // SAFETY: the context is the test's level, which outlives the unit; the list is the element's, of two channels, whose
+    // memory the unit made for its callback holds `frames` frames.
+    unsafe {
+        let level = (*context.cast::<Cell<f32>>()).get();
+        for buffer in &(*buffers).buffers {
+            std::slice::from_raw_parts_mut(buffer.data.cast::<f32>(), frames as usize).fill(level);
+        }
+    }
+    0
+}
+
+/// What the probe saw, as the class info of `unit` keeps it.
+fn seen(unit: &Unit) -> SeenRecord {
+    let info = class_info(unit.raw(), CLASS_INFO)
+        .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"));
+    // SAFETY: the class info is released once, after the bytes read from it.
+    let bytes = unsafe {
         let key = cf_string(c"PlugframeState");
         let data = CFDictionaryGetValue(info, key);
         CFRelease(key);
-        assert!(
-            !data.is_null(),
-            "the AU's class info keeps what the probe saw"
-        );
-        let length = usize::try_from(CFDataGetLength(data))
-            .expect("the AU's class info keeps what the probe saw");
+        assert!(!data.is_null(), "{SEEN}");
+        let length = usize::try_from(CFDataGetLength(data)).expect(SEEN);
         let bytes = std::slice::from_raw_parts(CFDataGetBytePtr(data), length).to_vec();
         CFRelease(info);
-        let mark = bytes
-            .windows(SEEN_MARK.len())
-            .position(|window| window == SEEN_MARK)
-            .expect("the AU's class info keeps what the probe saw");
         bytes
-            .get(mark.saturating_sub(4)..)
-            .and_then(seen_in)
-            .expect("the AU's class info keeps what the probe saw")
     };
-    let host = seen
-        .host
-        .expect("the AU's class info keeps what the probe saw");
+    let mark = bytes
+        .windows(SEEN_MARK.len())
+        .position(|window| window == SEEN_MARK)
+        .expect(SEEN);
+    bytes
+        .get(mark.saturating_sub(4)..)
+        .and_then(seen_in)
+        .expect(SEEN)
+}
+
+/// A block's input level, its key's, and whether the plugin has a key in it.
+type KeyedBlock = (f32, f32, bool);
+
+fn logic_s_input_fed_as_the_key_is_no_key(component: Component) {
+    let cases: [(&std::ffi::CStr, &[KeyedBlock]); 2] = [
+        (
+            c"com.apple.logic.pro",
+            &[
+                (0.5, 0.5, false),
+                (0.0, 0.0, false),
+                (0.5, 0.25, true),
+                (0.0, 0.0, true),
+                (0.5, 0.0, true),
+                (0.5, 0.5, false),
+            ],
+        ),
+        (c"com.cockos.reaper", &[(0.5, 0.5, true)]),
+    ];
+    for (host, blocks) in cases {
+        let levels = [Cell::new(0.0f32), Cell::new(0.0f32)];
+        let unit = Unit::new(component);
+        identify(&unit, host);
+        for (element, level) in (0..).zip(&levels) {
+            let callback = RenderCallback {
+                call: feed,
+                context: std::ptr::from_ref(level).cast_mut().cast(),
+            };
+            // SAFETY: the unit is alive, the callback is of the size given, and the level outlives the unit's renders.
+            let status = unsafe {
+                AudioUnitSetProperty(
+                    unit.raw(),
+                    SET_RENDER_CALLBACK,
+                    INPUT_SCOPE,
+                    element,
+                    (&raw const callback).cast(),
+                    size_of::<RenderCallback>() as u32,
+                )
+            };
+            assert_eq!(status, 0, "the AU takes the callback");
+        }
+        for (block, &(input, key, has_key)) in blocks.iter().enumerate() {
+            levels[0].set(input);
+            levels[1].set(key);
+            assert_eq!(unit.render(), 0, "the AU renders");
+            assert_eq!(
+                seen(&unit).key_channels.is_some(),
+                has_key,
+                "block {block} in {host:?}"
+            );
+        }
+    }
+}
+
+fn the_host_s_identifier_reaches_the_plugin_as_its_bundle_identifier_and_dotted_version(
+    component: Component,
+) {
+    let unit = Unit::new(component);
+    identify(&unit, c"com.apple.logic.pro");
+    let host = seen(&unit).host.expect(SEEN);
     assert_eq!(
         (host.name.as_deref(), host.version.as_deref()),
         (Some("com.apple.logic.pro"), Some("13.0.1"))
@@ -715,6 +813,10 @@ const TESTS: &[Test] = &[
     (
         "the_host_s_identifier_reaches_the_plugin_as_its_bundle_identifier_and_dotted_version",
         the_host_s_identifier_reaches_the_plugin_as_its_bundle_identifier_and_dotted_version,
+    ),
+    (
+        "logic_s_input_fed_as_the_key_is_no_key",
+        logic_s_input_fed_as_the_key_is_no_key,
     ),
     (
         "a_state_s_element_names_keyed_other_than_by_text_are_left_out",
