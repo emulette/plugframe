@@ -15,22 +15,22 @@ use crate::plugin::{PluginError, Role, Setup};
 use crate::preset::{FactoryPresets, Preset, Settings};
 use crate::wrapper::Configured;
 
-/// The host's view the editor opens in: an `NSView` on macOS, an `HWND` on Windows.
+/// The host's view the editor opens in: an `NSView` on macOS, an `HWND` on Windows, an X11 window's ID on Linux.
 #[derive(Debug, Clone, Copy)]
 pub struct ParentWindow(pub(crate) NonNull<c_void>);
 
 impl ParentWindow {
-    /// The view whose handle is `handle`: an `NSView` on macOS, an `HWND` on Windows.
+    /// The view whose handle is `handle`: an `NSView` on macOS, an `HWND` on Windows, an X11 window's ID on Linux.
     ///
     /// # Safety
     ///
-    /// `handle` is a live `NSView` on macOS, or `HWND` on Windows, that outlives the editor opened in it, used on the
-    /// main thread: `Editor::open` hands it to the system as one.
+    /// `handle` is a live `NSView` on macOS, `HWND` on Windows, or X11 window on Linux, that outlives the editor opened
+    /// in it, used on the main thread: `Editor::open` hands it to the system as one.
     pub const unsafe fn new(handle: NonNull<c_void>) -> Self {
         Self(handle)
     }
 
-    /// The view's handle: an `NSView` on macOS, an `HWND` on Windows.
+    /// The view's handle: an `NSView` on macOS, an `HWND` on Windows, an X11 window's ID on Linux.
     pub const fn handle(&self) -> NonNull<c_void> {
         self.0
     }
@@ -64,6 +64,12 @@ pub trait HostEdits {
     /// host takes one by default.
     fn mouse(&self, _index: usize, _phase: MousePhase, _secondary: bool) -> bool {
         false
+    }
+    /// What an editor whose window takes its input on a thread of its own, as on Linux, calls from there to have
+    /// `OpenEditor::take_events` called on the main thread. None by default, as on macOS and Windows, where the system
+    /// calls the editor's window on the main thread itself.
+    fn event_wake(&self) -> Option<Box<dyn Fn() + Send + Sync>> {
+        None
     }
 }
 
@@ -370,6 +376,12 @@ impl EditorContext {
     pub fn offer_mouse(&self, index: impl Into<usize>, phase: MousePhase, secondary: bool) -> bool {
         self.host.mouse(index.into(), phase, secondary)
     }
+
+    /// What has the host's main thread call `OpenEditor::take_events` soon, from any thread, on Linux; none where the
+    /// system calls the editor's window on the main thread itself, and for a context without a host.
+    pub fn event_wake(&self) -> Option<Box<dyn Fn() + Send + Sync>> {
+        self.host.event_wake()
+    }
 }
 
 /// How far a host may resize an editor by its window's edges, in logical pixels. Made with `new` and
@@ -517,6 +529,9 @@ pub trait OpenEditor {
     fn parameter_at(&self, _x: f64, _y: f64) -> Option<usize> {
         None
     }
+    /// Takes what came to the editor's windows since the last call, on the host's main thread, after the editor asked
+    /// for the call through `EditorContext::event_wake`. Nothing by default, for an editor that asks for none.
+    fn take_events(&self) {}
 }
 
 #[cfg(test)]

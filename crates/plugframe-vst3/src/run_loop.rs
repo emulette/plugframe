@@ -1,13 +1,21 @@
-//! The timer that takes the plugin's notices on Linux, which has no system event loop to add one to: the host runs a
-//! loop of its own, `IRunLoop`, which plugins register timers with. The SDK has a host give it through the context it
-//! sets on the factory, and a host may give it through the one it initializes an instance with too.
+//! What has the host's UI thread call the plugin on Linux, which has no system event loop to do so: the host runs a loop
+//! of its own, `IRunLoop`, which plugins register timers and descriptors with. A timer takes the plugin's notices, and a
+//! descriptor, which another thread writes to, has the open editor take what came to its windows. The SDK has a host give it through the context it
+//! sets on the factory, and a host may give it through the one it initializes an instance with, and through the frame it
+//! gives the editor's view, too.
 
 use std::cell::Cell;
+use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use plugframe::panics;
 use vst3::Steinberg::Linux::{
-    IRunLoop, IRunLoopTrait, ITimerHandler, ITimerHandlerTrait, TimerInterval,
+    FileDescriptor, IEventHandler, IEventHandlerTrait, IRunLoop, IRunLoopTrait, ITimerHandler,
+    ITimerHandlerTrait, TimerInterval,
 };
 use vst3::Steinberg::{FUnknown, kResultOk};
 use vst3::{Class, ComPtr, ComRef, ComWrapper};
@@ -76,17 +84,106 @@ impl ITimerHandlerTrait for Ticking {
     }
 }
 
+/// Asks for a call on the host's UI thread, from any thread.
+struct Bell {
+    ringing: UnixStream,
+    /// It rang, and the call has not come yet.
+    rang: AtomicBool,
+}
+
+impl Bell {
+    fn ring(&self) {
+        // One byte at a time is in the stream, which never fills.
+        if !self.rang.swap(true, Ordering::SeqCst)
+            && let Err(error) = (&self.ringing).write_all(&[1])
+        {
+            self.rang.store(false, Ordering::SeqCst);
+            log::warn!("the editor could not ask for the host's UI thread: {error}");
+        }
+    }
+}
+
+/// Calls from the host's run loop on its UI thread that any thread asks for, until it is dropped.
+pub(crate) struct Calls {
+    run_loop: ComPtr<IRunLoop>,
+    handler: ComPtr<IEventHandler>,
+    bell: Arc<Bell>,
+}
+
+impl Calls {
+    /// Has `call` called on the host's UI thread soon after each asking; `None` where the run loop takes no descriptor.
+    pub(crate) fn start(run_loop: ComPtr<IRunLoop>, call: Box<dyn Fn()>) -> Option<Self> {
+        let (ringing, heard) = UnixStream::pair().ok()?;
+        ringing.set_nonblocking(true).ok()?;
+        heard.set_nonblocking(true).ok()?;
+        let descriptor = heard.as_raw_fd();
+        let bell = Arc::new(Bell {
+            ringing,
+            rang: AtomicBool::new(false),
+        });
+        let handler = ComWrapper::new(Answering {
+            heard,
+            bell: Arc::clone(&bell),
+            call,
+        })
+        .to_com_ptr::<IEventHandler>()
+        .expect("the class implements the interface it is cast to");
+        // SAFETY: the run loop and the handler are alive for the call, and the run loop takes a reference of its own; the
+        // handler keeps the descriptor open.
+        let registered = unsafe { run_loop.registerEventHandler(handler.as_ptr(), descriptor) };
+        (registered == kResultOk).then_some(Self {
+            run_loop,
+            handler,
+            bell,
+        })
+    }
+
+    /// Asks for a call, from any thread; nothing once the calls ended.
+    pub(crate) fn asking(&self) -> impl Fn() + Send + Sync + 'static {
+        let bell = Arc::clone(&self.bell);
+        move || bell.ring()
+    }
+}
+
+impl Drop for Calls {
+    fn drop(&mut self) {
+        // SAFETY: the run loop and the handler are alive while the calls hold them.
+        unsafe { self.run_loop.unregisterEventHandler(self.handler.as_ptr()) };
+    }
+}
+
+/// The callback with the descriptor the run loop watches.
+struct Answering {
+    heard: UnixStream,
+    bell: Arc<Bell>,
+    call: Box<dyn Fn()>,
+}
+
+impl Class for Answering {
+    type Interfaces = (IEventHandler,);
+}
+
+impl IEventHandlerTrait for Answering {
+    unsafe fn onFDIsSet(&self, _fd: FileDescriptor) {
+        panics::caught((), || {
+            // Nothing to read is a call the run loop made of its own.
+            let _ = (&self.heard).read(&mut [0]);
+            // Before the call, so that what comes during it rings again.
+            self.bell.rang.store(false, Ordering::SeqCst);
+            (self.call)();
+        });
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::RefCell;
+    use std::os::fd::BorrowedFd;
     use std::ptr;
     use std::rc::Rc;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     use plugframe::wrapper::NOTICE_PERIOD;
     use plugframe::{HostNotifier, Notice, Parameters, Plugin, PluginError, Setup};
-    use vst3::Steinberg::Linux::{FileDescriptor, IEventHandler};
     use vst3::Steinberg::Vst::{
         IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
         IEditController, IEditControllerTrait, ParamID, ParamValue,
@@ -134,13 +231,44 @@ mod tests {
         const SUBCATEGORIES: &'static str = "Fx";
     }
 
-    /// A host's context with a run loop, whose timers fire as the test has them.
+    /// A host's context with a run loop, whose timers fire, and whose descriptors are looked at, as the test has them.
     #[derive(Default)]
-    struct Looping(RefCell<Vec<(ComPtr<ITimerHandler>, TimerInterval)>>);
+    pub(crate) struct Looping {
+        timers: RefCell<Vec<(ComPtr<ITimerHandler>, TimerInterval)>>,
+        descriptors: RefCell<Vec<(ComPtr<IEventHandler>, FileDescriptor)>>,
+    }
 
     impl Looping {
+        /// The run loop, as a host gives it.
+        pub(crate) fn given() -> (ComWrapper<Self>, ComPtr<IRunLoop>) {
+            let looping = ComWrapper::new(Self::default());
+            let run_loop = looping
+                .to_com_ptr::<IRunLoop>()
+                .expect("the class implements the interface it is cast to");
+            (looping, run_loop)
+        }
+
+        /// Calls the handlers of the descriptors there is something to read from; how many it called.
+        pub(crate) fn answer(&self) -> usize {
+            let descriptors = self.descriptors.borrow().clone();
+            let ready = descriptors.into_iter().filter(|&(_, descriptor)| {
+                // SAFETY: the handler, which the clone holds, keeps the descriptor open.
+                let descriptor = unsafe { BorrowedFd::borrow_raw(descriptor) };
+                let mut stream = UnixStream::from(
+                    descriptor
+                        .try_clone_to_owned()
+                        .expect("the test has descriptors to spare"),
+                );
+                stream.read(&mut [0]).is_ok_and(|read| read > 0)
+            });
+            ready
+                // SAFETY: the clone holds the handler for the call.
+                .map(|(handler, descriptor)| unsafe { handler.onFDIsSet(descriptor) })
+                .count()
+        }
+
         fn fire(&self) {
-            let timers = self.0.borrow().clone();
+            let timers = self.timers.borrow().clone();
             for (handler, _) in timers {
                 // SAFETY: the clone holds the handler for the call.
                 unsafe { handler.onTimer() };
@@ -148,7 +276,11 @@ mod tests {
         }
 
         fn periods(&self) -> Vec<TimerInterval> {
-            self.0.borrow().iter().map(|&(_, period)| period).collect()
+            self.timers
+                .borrow()
+                .iter()
+                .map(|&(_, period)| period)
+                .collect()
         }
     }
 
@@ -159,14 +291,24 @@ mod tests {
     impl IRunLoopTrait for Looping {
         unsafe fn registerEventHandler(
             &self,
-            _handler: *mut IEventHandler,
-            _fd: FileDescriptor,
+            handler: *mut IEventHandler,
+            fd: FileDescriptor,
         ) -> tresult {
-            kNotImplemented
+            // SAFETY: the plugin passes its live handler.
+            let Some(handler) = (unsafe { ComRef::from_raw(handler) }) else {
+                return kInvalidArgument;
+            };
+            self.descriptors
+                .borrow_mut()
+                .push((handler.to_com_ptr(), fd));
+            kResultOk
         }
 
-        unsafe fn unregisterEventHandler(&self, _handler: *mut IEventHandler) -> tresult {
-            kNotImplemented
+        unsafe fn unregisterEventHandler(&self, handler: *mut IEventHandler) -> tresult {
+            self.descriptors
+                .borrow_mut()
+                .retain(|(known, _)| known.as_ptr() != handler);
+            kResultOk
         }
 
         unsafe fn registerTimer(
@@ -178,14 +320,14 @@ mod tests {
             let Some(handler) = (unsafe { ComRef::from_raw(handler) }) else {
                 return kInvalidArgument;
             };
-            self.0
+            self.timers
                 .borrow_mut()
                 .push((handler.to_com_ptr(), milliseconds));
             kResultOk
         }
 
         unsafe fn unregisterTimer(&self, handler: *mut ITimerHandler) -> tresult {
-            self.0
+            self.timers
                 .borrow_mut()
                 .retain(|(known, _)| known.as_ptr() != handler);
             kResultOk
@@ -295,10 +437,7 @@ mod tests {
 
     #[test]
     fn a_tick_within_a_tick_is_skipped() {
-        let looping = ComWrapper::new(Looping::default());
-        let run_loop = looping
-            .to_com_ptr::<IRunLoop>()
-            .expect("the class implements the interface it is cast to");
+        let (looping, run_loop) = Looping::given();
         let ticks = Rc::new(Cell::new(0));
         let timer = Timer::start(
             run_loop,
@@ -321,5 +460,36 @@ mod tests {
         drop(timer);
         looping.fire();
         assert_eq!(ticks.get(), 2, "no tick after the drop");
+    }
+
+    #[test]
+    fn a_call_asked_for_on_any_thread_comes_once_on_the_run_loop_s() {
+        let (looping, run_loop) = Looping::given();
+        let called = Rc::new(Cell::new(0));
+        let calls = Calls::start(
+            run_loop,
+            Box::new({
+                let called = Rc::clone(&called);
+                move || called.set(called.get() + 1)
+            }),
+        )
+        .expect("the run loop takes a descriptor");
+        assert_eq!(looping.answer(), 0, "nothing asked");
+        let asking = Arc::new(calls.asking());
+        let ask = || {
+            let asking = Arc::clone(&asking);
+            std::thread::spawn(move || asking())
+                .join()
+                .expect("the thread asks alone");
+        };
+        ask();
+        ask();
+        assert_eq!((looping.answer(), called.get()), (1, 1));
+        assert_eq!(looping.answer(), 0);
+        ask();
+        assert_eq!((looping.answer(), called.get()), (1, 2));
+        drop(calls);
+        ask();
+        assert_eq!(looping.answer(), 0, "no call after the drop");
     }
 }

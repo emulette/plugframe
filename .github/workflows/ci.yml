@@ -53,7 +53,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             pkg-config libasound2-dev libfontconfig1 libfreetype6 \
-            libx11-6 libxcursor1 libxext6 libxinerama1 libxrandr2 xvfb xauth
+            libx11-6 libxcursor1 libxext6 libxinerama1 libxrandr2 xvfb xauth \
+            libegl1 libgl1 libgl1-mesa-dri libx11-xcb1 libxkbcommon-x11-0
       - name: Install the pinned toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

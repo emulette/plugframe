@@ -1,6 +1,6 @@
 [package]
 name = "plugframe-ui"
-description = "Editor windows for plugframe plugins: egui drawn by Metal and Direct3D 11, with system menus and dialogs"
+description = "Editor windows for plugframe plugins: egui drawn by Metal, Direct3D 11 and OpenGL, with system menus and dialogs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -134,6 +134,27 @@ objc2-metal = { version = "0.3.2", default-features = false, features = [
     "MTLTexture",
     "MTLTypes",
 ] }
+
+# X11 and OpenGL, for the editor on Linux, and D-Bus, for the desktop's dialogs, its input method and its screen reader.
+[target.'cfg(target_os = "linux")'.dependencies]
+accesskit_unix = "0.24.2"
+arboard = { version = "3.7.0", default-features = false }
+baseview = { version = "0.4.2", features = ["opengl"] }
+egui_glow = "0.38.0"
+libc = "0.2.186"
+percent-encoding = "2.3.2"
+x11rb = { version = "0.13.2", default-features = false, features = [
+    "randr",
+    "resource_manager",
+] }
+zbus = { version = "5.19.0", default-features = false, features = [
+    "async-io",
+    "blocking-api",
+] }
+
+# The keys and the pointer the tests work the editor with.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { version = "0.13.2", default-features = false, features = ["xtest"] }
 
 # Win32 and Direct3D 11, for the editor on Windows.
 [target.'cfg(windows)'.dependencies]

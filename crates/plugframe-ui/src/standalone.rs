@@ -7,11 +7,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use baseview::WindowSettings;
-use baseview::host::Host;
 use egui::Vec2;
 use plugframe::{EditorContext, NoHost, Parameters, PluginError};
 
 use crate::window::{self, Besides, Content, Kind};
+use crate::windowing::Host;
 
 /// How the editor's window of its own opens: its title, the least size it takes, whether the user may resize it, and
 /// the parameters its editor reads and changes.

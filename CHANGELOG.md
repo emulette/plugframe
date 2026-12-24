@@ -7,6 +7,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- VST3 and CLAP: a plugin's editor opens on Linux, in the host's X11 window, which a Wayland desktop shows through XWayland: plugframe-ui draws it with OpenGL, takes Korean and other input methods through IBus or Fcitx, and opens its menus, popups and windows, the desktop's file dialogs through `xdg-desktop-portal`, and an app's window of its own with `EguiEditor::run`; screen readers read it over AT-SPI.
+- A toolkit whose windows have threads of their own on Linux asks for the host's main thread with `EditorContext::event_wake`, and takes its events there in `OpenEditor::take_events`.
+
 ## [0.3.7] - 2026-12-22
 
 ### Added

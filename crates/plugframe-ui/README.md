@@ -1,7 +1,7 @@
 # plugframe-ui
 
-[egui](https://github.com/emilk/egui) editors for [plugframe](https://github.com/emulette/plugframe/blob/v0.3.7/README.md) plugins, drawn with Metal on macOS and
-Direct3D 11 on Windows, in a host's window or in an app window of their own.
+[egui](https://github.com/emilk/egui) editors for [plugframe](https://github.com/emulette/plugframe/blob/v0.3.7/README.md) plugins, drawn with Metal on macOS,
+Direct3D 11 on Windows and OpenGL on Linux, in a host's window or in an app window of their own.
 
 A plugin returns an editor from `Plugin::editor`; its update lays out each frame with egui, which is egui itself, not a
 wrapper:

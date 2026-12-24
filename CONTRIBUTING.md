@@ -9,8 +9,8 @@ public API or a change in behavior in an issue before writing the code, and repo
 
 - The toolchain in `rust-toolchain.toml`, with rustfmt and Clippy, `cargo-deny` 0.20.2 and Python 3.11.4 or later.
 - macOS on Apple Silicon: Xcode and CMake. Windows x64: the MSVC Rust toolchain, Visual Studio's C++ tools, CMake and
-  PowerShell 7. Linux x86_64: a C++ compiler, CMake, Make, unzip, pkg-config and the ALSA headers (`libasound2-dev` on
-  Debian and Ubuntu).
+  PowerShell 7. Linux x86_64: a C++ compiler, CMake, Make, unzip, pkg-config, the ALSA headers (`libasound2-dev` on
+  Debian and Ubuntu), OpenGL and EGL, and `xvfb-run`.
 - For the AAX builds, the AAX SDK from Avid, named by `AAX_SDK_DIR`. Without it the verify scripts leave them out.
 
 ## Checking a change
@@ -21,14 +21,15 @@ run the format validators on the probes' bundles, check that a probe's binaries 
 then run every test and Clippy. The macOS script also builds and validates Audio Units, runs `plughost check` on the
 examples' bundles that no test of their own loads and on Gain's release build, checks that the binaries hold no path of
 this machine, and runs rustfmt, rustdoc and cargo-deny's license, ban and source checks. The Linux script does the same but for the Audio
-Units and the AAX, which are not built there, and skips the tests of the editor, which Linux has none of. CI also checks the workspace
+Units and the AAX, which are not built there. Its tests open the editor on an X11 display and work its pointer and keys, so give it a
+display of its own, as below; run alone, they also need `DBUS_SESSION_BUS_ADDRESS=disabled:`, away from your input method. CI also checks the workspace
 with the minimum supported Rust version, the `rust-version` of `Cargo.toml`:
 `cargo +<rust-version> check --workspace --all-targets --all-features --locked`.
 
 ```sh
 scripts/verify-macos.sh                              # macOS
 pwsh -NoProfile -File scripts/verify-windows.ps1     # Windows
-scripts/verify-linux.sh                              # Linux
+xvfb-run --auto-servernum scripts/verify-linux.sh    # Linux
 ```
 
 While you work, run the narrowest test first, for example `cargo test -p plugframe --test <name>`, or one bundle test

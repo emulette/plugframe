@@ -79,7 +79,7 @@ pub(crate) fn typed(modifiers: &Modifiers) -> Typed {
 }
 
 /// A key with Ctrl is a shortcut, unless with Alt too: Windows sends AltGr, which types characters on many keyboards,
-/// as Ctrl and Alt. Linux, whose editor opens no window, takes the same rule.
+/// as Ctrl and Alt, and Linux takes the same rule.
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn typed(modifiers: &Modifiers) -> Typed {
     if modifiers.ctrl && !modifiers.alt {

@@ -24,7 +24,8 @@ deny = [
     { crate = "clack-extensions", wrappers = ["plugframe-clap"] },
     { crate = "clack-plugin", wrappers = ["clack-extensions", "plugframe-clap"] },
     { crate = "clap-sys", wrappers = ["clack-common", "clack-extensions", "clack-plugin", "plugframe-clap"] },
-    { crate = "egui", wrappers = ["plugframe-ui"] },
+    { crate = "egui", wrappers = ["egui_glow", "plugframe-ui"] },
+    { crate = "egui_glow", wrappers = ["plugframe-ui"] },
     { crate = "vst3", wrappers = ["plugframe-vst3"] },
 ]
 skip = []
@@ -53,3 +54,13 @@ unknown-git = "deny"
 [[licenses.exceptions]]
 crate = "epaint_default_fonts"
 allow = ["OFL-1.1", "Ubuntu-font-1.0"]
+
+# The Boost Software License 1.0 is permissive, and asks a binary for no notice. arboard, the clipboard on Linux, names
+# these two for Windows, where the editor does not use arboard: no build holds them.
+[[licenses.exceptions]]
+crate = "clipboard-win"
+allow = ["BSL-1.0"]
+
+[[licenses.exceptions]]
+crate = "error-code"
+allow = ["BSL-1.0"]

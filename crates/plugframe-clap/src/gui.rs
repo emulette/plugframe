@@ -1,10 +1,11 @@
-//! The plugin's editor, embedded in the host's window: a Win32 window on Windows, a Cocoa view on macOS. The editor
+//! The plugin's editor, embedded in the host's window: a Win32 window on Windows, a Cocoa view on macOS, an X11 window
+//! on Linux. The editor
 //! sizes itself: it starts at its own size, and when it asks for another, the host is asked to resize, and may answer
 //! by setting the size. Its edits reach the host as events, and a change to a parameter that changes the latency asks
 //! the host to restart the plugin while it is active and its latency changed.
 //!
 //! Sizes are in the host's units: points on macOS, which are the editor's logical pixels, and physical pixels on
-//! Windows, where the host tells the editor its scale; the editor draws at it and gives the host its size in pixels at
+//! Windows and Linux, where the host tells the editor its scale; the editor draws at it and gives the host its size in pixels at
 //! that scale.
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -25,6 +26,8 @@ use plugframe::{HostEdits, OpenEditor, Parameters, ParentWindow, ResizeLimits};
 use crate::ClapPlugin;
 use crate::edits::{Edits, Queued};
 use crate::errors;
+#[cfg(target_os = "linux")]
+use crate::notices::Waking;
 use crate::plugin::MainThread;
 
 /// The kind of window the editor opens in.
@@ -32,15 +35,28 @@ use crate::plugin::MainThread;
 const API: GuiApiType<'static> = GuiApiType::COCOA;
 #[cfg(windows)]
 const API: GuiApiType<'static> = GuiApiType::WIN32;
+#[cfg(target_os = "linux")]
+const API: GuiApiType<'static> = GuiApiType::X11;
 
 /// The plugin's editor, made once for the instance, and the window it is open in.
 #[derive(Default)]
 pub(crate) struct Gui {
     /// Made as the host first asks about the editor.
     editor: OnceCell<Option<KeptEditor>>,
-    open: RefCell<Option<Box<dyn OpenEditor>>>,
+    /// Shared with the call that has it take its events, within which the host may close it.
+    open: RefCell<Option<Rc<dyn OpenEditor>>>,
     /// The size the host has, or is asked for, and the scale it gave; shared with the editor's requests.
     sizing: Rc<Sizing>,
+}
+
+impl Gui {
+    /// Has the open editor take what came to its windows.
+    pub(crate) fn take_events(&self) {
+        let open = self.open.borrow().clone();
+        if let Some(open) = open {
+            open.take_events();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -128,7 +144,7 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
     fn set_scale(&self, scale: f64) -> Result<(), PluginError> {
         if API.uses_logical_size() || !scale.is_finite() || scale <= 0.0 {
             return Err(PluginError::Message(
-                "the editor takes a scale only on Windows, a positive one",
+                "the editor takes a scale only on Windows and Linux, a positive one",
             ));
         }
         let sizing = &self.gui.sizing;
@@ -196,6 +212,7 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
         if parent.api_type() != API {
             return Err(PluginError::Message(errors::GUI_API));
         }
+        // An X11 window's ID, which is as large as a pointer, comes as one too.
         let parent =
             NonNull::new(parent.as_generic_ptr()).ok_or(PluginError::Message(errors::GUI_API))?;
         let host = Rc::new(GuiHost {
@@ -207,6 +224,8 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
             // main-thread part is dropped: before the host it names is released.
             host: unsafe { self.host.shared().with_arbitrary_lifetime() },
             sizing: Rc::clone(&self.gui.sizing),
+            #[cfg(target_os = "linux")]
+            waking: Arc::clone(&self.shared.waking),
         });
         let context = self.shared.instance.editor_context(host);
         let scale = self.gui.sizing.scale.get();
@@ -217,7 +236,7 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
         // it, on the main thread, where the host sets the parent.
         let parent = unsafe { ParentWindow::new(parent) };
         let open = editor.open(parent, scale, context).map_err(failed)?;
-        *self.gui.open.borrow_mut() = Some(open);
+        *self.gui.open.borrow_mut() = Some(Rc::from(open));
         Ok(())
     }
 
@@ -249,6 +268,8 @@ struct GuiHost {
     params: Option<HostParams>,
     host: HostSharedHandle<'static>,
     sizing: Rc<Sizing>,
+    #[cfg(target_os = "linux")]
+    waking: Arc<Waking>,
 }
 
 impl GuiHost {
@@ -295,6 +316,12 @@ impl HostEdits for GuiHost {
         if let Some(gui) = &self.gui {
             gui.resize_hints_changed(&self.host);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn event_wake(&self) -> Option<Box<dyn Fn() + Send + Sync>> {
+        let waking = Arc::clone(&self.waking);
+        Some(Box::new(move || waking.wake()))
     }
 }
 

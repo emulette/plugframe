@@ -14,7 +14,6 @@ use clack_extensions::ambisonic::PluginAmbisonic;
 use clack_extensions::audio_ports::PluginAudioPorts;
 use clack_extensions::audio_ports_activation::PluginAudioPortsActivation;
 use clack_extensions::configurable_audio_ports::PluginConfigurableAudioPorts;
-#[cfg(not(target_os = "linux"))]
 use clack_extensions::gui::PluginGui;
 use clack_extensions::latency::{HostLatency, PluginLatency, PluginLatencyImpl};
 use clack_extensions::note_ports::PluginNotePorts;
@@ -38,7 +37,6 @@ use plugframe::{Host, Layout, Notice, ProcessMode, logging, panics};
 
 use crate::ClapPlugin;
 use crate::edits::{Edits, Queued};
-#[cfg(not(target_os = "linux"))]
 use crate::gui::Gui;
 use crate::notices::Waking;
 use crate::ports;
@@ -63,11 +61,10 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
             .register::<PluginRender>()
             .register::<PluginLatency>()
             .register::<PluginTail>()
+            .register::<PluginGui>()
             .register::<PluginPresetLoad>()
             .register::<PluginSurround>()
             .register::<PluginAmbisonic>();
-        #[cfg(not(target_os = "linux"))]
-        builder.register::<PluginGui>();
         if ports::Ports::of::<P>().configurable() {
             builder.register::<PluginConfigurableAudioPorts>();
         }
@@ -169,7 +166,6 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             params,
             state,
             track_info,
-            #[cfg(not(target_os = "linux"))]
             gui: Gui::default(),
         };
         let info = host.info();
@@ -267,7 +263,6 @@ pub struct MainThread<'a, P: ClapPlugin> {
     /// The host's track-info extension, which tells the track the plugin is on.
     pub(crate) track_info: Option<HostTrackInfo>,
     /// The editor while the host shows it; it closes when dropped, at the latest with this part.
-    #[cfg(not(target_os = "linux"))]
     pub(crate) gui: Gui,
 }
 
@@ -275,8 +270,10 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
     /// The host's call on its main thread, which a notice of the plugin's, an edit through its `ParameterEdits` or a
     /// change of a parameter that changes the latency asked for: the plugin's edits are queued for the host, as the
     /// editor's are, an active plugin whose latency changed asks to be restarted, the host marks a changed state as
-    /// not saved, and rescans the parameters' info for new names.
+    /// not saved, and rescans the parameters' info for new names. On Linux the open editor asks for it too, and takes
+    /// what came to its windows.
     fn on_main_thread(&self) {
+        self.gui.take_events();
         let notices = self.shared.instance.take_notices();
         if self.shared.edits.room_to_tell() {
             self.shared.instance.take_edits(&Queued {

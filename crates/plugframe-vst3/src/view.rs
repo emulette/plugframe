@@ -1,10 +1,13 @@
-//! The editor view: the host's view, an `NSView` on macOS and an `HWND` on Windows, gets the plugin's editor. The
+//! The editor view: the host's view, an `NSView` on macOS, an `HWND` on Windows and an X11 window on Linux, gets the plugin's editor. The
 //! editor sizes itself: the view starts at the editor's size, and when the editor asks for another, the view asks the
 //! host's frame to resize, and the host answers with `onSize`. The editor's edits go to the host through its handler.
 //!
 //! The host gives sizes in its own units: points on macOS, which are the editor's logical pixels, and physical pixels
-//! on Windows. A Windows host that follows each monitor's DPI tells the view its scale with `setContentScaleFactor`;
+//! on Windows and Linux. A host there that follows the screen's DPI tells the view its scale with `setContentScaleFactor`;
 //! the view passes it to the editor, which draws at it, and gives the host its size in pixels at that scale.
+//!
+//! On Linux the editor's windows take their input on threads of their own, and the host's run loop has the UI thread
+//! hand it to the editor: from the frame the host gives the view, as the SDK has it, or from its contexts.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_void};
@@ -14,12 +17,14 @@ use std::sync::Arc;
 
 use plugframe::wrapper::KeptEditor;
 use plugframe::{HostEdits, OpenEditor, ParentWindow, Preset, panics};
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 use vst3::Steinberg::IPlugViewContentScaleSupport;
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 use vst3::Steinberg::IPlugViewContentScaleSupport_::ScaleFactor;
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 use vst3::Steinberg::IPlugViewContentScaleSupportTrait;
+#[cfg(target_os = "linux")]
+use vst3::Steinberg::Linux::IRunLoop;
 use vst3::Steinberg::Vst::{
     IComponentHandler3, IComponentHandler3Trait, IContextMenuTrait, IParameterFinder,
     IParameterFinderTrait, ParamID,
@@ -28,6 +33,8 @@ use vst3::Steinberg::Vst::{
 use vst3::Steinberg::kPlatformTypeHWND;
 #[cfg(target_os = "macos")]
 use vst3::Steinberg::kPlatformTypeNSView;
+#[cfg(target_os = "linux")]
+use vst3::Steinberg::kPlatformTypeX11EmbedWindowID;
 use vst3::Steinberg::{
     FIDString, IPlugFrame, IPlugFrameTrait, IPlugView, IPlugViewTrait, TBool, ViewRect, char16,
     int16, kInternalError, kInvalidArgument, kResultFalse, kResultOk, kResultTrue, tresult,
@@ -36,12 +43,16 @@ use vst3::{Class, ComPtr, ComRef, ComWrapper};
 
 use crate::Vst3Plugin;
 use crate::component::Shared;
+#[cfg(target_os = "linux")]
+use crate::run_loop::Calls;
 
 /// The kind of view the editor opens in.
 #[cfg(target_os = "macos")]
 const PLATFORM_TYPE: FIDString = kPlatformTypeNSView;
 #[cfg(windows)]
 const PLATFORM_TYPE: FIDString = kPlatformTypeHWND;
+#[cfg(target_os = "linux")]
+const PLATFORM_TYPE: FIDString = kPlatformTypeX11EmbedWindowID;
 
 /// The view's size in the host's units.
 #[derive(Clone, Copy, PartialEq)]
@@ -115,19 +126,32 @@ pub(crate) struct View<P: Vst3Plugin> {
     editor: Rc<KeptEditor>,
     shared: Arc<Shared<P>>,
     frame: Rc<Frame>,
-    open: RefCell<Option<Box<dyn OpenEditor>>>,
+    open: Open,
+    /// What has the open editor take what came to its windows.
+    #[cfg(target_os = "linux")]
+    calls: RefCell<Option<Calls>>,
+    /// The run loop of the host's contexts, for a host whose frame gives none.
+    #[cfg(target_os = "linux")]
+    run_loop: Option<ComPtr<IRunLoop>>,
 }
+
+/// The open editor, shared with the call that has it take its events, within which the host may close it.
+type Open = Rc<RefCell<Option<Rc<dyn OpenEditor>>>>;
 
 impl<P: Vst3Plugin> Class for View<P> {
     #[cfg(target_os = "macos")]
     type Interfaces = (IPlugView, IParameterFinder);
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     type Interfaces = (IPlugView, IParameterFinder, IPlugViewContentScaleSupport);
 }
 
 impl<P: Vst3Plugin> View<P> {
     /// A view of `editor`, editing the instance in `shared`, with one reference, for the host.
-    pub(crate) fn create(editor: Rc<KeptEditor>, shared: Arc<Shared<P>>) -> *mut IPlugView {
+    pub(crate) fn create(
+        editor: Rc<KeptEditor>,
+        shared: Arc<Shared<P>>,
+        #[cfg(target_os = "linux")] run_loop: Option<ComPtr<IRunLoop>>,
+    ) -> *mut IPlugView {
         let (width, height) = editor.size();
         let view = ComWrapper::new(View {
             editor,
@@ -138,7 +162,11 @@ impl<P: Vst3Plugin> View<P> {
                 frame: RefCell::new(None),
                 view: Cell::new(std::ptr::null_mut()),
             }),
-            open: RefCell::new(None),
+            open: Rc::default(),
+            #[cfg(target_os = "linux")]
+            calls: RefCell::new(None),
+            #[cfg(target_os = "linux")]
+            run_loop,
         });
         let pointer = view
             .to_com_ptr::<IPlugView>()
@@ -150,6 +178,28 @@ impl<P: Vst3Plugin> View<P> {
 }
 
 impl<P: Vst3Plugin> View<P> {
+    /// The run loop's calls that have the open editor take what came to its windows.
+    #[cfg(target_os = "linux")]
+    fn calls(&self) -> Option<Calls> {
+        let of_the_frame = self
+            .frame
+            .frame
+            .borrow()
+            .as_ref()
+            .and_then(|frame| frame.cast::<IRunLoop>());
+        let run_loop = of_the_frame.or_else(|| self.run_loop.clone())?;
+        let open = Rc::clone(&self.open);
+        Calls::start(
+            run_loop,
+            Box::new(move || {
+                let open = open.borrow().clone();
+                if let Some(open) = open {
+                    open.take_events();
+                }
+            }),
+        )
+    }
+
     /// `kResultTrue` if the open editor took the key the host is handling, and `kResultFalse` otherwise.
     fn took_key(&self) -> tresult {
         if self
@@ -184,9 +234,18 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
             if !is_platform_type(platform_type) {
                 return kResultFalse;
             }
+            #[cfg(target_os = "linux")]
+            let Some(calls) = self.calls() else {
+                log::error!(
+                    "the host gave no run loop that takes a descriptor: the editor does not open"
+                );
+                return kResultFalse;
+            };
             let host = Rc::new(ViewHost {
                 shared: Arc::clone(&self.shared),
                 frame: Rc::clone(&self.frame),
+                #[cfg(target_os = "linux")]
+                asking: Arc::new(calls.asking()),
             });
             let context = self.shared.instance.editor_context(host);
             let scale = self.frame.scale.get();
@@ -195,7 +254,9 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
             let parent = unsafe { ParentWindow::new(parent) };
             match self.editor.open(parent, scale, context) {
                 Ok(open) => {
-                    *self.open.borrow_mut() = Some(open);
+                    *self.open.borrow_mut() = Some(Rc::from(open));
+                    #[cfg(target_os = "linux")]
+                    let _before = self.calls.replace(Some(calls));
                     kResultOk
                 }
                 Err(error) => {
@@ -208,7 +269,9 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
 
     unsafe fn removed(&self) -> tresult {
         panics::caught(kInternalError, || {
-            self.open.borrow_mut().take();
+            drop(self.open.take());
+            #[cfg(target_os = "linux")]
+            drop(self.calls.take());
             kResultOk
         })
     }
@@ -327,7 +390,7 @@ impl<P: Vst3Plugin> IParameterFinderTrait for View<P> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 impl<P: Vst3Plugin> IPlugViewContentScaleSupportTrait for View<P> {
     /// Takes the host's scale: the editor keeps its logical size, now so many pixels more or fewer, which the open
     /// editor draws at and the host is asked for.
@@ -371,6 +434,9 @@ fn is_platform_type(platform_type: FIDString) -> bool {
 struct ViewHost<P: Vst3Plugin> {
     shared: Arc<Shared<P>>,
     frame: Rc<Frame>,
+    /// Asks for the UI thread, to take what came to the editor's windows.
+    #[cfg(target_os = "linux")]
+    asking: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
@@ -405,6 +471,12 @@ impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
 
     fn preset_applied(&self, preset: &Preset) {
         self.shared.preset_applied(preset);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn event_wake(&self) -> Option<Box<dyn Fn() + Send + Sync>> {
+        let asking = Arc::clone(&self.asking);
+        Some(Box::new(move || asking()))
     }
 
     /// The menu the host fills with its own items for the parameter, as for its automation, with none of the plugin's.
@@ -492,6 +564,8 @@ mod tests {
     thread_local! {
         /// The context the editor opened with.
         static CONTEXT: RefCell<Option<EditorContext>> = const { RefCell::new(None) };
+        /// How often the editor took its events.
+        static TOOK_EVENTS: Cell<usize> = const { Cell::new(0) };
     }
 
     /// An editor that keeps its context in `CONTEXT` and draws nothing.
@@ -539,6 +613,50 @@ mod tests {
                 _ => None,
             }
         }
+
+        fn take_events(&self) {
+            TOOK_EVENTS.set(TOOK_EVENTS.get() + 1);
+        }
+    }
+
+    /// A view of `editor` of `component`, with a run loop on Linux, as a host's context gives it.
+    fn view_of(editor: Rc<KeptEditor>, component: &Component<Controlled>) -> *mut IPlugView {
+        View::create(
+            editor,
+            Arc::clone(&component.shared),
+            #[cfg(target_os = "linux")]
+            Some(crate::run_loop::tests::Looping::given().1),
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_editor_takes_its_events_as_it_asks_and_opens_only_with_a_run_loop() {
+        let component = Component::<Controlled>::new();
+        let (looping, run_loop) = crate::run_loop::tests::Looping::given();
+        let parent = NonNull::<c_void>::dangling().as_ptr();
+        let attach = |run_loop| {
+            let editor = Rc::new(KeptEditor::new(Box::new(Controls)));
+            let view = View::create(editor, Arc::clone(&component.shared), run_loop);
+            // SAFETY: `create` gives the view with one reference, which this takes.
+            let view = unsafe { ComPtr::from_raw(view) }.expect("the view is made");
+            // SAFETY: the editor ignores its parent, which only needs to be a pointer, and the view is alive.
+            let attached = unsafe { view.attached(parent, PLATFORM_TYPE) };
+            (view, attached)
+        };
+        assert_eq!(attach(None).1, kResultFalse);
+
+        let (view, attached) = attach(Some(run_loop));
+        assert_eq!(attached, kResultOk);
+        let context = CONTEXT.take().expect("the editor opened with its context");
+        let wake = context.event_wake().expect("a Linux host is asked to call");
+        TOOK_EVENTS.set(0);
+        wake();
+        assert_eq!((looping.answer(), TOOK_EVENTS.get()), (1, 1));
+        // SAFETY: the view is alive.
+        assert_eq!(unsafe { view.removed() }, kResultOk);
+        wake();
+        assert_eq!((looping.answer(), TOOK_EVENTS.get()), (0, 1));
     }
 
     #[test]
@@ -546,8 +664,8 @@ mod tests {
         let component = Component::<Controlled>::new();
         let editor = Rc::new(KeptEditor::new(Box::new(Controls)));
         // SAFETY: `create` gives the view with one reference, which this takes.
-        let view = unsafe { ComPtr::from_raw(View::create(editor, Arc::clone(&component.shared))) }
-            .expect("the view is made");
+        let view =
+            unsafe { ComPtr::from_raw(view_of(editor, &component)) }.expect("the view is made");
         let finder = view
             .cast::<IParameterFinder>()
             .expect("the view implements the interface");
@@ -565,7 +683,7 @@ mod tests {
         assert_eq!(find(50), None);
         assert_eq!(find(150), Some(LIST[1].numeric_id()));
         assert_eq!(find(250), None);
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         {
             let scaled = view
                 .cast::<IPlugViewContentScaleSupport>()
@@ -679,8 +797,8 @@ mod tests {
         let component = Component::<Controlled>::new();
         let editor = Rc::new(KeptEditor::new(Box::new(Controls)));
         // SAFETY: `create` gives the view with one reference, which this takes.
-        let view = unsafe { ComPtr::from_raw(View::create(editor, Arc::clone(&component.shared))) }
-            .expect("the view is made");
+        let view =
+            unsafe { ComPtr::from_raw(view_of(editor, &component)) }.expect("the view is made");
         // SAFETY: the editor ignores its parent, which only needs to be a pointer, and the view is alive.
         let attached =
             unsafe { view.attached(NonNull::<c_void>::dangling().as_ptr(), PLATFORM_TYPE) };

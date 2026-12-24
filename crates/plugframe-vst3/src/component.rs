@@ -10,14 +10,17 @@
 
 use std::cell::RefCell;
 use std::marker::PhantomData;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plugframe::panics;
 #[cfg(not(target_os = "linux"))]
 use plugframe::wrapper::MainTimer as NoticesTimer;
-use plugframe::wrapper::{Active, AudioSlot, Instance, MAX_AUX, NOTICE_PERIOD, Restored, Shape};
-use plugframe::{AuxBus, Host, HostEdits, Layout, Notice, Plugin};
+use plugframe::wrapper::{
+    Active, AudioSlot, Instance, KeptEditor, MAX_AUX, NOTICE_PERIOD, Restored, Shape,
+};
+use plugframe::{AuxBus, Host, HostEdits, Layout, Notice, Plugin, Preset};
 #[cfg(target_os = "linux")]
 use vst3::Steinberg::Linux::IRunLoop;
 use vst3::Steinberg::Vst::ChannelContext::IInfoListener;
@@ -134,14 +137,13 @@ pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) controllers: Box<[AtomicU64]>,
     /// The editor, made as the host first asks for a view and kept while the instance lives; on the host's UI thread
     /// alone, as the SDK makes and closes views.
-    #[cfg(not(target_os = "linux"))]
-    pub(crate) editor: RefCell<Option<std::rc::Rc<plugframe::wrapper::KeptEditor>>>,
+    pub(crate) editor: RefCell<Option<Rc<KeptEditor>>>,
     /// What tells the host the plugin's notices, on its UI thread, from `initialize` to `terminate`.
     notices: RefCell<Option<NoticesTimer>>,
-    /// The run loop of the context the host set on the factory, for a host that gives none as it initializes the
-    /// component; on its UI thread alone.
+    /// The run loop of the context the host initialized the component with, or of the one it set on the factory where
+    /// that one gives none; on its UI thread alone.
     #[cfg(target_os = "linux")]
-    run_loop: RefCell<Option<ComPtr<IRunLoop>>>,
+    pub(crate) run_loop: RefCell<Option<ComPtr<IRunLoop>>>,
 }
 
 /// Every interface the class has, those for notes and MIDI last.
@@ -225,7 +227,6 @@ impl<P: Vst3Plugin> Component<P> {
             apart: AtomicBool::new(false),
             incoming: Mutex::new(Incoming::new(P::MIDI_INPUT)),
             controllers,
-            #[cfg(not(target_os = "linux"))]
             editor: RefCell::new(None),
             notices: RefCell::new(None),
             #[cfg(target_os = "linux")]
@@ -297,8 +298,7 @@ impl<P: Vst3Plugin> Shared<P> {
 
     /// On the host's UI thread, after the editor set the parameters to the factory preset `preset`: the program change
     /// parameter takes it, and the host reads it again.
-    #[cfg(not(target_os = "linux"))]
-    pub(crate) fn preset_applied(&self, preset: &plugframe::Preset) {
+    pub(crate) fn preset_applied(&self, preset: &Preset) {
         let Some(index) = P::PRESETS
             .iter()
             .position(|factory| factory.id() == preset.id() && factory.values() == preset.values())
@@ -549,8 +549,10 @@ impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
         panics::caught(kInternalError, || {
             #[cfg(target_os = "linux")]
             // SAFETY: as below.
-            let run_loop =
-                unsafe { run_loop::given(context) }.or_else(|| self.run_loop.borrow().clone());
+            if let Some(run_loop) = unsafe { run_loop::given(context) } {
+                // The one before is released once the cell is no longer borrowed, as its release calls the host.
+                let _before = self.run_loop.replace(Some(run_loop));
+            }
             // SAFETY: the host passes its live context, or null.
             if let Some(context) = unsafe { ComRef::from_raw(context) }
                 && let Some(application) = context.cast::<IHostApplication>()
@@ -568,6 +570,8 @@ impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
             let tick = Box::new(move || shared.tell_notices());
             #[cfg(not(target_os = "linux"))]
             let timer = NoticesTimer::start(NOTICE_PERIOD, tick);
+            #[cfg(target_os = "linux")]
+            let run_loop = self.run_loop.borrow().clone();
             #[cfg(target_os = "linux")]
             let timer =
                 run_loop.and_then(|run_loop| NoticesTimer::start(run_loop, NOTICE_PERIOD, tick));
@@ -795,8 +799,7 @@ mod tests {
     use std::sync::{Mutex, OnceLock};
 
     use plugframe::{
-        HostNotifier, Parameter, ParameterEdits, Parameters, PluginError, Preset, Range, Setup,
-        StateKind,
+        HostNotifier, Parameter, ParameterEdits, Parameters, PluginError, Range, Setup, StateKind,
     };
     use vst3::ComWrapper;
     use vst3::Steinberg::Vst::{IEditControllerTrait, ParamID, ParamValue};
@@ -1305,7 +1308,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(target_os = "linux"))]
     fn the_editor_s_preset_is_the_factory_one_of_its_id_only_with_its_values() {
         let (component, _, _) = remote();
         component

@@ -1,7 +1,9 @@
 #!/bin/sh
 # What CI runs on Linux, as CONTRIBUTING.md describes; stops at the first failure. `scripts/packages.txt` lists the
-# packages and what is done with each.
+# packages and what is done with each. The tests of the editor take an X11 display and work its pointer and keys.
 set -eu
+# No session bus, over which an input method of the desktop's would take the keys the editor's tests strike.
+export DBUS_SESSION_BUS_ADDRESS=disabled:
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
 run() {
