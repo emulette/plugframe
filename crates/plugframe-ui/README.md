@@ -21,6 +21,7 @@ fn editor(&self) -> Option<Box<dyn Editor>> {
 - the system's menus and file dialogs, and windows and popups beside the editor
 - egui's links, which open in the user's browser
 - text fields that show an input method's composition, such as Korean, as it is typed
+- the keys the editor names, while the host's other shortcuts go on working
 - keys by their place on the keyboard as well as by what they type, for shortcuts on any layout
 - redraws when the host automates a parameter or the plugin's data changes, or at once when another thread wakes it
 - the same editor in an app window of its own (`EguiEditor::run`), which takes dropped files

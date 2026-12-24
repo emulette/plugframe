@@ -32,8 +32,8 @@ Every host:
   ends with its echo, or without one, as it started.
 - Pass-through: the modulation wheel, pitch bend, channel pressure and sustain reach the instrument after the probe, at
   the times recorded; a SysEx dump (a synth's patch request, say) passes whole.
-- Bypass: bypassed while notes are held, the held notes end at once and nothing hangs; the notes played while bypassed
-  pass untransposed.
+- Bypass: bypassed while notes are held, the held notes end, the Delay later, and nothing hangs; the notes played while
+  bypassed pass untransposed.
 
 Pro Tools (AAX): the probe is a MIDI plugin on an instrument track's insert or its own; the instrument track after it
 plays what it sends. No AudioSuite and no multi-mono.

@@ -50,9 +50,9 @@ latency; a plugin that looks ahead delays it as it delays the main input.
 ## 3. A key that is not there
 
 `Block::key` is `None` while the host gives no key: the user picked none, or the host turned the input off. A VST3 host
-turns the bus off and Pro Tools gives none; a CLAP host that does not turn the port off, and an AU host that keeps the
-element connected, give silence. The ducker treats both alike, as a key that never rises above the threshold, and
-lowers nothing.
+turns the bus off, Pro Tools gives none, and plugframe gives none in Logic while its Side Chain menu has None; a CLAP
+host that does not turn the port off, and another AU host that keeps the element connected, give silence. The ducker
+treats both alike, as a key that never rises above the threshold, and lowers nothing.
 
 What the processor saw is the editor's to show: the processor stores the key's channels in a shared atomic, 0 for none,
 and the editor redraws when it changes and shows "Key: none", "Key: mono" or the channels:

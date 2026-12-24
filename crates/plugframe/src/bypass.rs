@@ -1,9 +1,10 @@
 //! The host bypass on the audio thread. The processor always runs, so that it is ready when the bypass ends, and each
 //! channel of the main input goes through a delay line as long as the latency. While bypassed, the output is that
-//! delayed input, so the latency the host compensates for stays the same; switching crossfades between the two. An
-//! input of another layout than the output's reaches the output as a mono input reaches every channel, and otherwise
-//! channel by channel, the output's channels past the input's silent; without an input, as an instrument's, a bypassed
-//! output is silence.
+//! delayed input, so the latency the host compensates for stays the same; switching crossfades between the two. The
+//! output switches as the input the bypass came with gets there, the latency later, so that the switch lands on its
+//! automation once the host has compensated; in AudioSuite it switches at once. An input of another layout than the
+//! output's reaches the output as a mono input reaches every channel, and otherwise channel by channel, the output's
+//! channels past the input's silent; without an input, as an instrument's, a bypassed output is silence.
 //!
 //! A host's parameter change at a frame within the block splits the block there: the processor gets the part before
 //! it with the values before, and the part from it with the change, reading the parameters once a part. A transport
@@ -24,12 +25,12 @@
 //! The host's events go to the part of the block they fall in, their offsets from the part's start; those at or past
 //! the block's end go to its last part, at its last frame. The events the processor sends come back at their offsets
 //! from the host block's start. While bypassed, the processor's events are dropped, and a plugin that sends events
-//! passes the host's on instead, delayed by the latency; one that takes events and sends none ignores them, as its
-//! output is its input. The events waiting to pass on share the room of a block's output, past which they are dropped
-//! and counted. As the bypass switches, and after a reset, the output first ends each note it left playing; a note that
-//! does not fit ends in a later part. A block that starts over as the transport starts or jumps ends none, as a note
-//! held through a MIDI effect plays on as the user starts playback, but those whose note off was waiting to pass on:
-//! the events waiting are dropped, and those notes end at the block's first frame.
+//! passes on instead the host's that came in bypassed, delayed by the latency; one that takes events and sends none
+//! ignores them, as its output is its input. The events waiting to pass on share the room of a block's output, past
+//! which they are dropped and counted. As the bypass switches, and after a reset, the output first ends each note it
+//! left playing; a note that does not fit ends in a later part. A block that starts over as the transport starts or
+//! jumps ends none, as a note held through a MIDI effect plays on as the user starts playback, but those whose note off
+//! was waiting to pass on: the events waiting are dropped, and those notes end at the block's first frame.
 
 use std::ops::Range;
 use std::sync::Arc;
