@@ -377,6 +377,7 @@ impl Window {
         builder: impl FnOnce(WindowContext) -> Result<H, HandlerError>,
         host: Host,
     ) -> Result<Self, Error> {
+        painter::keep_opengl();
         let display = x11::display()?;
         let scale = settings
             .fallback_scale_factor

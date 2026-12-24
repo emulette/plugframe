@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::mem;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError, mpsc};
 use std::time::Duration;
 
 use baseview::dpi::PhysicalSize;
@@ -193,6 +193,19 @@ impl Link {
 pub(super) struct Opened {
     pub(super) handle: PlatformHandle,
     pub(super) max_texture_side: usize,
+}
+
+/// Has the system's OpenGL stay loaded until the process ends. baseview closes it with each window, and it may then be
+/// unloaded while the window's thread is yet to run code of it as it ends.
+pub(super) fn keep_opengl() {
+    static KEPT: Once = Once::new();
+    KEPT.call_once(|| {
+        for library in [c"libEGL.so.1", c"libGL.so.1"] {
+            // SAFETY: the name ends in a null, and the libraries are those baseview opens; one that is not installed is
+            // left to it to tell of. The handle is left open, as the library is to stay.
+            unsafe { libc::dlopen(library.as_ptr(), libc::RTLD_LAZY | libc::RTLD_NODELETE) };
+        }
+    });
 }
 
 /// The OpenGL the window is drawn with: egui's colours are gamma-encoded already, and it needs neither depth nor

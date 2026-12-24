@@ -57,6 +57,18 @@ fn a_dragged_slider_edits_its_parameter_on_the_main_thread() {
     assert!(host.value(0) > 0.7, "{edits:?}");
 }
 
+/// The window's thread may run code of OpenGL's as it ends, after the window closed.
+#[test]
+fn opengl_stays_loaded_as_the_editor_closes() {
+    let host = Host::new(&LIST);
+    let open = host.open(editor(vec2(200.0, 100.0), (), |_, (), _| {}));
+    drop(open);
+    // SAFETY: the name ends in a null, and nothing is loaded that is not.
+    let loaded =
+        unsafe { libc::dlopen(c"libEGL.so.1".as_ptr(), libc::RTLD_LAZY | libc::RTLD_NOLOAD) };
+    assert!(!loaded.is_null());
+}
+
 #[test]
 fn a_size_the_editor_asks_for_is_the_host_s_to_give() {
     for agrees in [true, false] {
