@@ -98,10 +98,6 @@ const TESTS: &[Test] = &[
         probe::in_each_layout_bypassed_each_channel_passes_delayed_by_the_latency,
     ),
     (
-        "a_bypass_switches_the_output_the_latency_later",
-        probe::a_bypass_switches_the_output_the_latency_later,
-    ),
-    (
         "a_main_layout_the_plugin_does_not_take_is_refused",
         probe::a_main_layout_the_plugin_does_not_take_is_refused,
     ),

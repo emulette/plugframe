@@ -427,7 +427,106 @@ impl Halves {
 
 #[cfg(test)]
 mod tests {
+    use std::ptr::NonNull;
+
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE, VK_SPACE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, PeekMessageW, PostMessageW, WINDOW_EX_STYLE, WINDOW_STYLE,
+        WS_CHILD, WS_POPUP,
+    };
+    use windows::core::w;
+
+    use super::super::view::ParentView;
     use super::*;
+
+    /// Takes a key sent to the editor's window as baseview's hook does, which keeps each: the editor takes Esc alone.
+    ///
+    /// # Safety
+    ///
+    /// As `translate`'s.
+    unsafe extern "system" fn as_baseview(_: i32, _: WPARAM, lparam: LPARAM) -> LRESULT {
+        // SAFETY: `lparam` points to the message being taken from the queue, which the hook may change.
+        let message = unsafe { &mut *(lparam.0 as *mut MSG) };
+        let composer = WINDOWS.with_borrow(|windows| {
+            windows
+                .iter()
+                .find(|ours| ours.hwnd == message.hwnd)
+                .map(|ours| Rc::clone(&ours.composer))
+        });
+        if let Some(composer) = composer
+            && message.message == WM_KEYDOWN
+        {
+            if message.wParam.0 != usize::from(VK_ESCAPE.0) {
+                composer.pass_key_on();
+            }
+            *message = MSG {
+                message: WM_USER,
+                ..MSG::default()
+            };
+        }
+        LRESULT(0)
+    }
+
+    /// A window with nothing in it, never shown, in `parent`.
+    fn window(style: WINDOW_STYLE, parent: Option<HWND>) -> HWND {
+        // SAFETY: the class is the system's, and the parent a window of this thread.
+        unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                None,
+                style,
+                0,
+                0,
+                100,
+                100,
+                parent,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("the system makes a window")
+    }
+
+    #[test]
+    fn a_key_the_editor_does_not_take_becomes_the_host_s_window_s() {
+        // The last hook set runs first: baseview's, set as its window opens, comes after the editor's.
+        // SAFETY: the procedure has a hook procedure's signature, and the hook is on this thread alone.
+        let baseview = unsafe {
+            SetWindowsHookExW(WH_GETMESSAGE, Some(as_baseview), None, GetCurrentThreadId())
+        }
+        .expect("the thread takes a hook");
+        let host = window(WS_POPUP, None);
+        let editor = window(WS_CHILD, Some(host));
+        let handle = ParentView(NonNull::new(editor.0).expect("a window's handle is not null"));
+        take_text_input(&handle, Rc::default()).expect("the window is subclassed");
+
+        let reaches_the_host = |key: VIRTUAL_KEY| {
+            let key = WPARAM(usize::from(key.0));
+            let mut taken = MSG::default();
+            // SAFETY: the window is this thread's, and the message is written for the call alone.
+            unsafe {
+                PostMessageW(Some(editor), WM_KEYDOWN, key, LPARAM(1)).expect("the queue has room");
+                assert!(
+                    PeekMessageW(&mut taken, None, WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE).as_bool()
+                );
+            }
+            (taken.hwnd, taken.message, taken.wParam) == (host, WM_KEYDOWN, key)
+        };
+        assert!(reaches_the_host(VK_SPACE));
+        assert!(!reaches_the_host(VK_ESCAPE), "the editor took it");
+        assert!(
+            !reaches_the_host(VK_PACKET),
+            "the character it made is passed on instead"
+        );
+
+        // SAFETY: the window and the hook are this thread's own.
+        unsafe {
+            DestroyWindow(host).expect("the window is there");
+            UnhookWindowsHookEx(baseview).expect("the hook is set");
+        }
+    }
 
     #[test]
     fn a_character_in_two_halves_comes_whole_and_the_others_go_to_baseview() {

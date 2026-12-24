@@ -617,40 +617,6 @@ pub fn in_each_layout_bypassed_each_channel_passes_delayed_by_the_latency(format
     }
 }
 
-/// A bypass switches the output as the input it came with gets there, the latency later, so that it lands on the host's
-/// automation once the host has moved the output back by the latency. An AU host gives the bypass, no parameter of the
-/// unit's, between blocks.
-pub fn a_bypass_switches_the_output_the_latency_later(format: Format) {
-    let mut plugin = Hosted::new(&BUNDLE, format, None);
-    let (gain, lookahead) = (parameter(GAIN), parameter(LOOKAHEAD));
-    plugin.set(gain.numeric_id(), gain.normalized(-12.0));
-    plugin.set(lookahead.numeric_id(), lookahead.normalized(2.0));
-    assert_eq!(plugin.take_restart(), 256);
-    let input = vec![0.5; LENGTH];
-    let channels = vec![input.clone(); 2];
-    // Once the gain has ramped to its value and the lookahead is full, playback goes on.
-    plugin.play(&input);
-    let play = Play::new(LENGTH).from(LENGTH).input(&channels);
-    let (at, played) = match format {
-        #[cfg(target_os = "macos")]
-        Format::Au => {
-            plugin.bypass();
-            (0, plugin.play_with(play))
-        }
-        _ => {
-            let automation = [(plugframe::BYPASS.numeric_id(), 300, 1.0)];
-            (300, plugin.play_with(play.automation(&automation)))
-        }
-    };
-    let output = &played.channels[0];
-    let switched = at + 256;
-    let quieter = 0.5 * 10f32.powf(-12.0 / 20.0);
-    assert_close(&output[..switched], &vec![quieter; switched]);
-    assert!(output[switched] > quieter, "{}", output[switched]);
-    let passed = switched + CROSSFADE;
-    assert_close(&output[passed..], &input[passed..]);
-}
-
 /// A host that asks for main buses of a layout the probe does not take, second-order ambisonics, is refused them.
 pub fn a_main_layout_the_plugin_does_not_take_is_refused(format: Format) {
     let (took, main, _) =

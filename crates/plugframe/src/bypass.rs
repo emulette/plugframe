@@ -2038,6 +2038,35 @@ mod tests {
         assert_eq!(play(&mut processor, 100), [0.0, 0.0, 1.0], "a locate");
     }
 
+    #[test]
+    fn a_jump_drops_the_bypass_on_its_way_to_the_output() {
+        let parameters = Parameters::new(&LIST);
+        let mut processor =
+            Bypassable::new(Inverted { line: [0.0; 2] }, 1, 0, 2, 4, 48_000.0, false)
+                .with_aligned_bypass();
+        let mut play = |position: i64, bypassed: bool, frames: usize| {
+            parameters.set_normalized(parameters.bypass_index(), f64::from(u8::from(bypassed)));
+            let mut samples = vec![1.0; frames];
+            let transport = Transport {
+                playing: true,
+                position: Some(position),
+                ..Transport::default()
+            };
+            processor.process(
+                &mut [samples.as_mut_slice()],
+                &parameters,
+                transport,
+                ProcessMode::Realtime,
+            );
+            samples
+        };
+        assert_eq!(play(0, false, 4), [0.0, 0.0, -1.0, -1.0]);
+        assert_eq!(play(4, true, 1), [-1.0], "on its way");
+        // Had it stayed on its way, the input would mix into the processor's output after the jump's block.
+        assert_eq!(play(100, false, 4), [-1.0; 4]);
+        assert_eq!(play(104, false, 4), [-1.0; 4]);
+    }
+
     /// Reads the level twice a part, changing it between the reads as another thread could.
     struct Rereading {
         parameters: Arc<Parameters>,
