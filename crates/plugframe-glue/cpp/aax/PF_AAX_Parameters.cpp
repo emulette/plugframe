@@ -630,8 +630,10 @@ void PF_AAX_Parameters::SetWithAudio(size_t index, double value)
 	if (mRendersClips)
 		return;
 	const auto parameter = static_cast<uint32_t>(index);
-	// Keep the editor's exact value when the host echoes it at its own precision.
-	if (value != static_cast<double>(static_cast<float>(plugframe_parameter_value(mPlugin, parameter))))
+	// Keep the editor's exact value when the host echoes it at its own precision, a continuous parameter's float. A step
+	// comes whole, and a float would take it for its neighbour past 2^24.
+	if (value != static_cast<double>(static_cast<float>(plugframe_parameter_value(mPlugin, parameter))) ||
+	    plugframe_parameter_info(mPlugin, parameter).steps > 0)
 		plugframe_set_parameter_at(mPlugin, parameter, value, 0);
 }
 
