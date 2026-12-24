@@ -1877,7 +1877,6 @@ dependencies = [
 name = "plugframe-probe"
 version = "0.3.7"
 dependencies = [
- "clap-sys",
  "libc",
  "log",
  "plugframe",
