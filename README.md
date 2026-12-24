@@ -8,8 +8,8 @@
 
 Build VST3, CLAP, Audio Unit and AAX effects, instruments and MIDI effects in Rust, with egui editors.
 
-You write the plugin once, in one crate. plugframe exports it as VST3 and CLAP on macOS and Windows, as an Audio Unit
-for Logic Pro, and as AAX for Pro Tools, where an effect can also run as an AudioSuite plugin. `cargo plugframe` builds
+You write the plugin once, in one crate. plugframe exports it as VST3 and CLAP on macOS, Windows and Linux, as an Audio
+Unit for Logic Pro, and as AAX for Pro Tools, where an effect can also run as an AudioSuite plugin. `cargo plugframe` builds
 the bundles.
 
 [API docs](https://docs.rs/plugframe/0.3.7/plugframe/) ·
@@ -20,12 +20,15 @@ the bundles.
 
 ## Formats
 
-| Format | macOS (Apple Silicon) | Windows x64 |
-|---|---|---|
-| VST3 | yes | yes |
-| CLAP | yes | yes |
-| Audio Unit v2 | yes | no |
-| AAX: insert, AudioSuite, analysis AudioSuite | yes | yes |
+| Format | macOS (Apple Silicon) | Windows x64 | Linux x86_64 |
+|---|---|---|---|
+| VST3 | yes | yes | yes |
+| CLAP | yes | yes | yes |
+| Audio Unit v2 | yes | no | no |
+| AAX: insert, AudioSuite, analysis AudioSuite | yes | yes | no |
+
+On Linux, plugframe supports Ubuntu 26.04 and newer. Older releases and other distributions are not kept out, but may
+have issues; a plugin may not load where glibc is older than on the machine that built it.
 
 plugframe makes four kinds of plugin:
 
@@ -42,7 +45,7 @@ fixed layout, as an instrument's separate outputs or the bands a splitter sends 
 Any plugin may send notes and MIDI too. A block gives the processor the host's notes, controllers, channel and poly
 pressure, pitch bend, program changes, system exclusive data and each note's expressions at their frames, and takes
 what it sends, without allocating. MIDI 2.0 comes and goes as the same messages with finer values, in CLAP and AU. CLAP takes
-every layout but 9.1.6. Linux, Intel Macs, AU v3 and MIDI's system messages (clock, start, stop and song position; the
+every layout but 9.1.6. Intel Macs, AU v3 and MIDI's system messages (clock, start, stop and song position; the
 transport stands for them) are not supported.
 plugframe is young, and its API still changes between releases; the
 [changelog](https://github.com/emulette/plugframe/blob/v0.3.7/CHANGELOG.md) lists every change.
@@ -94,9 +97,6 @@ Hosts ask for surround layouts their own way:
   knows only how many channels a clip has, and takes it in the first of the plugin's layouts with as many; it skips
   analysing a clip none has as many channels as, and fails to render it. Pro Tools
   gives the key in mono.
-
-For Linux, look at [nice-plug](https://codeberg.org/RustAudio/nice-plug) or
-[truce](https://github.com/truce-audio/truce).
 
 ## Quick start
 

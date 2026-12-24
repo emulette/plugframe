@@ -11,7 +11,7 @@ homepage.workspace = true
 keywords = ["audio", "plugin", "audio-unit", "aax"]
 categories = ["multimedia::audio"]
 
-# plugframe builds for macOS on Apple Silicon and Windows x64 alone.
+# The platforms with Audio Units or AAX.
 [package.metadata.docs.rs]
 targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
 
