@@ -64,9 +64,11 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   block with one set of values and its events at their frames; AAX applies a change at the start of its buffer. The
   channels are in plugframe's order whatever the format's. A processor that could not process a block says so with
   `Block::fail`, which every format but an AAX insert tells the host as an error.
-- **Latency and bypass.** Every plugin has a host bypass: the processor keeps running, and the output is the input delayed
-  by the latency, which `Block::delayed_input` also gives. A processor keeps the latency `Plugin::latency` gave as it was
-  made; a new latency, from a parameter with `Automation::ChangesLatency` or told with `Notice::Latency`, makes the next.
+- **Latency and bypass.** Every plugin has a host bypass: the processor keeps running, and the output is the input
+  delayed by the latency, which `Block::delayed_input` also gives. A switch follows the input through the latency, so
+  that it lands on its automation once the host has compensated: `Block::bypassed` has it at the output, the parameter
+  at the input; in AudioSuite it switches at once. A processor keeps the latency `Plugin::latency` gave as it was made;
+  a new latency, from a parameter with `Automation::ChangesLatency` or told with `Notice::Latency`, makes the next.
 - **Telling the host.** plugframe tells it of the parameters. The plugin tells it of the rest, a changed latency, tail,
   state, or parameter name or text (`Plugin::parameter_name`, `Plugin::parameter_text`), from any thread through its
   `HostNotifier`, and sets parameters from outside its editor through `ParameterEdits`.

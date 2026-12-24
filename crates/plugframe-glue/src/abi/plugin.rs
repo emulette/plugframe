@@ -280,7 +280,7 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
         return ptr::null_mut();
     }
     panics::caught(ptr::null_mut(), || {
-        let glued = Glue::<P>::new(format == c"AAX" && kind == PF_KIND_EFFECT);
+        let glued = Glue::<P>::new();
         Box::into_raw(Box::new(PfPlugin {
             pending_changes: PendingChanges::new(glued.parameters()),
             glued: Box::new(glued),

@@ -546,8 +546,9 @@ impl<'a, 'b> Block<'a, 'b> {
     }
 
     /// Whether the host bypasses the plugin: what the block holds after `process` is then not heard, as plugframe
-    /// passes the input on delayed by the latency. For an AAX audio effect this follows the output.
-    /// The bypass parameter read with `value` follows the input, for analysis before the delay.
+    /// passes the input on delayed by the latency. This follows the output: it switches the latency after the bypass
+    /// parameter read with `value`, which follows the input, for analysis before the delay. In AudioSuite both switch
+    /// at once.
     pub fn bypassed(&self) -> bool {
         self.bypassed
     }

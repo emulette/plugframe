@@ -1047,6 +1047,71 @@ mod tests {
         );
     }
 
+    /// Inverts its input, 4 samples later.
+    struct Inverting;
+
+    impl Processor for Inverting {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            for frame in 0..block.frames() {
+                let sample = block.delayed_input(0)[frame];
+                block.channels()[0][frame] = -sample;
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    struct Inverts;
+
+    impl Plugin for Inverts {
+        const NAME: &'static str = "Inverts";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        type Processor = Inverting;
+
+        fn new() -> Self {
+            Inverts
+        }
+
+        fn processor(&self, _: &Setup, _: &Parameters) -> Result<Inverting, PluginError> {
+            Ok(Inverting)
+        }
+
+        fn latency(&self, _: &Setup, _: &Parameters) -> u32 {
+            4
+        }
+    }
+
+    #[test]
+    fn a_bypass_follows_the_input_it_came_with_through_the_latency_but_in_audiosuite() {
+        const BYPASS: Param<bool> = Param::bypass(Inverts::PARAMETERS);
+        for (role, expected) in [
+            // Bypassed from frame 3 to 6 of the input, which is out 4 later.
+            (
+                Role::Insert,
+                [0., 0., 0., 0., -1., -1., -1., 1., 1., 1., -1., -1.],
+            ),
+            (
+                Role::AudioSuite,
+                [0., 0., 0., 0., 1., 1., -1., -1., -1., -1., -1., -1.],
+            ),
+        ] {
+            let host = TestHost::<Inverts>::new().with_layout(Layout::Mono);
+            host.set_role(role);
+            // The crossfade takes one sample at 100 Hz.
+            assert_eq!(
+                host.activate(100.0, 64, ProcessMode::Realtime).ok(),
+                Some(4)
+            );
+            host.change_at(BYPASS, 3, 1.0);
+            host.change_at(BYPASS, 6, 0.0);
+            let mut samples = [1.0f32; 12];
+            host.process(&mut [&mut samples], Transport::default());
+            assert_eq!(samples, expected, "{role:?}");
+        }
+    }
+
     /// Writes its auxiliary output with its auxiliary input where the host gives one, and otherwise with the main
     /// input, which it leaves as it is.
     struct Sending;

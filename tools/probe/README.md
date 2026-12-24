@@ -62,7 +62,8 @@ Every host:
   block. In Pro Tools set Lookahead to zero, write a gain change inside a sustained tone and bounce offline.
   Repeat with the selection starting 1,024 and 4,096 samples earlier. Align the three files by their timeline
   positions. The gain transition must stay at the same sample, within the host's automation resolution.
-  With Lookahead enabled, repeat with bypass automated and check the compensated output at the switch.
+  With Lookahead enabled, repeat with bypass automated: in the render, which the host has compensated, the switch is
+  at its automation, not the lookahead earlier. REAPER renders the VST3, the CLAP and the AU so.
 - Null: a copy of the track with its polarity inverted, summed with the probe's, is silent at every lookahead, and stays
   silent after the lookahead changes during playback.
 - Presets: the editor's Presets menu sets the gain or the lookahead, and the host records the change as automation.

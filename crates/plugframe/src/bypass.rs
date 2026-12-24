@@ -89,6 +89,11 @@ impl BypassDelay {
         }
         (output, taken)
     }
+
+    /// Whether a bypass is still on its way to the output.
+    fn holds_bypass(&self) -> bool {
+        self.switches.contains(&true)
+    }
 }
 
 /// Where the last block left the transport.
@@ -180,7 +185,7 @@ pub struct Bypassable<T: Processor> {
     /// written.
     lines: Vec<Vec<f32>>,
     position: usize,
-    /// For a host that sends bypass with the input, the switch follows that input through the latency.
+    /// The bypass follows the input it came with through the latency (`with_aligned_bypass`).
     bypass_delay: BypassDelay,
     /// Each input channel's delayed input for the part of the block being processed.
     delayed: Vec<Vec<f32>>,
@@ -396,11 +401,15 @@ impl<T: Processor> Bypassable<T> {
         }
     }
 
-    /// Aligns the host's input-timed bypass with the audio output. Call before processing starts.
-    /// Allocates one entry per sample of latency.
-    pub fn align_bypass(&mut self) {
-        self.bypass_delay.switches = vec![self.was_bypassed; self.latency];
-        self.bypass_delay.read = 0;
+    /// The processor with the bypass switched at the output as the input it came with gets there, the latency later:
+    /// a host gives the bypass with the input, and moves the output back by the latency to line it up. Allocates one
+    /// entry per sample of latency; make it before processing starts.
+    pub(crate) fn with_aligned_bypass(mut self) -> Self {
+        self.bypass_delay = BypassDelay {
+            switches: vec![self.was_bypassed; self.latency],
+            read: 0,
+        };
+        self
     }
 
     /// Gives each part's block the values the parameters `process` is given have as the part starts, held apart in
@@ -817,6 +826,7 @@ impl<T: Processor> Bypassable<T> {
             }
             if self.was_bypassed
                 && !bypassed
+                && !self.bypass_delay.holds_bypass()
                 && let Some(pending) = &mut self.pending
             {
                 pending.clear();
@@ -827,8 +837,12 @@ impl<T: Processor> Bypassable<T> {
                 Some(held) if end < frames => held.index_from(first_event, end),
                 _ => events,
             };
+            // An event passes on if the bypass was on as it came in, and by then the output is bypassed.
+            if input_bypass {
+                self.hold_passing(first_event..last_event, frames);
+            }
             if bypassed {
-                self.pass_on(first_event..last_event, start, end, frames);
+                self.pass_on(start, end, frames);
             }
             // The part's frames within the span, which the channels and what was held for it start at.
             let (from, to) = (start - span.start, end - span.start);
@@ -1096,15 +1110,9 @@ impl<T: Processor> Bypassable<T> {
         }
     }
 
-    /// Passes the host's events `indices` on, delayed by the latency, as a bypassed part from `start` to `end` of a
-    /// block of `frames` frames does, with those earlier ones that fall due in the part.
-    fn pass_on(
-        &mut self,
-        indices: std::ops::Range<usize>,
-        start: usize,
-        end: usize,
-        frames: usize,
-    ) {
+    /// Holds the host's events `indices`, of a part of a block of `frames` frames the host bypasses, to pass on the
+    /// latency later.
+    fn hold_passing(&mut self, indices: std::ops::Range<usize>, frames: usize) {
         let (Some(events), Some(pending), Some(output)) =
             (&self.events, &mut self.pending, &mut self.output)
         else {
@@ -1120,6 +1128,15 @@ impl<T: Processor> Bypassable<T> {
                 output.count_dropped(1);
             }
         }
+    }
+
+    /// Passes on the events held that fall due in the part from `start` to `end` of a block of `frames` frames, as a
+    /// part whose output is bypassed does.
+    fn pass_on(&mut self, start: usize, end: usize, frames: usize) {
+        let (Some(pending), Some(output)) = (&mut self.pending, &mut self.output) else {
+            return;
+        };
+        let last = frames.saturating_sub(1);
         let due = pending.index_from(0, if end < frames { end } else { last + 1 });
         for event in pending.window(0..due, 0, last) {
             output.push(Event {
@@ -2456,6 +2473,37 @@ mod tests {
             offset == 0 && message == Message::NoteOff(Note::new(0, key as u8, 0.0))
         }));
         assert!(play_events(&mut processor, &parameters, 4, &[]).is_empty());
+    }
+
+    /// Sends nothing.
+    struct Mute;
+
+    impl Processor for Mute {
+        fn process(&mut self, _block: &mut Block<'_, '_>) {}
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn with_the_bypass_aligned_the_events_that_came_in_bypassed_pass_on_alone() {
+        let parameters = Parameters::new(&LIST);
+        let bypass = parameters.bypass_index();
+        let mut processor = Bypassable::new(Mute, 0, 0, 4, 16, 48_000.0, false)
+            .with_events(true, true)
+            .with_aligned_bypass();
+        // On from 2 to 5 and from 6: the second is on its way as the first ends at the output.
+        for (frame, value) in [(2, 1.0), (5, 0.0), (6, 1.0)] {
+            processor.change_at(&parameters, bypass, frame, value);
+        }
+        let events: Vec<_> = [1, 3, 5, 7].map(|offset| note_on(offset, 60)).to_vec();
+        let sent = play_events(&mut processor, &parameters, 10, &events);
+        assert_eq!(
+            offsets(&sent),
+            [7, 9],
+            "the note on at 7 ends the bypass at 9"
+        );
+        let sent = play_events(&mut processor, &parameters, 10, &[]);
+        assert_eq!(offsets(&sent), [1]);
     }
 
     #[test]

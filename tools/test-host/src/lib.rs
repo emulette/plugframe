@@ -424,6 +424,7 @@ enum Choice {
 #[derive(Clone, Copy)]
 pub struct Play<'a> {
     frames: usize,
+    from: usize,
     input: &'a [Vec<f32>],
     key: &'a [Vec<f32>],
     aux: &'a [Vec<f32>],
@@ -437,6 +438,7 @@ impl<'a> Play<'a> {
     pub fn new(frames: usize) -> Self {
         Self {
             frames,
+            from: 0,
             input: &[],
             key: &[],
             aux: &[],
@@ -444,6 +446,11 @@ impl<'a> Play<'a> {
             automation: &[],
             modulation: &[],
         }
+    }
+
+    /// The position the host's transport plays from, 0 until this: where the play before ended, to follow on from it.
+    pub fn from(self, from: usize) -> Self {
+        Self { from, ..self }
     }
 
     /// The main input: a channel for each of the main input's, each `frames` long. An instrument and a MIDI effect
@@ -1065,8 +1072,8 @@ impl Plugin {
                     .expect("the events a test plays fall within the frames it plays");
                 next_event += 1;
             }
-            let context =
-                BlockContext::new(length).with_transport(Transport::new(start as i64, true));
+            let position = (play.from + start) as i64;
+            let context = BlockContext::new(length).with_transport(Transport::new(position, true));
             self.chain.process_audio_f32(
                 &context,
                 &block,

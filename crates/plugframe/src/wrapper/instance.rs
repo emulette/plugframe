@@ -22,7 +22,7 @@ use crate::plugin::{Plugin, PluginError, Role, StateKind, Tail};
 use crate::preset::{self, FactoryPresets};
 use crate::state::{self, Saved, StateError};
 use crate::wrapper::setup::{Bus, Configured, Prepared, Processing};
-use crate::wrapper::shape;
+use crate::wrapper::{self, shape};
 
 /// The most frames a processor's block has, whatever most a host gives: the buffers plugframe and the plugin size by
 /// it stay bounded where a host gives a most no block reaches, as a VST3 host may up to `i32::MAX`. 2^16 frames, 1.4
@@ -464,6 +464,10 @@ impl<P: Plugin> Instance<P> {
         }
         if !P::METERS.is_empty() {
             active = active.with_meters(P::METERS.len());
+        }
+        // A role that renders offline has no automation to line up with: its bypass is on or off for the whole render.
+        if !wrapper::renders_offline(prepared.role) {
+            active = active.with_aligned_bypass();
         }
         log::info!(
             "processing set up: {} Hz, {:?} in, {:?} out, blocks of up to {} frames, {:?}, latency {latency}",

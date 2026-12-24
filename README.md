@@ -212,11 +212,11 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   of the plugin's own with −∞ and a named end, choices, units and groups. In VST3, CLAP and AU an automation change
   inside a block takes effect where it happens. A low-latency switch that VST3 hosts find, as Cubase does to record, and
   pages of remote controls that CLAP hosts map their controllers' knobs to.
-- **Bypass, latency and tail.** Every plugin gets a host bypass that stays in time with its latency, and every format
-  hears about its latency and tail. AudioSuite's render reads each clip ahead by the latency, and goes on for the tail
-  where the plugin renders without handles. A plugin whose own state changes its latency, its tail or its settings
-  tells the host from any thread, and the session shows unsaved changes. A plugin can rename its parameters as it
-  runs, as for macros the user assigns, and change the texts of their values, and the host reads the new ones. A
+- **Bypass, latency and tail.** Every plugin gets a host bypass that stays in time with its latency, its automation too,
+  and every format hears about its latency and tail. AudioSuite's render reads each clip ahead by the latency, and goes
+  on for the tail where the plugin renders without handles. A plugin whose own state changes its latency, its tail or
+  its settings tells the host from any thread, and the session shows unsaved changes. A plugin can rename its parameters
+  as it runs, as for macros the user assigns, and change the texts of their values, and the host reads the new ones. A
   processor that could not process a block says so, and the host gets an error.
 - **The track.** The plugin hears of the track the host has it on: its name, its colour where the host gives it, and in
   CLAP whether it is a return track, a bus or the master.

@@ -7,6 +7,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `Block::bypassed` follows the output in VST3, CLAP and AU too, as it did in AAX: it switches the latency after the bypass parameter that `Block::value` reads.
+
+### Fixed
+
+- VST3, CLAP and AU: the bypass of a plugin with latency switches at its automation once the host has compensated the latency, where it switched the latency too early.
+
 ## [0.3.8] - 2026-12-24
 
 ### Added
