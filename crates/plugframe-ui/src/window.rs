@@ -5,6 +5,7 @@
 //! - when input arrives, or egui asks for another frame now (an animation);
 //! - when egui asked for another frame after a delay, or a parameter's value changed, as the host automates it, which a
 //!   timer looks for;
+//! - when a popup it opened closes, as what the popup chose shows in it;
 //! - when the platform asks, as after a resize, and on Windows when the window is to be painted;
 //! - as the window opens, and on macOS in AppKit's display pass.
 //!
@@ -1617,6 +1618,9 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                     self.window.request_close();
                     return;
                 }
+                if shown.child_closed.take() {
+                    self.window.request_redraw();
+                }
                 if shown.released.take() {
                     self.released_over();
                 } else {
@@ -1652,7 +1656,13 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
             } else {
                 self.editor_drew()
             };
-            if due || !self.shown.borrow().iter().copied().eq(self.values()) || new {
+            // What a popup did to the editor's state shows in the window that opened it.
+            let popup_closed = self
+                .popups
+                .as_ref()
+                .is_some_and(|group| group.take_root_closed());
+            if due || popup_closed || !self.shown.borrow().iter().copied().eq(self.values()) || new
+            {
                 self.window.request_redraw();
             }
         })

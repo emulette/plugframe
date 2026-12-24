@@ -5,6 +5,7 @@
 //! beside it are that window's, and outlive the group. On macOS a popup stays on the screen the editor's window is on,
 //! where AppKit keeps a window's child windows.
 
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -13,7 +14,7 @@ use egui::Pos2;
 
 use crate::platform::view;
 use crate::window::Besides;
-use crate::windowing::{Window, WindowContext};
+use crate::windowing::WindowContext;
 
 /// What the group knows of one of its popups, which the popup keeps up to date, and what the group asks of it.
 #[derive(Default)]
@@ -25,14 +26,44 @@ pub(crate) struct Shown {
     pub(crate) close: Cell<bool>,
     /// The pointer pressed in the window that opened the group was released since the popup last looked.
     pub(crate) released: Cell<bool>,
+    /// A popup this one opened closed since it last looked, which may have changed what this one shows.
+    pub(crate) child_closed: Cell<bool>,
 }
 
 /// One popup of the group, `depth` popups under the root.
 struct Popup {
     depth: usize,
-    /// Kept for the group: dropped, it closes.
-    _window: Window,
+    /// The popup's window, kept for the group: dropped, it closes.
+    _window: Box<dyn Any>,
     shown: Rc<Shown>,
+}
+
+/// The popups of a group, in the order they opened.
+#[derive(Default)]
+struct Popups {
+    list: RefCell<Vec<Popup>>,
+    /// A root closed since the base window last looked, which may have changed what that one shows.
+    root_closed: Cell<bool>,
+}
+
+impl Popups {
+    /// Lets the popups closed by now go, noting for the window that opened each that it closed.
+    fn let_closed_go(&self) {
+        let mut list = self.list.borrow_mut();
+        let closed: Vec<_> = list
+            .extract_if(.., |popup| !popup.shown.open.get())
+            .map(|popup| popup.depth)
+            .collect();
+        for depth in closed {
+            let Some(opener) = depth.checked_sub(1) else {
+                self.root_closed.set(true);
+                continue;
+            };
+            for popup in list.iter().filter(|popup| popup.depth == opener) {
+                popup.shown.child_closed.set(true);
+            }
+        }
+    }
 }
 
 /// The base window's place and zoom as the root opened, which the group closes as they change.
@@ -48,7 +79,7 @@ pub(crate) struct Group {
     /// the popups open theirs among.
     base: PlatformHandle,
     besides: Besides,
-    popups: RefCell<Vec<Popup>>,
+    popups: Popups,
     opened: Cell<Option<Opened>>,
     /// A mouse button was held as the timer last looked, so that only a new press closes the group.
     held: Cell<bool>,
@@ -64,7 +95,7 @@ impl Group {
         Self {
             base,
             besides,
-            popups: RefCell::new(Vec::new()),
+            popups: Popups::default(),
             opened: Cell::new(None),
             held: Cell::new(false),
             had_keys: Cell::new(false),
@@ -89,6 +120,7 @@ impl Group {
     fn open_handles(&self) -> Vec<(usize, PlatformHandle)> {
         let mut open: Vec<_> = self
             .popups
+            .list
             .borrow()
             .iter()
             .filter(|popup| popup.shown.open.get() && !popup.shown.close.get())
@@ -124,6 +156,7 @@ impl Group {
         }
         for popup in self
             .popups
+            .list
             .borrow()
             .iter()
             .filter(|popup| popup.depth >= from)
@@ -146,19 +179,23 @@ impl Group {
     }
 
     /// Adds the popup `depth` popups under the root, open in `window`; the popups closed by now are let go.
-    pub(crate) fn add(&self, depth: usize, window: Window, shown: Rc<Shown>) {
-        let mut popups = self.popups.borrow_mut();
-        popups.retain(|popup| popup.shown.open.get());
-        popups.push(Popup {
+    pub(crate) fn add(&self, depth: usize, window: impl Any, shown: Rc<Shown>) {
+        self.popups.let_closed_go();
+        self.popups.list.borrow_mut().push(Popup {
             depth,
-            _window: window,
+            _window: Box::new(window),
             shown,
         });
     }
 
+    /// Whether a popup the base window opened closed since this was last asked.
+    pub(crate) fn take_root_closed(&self) -> bool {
+        self.popups.root_closed.take()
+    }
+
     /// Tells the popups open that the pointer pressed in the base window was released.
     pub(crate) fn released(&self) {
-        for popup in self.popups.borrow().iter() {
+        for popup in self.popups.list.borrow().iter() {
             popup.shown.released.set(true);
         }
     }
@@ -167,9 +204,7 @@ impl Group {
     /// or zoomed since the root opened, if the keys went to a window neither the base's nor the group's, or on a new
     /// press of a mouse button outside the group; not while a menu or a dialog waits for the user.
     pub(crate) fn check(&self, base: &WindowContext, zoom: f32) {
-        self.popups
-            .borrow_mut()
-            .retain(|popup| popup.shown.open.get());
+        self.popups.let_closed_go();
         let Some(opened) = self.opened.get() else {
             return;
         };
@@ -198,5 +233,38 @@ impl Group {
         if hidden || moved || zoomed || keys_left || (new_press && !view::pointer_over(&open)) {
             self.close_from(0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_popup_that_closes_is_told_to_the_window_that_opened_it_once() {
+        let popups = Popups::default();
+        let [root, child] = [0, 1].map(|depth| {
+            let shown = Rc::new(Shown::default());
+            shown.open.set(true);
+            popups.list.borrow_mut().push(Popup {
+                depth,
+                _window: Box::new(()),
+                shown: Rc::clone(&shown),
+            });
+            shown
+        });
+        popups.let_closed_go();
+        assert!(!popups.root_closed.get() && !root.child_closed.get());
+
+        child.open.set(false);
+        popups.let_closed_go();
+        assert!(root.child_closed.take());
+        assert!(!popups.root_closed.get(), "the root is open");
+
+        root.open.set(false);
+        popups.let_closed_go();
+        assert!(popups.root_closed.take());
+        popups.let_closed_go();
+        assert!(!popups.root_closed.get());
     }
 }

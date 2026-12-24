@@ -14,6 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - VST3, CLAP and AU: the bypass of a plugin with latency switches at its automation once the host has compensated the latency, where it switched the latency too early.
+- plugframe-ui: an editor draws again as a popup it opened closes, where what the popup changed did not show until something else drew the editor.
 
 ## [0.3.8] - 2026-12-24
 
