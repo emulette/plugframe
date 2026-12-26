@@ -22,6 +22,7 @@ use plugframe_ui::{EguiEditor, Frame, widgets};
 use crate::analysis::LastPeak;
 use crate::popup_menu::{self, Menu};
 use crate::seen::{Seen, location_text};
+use crate::work::Work;
 use crate::{
     BYPASS, GAIN, KEY, LOOKAHEAD, MARK, MOVE_GAIN, OFFLINE_FAIL, OFFLINE_WAIT, PRESETS, SEND, SOLO,
 };
@@ -85,6 +86,8 @@ pub struct Shown {
     key_on: bool,
     send_on: bool,
     asked: String,
+    /// What Work starts.
+    work: Arc<Work>,
     /// The editor's own edit of the gain is under way.
     moving: bool,
     /// The menu in popups.
@@ -99,13 +102,18 @@ pub fn editor(
     zoom: Arc<AtomicU32>,
     name: Arc<Mutex<String>>,
     notifier: Arc<OnceLock<HostNotifier>>,
+    work: Arc<Work>,
 ) -> EguiEditor<Shown> {
     let opening = f32::from_bits(zoom.load(Ordering::Relaxed));
-    plugframe_ui::editor(POINTS, shown(last_peak, seen, zoom, name, notifier), update)
-        .with_style(add_hangul_font)
-        .with_zoom(opening)
-        .with_scaling(LEAST, MOST)
-        .redraw_when(changed)
+    plugframe_ui::editor(
+        POINTS,
+        shown(last_peak, seen, zoom, name, notifier, work),
+        update,
+    )
+    .with_style(add_hangul_font)
+    .with_zoom(opening)
+    .with_scaling(LEAST, MOST)
+    .redraw_when(changed)
 }
 
 /// Whether the editor shows something new: the report, or a zoom or a Name the plugin took back from a state while no
@@ -132,6 +140,7 @@ fn shown(
     zoom: Arc<AtomicU32>,
     kept_name: Arc<Mutex<String>>,
     notifier: Arc<OnceLock<HostNotifier>>,
+    work: Arc<Work>,
 ) -> Shown {
     let opening = f32::from_bits(zoom.load(Ordering::Relaxed));
     let name = kept_name
@@ -157,6 +166,7 @@ fn shown(
         key_on: false,
         send_on: false,
         asked: "nothing yet".to_owned(),
+        work,
         moving: false,
         menu: Menu::default(),
     }
@@ -311,7 +321,8 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     }
 }
 
-/// The buttons that ask the host to turn the key input and Send on, or off again, and what came of the last request.
+/// The buttons that ask the host to turn the key input and Send on, or off again, what came of the last request, and
+/// Work, whose progress the host shows.
 fn asks(ui: &mut Ui, shown: &mut Shown, frame: &Frame<'_, Shown>) {
     let context = frame.context();
     let (key_on, send_on) = (!shown.key_on, !shown.send_on);
@@ -333,6 +344,11 @@ fn asks(ui: &mut Ui, shown: &mut Shown, frame: &Frame<'_, Shown>) {
             if taken { "taken" } else { "not taken" }
         );
         log::info!("asked of the host: {}", shown.asked);
+    }
+    if ui.button("Work").clicked()
+        && let Some(notifier) = shown.notifier.get()
+    {
+        shown.work.start(notifier.clone());
     }
     ui.label(format!("Asked of the host: {}", shown.asked));
 }
@@ -771,6 +787,7 @@ mod tests {
             Arc::default(),
             Arc::default(),
             Arc::clone(&name),
+            Arc::default(),
             Arc::default(),
         );
         assert_eq!(shown.name, "A");

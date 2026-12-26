@@ -90,7 +90,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   `HostNotifier`, but for names a state or a preset the host sets changed, which plugframe tells it of; it sets
   parameters from outside its editor through `ParameterEdits`, and gets on the host's main thread, from any other, with
   `HostNotifier::call_on_main_thread`, which has `Plugin::on_main_thread` called. The context it gets edits and asks as
-  the editor's does, as with `EditorContext::request_open_editor` while the editor is closed.
+  the editor's does, as with `EditorContext::request_open_editor` while the editor is closed. A VST3 host shows the
+  progress of what takes long with `HostNotifier::start_progress`, for which the other formats leave the editor.
 - **State.** The parameters by id, plus `Plugin::save`'s bytes and their `STATE_VERSION`. A restore goes through `migrate`
   (bytes of an earlier version), `check_state` (which refuses before anything is set), the parameters, then `restore`.
   Each is for a `StateKind`: a project, a preset, which leaves out the bypass and the parameters excluded from presets,

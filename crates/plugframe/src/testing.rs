@@ -57,6 +57,7 @@ use crate::open_editors::CountedEditor;
 use crate::parameters::Parameters;
 use crate::plugin::{Plugin, PluginError, ProcessMode, Processor, Role, StateKind, Tail};
 use crate::preset::Preset;
+use crate::progress::ProgressKind;
 use crate::project::Project;
 mod measure;
 
@@ -549,6 +550,20 @@ impl<P: Plugin> TestHost<P> {
         self.instance.take_notices().iter().collect()
     }
 
+    /// The progresses the plugin runs (`HostNotifier::start_progress`), in the order they started, each as far as it is
+    /// now, as a host that shows them is told: a finished one is gone.
+    pub fn progresses(&self) -> Vec<RunningProgress> {
+        self.instance
+            .progresses()
+            .into_iter()
+            .map(|(kind, description, done)| RunningProgress {
+                kind,
+                description,
+                done,
+            })
+            .collect()
+    }
+
     /// Tells the host `with_host` gave what the plugin did through its `ParameterEdits` since the last call, on whichever
     /// threads it did it, as a format's adapter does on the host's main thread: for each parameter changed, `begin`,
     /// `perform` with the value it has now, and `end`, as a `RecordingHost` records them (`HostEdit`). A begin or an end
@@ -644,6 +659,18 @@ pub enum HostEdit {
     Sidechain(bool),
     /// The host was asked to turn the auxiliary bus at this index among those of this direction on, or off.
     Aux(AuxDirection, usize, bool),
+}
+
+/// A progress the plugin runs, as `TestHost::progresses` gives it.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct RunningProgress {
+    /// What it is of.
+    pub kind: ProgressKind,
+    /// The text the host shows beside it.
+    pub description: String,
+    /// How much is done, from 0 to 1.
+    pub done: f64,
 }
 
 /// What taking back a saved state changed, as `TestHost::take_back` gives it.
@@ -2289,6 +2316,26 @@ mod tests {
                 notifier.call_on_main_thread();
             }
         }
+    }
+
+    #[test]
+    fn a_test_sees_the_progresses_the_plugin_runs() {
+        let host = TestHost::<Errand>::new();
+        let notifier = host.plugin().notifier.get();
+        let notifier = notifier.expect("the test panics");
+        let samples = notifier.start_progress(ProgressKind::StateRestoration, "Samples");
+        samples.set(0.5);
+        assert_eq!(
+            host.progresses(),
+            [RunningProgress {
+                kind: ProgressKind::StateRestoration,
+                description: "Samples".to_owned(),
+                done: 0.5,
+            }]
+        );
+        assert!(host.take_notices().is_empty(), "it is no notice");
+        drop(samples);
+        assert!(host.progresses().is_empty());
     }
 
     #[test]

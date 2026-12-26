@@ -43,8 +43,8 @@ the host last refused its size or the user dragged it; its Name field takes typi
 its text as it changes; its About button opens a window beside the host's, its Website button plugframe's web page in
 the browser, its Play and Stop buttons ask the host to play and stop, its Panel button a panel over the editor that
 takes Esc and leaves the host the other keys, its Key and Send buttons ask the host to turn the key input and Send on,
-and off again, showing whether it took the request, and its Menu button a menu of its own in popups outside the editor,
-with a submenu.
+and off again, showing whether it took the request, its Work button works for three seconds with a progress a VST3 host
+shows, and its Menu button a menu of its own in popups outside the editor, with a submenu.
 
 ## Building
 
@@ -409,8 +409,11 @@ Cubase (VST3):
   Compensation is off.
 - Track: the probe's panel shows the track's id, its place among the Channels and its slot, Pre-fader in a slot above
   the fader and Post-fader below it; Move to Post-Fader Slot changes the slot, and a duplicated track has another id.
-- Preset undone: choose Quiet, then Look ahead, in the editor's Presets menu; Edit > History, or the MixConsole's, has one
-  step for each, and undoing one brings back both the gain and the lookahead of before.
+- Preset undone: choose Quiet, then Look ahead, in the editor's Presets menu; Edit > History, or the MixConsole's, has
+  one step for each, and undoing one brings back both the gain and the lookahead of before.
+- Progress: the editor's Work button has Cubase show a progress named "Probe at work", which goes on for three seconds
+  and then goes away, also with the editor closed meanwhile; two clicks show two of them. Removing the probe amid one
+  ends it, and nothing fails.
 - Direct Offline Processing: add the probe to a clip's Direct Offline Processing; its editor's panel says it was made
   for an offline edit. In Export Audio Mixdown with the probe on a track, it does not.
 - Offline Wait: with Offline Wait on, Export Audio Mixdown with real-time export off stands still for 3 seconds as it

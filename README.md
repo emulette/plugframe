@@ -249,9 +249,10 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   and every format hears about its latency and tail. AudioSuite's render reads each clip ahead by the latency, on into
   the track past the clip where the manifest asks for it, and goes on for the tail where the plugin renders without
   handles. A plugin whose own state changes its latency, its tail or its settings tells the host from any thread, and
-  the session shows unsaved changes. A plugin can rename its parameters as it runs, as for macros the user assigns, and
-  change the texts of their values, and the host reads the new ones. A processor that could not process a block says so,
-  and the host gets an error.
+  the session shows unsaved changes. A VST3 host may show the progress of what a plugin does in the background, as of
+  samples it reads. A plugin can rename its parameters as it runs, as for macros the user assigns, and change the texts
+  of their values, and the host reads the new ones. A processor that could not process a block says so, and the host
+  gets an error.
 - **The transport.** Each block has what the host says of its timeline: whether it plays, records or loops, the tempo,
   the time signature, the position in samples, seconds, quarter notes and bars, and, from the formats that have them,
   the timecode, the film count, the selection, the click, the key signature, the chord and a count of samples that a

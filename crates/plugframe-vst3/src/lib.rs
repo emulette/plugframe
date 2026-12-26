@@ -54,6 +54,7 @@ mod parameters;
 mod presonus;
 mod processor;
 mod programs;
+mod progress;
 mod reaper;
 mod replaced;
 #[cfg(target_os = "linux")]

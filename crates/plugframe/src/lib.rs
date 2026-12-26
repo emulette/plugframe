@@ -52,6 +52,7 @@ mod parameter;
 mod parameters;
 mod plugin;
 mod preset;
+mod progress;
 mod project;
 pub mod ring;
 pub mod rpn;
@@ -91,6 +92,7 @@ pub use parameter::{Automation, Function, Parameter, Range, Ring, Segment, Taper
 pub use parameters::{BYPASS, Parameters, Values};
 pub use plugin::{Plugin, PluginError, ProcessMode, Processor, Role, Setup, StateKind, Tail};
 pub use preset::{Preset, Settings};
+pub use progress::{Progress, ProgressKind};
 pub use project::{Project, ProjectElement, ProjectElementKind, ProjectTrackKind};
 pub use smoothed::Smoothed;
 pub use track::{Track, TrackKind, TrackSlot};

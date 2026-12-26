@@ -35,6 +35,7 @@ mod editor;
 mod errors;
 mod popup_menu;
 mod seen;
+mod work;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -42,6 +43,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use analysis::{ClipPeak, LastPeak};
 use seen::Seen;
 pub use seen::SeenRecord;
+use work::Work;
 
 use plugframe::{
     Analysis, Automation, AuxBus, AuxDirection, BandKind, BandState, Block, Curve, CurveKind,
@@ -560,6 +562,8 @@ pub struct Probe {
     seen: Arc<Seen>,
     /// The editor's zoom, as the bits of an `f32`: the editor keeps it, and a project's state saves it.
     zoom: Arc<AtomicU32>,
+    /// What the editor's Work button starts, which ends with the probe.
+    work: Arc<Work>,
     /// Which instance it is, by which its context outside the editor is kept.
     id: u64,
 }
@@ -635,6 +639,7 @@ impl Plugin for Probe {
             last_peak: Arc::default(),
             seen: Arc::default(),
             zoom: Arc::new(AtomicU32::new(1f32.to_bits())),
+            work: Arc::default(),
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
         }
     }
@@ -899,6 +904,7 @@ impl Plugin for Probe {
             Arc::clone(&self.zoom),
             Arc::clone(&self.name),
             Arc::clone(&self.notifier),
+            Arc::clone(&self.work),
         )))
     }
 

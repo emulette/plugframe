@@ -400,9 +400,9 @@ impl EditorContext {
     }
 
     /// Tells the host the edits `edits` makes, on several parameters, as made at one time: a VST3 host gives them one
-    /// time and may undo them as one (`IComponentHandler2::startGroupEdit`); the others have no word for it, and get the
-    /// edits as they are. For what one gesture does at once, as an XY pad's two values, not around a whole drag: the
-    /// host takes all of it as of the moment it began. Within another it is part of that one.
+    /// time and may undo them as one (`IComponentHandler2::startGroupEdit`); the others have no word for it, and get
+    /// the edits as they are. For what one gesture does at once, as an XY pad's two values, not around a whole drag:
+    /// the host takes all of it as of the moment it began. Within another it is part of that one.
     pub fn together<R>(&self, edits: impl FnOnce(&Self) -> R) -> R {
         let _group = self.group();
         edits(self)
@@ -418,8 +418,8 @@ impl EditorContext {
         Group(self)
     }
 
-    /// Sets the plugin's parameters to `preset`'s values, each change an edit of its own, as the user's, all of them made
-    /// `together`, and tells the host which factory preset it was.
+    /// Sets the plugin's parameters to `preset`'s values, each change an edit of its own, as the user's, all of them
+    /// made `together`, and tells the host which factory preset it was.
     ///
     /// For one of the plugin's `PRESETS`, the one of the same id and values, in an instance's context, the bytes `Plugin::preset_state` gives the preset
     /// come with it: the plugin's `check_state` is asked of them first, and a refusal leaves the parameters and the

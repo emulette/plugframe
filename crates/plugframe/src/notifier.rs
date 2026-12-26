@@ -1,10 +1,12 @@
 //! What a plugin tells its host outside its parameters' values: that its latency, its tail, the state it keeps beside
 //! its parameters, the names or the texts it gives them, its voices, its auxiliary buses' names or its noise floor
-//! changed; and how it asks for a call on the host's main thread.
+//! changed; and how it asks for a call on the host's main thread, or has it show a progress.
 
 use std::fmt;
 use std::sync::atomic::{self, AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
+
+use crate::progress::{Progress, ProgressHost, ProgressKind, Progresses};
 
 /// What a plugin tells its host through its `HostNotifier`. A VST3 host on Linux that gives no run loop is told none
 /// (`HostNotifier`).
@@ -97,20 +99,25 @@ const EDITS: u32 = 1 << 31;
 /// notices' bits.
 const MAIN_THREAD: u32 = 1 << 30;
 
+/// The bit of `Shared::pending` that says a progress started, moved or finished since the host was told, apart from the
+/// notices' bits.
+const PROGRESS: u32 = 1 << 29;
+
 /// The bits of `Shared::pending` that are no notice's.
-const NO_NOTICE: u32 = EDITS | MAIN_THREAD;
+const NO_NOTICE: u32 = EDITS | MAIN_THREAD | PROGRESS;
 
 /// What every clone of a `HostNotifier` shares.
 #[derive(Default)]
 struct Shared {
-    /// The notices given and not yet taken, as `Notice::bit`s, `EDITS` while edits wait to be told, and `MAIN_THREAD`
-    /// while a call on the main thread does.
+    /// The notices given and not yet taken, as `Notice::bit`s, `EDITS` while edits wait to be told, `MAIN_THREAD` while
+    /// a call on the main thread does, and `PROGRESS` while what a progress did does.
     pending: AtomicU32,
     /// Whether the call on the main thread runs, within which none starts.
     calling: AtomicBool,
     /// What has the format's adapter take the notices on the host's main thread, for a format whose host gives a way to
     /// ask for a call there: called as a notice not already pending is given.
     wake: OnceLock<Wake>,
+    progresses: Progresses,
 }
 
 /// What the format's adapter wakes up to, from any thread, to take the notices on the host's main thread.
@@ -140,6 +147,45 @@ impl HostNotifier {
         self.mark(MAIN_THREAD);
     }
 
+    /// Has the host show the progress of a task that takes long, `description` beside it, from its start until what
+    /// this gives is dropped, or the instance is gone. VST3 hosts may show it (`IProgress`); in the other formats
+    /// nothing does, and the plugin's editor is the place. From any thread but the audio one: it allocates.
+    pub fn start_progress(&self, kind: ProgressKind, description: &str) -> Progress {
+        let progress = self
+            .shared
+            .progresses
+            .start(kind, description, self.clone());
+        self.notify_progress();
+        progress
+    }
+
+    /// Notes that a progress did something the host is to be told, waking the adapter as a notice does.
+    pub(crate) fn notify_progress(&self) {
+        self.mark(PROGRESS);
+    }
+
+    pub(crate) fn progresses(&self) -> &Progresses {
+        &self.shared.progresses
+    }
+
+    /// On the host's main thread: tells the host `host` gives, if it shows progresses, what those did since the last
+    /// time. Without one it is told as another takes its place (`restart_progress`).
+    pub(crate) fn tell_progress<H: ProgressHost>(&self, host: impl FnOnce() -> Option<H>) {
+        if self.shared.pending.fetch_and(!PROGRESS, Ordering::AcqRel) & PROGRESS != 0
+            && let Some(host) = host()
+        {
+            self.shared.progresses.tell(&host);
+        }
+    }
+
+    /// On the host's main thread, as another host, or none, takes the place of the one told of the progresses, which
+    /// `host` gives: they end there, and those that run are told the next.
+    pub(crate) fn restart_progress<H: ProgressHost>(&self, host: impl FnOnce() -> Option<H>) {
+        if self.shared.progresses.restart(host) {
+            self.notify_progress();
+        }
+    }
+
     /// Notes that the instance's `ParameterEdits` have edits for the host, waking the adapter as a notice does.
     pub(crate) fn notify_edits(&self) {
         self.mark(EDITS);
@@ -158,8 +204,8 @@ impl HostNotifier {
         }
     }
 
-    /// The notices given since the last time, each once, in the order of `Notice::ALL`; none are left. Edits and a call
-    /// on the main thread waiting stay so.
+    /// The notices given since the last time, each once, in the order of `Notice::ALL`; none are left. Edits, a call on
+    /// the main thread and a progress waiting stay so.
     pub(crate) fn take(&self) -> Notices {
         Notices(self.shared.pending.fetch_and(NO_NOTICE, Ordering::AcqRel) & !NO_NOTICE)
     }

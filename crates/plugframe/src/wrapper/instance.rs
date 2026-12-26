@@ -22,6 +22,7 @@ use crate::open_editors::{CountedEditor, OpenEditors};
 use crate::parameters::{self, Parameters};
 use crate::plugin::{self, Plugin, PluginError, ProcessMode, Role, Setup, StateKind, Tail};
 use crate::preset::{self, FactoryPresets};
+use crate::progress::{ProgressHost, ProgressKind};
 use crate::state::{self, Saved, StateError};
 use crate::wrapper::setup::{Bus, Configured, Prepared, Processing};
 use crate::wrapper::{self, Shown, shape};
@@ -309,6 +310,27 @@ impl<P: Plugin> Instance<P> {
     /// the edits share is freed on the thread that drops it.
     pub fn take_edits(&self, host: &dyn HostEdits) {
         self.edits.tell(host);
+    }
+
+    /// On the host's main thread, after the adapter told the notices: tells the host `host` gives, if it shows
+    /// progresses, what those the plugin runs (`HostNotifier::start_progress`) did since the last time. `host` is not
+    /// asked for while they did nothing. The host may run its own loop within a call, in which it terminates the
+    /// instance: the adapter keeps the instance and the host's object until this returns.
+    pub fn tell_progress<H: ProgressHost>(&self, host: impl FnOnce() -> Option<H>) {
+        self.notifier.tell_progress(host);
+    }
+
+    /// On the host's main thread, as another host's object, or none, took the place of the one `tell_progress` told, or
+    /// as the instance ends: the progresses the last one shows end there, and those that run are told the next. `host`
+    /// gives the last one, and is asked for only where it shows any.
+    pub fn restart_progress<H: ProgressHost>(&self, host: impl FnOnce() -> Option<H>) {
+        self.notifier.restart_progress(host);
+    }
+
+    /// The progresses the plugin runs, in the order they started: what each is of, its description and how much is
+    /// done.
+    pub fn progresses(&self) -> Vec<(ProgressKind, String, f64)> {
+        self.notifier.progresses().running()
     }
 
     /// On the host's main thread, after the adapter told the notices and the edits: the plugin's `on_main_thread`,

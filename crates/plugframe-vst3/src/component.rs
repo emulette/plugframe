@@ -54,6 +54,7 @@ use crate::gain_reduction::ReductionMeter;
 use crate::midi;
 use crate::presonus::IGainReductionInfo;
 use crate::programs;
+use crate::progress::HostProgress;
 use crate::reaper;
 use crate::replaced;
 #[cfg(target_os = "linux")]
@@ -333,11 +334,23 @@ impl<P: Vst3Plugin> Component<P> {
 }
 
 impl<P: Vst3Plugin> Shared<P> {
+    /// On the host's UI thread: takes the host's handler, or lets it go. The progresses the one before shows end there,
+    /// and the next is told of those that run.
     pub(crate) fn set_handler(&self, handler: Option<Handler>) {
-        *self
+        let mut held = self
             .handler
             .lock()
-            .expect("no thread panicked while holding the host's component handler") = handler;
+            .expect("no thread panicked while holding the host's component handler");
+        let pointer =
+            |handler: &Option<Handler>| handler.as_ref().map(|handler| handler.0.as_ptr());
+        let changed = pointer(&held) != pointer(&handler);
+        let before = std::mem::replace(&mut *held, handler);
+        // The one before is called and released without the lock, as the host may call back.
+        drop(held);
+        if changed {
+            self.instance
+                .restart_progress(|| Some(HostProgress(before.as_ref()?.0.cast()?)));
+        }
     }
 
     /// The host's handler, if it gave one, taken out of its lock so that the host may call back while it is used.
@@ -409,11 +422,12 @@ impl<P: Vst3Plugin> Shared<P> {
             .compare_exchange(NO_PROGRAM, 0, Ordering::Relaxed, Ordering::Relaxed);
     }
 
-    /// On the host's UI thread: drops the processor the audio thread took a new one's place of, and tells the host
-    /// the plugin's notices, and the edits it made through its `ParameterEdits`, once it gave its handler, which takes
-    /// them; before, they wait. Then it calls the plugin's `on_main_thread` where it asked for that. A new latency
-    /// reaches the processing as `update_latency` says; a tail the host reads again itself, new names as it is told the
-    /// titles changed, the parameters' or the buses', and new texts as it is told the values did.
+    /// On the host's UI thread: drops the processor the audio thread took a new one's place of, and tells the host the
+    /// plugin's notices, and the edits it made through its `ParameterEdits`, once it gave its handler, which takes
+    /// them, and what its progresses did; before, they wait. Then it calls the plugin's `on_main_thread` where it asked
+    /// for that. A new latency reaches the processing as `update_latency` says; a tail the host reads again itself, new
+    /// names as it is told the titles changed, the parameters' or the buses', and new texts as it is told the values
+    /// did.
     pub(crate) fn tell_notices(self: &Arc<Self>) {
         self.audio.drop_retired();
         let Some(handler) = self.handler() else {
@@ -442,6 +456,10 @@ impl<P: Vst3Plugin> Shared<P> {
             // SAFETY: as above.
             unsafe { handler.setDirty(1) };
         }
+        // The host may let the component go within a call, as it runs its own loop in one: the timer that calls this
+        // holds what is shared until it returns, and `handler` the host's object.
+        self.instance
+            .tell_progress(|| handler.cast().map(HostProgress));
         let edits = || HandlerEdits(Arc::downgrade(self));
         self.instance.take_edits(&edits());
         if let Some(call) = self.instance.main_thread_call(|| Rc::new(edits())) {
@@ -1046,10 +1064,12 @@ mod tests {
 
     use plugframe::{
         EditorContext, HostNotifier, Param, Parameter, ParameterEdits, Parameters, PluginError,
-        Range, Setup, StateKind,
+        ProgressKind, Range, Setup, StateKind,
     };
     use vst3::ComWrapper;
-    use vst3::Steinberg::Vst::{IEditControllerTrait, ParamID, ParamValue};
+    use vst3::Steinberg::Vst::{
+        IEditControllerTrait, IProgress, IProgress_, IProgressTrait, ParamID, ParamValue,
+    };
     use vst3::Steinberg::int32;
 
     use super::*;
@@ -1534,7 +1554,8 @@ mod tests {
         FinishGroup,
     }
 
-    /// A host's component handler that records the edits and their groups it is told and the flags of the restarts it is asked for.
+    /// A host's component handler that records the edits and their groups it is told and the flags of the restarts it
+    /// is asked for.
     struct Edits {
         edits: Arc<Mutex<Vec<Edit>>>,
         restarts: Arc<AtomicI32>,
@@ -1702,6 +1723,114 @@ mod tests {
         drop(component);
         context.edit(Param::new(&GAIN, 0), 3.0);
         assert_eq!(taken(), []);
+    }
+
+    /// A host's component handler that shows progresses, noting what it is told of them, each under its name.
+    struct Showing {
+        name: &'static str,
+        told: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Class for Showing {
+        type Interfaces = (IComponentHandler, IProgress);
+    }
+
+    impl Showing {
+        /// The handler named `name`, noting what it is told in `told`.
+        fn handler(name: &'static str, told: &Arc<Mutex<Vec<String>>>) -> Option<Handler> {
+            let showing = ComWrapper::new(Showing {
+                name,
+                told: Arc::clone(told),
+            });
+            showing.to_com_ptr().map(Handler)
+        }
+
+        fn note(&self, told: std::fmt::Arguments<'_>) -> tresult {
+            let told = format!("{}: {told}", self.name);
+            self.told
+                .lock()
+                .expect("no test thread panicked")
+                .push(told);
+            kResultOk
+        }
+    }
+
+    impl IComponentHandlerTrait for Showing {
+        unsafe fn beginEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn performEdit(&self, _id: ParamID, _value: ParamValue) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn endEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn restartComponent(&self, _flags: int32) -> tresult {
+            kResultOk
+        }
+    }
+
+    impl IProgressTrait for Showing {
+        unsafe fn start(
+            &self,
+            kind: IProgress_::ProgressType,
+            description: *const vst3::Steinberg::tchar,
+            id: *mut IProgress_::ID,
+        ) -> tresult {
+            // SAFETY: the plugin passes a nul-terminated description and a writable id.
+            let description = unsafe {
+                *id = 7;
+                let length = (0..).take_while(|&at| *description.add(at) != 0).count();
+                String::from_utf16_lossy(std::slice::from_raw_parts(description, length))
+            };
+            self.note(format_args!("{kind} {description}"))
+        }
+
+        unsafe fn update(&self, id: IProgress_::ID, done: ParamValue) -> tresult {
+            self.note(format_args!("{id} {done}"))
+        }
+
+        unsafe fn finish(&self, id: IProgress_::ID) -> tresult {
+            self.note(format_args!("{id} finished"))
+        }
+    }
+
+    #[test]
+    fn a_progress_shows_in_the_host_s_handler_as_it_has_one_that_shows_them_and_ends_with_it() {
+        let component = Component::<Remote>::new();
+        let shared = &component.shared;
+        let notifier = shared.instance.plugin.notifier.get();
+        let notifier = notifier.expect("the plugin is given its notifier as it is made");
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let taken = || {
+            shared.tell_notices();
+            std::mem::take(&mut *told.lock().expect("no test thread panicked"))
+        };
+        let samples = notifier.start_progress(ProgressKind::StateRestoration, "샘플");
+        samples.set(0.5);
+        let task = notifier.start_progress(ProgressKind::Task, "Task");
+        assert!(taken().is_empty(), "no handler yet");
+        let without = ComWrapper::new(Restarts(Arc::default()))
+            .to_com_ptr::<IComponentHandler>()
+            .map(Handler);
+        shared.set_handler(without);
+        assert!(taken().is_empty(), "a handler that shows none");
+
+        shared.set_handler(Showing::handler("one", &told));
+        assert_eq!(taken(), ["one: 0 샘플", "one: 7 0.5", "one: 1 Task"]);
+        drop(task);
+        assert_eq!(taken(), ["one: 7 finished"]);
+        // The same handler again changes nothing.
+        shared.set_handler(shared.handler().map(Handler));
+        assert!(taken().is_empty());
+        shared.set_handler(Showing::handler("two", &told));
+        assert_eq!(taken(), ["one: 7 finished", "two: 0 샘플", "two: 7 0.5"]);
+        // SAFETY: the component is alive for the call.
+        assert_eq!(unsafe { component.terminate() }, kResultOk);
+        assert_eq!(taken(), ["two: 7 finished"]);
     }
 
     #[test]

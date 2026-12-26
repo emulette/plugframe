@@ -23,6 +23,7 @@ pub use crate::midi2::{PacketReader, PacketWriter, packet_words, tuned, write_mi
 pub use crate::notifier::Notices;
 pub use crate::on_stack::{AuxPointers, OnStack};
 pub use crate::open_editors::{OpenEditors, OpenedEditor};
+pub use crate::progress::ProgressHost;
 pub use audio_slot::{AudioSlot, HostBuffers, Outcome, process_host};
 pub use formats::{
     RangeShape, aax_meter_orientation, aax_meter_type, curve_axes, gain_adjustment, host_may_write,

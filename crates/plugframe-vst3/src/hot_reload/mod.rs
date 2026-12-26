@@ -705,6 +705,14 @@ impl Proxy {
         };
         // SAFETY: the host passes a valid handler or null; the shell keeps a reference of its own.
         let host = unsafe { ComRef::from_raw(handler) }.map(|handler| handler.to_com_ptr());
+        let before = self.handler().host();
+        if before.is_some()
+            && before.as_ref().map(ComPtr::as_ptr) != host.as_ref().map(ComPtr::as_ptr)
+        {
+            // The instance ends the progresses the host before shows while the shell's handler still reaches it.
+            // SAFETY: the instance's own function.
+            unsafe { controller.setComponentHandler(ptr::null_mut()) };
+        }
         *lock(&self.handler().host) = host.clone();
         self.told().handler = host.clone();
         let shell = host
@@ -806,6 +814,7 @@ impl Class for Handler {
         IComponentHandler2,
         IComponentHandler3,
         IComponentHandlerBusActivation,
+        IProgress,
         ITransportControl,
     );
 }
@@ -937,6 +946,38 @@ impl IComponentHandlerBusActivationTrait for Handler {
             .map_or(kNotImplemented, |host| unsafe {
                 host.requestBusActivation(r#type, dir, index, state)
             })
+    }
+}
+
+impl IProgressTrait for Handler {
+    unsafe fn start(
+        &self,
+        r#type: IProgress_::ProgressType,
+        optionalDescription: *const tchar,
+        outID: *mut IProgress_::ID,
+    ) -> tresult {
+        // SAFETY: the host's handler, with the instance's arguments, on the main thread.
+        self.host()
+            .and_then(|host| host.cast::<IProgress>())
+            .map_or(kNotImplemented, |host| unsafe {
+                host.start(r#type, optionalDescription, outID)
+            })
+    }
+
+    unsafe fn update(&self, id: IProgress_::ID, normValue: ParamValue) -> tresult {
+        // SAFETY: as above.
+        self.host()
+            .and_then(|host| host.cast::<IProgress>())
+            .map_or(kNotImplemented, |host| unsafe {
+                host.update(id, normValue)
+            })
+    }
+
+    unsafe fn finish(&self, id: IProgress_::ID) -> tresult {
+        // SAFETY: as above.
+        self.host()
+            .and_then(|host| host.cast::<IProgress>())
+            .map_or(kNotImplemented, |host| unsafe { host.finish(id) })
     }
 }
 
