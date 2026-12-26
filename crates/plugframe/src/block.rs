@@ -487,7 +487,8 @@ pub struct Block<'a, 'b> {
     aux_inputs: &'a [Option<&'a [&'a [f32]]>],
     aux_outputs: &'a mut [AuxChannels<'a, 'b>],
     frames: Option<usize>,
-    input: &'a [&'a [f32]],
+    /// The main input's channels where the block's own do not hold it: none of them for a plugin without an input.
+    input: Option<&'a [&'a [f32]]>,
     events: Events<'a>,
     output: Output<'a>,
     parameters: &'a Parameters,
@@ -523,7 +524,7 @@ impl<'a, 'b> Block<'a, 'b> {
             aux_inputs: &[],
             aux_outputs: &mut [],
             frames: None,
-            input: &[],
+            input: None,
             events: Events::empty(),
             output: Output::None,
             parameters,
@@ -576,8 +577,8 @@ impl<'a, 'b> Block<'a, 'b> {
     }
 
     /// The block, its main input's channels `input`, each as long as the block, where the input's layout is not the
-    /// output's.
-    pub(crate) fn with_input(mut self, input: &'a [&'a [f32]]) -> Self {
+    /// output's, and none of them where the plugin has no input; `None` where the block's channels hold the input.
+    pub(crate) fn with_input(mut self, input: Option<&'a [&'a [f32]]>) -> Self {
         self.input = input;
         self
     }
@@ -686,7 +687,18 @@ impl<'a, 'b> Block<'a, 'b> {
     /// input, an instrument or a MIDI effect. It outlives the borrow of the block, so that the processor reads it while
     /// it writes the channels.
     pub fn input(&self) -> &'a [&'a [f32]] {
-        self.input
+        self.input.unwrap_or_default()
+    }
+
+    /// Whether every sample of the main input is 0, in this block, as the channels are now: ask before writing them. It
+    /// looks at the samples; hosts' own marks of silence, which some leave out, are not asked. True for a plugin
+    /// without an input. A processor with a tail or a latency goes on until what it holds has left.
+    pub fn input_silent(&self) -> bool {
+        let silent = |channel: &[f32]| channel.iter().all(|&sample| sample == 0.0);
+        match self.input {
+            Some(input) => input.iter().all(|channel| silent(channel)),
+            None => self.channels.iter().all(|channel| silent(channel)),
+        }
     }
 
     /// The notes and MIDI the host gives in the block, in order, each at its offset from the block's first frame; none

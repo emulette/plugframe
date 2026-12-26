@@ -1,7 +1,8 @@
 //! The plugin class as the host's audio processor: its buses, its processing set-up, latency and tail, and each process
 //! call, which takes the host's events and parameter changes, each at its frame, processes the audio in place, the
 //! key input's and the auxiliary inputs' audio and an input of another layout than the output's held first where there
-//! is one, writes the auxiliary outputs the host turned on, and gives the host the events the plugin sent.
+//! is one, writes the auxiliary outputs the host turned on, marks the silent output channels, and gives the host the
+//! events the plugin sent.
 
 use std::convert;
 use std::slice;
@@ -183,7 +184,7 @@ impl<P: Vst3Plugin> Component<P> {
 
     /// Fills the auxiliary output buses of the process call `data` with `frames` of silence, but the channels the
     /// processor wrote, by the bus's index among the plugin's, which `written` are: what the host left in the others is
-    /// not heard.
+    /// not heard. Each bus's silent channels are marked, as `silence` does.
     ///
     /// # Safety
     ///
@@ -202,7 +203,6 @@ impl<P: Vst3Plugin> Component<P> {
                 .map_or(0, |channels| channels.len());
             // SAFETY: the caller passes valid buses of `frames` samples.
             unsafe { silence(bus, count, frames) };
-            bus.silenceFlags = 0;
         }
     }
 
@@ -322,25 +322,35 @@ unsafe fn channels(
     })
 }
 
-/// Fills the output channels of `bus` from `first` on with `frames` of silence.
+/// Fills the output channels of `bus` from `first` on with `frames` of silence, and marks each channel whose samples
+/// are all 0 as silent, in place of the marks the host left: a host may leave out what follows a silent channel. A
+/// channel past the marks' 64 has none.
 ///
 /// # Safety
 ///
 /// `bus` is a host's bus of 32-bit samples for the call under way: its channel array, unless null, holds `numChannels`
 /// channel pointers, each null or to `frames` writable samples nothing else refers to during the call.
 unsafe fn silence(bus: &mut AudioBusBuffers, first: usize, frames: usize) {
+    bus.silenceFlags = 0;
     // SAFETY: processing is set up in 32-bit samples only, so the bus holds `channelBuffers32`.
     let buffers = unsafe { bus.__field0.channelBuffers32 };
     if buffers.is_null() {
         return;
     }
-    for channel in first..bus.numChannels.max(0) as usize {
+    for channel in 0..bus.numChannels.max(0) as usize {
         // SAFETY: the caller passes a 32-bit bus holding `numChannels` channel pointers, each to `frames` writable
         // samples.
         let samples = unsafe { *buffers.add(channel) };
-        if !samples.is_null() {
-            // SAFETY: as above; nothing else refers to the channel during the call.
-            unsafe { slice::from_raw_parts_mut(samples, frames) }.fill(0.0);
+        if samples.is_null() {
+            continue;
+        }
+        // SAFETY: as above; nothing else refers to the channel during the call.
+        let samples = unsafe { slice::from_raw_parts_mut(samples, frames) };
+        if channel >= first {
+            samples.fill(0.0);
+        }
+        if samples.iter().all(|&sample| sample == 0.0) {
+            bus.silenceFlags |= 1u64.checked_shl(channel as u32).unwrap_or(0);
         }
     }
 }
@@ -707,6 +717,8 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                     let paired = counts.0.min(counts.1);
                     counts = (paired, paired);
                 }
+                // The bus's `silenceFlags` are not read: a host may leave them out or set them wrong, and the samples are
+                // there in any case.
                 if let Some(input) = input {
                     let arrangement = self.arrangements.get(input_dir(), 0);
                     // SAFETY: the bus gives as many channels.
@@ -759,7 +771,6 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                 unsafe {
                     let output = &mut *data.outputs;
                     silence(output, outputs.len(), frames);
-                    output.silenceFlags = 0;
                     Self::silence_aux(data, frames, &aux_outputs);
                 }
             }
@@ -1042,18 +1053,19 @@ mod tests {
         // SAFETY: a plain call on a component that is set up.
         assert_eq!(unsafe { component.setActive(1) }, kResultOk);
         let mut input = [0.5f32; 8];
-        let mut left = [9.0f32; 8];
-        let mut right = [9.0f32; 8];
+        // More channels than the host's marks of silence have bits.
+        let mut outputs = [[9.0f32; 8]; 65];
         let mut inputs = [input.as_mut_ptr()];
-        let mut outputs = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut pointers = outputs.each_mut().map(|channel| channel.as_mut_ptr());
         // SAFETY: AudioBusBuffers is plain C data, all of it null or zero.
         let mut input_bus: AudioBusBuffers = unsafe { std::mem::zeroed() };
         input_bus.numChannels = 1;
         input_bus.__field0.channelBuffers32 = inputs.as_mut_ptr();
         // SAFETY: as above.
         let mut output_bus: AudioBusBuffers = unsafe { std::mem::zeroed() };
-        output_bus.numChannels = 2;
-        output_bus.__field0.channelBuffers32 = outputs.as_mut_ptr();
+        output_bus.numChannels = 65;
+        output_bus.silenceFlags = 1;
+        output_bus.__field0.channelBuffers32 = pointers.as_mut_ptr();
         // SAFETY: ProcessData is plain C data, all of it null or zero.
         let mut data: ProcessData = unsafe { std::mem::zeroed() };
         data.numSamples = 8;
@@ -1063,14 +1075,23 @@ mod tests {
         data.outputs = &mut output_bus;
         // SAFETY: the data, its buses and their channels live for the call.
         assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
-        assert_eq!(left, [0.5; 8], "the input passes");
-        assert_eq!(right, [0.0; 8]);
+        assert_eq!(outputs[0], [0.5; 8], "the input passes");
+        assert!(outputs[1..].iter().flatten().all(|&sample| sample == 0.0));
+        assert_eq!(output_bus.silenceFlags, !1, "a constant channel sounds");
+        // An input silent but for its last sample.
+        let late = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5];
+        // SAFETY: the pointer is to the input's 8 samples.
+        unsafe { inputs[0].cast::<[f32; 8]>().write(late) };
+        // SAFETY: as above.
+        assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+        assert_eq!(output_bus.silenceFlags, !1);
         // A host that turned the main input off.
-        right.fill(9.0);
+        outputs[1].fill(9.0);
         data.numInputs = 0;
         // SAFETY: as above.
         assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
-        assert_eq!((left, right), ([0.0; 8], [0.0; 8]));
+        assert!(outputs.iter().flatten().all(|&sample| sample == 0.0));
+        assert_eq!(output_bus.silenceFlags, !0);
     }
 
     /// Stereo in and out, with a mono auxiliary output, Low, which it leaves silent.
@@ -1160,6 +1181,7 @@ mod tests {
         // SAFETY: AudioBusBuffers is plain C data, all of it null or zero.
         let mut buses: [AudioBusBuffers; 2] = unsafe { std::mem::zeroed() };
         buses[0].numChannels = 2;
+        buses[0].silenceFlags = !0;
         buses[0].__field0.channelBuffers32 = main.as_mut_ptr();
         buses[1].numChannels = 2;
         buses[1].__field0.channelBuffers32 = aux.as_mut_ptr();
@@ -1182,6 +1204,7 @@ mod tests {
             "the main output passes"
         );
         assert_eq!((low, extra), ([0.0; 8], [0.0; 8]));
+        assert_eq!(buses.map(|bus| bus.silenceFlags), [0, 0b11]);
     }
 
     /// Takes the layouts with wides on every bus. It writes to each channel of the main output one more than its index
@@ -1358,6 +1381,7 @@ mod tests {
                 });
             let mut input_buses = [main_bus, key_bus, aux_input_bus];
             let mut output_buses = [main_bus, aux_output_bus];
+            output_buses[1].silenceFlags = !0;
             // SAFETY: ProcessData is plain C data, all of it null or zero.
             let mut data: ProcessData = unsafe { std::mem::zeroed() };
             data.numSamples = 8;
@@ -1367,6 +1391,7 @@ mod tests {
             data.outputs = output_buses.as_mut_ptr();
             // SAFETY: the data, its buses and their channels live for the call.
             assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+            assert_eq!(output_buses[1].silenceFlags, 0, "the output written sounds");
             for (channels, arrangement) in [(&samples[0], main), (&samples[3], aux_output)] {
                 let heard: Vec<_> = channels.iter().map(|channel| channel[7]).collect();
                 assert_eq!(heard, indices(arrangement), "{main:#x} {arrangement:#x}");

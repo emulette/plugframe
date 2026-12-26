@@ -333,6 +333,50 @@ shaped! {
     const MIDI_OUTPUT: bool = true;
 }
 
+/// Passes its input, writes a ramp to its first auxiliary output, and fails a block that starts below 0.
+pub(crate) struct Ramping;
+
+impl Processor for Ramping {
+    fn process(&mut self, block: &mut Block<'_, '_>) {
+        for channel in block.aux_output(0).into_iter().flatten() {
+            for (frame, sample) in channel.iter_mut().enumerate() {
+                *sample = frame as f32;
+            }
+        }
+        if block.channels()[0][0] < 0.0 {
+            block.fail();
+        }
+    }
+
+    fn reset(&mut self) {}
+}
+
+impl Plugin for Ramping {
+    const NAME: &'static str = "Ramping";
+    const VENDOR: &'static str = "plugframe";
+    const VERSION: &'static str = "0";
+    const PARAMETERS: &'static [Parameter] = &[];
+    const AUX_OUTPUTS: &'static [plugframe::AuxBus] = &[
+        plugframe::AuxBus::new("Ramp", Layout::Mono).on_from_start(),
+        plugframe::AuxBus::new("Rest", Layout::Stereo),
+    ];
+    type Processor = Ramping;
+
+    fn new() -> Self {
+        Ramping
+    }
+
+    fn processor(&self, _setup: &Setup, _parameters: &Parameters) -> Result<Ramping, PluginError> {
+        Ok(Ramping)
+    }
+}
+
+impl ClapPlugin for Ramping {
+    const ID: &'static str = "dev.plugframe.test.ramping";
+    const DESCRIPTION: &'static str = "";
+    const FEATURES: &'static [&'static std::ffi::CStr] = &[];
+}
+
 /// `GAIN`, a level the processor shows, an angle and a parameter of the plugin's own.
 pub(crate) const LEVELED: [Parameter; 4] = [
     GAIN[0],
@@ -575,6 +619,34 @@ pub(crate) fn process<P: ClapPlugin>(
         None,
         None,
     )
+}
+
+/// A process call as `process` makes it, without events, the host having marked every output channel as constant: what
+/// it gave, and the marks the plugin left on each output port.
+pub(crate) fn process_marked<P: ClapPlugin>(
+    processor: &mut AudioProcessor<'_, P>,
+    frames: u32,
+    inputs: &mut [Vec<Vec<f32>>],
+    outputs: &mut [Vec<Vec<f32>>],
+) -> (Result<ProcessStatus, ClapError>, Vec<u64>) {
+    let mut input_pointers = pointers(inputs);
+    let mut output_pointers = pointers(outputs);
+    let input_buffers = buffers(&mut input_pointers);
+    let mut output_buffers = buffers(&mut output_pointers);
+    for port in &mut output_buffers {
+        port.constant_mask = u64::MAX;
+    }
+    let (status, _) = call(
+        processor,
+        frames,
+        &input_buffers,
+        &mut output_buffers,
+        &EventBuffer::new(),
+        None,
+        None,
+    );
+    let marks = output_buffers.iter().map(|port| port.constant_mask);
+    (status, marks.collect())
 }
 
 /// A process call as `process` makes it, at the host's transport `transport` as the block starts and at its steady time

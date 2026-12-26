@@ -372,6 +372,9 @@ Cubase (VST3):
 - Offline Wait: with Offline Wait on, Export Audio Mixdown with real-time export off stands still for 3 seconds as it
   starts, the log saying "offline block waited 3 s", and exports what it exports with it off. With real-time export on,
   which sets the probe up for real-time processing, it does not wait.
+- Silence: with the preference Suspend VST3 plug-in processing when no audio signals are received on, stop after a sound
+  with the probe's Echo on and a reverb in the slot after it: the echo and the reverb's tail are heard to their ends,
+  and the next sound comes whole.
 - AI Knob: with the pointer over the gain's slider in the probe's editor, a controller's AI Knob moves the gain. Over
   the buttons and the ticks, as over those of Cubase's own plug-ins, and between the controls it moves nothing. The MIDI
   Remote's `mMouseCursor.mValueUnderMouse` is the AI Knob for a script.

@@ -49,6 +49,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe::handover` hands the audio thread a value it cannot copy, as a sample or an impulse response loaded while it plays, and takes back what it is done with, so that nothing is allocated or freed there.
 - `Block::editor_open` tells a processor whether an editor of the instance is open, so that it may leave out what only an editor shows, as a spectrum; `TestHost::set_editor_open` and `BlockBuilder::with_editor_open` say so in a test.
 - `Smoothed::fill` writes a slice of the next values, one a sample, and `Smoothed::skip` moves on by so many samples and gives the value it comes to, as for a coefficient worked out once a block.
+- `Block::input_silent` says whether every sample of the main input is 0 in a block, so that a processor that holds no sound may leave out its work.
 
 ### Changed
 
@@ -79,6 +80,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AU: a continuous parameter follows a ramp the host schedules in steps of 32 frames or, where renders are longer than 512, of a sixteenth of one, and hosts hear that it can, where it took the ramp's first and last value alone.
 - CLAP: a host that reads the draft extension `mini-curve-display` draws the curves a plugin lists in `Plugin::CURVES`, and is told as the parameters or the state change them, where it had none.
 - AU: a host reads the frequency response of a plugin with a `CurveKind::Equalizer` in `Plugin::CURVES` (`kAudioUnitProperty_FrequencyResponse`), where the unit had none.
+- VST3 and CLAP: a silent output is marked as silent, so that a host may leave out what follows it.
 
 ### Fixed
 

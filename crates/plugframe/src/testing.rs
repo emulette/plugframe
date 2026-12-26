@@ -652,7 +652,7 @@ pub struct BlockBuilder<'a, 'b> {
     aux_inputs: &'a [Option<&'a [&'a [f32]]>],
     aux_outputs: &'a mut [Option<&'a mut [&'b mut [f32]]>],
     frames: Option<usize>,
-    input: &'a [&'a [f32]],
+    input: Option<&'a [&'a [f32]]>,
     events: Events<'a>,
     output: Option<&'a mut EventBuffer>,
     transport: Transport,
@@ -673,7 +673,7 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
             aux_inputs: &[],
             aux_outputs: &mut [],
             frames: None,
-            input: &[],
+            input: None,
             events: Events::empty(),
             output: None,
             transport: Transport::new(),
@@ -721,9 +721,9 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
     }
 
     /// The block, its main input's channels `input`, each as long as the block, where the input's layout is not the
-    /// output's.
+    /// output's; an empty `input` is that of a plugin without one, as an instrument.
     pub fn with_input(mut self, input: &'a [&'a [f32]]) -> Self {
-        self.input = input;
+        self.input = Some(input);
         self
     }
 
@@ -1117,6 +1117,34 @@ mod tests {
             .with_frames(16)
             .build();
         assert_eq!(block.frames(), 16);
+    }
+
+    #[test]
+    fn a_block_s_input_is_silent_where_each_of_its_samples_is_0() {
+        let parameters = Parameters::new(&PARAMETERS);
+        let (silence, mut last) = ([0.0f32; 4], [0.0f32; 4]);
+        last[3] = 1e-9;
+        // In place, the channels are the input, as they are now.
+        let (mut left, mut right) = (silence, last);
+        let mut channels = [left.as_mut_slice(), right.as_mut_slice()];
+        let mut block = BlockBuilder::new(&mut channels, &parameters).build();
+        assert!(!block.input_silent());
+        block.channels()[1].fill(-0.0);
+        assert!(block.input_silent());
+        block.channels()[0][0] = 0.5;
+        assert!(!block.input_silent());
+        // With an input apart, or none, the channels are the output's alone.
+        let inputs = [silence.as_slice(), last.as_slice()];
+        for (input, silent) in [(&inputs[..], false), (&inputs[..1], true), (&[], true)] {
+            let mut left = [0.5f32; 4];
+            let mut channels = [left.as_mut_slice()];
+            let block = BlockBuilder::new(&mut channels, &parameters)
+                .with_input(input)
+                .build();
+            assert_eq!(block.input_silent(), silent);
+        }
+        let block = BlockBuilder::new(&mut [], &parameters).build();
+        assert!(block.input_silent(), "without channels");
     }
 
     #[test]

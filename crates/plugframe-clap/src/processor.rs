@@ -1,8 +1,9 @@
 //! The plugin while the host has it active: activation makes the processor, each process call takes the parameter
 //! changes, holds the key's and the auxiliary inputs' audio where there are some, and the main input's where its layout
 //! is not the output's, and processes the audio in place with the host's notes and MIDI, writing the auxiliary outputs
-//! the host has on and silencing those it has off, sending the host the processor's, and a reset clears
-//! what the processor holds. A plugin without audio, a MIDI effect, is processed for as many frames as the host says.
+//! the host has on and silencing those it has off, marking the output channels that are constant, sending the host the
+//! processor's, and a reset clears what the processor holds. A plugin without audio, a MIDI effect, is
+//! processed for as many frames as the host says.
 
 use std::ptr;
 use std::sync::atomic::Ordering;
@@ -14,7 +15,7 @@ use clack_plugin::host::HostAudioProcessorHandle;
 use clack_plugin::plugin::{PluginAudioProcessor, PluginError};
 use clack_plugin::process::audio::{ChannelPair, InputChannels};
 use clack_plugin::process::{
-    Audio as ProcessAudio, Events, PluginAudioConfiguration, Process, ProcessStatus,
+    Audio as ProcessAudio, ConstantMask, Events, PluginAudioConfiguration, Process, ProcessStatus,
 };
 use plugframe::wrapper::{
     self, Active, AuxPointers, HostBuffers, MAX_AUX, MAX_CHANNELS, OnStack, PacketWriter,
@@ -131,10 +132,11 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
     fn process(
         &mut self,
         process: Process,
-        audio: ProcessAudio,
+        mut audio: ProcessAudio,
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
-        let processed = self.process_audio(process, audio, events);
+        let processed = self.process_audio(process, &mut audio, events);
+        mark_constant(&mut audio);
         // After the call's changes, which a call without audio takes too.
         self.tell_tail();
         self.shared.ask_to_tell_curves();
@@ -158,7 +160,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
     fn process_audio(
         &mut self,
         process: Process,
-        mut audio: ProcessAudio,
+        audio: &mut ProcessAudio,
         events: Events,
     ) -> Result<bool, PluginError> {
         // Before anything else: hosts send parameter changes in calls without audio too.
@@ -166,11 +168,11 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
         // The editor's edits at the block's start, before the processor's events.
         self.shared.edits.send(events.output, self.shared.host);
         let mut key = Pointers::new();
-        self.key_channels(&audio, &mut key);
+        self.key_channels(audio, &mut key);
         let key = &key[..];
         let (mut aux_inputs, mut aux_outputs) = (AuxPointers::new(), AuxPointers::new());
-        self.aux_input_channels(&audio, &mut aux_inputs);
-        self.aux_output_channels(&mut audio, &mut aux_outputs);
+        self.aux_input_channels(audio, &mut aux_inputs);
+        self.aux_output_channels(audio, &mut aux_outputs);
         let (aux_inputs, aux_outputs) = (&aux_inputs.buses()[..], &aux_outputs.buses()[..]);
         let frames = audio.frames_count() as usize;
         let apart = self.setup.input != Some(self.setup.layout);
@@ -185,7 +187,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
         }
         let (mut inputs, mut outputs) = (Pointers::new(), Pointers::new());
         if apart {
-            self.input_channels(&audio, &mut inputs);
+            self.input_channels(audio, &mut inputs);
             let Some(mut port) = audio.output_port(0) else {
                 return self.skip(Ok(false), frames, key, process, events);
             };
@@ -496,7 +498,28 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
 /// The pointers to the channels of a bus that is read.
 type Pointers<T = *const f32> = OnStack<T, MAX_CHANNELS>;
 
-/// Puts the pointer to each of an input's `channels`, if any, in `pointers`, no more than a layout's.
+/// Marks each output channel of the call `audio` whose samples are all as its first as constant, in place of the marks
+/// the host left, whatever became of the block: a host may leave out what follows a silent channel. A channel past the
+/// marks' 64 has none, nor has one of a call without frames or without 32-bit samples.
+fn mark_constant(audio: &mut ProcessAudio) {
+    for mut port in audio.output_ports() {
+        let mut mask = ConstantMask::FULLY_DYNAMIC;
+        let channels = port
+            .channels()
+            .ok()
+            .and_then(|channels| channels.into_f32());
+        for (index, channel) in (0..).zip(channels.iter().flat_map(|channels| channels.iter())) {
+            let constant = channel
+                .split_first()
+                .is_some_and(|(first, rest)| rest.iter().all(|sample| sample == first));
+            mask.set_channel_constant(index, constant);
+        }
+        port.set_constant_mask(mask);
+    }
+}
+
+/// Puts the pointer to each of an input's `channels`, if any, in `pointers`, no more than a layout's. The port's
+/// constant mask is not read: a host may leave it out or set it wrong, and the samples are there in any case.
 fn put(channels: Option<InputChannels<'_, f32>>, pointers: &mut Pointers) {
     for channel in channels.iter().flat_map(|channels| channels.iter()) {
         pointers.push(channel.as_ptr());
@@ -545,8 +568,9 @@ mod tests {
     use super::*;
     use crate::edits::Edit;
     use crate::testing::{
-        Arpeggiator, Effect, GAIN, Heard, LEVELED, Metering, Modulated, Part, Recorded, Synth,
-        Vocoder, Widening, activates, process, process_at, process_in_place, with_processor,
+        Arpeggiator, Effect, GAIN, Heard, LEVELED, Metering, Modulated, Part, Ramping, Recorded,
+        Synth, Vocoder, Widening, activates, process, process_at, process_in_place, process_marked,
+        with_processor,
     };
     use clack_plugin::events::{EventFlags, EventHeader};
     use clack_plugin::utils::{BeatTime, SecondsTime};
@@ -840,6 +864,36 @@ mod tests {
                     .collect::<Vec<_>>(),
                 [(64, 2, &vec![ramp])]
             );
+        });
+    }
+
+    #[test]
+    fn the_output_channels_whose_samples_are_all_the_same_are_marked_as_constant() {
+        with_processor::<Ramping, _>(|processor, _| {
+            let ramp: Vec<f32> = (0..64).map(|frame| frame as f32).collect();
+            let mut late = vec![0.5; 64];
+            late[63] = 0.25;
+            let below: Vec<f32> = ramp.iter().map(|sample| sample - 1.0).collect();
+            // The main input's channels, whether the block succeeds, and the marks of the main output's first two.
+            let cases = [
+                ([vec![0.0; 64], vec![0.5; 64]], true, 0b11),
+                ([vec![0.0; 64], ramp], true, 0b01),
+                ([late, vec![0.0; 64]], true, 0b10),
+                ([below, vec![0.5; 64]], false, 0b10),
+            ];
+            for (input, succeeds, marks) in cases {
+                let mut inputs = [input.to_vec()];
+                // More channels in the main output than the marks have bits, silent from the third on.
+                let mut outputs = [
+                    vec![vec![0.0; 64]; 65],
+                    vec![vec![9.0; 64]],
+                    vec![vec![9.0; 64]; 2],
+                ];
+                let (status, given) = process_marked(processor, 64, &mut inputs, &mut outputs);
+                assert_eq!(status.is_ok(), succeeds);
+                assert_eq!(outputs[0][..2], input);
+                assert_eq!(given, [!0b11 | marks, 0, 0b11]);
+            }
         });
     }
 

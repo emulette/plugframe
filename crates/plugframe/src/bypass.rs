@@ -1085,7 +1085,7 @@ impl<T: Processor> Bypassable<T> {
             .with_key(held.map(|_| &key[..]))
             .with_aux(&aux_inputs, &mut aux)
             .with_frames(length)
-            .with_input(&input)
+            .with_input(self.apart.then_some(&input[..]))
             .with_events(part_events)
             .with_editor_open(self.editor_open);
             if let Some(output) = &mut self.output {
@@ -2842,6 +2842,11 @@ mod tests {
                     *sample = first.get(frame).copied().unwrap_or(1.0) * (index + 1) as f32;
                 }
             }
+            // What was written is the output, not the input.
+            assert_eq!(
+                block.input_silent(),
+                first.iter().all(|&sample| sample == 0.0)
+            );
         }
 
         fn reset(&mut self) {}
