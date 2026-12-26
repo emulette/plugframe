@@ -1,6 +1,7 @@
 //! A plugin's editor, as the format adapters open it in the host's window, and what it reads and changes the plugin
 //! through. `plugframe-ui` gives an editor drawn with egui; a plugin may give its own.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -45,6 +46,10 @@ pub trait HostEdits {
     fn perform(&self, index: usize, normalized: f64);
     /// The user stopped changing the parameter at `index`.
     fn end(&self, index: usize);
+    /// The edits from here to `finish_group` are made at one time. Nothing by default.
+    fn start_group(&self) {}
+    /// The edits made at one time since `start_group` are done. Nothing by default.
+    fn finish_group(&self) {}
     /// Asks the host to make the editor `width` by `height` logical pixels; whether it did.
     fn resize(&self, width: f64, height: f64) -> bool;
     /// The editor set the parameters to the factory preset `preset`, so that a host that shows the preset chosen shows
@@ -137,6 +142,21 @@ pub struct EditorContext {
     requests_transport: bool,
     /// The count of the instance's open editors; one of its own for a context made without an instance.
     open_editors: OpenEditors,
+    /// How many `together` the context and its clones are in, of which the host is told the outermost.
+    together: Rc<Cell<u32>>,
+}
+
+/// Edits the host is told as made at one time until this is dropped, also as they panic.
+struct Group<'a>(&'a EditorContext);
+
+impl Drop for Group<'_> {
+    fn drop(&mut self) {
+        let within = self.0.together.get() - 1;
+        self.0.together.set(within);
+        if within == 0 {
+            self.0.host.finish_group();
+        }
+    }
 }
 
 impl EditorContext {
@@ -153,6 +173,7 @@ impl EditorContext {
             plugin: None,
             requests_transport: false,
             open_editors: OpenEditors::default(),
+            together: Rc::default(),
         }
     }
 
@@ -343,8 +364,27 @@ impl EditorContext {
         self.end(param);
     }
 
-    /// Sets the plugin's parameters to `preset`'s values, each change an edit of its own, as the user's, and tells the
-    /// host which factory preset it was.
+    /// Tells the host the edits `edits` makes, on several parameters, as made at one time: a VST3 host gives them one
+    /// time and may undo them as one (`IComponentHandler2::startGroupEdit`); the others have no word for it, and get the
+    /// edits as they are. For what one gesture does at once, as an XY pad's two values, not around a whole drag: the
+    /// host takes all of it as of the moment it began. Within another it is part of that one.
+    pub fn together<R>(&self, edits: impl FnOnce(&Self) -> R) -> R {
+        let _group = self.group();
+        edits(self)
+    }
+
+    /// Starts edits made at one time, which end as what this gives is dropped.
+    fn group(&self) -> Group<'_> {
+        let within = self.together.get();
+        self.together.set(within + 1);
+        if within == 0 {
+            self.host.start_group();
+        }
+        Group(self)
+    }
+
+    /// Sets the plugin's parameters to `preset`'s values, each change an edit of its own, as the user's, all of them made
+    /// `together`, and tells the host which factory preset it was.
     ///
     /// For one of the plugin's `PRESETS`, the one of the same id and values, in an instance's context, the bytes `Plugin::preset_state` gives the preset
     /// come with it: the plugin's `check_state` is asked of them first, and a refusal leaves the parameters and the
@@ -354,7 +394,10 @@ impl EditorContext {
     /// `ParameterEdits` change on another thread while `restore` runs is told so as well.
     pub fn apply_preset(&self, preset: &Preset) {
         let mut set = None;
+        // Started with the first edit, as a preset refused tells the host nothing.
+        let mut group = None;
         let mut set_values = || {
+            group = Some(self.group());
             let values = self.parameters.values_by_index(preset.values);
             for (index, parameter) in self.parameters.in_presets() {
                 self.begin(index);
@@ -387,6 +430,7 @@ impl EditorContext {
                 }
             }
         }
+        drop(group);
         self.host.preset_applied(preset);
     }
 
@@ -402,13 +446,16 @@ impl EditorContext {
     }
 
     /// Sets the parameters presets hold to `settings`, those it does not name to their defaults, each change an edit of
-    /// its own, as the user's; a parameter already at its value is left alone.
+    /// its own, as the user's, all of them made `together`; a parameter already at its value is left alone.
     pub fn apply_settings(&self, settings: &Settings) {
         let values = self.parameters.values_by_index(&settings.values);
+        // Started with the first edit, as settings that change nothing tell the host nothing.
+        let mut group = None;
         for (index, parameter) in self.parameters.in_presets() {
             let value = values[index].unwrap_or(parameter.default);
             let value = parameter.plain(parameter.normalized(value));
             if value != self.parameters.plain(index) {
+                group.get_or_insert_with(|| self.group());
                 self.begin(index);
                 self.set_plain(index, value);
                 self.end(index);
@@ -663,10 +710,53 @@ mod tests {
         assert_eq!(
             host.take(),
             [
+                HostEdit::StartGroup,
                 HostEdit::Begin(0),
                 HostEdit::Perform(0, 1.0),
                 HostEdit::End(0),
+                HostEdit::FinishGroup,
                 HostEdit::PresetApplied("inverted")
+            ]
+        );
+    }
+
+    #[test]
+    fn edits_made_together_are_one_group_whoever_makes_them_and_however_they_end() {
+        let host = Rc::new(RecordingHost::default());
+        let context = EditorContext::new(
+            Arc::new(Parameters::new(&[])),
+            Rc::clone(&host) as Rc<dyn HostEdits>,
+        );
+        let clone = context.clone();
+        let given = context.together(|context| {
+            context.begin(0usize);
+            clone.together(|clone| clone.end(0usize));
+            context.begin(1usize);
+            7
+        });
+        assert_eq!(given, 7);
+        assert_eq!(
+            host.take(),
+            [
+                HostEdit::StartGroup,
+                HostEdit::Begin(0),
+                HostEdit::End(0),
+                HostEdit::Begin(1),
+                HostEdit::FinishGroup
+            ]
+        );
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            context.together(|_| panic!("the edits panic"));
+        }));
+        assert!(panicked.is_err());
+        clone.together(|_| {});
+        assert_eq!(
+            host.take(),
+            [
+                HostEdit::StartGroup,
+                HostEdit::FinishGroup,
+                HostEdit::StartGroup,
+                HostEdit::FinishGroup
             ]
         );
     }
@@ -713,11 +803,15 @@ mod tests {
         assert_eq!(
             host.take(),
             [
+                HostEdit::StartGroup,
                 HostEdit::Begin(0),
                 HostEdit::Perform(0, 0.5),
-                HostEdit::End(0)
+                HostEdit::End(0),
+                HostEdit::FinishGroup
             ]
         );
+        context.apply_settings(&a);
+        assert_eq!(host.take(), [], "nothing changed");
         assert_eq!(context.plain(0usize), -6.0);
         assert_eq!(context.plain(2usize), 1.0, "a view setting stays");
     }

@@ -400,6 +400,8 @@ Cubase (VST3):
   Compensation is off.
 - Track: the probe's panel shows the track's id, its place among the Channels and its slot, Pre-fader in a slot above
   the fader and Post-fader below it; Move to Post-Fader Slot changes the slot, and a duplicated track has another id.
+- Preset undone: choose Quiet, then Look ahead, in the editor's Presets menu; Edit > History, or the MixConsole's, has one
+  step for each, and undoing one brings back both the gain and the lookahead of before.
 - Direct Offline Processing: add the probe to a clip's Direct Offline Processing; its editor's panel says it was made
   for an offline edit. In Export Audio Mixdown with the probe on a track, it does not.
 - Offline Wait: with Offline Wait on, Export Audio Mixdown with real-time export off stands still for 3 seconds as it

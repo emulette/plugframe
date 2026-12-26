@@ -452,6 +452,14 @@ impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
         self.shared.end_edit(index);
     }
 
+    fn start_group(&self) {
+        self.shared.start_group();
+    }
+
+    fn finish_group(&self) {
+        self.shared.finish_group();
+    }
+
     fn resize(&self, width: f64, height: f64) -> bool {
         let frame = &self.frame;
         let Some(host_frame) = frame.frame.borrow().clone() else {
@@ -518,8 +526,8 @@ mod tests {
     };
 
     use vst3::Steinberg::Vst::{
-        IComponentHandler, IComponentHandlerTrait, IContextMenu, IContextMenuItem,
-        IContextMenuTarget, ParamValue,
+        IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
+        IContextMenu, IContextMenuItem, IContextMenuTarget, ParamValue,
     };
     use vst3::Steinberg::int32;
 
@@ -912,6 +920,83 @@ mod tests {
         assert_eq!(
             *asked.lock().expect("no test thread panicked"),
             [PLAYBACK_START, PLAYBACK_STOP]
+        );
+        // SAFETY: the view is alive.
+        assert_eq!(unsafe { view.removed() }, kResultOk);
+    }
+
+    /// A host's component handler that has groups of edits, noting what is asked of it but the edits.
+    struct Asked(Arc<Mutex<Vec<&'static str>>>);
+
+    impl Class for Asked {
+        type Interfaces = (IComponentHandler, IComponentHandler2);
+    }
+
+    impl Asked {
+        fn note(&self, asked: &'static str) -> tresult {
+            self.0.lock().expect("no test thread panicked").push(asked);
+            kResultOk
+        }
+    }
+
+    impl IComponentHandlerTrait for Asked {
+        unsafe fn beginEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn performEdit(&self, _id: ParamID, _value: ParamValue) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn endEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn restartComponent(&self, _flags: int32) -> tresult {
+            kResultOk
+        }
+    }
+
+    impl IComponentHandler2Trait for Asked {
+        unsafe fn setDirty(&self, _state: TBool) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn requestOpenEditor(&self, _name: FIDString) -> tresult {
+            kResultFalse
+        }
+
+        unsafe fn startGroupEdit(&self) -> tresult {
+            self.note("start")
+        }
+
+        unsafe fn finishGroupEdit(&self) -> tresult {
+            self.note("finish")
+        }
+    }
+
+    #[test]
+    fn the_editor_s_edits_made_together_are_a_group_to_the_host() {
+        let component = Component::<Controlled>::new();
+        let editor = Rc::new(KeptEditor::new(Box::new(Controls)));
+        // SAFETY: `create` gives the view with one reference, which this takes.
+        let view =
+            unsafe { ComPtr::from_raw(view_of(editor, &component)) }.expect("the view is made");
+        // SAFETY: the editor ignores its parent, which only needs to be a pointer, and the view is alive.
+        let attached =
+            unsafe { view.attached(NonNull::<c_void>::dangling().as_ptr(), PLATFORM_TYPE) };
+        assert_eq!(attached, kResultOk);
+        let context = CONTEXT.take().expect("the editor opened with its context");
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let handler = ComWrapper::new(Asked(Arc::clone(&asked)))
+            .to_com_ptr::<IComponentHandler>()
+            .expect("the class implements the interface it is cast to");
+        component.shared.set_handler(Some(Handler(handler)));
+        let within = context.together(|_| asked.lock().expect("no test thread panicked").clone());
+        assert_eq!(within, ["start"]);
+        assert_eq!(
+            *asked.lock().expect("no test thread panicked"),
+            ["start", "finish"]
         );
         // SAFETY: the view is alive.
         assert_eq!(unsafe { view.removed() }, kResultOk);

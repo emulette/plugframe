@@ -623,6 +623,10 @@ pub enum HostEdit {
     Perform(usize, f64),
     /// The user stopped changing the parameter at this index.
     End(usize),
+    /// The edits from here to `FinishGroup` are made at one time (`EditorContext::together`), as a preset's are.
+    StartGroup,
+    /// The edits made at one time are done.
+    FinishGroup,
     /// The editor asked to be this wide and this high, in logical pixels.
     Resize(f64, f64),
     /// The editor set the parameters to the factory preset of this id.
@@ -808,7 +812,8 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
 /// A host that records each edit, size request, applied preset, menu, transport and render request an editor's context
 /// tells it of, and each edit of the plugin's `ParameterEdits` that `TestHost::tell_edits` tells it of, in order, and
 /// refuses every resize, menu and transport request, as `NoHost` does. A test gives it to the instance with
-/// `TestHost::with_host`, or to an editor's context made with `EditorContext::new`.
+/// `TestHost::with_host`, or to an editor's context made with `EditorContext::new`. A preset's and settings' edits come
+/// between a `HostEdit::StartGroup` and a `FinishGroup`, which a test that compares all it took sees too.
 #[derive(Debug, Default)]
 pub struct RecordingHost {
     edits: RefCell<Vec<HostEdit>>,
@@ -836,6 +841,14 @@ impl HostEdits for RecordingHost {
 
     fn end(&self, index: usize) {
         self.record(HostEdit::End(index));
+    }
+
+    fn start_group(&self) {
+        self.record(HostEdit::StartGroup);
+    }
+
+    fn finish_group(&self) {
+        self.record(HostEdit::FinishGroup);
     }
 
     fn resize(&self, width: f64, height: f64) -> bool {
@@ -1655,12 +1668,14 @@ mod tests {
                 HostEdit::Perform(0, 0.75),
                 HostEdit::End(0),
                 HostEdit::Resize(400.0, 300.0),
+                HostEdit::StartGroup,
                 HostEdit::Begin(0),
                 HostEdit::Perform(0, 0.5),
                 HostEdit::End(0),
                 HostEdit::Begin(1),
                 HostEdit::Perform(1, 0.5),
                 HostEdit::End(1),
+                HostEdit::FinishGroup,
                 HostEdit::PresetApplied("half"),
                 HostEdit::Render,
             ]
@@ -1884,6 +1899,7 @@ mod tests {
         assert_eq!(
             recording.take(),
             [
+                HostEdit::StartGroup,
                 HostEdit::Begin(0),
                 HostEdit::Perform(0, 0.5),
                 HostEdit::End(0),
@@ -1892,6 +1908,7 @@ mod tests {
                 HostEdit::Begin(1),
                 HostEdit::Perform(1, 0.75),
                 HostEdit::End(1),
+                HostEdit::FinishGroup,
                 HostEdit::PresetApplied("kick"),
             ],
             "the delay the bytes set is told after the preset's values"

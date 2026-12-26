@@ -556,6 +556,29 @@ impl<P: Vst3Plugin> Shared<P> {
             unsafe { handler.endEdit(id) };
         }
     }
+
+    /// On the host's UI thread: tells the host's handler, if it has groups of edits, that the edits from here to
+    /// `finish_group` are made at one time.
+    pub(crate) fn start_group(&self) {
+        if let Some(handler) = self.handler_2() {
+            // SAFETY: as in `begin_edit`.
+            unsafe { handler.startGroupEdit() };
+        }
+    }
+
+    /// On the host's UI thread: tells the host's handler, if it has groups of edits, that those made at one time are
+    /// done.
+    pub(crate) fn finish_group(&self) {
+        if let Some(handler) = self.handler_2() {
+            // SAFETY: as in `begin_edit`.
+            unsafe { handler.finishGroupEdit() };
+        }
+    }
+
+    /// The host's handler, if it gave one that has the second interface.
+    fn handler_2(&self) -> Option<ComPtr<IComponentHandler2>> {
+        self.handler()?.cast()
+    }
 }
 
 /// What the host does for the plugin outside its editor, on its UI thread: its handler takes the edits, the presets
@@ -579,6 +602,18 @@ impl<P: Vst3Plugin> HostEdits for HandlerEdits<P> {
     fn end(&self, index: usize) {
         if let Some(shared) = self.0.upgrade() {
             shared.end_edit(index);
+        }
+    }
+
+    fn start_group(&self) {
+        if let Some(shared) = self.0.upgrade() {
+            shared.start_group();
+        }
+    }
+
+    fn finish_group(&self) {
+        if let Some(shared) = self.0.upgrade() {
+            shared.finish_group();
         }
     }
 
@@ -1435,16 +1470,38 @@ mod tests {
         Begin(ParamID),
         Perform(ParamID, ParamValue),
         End(ParamID),
+        StartGroup,
+        FinishGroup,
     }
 
-    /// A host's component handler that records the edits it is told and the flags of the restarts it is asked for.
+    /// A host's component handler that records the edits and their groups it is told and the flags of the restarts it is asked for.
     struct Edits {
         edits: Arc<Mutex<Vec<Edit>>>,
         restarts: Arc<AtomicI32>,
     }
 
     impl Class for Edits {
-        type Interfaces = (IComponentHandler,);
+        type Interfaces = (IComponentHandler, IComponentHandler2);
+    }
+
+    impl IComponentHandler2Trait for Edits {
+        unsafe fn setDirty(&self, _state: TBool) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn requestOpenEditor(&self, _name: vst3::Steinberg::FIDString) -> tresult {
+            kResultFalse
+        }
+
+        unsafe fn startGroupEdit(&self) -> tresult {
+            self.record(Edit::StartGroup);
+            kResultOk
+        }
+
+        unsafe fn finishGroupEdit(&self) -> tresult {
+            self.record(Edit::FinishGroup);
+            kResultOk
+        }
     }
 
     impl Edits {
@@ -1560,6 +1617,25 @@ mod tests {
         );
         shared.tell_notices();
         assert!(CONTEXT.take().is_none(), "called once");
+        context.apply_preset(&Remote::PRESETS[0]);
+        let preset = [
+            Edit::StartGroup,
+            Edit::Begin(id),
+            Edit::Perform(id, GAIN[0].normalized(-12.0)),
+            Edit::End(id),
+            Edit::FinishGroup,
+        ];
+        assert_eq!(taken(), preset);
+        // A host without groups takes the edits as they are.
+        let restarts = Arc::new(AtomicI32::new(0));
+        let handler = ComWrapper::new(Restarts(Arc::clone(&restarts)))
+            .to_com_ptr::<IComponentHandler>()
+            .expect("the class implements the interface it is cast to");
+        let edits_handler = shared.handler().expect("the component has a handler");
+        shared.set_handler(Some(Handler(handler)));
+        context.apply_preset(&Remote::PRESETS[0]);
+        shared.set_handler(Some(Handler(edits_handler)));
+        assert_eq!(taken(), []);
         // SAFETY: the component is alive for the call.
         assert_eq!(unsafe { component.terminate() }, kResultOk);
         context.edit(Param::new(&GAIN, 0), 0.0);

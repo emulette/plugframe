@@ -59,6 +59,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: the host is told the least size of the plugin's window, the editor's resize limits' or its size without any.
 - `cargo-plugframe`: `passes-audio = true` under `[package.metadata.plugframe.aax]` says the plugin's output is always its input, as a meter's, and has Pro Tools route the audio past it.
 - `cargo-plugframe`: `show-in-menus = false` under `[package.metadata.plugframe.aax]` leaves a version kept for old sessions alone out of Pro Tools' menus.
+- `EditorContext::together` makes edits of several parameters at one time, as an XY pad's two values, which a VST3 host may undo as one; `HostEdits::start_group` and `finish_group` tell a host.
 
 ### Changed
 
@@ -91,6 +92,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AU: a host reads the frequency response of a plugin with a `CurveKind::Equalizer` in `Plugin::CURVES` (`kAudioUnitProperty_FrequencyResponse`), where the unit had none.
 - VST3 and CLAP: a silent output is marked as silent, so that a host may leave out what follows it.
 - AAX: a MIDI effect says its audio passes unchanged, so that Pro Tools routes the audio past it, where it went through the plugin.
+- VST3: a host takes the changes a factory preset or settings make in the editor (`EditorContext::apply_preset`, `apply_settings`) as made at one time, and may undo them as one, where each was an edit of its own; `testing::RecordingHost` records them between a `HostEdit::StartGroup` and a `FinishGroup`, which a test that compares all it recorded of an applied preset sees.
 
 ### Fixed
 

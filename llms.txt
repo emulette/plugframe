@@ -114,7 +114,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   tells the processor whether one is open, for work only an editor shows. Edits reach the host through
   `frame.context()` or the `widgets`; what a frame asks for besides (a size, a menu, a window) is done once it is drawn.
   Sizes are logical pixels, the layout points at the editor's zoom. egui's own `Ui::hyperlink` and `Context::open_url`
-  open `http` and `https` addresses in the user's browser.
+  open `http` and `https` addresses in the user's browser. What one gesture sets of several parameters at once goes in
+  `EditorContext::together`.
   A widget the editor draws itself is told to the host as its parameter's control with `Frame::control`, for the host's
   menu of the parameter and for what it does with the one under the pointer.
 - **Tests.** `testing::TestHost` holds an instance as a host does, without a format; `testing::RecordingHost` and
