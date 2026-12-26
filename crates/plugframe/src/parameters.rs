@@ -322,6 +322,16 @@ const fn check_function(list: &[Parameter], index: usize, function: Function) {
                 );
             }
         }
+        Function::EqualizerBypass | Function::DynamicsBypass => {
+            if !(matches!(parameter.range, Range::Toggle)
+                && matches!(parameter.automation, Automation::Automatable))
+                || parameter.read_only
+            {
+                panic!(
+                    "a parameter with the function EqualizerBypass or DynamicsBypass is a switch that a control surface turns: give it Range::Toggle, and leave Automation and read_only off it"
+                );
+            }
+        }
         Function::DryWetMix | Function::PannerX | Function::PannerY | Function::PannerZ => {
             if parameter.read_only {
                 panic!(
@@ -949,6 +959,23 @@ mod tests {
                 refused(LIST[0].with_function(function).read_only()),
                 "{function:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_section_s_bypass_that_is_no_automatable_toggle_fails_the_check() {
+        const SWITCH: Parameter = Parameter::new("eq_out", "EQ Out", Range::Toggle, 0.0);
+        const EQUALIZER: Parameter = SWITCH.with_function(Function::EqualizerBypass);
+        let dynamics = Parameter::new("dyn_out", "Dynamics Out", Range::Toggle, 0.0)
+            .with_function(Function::DynamicsBypass);
+        checked(&[EQUALIZER, dynamics]);
+        for function in [Function::EqualizerBypass, Function::DynamicsBypass] {
+            let switch = SWITCH.with_function(function);
+            assert!(refused(LIST[0].with_function(function)), "{function:?}");
+            assert!(refused(switch.read_only()), "{function:?}");
+            for automation in [Automation::NotAutomatable, Automation::ChangesLatency] {
+                assert!(refused(switch.with_automation(automation)), "{function:?}");
+            }
         }
     }
 

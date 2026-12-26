@@ -87,6 +87,7 @@ struct PfImage {
 	bool (*plugframe_curve)(const PfPlugin* plugin, uint32_t kind, PfCurve* curve);
 	void (*plugframe_set_curve_parameter)(const PfPlugin* plugin, uint32_t index, double value);
 	bool (*plugframe_curve_values)(const PfPlugin* plugin, uint32_t kind, const float* inputs, float* values, uint32_t count);
+	bool (*plugframe_equalizer_band)(const PfPlugin* plugin, uint32_t index, uint32_t* kind, uint32_t* state);
 	bool (*plugframe_frequency_response)(const PfPlugin* plugin, PfResponseBin* bins, uint32_t count);
 	uint32_t (*plugframe_latency)(const PfPlugin* plugin);
 	bool (*plugframe_update_latency)(const PfPlugin* plugin);
@@ -218,6 +219,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_curve = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t kind, PfCurve* curve)>(PF_Symbol(image.library, "plugframe_curve"));
 	image.plugframe_set_curve_parameter = reinterpret_cast<void (*)(const PfPlugin* plugin, uint32_t index, double value)>(PF_Symbol(image.library, "plugframe_set_curve_parameter"));
 	image.plugframe_curve_values = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t kind, const float* inputs, float* values, uint32_t count)>(PF_Symbol(image.library, "plugframe_curve_values"));
+	image.plugframe_equalizer_band = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t index, uint32_t* kind, uint32_t* state)>(PF_Symbol(image.library, "plugframe_equalizer_band"));
 	image.plugframe_frequency_response = reinterpret_cast<bool (*)(const PfPlugin* plugin, PfResponseBin* bins, uint32_t count)>(PF_Symbol(image.library, "plugframe_frequency_response"));
 	image.plugframe_latency = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_latency"));
 	image.plugframe_update_latency = reinterpret_cast<bool (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_update_latency"));
@@ -432,6 +434,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_set_curve_parameter";
 	if (!image.plugframe_curve_values)
 		return "plugframe_curve_values";
+	if (!image.plugframe_equalizer_band)
+		return "plugframe_equalizer_band";
 	if (!image.plugframe_frequency_response)
 		return "plugframe_frequency_response";
 	if (!image.plugframe_latency)
@@ -905,6 +909,12 @@ bool plugframe_curve_values(const PfPlugin* plugin, uint32_t kind, const float* 
 {
 	const PF_Guard guard(plugin);
 	return guard.image->plugframe_curve_values(guard.inner, kind, inputs, values, count);
+}
+
+bool plugframe_equalizer_band(const PfPlugin* plugin, uint32_t index, uint32_t* kind, uint32_t* state)
+{
+	const PF_Guard guard(plugin);
+	return guard.image->plugframe_equalizer_band(guard.inner, index, kind, state);
 }
 
 bool plugframe_frequency_response(const PfPlugin* plugin, PfResponseBin* bins, uint32_t count)

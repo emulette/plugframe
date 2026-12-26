@@ -1,9 +1,9 @@
-//! The curves the glue gives its host to draw, by their kinds.
+//! The curves the glue gives its host to draw, by their kinds, and the bands of an equalizer.
 
 use std::mem::offset_of;
 use std::slice;
 
-use plugframe::{CurveKind, panics};
+use plugframe::{BandKind, BandState, CurveKind, panics};
 
 use super::plugin::{PfPlugin, glued};
 
@@ -15,6 +15,18 @@ const PF_CURVE_DYNAMICS: u32 = 1;
 const PF_CURVE_REDUCTION: u32 = 2;
 /// A curve's meter where it has none.
 const PF_NO_METER: u32 = u32::MAX;
+
+/// `plugframe_equalizer_band`'s kinds of band.
+const PF_BAND_HIGH_PASS: u32 = 0;
+const PF_BAND_LOW_SHELF: u32 = 1;
+const PF_BAND_BELL: u32 = 2;
+const PF_BAND_HIGH_SHELF: u32 = 3;
+const PF_BAND_LOW_PASS: u32 = 4;
+const PF_BAND_NOTCH: u32 = 5;
+/// `plugframe_equalizer_band`'s states of a band.
+const PF_BAND_ON: u32 = 0;
+const PF_BAND_BYPASSED: u32 = 1;
+const PF_BAND_REMOVED: u32 = 2;
 
 /// A curve's axes and the meters along them, by their indices among the plugin's.
 #[repr(C)]
@@ -80,7 +92,8 @@ pub(super) unsafe extern "C" fn plugframe_curve(
 }
 
 /// Notes the normalized `value` the host has for the parameter at `index`, or for the host bypass at the plugin's
-/// parameter count, which the curves are drawn for from now: `plugframe_restore` has them drawn for the values it sets.
+/// parameter count, which the curves are drawn and the equalizer's bands given for from now: `plugframe_restore` has them
+/// so for the values it sets.
 /// On any thread.
 ///
 /// # Safety
@@ -132,6 +145,56 @@ pub(super) unsafe extern "C" fn plugframe_curve_values(
         };
         // SAFETY: the caller passes a live instance.
         unsafe { glued(plugin) }.curve_values(kind, inputs, values)
+    })
+}
+
+/// Writes the kind (`PF_BAND_HIGH_PASS` to `PF_BAND_NOTCH`) and the state (`PF_BAND_ON` to `PF_BAND_REMOVED`) of the
+/// band of the plugin's equalizer the parameter at `index` is one of; whether it is one of a band, and nothing written
+/// where it is not. On any thread but the audio one, on several at a time.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `kind` and `state` are each null or writable.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_equalizer_band(
+    plugin: *const PfPlugin,
+    index: u32,
+    kind: *mut u32,
+    state: *mut u32,
+) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        let glued = unsafe { glued(plugin) };
+        let index = index as usize;
+        // The host bypass, past the plugin's own, is no band's.
+        if index >= glued.parameters().bypass_index() {
+            return false;
+        }
+        let Some(band) = glued.equalizer_band(index) else {
+            return false;
+        };
+        let kind_number = match band.kind() {
+            BandKind::HighPass => PF_BAND_HIGH_PASS,
+            BandKind::LowShelf => PF_BAND_LOW_SHELF,
+            BandKind::Bell => PF_BAND_BELL,
+            BandKind::HighShelf => PF_BAND_HIGH_SHELF,
+            BandKind::LowPass => PF_BAND_LOW_PASS,
+            BandKind::Notch => PF_BAND_NOTCH,
+            // `BandKind` may gain a kind this format has no word for.
+            _ => return false,
+        };
+        let state_number = match band.state() {
+            BandState::On => PF_BAND_ON,
+            BandState::Bypassed => PF_BAND_BYPASSED,
+            BandState::Removed => PF_BAND_REMOVED,
+            _ => return false,
+        };
+        // SAFETY: the caller passes writable numbers or null.
+        let (Some(kind), Some(state)) = (unsafe { (kind.as_mut(), state.as_mut()) }) else {
+            return false;
+        };
+        (*kind, *state) = (kind_number, state_number);
+        true
     })
 }
 
@@ -202,7 +265,9 @@ pub(super) unsafe extern "C" fn plugframe_frequency_response(
 
 #[cfg(test)]
 mod tests {
-    use plugframe::{Curve, Meter, MeterKind, Parameter, Parameters, Plugin, PluginError, Setup};
+    use plugframe::{
+        Curve, EqualizerBand, Meter, MeterKind, Parameter, Parameters, Plugin, PluginError, Setup,
+    };
     use plugframe::{Param, Range};
 
     use super::*;
@@ -321,6 +386,77 @@ mod tests {
         );
         for none in [PF_CURVE_EQUALIZER, PF_CURVE_REDUCTION, 3] {
             assert_eq!(values(none), None);
+        }
+        // SAFETY: the instance is live, freed once.
+        unsafe { plugframe_free(plugin) };
+    }
+
+    const BANDS: [Parameter; 3] = [
+        Parameter::new("kind", "Kind", Range::Choice(&["Bell", "Low Cut"]), 0.0),
+        Parameter::new("on", "On", Range::Toggle, 1.0),
+        Parameter::new("mix", "Mix", Range::Toggle, 1.0),
+    ];
+
+    /// An equalizer of one band and no curve, whose third parameter is none of the band's.
+    struct Banded;
+
+    impl Plugin for Banded {
+        const NAME: &'static str = "Banded";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &BANDS;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Banded
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn equalizer_band(&self, index: usize, parameters: &Parameters) -> Option<EqualizerBand> {
+            let kind = match parameters.plain(0usize) {
+                0.0 => BandKind::Bell,
+                _ => BandKind::HighPass,
+            };
+            let state = match parameters.plain(1usize) {
+                0.0 => BandState::Removed,
+                _ => BandState::On,
+            };
+            // Of the bypass, which the glue does not ask for, too.
+            (index != 2).then(|| EqualizerBand::new(kind).with_state(state))
+        }
+    }
+
+    #[test]
+    fn an_equalizer_s_band_is_each_of_its_parameters_and_follows_the_host_s_values() {
+        // SAFETY: the format is a nul-terminated string.
+        let plugin = unsafe { new::<Banded>(c"test".as_ptr(), PF_KIND_EFFECT) };
+        let band = |index| {
+            let (mut kind, mut state) = (9, 9);
+            // SAFETY: the instance is live and the numbers writable.
+            let has = unsafe { plugframe_equalizer_band(plugin, index, &mut kind, &mut state) };
+            assert!(has || (kind, state) == (9, 9), "nothing is written");
+            has.then_some((kind, state))
+        };
+        for index in [0, 1] {
+            assert_eq!(band(index), Some((PF_BAND_BELL, PF_BAND_ON)));
+        }
+        // SAFETY: the instance is live.
+        unsafe {
+            plugframe_set_curve_parameter(plugin, 0, 1.0);
+            plugframe_set_curve_parameter(plugin, 1, 0.0);
+        }
+        for index in [0, 1] {
+            assert_eq!(band(index), Some((PF_BAND_HIGH_PASS, PF_BAND_REMOVED)));
+        }
+        for index in [2, 3, u32::MAX] {
+            assert_eq!(band(index), None, "{index}");
         }
         // SAFETY: the instance is live, freed once.
         unsafe { plugframe_free(plugin) };

@@ -88,6 +88,8 @@ What the formats and hosts leave out:
 - Curves (`Plugin::CURVES`): Pro Tools draws an equalizer's, for a plugin in its EQ category, and a CLAP host that reads
   the draft `mini-curve-display` every one; an AU host can read an equalizer's as the unit's frequency response, and
   VST3 has none.
+- Control surfaces: AAX alone has their buttons and lamps for a plugin's equalizer and dynamics
+  (`Function::EqualizerBypass`, `Function::DynamicsBypass`, `Plugin::equalizer_band`).
 - Transport and track: no format tells a plugin whether its track is armed to record or monitors its input (AAX tells of
   the transport's own record button alone), or that the host plays at half speed. VST3 and Audio Unit do not tell that
   the host scrubs. AAX tells the track's name and which instances are one multi-mono insert's, but no identifier, place

@@ -12,9 +12,9 @@ use plugframe::wrapper::{
     PacketReader, PacketWriter, Processing, Restored, Shape, ValueText, to_midi,
 };
 use plugframe::{
-    Analysis, AuxBus, AuxDirection, Buses, Curve, CurveKind, Editor, EditorContext, Event, Host,
-    HostEdits, Layout, Message, MeterKind, Parameters, Plugin, Preset, ProcessMode, Processor,
-    Project, Role, StateKind, Tail, Track, Transport,
+    Analysis, AuxBus, AuxDirection, Buses, Curve, CurveKind, Editor, EditorContext, EqualizerBand,
+    Event, Host, HostEdits, Layout, Message, MeterKind, Parameters, Plugin, Preset, ProcessMode,
+    Processor, Project, Role, StateKind, Tail, Track, Transport,
 };
 
 use crate::midi_maps::MidiMaps;
@@ -150,11 +150,13 @@ pub(crate) trait Glued {
     /// The plugin's curve of `kind`, if it has one.
     fn curve(&self, kind: CurveKind) -> Option<&'static Curve>;
     /// Notes the normalized `value` the host has for the parameter at `index`, the host bypass's being the plugin's
-    /// parameter count, which the curves are drawn for: the audio thread may take it later, or, while the host lets an
-    /// idle insert rest, not until it plays.
+    /// parameter count, which the curves are drawn and the equalizer's bands given for: the audio thread may take it
+    /// later, or, while the host lets an idle insert rest, not until it plays.
     fn set_curve_parameter(&self, index: usize, value: f64);
     /// The plugin's curve of `kind` at each of `inputs`, into `values`, as many; whether the plugin has one.
     fn curve_values(&self, kind: CurveKind, inputs: &[f32], values: &mut [f32]) -> bool;
+    /// The band of the plugin's equalizer the parameter at `index` is one of, if it is.
+    fn equalizer_band(&self, index: usize) -> Option<EqualizerBand>;
     /// The latency the host was last told.
     fn latency(&self) -> u32;
     /// Notes the latency the parameters give now; whether it changed.
@@ -269,8 +271,8 @@ pub(crate) struct Glue<P: Plugin> {
     analysis_running: AtomicBool,
     /// A run of the analysis is under way that has rendered nothing since it began or since a clip was last analysed.
     analysis_unended: AtomicBool,
-    /// The parameters as the host has them, which the curves are drawn for; none for a plugin without a curve.
-    curved: Option<Parameters>,
+    /// The parameters as the host has them, which the curves are drawn and the equalizer's bands given for.
+    curved: Parameters,
 }
 
 impl<P: Plugin> Glue<P> {
@@ -298,7 +300,7 @@ impl<P: Plugin> Glue<P> {
             analysis_previews: AtomicBool::new(false),
             analysis_running: AtomicBool::new(false),
             analysis_unended: AtomicBool::new(false),
-            curved: (!P::CURVES.is_empty()).then(|| Parameters::new(P::PARAMETERS)),
+            curved: Parameters::new(P::PARAMETERS),
         };
         glue.follow_instance();
         glue
@@ -306,12 +308,22 @@ impl<P: Plugin> Glue<P> {
 
     /// Has the curves drawn for the parameters as the instance has them.
     fn follow_instance(&self) {
-        let Some(curved) = &self.curved else {
-            return;
-        };
-        for index in 0..curved.count() {
-            curved.set_normalized(index, self.instance.parameters.normalized(index));
+        for index in 0..self.curved.count() {
+            self.curved
+                .set_normalized(index, self.instance.parameters.normalized(index));
         }
+    }
+
+    /// `curved`, with the hidden parameters, of which a host has none to give (`set_curve_parameter`), as the instance
+    /// has them now.
+    fn as_the_host_has_them(&self) -> &Parameters {
+        for (index, parameter) in P::PARAMETERS.iter().enumerate() {
+            if parameter.is_hidden() {
+                self.curved
+                    .set_normalized(index, self.instance.parameters.normalized(index));
+            }
+        }
+        &self.curved
     }
 
     /// The further channels', once no block runs; off the audio thread.
@@ -446,9 +458,7 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn refuse_bypass(&self) {
         self.instance.parameters.refuse_bypass();
-        if let Some(curved) = &self.curved {
-            curved.refuse_bypass();
-        }
+        self.curved.refuse_bypass();
     }
 
     fn prepare(
@@ -811,22 +821,18 @@ impl<P: Plugin> Glued for Glue<P> {
     }
 
     fn set_curve_parameter(&self, index: usize, value: f64) {
-        if let Some(curved) = &self.curved {
-            curved.set_normalized(index, value);
-        }
+        self.curved.set_normalized(index, value);
     }
 
     fn curve_values(&self, kind: CurveKind, inputs: &[f32], values: &mut [f32]) -> bool {
-        let Some(curved) = &self.curved else {
-            return false;
-        };
-        // A host has none of the hidden ones to give (`set_curve_parameter`).
-        for (index, parameter) in P::PARAMETERS.iter().enumerate() {
-            if parameter.is_hidden() {
-                curved.set_normalized(index, self.instance.parameters.normalized(index));
-            }
-        }
-        self.instance.curve_values(kind, curved, inputs, values)
+        self.instance
+            .curve_values(kind, self.as_the_host_has_them(), inputs, values)
+    }
+
+    fn equalizer_band(&self, index: usize) -> Option<EqualizerBand> {
+        self.instance
+            .plugin
+            .equalizer_band(index, self.as_the_host_has_them())
     }
 
     fn latency(&self) -> u32 {

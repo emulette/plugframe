@@ -53,6 +53,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `cargo-plugframe`: `[package.metadata.plugframe.aax]` keys say more of the plugin's AudioSuite plugin: `multi-input-only`, `continuous-only`, `preview`, `preview-without-analysis`, `reverse`, `destination-track`, `dither` and `whole-track`, which reads the track past the clip's end for the latency, and `clip-suffix`, `analyze-label` and `render-label`, for the rendered clip's name and the window's buttons.
 - `EditorContext::request_render` and `HostEdits::request_render`: an editor asks the host to render the clips selected, which Pro Tools does for the plugin's AudioSuite plugin while its window is open; `testing::RecordingHost` records it as `HostEdit::Render`.
 - `Setup::preview` and `Analysis::set_preview`: whether the host renders and analyses for the user to listen, as Pro Tools' Preview of an AudioSuite plugin does, and not for a clip that stays; `TestHost::with_preview` sets an instance up so.
+- `Function::EqualizerBypass` and `Function::DynamicsBypass`: the switches that take the plugin's equalizer or its dynamics out, which control surfaces have a button for in AAX and which list the plugin in that category too.
+- `Plugin::equalizer_band`, with `EqualizerBand`, `BandKind` and `BandState`: the kind of an equalizer's band and whether it is in, which AAX control surfaces show by their lamps.
 
 ### Changed
 

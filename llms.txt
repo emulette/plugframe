@@ -107,7 +107,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   VST3 and CLAP hosts. Only AAX hosts show the rest of the meters: `Plugin::METERS` with the processor's values. The
   curves, `Plugin::CURVES` with `curve_values`, which any thread but the audio one asks, reach AAX hosts, where Pro Tools
   draws an equalizer's for a plugin in its EQ category alone, CLAP hosts with the draft `mini-curve-display`, and AU
-  hosts, an equalizer's alone.
+  hosts, an equalizer's alone. For AAX control surfaces, `Plugin::equalizer_band` gives a band's kind and state, and
+  `Function::EqualizerBypass` and `DynamicsBypass` the switches of the two sections.
 - **Editors.** plugframe keeps the editor of `plugframe_ui::editor(size, state, update)` for the instance's life, so its
   state, size and zoom outlive a window. `update` lays out each frame with egui itself. `Block::editor_open`
   tells the processor whether one is open, for work only an editor shows. Edits reach the host through

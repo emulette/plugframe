@@ -22,6 +22,7 @@ use crate::block::Block;
 use crate::curve::{Curve, CurveKind};
 use crate::editor::{Editor, EditorContext};
 use crate::edits::ParameterEdits;
+use crate::equalizer::EqualizerBand;
 use crate::host::Host;
 use crate::layout::{AuxBus, AuxDirection, Buses, Layout};
 use crate::meter::Meter;
@@ -451,6 +452,14 @@ pub trait Plugin: Send + Sync + Sized + 'static {
         _inputs: &[f32],
         _values: &mut [f32],
     ) {
+    }
+
+    /// The band of an equalizer the parameter at `index` is one of, as `parameters`, the values the host has now, which
+    /// the processor may not have yet, have it: for the lamps of a control surface that show a band's kind and whether
+    /// it is in. Given for each of a band's parameters, whichever of them chooses the kind, as a surface asks by any of
+    /// them. AAX hosts alone ask, from any thread but the audio one and more than once at a time, and none by default.
+    fn equalizer_band(&self, _index: usize, _parameters: &Parameters) -> Option<EqualizerBand> {
+        None
     }
 
     /// The name hosts show now for the parameter at `index` of `PARAMETERS` (`Param::index`), in place of its name and

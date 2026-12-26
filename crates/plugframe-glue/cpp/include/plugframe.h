@@ -90,6 +90,10 @@ const uint32_t PF_PARAMETER_FOR_EXPERTS = 16;
 const uint32_t PF_PARAMETER_HAS_DEPENDENTS = 32;
 /// Continuous and automatable, so that a host's ramp passes through its values.
 const uint32_t PF_PARAMETER_RAMPS = 64;
+/// The switch that takes the plugin's equalizer out.
+const uint32_t PF_PARAMETER_EQUALIZER_BYPASS = 128;
+/// The switch that takes the plugin's dynamics out.
+const uint32_t PF_PARAMETER_DYNAMICS_BYPASS = 256;
 
 /// PfParameterInfo's ring: the lights around a control surface's knob show a dot at the value, as where the plugin says
 /// nothing of them.
@@ -592,12 +596,27 @@ static_assert(sizeof(PfCurve) == 24 && offsetof(PfCurve, across_meter) == 16, "P
 /// Writes the axes and the meters of the plugin's curve of kind (PF_CURVE_*) to curve; whether the plugin has one.
 bool plugframe_curve(const PfPlugin* plugin, uint32_t kind, PfCurve* curve);
 /// Notes the normalized value the host has for the parameter at index, or for the host bypass at the plugin's parameter
-/// count, which the curves are drawn for from now; plugframe_restore has them drawn for the values it sets. On any
-/// thread.
+/// count, which the curves are drawn and the equalizer's bands given for from now; plugframe_restore has them so for the
+/// values it sets. On any thread.
 void plugframe_set_curve_parameter(const PfPlugin* plugin, uint32_t index, double value);
 /// Writes the plugin's curve of kind (PF_CURVE_*) at each of inputs to values, count of each, two arrays apart; whether
 /// the plugin has one. On any thread but the audio one, on several at a time.
 bool plugframe_curve_values(const PfPlugin* plugin, uint32_t kind, const float* inputs, float* values, uint32_t count);
+/// The kinds of an equalizer's band.
+const uint32_t PF_BAND_HIGH_PASS = 0;
+const uint32_t PF_BAND_LOW_SHELF = 1;
+const uint32_t PF_BAND_BELL = 2;
+const uint32_t PF_BAND_HIGH_SHELF = 3;
+const uint32_t PF_BAND_LOW_PASS = 4;
+const uint32_t PF_BAND_NOTCH = 5;
+/// Whether a band is in: it shapes the sound, it has its place and changes nothing, or the sound does not go through it.
+const uint32_t PF_BAND_ON = 0;
+const uint32_t PF_BAND_BYPASSED = 1;
+const uint32_t PF_BAND_REMOVED = 2;
+/// Writes the kind and the state, each one of PF_BAND_*, of the band of the plugin's equalizer the parameter at index is
+/// one of; whether it is one of a band, and nothing written where it is not. On any thread but the audio one, on several
+/// at a time.
+bool plugframe_equalizer_band(const PfPlugin* plugin, uint32_t index, uint32_t* kind, uint32_t* state);
 /// A frequency in Hz a host asks an equalizer's gain at, and the gain in dB: AU's AudioUnitFrequencyResponseBin.
 struct PfResponseBin
 {

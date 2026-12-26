@@ -415,6 +415,13 @@ pub enum Function {
     PannerY,
     /// A panner's position from bottom, normalized 0, to top, 1: VST3's `PanPosCenterZ`.
     PannerZ,
+    /// The switch that takes the plugin's equalizer out, on for out: the button control surfaces have for it, in AAX. The
+    /// parameter is a `Range::Toggle`, automatable, or the build fails. Pro Tools lists the plugin under EQ too, besides
+    /// the category its manifest gives.
+    EqualizerBypass,
+    /// The switch that takes the plugin's dynamics out, on for out, as `EqualizerBypass` its equalizer: Pro Tools lists
+    /// the plugin under Dynamics too.
+    DynamicsBypass,
 }
 
 /// How a parameter's plain value reads as text, without its unit; the plugin's own in place of plugframe's.

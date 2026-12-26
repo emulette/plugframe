@@ -82,6 +82,24 @@ public:
 		return plugframe_latency_at(mPlugin.get(), cPF_DeclaredSampleRate, cPF_Effect ? input : PF_LAYOUT_NONE, output);
 	}
 
+	/// Has control surfaces bypass the plugin's equalizer and its dynamics by the switches it has for them, which lists it
+	/// in their categories too. A host that takes no such switch is no fault of the description's.
+	void AddCategoryBypasses(AAX_IEffectDescriptor& effect) const
+	{
+		const uint32_t count = mPlugin ? plugframe_parameter_count(mPlugin.get()) : 0;
+		for (uint32_t index = 0; index < count; index++)
+		{
+			const uint32_t flags = plugframe_parameter_info(mPlugin.get(), index).flags;
+			std::array<char, 256> id{};
+			if ((flags & (PF_PARAMETER_EQUALIZER_BYPASS | PF_PARAMETER_DYNAMICS_BYPASS)) == 0 ||
+			    !plugframe_parameter_label(mPlugin.get(), index, PF_LABEL_ID, id.data(), id.size()))
+				continue;
+			effect.AddCategoryBypassParameter(
+				(flags & PF_PARAMETER_EQUALIZER_BYPASS) != 0 ? AAX_ePlugInCategory_EQ : AAX_ePlugInCategory_Dynamics,
+				id.data());
+		}
+	}
+
 private:
 	/// The one rate a description declares a latency at, a session's most common.
 	static constexpr double cPF_DeclaredSampleRate = 48000.0;
@@ -250,6 +268,7 @@ AAX_Result DescribeAnalysis(AAX_ICollection* outCollection, const Asked& asked)
 	for (const char* const* name = cPF_ShortNames; *name; name++)
 		err = effect->AddName(*name);
 	err = effect->AddCategory(cPF_Category);
+	asked.AddCategoryBypasses(*effect);
 	err = effect->AddResourceInfo(AAX_eResourceType_PageTable, "PF_Pages.xml");
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_Parameters::Create), kAAX_ProcPtrID_Create_EffectParameters);
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_HostProcessor::Create), kAAX_ProcPtrID_Create_HostProcessor);
@@ -270,10 +289,12 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 	if (!effect)
 		return AAX_ERROR_NULL_OBJECT;
 
+	const Asked asked;
 	err = effect->AddName(cPF_Name);
 	for (const char* const* name = cPF_ShortNames; *name; name++)
 		err = effect->AddName(*name);
 	err = effect->AddCategory(cPF_Category);
+	asked.AddCategoryBypasses(*effect);
 	err = effect->AddResourceInfo(AAX_eResourceType_PageTable, "PF_Pages.xml");
 	// The manifest names the layouts too, as the build cannot know the plugin's: a plugin whose layouts are not the
 	// manifest's is not described. A MIDI effect has none of its own: its audio passes through in the manifest's.
@@ -285,7 +306,6 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 		layouts = PF_AAX_Layouts();
 	if (layouts.size() != std::size(cPF_LayoutIDs))
 		return AAX_ERROR_INVALID_INTERNAL_DATA;
-	const Asked asked;
 	for (const uint32_t layout : layouts)
 	{
 		const PF_AAX_LayoutIDs* const ids = PF_AAX_IDsOf(layout);

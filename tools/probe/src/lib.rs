@@ -20,6 +20,7 @@
 //! decibels of gain or of reduction as Drive Kind says, a text that reads another parameter, and is named Reduction for
 //! reduction, a name that follows another parameter, which the processor tells the host of. Peak and Gain Reduction are
 //! read-only: the processor shows in them the output's peak and how far the gain lowers it, while Show Levels is on.
+//! Curve Off, the switch of the equalizer the curve stands for, makes the curve flat and changes nothing of the sound.
 //! Phase, whose ends lie next to each other, Mark, hidden, which the editor alone sets, Snap, on every 1.5 dB, and
 //! Depth, whose control runs from its most to its least, change nothing of the sound. Its stereo Send, an auxiliary
 //! output, carries its stereo Return, an auxiliary input, where the host gives one, and the main input otherwise, a
@@ -41,11 +42,11 @@ use seen::Seen;
 pub use seen::SeenRecord;
 
 use plugframe::{
-    Analysis, Automation, AuxBus, AuxDirection, Block, Curve, CurveKind, Editor, EditorContext,
-    Function, Host, HostNotifier, Layout, Meter, MeterKind, Notice, Param, Parameter,
-    ParameterEdits, Parameters, Plugin, PluginError, Preset, ProcessMode, Processor, Project,
-    Range, Ring, Role, Segment, Setup, Smoothed, Speaker, SpeakerKind, StateKind, Tail, Taper,
-    Track, Values, units,
+    Analysis, Automation, AuxBus, AuxDirection, BandKind, BandState, Block, Curve, CurveKind,
+    Editor, EditorContext, EqualizerBand, Function, Host, HostNotifier, Layout, Meter, MeterKind,
+    Notice, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError, Preset, ProcessMode,
+    Processor, Project, Range, Ring, Role, Segment, Setup, Smoothed, Speaker, SpeakerKind,
+    StateKind, Tail, Taper, Track, Values, units,
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
@@ -201,7 +202,7 @@ const SOLO_CHOICES: [&str; SPEAKERS.len() + 1] = {
     choices
 };
 
-const PARAMETERS: [Parameter; 23] = [
+const PARAMETERS: [Parameter; 24] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -376,6 +377,9 @@ const PARAMETERS: [Parameter; 23] = [
     .with_group("Checks"),
     // Off by default: clap-validator takes a value that changes as the plugin plays for one that an event changed.
     Parameter::new("show_levels", "Show Levels", Range::Toggle, 0.0).with_group("Checks"),
+    Parameter::new("curve_off", "Curve Off", Range::Toggle, 0.0)
+        .with_function(Function::EqualizerBypass)
+        .with_group("Checks"),
 ];
 /// Peak's least value, which silence reads as.
 const PEAK_FLOOR: f64 = -60.0;
@@ -476,6 +480,9 @@ pub const DEPTH: Param<f64> = Param::new(&PARAMETERS, 20);
 pub const MACRO: Param<f64> = Param::new(&PARAMETERS, 21);
 /// While on, Peak and Gain Reduction follow the sound; off, they stay as they are.
 pub const SHOW_LEVELS: Param<bool> = Param::new(&PARAMETERS, 22);
+/// While on, the equalizer's curve is flat, as with its one band taken out: it changes nothing of the sound. A control
+/// surface's button for a plugin's equalizer turns it, by its function.
+pub const CURVE_OFF: Param<bool> = Param::new(&PARAMETERS, 23);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
@@ -698,7 +705,12 @@ impl Plugin for Probe {
         inputs: &[f32],
         values: &mut [f32],
     ) {
-        let (gain, frequency) = (parameters.value(GAIN), parameters.value(FREQUENCY));
+        let gain = if parameters.value(CURVE_OFF) {
+            0.0
+        } else {
+            parameters.value(GAIN)
+        };
+        let frequency = parameters.value(FREQUENCY);
         let threshold = parameters.value(THRESHOLD);
         for (value, &input) in values.iter_mut().zip(inputs) {
             let input = f64::from(input);
@@ -710,6 +722,18 @@ impl Plugin for Probe {
                 _ => 0.0,
             } as f32;
         }
+    }
+
+    /// The curve's one band: a bell of the gain at the frequency.
+    fn equalizer_band(&self, index: usize, parameters: &Parameters) -> Option<EqualizerBand> {
+        let state = if parameters.value(CURVE_OFF) {
+            BandState::Bypassed
+        } else {
+            BandState::On
+        };
+        [GAIN.index(), FREQUENCY.index(), CURVE_OFF.index()]
+            .contains(&index)
+            .then(|| EqualizerBand::new(BandKind::Bell).with_state(state))
     }
 
     /// Drive's name follows Drive Kind, which the processor tells the host of as it sees it away from its default.

@@ -30,6 +30,7 @@ mod curve;
 mod denormals;
 mod editor;
 mod edits;
+mod equalizer;
 mod errors;
 mod event;
 pub mod handover;
@@ -74,6 +75,7 @@ pub use editor::{
     TransportRequest,
 };
 pub use edits::ParameterEdits;
+pub use equalizer::{BandKind, BandState, EqualizerBand};
 pub use event::{
     Event, EventBuffer, Events, EventsIter, Expression, MAX_BLOCK_EVENTS, MAX_BLOCK_SYSEX, Message,
     Note, NoteExpression,

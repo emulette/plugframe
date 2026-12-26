@@ -7,7 +7,7 @@ use std::ffi::{CStr, c_char};
 use std::mem::offset_of;
 use std::slice;
 
-use plugframe::{Parameter, Parameters, Range, Ring, panics, wrapper};
+use plugframe::{Function, Parameter, Parameters, Range, Ring, panics, wrapper};
 
 use super::plugin::{PfPlugin, glued};
 use crate::glued::Glued;
@@ -35,6 +35,10 @@ pub const PF_PARAMETER_FOR_EXPERTS: u32 = 16;
 pub const PF_PARAMETER_HAS_DEPENDENTS: u32 = 32;
 /// A bit of `PfParameterInfo::flags`: continuous and automatable, so that a host's ramp passes through its values.
 pub const PF_PARAMETER_RAMPS: u32 = 64;
+/// A bit of `PfParameterInfo::flags`: the switch that takes the plugin's equalizer out.
+pub const PF_PARAMETER_EQUALIZER_BYPASS: u32 = 128;
+/// A bit of `PfParameterInfo::flags`: the switch that takes the plugin's dynamics out.
+pub const PF_PARAMETER_DYNAMICS_BYPASS: u32 = 256;
 
 /// `PfParameterInfo::ring`: the lights around a control surface's knob show a dot at the value, as where the plugin says
 /// nothing of them.
@@ -180,6 +184,14 @@ fn flags(parameter: &Parameter) -> u32 {
         (
             parameter.automatable() && parameter.step_count() == 0,
             PF_PARAMETER_RAMPS,
+        ),
+        (
+            parameter.function() == Some(Function::EqualizerBypass),
+            PF_PARAMETER_EQUALIZER_BYPASS,
+        ),
+        (
+            parameter.function() == Some(Function::DynamicsBypass),
+            PF_PARAMETER_DYNAMICS_BYPASS,
         ),
     ]
     .into_iter()

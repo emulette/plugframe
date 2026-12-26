@@ -465,6 +465,20 @@ AAX_Result PF_AAX_Parameters::GetParameterValueInfo(AAX_CParamID iParameterID, i
                                                     int32_t* oValue) const
 {
 	const int index = IndexOf(iParameterID);
+	uint32_t kind = 0;
+	uint32_t state = 0;
+	if ((iSelector == AAX_ePageTable_EQ_Band_Type || iSelector == AAX_ePageTable_EQ_InCircuitPolarity) && oValue &&
+	    index >= 0 && plugframe_equalizer_band(mPlugin, static_cast<uint32_t>(index), &kind, &state))
+	{
+		static_assert(PF_BAND_HIGH_PASS == AAX_eEQBandType_HighPass && PF_BAND_LOW_SHELF == AAX_eEQBandType_LowShelf &&
+		              PF_BAND_BELL == AAX_eEQBandType_Parametric && PF_BAND_HIGH_SHELF == AAX_eEQBandType_HighShelf &&
+		              PF_BAND_LOW_PASS == AAX_eEQBandType_LowPass && PF_BAND_NOTCH == AAX_eEQBandType_Notch);
+		static_assert(PF_BAND_ON == AAX_eEQInCircuitPolarity_Enabled &&
+		              PF_BAND_BYPASSED == AAX_eEQInCircuitPolarity_Bypassed &&
+		              PF_BAND_REMOVED == AAX_eEQInCircuitPolarity_Disabled);
+		*oValue = static_cast<int32_t>(iSelector == AAX_ePageTable_EQ_Band_Type ? kind : state);
+		return AAX_SUCCESS;
+	}
 	if (iSelector != AAX_ePageTable_WraparoundMode || !oValue || index < 0)
 		return AAX_CMonolithicParameters::GetParameterValueInfo(iParameterID, iSelector, oValue);
 	const PfParameterInfo info = plugframe_parameter_info(mPlugin, static_cast<uint32_t>(index));
@@ -704,12 +718,11 @@ AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParam
 		return result;
 	const bool bypass = AAX::IsParameterIDEqual(iParameterID, cDefaultMasterBypassID);
 	const int index = bypass ? static_cast<int>(mIds.size()) : IndexOf(iParameterID);
+	if (index >= 0)
+		plugframe_set_curve_parameter(mPlugin, static_cast<uint32_t>(index), iValue);
 	// The host's count of changes, which it draws the curves again by, went up before the curves had the value.
 	if (mCurves && index >= 0)
-	{
-		plugframe_set_curve_parameter(mPlugin, static_cast<uint32_t>(index), iValue);
 		mCurveChanges.fetch_add(1, std::memory_order_release);
-	}
 	// Publishing here would change the preceding audio before RenderAudio receives the switch.
 	if (bypass || (index >= 0 && static_cast<size_t>(index) < mSynchronized.size() && mSynchronized[index] &&
 	               !mRendersClips))
