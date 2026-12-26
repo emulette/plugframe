@@ -78,6 +78,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - A plugin that sends notes and MIDI may have up to 16 MIDI outputs, which `Plugin::MIDI_OUTPUTS` names and hosts show each as a port of its own; `Event::output` says which one an event goes to, and `BlockBuilder::with_midi_outputs` gives a test's block several.
 - A plugin may play the orchestral articulations of MIDI 2.0's profile M2-123-UM: `Note::articulation` says how a note is to be played, or a note off how it ends, as VST3 hosts give it a plugin with `Plugin::ARTICULATIONS` and CLAP and AU hosts in MIDI 2.0's notes, `Plugin::articulations` tells VST3 hosts which the plugin has, `Notice::Articulations` that they changed, and `plugframe::articulation` finds the nearest to one it has not; what a plugin sends carries them to VST3 and AU hosts.
 - plugframe-ui: the pointer takes every shape egui asks for, as a crosshair, a one-way arrow at an edge or none at all (`egui::CursorIcon::None`), where it was the arrow for all but a hand, a text's and four arrows.
+- plugframe-ui: `Frame::lock_pointer` hides the pointer and holds it where it is while a drag goes on, so that a plugin's own knob turns on past the edge of the screen, and `Frame::asked_pointer_lock` tells a test; `Response::drag_motion` is the drag's movement with or without it.
 
 ### Changed
 

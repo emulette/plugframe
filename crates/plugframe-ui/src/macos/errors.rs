@@ -14,6 +14,22 @@ impl fmt::Display for NoMetal {
 
 impl std::error::Error for NoMetal {}
 
+/// The system did not hold the pointer in its place.
+#[derive(Debug)]
+pub(super) struct PointerNotHeld(pub(super) objc2_core_graphics::CGError);
+
+impl fmt::Display for PointerNotHeld {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the pointer is not held for the editor's drag: Core Graphics error {}",
+            self.0.0
+        )
+    }
+}
+
+impl std::error::Error for PointerNotHeld {}
+
 /// Why Metal has no texture for an image egui set.
 #[derive(Debug)]
 pub(crate) enum Unmade {

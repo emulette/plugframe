@@ -21,15 +21,18 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow, NSWindowButton,
-    NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSApplication, NSCursor, NSEvent, NSEventModifierFlags, NSEventSubtype, NSEventType, NSView,
+    NSWindow, NSWindowButton, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask,
+    NSWindowTitleVisibility,
 };
+use objc2_core_graphics::{CGAssociateMouseAndMouseCursorPosition, CGError};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
 
+use super::errors::PointerNotHeld;
 use crate::{frame, placing};
 
 /// An `NSView` of the host's or the plug-in's own, as the window library takes a parent.
@@ -442,6 +445,72 @@ pub(crate) fn keys_within(windows: &[impl HasWindowHandle]) -> bool {
 /// Whether a mouse button is held.
 pub(crate) fn mouse_pressed() -> bool {
     NSEvent::pressedMouseButtons() != 0
+}
+
+/// Whether the press AppKit is handing out is of a mouse's or a trackpad's button, rather than of a pen's tip.
+pub(crate) fn pressed_by_mouse() -> bool {
+    let event = MainThreadMarker::new()
+        .and_then(|mtm| NSApplication::sharedApplication(mtm).currentEvent());
+    // An event of another type has no such subtype.
+    event.is_some_and(|event| {
+        matches!(
+            event.r#type(),
+            NSEventType::LeftMouseDown | NSEventType::RightMouseDown | NSEventType::OtherMouseDown
+        ) && event.subtype() != NSEventSubtype::TabletPoint
+    })
+}
+
+/// Holds the pointer where it is, hidden, until it is dropped: the mouse moves on without it, and its events tell by how
+/// much.
+pub(crate) struct PointerLock {
+    /// The app was in front as the pointer was held.
+    active: bool,
+    mtm: MainThreadMarker,
+}
+
+impl PointerLock {
+    /// Holds the pointer; `None` where the system refuses, which is logged.
+    pub(crate) fn start(_window: &WindowContext) -> Option<Self> {
+        let mtm = MainThreadMarker::new()?;
+        let error = CGAssociateMouseAndMouseCursorPosition(false);
+        if error != CGError::Success {
+            log::warn!("{}", PointerNotHeld(error));
+            return None;
+        }
+        // AppKit counts these: the drop shows it once.
+        NSCursor::hide();
+        Some(Self {
+            active: NSApplication::sharedApplication(mtm).isActive(),
+            mtm,
+        })
+    }
+
+    /// How far the mouse moved in the event AppKit is handing out, in logical pixels.
+    pub(crate) fn moved(&self, _window: &WindowContext) -> Vec2 {
+        let Some(event) = NSApplication::sharedApplication(self.mtm).currentEvent() else {
+            return Vec2::ZERO;
+        };
+        match event.r#type() {
+            // An event of another type has none. Its y runs down, as egui's.
+            NSEventType::MouseMoved
+            | NSEventType::LeftMouseDragged
+            | NSEventType::RightMouseDragged
+            | NSEventType::OtherMouseDragged => vec2(event.deltaX() as f32, event.deltaY() as f32),
+            _ => Vec2::ZERO,
+        }
+    }
+
+    /// Whether another app came to the front since the pointer was held.
+    pub(crate) fn is_lost(&self) -> bool {
+        self.active && !NSApplication::sharedApplication(self.mtm).isActive()
+    }
+}
+
+impl Drop for PointerLock {
+    fn drop(&mut self) {
+        CGAssociateMouseAndMouseCursorPosition(true);
+        NSCursor::unhide();
+    }
 }
 
 /// Whether the pointer is over the window of the view of one of `windows`.

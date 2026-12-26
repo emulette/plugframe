@@ -24,6 +24,7 @@ fn editor(&self) -> Option<Box<dyn Editor>> {
 - text fields that show an input method's composition, such as Korean, as it is typed
 - the keys the editor names, while the host's other shortcuts go on working
 - keys by their place on the keyboard as well as by what they type, for shortcuts on any layout
+- the pointer held in its place, hidden, while a knob is dragged past the edge of the screen
 - touch on Windows: a finger drags as the mouse does, and two give egui's zoom and pan gestures
 - redraws when the host automates a parameter or the plugin's data changes, or at once when another thread wakes it
 - the same editor in an app window of its own (`EguiEditor::run`), which takes dropped files

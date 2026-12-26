@@ -2,7 +2,7 @@
 //! screen, and what to do once the frame is drawn, which may change the editor's state `S` when it is done, or open a
 //! window beside the editor.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
 use egui::{KeyboardShortcut, Rect, Response, Ui, Vec2, vec2};
@@ -202,6 +202,8 @@ pub(crate) struct Asked<S> {
     pub(crate) controls: Vec<Control>,
     /// The files to drag out of the editor.
     pub(crate) dragged_files: Vec<PathBuf>,
+    /// The pointer stays where it is until the next frame, while a button of a mouse is held.
+    pub(crate) pointer_lock: bool,
 }
 
 /// One frame of the editor whose state is `S`.
@@ -242,6 +244,8 @@ pub struct Frame<'a, S> {
     waker: Waker,
     raw_keys: &'a [RawKey],
     dragged_files: Vec<PathBuf>,
+    /// In a cell too, as a widget asks with the frame shared.
+    pointer_lock: Cell<bool>,
 }
 
 /// The largest size an editor in the view `view` can have within a screen's work area `work`, its window being `outer`
@@ -324,6 +328,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             waker: Waker::new(),
             raw_keys: &[],
             dragged_files: Vec::new(),
+            pointer_lock: Cell::new(false),
         }
     }
 
@@ -797,6 +802,38 @@ impl<'a, S: 'static> Frame<'a, S> {
         &self.shortcuts
     }
 
+    /// Hides the pointer and holds it where it is while the drag under way goes on, so that a knob turns on past the edge
+    /// of the screen: egui tells the movement as `Response::drag_motion`, and the pointer shows again where it was as the
+    /// button is released. Asked in each frame of the drag, as `take_keys` is; a frame that does not ask lets the pointer
+    /// go. Nothing without a button of a mouse held, the primary, the secondary or the middle one, as for a finger or a
+    /// pen, which on Linux X11 gives as a mouse.
+    ///
+    /// The pointer is let go of too as the window closes or hides, or another app comes to the front; the drag then goes
+    /// on by the pointer's own movements until the button is released. `Response::drag_motion` is the movement either
+    /// way, where `Response::drag_delta` is none while the pointer is held.
+    ///
+    /// ```
+    /// use plugframe_ui::Frame;
+    /// use plugframe_ui::egui::{Sense, Ui, vec2};
+    ///
+    /// /// Turns `angle` by a degree for each point the pointer moves up.
+    /// fn knob(ui: &mut Ui, frame: &Frame<'_, ()>, angle: &mut f32) {
+    ///     let knob = ui.allocate_response(vec2(40.0, 40.0), Sense::drag());
+    ///     if knob.dragged() {
+    ///         frame.lock_pointer();
+    ///         *angle -= knob.drag_motion().y;
+    ///     }
+    /// }
+    /// ```
+    pub fn lock_pointer(&self) {
+        self.pointer_lock.set(true);
+    }
+
+    /// Whether the frame asked to hold the pointer with `lock_pointer`.
+    pub fn asked_pointer_lock(&self) -> bool {
+        self.pointer_lock.get()
+    }
+
     /// The zoom the frame asked for with `set_zoom`, the last if it asked more than once.
     pub fn asked_zoom(&self) -> Option<f32> {
         self.zoom_to
@@ -963,6 +1000,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             shortcuts: self.shortcuts,
             controls: self.controls.into_inner(),
             dragged_files: self.dragged_files,
+            pointer_lock: self.pointer_lock.get(),
         }
     }
 }

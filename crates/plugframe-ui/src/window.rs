@@ -68,7 +68,8 @@ use crate::platform::renderer::Renderer;
 use crate::platform::subclass;
 use crate::platform::typing;
 use crate::platform::view;
-use crate::platform::view::ParentView;
+use crate::platform::view::{ParentView, PointerLock};
+use crate::pointer::{Held, Movement};
 use crate::popups::{Group, Shown};
 use crate::resizing::{Asker, Learnt, Sizing, same};
 use crate::scaling::Scaling;
@@ -477,6 +478,12 @@ struct EditorWindow<S> {
     host_press: HostPress,
     /// Where the pointer is, in points; `None` outside the window.
     pointer: Cell<Option<Pos2>>,
+    movement: Movement,
+    /// The buttons held of those pressed in the window.
+    held: Held,
+    /// Holds the pointer where it is, hidden, while a drag's frames ask for it (`Frame::lock_pointer`): dropped, it lets
+    /// the pointer go. It is not borrowed over a call to the system, which may send the window messages in one.
+    lock: RefCell<Option<Rc<PointerLock>>>,
     modifiers: Cell<Modifiers>,
     /// The cursor shown over the view.
     cursor: Cell<MouseCursor>,
@@ -608,6 +615,9 @@ impl<S: 'static> EditorWindow<S> {
             hovered: RefCell::new(Vec::new()),
             host_press: HostPress::default(),
             pointer: Cell::new(None),
+            movement: Movement::default(),
+            held: Held::default(),
+            lock: RefCell::new(None),
             modifiers: Cell::new(Modifiers::default()),
             cursor: Cell::new(MouseCursor::Default),
             typing: Cell::new(false),
@@ -667,6 +677,10 @@ impl<S: 'static> EditorWindow<S> {
                 self.redraw_at.set(Some(at));
             }
         }
+    }
+
+    fn push_all(&self, events: impl IntoIterator<Item = egui::Event>) {
+        self.input.borrow_mut().events.extend(events);
     }
 
     fn push(&self, event: egui::Event) {
@@ -801,8 +815,11 @@ impl<S: 'static> EditorWindow<S> {
             shortcuts: Vec::new(),
             controls: Vec::new(),
             dragged_files: Vec::new(),
+            pointer_lock: false,
         };
         let mut clicked = None;
+        // Out of the window while the frame is laid out, so that one that panics lets the pointer go.
+        let lock = self.lock.take();
         let mut output = {
             let mut content = self.content.borrow_mut();
             let content = &mut *content;
@@ -896,6 +913,7 @@ impl<S: 'static> EditorWindow<S> {
                 if !pass.dragged_files.is_empty() {
                     asked.dragged_files = pass.dragged_files;
                 }
+                asked.pointer_lock |= pass.pointer_lock;
                 clicked = controls::secondary_click(ui.ctx()).or(clicked);
             })
         };
@@ -978,7 +996,14 @@ impl<S: 'static> EditorWindow<S> {
                 zoom * size.scale_factor as f32,
             );
         }
-        let cursor = input::mouse_cursor(output.platform_output.cursor_icon);
+        let held = self.hold_pointer(asked.pointer_lock, lock);
+        // On Windows and X11 the pointer held is hidden by its shape: XWayland moves the pointer only for a window that
+        // hides it. On macOS the lock hides it.
+        let cursor = if held && cfg!(not(target_os = "macos")) {
+            MouseCursor::Hidden
+        } else {
+            input::mouse_cursor(output.platform_output.cursor_icon)
+        };
         self.show_cursor(cursor);
         // A frame the renderer fails still does what it asked for, as a menu a click opened: the click is spent.
         let rendered = self.renderer.borrow_mut().render(
@@ -1021,6 +1046,35 @@ impl<S: 'static> EditorWindow<S> {
             }
         }
         Some(Drawn { asked, rendered })
+    }
+
+    /// Holds the pointer on as the frame before did with `lock`, or from now on, if the frame `asked` for it and a button
+    /// of a mouse is held, and lets it go otherwise; whether it is held.
+    fn hold_pointer(&self, asked: bool, lock: Option<Rc<PointerLock>>) -> bool {
+        let asked = asked && self.held.may_hold();
+        let lock = lock
+            .filter(|_| asked)
+            .or_else(|| asked.then(|| PointerLock::start(&self.window).map(Rc::new))?);
+        let held = lock.is_some();
+        if asked && !held {
+            self.held.lose();
+        }
+        self.lock.replace(lock);
+        held
+    }
+
+    /// Lets the pointer go where the drag it is held for ended without the window hearing of it, or another app came to
+    /// the front or the window hid amid it. Such a drag has the pointer held no more.
+    fn check_pointer_lock(&self) {
+        let lock = self.lock.borrow().clone();
+        let lost = lock.is_some_and(|lock| {
+            lock.is_lost() || !view::mouse_pressed() || !view::window_shows(&self.window)
+        });
+        if lost {
+            self.held.lose();
+            self.lock.take();
+            self.window.request_redraw();
+        }
     }
 
     /// Shows `cursor` over the view, if it is another than the one shown.
@@ -1168,6 +1222,10 @@ impl<S: 'static> EditorWindow<S> {
     /// Gives this popup the pointer as it moves over it and leaves it, as baseview does not on macOS while another window
     /// is the key window, as a child popup is, nor while a press in the window that opened the group holds it.
     fn follow_pointer(&self) {
+        // The pointer held may be away from its place for the moment until it is put back.
+        if self.lock.borrow().is_some() {
+            return;
+        }
         self.point_at(view::pointer_in_view(&self.window));
     }
 
@@ -1178,7 +1236,13 @@ impl<S: 'static> EditorWindow<S> {
             return;
         }
         self.pointer.set(at);
-        self.push(at.map_or(egui::Event::PointerGone, egui::Event::PointerMoved));
+        match at {
+            Some(at) => self.push_all(self.movement.to(at)),
+            None => {
+                self.movement.left(self.held.any());
+                self.push(egui::Event::PointerGone);
+            }
+        }
         self.window.request_redraw();
     }
 
@@ -1317,7 +1381,14 @@ impl<S: 'static> EditorWindow<S> {
                 modifiers,
             } => {
                 self.set_modifiers(&modifiers);
-                self.pointer_to(position);
+                let lock = self.lock.borrow().clone();
+                match lock {
+                    Some(lock) => {
+                        let by = lock.moved(&self.window) / self.egui.zoom_factor();
+                        self.push(egui::Event::MouseMoved(by));
+                    }
+                    None => self.pointer_to(position),
+                }
                 self.host_press.moved(&self.context);
                 self.tell_hover();
             }
@@ -1365,8 +1436,11 @@ impl<S: 'static> EditorWindow<S> {
                     modifiers: self.modifiers.get(),
                 });
             }
+            // The pointer held is where it was as it started to be.
+            MouseEvent::CursorLeft if self.lock.borrow().is_some() => {}
             MouseEvent::CursorLeft => {
                 self.pointer.set(None);
+                self.movement.left(self.held.any());
                 self.push(egui::Event::PointerGone);
                 // The release of a press the host took may never come, as its menu may keep it.
                 if let Kind::Hosted { hover, .. } = &self.kind
@@ -1451,9 +1525,12 @@ impl<S: 'static> EditorWindow<S> {
         system_drag::run(&files);
     }
 
-    /// Ends the press of the window, whose rest the system keeps: egui gets the release of every button it has held, the
-    /// host that of a press it took, and the pointer is nowhere until it moves in the window again.
+    /// Ends the press of the window, whose rest the system keeps: the pointer held for it is let go of, egui gets the
+    /// release of every button it has held, the host that of a press it took, and the pointer is nowhere until it moves
+    /// in the window again.
     fn end_press(&self) {
+        self.held.lose();
+        self.lock.take();
         let at = self
             .pointer
             .get()
@@ -1466,6 +1543,7 @@ impl<S: 'static> EditorWindow<S> {
             self.host_press.release(&self.context, button);
         }
         self.pointer.set(None);
+        self.movement.left(false);
         if let Kind::Hosted { hover, .. } = &self.kind {
             hover.release_all();
         }
@@ -1478,7 +1556,7 @@ impl<S: 'static> EditorWindow<S> {
     fn pointer_to(&self, position: PhysicalPosition<f64>) {
         let position = self.points(position);
         self.pointer.set(Some(position));
-        self.push(egui::Event::PointerMoved(position));
+        self.push_all(self.movement.to(position));
     }
 
     /// Passes a key to egui, or in the host's view to the host, as `Frame::take_keys` and `Frame::take_shortcut` say.
@@ -1595,6 +1673,16 @@ impl<S: 'static> EditorWindow<S> {
             MouseButton::Forward => PointerButton::Extra2,
             _ => return,
         };
+        #[cfg(target_os = "macos")]
+        let held = self.lock.borrow().is_some();
+        if pressed {
+            self.held.press(button, view::pressed_by_mouse());
+        } else {
+            self.held.release(button);
+            if !self.held.any() {
+                self.lock.take();
+            }
+        }
         // Whether or not the pointer is in the window.
         if let Kind::Hosted { hover, .. } = &self.kind
             && !pressed
@@ -1604,7 +1692,9 @@ impl<S: 'static> EditorWindow<S> {
         // baseview gives a press no position. On macOS it gives moves only while the window is key, and the event says
         // where it is; Windows gives the window every move over it, the last one where the pointer is.
         #[cfg(target_os = "macos")]
-        let at = view::event_position(&self.window)
+        let at = (!held)
+            .then(|| view::event_position(&self.window))
+            .flatten()
             .map(|logical| (logical.to_vec2() / self.egui.zoom_factor()).to_pos2())
             .or(self.pointer.get());
         #[cfg(not(target_os = "macos"))]
@@ -1614,7 +1704,7 @@ impl<S: 'static> EditorWindow<S> {
         };
         let jumped = self.pointer.replace(Some(pos)) != Some(pos);
         if jumped {
-            self.push(egui::Event::PointerMoved(pos));
+            self.push_all(self.movement.to(pos));
         }
         // egui takes a frame's pointer movement from where the pointer was when the frame began. Moved in the same
         // frame as the press, a drag starting there would take the move as dragging; the move goes in a frame of its
@@ -1774,6 +1864,7 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
             if self.limits_untold.take() {
                 self.context.resize_limits_changed();
             }
+            self.check_pointer_lock();
             // The window that opened this one asked it to close.
             if let Kind::Beside { tracked, .. } = &self.kind
                 && tracked.close.get()

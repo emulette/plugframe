@@ -64,6 +64,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSButton",
     "NSCell",
     "NSControl",
+    "NSCursor",
     "NSDragging",
     "NSDraggingItem",
     "NSDraggingSession",
@@ -89,6 +90,9 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
     "std",
     "CGColorSpace",
+    "CGError",
+    "CGRemoteOperation",
+    "libc",
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",

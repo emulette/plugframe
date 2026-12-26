@@ -157,7 +157,7 @@ Each type's documentation holds the rest:
 - State and presets: [`StateKind`](https://docs.rs/plugframe/0.3.9/plugframe/enum.StateKind.html), [`Preset`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Preset.html), [`state`](https://docs.rs/plugframe/0.3.9/plugframe/state/index.html).
 - AudioSuite analysis: [`Analysis`](https://docs.rs/plugframe/0.3.9/plugframe/trait.Analysis.html).
 - Editors: [`EguiEditor`](https://docs.rs/plugframe-ui/0.3.9/plugframe_ui/struct.EguiEditor.html) (resizing, scaling, redraws, an app's window),
-  [`Frame`](https://docs.rs/plugframe-ui/0.3.9/plugframe_ui/struct.Frame.html) (keys, sizes, windows, popups, menus), [`widgets`](https://docs.rs/plugframe-ui/0.3.9/plugframe_ui/widgets/index.html).
+  [`Frame`](https://docs.rs/plugframe-ui/0.3.9/plugframe_ui/struct.Frame.html) (keys, the pointer held for a drag, sizes, windows, popups, menus), [`widgets`](https://docs.rs/plugframe-ui/0.3.9/plugframe_ui/widgets/index.html).
 - Tests: [`testing`](https://docs.rs/plugframe/0.3.9/plugframe/testing/index.html), and [`audit`](https://docs.rs/plugframe/0.3.9/plugframe/audit/index.html), which counts audio-thread allocations.
 - The log: [`logging`](https://docs.rs/plugframe/0.3.9/plugframe/logging/index.html).
 

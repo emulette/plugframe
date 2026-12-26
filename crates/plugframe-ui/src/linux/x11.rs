@@ -410,6 +410,13 @@ impl Display {
         })
     }
 
+    /// Moves the pointer to `to`, on the screen in pixels.
+    pub(super) fn move_pointer(&self, to: Pos2) -> Result<(), ReplyError> {
+        self.connection
+            .warp_pointer(x11rb::NONE, self.root, 0, 0, 0, 0, to.x as i16, to.y as i16)?
+            .check()
+    }
+
     /// The window that has the keys, and how it gives them on; none where no window has them.
     fn focus(&self) -> Option<(Window, InputFocus)> {
         let focus = self.connection.get_input_focus().ok()?.reply().ok()?;

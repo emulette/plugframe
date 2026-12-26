@@ -4,8 +4,10 @@
 //! X11 gives keys to the window that has the focus, or to a window in it the pointer is over. The editor's window takes
 //! the focus while a widget of the editor has the keys, and gives it back to the window that had it before.
 
+use std::cell::Cell;
 use std::ffi::{c_ulong, c_void};
 use std::ptr::NonNull;
+use std::rc::Rc;
 
 use baseview::dpi::LogicalSize;
 use egui::{Pos2, Rect, Vec2};
@@ -193,6 +195,69 @@ pub(crate) fn mouse_pressed() -> bool {
     x11::current()
         .and_then(|display| display.pointer(None))
         .is_some_and(|pointer| pointer.pressed)
+}
+
+/// Whether the press being handled is of a mouse's button: X11 gives a pen's and a finger's as a mouse's.
+pub(crate) fn pressed_by_mouse() -> bool {
+    true
+}
+
+/// Holds the pointer where it is until it is dropped, by putting it back each time the mouse moved it; the window hides
+/// it by its cursor.
+pub(crate) struct PointerLock {
+    display: Rc<x11::Display>,
+    window: u32,
+    /// Where the pointer is held, and where it is known to be, on the screen in pixels.
+    anchor: Pos2,
+    at: Cell<Pos2>,
+    /// The top-level window that had the keys as the pointer was held.
+    with_keys: Option<u32>,
+}
+
+impl PointerLock {
+    /// Holds the pointer; none where the display does not say where it is.
+    pub(crate) fn start(window: &WindowContext) -> Option<Self> {
+        let display = x11::current()?;
+        let anchor = display.pointer(None)?.on_screen;
+        Some(Self {
+            window: id(window)?,
+            anchor,
+            at: Cell::new(anchor),
+            with_keys: display.top_level_with_keys(),
+            display,
+        })
+    }
+
+    /// How far the mouse moved the pointer since it was last asked, in logical pixels, and puts it back. The move that
+    /// putting it back makes finds it in its place, and is none; where the display does not put it back, the next move is
+    /// from where it then is.
+    pub(crate) fn moved(&self, window: &WindowContext) -> Vec2 {
+        let place = || self.display.pointer(None).map(|pointer| pointer.on_screen);
+        let Some(to) = place() else {
+            return Vec2::ZERO;
+        };
+        let from = self.at.get();
+        if to == from {
+            return Vec2::ZERO;
+        }
+        let _ = self.display.move_pointer(self.anchor);
+        self.at.set(place().unwrap_or(to));
+        (to - from) / window.size().scale_factor as f32
+    }
+
+    /// Whether a window other than the one the editor is in took the keys since the pointer was held.
+    pub(crate) fn is_lost(&self) -> bool {
+        let with_keys = self.display.top_level_with_keys();
+        with_keys.is_some()
+            && with_keys != self.with_keys
+            && with_keys != self.display.top_level(self.window)
+    }
+}
+
+impl Drop for PointerLock {
+    fn drop(&mut self) {
+        let _ = self.display.move_pointer(self.anchor);
+    }
 }
 
 /// Whether the pointer is over one of `windows`, popups, which nothing is in front of.

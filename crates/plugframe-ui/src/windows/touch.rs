@@ -41,6 +41,10 @@ const MOST_PRESSURE: f32 = 1024.0;
 const FROM_TOUCH: u32 = 0xFF51_5780;
 const FROM_TOUCH_BITS: u32 = 0xFFFF_FF80;
 
+/// How Windows marks those it makes of a touch or a pen.
+const FROM_TOUCH_OR_PEN: u32 = 0xFF51_5700;
+const FROM_TOUCH_OR_PEN_BITS: u32 = 0xFFFF_FF00;
+
 /// The finger that moves the pointer in a window of the editor's, or moved it last.
 #[derive(Clone, Copy)]
 struct Last {
@@ -260,9 +264,20 @@ fn force(finger: u32) -> Option<f32> {
 
 /// Whether Windows made the mouse message being handled of a touch.
 fn from_touch() -> bool {
+    marks() & FROM_TOUCH_BITS == FROM_TOUCH
+}
+
+/// Whether the mouse message being handled is of a finger or a pen: one Windows made, or one a window of the editor's
+/// got of its finger.
+pub(super) fn from_finger_or_pen() -> bool {
+    marks() & FROM_TOUCH_OR_PEN_BITS == FROM_TOUCH_OR_PEN
+        || matches!(finger(), Some(Finger::Down(_)))
+}
+
+/// The extra information of the message being handled.
+fn marks() -> u32 {
     // SAFETY: reads the thread's message alone.
-    let extra = unsafe { GetMessageExtraInfo() }.0 as u32;
-    extra & FROM_TOUCH_BITS == FROM_TOUCH
+    unsafe { GetMessageExtraInfo() }.0 as u32
 }
 
 /// The keys held that a mouse message tells of.

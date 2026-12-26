@@ -8,6 +8,7 @@
 //! it go, unless the user has moved it elsewhere already, and whenever it has it while no widget has it, as a host
 //! gives it as it is clicked.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::num::NonZeroIsize;
 use std::ptr::NonNull;
@@ -37,8 +38,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetParent, GetWindowRect, HICON, ICON_BIG, ICON_SMALL,
     IMAGE_ICON, IsIconic, IsWindow, IsWindowVisible, IsZoomed, LR_DEFAULTCOLOR, LoadImageW,
     SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_RESTORE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, WM_SETICON, WS_CLIPSIBLINGS, WS_EX_TOOLWINDOW, WS_POPUP, WindowFromPoint,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursorPos, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, WM_SETICON, WS_CLIPSIBLINGS, WS_EX_TOOLWINDOW, WS_POPUP,
+    WindowFromPoint,
 };
 use windows::core::PCWSTR;
 
@@ -434,6 +436,77 @@ pub(crate) fn mouse_pressed() -> bool {
         .map(|button| unsafe { GetAsyncKeyState(i32::from(button.0)) } != 0)
         .fold(false, |any, pressed| any | pressed);
     pressed || matches!(touch::finger(), Some(Finger::Down(_)))
+}
+
+/// Whether the press being handled is of a mouse's button, rather than of a finger or a pen.
+pub(crate) fn pressed_by_mouse() -> bool {
+    !touch::from_finger_or_pen()
+}
+
+/// Holds the pointer where it is until it is dropped, by putting it back each time the mouse moved it; the window hides
+/// it by its cursor.
+pub(crate) struct PointerLock {
+    hwnd: HWND,
+    /// Where the pointer is held, and where it is known to be, on the screen in the window's pixels.
+    anchor: POINT,
+    at: Cell<POINT>,
+    /// The window in front as the pointer was held.
+    foreground: HWND,
+}
+
+impl PointerLock {
+    /// Holds the pointer; `None` where Windows does not say where it is.
+    pub(crate) fn start(window: &WindowContext) -> Option<Self> {
+        let hwnd = hwnd(window)?;
+        let anchor = in_dpi_of(hwnd, cursor)?;
+        Some(Self {
+            hwnd,
+            anchor,
+            at: Cell::new(anchor),
+            // SAFETY: reads the foreground window alone.
+            foreground: unsafe { GetForegroundWindow() },
+        })
+    }
+
+    /// How far the mouse moved the pointer since it was last asked, in logical pixels, and puts it back. The move that
+    /// putting it back makes finds it in its place, and is none; where Windows does not put it back, the next move is
+    /// from where it then is.
+    pub(crate) fn moved(&self, window: &WindowContext) -> Vec2 {
+        let scale = window.size().scale_factor as f32;
+        in_dpi_of(self.hwnd, || {
+            let Some(to) = cursor() else {
+                return Vec2::ZERO;
+            };
+            let from = self.at.get();
+            if to == from {
+                return Vec2::ZERO;
+            }
+            self.put_back();
+            self.at.set(cursor().unwrap_or(to));
+            vec2((to.x - from.x) as f32, (to.y - from.y) as f32) / scale
+        })
+    }
+
+    /// Whether a window other than the one the editor is in came to the front since the pointer was held.
+    pub(crate) fn is_lost(&self) -> bool {
+        // SAFETY: reads the foreground window, and the top-level window of the editor's; none for a window gone.
+        unsafe {
+            let foreground = GetForegroundWindow();
+            foreground != self.foreground && foreground != GetAncestor(self.hwnd, GA_ROOT)
+        }
+    }
+
+    /// Puts the pointer back where it is held, in the window's DPI awareness.
+    fn put_back(&self) {
+        // SAFETY: moves the pointer alone; refused, as while another desktop has the screen, it stays.
+        let _ = unsafe { SetCursorPos(self.anchor.x, self.anchor.y) };
+    }
+}
+
+impl Drop for PointerLock {
+    fn drop(&mut self) {
+        in_dpi_of(self.hwnd, || self.put_back());
+    }
 }
 
 /// Whether the pointer, a finger down on a window of the editor's or else the mouse, is over the top-level window of
