@@ -29,6 +29,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Layout::name`, `Speaker::name` and `Speaker::short_name` name a layout and a speaker as hosts do ("5.1", "Left Side Surround", "Lss"), and `Speaker::kind` tells the speakers at the listener's height, above it, the low-frequency effects and ambisonic components apart, a `SpeakerKind`.
 - CLAP: a plugin with audio ports lists its layouts, or its pairs of them, by name ("5.1", "Mono to Stereo") for hosts that let the user choose one, through `clap.audio-ports-config` and `clap.audio-ports-config-info/1`.
 - AU: `[package.metadata.plugframe.au] kind` builds a unit of another kind than the plugin's, `effect` for a `midi-controlled-effect`, which then gets no MIDI, as for a plugin that took none in an earlier version and whose sessions find it as an effect, and `generator` for an `instrument` that takes no notes and MIDI, as a tone or noise source.
+- AU: a host maps MIDI messages to the parameters of a plugin that takes notes and MIDI, or has the unit learn the next one, through Apple's parameter MIDI mapping properties (`kAudioUnitProperty_AllParameterMIDIMappings` and those beside it): a message moves its parameter at its frame, as automation does, still reaches the plugin, and a project keeps the mappings.
 
 ### Changed
 

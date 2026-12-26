@@ -469,6 +469,49 @@ void plugframe_output_midi(const PfPlugin* plugin, PfMidiSender sender);
 /// Packets at words, whole packets one after another, at offset frames from its first: MIDI 1.0's and 2.0's channel
 /// messages and system exclusive data, whose messages go on over packets and calls, all of group 0.
 void plugframe_push_packets(const PfPlugin* plugin, uint32_t offset, const uint32_t* words, size_t count);
+/// A MIDI message an AU's host maps to a parameter, as AudioToolbox's AUParameterMIDIMapping lays it out, which the AU
+/// glue asserts: at any address.
+struct PfMidiMapping {
+	uint32_t scope;
+	uint32_t element;
+	/// The parameter's id.
+	uint32_t parameter;
+	uint32_t flags;
+	float sub_range_min;
+	float sub_range_max;
+	uint8_t status;
+	uint8_t data1;
+	uint8_t reserved1;
+	uint8_t reserved2;
+	uint32_t reserved3;
+};
+/// What plugframe_au_change_midi_mappings does with the mappings given: puts them in place of all there, puts each in
+/// place of its parameter's, or takes the mapping of each one's parameter away.
+const uint32_t PF_MAPPINGS_REPLACE = 0;
+const uint32_t PF_MAPPINGS_ADD = 1;
+const uint32_t PF_MAPPINGS_REMOVE = 2;
+/// The messages the host maps to parameters, one a parameter at most, for a plugin that takes notes and MIDI: each
+/// message given to the next block sets the parameters mapped to it from its frame, as the host's automation does, and
+/// reaches the plugin too. None of these is called on the audio thread.
+///
+/// Writes the mappings in the parameters' order, up to capacity, and returns how many there are, which a message
+/// learned meanwhile may change from a call to the next.
+uint32_t plugframe_au_midi_mappings(const PfPlugin* plugin, PfMidiMapping* mappings, uint32_t capacity);
+/// Changes the mappings by the count at mappings, as how says (PF_MAPPINGS_*); whether that changed any. One of a
+/// parameter hosts do not set, of a status no channel message has, or of a range that is not finite is left out.
+bool plugframe_au_change_midi_mappings(const PfPlugin* plugin, uint32_t how, const PfMidiMapping* mappings,
+                                       size_t count);
+/// Has the next message that can be mapped become mapping's, whose own is not read, in place of its parameter's
+/// mapping; null learns nothing. Either forgets the mapping learned before and the one that was to be. Whether one is to
+/// be learned: not one plugframe_au_change_midi_mappings leaves out.
+bool plugframe_au_learn_midi_mapping(const PfPlugin* plugin, const PfMidiMapping* mapping);
+/// Writes the mapping learned; whether there is one since plugframe_au_learn_midi_mapping last asked.
+bool plugframe_au_learned_midi_mapping(const PfPlugin* plugin, PfMidiMapping* mapping);
+/// On the host's main thread: whether a mapping was learned since the last call, for the host to be told.
+bool plugframe_au_take_learned(const PfPlugin* plugin);
+/// On the host's main thread: writes the indices of the parameters mapped messages moved since the last call, each once
+/// and only once the parameter has its value, up to capacity, the rest left for the next call; how many it wrote.
+uint32_t plugframe_au_take_moved(const PfPlugin* plugin, uint32_t* indices, uint32_t capacity);
 /// How plugframe_output_packets hands the glue each packet: send is called with context, the event's offset in frames
 /// from the block's first, and the packet's words, valid for the call alone.
 struct PfPacketSender {

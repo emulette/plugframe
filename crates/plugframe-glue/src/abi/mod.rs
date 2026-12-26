@@ -8,6 +8,7 @@ mod changes;
 mod curves;
 mod editor;
 mod layout;
+mod midi_maps;
 mod parameters;
 mod plugin;
 mod render;

@@ -17,6 +17,7 @@ use plugframe::{
     StateKind, Tail, Track, Transport,
 };
 
+use crate::midi_maps::MidiMaps;
 use crate::note_ids::NoteIds;
 
 /// What the glue does with an instance, whatever its plugin. The glue calls it from its host's threads through a raw
@@ -94,6 +95,8 @@ pub(crate) trait Glued {
     /// On the audio thread, before `process`: gives the block the host's `event`, at its offset from the block's first
     /// frame; whether it was taken.
     fn push_event(&self, event: Event<'_>) -> bool;
+    /// The messages the host maps to parameters, which `push_event` sets them by, whether the event was taken or not.
+    fn midi_maps(&self) -> &MidiMaps;
     /// The ids of the notes the host starts by a call that gives each one.
     fn note_ids(&self) -> &NoteIds;
     /// On the audio thread: whether `push_event` took an event since the last time, which it forgets.
@@ -238,6 +241,8 @@ pub(crate) struct Glue<P: Plugin> {
     /// An event was pushed for the next block.
     events_held: AtomicBool,
     note_ids: NoteIds,
+    /// The messages mapped to parameters; for no parameter where the plugin takes no notes and MIDI.
+    midi_maps: MidiMaps,
     /// The last call on the audio thread processed a block, whose events are the ones sent: one that processed none
     /// sent none, though the processor still holds the last block's.
     processed: AtomicBool,
@@ -265,6 +270,11 @@ impl<P: Plugin> Glue<P> {
             apart: AtomicBool::new(false),
             events_held: AtomicBool::new(false),
             note_ids: NoteIds::default(),
+            midi_maps: MidiMaps::new(if P::MIDI_INPUT {
+                P::PARAMETERS.len()
+            } else {
+                0
+            }),
             processed: AtomicBool::new(false),
             packets: Mutex::new((
                 P::MIDI_INPUT.then(PacketReader::new),
@@ -368,6 +378,30 @@ impl<P: Plugin> Glue<P> {
             ProcessMode::Offline
         } else {
             ProcessMode::Realtime
+        }
+    }
+
+    /// On the audio thread: sets the parameters the host maps to `event`'s message from its frame of the next block on,
+    /// as its automation does, but one that changes the latency at once. Allocates nothing.
+    fn move_mapped(&self, event: &Event<'_>) {
+        let parameters = &self.instance.parameters;
+        self.midi_maps
+            .hear(&event.message, parameters, |index, normalized| {
+                let frame = if self.changes_latency(index) {
+                    0
+                } else {
+                    event.offset
+                };
+                self.change_at(index, frame, normalized);
+            });
+    }
+
+    /// Notes what became of a call that processes a block.
+    fn note_processed(&self, outcome: Outcome) {
+        let processed = outcome != Outcome::NotProcessed;
+        self.processed.store(processed, Ordering::Relaxed);
+        if processed {
+            self.midi_maps.settle();
         }
     }
 
@@ -562,9 +596,11 @@ impl<P: Plugin> Glued for Glue<P> {
                 }
             }
         });
+        self.midi_maps.settle();
     }
 
     fn push_event(&self, event: Event<'_>) -> bool {
+        self.move_mapped(&event);
         let taken = self
             .try_further(|further| {
                 let taken = self.audio.push_event(event);
@@ -578,6 +614,10 @@ impl<P: Plugin> Glued for Glue<P> {
             self.events_held.store(true, Ordering::Relaxed);
         }
         taken
+    }
+
+    fn midi_maps(&self) -> &MidiMaps {
+        &self.midi_maps
     }
 
     fn note_ids(&self) -> &NoteIds {
@@ -611,8 +651,7 @@ impl<P: Plugin> Glued for Glue<P> {
             }
             Outcome::NotProcessed
         });
-        self.processed
-            .store(outcome != Outcome::NotProcessed, Ordering::Relaxed);
+        self.note_processed(outcome);
         outcome
     }
 
@@ -655,8 +694,7 @@ impl<P: Plugin> Glued for Glue<P> {
             }
             Outcome::NotProcessed
         });
-        self.processed
-            .store(outcome != Outcome::NotProcessed, Ordering::Relaxed);
+        self.note_processed(outcome);
         outcome
     }
 

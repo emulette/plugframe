@@ -22,7 +22,14 @@ mod au_view;
 #[cfg_attr(plugframe_bundle, allow(dead_code))]
 mod glued;
 #[cfg_attr(plugframe_bundle, allow(dead_code))]
+mod midi_maps;
+#[cfg_attr(plugframe_bundle, allow(dead_code))]
 mod note_ids;
+
+/// Counts the allocations of the tests' calls on the audio thread, which the mappings' tests find none of.
+#[cfg(test)]
+#[global_allocator]
+static ALLOCATOR: plugframe::audit::CountingAllocator = plugframe::audit::CountingAllocator;
 
 pub use abi::{
     PF_KIND_EFFECT, PF_KIND_INSTRUMENT, PF_KIND_MIDI_CONTROLLED_EFFECT, PF_KIND_MIDI_EFFECT,

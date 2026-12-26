@@ -55,6 +55,16 @@ pub struct AudioBuffer {
     pub data: *mut c_void,
 }
 
+/// CoreMIDI's `MIDIEventList` of one packet, whose time stamp it lays out with 4-byte alignment.
+#[repr(C, packed(4))]
+pub struct EventList {
+    pub protocol: i32,
+    pub count: u32,
+    pub time: u64,
+    pub words: u32,
+    pub data: [u32; 64],
+}
+
 /// AudioToolbox's `MusicDeviceNoteParams`, of a pitch and a velocity alone.
 #[repr(C)]
 struct NoteParams {
@@ -67,6 +77,12 @@ struct NoteParams {
 }
 
 pub const GLOBAL_SCOPE: u32 = 0;
+/// AudioToolbox's `kAudioUnitProperty_ClassInfo`.
+pub const CLASS_INFO: u32 = 0;
+/// AudioToolbox's `kAudioUnitProperty_ClassInfoFromDocument`.
+pub const CLASS_INFO_FROM_DOCUMENT: u32 = 50;
+/// CoreMIDI's `kMIDIProtocol_2_0`.
+pub const MIDI_2_0: i32 = 2;
 /// `kCFStringEncodingUTF8`.
 pub const UTF8: u32 = 0x0800_0100;
 /// AudioToolbox's `kAudioTimeStampSampleTimeValid`.
@@ -121,6 +137,13 @@ unsafe extern "C" {
         value: f32,
         offset: u32,
     ) -> OsStatus;
+    pub fn AudioUnitGetParameter(
+        unit: AudioUnit,
+        parameter: u32,
+        scope: u32,
+        element: u32,
+        value: *mut f32,
+    ) -> OsStatus;
     fn AudioUnitRender(
         unit: AudioUnit,
         flags: *mut u32,
@@ -135,6 +158,11 @@ unsafe extern "C" {
         data1: u32,
         data2: u32,
         offset: u32,
+    ) -> OsStatus;
+    pub fn MusicDeviceMIDIEventList(
+        unit: AudioUnit,
+        offset: u32,
+        list: *const EventList,
     ) -> OsStatus;
     fn MusicDeviceStartNote(
         unit: AudioUnit,
@@ -383,6 +411,47 @@ impl Drop for Unit {
             AudioUnitUninitialize(self.unit);
             AudioComponentInstanceDispose(self.unit);
         }
+    }
+}
+
+/// The class info of `unit` as `property` gives it, which the caller releases.
+///
+/// # Errors
+///
+/// The status AudioToolbox returns where the unit does not give it.
+pub fn class_info(unit: &Unit, property: u32) -> Result<*const c_void, OsStatus> {
+    let mut info: *const c_void = std::ptr::null();
+    let mut size = size_of::<*const c_void>() as u32;
+    // SAFETY: the unit is alive; the property is a property list reference, of the size given.
+    let status = unsafe {
+        AudioUnitGetProperty(
+            unit.raw(),
+            property,
+            GLOBAL_SCOPE,
+            0,
+            (&raw mut info).cast(),
+            &raw mut size,
+        )
+    };
+    if status == 0 && !info.is_null() {
+        Ok(info)
+    } else {
+        Err(status)
+    }
+}
+
+/// Sets the class info of `unit` to `info` as `property`; the status AudioToolbox returns.
+pub fn set_class_info(unit: &Unit, property: u32, info: *const c_void) -> OsStatus {
+    // SAFETY: the unit is alive, and the property is a property list reference, of the size given.
+    unsafe {
+        AudioUnitSetProperty(
+            unit.raw(),
+            property,
+            GLOBAL_SCOPE,
+            0,
+            (&raw const info).cast(),
+            size_of::<*const c_void>() as u32,
+        )
     }
 }
 

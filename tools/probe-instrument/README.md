@@ -61,6 +61,10 @@ notes 0x091, the second with bass 4, and the scale as root 0 with notes 0xab5, a
 
 Logic Pro (AU): an instrument in the track's instrument slot; the Side Chain menu routes the key.
 
+An AU host with a MIDI Learn that asks the unit (`kAudioUnitProperty_HotMapParameterMIDIMapping`): learn a controller
+for the Gain. Turned, it moves the Gain in the host's view and in the sound, still does once the project is saved and
+opened again, and stays the Gain's as a preset is loaded.
+
 REAPER (CLAP): an all-notes-off (the panic button) and a choke end the notes held, and REAPER lets the probe sleep only
 once every note has ended.
 

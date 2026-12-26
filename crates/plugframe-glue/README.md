@@ -26,6 +26,11 @@ glue's C ABI changes between releases.
 - An AU host asks for one state for its projects and its presets too: `Plugin::restore` gets a preset's as
   `StateKind::Preset` once the host has set the instance's state as a document's, as Logic Pro does as it opens a
   project, and before that as `StateKind::Project`.
+- An AU host may map MIDI messages to the parameters of a unit that takes notes and MIDI, one a parameter, or have the
+  unit learn the next message for one, through Apple's parameter MIDI mapping properties
+  (`kAudioUnitProperty_AllParameterMIDIMappings` and those beside it): each message sets its parameters at its frame, as
+  automation does, and reaches the plugin too. A project keeps the mappings, and a preset loaded as
+  `StateKind::Preset` leaves them as they are.
 
 [plugframe](https://github.com/emulette/plugframe/blob/v0.3.9/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.3.9/template/README.md) · [API docs](https://docs.rs/plugframe-glue/0.3.9/plugframe_glue/)
 

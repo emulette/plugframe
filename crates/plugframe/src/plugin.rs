@@ -269,6 +269,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     ///
     /// The processor takes each controller, the channel pressure and the pitch bend as 0 until an event says otherwise,
     /// at the start and after a reset: a VST3 host's first value of 0 is no change and does not reach it.
+    ///
+    /// An AU host may map messages to the plugin's parameters, as its MIDI Learn, which then change as by automation; the
+    /// processor gets the messages too.
     const MIDI_INPUT: bool = false;
     /// Whether the processor looks over each clip an AAX processing AudioSuite plugin renders before it renders it
     /// (`Processor::scan_clip`): to measure the clip's level or other statistics and process it from its first sample

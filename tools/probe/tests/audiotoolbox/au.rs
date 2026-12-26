@@ -16,9 +16,10 @@ use plugframe_probe::{
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
     self, AudioComponentInstanceDispose, AudioComponentInstanceNew, AudioUnit,
-    AudioUnitAddPropertyListener, AudioUnitGetProperty, AudioUnitInitialize, AudioUnitSetParameter,
-    AudioUnitSetProperty, AudioUnitUninitialize, CFStringCreateWithCString, CfStringRef, Component,
-    GLOBAL_SCOPE, OsStatus, StereoBuffers, Test, UTF8, Unit, pthread_main_np, run_main_until,
+    AudioUnitAddPropertyListener, AudioUnitGetParameter, AudioUnitGetProperty, AudioUnitInitialize,
+    AudioUnitSetParameter, AudioUnitSetProperty, AudioUnitUninitialize, CFStringCreateWithCString,
+    CLASS_INFO, CLASS_INFO_FROM_DOCUMENT, CfStringRef, Component, GLOBAL_SCOPE, OsStatus,
+    StereoBuffers, Test, UTF8, Unit, class_info, pthread_main_np, run_main_until, set_class_info,
 };
 
 const BUNDLE: Bundle = Bundle {
@@ -45,8 +46,6 @@ struct ParameterEvent {
 
 const INPUT_SCOPE: u32 = 1;
 const OUTPUT_SCOPE: u32 = 2;
-const CLASS_INFO: u32 = 0;
-const CLASS_INFO_FROM_DOCUMENT: u32 = 50;
 const HOST_IDENTIFIER: u32 = 46;
 const SET_RENDER_CALLBACK: u32 = 23;
 const SEEN: &str = "the AU's class info keeps what the probe saw";
@@ -64,13 +63,6 @@ const USE_BITMAP: u32 = 1 << 16;
 
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
-    fn AudioUnitGetParameter(
-        unit: AudioUnit,
-        parameter: u32,
-        scope: u32,
-        element: u32,
-        value: *mut f32,
-    ) -> OsStatus;
     fn AudioUnitScheduleParameters(
         unit: AudioUnit,
         events: *const ParameterEvent,
@@ -410,43 +402,6 @@ fn a_state_s_element_names_keyed_other_than_by_text_are_left_out(component: Comp
     }
 }
 
-/// The class info of `unit` as `property` gives it, which the caller releases.
-fn class_info(unit: AudioUnit, property: u32) -> Result<*const c_void, OsStatus> {
-    let mut info: *const c_void = std::ptr::null();
-    let mut size = size_of::<*const c_void>() as u32;
-    // SAFETY: the unit is alive; the property is a property list reference, of the size given.
-    let status = unsafe {
-        AudioUnitGetProperty(
-            unit,
-            property,
-            GLOBAL_SCOPE,
-            0,
-            (&raw mut info).cast(),
-            &raw mut size,
-        )
-    };
-    if status == 0 && !info.is_null() {
-        Ok(info)
-    } else {
-        Err(status)
-    }
-}
-
-/// Sets the class info of `unit` to `info` as `property`; the status AudioToolbox returns.
-fn set_class_info(unit: AudioUnit, property: u32, info: *const c_void) -> OsStatus {
-    // SAFETY: the unit is alive, and the property is a property list reference, of the size given.
-    unsafe {
-        AudioUnitSetProperty(
-            unit,
-            property,
-            GLOBAL_SCOPE,
-            0,
-            (&raw const info).cast(),
-            size_of::<*const c_void>() as u32,
-        )
-    }
-}
-
 /// Whether the probe's `toggle` is on, on `unit`.
 fn is_on(unit: AudioUnit, toggle: Param<bool>) -> bool {
     let parameter = &Probe::PARAMETERS[toggle.index()];
@@ -504,7 +459,7 @@ fn zoom_at(state: &[u8]) -> usize {
 }
 
 /// The editor's zoom on `unit`, as its class info keeps it.
-fn zoom(unit: AudioUnit) -> f32 {
+fn zoom(unit: &Unit) -> f32 {
     let info = class_info(unit, CLASS_INFO)
         .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"));
     let state = state_of(info);
@@ -515,7 +470,7 @@ fn zoom(unit: AudioUnit) -> f32 {
 }
 
 /// The class info of `unit` with the editor's zoom at `zoom`, which the caller releases.
-fn class_info_at_zoom(unit: AudioUnit, zoom: f32) -> *const c_void {
+fn class_info_at_zoom(unit: &Unit, zoom: f32) -> *const c_void {
     let info = class_info(unit, CLASS_INFO)
         .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"));
     let mut state = state_of(info);
@@ -543,20 +498,20 @@ fn a_class_info_is_a_project_s_until_a_document_s_was_set_and_a_preset_s_after(
         (
             is_on(unit.raw(), ECHO),
             is_on(unit.raw(), LOW_LATENCY),
-            zoom(unit.raw()),
+            zoom(unit),
         )
     };
     turn(unit.raw(), ECHO, true);
     turn(unit.raw(), LOW_LATENCY, true);
-    let saved = class_info_at_zoom(unit.raw(), 1.5);
+    let saved = class_info_at_zoom(&unit, 1.5);
     turn(unit.raw(), ECHO, false);
     turn(unit.raw(), LOW_LATENCY, false);
-    let changed = class_info_at_zoom(unit.raw(), 2.0);
+    let changed = class_info_at_zoom(&unit, 2.0);
 
     // The probe refuses a zoom of 0 in a project, and leaves a preset's unread.
-    let refused = class_info_at_zoom(unit.raw(), 0.0);
+    let refused = class_info_at_zoom(&unit, 0.0);
 
-    let set = |unit: &Unit, property, info| set_class_info(unit.raw(), property, info);
+    let set = |unit: &Unit, property, info| set_class_info(unit, property, info);
     assert_eq!(set(&unit, CLASS_INFO_FROM_DOCUMENT, saved), 0);
     assert_eq!(holds(&unit), (true, true, 1.5), "a document's");
     assert_eq!(set(&unit, CLASS_INFO_FROM_DOCUMENT, changed), 0);
@@ -582,9 +537,9 @@ fn a_class_info_is_a_project_s_until_a_document_s_was_set_and_a_preset_s_after(
 
 fn the_class_info_from_a_document_reads_as_the_class_info(component: Component) {
     let unit = Unit::new(component);
-    let document = class_info(unit.raw(), CLASS_INFO_FROM_DOCUMENT)
+    let document = class_info(&unit, CLASS_INFO_FROM_DOCUMENT)
         .unwrap_or_else(|status| panic!("the AU gives its class info from a document: {status}"));
-    let info = class_info(unit.raw(), CLASS_INFO)
+    let info = class_info(&unit, CLASS_INFO)
         .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"));
     // SAFETY: each CF object is released once, after its last use.
     unsafe {
@@ -663,7 +618,7 @@ unsafe extern "C" fn feed(
 
 /// What the probe saw, as the class info of `unit` keeps it.
 fn seen(unit: &Unit) -> SeenRecord {
-    let info = class_info(unit.raw(), CLASS_INFO)
+    let info = class_info(unit, CLASS_INFO)
         .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"));
     let state = state_of(info);
     // SAFETY: the class info is released once, after its last use.

@@ -9,8 +9,11 @@ use plugframe::{Param, Plugin, Value};
 use plugframe_probe_instrument::{GAIN, ProbeInstrument, QUIET_CONTROLLER, SHAPE, SHAPE_LEVEL};
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
-    self, AudioUnit, AudioUnitAddPropertyListener, AudioUnitGetProperty, AudioUnitSetParameter,
-    Component, GLOBAL_SCOPE, MusicDeviceMIDIEvent, OsStatus, Test, Unit, run_main_until,
+    self, AudioUnit, AudioUnitAddPropertyListener, AudioUnitGetParameter, AudioUnitGetProperty,
+    AudioUnitSetParameter, AudioUnitSetProperty, CFRunLoopRunInMode, CLASS_INFO,
+    CLASS_INFO_FROM_DOCUMENT, CfStringRef, Component, EventList, GLOBAL_SCOPE, MIDI_2_0,
+    MusicDeviceMIDIEvent, MusicDeviceMIDIEventList, OsStatus, Test, Unit, class_info,
+    kCFRunLoopDefaultMode, run_main_until, set_class_info,
 };
 
 const BUNDLE: Bundle = Bundle {
@@ -19,16 +22,24 @@ const BUNDLE: Bundle = Bundle {
     au_unit: "aumu:PfIn:Pfrm",
 };
 
-/// AudioToolbox's `kAudioUnitProperty_ClassInfo`.
-const CLASS_INFO: u32 = 0;
 /// AudioToolbox's `kAudioUnitProperty_CocoaUI`.
 const COCOA_UI: u32 = 31;
 /// AudioToolbox's `kAudioUnitProperty_PresentPreset`.
 const PRESENT_PRESET: u32 = 36;
+/// AudioToolbox's `kAudioUnitProperty_AllParameterMIDIMappings`.
+const ALL_MAPPINGS: u32 = 41;
+/// AudioToolbox's `kAudioUnitProperty_AddParameterMIDIMapping`.
+const ADD_MAPPING: u32 = 42;
+/// AudioToolbox's `kAudioUnitProperty_RemoveParameterMIDIMapping`.
+const REMOVE_MAPPING: u32 = 43;
+/// AudioToolbox's `kAudioUnitProperty_HotMapParameterMIDIMapping`.
+const HOT_MAP: u32 = 44;
 /// AudioToolbox's `kMusicDeviceProperty_SupportsStartStopNote`.
 const SUPPORTS_START_STOP_NOTE: u32 = 1014;
 /// AudioToolbox's `kAudioUnitErr_InvalidProperty`.
 const INVALID_PROPERTY: OsStatus = -10879;
+/// AudioToolbox's `kAudioUnitErr_InvalidPropertyValue`.
+const INVALID_PROPERTY_VALUE: OsStatus = -10851;
 /// AudioToolbox's `kAudioUnitErr_InvalidParameterValue`.
 const INVALID_PARAMETER_VALUE: OsStatus = -66743;
 /// AudioToolbox's `kAudioUnitErr_CannotDoInCurrentContext`.
@@ -45,6 +56,66 @@ unsafe extern "C" {
         size: *mut u32,
         writable: *mut u8,
     ) -> OsStatus;
+    fn AUListenerCreate(
+        listener: ParameterListener,
+        context: *mut c_void,
+        run_loop: *const c_void,
+        mode: CfStringRef,
+        interval: f32,
+        made: *mut *mut c_void,
+    ) -> OsStatus;
+    fn AUListenerAddParameter(
+        listener: *mut c_void,
+        object: *mut c_void,
+        parameter: *const UnitParameter,
+    ) -> OsStatus;
+    fn AUListenerDispose(listener: *mut c_void) -> OsStatus;
+}
+
+/// AudioToolbox's `AUParameterListenerProc`.
+type ParameterListener = unsafe extern "C" fn(*mut c_void, *mut c_void, *const UnitParameter, f32);
+
+/// AudioToolbox's `AudioUnitParameter`.
+#[repr(C)]
+struct UnitParameter {
+    unit: AudioUnit,
+    parameter: u32,
+    scope: u32,
+    element: u32,
+}
+
+/// AudioToolbox's `AUParameterMIDIMapping`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Mapping {
+    scope: u32,
+    element: u32,
+    parameter: u32,
+    flags: u32,
+    sub_range: [f32; 2],
+    status: u8,
+    data1: u8,
+    reserved: [u8; 2],
+    reserved3: u32,
+}
+
+/// The values a parameter listener was told of, in order.
+static HEARD: Mutex<Vec<f32>> = Mutex::new(Vec::new());
+
+unsafe extern "C" fn hear(
+    _context: *mut c_void,
+    _object: *mut c_void,
+    _parameter: *const UnitParameter,
+    value: f32,
+) {
+    if let Ok(mut heard) = HEARD.lock() {
+        heard.push(value);
+    }
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(object: *const c_void);
 }
 
 /// The properties the unit told a listener of, in order.
@@ -217,7 +288,267 @@ fn an_instrument_says_it_supports_the_host_s_starting_and_stopping_notes(compone
     assert_eq!((status, supported), (0, 1));
 }
 
+/// The mapping of `param` to messages of `status` and `data1`.
+fn mapping<T: Value>(param: Param<T>, status: u8, data1: u8) -> Mapping {
+    Mapping {
+        parameter: ProbeInstrument::PARAMETERS[param.index()].numeric_id(),
+        status,
+        data1,
+        ..Mapping::default()
+    }
+}
+
+/// Sets `property`, of mappings, to `mappings`; null for none. The status AudioToolbox returns.
+fn set_mappings(unit: &Unit, property: u32, mappings: &[Mapping]) -> OsStatus {
+    let data = if mappings.is_empty() {
+        std::ptr::null()
+    } else {
+        mappings.as_ptr().cast()
+    };
+    // SAFETY: the unit is alive, and the mappings are as many bytes as the size says.
+    unsafe {
+        AudioUnitSetProperty(
+            unit.raw(),
+            property,
+            GLOBAL_SCOPE,
+            0,
+            data,
+            size_of_val(mappings) as u32,
+        )
+    }
+}
+
+/// The mappings `property` holds, up to eight.
+fn mappings(unit: &Unit, property: u32) -> Result<Vec<Mapping>, OsStatus> {
+    let mut mappings = vec![Mapping::default(); 8];
+    let mut size = size_of_val(&mappings[..]) as u32;
+    // SAFETY: the unit is alive, and the mappings are as many bytes as the size says.
+    let status = unsafe {
+        AudioUnitGetProperty(
+            unit.raw(),
+            property,
+            GLOBAL_SCOPE,
+            0,
+            mappings.as_mut_ptr().cast(),
+            &raw mut size,
+        )
+    };
+    mappings.truncate(size as usize / size_of::<Mapping>());
+    if status == 0 {
+        Ok(mappings)
+    } else {
+        Err(status)
+    }
+}
+
+/// Gives `unit` a controller's change at `offset` of the next block.
+fn control(unit: &Unit, controller: u8, value: u8, offset: u32) {
+    // SAFETY: the unit is alive.
+    let status = unsafe {
+        MusicDeviceMIDIEvent(
+            unit.raw(),
+            CONTROL_CHANGE,
+            u32::from(controller),
+            u32::from(value),
+            offset,
+        )
+    };
+    assert_eq!(status, 0, "the AU takes the MIDI event");
+}
+
+/// The value of `param` the unit gives its host.
+fn value<T: Value>(unit: &Unit, param: Param<T>) -> f32 {
+    let mut value = f32::NAN;
+    // SAFETY: the unit is alive; the value is written to a live f32.
+    let status = unsafe {
+        AudioUnitGetParameter(
+            unit.raw(),
+            ProbeInstrument::PARAMETERS[param.index()].numeric_id(),
+            GLOBAL_SCOPE,
+            0,
+            &raw mut value,
+        )
+    };
+    assert_eq!(status, 0, "the AU gives the parameter");
+    value
+}
+
+/// Asserts that the next block of `unit`, which plays a level, gets louder at `frame` and nowhere else.
+fn assert_rises_at(unit: &Unit, frame: usize) {
+    let output = unit.output();
+    let rises: Vec<usize> = (1..output.len())
+        .filter(|&at| (output[at] - output[at - 1]).abs() > 1e-5)
+        .collect();
+    assert_eq!(rises, [frame]);
+    assert!(output[frame] > output[frame - 1]);
+}
+
+fn a_mapped_controller_moves_the_parameter_at_its_frame_and_the_host_hears(component: Component) {
+    let unit = Unit::new(component);
+    set(&unit, SHAPE, SHAPE_LEVEL as f32);
+    set(&unit, GAIN, -24.0);
+    assert_eq!(
+        set_mappings(&unit, ADD_MAPPING, &[mapping(GAIN, 0xB0, 7)]),
+        0
+    );
+    unit.start_note(0, 60.0, 127.0)
+        .unwrap_or_else(|status| panic!("the AU starts the note: {status}"));
+    assert_eq!(unit.render(), 0, "the AU renders");
+
+    let gain = UnitParameter {
+        unit: unit.raw(),
+        parameter: ProbeInstrument::PARAMETERS[GAIN.index()].numeric_id(),
+        scope: GLOBAL_SCOPE,
+        element: 0,
+    };
+    let mut listener = std::ptr::null_mut();
+    // SAFETY: the unit and the listener are alive; the listener's calls come on this thread's run loop, and it is
+    // disposed of below.
+    unsafe {
+        let made = AUListenerCreate(
+            hear,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0.0,
+            &raw mut listener,
+        );
+        assert_eq!(made, 0, "a listener is made");
+        let added = AUListenerAddParameter(listener, std::ptr::null_mut(), &raw const gain);
+        assert_eq!(added, 0, "the listener takes the parameter");
+        // What it is told as it is added.
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, 0);
+    }
+    let heard = |plain: f32| {
+        run_main_until(|| {
+            let last = HEARD.lock().ok().and_then(|heard| heard.last().copied());
+            last.filter(|last| (last - plain).abs() < 1e-3)
+        })
+    };
+
+    control(&unit, 7, 64, 100);
+    assert_rises_at(&unit, 100);
+    // 64 is the middle of MIDI 1.0's values.
+    let half = -12.0;
+    assert!(heard(half).is_some(), "the host hears of the value");
+    assert!((value(&unit, GAIN) - half).abs() < 1e-3);
+
+    // The controller at its most, in MIDI 2.0's 32 bits.
+    let mut list = EventList {
+        protocol: MIDI_2_0,
+        count: 1,
+        time: 0,
+        words: 2,
+        data: [0; 64],
+    };
+    list.data = std::array::from_fn(|index| match index {
+        0 => 0x40B0_0700,
+        1 => u32::MAX,
+        _ => 0,
+    });
+    // SAFETY: the unit is alive; the list outlives the call that reads it.
+    let status = unsafe { MusicDeviceMIDIEventList(unit.raw(), 200, &raw const list) };
+    assert_eq!(status, 0, "the AU takes event lists");
+    assert_rises_at(&unit, 200);
+    assert!(heard(0.0).is_some(), "the host hears of the value");
+    // SAFETY: the listener is alive, and this is its last use.
+    unsafe { AUListenerDispose(listener) };
+
+    assert_eq!(
+        set_mappings(&unit, REMOVE_MAPPING, &[mapping(GAIN, 0, 0)]),
+        0
+    );
+    assert_eq!(mappings(&unit, ALL_MAPPINGS).unwrap_or_default(), []);
+    control(&unit, 7, 0, 0);
+    assert_plays(&unit, &[(60.0, 127.0)]);
+}
+
+fn a_unit_learns_the_next_message_for_a_parameter_and_tells_the_host(component: Component) {
+    let unit = Unit::new(component);
+    for property in [HOT_MAP, ALL_MAPPINGS] {
+        // SAFETY: the unit is alive; the listener goes with it.
+        let status = unsafe {
+            AudioUnitAddPropertyListener(unit.raw(), property, listen, std::ptr::null_mut())
+        };
+        assert_eq!(status, 0, "the AU takes the property listener");
+    }
+    let refused = Err(INVALID_PROPERTY_VALUE);
+    assert_eq!(mappings(&unit, HOT_MAP), refused, "nothing was asked for");
+    let request = mapping(GAIN, 0, 0);
+    assert_eq!(set_mappings(&unit, HOT_MAP, &[request]), 0);
+    assert_eq!(mappings(&unit, HOT_MAP), refused, "nothing came yet");
+    if let Ok(mut told) = TOLD.lock() {
+        // The host's own request.
+        told.clear();
+    }
+    control(&unit, 21, 100, 0);
+    assert_eq!(unit.render(), 0, "the AU renders");
+    let told = run_main_until(|| {
+        let told = TOLD.lock().map(|told| told.clone()).unwrap_or_default();
+        told.contains(&ALL_MAPPINGS).then_some(told)
+    });
+    assert_eq!(told, Some(vec![HOT_MAP, ALL_MAPPINGS]));
+    let learned = mapping(GAIN, 0xB0, 21);
+    assert_eq!(mappings(&unit, HOT_MAP), Ok(vec![learned]));
+    assert_eq!(mappings(&unit, ALL_MAPPINGS), Ok(vec![learned]));
+
+    // Null ends it, whether a message came or not.
+    assert_eq!(set_mappings(&unit, HOT_MAP, &[]), 0);
+    assert_eq!(mappings(&unit, HOT_MAP), refused, "it is cleared");
+    assert_eq!(set_mappings(&unit, HOT_MAP, &[request]), 0);
+    assert_eq!(set_mappings(&unit, HOT_MAP, &[]), 0);
+    control(&unit, 22, 100, 0);
+    assert_eq!(unit.render(), 0, "the AU renders");
+    assert_eq!(mappings(&unit, ALL_MAPPINGS), Ok(vec![learned]));
+
+    assert_eq!(set_mappings(&unit, ALL_MAPPINGS, &[]), 0);
+    assert_eq!(mappings(&unit, ALL_MAPPINGS).unwrap_or_default(), []);
+}
+
+fn a_project_s_class_info_brings_its_mappings_and_a_preset_s_leaves_the_unit_s(
+    component: Component,
+) {
+    let unit = Unit::new(component);
+    let info = |unit: &Unit| {
+        class_info(unit, CLASS_INFO)
+            .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"))
+    };
+    let set = |unit: &Unit, property, info| assert_eq!(set_class_info(unit, property, info), 0);
+    let (kept, other) = (mapping(GAIN, 0xB0, 7), mapping(GAIN, 0xE0, 0));
+    let without = info(&unit);
+    assert_eq!(set_mappings(&unit, ALL_MAPPINGS, &[kept]), 0);
+    let with = info(&unit);
+
+    let opened = Unit::new(component);
+    set(&opened, CLASS_INFO_FROM_DOCUMENT, with);
+    assert_eq!(mappings(&opened, ALL_MAPPINGS), Ok(vec![kept]));
+    assert_eq!(set_mappings(&opened, ALL_MAPPINGS, &[other]), 0);
+    // Once a document's is set, a class info is a preset's.
+    for preset in [with, without] {
+        set(&opened, CLASS_INFO, preset);
+        assert_eq!(mappings(&opened, ALL_MAPPINGS), Ok(vec![other]));
+    }
+    set(&opened, CLASS_INFO_FROM_DOCUMENT, without);
+    assert_eq!(mappings(&opened, ALL_MAPPINGS).unwrap_or_default(), []);
+    for info in [with, without] {
+        // SAFETY: the class info is released once, after its last use.
+        unsafe { CFRelease(info) };
+    }
+}
+
 const TESTS: &[Test] = &[
+    (
+        "a_mapped_controller_moves_the_parameter_at_its_frame_and_the_host_hears",
+        a_mapped_controller_moves_the_parameter_at_its_frame_and_the_host_hears,
+    ),
+    (
+        "a_unit_learns_the_next_message_for_a_parameter_and_tells_the_host",
+        a_unit_learns_the_next_message_for_a_parameter_and_tells_the_host,
+    ),
+    (
+        "a_project_s_class_info_brings_its_mappings_and_a_preset_s_leaves_the_unit_s",
+        a_project_s_class_info_brings_its_mappings_and_a_preset_s_leaves_the_unit_s,
+    ),
     (
         "an_instrument_says_it_supports_the_host_s_starting_and_stopping_notes",
         an_instrument_says_it_supports_the_host_s_starting_and_stopping_notes,
@@ -244,6 +575,9 @@ pub fn run() -> ExitCode {
     audiotoolbox::run(&BUNDLE, env!("CARGO_PKG_NAME"), TESTS, || {
         if let Ok(mut told) = TOLD.lock() {
             told.clear();
+        }
+        if let Ok(mut heard) = HEARD.lock() {
+            heard.clear();
         }
     })
 }

@@ -591,6 +591,15 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 		image->plugframe_restore(inner, state.data, state.len, false);
 		old->image->plugframe_bytes_free(state);
 	}
+	// The host's mappings of MIDI messages are the instance's, and in no state.
+	std::vector<PfMidiMapping> mappings(old->image->plugframe_au_midi_mappings(old->inner, nullptr, 0));
+	if (!mappings.empty())
+	{
+		const uint32_t count = old->image->plugframe_au_midi_mappings(old->inner, mappings.data(),
+		                                                              static_cast<uint32_t>(mappings.size()));
+		mappings.resize(std::min<size_t>(mappings.size(), count));
+		image->plugframe_au_change_midi_mappings(inner, PF_MAPPINGS_REPLACE, mappings.data(), mappings.size());
+	}
 	const int bypass = handle->bypass.load(std::memory_order_relaxed);
 	if (bypass >= 0)
 		image->plugframe_set_bypass(inner, bypass != 0);

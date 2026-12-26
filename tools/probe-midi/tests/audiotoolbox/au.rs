@@ -6,8 +6,9 @@ use std::sync::Mutex;
 
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
-    AudioTimeStamp, AudioUnit, AudioUnitInitialize, AudioUnitSetProperty, Component, GLOBAL_SCOPE,
-    MusicDeviceMIDIEvent, OsStatus, Test, Unit, run as run_tests,
+    AudioTimeStamp, AudioUnit, AudioUnitInitialize, AudioUnitSetProperty, Component, EventList,
+    GLOBAL_SCOPE, MIDI_2_0, MusicDeviceMIDIEvent, MusicDeviceMIDIEventList, OsStatus, Test, Unit,
+    run as run_tests,
 };
 
 const BUNDLE: Bundle = Bundle {
@@ -49,21 +50,7 @@ const PACKET_BYTES: usize = 256;
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
     fn MusicDeviceSysEx(unit: AudioUnit, data: *const u8, length: u32) -> OsStatus;
-    fn MusicDeviceMIDIEventList(unit: AudioUnit, offset: u32, list: *const EventList) -> OsStatus;
 }
-
-/// CoreMIDI's `MIDIEventList` of one packet, whose time stamp it lays out with 4-byte alignment.
-#[repr(C, packed(4))]
-struct EventList {
-    protocol: i32,
-    count: u32,
-    time: u64,
-    words: u32,
-    data: [u32; 64],
-}
-
-/// CoreMIDI's `kMIDIProtocol_2_0`.
-const MIDI_2_0: i32 = 2;
 
 /// The packets the unit gave the callback, each its time stamp and its bytes.
 type Packets = Mutex<Vec<(u64, Vec<u8>)>>;

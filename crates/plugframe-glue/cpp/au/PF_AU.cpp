@@ -44,6 +44,11 @@
 //   "MIDI Out", and gives the host the events each render sent, at their offsets in it: through the event list block
 //   the host set, in the MIDI protocol the host said it takes, or else through the callback the host set, each in
 //   packets of its own of 256 bytes at most.
+// - A unit that takes notes and MIDI has the host map messages to its parameters, one a parameter, or have it learn
+//   the next message, through the parameter MIDI mapping properties: a message mapped sets the parameter at its offset,
+//   as the host's automation does, and reaches the plugin too, and the host hears of the parameter from the main
+//   thread's timer, as of an edit of the plugin's, and there too of a mapping the unit learned. The mappings are a
+//   project's: the class info holds them beside plugframe's state, and one taken back as a preset's leaves them.
 // - The parameters are the plugin's, each group of them a clump, without plugframe's host bypass: AU has its own, the
 //   bypass property, which the render passes on, so that the plugin keeps its latency while bypassed. Hosts set and
 //   schedule them through the SDK's global element, which passes each value on to plugframe at the frame of the next
@@ -148,6 +153,25 @@ CFStringRef StateKey()
 {
 	return CFSTR("PlugframeState");
 }
+
+/// The class info's key for the host's mappings of MIDI messages to parameters, in a project's where there are any.
+CFStringRef MappingsKey()
+{
+	return CFSTR("PlugframeMIDIMappings");
+}
+
+// The glue's side takes the host's mappings as they are.
+static_assert(sizeof(PfMidiMapping) == sizeof(AUParameterMIDIMapping) &&
+              offsetof(PfMidiMapping, parameter) == offsetof(AUParameterMIDIMapping, mParameterID) &&
+              offsetof(PfMidiMapping, flags) == offsetof(AUParameterMIDIMapping, mFlags) &&
+              offsetof(PfMidiMapping, sub_range_min) == offsetof(AUParameterMIDIMapping, mSubRangeMin) &&
+              offsetof(PfMidiMapping, sub_range_max) == offsetof(AUParameterMIDIMapping, mSubRangeMax) &&
+              offsetof(PfMidiMapping, status) == offsetof(AUParameterMIDIMapping, mStatus) &&
+              offsetof(PfMidiMapping, data1) == offsetof(AUParameterMIDIMapping, mData1) &&
+              offsetof(PfMidiMapping, reserved3) == offsetof(AUParameterMIDIMapping, reserved3));
+/// How many mappings GetPropertyInfo said there are, on the thread it said so: the SDK asks it before each GetProperty,
+/// whose data is of that size.
+thread_local uint32_t tMappingsTold{ 0 };
 
 /// A pair of the plugin's main input and output layouts, by number, PF_LAYOUT_NONE for none.
 struct PF_Pair
@@ -429,6 +453,7 @@ public:
 			this->Globals()->SetParameter(info.id,
 			                              static_cast<AudioUnitParameterValue>(plugframe_parameter_value(mPlugin, index)));
 		}
+		mMoved.resize(count);
 		const UInt32 presets = plugframe_preset_count(mPlugin);
 		for (UInt32 index = 0; index < presets; index++)
 		{
@@ -864,6 +889,21 @@ public:
 					outDataSize = sizeof(UInt32);
 					outWritable = false;
 					return noErr;
+				case kAudioUnitProperty_AllParameterMIDIMappings:
+					if (!mTakesMIDI)
+						return kAudioUnitErr_InvalidProperty;
+					tMappingsTold = plugframe_au_midi_mappings(mPlugin, nullptr, 0);
+					outDataSize = tMappingsTold * static_cast<UInt32>(sizeof(AUParameterMIDIMapping));
+					outWritable = true;
+					return noErr;
+				case kAudioUnitProperty_AddParameterMIDIMapping:
+				case kAudioUnitProperty_RemoveParameterMIDIMapping:
+				case kAudioUnitProperty_HotMapParameterMIDIMapping:
+					if (!mTakesMIDI)
+						return kAudioUnitErr_InvalidProperty;
+					outDataSize = sizeof(AUParameterMIDIMapping);
+					outWritable = true;
+					return noErr;
 				default: break;
 			}
 		}
@@ -984,6 +1024,24 @@ public:
 					std::memcpy(outData, &supported, sizeof(supported));
 					return noErr;
 				}
+				case kAudioUnitProperty_AllParameterMIDIMappings:
+				{
+					if (!mTakesMIDI)
+						return kAudioUnitErr_InvalidProperty;
+					// outData holds as many as GetPropertyInfo said in this same call of the host's, on this thread:
+					// a message learned since may have added one, and another thread taken some away.
+					auto* const mappings = static_cast<PfMidiMapping*>(outData);
+					const uint32_t count = plugframe_au_midi_mappings(mPlugin, mappings, tMappingsTold);
+					if (count < tMappingsTold)
+						std::fill(mappings + count, mappings + tMappingsTold, PfMidiMapping{});
+					return noErr;
+				}
+				case kAudioUnitProperty_HotMapParameterMIDIMapping:
+					if (!mTakesMIDI)
+						return kAudioUnitErr_InvalidProperty;
+					if (!plugframe_au_learned_midi_mapping(mPlugin, static_cast<PfMidiMapping*>(outData)))
+						return kAudioUnitErr_InvalidPropertyValue;
+					return noErr;
 				default: break;
 			}
 		}
@@ -1103,7 +1161,41 @@ public:
 			mHostProtocol = protocol;
 			return noErr;
 		}
+		if (inScope == kAudioUnitScope_Global && mTakesMIDI)
+			switch (inID)
+			{
+				case kAudioUnitProperty_AllParameterMIDIMappings:
+					return SetMappings(PF_MAPPINGS_REPLACE, inData, inDataSize);
+				case kAudioUnitProperty_AddParameterMIDIMapping: return SetMappings(PF_MAPPINGS_ADD, inData, inDataSize);
+				case kAudioUnitProperty_RemoveParameterMIDIMapping:
+					return SetMappings(PF_MAPPINGS_REMOVE, inData, inDataSize);
+				case kAudioUnitProperty_HotMapParameterMIDIMapping:
+					if (inDataSize != sizeof(AUParameterMIDIMapping) ||
+					    !plugframe_au_learn_midi_mapping(mPlugin, static_cast<const PfMidiMapping*>(inData)))
+						return kAudioUnitErr_InvalidPropertyValue;
+					return noErr;
+				default: break;
+			}
 		return Base::SetProperty(inID, inScope, inElement, inData, inDataSize);
+	}
+
+	/// The SDK's call for a property set to null data, which takes every mapping away, or ends the host's wait for a
+	/// message to map.
+	OSStatus RemovePropertyValue(AudioUnitPropertyID inID, AudioUnitScope inScope, AudioUnitElement inElement) override
+	{
+		if (inScope == kAudioUnitScope_Global && inID == kAudioUnitProperty_AllParameterMIDIMappings && mTakesMIDI)
+		{
+			// The SDK tells no listener of a value removed, as it does of one set.
+			if (plugframe_au_change_midi_mappings(mPlugin, PF_MAPPINGS_REPLACE, nullptr, 0))
+				this->PropertyChanged(kAudioUnitProperty_AllParameterMIDIMappings, kAudioUnitScope_Global, 0);
+			return noErr;
+		}
+		if (inScope == kAudioUnitScope_Global && inID == kAudioUnitProperty_HotMapParameterMIDIMapping && mTakesMIDI)
+		{
+			plugframe_au_learn_midi_mapping(mPlugin, nullptr);
+			return noErr;
+		}
+		return Base::RemovePropertyValue(inID, inScope, inElement);
 	}
 
 	OSStatus SaveState(CFPropertyListRef* outData) override
@@ -1120,6 +1212,15 @@ public:
 		auto* const classInfo = static_cast<CFMutableDictionaryRef>(const_cast<void*>(*outData));
 		CFDictionarySetValue(classInfo, StateKey(), state);
 		CFRelease(state);
+		if (const std::vector<PfMidiMapping> mappings = Mappings(); !mappings.empty())
+		{
+			CFDataRef const data = CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(mappings.data()),
+			                                    static_cast<CFIndex>(mappings.size() * sizeof(PfMidiMapping)));
+			if (!data)
+				return kAudio_MemFullError;
+			CFDictionarySetValue(classInfo, MappingsKey(), data);
+			CFRelease(data);
+		}
 		return noErr;
 	}
 
@@ -1150,6 +1251,8 @@ public:
 				: PF_RESTORED_NOTHING;
 		if (restored == PF_RESTORED_NOTHING)
 			return kAudioUnitErr_InvalidPropertyValue;
+		if (!preset && mTakesMIDI)
+			TakeMappings(static_cast<CFDictionaryRef>(plist));
 		const OSStatus result = Base::RestoreState(*classInfo);
 		// The element's parameters take the values plugframe holds: the state's, though the plugin did not take back its
 		// own part of it.
@@ -1208,6 +1311,42 @@ public:
 	}
 
 protected:
+	/// The host's mappings of MIDI messages to parameters.
+	[[nodiscard]] std::vector<PfMidiMapping> Mappings() const
+	{
+		std::vector<PfMidiMapping> mappings(plugframe_au_midi_mappings(mPlugin, nullptr, 0));
+		const uint32_t count =
+			plugframe_au_midi_mappings(mPlugin, mappings.data(), static_cast<uint32_t>(mappings.size()));
+		mappings.resize(std::min<size_t>(mappings.size(), count));
+		return mappings;
+	}
+
+	/// Changes the mappings by those in data, of size bytes, as how says (PF_MAPPINGS_*), and tells the host's listeners
+	/// where that changed any: but not of all put in the others' place, which the SDK tells, as of each property set.
+	OSStatus SetMappings(uint32_t how, const void* data, UInt32 size)
+	{
+		// None is what a host reads of a unit without a mapping, and sets back to have none again.
+		if ((size == 0 && how != PF_MAPPINGS_REPLACE) || size % sizeof(PfMidiMapping) != 0)
+			return kAudioUnitErr_InvalidPropertyValue;
+		const bool changed = plugframe_au_change_midi_mappings(mPlugin, how, static_cast<const PfMidiMapping*>(data),
+		                                                       size / sizeof(PfMidiMapping));
+		if (changed && how != PF_MAPPINGS_REPLACE)
+			this->PropertyChanged(kAudioUnitProperty_AllParameterMIDIMappings, kAudioUnitScope_Global, 0);
+		return noErr;
+	}
+
+	/// The mappings classInfo, a project's, holds take the place of the unit's: none where it holds none. Its data may
+	/// be anything's: what is past the last whole mapping is not read.
+	void TakeMappings(CFDictionaryRef classInfo)
+	{
+		const auto* const data = static_cast<CFDataRef>(CFDictionaryGetValue(classInfo, MappingsKey()));
+		const bool given = data && CFGetTypeID(data) == CFDataGetTypeID();
+		const auto* const mappings = given ? reinterpret_cast<const PfMidiMapping*>(CFDataGetBytePtr(data)) : nullptr;
+		const size_t count = given ? static_cast<size_t>(CFDataGetLength(data)) / sizeof(PfMidiMapping) : 0;
+		if (plugframe_au_change_midi_mappings(mPlugin, PF_MAPPINGS_REPLACE, mappings, count))
+			this->PropertyChanged(kAudioUnitProperty_AllParameterMIDIMappings, kAudioUnitScope_Global, 0);
+	}
+
 	/// The sample rate of the output's format, which every kind has.
 	Float64 SampleRate() AUSDK_RTSAFE { return this->Output(0).GetStreamFormat().mSampleRate; }
 
@@ -1667,19 +1806,24 @@ private:
 	void TakeValues(bool notify)
 	{
 		for (size_t index = 0; index < mParameters.size(); index++)
-		{
-			if (!IsHosts(static_cast<uint32_t>(index)))
-				continue;
-			const AudioUnitParameterID id = mParameters[index].first;
-			this->Globals()->SetParameter(id, static_cast<AudioUnitParameterValue>(
-												  plugframe_parameter_value(mPlugin, static_cast<uint32_t>(index))));
-			if (notify)
-			{
-				const AudioUnitParameter parameter{ this->GetComponentInstance(), id, kAudioUnitScope_Global, 0 };
-				AUParameterListenerNotify(nullptr, nullptr, &parameter);
-			}
-		}
+			TakeValue(index, notify);
 		LatencyMayChange();
+	}
+
+	/// Gives the element the value of the parameter at index as plugframe holds it, where the host has it, telling the
+	/// host's listeners of it when notify.
+	void TakeValue(size_t index, bool notify)
+	{
+		if (!IsHosts(static_cast<uint32_t>(index)))
+			return;
+		const AudioUnitParameterID id = mParameters[index].first;
+		this->Globals()->SetParameter(
+			id, static_cast<AudioUnitParameterValue>(plugframe_parameter_value(mPlugin, static_cast<uint32_t>(index))));
+		if (notify)
+		{
+			const AudioUnitParameter parameter{ this->GetComponentInstance(), id, kAudioUnitScope_Global, 0 };
+			AUParameterListenerNotify(nullptr, nullptr, &parameter);
+		}
 	}
 
 	/// Checks the latency at once on the main thread. Making the processor again allocates and waits, and the host's
@@ -1710,6 +1854,25 @@ private:
 	}
 
 	struct Notices;
+	/// On the main thread, at each tick of the timer: gives the element the values of the parameters mapped messages
+	/// moved, and tells the host's listeners of each, as of an edit of the plugin's, while the unit lives.
+	void TellMoved(const Notices& notices)
+	{
+		const uint32_t count = plugframe_au_take_moved(mPlugin, mMoved.data(), static_cast<uint32_t>(mMoved.size()));
+		if (count == 0)
+			return;
+		// One may change the latency, which the tick then looks at.
+		mLatencyChecked.store(false, std::memory_order_release);
+		// A listener may dispose of the unit, and the numbers with it.
+		const std::vector<uint32_t> moved(mMoved.begin(), mMoved.begin() + count);
+		for (const uint32_t index : moved)
+		{
+			TakeValue(index, true);
+			if (notices.owner != this)
+				return;
+		}
+	}
+
 	using PropertyListener = ausdk::AUBase::PropertyListener;
 	using PropertyListeners = ausdk::AUBase::PropertyListeners;
 
@@ -1724,6 +1887,9 @@ private:
 	void TellNotices(Notices& notices, std::unique_lock<std::recursive_mutex>& held)
 	{
 		plugframe_au_take_edits(mPlugin, this->GetComponentInstance(), &notices, &Notices::Alive);
+		if (notices.owner != this)
+			return;
+		TellMoved(notices);
 		if (notices.owner != this)
 			return;
 		plugframe_tell_deferred(mPlugin);
@@ -1743,6 +1909,11 @@ private:
 				changed.emplace_back(kAudioUnitProperty_TailTime, 0);
 			if ((taken & PF_NOTICE_STATE) != 0)
 				mStateToTell = true;
+			if (plugframe_au_take_learned(mPlugin))
+			{
+				changed.emplace_back(kAudioUnitProperty_HotMapParameterMIDIMapping, 0);
+				changed.emplace_back(kAudioUnitProperty_AllParameterMIDIMappings, 0);
+			}
 			// A host reads the parameters' names again as either changes, which the v2 bridge takes as a new
 			// parameter tree.
 			if ((taken & PF_NOTICE_PARAMETER_NAMES) != 0)
@@ -2082,6 +2253,8 @@ private:
 	std::array<bool, 1 + cPF_MaxAux> mRendered{};
 	/// Each parameter's id and flags (PF_PARAMETER_*), by index.
 	std::vector<std::pair<AudioUnitParameterID, uint32_t>> mParameters;
+	/// On the main thread: the parameters mapped messages moved, as a tick of the timer takes them.
+	std::vector<uint32_t> mMoved;
 	/// The factory presets, by index, with their names.
 	std::vector<AUPreset> mPresets;
 	/// The host renders offline.
