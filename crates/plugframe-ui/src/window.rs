@@ -979,11 +979,7 @@ impl<S: 'static> EditorWindow<S> {
             );
         }
         let cursor = input::mouse_cursor(output.platform_output.cursor_icon);
-        if self.cursor.replace(cursor) != cursor
-            && let Err(error) = self.window.set_mouse_cursor(cursor)
-        {
-            log::warn!("{}", CursorNotShown(error));
-        }
+        self.show_cursor(cursor);
         // A frame the renderer fails still does what it asked for, as a menu a click opened: the click is spent.
         let rendered = self.renderer.borrow_mut().render(
             size,
@@ -1025,6 +1021,22 @@ impl<S: 'static> EditorWindow<S> {
             }
         }
         Some(Drawn { asked, rendered })
+    }
+
+    /// Shows `cursor` over the view, if it is another than the one shown.
+    fn show_cursor(&self, cursor: MouseCursor) {
+        if self.cursor.replace(cursor) == cursor {
+            return;
+        }
+        if let Err(error) = self.window.set_mouse_cursor(cursor) {
+            log::warn!("{}", CursorNotShown(error));
+        }
+        #[cfg(windows)]
+        subclass::hide_cursor(
+            &self.window,
+            cursor == MouseCursor::Hidden,
+            self.pointer.get().is_some(),
+        );
     }
 
     /// Does what a frame drawn asked for besides its size and zoom: runs what it runs after the frame, notes new limits
@@ -1656,6 +1668,14 @@ impl<S> Drop for EditorWindow<S> {
     fn drop(&mut self) {
         if let Some((waker, connection)) = &self.waker {
             waker.disconnect(*connection);
+        }
+        // AppKit keeps the cursor a view set until another sets its own, which the one under it may not. On Windows and
+        // X11 a hidden cursor is its window's alone.
+        #[cfg(target_os = "macos")]
+        if self.cursor.get() == MouseCursor::Hidden
+            && let Err(error) = self.window.set_mouse_cursor(MouseCursor::Default)
+        {
+            log::warn!("{}", CursorNotShown(error));
         }
         match &self.kind {
             Kind::Beside { tracked, .. } => tracked.open.set(false),

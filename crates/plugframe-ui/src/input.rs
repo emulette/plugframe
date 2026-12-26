@@ -142,19 +142,44 @@ pub(crate) fn physical_key(code: Code) -> Option<egui::Key> {
     egui::Key::from_name(&code.to_string())
 }
 
-/// The cursor for what egui asks.
+/// The cursor for what egui asks: the arrow for the one of a context menu, which baseview has none of, and the pointing
+/// hand for the open one. Every shape is named, so that one egui adds is not passed over.
 pub(crate) fn mouse_cursor(icon: egui::CursorIcon) -> MouseCursor {
+    use egui::CursorIcon;
     match icon {
-        egui::CursorIcon::PointingHand => MouseCursor::Hand,
-        egui::CursorIcon::Text => MouseCursor::Text,
-        egui::CursorIcon::ResizeVertical | egui::CursorIcon::ResizeRow => MouseCursor::NsResize,
-        egui::CursorIcon::ResizeHorizontal | egui::CursorIcon::ResizeColumn => {
-            MouseCursor::EwResize
-        }
-        egui::CursorIcon::ResizeNwSe => MouseCursor::NwseResize,
-        egui::CursorIcon::Grab => MouseCursor::Hand,
-        egui::CursorIcon::Grabbing => MouseCursor::HandGrabbing,
-        _ => MouseCursor::Default,
+        CursorIcon::Default | CursorIcon::ContextMenu => MouseCursor::Default,
+        CursorIcon::None => MouseCursor::Hidden,
+        CursorIcon::Help => MouseCursor::Help,
+        CursorIcon::PointingHand | CursorIcon::Grab => MouseCursor::Hand,
+        CursorIcon::Grabbing => MouseCursor::HandGrabbing,
+        CursorIcon::Progress => MouseCursor::PtrWorking,
+        CursorIcon::Wait => MouseCursor::Working,
+        CursorIcon::Cell => MouseCursor::Cell,
+        CursorIcon::Crosshair => MouseCursor::Crosshair,
+        CursorIcon::Text => MouseCursor::Text,
+        CursorIcon::VerticalText => MouseCursor::VerticalText,
+        CursorIcon::Alias => MouseCursor::Alias,
+        CursorIcon::Copy => MouseCursor::Copy,
+        CursorIcon::Move => MouseCursor::Move,
+        CursorIcon::NoDrop => MouseCursor::PtrNotAllowed,
+        CursorIcon::NotAllowed => MouseCursor::NotAllowed,
+        CursorIcon::AllScroll => MouseCursor::AllScroll,
+        CursorIcon::ResizeHorizontal => MouseCursor::EwResize,
+        CursorIcon::ResizeNeSw => MouseCursor::NeswResize,
+        CursorIcon::ResizeNwSe => MouseCursor::NwseResize,
+        CursorIcon::ResizeVertical => MouseCursor::NsResize,
+        CursorIcon::ResizeEast => MouseCursor::EResize,
+        CursorIcon::ResizeSouthEast => MouseCursor::SeResize,
+        CursorIcon::ResizeSouth => MouseCursor::SResize,
+        CursorIcon::ResizeSouthWest => MouseCursor::SwResize,
+        CursorIcon::ResizeWest => MouseCursor::WResize,
+        CursorIcon::ResizeNorthWest => MouseCursor::NwResize,
+        CursorIcon::ResizeNorth => MouseCursor::NResize,
+        CursorIcon::ResizeNorthEast => MouseCursor::NeResize,
+        CursorIcon::ResizeColumn => MouseCursor::ColResize,
+        CursorIcon::ResizeRow => MouseCursor::RowResize,
+        CursorIcon::ZoomIn => MouseCursor::ZoomIn,
+        CursorIcon::ZoomOut => MouseCursor::ZoomOut,
     }
 }
 
@@ -335,6 +360,22 @@ mod tests {
             Modifiers::NONE,
         );
         assert_eq!(released, RawKey::new("ShiftRight", "Shift", false));
+    }
+
+    #[test]
+    fn every_cursor_egui_asks_for_but_a_context_menu_s_has_a_shape_of_its_own_or_a_hand_s() {
+        for icon in egui::CursorIcon::ALL {
+            let arrow = matches!(
+                icon,
+                egui::CursorIcon::Default | egui::CursorIcon::ContextMenu
+            );
+            assert_eq!(
+                mouse_cursor(icon) == MouseCursor::Default,
+                arrow,
+                "{icon:?}"
+            );
+        }
+        assert_eq!(mouse_cursor(egui::CursorIcon::None), MouseCursor::Hidden);
     }
 
     #[test]

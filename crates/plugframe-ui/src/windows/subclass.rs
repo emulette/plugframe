@@ -9,6 +9,8 @@
 //!   goes to a monitor of another scale, but a `WM_DPICHANGED_AFTERPARENT`. The procedure gives baseview the first as
 //!   the second comes: the window keeps its logical size, which baseview asks the host for in the new pixels.
 //! - Touch comes as pointer messages, which `touch` takes.
+//! - baseview hides the cursor by a shape Windows has none of, and so leaves the one there was. The procedure sets none
+//!   as Windows asks for the cursor over the window while it is hidden; another window sets its own as it is asked.
 //!
 //! The procedure runs within calls of Windows' and of baseview's, and what it calls may send the window messages of
 //! their own: nothing is borrowed while it calls the procedure before it.
@@ -22,8 +24,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{GetUpdateRect, InvalidateRect, ValidateRect};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, SetWindowLongPtrW, WM_DPICHANGED,
-    WM_DPICHANGED_AFTERPARENT, WM_NCDESTROY, WM_PAINT, WNDPROC,
+    CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, HTCLIENT, SetCursor, SetWindowLongPtrW,
+    WM_DPICHANGED, WM_DPICHANGED_AFTERPARENT, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WNDPROC,
 };
 
 use super::errors::NotSubclassed;
@@ -41,6 +43,8 @@ struct Subclassed {
     composer: RefCell<Option<Rc<Composer>>>,
     /// The DPI it draws at.
     dpi: Cell<u32>,
+    /// Whether the cursor is hidden over it.
+    hides_cursor: Cell<bool>,
     fingers: Fingers,
 }
 
@@ -77,6 +81,7 @@ pub(crate) fn subclass(
         composer: RefCell::new(None),
         // SAFETY: the window is the editor's, alive while `window` is.
         dpi: Cell::new(unsafe { GetDpiForWindow(hwnd) }),
+        hides_cursor: Cell::new(false),
         fingers: Fingers::new(hwnd, input, pixels_per_point),
     });
     WINDOWS.with_borrow_mut(|windows| windows.push(ours));
@@ -94,6 +99,19 @@ pub(super) fn attach(hwnd: HWND, composer: Rc<Composer>) -> bool {
     };
     ours.composer.replace(Some(composer));
     true
+}
+
+/// Hides the cursor over the window of `window`, or shows the one baseview sets there again; from now on if it is
+/// `inside`, or else as it comes in.
+pub(crate) fn hide_cursor(window: &impl HasWindowHandle, hidden: bool, inside: bool) {
+    let Some(ours) = hwnd(window).and_then(find) else {
+        return;
+    };
+    ours.hides_cursor.set(hidden);
+    if hidden && inside {
+        // SAFETY: no cursor is a valid one to set, which hides it.
+        unsafe { SetCursor(None) };
+    }
 }
 
 /// What the editor's window `hwnd` on this thread does with its input method, if it has one.
@@ -142,6 +160,13 @@ unsafe extern "system" fn subclassed(
             // SAFETY: the window is the one the message is for; no rectangle validates the whole of it.
             let _ = unsafe { ValidateRect(Some(hwnd), None) };
             return LRESULT(0);
+        }
+        // The low word says where in the window the cursor is.
+        WM_SETCURSOR if ours.hides_cursor.get() && lparam.0 as u32 & 0xFFFF == HTCLIENT => {
+            // SAFETY: no cursor is a valid one to set, which hides it.
+            unsafe { SetCursor(None) };
+            // The windows around it are not asked.
+            return LRESULT(1);
         }
         WM_DPICHANGED_AFTERPARENT => ours.follow_dpi(),
         WM_NCDESTROY => ours.forget(),
