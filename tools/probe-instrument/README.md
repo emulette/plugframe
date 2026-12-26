@@ -13,7 +13,8 @@ a value and an end, and controller 86, Quiet, sets the state's level to a quarte
 They are controllers, not parameters, so that a host that sets the parameters, whether it processes or not, reads the
 values it set. Its log, `~/Library/Logs/plugframe Probe Instrument/plugframe Probe Instrument.log` on macOS and
 in the folders [the probe's README](../probe/README.md) names elsewhere, says of the last note started whether the host
-gave it as played live.
+gave it as played live, and which scale and which chord the host's track last gave as events, as a root, C 0, and a bit
+for each semitone above it.
 
 ## Building
 
@@ -54,6 +55,9 @@ Pro Tools (AAX): an instrument plugin on an instrument track, mono and stereo; t
 AudioSuite and no multi-mono. Remote's edit, controller 85, reaches Pro Tools as a touch, a value and a release of the
 Gain: it lights Compare, and with the track's automation in Touch or Latch it writes the Gain's lane. Quiet, controller
 86, marks the session changed.
+
+Cubase (VST3): with a chord track of C and C/E and a scale of C major on it, the log gives the chords as root 0 with
+notes 0x091, the second with bass 4, and the scale as root 0 with notes 0xab5, as the playhead passes each.
 
 Logic Pro (AU): an instrument in the track's instrument slot; the Side Chain menu routes the key.
 

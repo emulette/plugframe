@@ -14,7 +14,8 @@
 //! on, of any channel: to half or more from less. They are controllers, not parameters, so that a host that sets the
 //! parameters, whether it processes or not, reads the values it set.
 //!
-//! Its log says of the last note started whether the host gave it as played live (`Event::live`).
+//! Its log says of the last note started whether the host gave it as played live (`Event::live`), and which scale and
+//! which chord the host's track last gave as events.
 
 mod errors;
 
@@ -24,9 +25,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use plugframe::{
-    Automation, Block, Buses, Event, Expression, HostNotifier, Layout, Message, Note, Notice,
-    Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError, Preset, Processor, Range,
-    Setup, StateKind, Worker,
+    Automation, Block, Buses, Chord, Event, Expression, HostNotifier, Layout, Message, Note,
+    Notice, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError, Preset, Processor,
+    Range, Scale, Setup, StateKind, Worker,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -84,7 +85,7 @@ pub const SOFT_LEVEL: f32 = 0.5;
 /// How many notes play at once.
 pub const VOICES: usize = 8;
 
-/// How often the worker looks for a note to log.
+/// How often the worker looks for a note, a scale or a chord to log.
 const LOG_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The last note started, for the worker to log: from the lowest bit on its key in 7, its channel in 4, whether it is
@@ -115,6 +116,50 @@ impl LastNote {
                 } else {
                     "not live"
                 }
+            );
+        }
+    }
+}
+
+/// The last scale and the last chord the host gave as events, for the worker to log: the notes in the lowest 16 bits,
+/// then a chord's bass and the root, 8 bits each, then 1, which tells it from the 0 before any.
+#[derive(Default)]
+struct LastHarmony {
+    scale: AtomicU64,
+    chord: AtomicU64,
+}
+
+impl LastHarmony {
+    fn set_scale(&self, scale: Scale) {
+        let scale = u64::from(scale.notes()) | u64::from(scale.root()) << 24 | 1 << 32;
+        self.scale.store(scale, Ordering::Relaxed);
+    }
+
+    fn set_chord(&self, chord: Chord) {
+        let bass = u64::from(chord.bass()) << 16;
+        let chord = u64::from(chord.notes()) | bass | u64::from(chord.root()) << 24 | 1 << 32;
+        self.chord.store(chord, Ordering::Relaxed);
+    }
+
+    /// Logs the scale and the chord that are not the ones `logged` holds, which it then does.
+    fn log(&self, logged: &mut (u64, u64)) {
+        let scale = self.scale.load(Ordering::Relaxed);
+        if scale != logged.0 {
+            logged.0 = scale;
+            log::info!(
+                "The last scale has root {} and notes {:#05x}",
+                scale >> 24 & 0xFF,
+                scale & 0xFFFF
+            );
+        }
+        let chord = self.chord.load(Ordering::Relaxed);
+        if chord != logged.1 {
+            logged.1 = chord;
+            log::info!(
+                "The last chord has root {}, bass {} and notes {:#05x}",
+                chord >> 24 & 0xFF,
+                chord >> 16 & 0xFF,
+                chord & 0xFFFF
             );
         }
     }
@@ -213,13 +258,17 @@ impl Plugin for ProbeInstrument {
     ) -> Result<InstrumentProcessor, PluginError> {
         let last_note = Arc::new(LastNote::default());
         let noted = Arc::clone(&last_note);
+        let harmony = Arc::new(LastHarmony::default());
+        let told = Arc::clone(&harmony);
         let mut logged = 0;
+        let mut harmony_logged = (0, 0);
         let worker = Worker::spawn(
             "plugframe probe instrument",
             LOG_INTERVAL,
             LOG_INTERVAL,
             move || {
                 noted.log(&mut logged);
+                told.log(&mut harmony_logged);
                 false
             },
         )?;
@@ -234,6 +283,7 @@ impl Plugin for ProbeInstrument {
             remote: false,
             quiet: false,
             last_note,
+            harmony,
             _worker: worker,
         })
     }
@@ -317,7 +367,8 @@ pub struct InstrumentProcessor {
     /// Whether the quiet controller is on, as the processor last saw it.
     quiet: bool,
     last_note: Arc<LastNote>,
-    /// Logs the last note, until the processor is dropped.
+    harmony: Arc<LastHarmony>,
+    /// Logs the last note, scale and chord, until the processor is dropped.
     _worker: Worker,
 }
 
@@ -392,6 +443,8 @@ impl InstrumentProcessor {
                     self.quiet = on;
                 }
             }
+            Message::Scale(scale) => self.harmony.set_scale(scale),
+            Message::Chord(chord) => self.harmony.set_chord(chord),
             _ => {}
         }
     }

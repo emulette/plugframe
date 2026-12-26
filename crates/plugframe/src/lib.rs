@@ -30,6 +30,7 @@ mod editor;
 mod edits;
 mod errors;
 mod event;
+mod harmony;
 mod hashes;
 mod host;
 mod layout;
@@ -64,6 +65,7 @@ pub use event::{
     Event, EventBuffer, Events, EventsIter, Expression, MAX_BLOCK_EVENTS, MAX_BLOCK_SYSEX, Message,
     Note, NoteExpression,
 };
+pub use harmony::{Chord, Scale};
 pub use host::Host;
 pub use layout::{AuxBus, Buses, Layout, Speaker};
 pub use meter::{Meter, MeterKind};

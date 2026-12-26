@@ -15,7 +15,7 @@ use plugframe::wrapper::{
 };
 use plugframe::{
     AuxBus, Buses, Editor, Event, FeetFrames, FrameRate, Host, Layout, Message, Note, Notice, Role,
-    StateKind, Tail, TimeSignature, Timecode, Track, Transport, logging, panics,
+    Scale, StateKind, Tail, TimeSignature, Timecode, Track, Transport, logging, panics,
 };
 
 use super::changes::PendingChanges;
@@ -234,6 +234,16 @@ pub struct PfTransport {
     pub has_bar_number: bool,
     /// The film count's frames run 1000/1001 as fast, as 23.976's do.
     pub feet_frames_pulled_down: bool,
+    /// The key signature at the block's first frame, in the bits AAX gives one in; 0 when the host gives none.
+    pub key_signature: u32,
+}
+
+/// The scale of the key signature `signature` as AAX gives one: its root in the lowest 4 bits, C 0, and the notes from
+/// the root up in the highest 12, the root's the highest. `None` for a root past 11, and for no notes.
+fn scale(signature: u32) -> Option<Scale> {
+    let root = (signature & 0xF) as u8;
+    let notes = ((signature >> 20) as u16).reverse_bits() >> 4;
+    (root < 12 && notes != 0).then(|| Scale::new(root, notes))
 }
 
 /// What a byte of `PfTransport` that is 0 when the host does not say, 1 for no and 2 for yes says.
@@ -288,6 +298,7 @@ const _: () = assert!(
         && offset_of!(PfTransport, has_selection) == 112
         && offset_of!(PfTransport, has_bar_number) == 113
         && offset_of!(PfTransport, feet_frames_pulled_down) == 114
+        && offset_of!(PfTransport, key_signature) == 116
 );
 
 /// A new instance of `P` for the glue, which frees it with `plugframe_free`; logging starts, as `format`. Null, the
@@ -791,7 +802,8 @@ pub(super) unsafe extern "C" fn plugframe_process(
                         .with_pulled_down(transport.feet_frames_pulled_down),
                     transport.feet_frames_start,
                 )
-            }));
+            }))
+            .with_scale(scale(transport.key_signature));
         let apart = glued.input_apart();
         let events = glued.take_events_held();
         let outputs_missing = outputs.is_null() && (output_channels > 0 || glued.has_output());
@@ -1649,6 +1661,7 @@ pub(crate) mod tests {
             has_selection: false,
             has_bar_number: false,
             feet_frames_pulled_down: false,
+            key_signature: 0,
         }
     }
 
@@ -1809,15 +1822,22 @@ pub(crate) mod tests {
         let bar = PfTransport {
             has_bar_number: true,
             bar_number: 1,
+            key_signature: 0xAB50_0000,
             ..transport()
         };
         for (given, expected) in [
             (transport(), plain),
-            (bar, plain.with_bar_number(Some(0))),
+            (
+                bar,
+                plain
+                    .with_bar_number(Some(0))
+                    .with_scale(Some(Scale::new(0, 0xAD5))),
+            ),
             (
                 PfTransport {
+                    has_bar_number: true,
                     bar_number: i32::MIN,
-                    ..bar
+                    ..transport()
                 },
                 plain.with_bar_number(Some(i32::MIN)),
             ),
@@ -1857,7 +1877,27 @@ pub(crate) mod tests {
         }
         // An AudioSuite clip is at no place of the timeline.
         let clip = heard(Some(PF_ROLE_AUDIOSUITE), &[bar])[0];
-        assert_eq!((clip.seconds(), clip.bar_number()), (None, None));
+        assert_eq!(
+            (clip.seconds(), clip.bar_number(), clip.scale()),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn an_aax_key_signature_is_the_scale_from_its_root_up() {
+        for (signature, expected) in [
+            // D sharp major, E Phrygian and every note from C.
+            (0b1010_1101_0101 << 20 | 3, Some(Scale::new(3, 0xAB5))),
+            (0b1101_0101_1010 << 20 | 4, Some(Scale::new(4, 0x5AB))),
+            (0b1111_1111_1111 << 20, Some(Scale::new(0, 0xFFF))),
+            // The bits kept for later uses are none of it.
+            (0x800F_FFFB, Some(Scale::new(11, 1))),
+            (0xFFF0_000C, None),
+            (0x000F_FFF3, None),
+            (0, None),
+        ] {
+            assert_eq!(scale(signature), expected, "{signature:#010x}");
+        }
     }
 
     /// Writes its key, the first channel's, to every output: the key a host gave in the output's own buffer as well.

@@ -10,17 +10,17 @@ use std::sync::atomic::Ordering;
 
 use plugframe::wrapper::{self, HostBuffers, MAX_AUX, MAX_CHANNELS, Outcome, Processing, Shape};
 use plugframe::{
-    Buses, FrameRate, Layout, ProcessMode, TimeSignature, Timecode, Transport, panics,
+    Buses, Chord, FrameRate, Layout, ProcessMode, TimeSignature, Timecode, Transport, panics,
 };
 use vst3::ComRef;
 use vst3::Steinberg::Vst::FrameRate_::FrameRateFlags_::{kDropRate, kPullDownRate};
 use vst3::Steinberg::Vst::IProcessContextRequirements_::Flags_::{
-    kNeedBarPositionMusic, kNeedContinousTimeSamples, kNeedCycleMusic, kNeedFrameRate,
+    kNeedBarPositionMusic, kNeedChord, kNeedContinousTimeSamples, kNeedCycleMusic, kNeedFrameRate,
     kNeedProjectTimeMusic, kNeedSystemTime, kNeedTempo, kNeedTimeSignature, kNeedTransportState,
 };
 use vst3::Steinberg::Vst::ProcessContext_::StatesAndFlags_::{
-    kBarPositionValid, kContTimeValid, kCycleActive, kCycleValid, kPlaying, kProjectTimeMusicValid,
-    kRecording, kSmpteValid, kSystemTimeValid, kTempoValid, kTimeSigValid,
+    kBarPositionValid, kChordValid, kContTimeValid, kCycleActive, kCycleValid, kPlaying,
+    kProjectTimeMusicValid, kRecording, kSmpteValid, kSystemTimeValid, kTempoValid, kTimeSigValid,
 };
 use vst3::Steinberg::Vst::{
     AudioBusBuffers, BusDirection, BusDirections_, IAudioProcessorTrait,
@@ -69,6 +69,17 @@ fn timecode(context: &ProcessContext) -> Option<Timecode> {
     ))
 }
 
+/// The process context's chord. VST3 leaves its key note out of the mask, as it is always there, and the lowest bit is
+/// the minor second above it.
+fn chord(context: &ProcessContext) -> Chord {
+    let above = context.chord.chordMask.cast_unsigned();
+    Chord::new(
+        context.chord.keyNote,
+        context.chord.rootNote,
+        above << 1 | 1,
+    )
+}
+
 /// What the process context says of the transport.
 fn transport(context: Option<&ProcessContext>) -> Transport {
     let Some(context) = context else {
@@ -98,6 +109,7 @@ fn transport(context: Option<&ProcessContext>) -> Transport {
         .with_timecode(timecode(context))
         .with_steady_position(on(kContTimeValid).then_some(context.continousTimeSamples))
         .with_system_time(on(kSystemTimeValid).then_some(context.systemTime))
+        .with_chord(on(kChordValid).then(|| chord(context)))
 }
 
 impl<P: Vst3Plugin> Component<P> {
@@ -672,7 +684,8 @@ impl<P: Vst3Plugin> IProcessContextRequirementsTrait for Component<P> {
                     | kNeedTimeSignature
                     | kNeedCycleMusic
                     | kNeedSystemTime
-                    | kNeedContinousTimeSamples,
+                    | kNeedContinousTimeSamples
+                    | kNeedChord,
             )
         })
     }
@@ -767,11 +780,19 @@ mod tests {
         context.projectTimeSamples = 100;
         context.continousTimeSamples = 900;
         context.systemTime = 7_000;
+        // A minor seventh over its third, with a bit past the twelve.
+        context.chord.keyNote = 9;
+        context.chord.rootNote = 0;
+        context.chord.chordMask = 0x1244;
         let unsaid = Transport::new().with_position(Some(100));
         assert_eq!(transport(Some(&context)), unsaid);
         for (flag, said) in [
             (kContTimeValid, unsaid.with_steady_position(Some(900))),
             (kSystemTimeValid, unsaid.with_system_time(Some(7_000))),
+            (
+                kChordValid,
+                unsaid.with_chord(Some(Chord::new(9, 0, 0x489))),
+            ),
         ] {
             context.state = enums::as_u32(flag);
             assert_eq!(transport(Some(&context)), said);

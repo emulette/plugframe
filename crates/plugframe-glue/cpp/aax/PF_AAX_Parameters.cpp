@@ -900,6 +900,10 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		int32_t metronome = 0;
 		if (instance->IsMetronomeEnabled(&metronome) == AAX_SUCCESS)
 			transport.metronome = Said(metronome != 0);
+		uint32_t keySignature = 0;
+		if (transport.has_position &&
+		    instance->GetKeySignature(transport.position, &keySignature) == AAX_SUCCESS)
+			transport.key_signature = keySignature;
 	}
 	// The key, a mono channel among the inputs, where the user routes one. The main input comes first, an instrument's
 	// too, so the key's index is past it, and 0 while none is routed.

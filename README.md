@@ -234,10 +234,10 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   its settings tells the host from any thread, and the session shows unsaved changes. A plugin can rename its parameters
   as it runs, as for macros the user assigns, and change the texts of their values, and the host reads the new ones. A
   processor that could not process a block says so, and the host gets an error.
-- **The transport.** Each block has what the host says of its timeline: whether it plays, records or loops, the tempo, the
-  time signature, the position in samples, seconds, quarter notes and bars, and, from the formats that have them, the
-  timecode, the film count, the selection, the click and a count of samples that a loop does not turn back
-  ([`Transport`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Transport.html) says which).
+- **The transport.** Each block has what the host says of its timeline: whether it plays, records or loops, the tempo,
+  the time signature, the position in samples, seconds, quarter notes and bars, and, from the formats that have them,
+  the timecode, the film count, the selection, the click, the key signature, the chord and a count of samples that a
+  loop does not turn back ([`Transport`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Transport.html) says which).
 - **The track.** The plugin hears of the track the host has it on: its name, its colour where the host gives it, and in
   CLAP whether it is a return track, a bus or the master.
 - **Presets and state.** Factory presets reach hosts the way each format lists them: VST3's program list, CLAP's preset

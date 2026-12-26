@@ -1,7 +1,7 @@
 //! Notes and MIDI as VST3 hosts give and take them, for a plugin that takes or sends them: the host's events of a
-//! process call, notes, poly pressure, note expressions and system exclusive data, with the changes of the MIDI
-//! controllers' parameters turned back into the events they were, and the plugin's own events back to the host, its
-//! controllers, pressure, pitch bend and program changes as MIDI's (`LegacyMIDICCOutEvent`).
+//! process call, notes, poly pressure, note expressions, scales, chords and system exclusive data, with the changes of
+//! the MIDI controllers' parameters turned back into the events they were, and the plugin's own events back to the
+//! host, its controllers, pressure, pitch bend and program changes as MIDI's (`LegacyMIDICCOutEvent`).
 //!
 //! VST3 names a note expression's note by its id alone: the notes the host gives ids are kept, as they start, with their
 //! channel and key, which plugframe's expressions carry. An expression of a note not kept is dropped. A note on's
@@ -19,21 +19,24 @@ use std::slice;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use plugframe::wrapper::to_midi;
-use plugframe::{Event, Events, Expression, MAX_BLOCK_EVENTS, Message, Note, NoteExpression};
+use plugframe::{
+    Chord, Event, Events, Expression, MAX_BLOCK_EVENTS, Message, Note, NoteExpression, Scale,
+};
 use vst3::ComRef;
 use vst3::Steinberg::Vst::ControllerNumbers_::{kAfterTouch, kCtrlProgramChange, kPitchBend};
 use vst3::Steinberg::Vst::DataEvent_::DataTypes_::kMidiSysEx;
 use vst3::Steinberg::Vst::Event_::EventFlags_::kIsLive;
 use vst3::Steinberg::Vst::Event_::EventTypes_::{
-    kDataEvent, kLegacyMIDICCOutEvent, kNoteExpressionValueEvent, kNoteOffEvent, kNoteOnEvent,
-    kPolyPressureEvent,
+    kChordEvent, kDataEvent, kLegacyMIDICCOutEvent, kNoteExpressionValueEvent, kNoteOffEvent,
+    kNoteOnEvent, kPolyPressureEvent, kScaleEvent,
 };
 use vst3::Steinberg::Vst::NoteIDUserRange_::{
     kNoteIDUserRangeLowerBound, kNoteIDUserRangeUpperBound,
 };
 use vst3::Steinberg::Vst::{
-    DataEvent, Event__type0, IEventList, IEventListTrait, IParameterChanges, LegacyMIDICCOutEvent,
-    NoteExpressionValueEvent, NoteOffEvent, NoteOnEvent, PolyPressureEvent,
+    ChordEvent, DataEvent, Event__type0, IEventList, IEventListTrait, IParameterChanges,
+    LegacyMIDICCOutEvent, NoteExpressionValueEvent, NoteOffEvent, NoteOnEvent, PolyPressureEvent,
+    ScaleEvent,
 };
 use vst3::Steinberg::kResultOk;
 
@@ -324,6 +327,25 @@ impl Incoming {
             }
             // SAFETY: the host's data holds `size` bytes, alive while the event is, as the caller passes it.
             Message::SysEx(unsafe { slice::from_raw_parts(bytes, size as usize) })
+        } else if kind == enums::as_u32(kScaleEvent) {
+            // SAFETY: the event's type says it is a scale.
+            let ScaleEvent { root, mask, .. } = unsafe { event.__field0.scale };
+            // The header writes the mask from C on for a scale of C, which the root transposes: its lowest bit is the
+            // root's.
+            Message::Scale(Scale::new(note_name(root), mask.cast_unsigned()))
+        } else if kind == enums::as_u32(kChordEvent) {
+            // SAFETY: the event's type says it is a chord.
+            let ChordEvent {
+                root,
+                bassNote,
+                mask,
+                ..
+            } = unsafe { event.__field0.chord };
+            Message::Chord(Chord::new(
+                note_name(root),
+                note_name(bassNote),
+                mask.cast_unsigned(),
+            ))
         } else {
             return None;
         };
@@ -336,6 +358,11 @@ fn channel_key(channel: i16, pitch: i16) -> Option<(u8, u8)> {
     let channel = u8::try_from(channel).ok().filter(|&channel| channel < 16)?;
     let key = u8::try_from(pitch).ok().filter(|&key| key < 128)?;
     Some((channel, key))
+}
+
+/// The note of the octave VST3's `pitch` is, 0 to 11, C 0.
+fn note_name(pitch: i16) -> u8 {
+    pitch.rem_euclid(12) as u8
 }
 
 /// The id plugframe gives the plugin for VST3's note id `id`: its bits, as a negative one is an id too; `None` for
@@ -662,6 +689,8 @@ mod tests {
             Message::ProgramChange { channel, program } => {
                 Ok(Message::ProgramChange { channel, program })
             }
+            Message::Scale(scale) => Ok(Message::Scale(scale)),
+            Message::Chord(chord) => Ok(Message::Chord(chord)),
             _ => Err(Vec::new()),
         };
         (event.offset, message)
@@ -1188,6 +1217,49 @@ mod tests {
     }
 
     #[test]
+    fn the_host_s_scales_and_chords_come_from_their_roots_up() {
+        let scale = |root, mask| {
+            let scale = ScaleEvent {
+                root,
+                mask,
+                textLen: 0,
+                text: std::ptr::null(),
+            };
+            host_event(1, enums::as_u32(kScaleEvent), Event__type0 { scale })
+        };
+        let chord = |root, bass, mask| {
+            let chord = ChordEvent {
+                root,
+                bassNote: bass,
+                mask,
+                textLen: 0,
+                text: std::ptr::null(),
+            };
+            host_event(2, enums::as_u32(kChordEvent), Event__type0 { chord })
+        };
+        let events = list(vec![
+            // Major scales, the first with the bits past the twelfth the SDK's own example sets.
+            scale(60, 0x5AB5),
+            scale(2, 0x0AB5),
+            // F over A, and no chord, of notes that are no keys.
+            chord(65, 45, 0x0091),
+            chord(-1, i16::MIN, 0),
+        ])
+        .to_com_ptr::<IEventList>()
+        .expect("the class implements the interface it is cast to");
+        let (given, _) = given(&mut Incoming::new(true), None, Some(&events), usize::MAX);
+        assert_eq!(
+            given,
+            [
+                (1, Ok(Message::Scale(Scale::new(0, 0xAB5)))),
+                (1, Ok(Message::Scale(Scale::new(2, 0xAB5)))),
+                (2, Ok(Message::Chord(Chord::new(5, 9, 0x91)))),
+                (2, Ok(Message::Chord(Chord::new(11, 4, 0)))),
+            ]
+        );
+    }
+
+    #[test]
     fn a_note_s_id_is_kept_while_it_plays_and_its_tuning_follows_it() {
         let mut incoming = Incoming::new(true);
         let tuning = crate::expressions::type_id(Expression::Tuning)
@@ -1466,7 +1538,8 @@ mod tests {
     }
 
     #[test]
-    fn the_processor_s_events_out_of_midi_s_range_are_dropped_and_its_values_kept_within_it() {
+    fn the_processor_s_scales_chords_and_events_out_of_midi_s_range_are_dropped_and_its_values_kept_within_it()
+     {
         let mut outgoing = Outgoing::new(true);
         let mut send = |message| sent(&mut outgoing, &[message]).pop();
         assert!(send(Message::NoteOn(Note::new(16, 60, 1.0))).is_none());
@@ -1479,6 +1552,8 @@ mod tests {
                 value,
             ))
         };
+        assert!(send(Message::Scale(Scale::new(0, 0xAB5))).is_none());
+        assert!(send(Message::Chord(Chord::new(0, 0, 0x91))).is_none());
         assert!(send(pressure(16, 60, 0.5)).is_none());
         assert!(send(pressure(0, 128, 0.5)).is_none());
         let on = send(Message::NoteOn(Note::new(15, 127, 2.0)))

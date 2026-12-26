@@ -383,6 +383,7 @@ impl<P: Plugin> Glue<P> {
                 .with_beats(None)
                 .with_bar_start(None)
                 .with_bar_number(None)
+                .with_scale(None)
         } else {
             transport
         }

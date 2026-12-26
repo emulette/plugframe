@@ -309,9 +309,9 @@ impl PacketWriter {
     }
 
     /// Gives `give` the packets of `message`, of group 0, each of `packet_words` words with the rest 0. A controller
-    /// that only chooses what a later message sets gives none. Nor does what MIDI 2.0 cannot say: the expressions of
-    /// volume and vibrato, one of a single note's id, and a channel, key, controller or program out of MIDI's range. A
-    /// tuning past 48 semitones is sent as 48. Allocates nothing.
+    /// that only chooses what a later message sets gives none. Nor does what MIDI 2.0's messages of a channel cannot
+    /// say: a scale, a chord, the expressions of volume and vibrato, one of a single note's id, and a channel, key,
+    /// controller or program out of MIDI's range. A tuning past 48 semitones is sent as 48. Allocates nothing.
     pub fn write(&mut self, message: &Message<'_>, mut give: impl FnMut([u32; 4])) {
         let mut send = |opcode: u8, channel: u8, index: u8, extra: u8, value: u32| {
             let head = (MIDI2 as u8) << 4;
@@ -419,6 +419,7 @@ impl PacketWriter {
                 send(PROGRAM_CHANGE, channel, 0, options, value);
             }
             Message::SysEx(bytes) => write_system_exclusive(bytes, give),
+            Message::Scale(_) | Message::Chord(_) => {}
         }
     }
 }
@@ -542,6 +543,7 @@ fn write_system_exclusive(bytes: &[u8], mut give: impl FnMut([u32; 4])) {
 mod tests {
     use super::*;
     use crate::event::{Event, EventBuffer};
+    use crate::harmony::{Chord, Scale};
 
     /// The events `reader` gives of `packets`, each at its place among them, of two words with the rest 0.
     fn read(reader: &mut PacketReader, packets: &[[u32; 2]]) -> EventBuffer {
@@ -773,6 +775,8 @@ mod tests {
                 program: 128,
             },
             Message::SysEx(&[0xF0, 1]),
+            Message::Scale(Scale::new(0, 0xAB5)),
+            Message::Chord(Chord::new(0, 0, 0x91)),
         ] {
             assert_eq!(written(&[message]), [[0; 2]; 0], "{message:?}");
         }

@@ -2,6 +2,7 @@
 //! host says of the block.
 
 use crate::event::{Event, EventBuffer, Events};
+use crate::harmony::{Chord, Scale};
 use crate::param::{Param, Value};
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
@@ -160,6 +161,8 @@ pub struct Transport {
     pub(crate) metronome: Option<bool>,
     pub(crate) record_enabled: Option<bool>,
     pub(crate) feet_frames: Option<FeetFrames>,
+    pub(crate) scale: Option<Scale>,
+    pub(crate) chord: Option<Chord>,
 }
 
 impl Transport {
@@ -188,6 +191,8 @@ impl Transport {
             metronome: None,
             record_enabled: None,
             feet_frames: None,
+            scale: None,
+            chord: None,
         }
     }
 
@@ -321,6 +326,16 @@ impl Transport {
         }
     }
 
+    /// The transport, in the key signature whose scale is `scale` at the block's first frame; in none if `None`.
+    pub const fn with_scale(self, scale: Option<Scale>) -> Self {
+        Self { scale, ..self }
+    }
+
+    /// The transport, at `chord` of the host's chords at the block's first frame; at none if `None`.
+    pub const fn with_chord(self, chord: Option<Chord>) -> Self {
+        Self { chord, ..self }
+    }
+
     /// Whether the host plays.
     pub const fn playing(&self) -> bool {
         self.playing
@@ -408,10 +423,10 @@ impl Transport {
         self.bar_number
     }
 
-    /// A count of samples that goes on where the timeline's position jumps back, as at a loop's wrap: for telling blocks
-    /// apart, or lining up instances. It need not start at 0 or match `position`. A CLAP host's never goes back, but may
-    /// be the instance's own, which lines up with no other's; a VST3 host's is its project's time without the loop,
-    /// which a locate may move. AU and AAX have none.
+    /// A count of samples that goes on where the timeline's position jumps back, as at a loop's wrap: for telling
+    /// blocks apart, or lining up instances. It need not start at 0 or match `position`. A CLAP host's never goes back,
+    /// but may be the instance's own, which lines up with no other's; a VST3 host's is its project's time without the
+    /// loop, which a locate may move. AU and AAX have none.
     pub const fn steady_position(&self) -> Option<i64> {
         self.steady_position
     }
@@ -442,6 +457,18 @@ impl Transport {
     /// The host's film count, as AAX hosts alone give.
     pub const fn feet_frames(&self) -> Option<FeetFrames> {
         self.feet_frames
+    }
+
+    /// The key signature at the block's first frame, as its scale, as AAX hosts alone give, only while they play. A
+    /// VST3 host gives the scales of its track as events (`Message::Scale`).
+    pub const fn scale(&self) -> Option<Scale> {
+        self.scale
+    }
+
+    /// The chord of the host's chord track at the block's first frame, as VST3 hosts alone give; those that change
+    /// within a block come as events (`Message::Chord`).
+    pub const fn chord(&self) -> Option<Chord> {
+        self.chord
     }
 }
 

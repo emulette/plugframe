@@ -71,6 +71,8 @@ struct PfTransport {
 	bool has_bar_number;
 	/// The film count's frames run 1000/1001 as fast, as 23.976's do.
 	bool feet_frames_pulled_down;
+	/// The key signature at the block's first frame, in the bits AAX gives one in; 0 when the host gives none.
+	uint32_t key_signature;
 };
 
 /// A bit of PfParameterInfo's flags: hosts only read the parameter. A format whose hosts have no such parameter leaves
@@ -611,7 +613,8 @@ static_assert(sizeof(PfTransport) == 120 && offsetof(PfTransport, has_position) 
                   offsetof(PfTransport, feet_frames_start) == 96 && offsetof(PfTransport, feet_frames) == 104 &&
                   offsetof(PfTransport, bar_number) == 108 && offsetof(PfTransport, has_selection) == 112 &&
                   offsetof(PfTransport, has_bar_number) == 113 &&
-                  offsetof(PfTransport, feet_frames_pulled_down) == 114,
+                  offsetof(PfTransport, feet_frames_pulled_down) == 114 &&
+                  offsetof(PfTransport, key_signature) == 116,
               "PfTransport as the Rust side lays it out");
 static_assert(sizeof(PfParameterInfo) == 56 && offsetof(PfParameterInfo, steps) == 4 &&
                   offsetof(PfParameterInfo, min) == 8 && offsetof(PfParameterInfo, max) == 16 &&

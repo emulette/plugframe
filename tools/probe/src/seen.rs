@@ -1,15 +1,15 @@
 //! What the processor last saw of its host, for the editor to show beside what the host says it does: its transport,
 //! its musical time, its timecode and film count, whether it bypasses the plugin, the key's channels, how many blocks
 //! started over, and the set-up, layouts and latency the processor was made with. The processor writes it each block,
-//! field by field, without allocating; the editor reads what is there. Beside it, what the instance was told on the main thread:
-//! the track and the kind of the last state taken back.
+//! field by field, without allocating; the editor reads what is there. Beside it, what the instance was told on the
+//! main thread: the track and the kind of the last state taken back.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use plugframe::{
-    Block, FeetFrames, Host, Layout, ProcessMode, Setup, StateKind, TimeSignature, Timecode, Track,
-    TrackKind, Transport,
+    Block, Chord, FeetFrames, Host, Layout, ProcessMode, Scale, Setup, StateKind, TimeSignature,
+    Timecode, Track, TrackKind, Transport,
 };
 
 use crate::LAYOUTS;
@@ -91,6 +91,10 @@ pub struct Seen {
     film_frames: MaybeI64,
     film_pulled_down: AtomicBool,
     film_start: MaybeI64,
+    /// The key signature's scale: its notes in the lowest 16 bits, then its root.
+    scale: MaybeI64,
+    /// The chord: its notes in the lowest 16 bits, then its bass and its root, 8 bits each.
+    chord: MaybeI64,
     /// The key's channels; 0 for no key.
     key_channels: AtomicU32,
     /// As bits; 0 before a processor was made.
@@ -316,6 +320,8 @@ impl Default for Seen {
             film_frames: MaybeI64::none(),
             film_pulled_down: AtomicBool::new(false),
             film_start: MaybeI64::none(),
+            scale: MaybeI64::none(),
+            chord: MaybeI64::none(),
             key_channels: AtomicU32::new(0),
             sample_rate: AtomicU64::new(0),
             latency: AtomicU32::new(0),
@@ -425,6 +431,14 @@ impl Seen {
             Ordering::Relaxed,
         );
         self.film_start.store(film.map(|film| film.start()));
+        self.scale.store(
+            transport
+                .scale()
+                .map(|scale| i64::from(scale.notes()) | i64::from(scale.root()) << 16),
+        );
+        self.chord.store(transport.chord().map(|chord| {
+            i64::from(chord.notes()) | i64::from(chord.bass()) << 16 | i64::from(chord.root()) << 24
+        }));
     }
 
     /// The transport as last seen.
@@ -474,6 +488,16 @@ impl Seen {
                     FeetFrames::new(rate, start)
                 },
             ))
+            .with_scale(
+                self.scale
+                    .load()
+                    .map(|scale| Scale::new((scale >> 16) as u8, scale as u16)),
+            )
+            .with_chord(
+                self.chord.load().map(|chord| {
+                    Chord::new((chord >> 24) as u8, (chord >> 16) as u8, chord as u16)
+                }),
+            )
     }
 
     /// Whether the last block was bypassed.
@@ -536,13 +560,14 @@ impl Seen {
     }
 
     /// What a project's state keeps of it, on the main thread: the process mode's byte, whether the transport played
-    /// (1) or not (0), the last block's position (`i64::MIN` for none), how many blocks started over, then 0 for no track, or 1 and the track's name (its length, all
-    /// lengths two bytes, `u16::MAX` for none, at most `TEXT_BYTES_MAX` bytes kept), 0 for no colour or 1 and its four bytes, and its kind, as
-    /// `track_kind_byte` gives it, then whether the processor was made for an offline edit (1) or not (0), then 0 for no
-    /// host, or 1 and the host's name and version, as the track's name, then the key's channels (0 for none), four bytes,
-    /// then the last block's steady position (`i64::MIN` for none),
-    /// then, once a state other than a project's was taken back, its kind, as `kind_byte` gives it: a project's is left
-    /// out, so that a project taken back saves the bytes it was. Numbers are little-endian.
+    /// (1) or not (0), the last block's position (`i64::MIN` for none), how many blocks started over, then 0 for no
+    /// track, or 1 and the track's name (its length, all lengths two bytes, `u16::MAX` for none, at most
+    /// `TEXT_BYTES_MAX` bytes kept), 0 for no colour or 1 and its four bytes, and its kind, as `track_kind_byte` gives
+    /// it, then whether the processor was made for an offline edit (1) or not (0), then 0 for no host, or 1 and the
+    /// host's name and version, as the track's name, then the key's channels (0 for none), four bytes, then the last
+    /// block's steady position (`i64::MIN` for none), then, once a state other than a project's was taken back, its
+    /// kind, as `kind_byte` gives it: a project's is left out, so that a project taken back saves the bytes it was.
+    /// Numbers are little-endian.
     pub fn record(&self) -> Vec<u8> {
         let mut bytes = vec![
             self.mode.load(Ordering::Relaxed),

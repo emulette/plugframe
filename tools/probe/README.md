@@ -244,6 +244,8 @@ Pro Tools (AAX, Pro Tools Developer):
   panel shows that rate and that start.
 - Bar number: while playing, the panel's bar number is one less than the bar the main counter shows, across a change of
   the meter too.
+- Key signature: with a D major and an E minor key signature on the key signature ruler, the panel shows each one's root
+  and notes as the playhead passes it, and "none" stopped.
 - Measure: turned on, the insert's latency in the track's delay compensation grows by 32 samples.
 - First latency: insert the Look ahead example; the track's delay compensation shows its latency, 960 samples at 48 kHz,
   as the insert appears, and as a session saved with it opens. An AudioSuite Render of the example lines up with the
@@ -318,6 +320,8 @@ Cubase (VST3):
 
 - The plug-in selector lists the probe and the probe instrument, and both open.
 - Groups: the plug-in's parameters in the automation list show Snap and Depth under Range, within Checks.
+- Chord: with a chord track of C, C/E and no chord (X), the panel's chord is each one's root, bass and notes as the
+  playhead passes it.
 - Low Latency: with Lookahead at 256 and Constrain Delay Compensation on, arm the track and record: Low Latency turns
   on, the delay compensation of the track drops by 256 samples, and Low Latency turns off again once Constrain Delay
   Compensation is off.

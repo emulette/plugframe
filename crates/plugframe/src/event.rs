@@ -8,6 +8,8 @@
 use std::fmt;
 use std::ops::RangeInclusive;
 
+use crate::harmony::{Chord, Scale};
+
 /// The most events a block holds, the host's to the plugin and the plugin's to the host each.
 pub const MAX_BLOCK_EVENTS: usize = 4096;
 /// The most bytes of system exclusive data a block's events hold, the host's to the plugin and the plugin's to the host
@@ -103,6 +105,13 @@ pub enum Message<'a> {
     },
     /// A whole system exclusive message, from its F0 to its F7.
     SysEx(&'a [u8]),
+    /// The scale the host's track gives from here on, as VST3 hosts alone give; the text it names it by is not given.
+    /// One a plugin sends is left out in every format, as no host takes a scale from a plugin.
+    Scale(Scale),
+    /// The chord the host's track gives from here on, one without notes for no chord, as VST3 hosts alone give; the
+    /// text it names it by is not given. One a plugin sends is left out in every format, as no host takes a chord from
+    /// a plugin.
+    Chord(Chord),
 }
 
 /// A note: its key on its channel, how hard it is played or released, and the id a host that tells notes apart by it
@@ -269,6 +278,8 @@ fn owned(message: Message<'_>) -> Option<Message<'static>> {
         }
         Message::PitchBend { channel, value } => Message::PitchBend { channel, value },
         Message::ProgramChange { channel, program } => Message::ProgramChange { channel, program },
+        Message::Scale(scale) => Message::Scale(scale),
+        Message::Chord(chord) => Message::Chord(chord),
         Message::SysEx(_) => return None,
     })
 }
@@ -573,9 +584,10 @@ pub(crate) fn seven_bit(value: f32) -> u8 {
 }
 
 /// The three bytes of the MIDI message `message` is, for a format whose events are MIDI; the third is 0 for a message
-/// of two, a program change or a channel pressure. `None` for what MIDI's channel messages cannot say: system
-/// exclusive data, a note's controller, an expression other than pressure, one of a single note's id, and a channel,
-/// key, controller or program out of MIDI's range. A note on's velocity is at least 1, as MIDI's note on of velocity 0 is a note off.
+/// of two, a program change or a channel pressure. `None` for what MIDI's channel messages cannot say: system exclusive
+/// data, a scale, a chord, a note's controller, an expression other than pressure, one of a single note's id, and a
+/// channel, key, controller or program out of MIDI's range. A note on's velocity is at least 1, as MIDI's note on of
+/// velocity 0 is a note off.
 pub fn to_midi(message: &Message<'_>) -> Option<[u8; 3]> {
     let status = |kind: u8, channel: u8| (channel < 16).then_some(kind | channel);
     let data = |byte: u8| (byte < 128).then_some(byte);
@@ -621,7 +633,10 @@ pub fn to_midi(message: &Message<'_>) -> Option<[u8; 3]> {
                 (bent >> 7) as u8,
             ]
         }
-        Message::NoteController { .. } | Message::SysEx(_) => return None,
+        Message::NoteController { .. }
+        | Message::SysEx(_)
+        | Message::Scale(_)
+        | Message::Chord(_) => return None,
     })
 }
 
@@ -888,6 +903,8 @@ mod tests {
             Message::Expression(NoteExpression::new(0, 60, Expression::Tuning, 1.0)),
             Message::Expression(NoteExpression::new(0, 60, Expression::Pressure, 1.0).with_id(3)),
             Message::SysEx(&[0xF0, 0xF7]),
+            Message::Scale(Scale::new(0, 0xAB5)),
+            Message::Chord(Chord::new(0, 0, 0x91)),
         ] {
             assert_eq!(to_midi(&refused), None, "{refused:?}");
         }

@@ -542,7 +542,7 @@ fn report(shown: &Shown) -> Vec<String> {
 }
 
 /// The rest the host says of its timeline, each fact on a line, with "none" for one it leaves out.
-fn timeline_lines(transport: &Transport) -> [String; 9] {
+fn timeline_lines(transport: &Transport) -> [String; 11] {
     fn or_none<T>(value: Option<T>, text: impl FnOnce(T) -> String) -> String {
         value.map_or_else(|| "none".to_owned(), text)
     }
@@ -584,7 +584,42 @@ fn timeline_lines(transport: &Transport) -> [String; 9] {
             "Feet and frames: {}",
             or_none(transport.feet_frames(), |film| film_text(&film))
         ),
+        format!(
+            "Key signature: {}",
+            or_none(transport.scale(), |scale| notes_text(
+                scale.root(),
+                scale.root(),
+                |key| scale.contains(key)
+            ))
+        ),
+        format!(
+            "Chord: {}",
+            or_none(transport.chord(), |chord| if chord.notes() == 0 {
+                "no chord".to_owned()
+            } else {
+                notes_text(chord.root(), chord.bass(), |key| chord.contains(key))
+            })
+        ),
     ]
+}
+
+/// A scale's or a chord's root, its bass where it is another, and its notes from the root up: "C/E: C E G".
+fn notes_text(root: u8, bass: u8, contains: impl Fn(u8) -> bool) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    let name = |key: u8| NAMES[usize::from(key % 12)];
+    let mut text = name(root).to_owned();
+    if bass != root {
+        text.push('/');
+        text.push_str(name(bass));
+    }
+    text.push(':');
+    for key in (root..root + 12).filter(|&key| contains(key)) {
+        text.push(' ');
+        text.push_str(name(key));
+    }
+    text
 }
 
 /// The film count's rate, and its start in feet and frames.
