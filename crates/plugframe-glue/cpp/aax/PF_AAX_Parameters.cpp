@@ -355,6 +355,8 @@ void PF_AAX_Parameters::Tick(void* context) noexcept
 
 void PF_AAX_Parameters::TellNotices()
 {
+	if (mLatencyWait.Tick())
+		plugframe_restart(mPlugin);
 	// The plugin's edits outside its editor, as touch, value and release, as the editor's are.
 	plugframe_take_edits(mPlugin);
 	plugframe_tell_deferred(mPlugin);
@@ -564,7 +566,7 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	}
 	PushValues();
 	if (mTellsLatency)
-		RequestLatency();
+		TellLatency();
 	return AAX_SUCCESS;
 }
 
@@ -575,11 +577,30 @@ void PF_AAX_Parameters::PushValues()
 		                            plugframe_parameter_normalized(mPlugin, static_cast<uint32_t>(index)));
 }
 
+bool PF_AAX_Parameters::HostHas(int32_t latency) const
+{
+	int32_t current = -1;
+	return Controller()->GetSignalLatency(&current) == AAX_SUCCESS && current == latency;
+}
+
 void PF_AAX_Parameters::RequestLatency()
 {
 	const auto latency = static_cast<int32_t>(plugframe_latency(mPlugin));
-	int32_t current = -1;
-	if (Controller()->GetSignalLatency(&current) != AAX_SUCCESS || current != latency)
+	if (HostHas(latency))
+	{
+		// As one set back to what it was while the host compensates none, whose latency then never changed.
+		mLatencyWait.Take();
+		return;
+	}
+	mLatencyWait.Ask();
+	Controller()->SetSignalLatency(latency);
+}
+
+void PF_AAX_Parameters::TellLatency()
+{
+	mLatencyWait.Settle();
+	const auto latency = static_cast<int32_t>(plugframe_latency(mPlugin));
+	if (!HostHas(latency))
 		Controller()->SetSignalLatency(latency);
 }
 
@@ -607,8 +628,9 @@ AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParam
 			plugframe_keep_change(mPlugin, static_cast<uint32_t>(index), *value, mNextState);
 		return result;
 	}
-	// A change of the latency reaches the processing once the host has taken it. An AudioSuite plugin tells the host no
-	// latency: it aligns each clip it renders by itself, at the latency it has as the clip starts.
+	// A change of the latency reaches the processing once the host has taken it, or does not answer (RequestLatency). An
+	// AudioSuite plugin tells the host no latency: it aligns each clip it renders by itself, at the latency it has as
+	// the clip starts.
 	if (index >= 0 && plugframe_set_normalized(mPlugin, static_cast<uint32_t>(index), iValue, mTellsLatency))
 		RequestLatency();
 	return result;
@@ -646,8 +668,15 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 		processingState = *static_cast<const int32_t*>(inNotificationData);
 	// AudioSuite has no transport to start a pass: each clip it processes starts the processing over.
 	const bool passStarts = processingState == AAX_eProcessingState_StartPass;
+	const bool latencyTaken = inNotificationType == AAX_eNotificationEvent_SignalLatencyChanged;
+	if (latencyTaken)
+		mLatencyWait.Answer();
+	// Pro Tools 12.6 and later tell that the delay compensation was turned on or off, but not how it is at the start.
+	if (inNotificationType == AAX_eNotificationEvent_DelayCompensationState && inNotificationData &&
+	    inNotificationDataSize == sizeof(int32_t))
+		mLatencyWait.SetCompensates(*static_cast<const int32_t*>(inNotificationData) != 0);
 	// An AudioSuite plugin's instance sets its processing up afresh as each clip's render starts.
-	if (!mRendersClips && (inNotificationType == AAX_eNotificationEvent_SignalLatencyChanged || passStarts))
+	if (!mRendersClips && (latencyTaken || passStarts))
 		plugframe_restart(mPlugin);
 	// A run of an analysis AudioSuite plugin is a pass group: every analysis and render pass of one Analyze, Render or
 	// preview, the group ending after the last of them. A processing AudioSuite plugin's pass groups are no runs.
@@ -681,7 +710,7 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 		assert(OnTimerThread());
 		const bool offline = inNotificationType == AAX_eNotificationEvent_EnteringOfflineMode;
 		if (plugframe_switch_offline(mPlugin, offline) && mTellsLatency)
-			RequestLatency();
+			TellLatency();
 	}
 	// The chunks a .tfx preset gives come next. Pasted settings, a duplicated track and an undo come without a word, as
 	// a session's chunks do: the word is for the next chunk of plugframe's alone.

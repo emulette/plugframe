@@ -221,6 +221,10 @@ Pro Tools (AAX, Pro Tools Developer):
 - Scrub: the panel shows scrubbing while the Scrubber drags across the track and while shuttling, and not while
   playing or stopped.
 - Measure: turned on, the insert's latency in the track's delay compensation grows by 32 samples.
+- Delay compensation off (Options > Delay Compensation), in a session opened with it off and in one where it is turned
+  off while open: a changed Lookahead changes the delay heard against a track without the probe, and the log shows the
+  processing set up with the new latency, within about two seconds for the first change and at once for the next. With
+  it on, both change as Pro Tools takes the new latency.
 - Dirty: save the session, then type in the Name field only; File > Save Session lights, and Pro Tools asks to save as
   the session closes. A click on an empty part of the editor, Analyze or a measurement leaves it dark. A zoom lights it,
   though the probe tells nothing of it: Pro Tools counts a move or a resize of a plug-in's window as a change.

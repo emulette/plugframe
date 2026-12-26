@@ -17,6 +17,7 @@
 
 #include "AAX_CMonolithicParameters.h"
 #include "AAX_IHostProcessorDelegate.h"
+#include "PF_AAX_LatencyWait.h"
 #include "plugframe.h"
 
 /// The render context: the SDK's monolithic one, and after it, for a plugin with a key input the side-chain field,
@@ -103,8 +104,13 @@ private:
 	void ReceiveMIDI(AAX_IMIDINode& input);
 	/// Posts the MIDI the plugin sent in the block to output, a system exclusive message in packets of four bytes.
 	static void PostMIDI(void* context, uint32_t offset, const uint8_t* data, size_t len);
-	/// Asks the host for the latency the parameters give, if it is not the one it has.
+	/// Asks the host for the latency the parameters give, if it is not the one it has, which the processor takes as the
+	/// host answers, or on the main thread where it does not.
 	void RequestLatency();
+	/// Tells the host the latency of the processing just set up, if it is not the one it has.
+	void TellLatency();
+	/// Whether the latency the host was given last is latency.
+	bool HostHas(int32_t latency) const;
 	/// On the main thread, at each tick of the timer: tells the host the plugin's edits outside its editor, and what
 	/// it told.
 	void TellNotices();
@@ -174,6 +180,8 @@ private:
 	/// processor aligns each clip and the algorithm then delays nothing; a latency told before the first render would
 	/// have the host shift the render a second time.
 	bool mTellsLatency = true;
+	/// When the processor takes a latency the host was asked for.
+	PF_AAX_LatencyWait mLatencyWait;
 	/// The timer on the main thread that takes the plugin's notices; null where the system made none.
 	PfTimer* mNotices = nullptr;
 	/// How many times the plugin said its state changed beside its parameters.
