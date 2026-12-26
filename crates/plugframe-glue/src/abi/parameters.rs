@@ -40,6 +40,19 @@ pub const PF_RING_WRAP: u32 = 2;
 /// They light from the centre to both sides alike.
 pub const PF_RING_SPREAD: u32 = 3;
 
+/// `PfParameterInfo::unit`: a unit the glue shows as the parameter's label gives it, or none.
+pub const PF_UNIT_CUSTOM: u32 = 0;
+/// Hertz, as a host that knows the unit may write the values itself; so for each of the units below.
+pub const PF_UNIT_HERTZ: u32 = 1;
+/// Decibels.
+pub const PF_UNIT_DECIBELS: u32 = 2;
+/// Milliseconds.
+pub const PF_UNIT_MILLISECONDS: u32 = 3;
+/// Seconds.
+pub const PF_UNIT_SECONDS: u32 = 4;
+/// Percent, 100 for the whole.
+pub const PF_UNIT_PERCENT: u32 = 5;
+
 /// A parameter as the glue describes it to its host.
 #[repr(C)]
 pub struct PfParameterInfo {
@@ -72,11 +85,13 @@ pub struct PfParameterInfo {
     pub flags: u32,
     /// How a control surface's ring of lights shows it: one of `PF_RING_*`.
     pub ring: u32,
+    /// The unit hosts may know by themselves: one of `PF_UNIT_*`.
+    pub unit: u32,
 }
 
 // The C header asserts the same layout, so that a field changed on one side only stops the build.
 const _: () = assert!(
-    size_of::<PfParameterInfo>() == 56
+    size_of::<PfParameterInfo>() == 64
         && offset_of!(PfParameterInfo, steps) == 4
         && offset_of!(PfParameterInfo, min) == 8
         && offset_of!(PfParameterInfo, max) == 16
@@ -89,6 +104,7 @@ const _: () = assert!(
         && offset_of!(PfParameterInfo, choices) == 44
         && offset_of!(PfParameterInfo, flags) == 48
         && offset_of!(PfParameterInfo, ring) == 52
+        && offset_of!(PfParameterInfo, unit) == 56
 );
 
 /// How many parameters the plugin has, without the bypass.
@@ -140,6 +156,7 @@ pub(super) unsafe extern "C" fn plugframe_parameter_info(
             },
             flags: flags(parameter),
             ring: ring(parameter),
+            unit: unit(parameter),
         }
     })
 }
@@ -168,6 +185,21 @@ fn ring(parameter: &Parameter) -> u32 {
     }
 }
 
+/// `PfParameterInfo::unit` of `parameter`.
+fn unit(parameter: &Parameter) -> u32 {
+    if !wrapper::host_may_write(parameter) {
+        return PF_UNIT_CUSTOM;
+    }
+    match parameter.unit() {
+        "Hz" => PF_UNIT_HERTZ,
+        "dB" => PF_UNIT_DECIBELS,
+        "ms" => PF_UNIT_MILLISECONDS,
+        "s" => PF_UNIT_SECONDS,
+        "%" => PF_UNIT_PERCENT,
+        _ => PF_UNIT_CUSTOM,
+    }
+}
+
 /// What `plugframe_parameter_info` gives past the last parameter.
 fn missing() -> PfParameterInfo {
     PfParameterInfo {
@@ -184,6 +216,7 @@ fn missing() -> PfParameterInfo {
         choices: 0,
         flags: 0,
         ring: PF_RING_DOT,
+        unit: PF_UNIT_CUSTOM,
     }
 }
 
@@ -777,6 +810,43 @@ mod tests {
                 )
             );
             plugframe_free(plugin);
+        }
+    }
+
+    #[test]
+    fn a_host_is_told_a_unit_it_knows_where_it_may_write_the_values_itself() {
+        let of = |range| Parameter::new("p", "P", range, 0.0);
+        let linear = Range::Linear {
+            min: 0.0,
+            max: 100.0,
+        };
+        for (text, expected) in [
+            ("Hz", PF_UNIT_HERTZ),
+            ("dB", PF_UNIT_DECIBELS),
+            ("ms", PF_UNIT_MILLISECONDS),
+            ("s", PF_UNIT_SECONDS),
+            ("%", PF_UNIT_PERCENT),
+            ("", PF_UNIT_CUSTOM),
+            ("st", PF_UNIT_CUSTOM),
+        ] {
+            assert_eq!(unit(&of(linear).with_unit(text)), expected, "{text}");
+        }
+        const LEVEL: Taper = Taper::from_segments(&[Segment::linear(1.0, -60.0, 0.0)]);
+        for known in [
+            of(Range::Tapered(LEVEL)),
+            of(Range::Steps { min: 0, max: 10 }),
+        ] {
+            assert_eq!(unit(&known.with_unit("dB")), PF_UNIT_DECIBELS, "{known:?}");
+        }
+        for own in [
+            of(linear).with_text(|plain| plain.to_string(), |text| text.parse().ok()),
+            of(linear).with_text_of(|plain, _| plain.to_string(), |text, _| text.parse().ok()),
+            of(linear).with_decimals(2),
+            of(Range::Tapered(LEVEL.with_negative_infinity())),
+            of(Range::Tapered(LEVEL.with_top_label("Auto"))),
+            of(Range::Choice(&["12", "24"])),
+        ] {
+            assert_eq!(unit(&own.with_unit("dB")), PF_UNIT_CUSTOM, "{own:?}");
         }
     }
 

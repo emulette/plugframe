@@ -67,7 +67,8 @@
 //   for another thread that calls the unit.
 // - A changed state reaches the host as the class info and the present preset changing, which Logic Pro hears where it
 //   does not hear the class info, once no gesture of the plugin's edits is open.
-// - Continuous parameters have their values as plugframe's text, without the unit, which the host shows beside it.
+// - Continuous parameters have their values as plugframe's text, without the unit, which the host shows beside it. A unit
+//   Apple's hosts know is given as theirs where they may write the values themselves (PF_UNIT_*).
 // - Offline rendering comes as a property the SDK does not handle.
 // - The class info holds plugframe's state under a key of its own, a project's whole state, as a host asks for the same
 //   class info for its sessions and its presets. Taken back, it is a preset's where the host sets it outside a document
@@ -355,6 +356,20 @@ CFStringRef String(const char* text)
 {
 	CFStringRef const string = CFStringCreateWithCString(nullptr, text, kCFStringEncodingUTF8);
 	return string ? string : CFSTR("");
+}
+
+/// The AudioUnitParameterUnit of unit, one of PF_UNIT_*.
+AudioUnitParameterUnit UnitOf(uint32_t unit)
+{
+	switch (unit)
+	{
+		case PF_UNIT_HERTZ: return kAudioUnitParameterUnit_Hertz;
+		case PF_UNIT_DECIBELS: return kAudioUnitParameterUnit_Decibels;
+		case PF_UNIT_MILLISECONDS: return kAudioUnitParameterUnit_Milliseconds;
+		case PF_UNIT_SECONDS: return kAudioUnitParameterUnit_Seconds;
+		case PF_UNIT_PERCENT: return kAudioUnitParameterUnit_Percent;
+		default: return kAudioUnitParameterUnit_CustomUnit;
+	}
 }
 
 /// text as UTF-8, up to its first nul; empty when it does not convert.
@@ -683,6 +698,8 @@ public:
 			outParameterInfo.unit = kAudioUnitParameterUnit_Indexed;
 		else if (info.toggle)
 			outParameterInfo.unit = kAudioUnitParameterUnit_Boolean;
+		else if (info.unit != PF_UNIT_CUSTOM)
+			outParameterInfo.unit = UnitOf(info.unit);
 		else
 		{
 			text.fill(0);

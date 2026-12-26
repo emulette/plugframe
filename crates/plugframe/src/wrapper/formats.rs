@@ -3,7 +3,7 @@
 //! wildcard arm of an adapter's.
 
 use crate::meter::MeterKind;
-use crate::parameter::{Parameter, Range};
+use crate::parameter::{DEFAULT_DECIMALS, Parameter, Range};
 use crate::parameters::Parameters;
 use crate::plugin::{Role, Tail};
 
@@ -79,6 +79,20 @@ pub fn set_by_host(parameters: &Parameters, index: usize, normalized: f64) -> bo
 pub fn host_plain(parameter: &Parameter, plain: f64) -> f64 {
     let (min, max) = parameter.bounds();
     plain.clamp(min, max)
+}
+
+/// Whether a host that knows the parameter's unit may write its values itself and lose nothing of their text: numbers
+/// of the usual decimals, without a text of the plugin's own or a value read as a name.
+pub fn host_may_write(parameter: &Parameter) -> bool {
+    let numbers = match parameter.range() {
+        Range::Linear { .. }
+        | Range::Logarithmic { .. }
+        | Range::Skewed { .. }
+        | Range::Steps { .. } => true,
+        Range::Tapered(taper) => !taper.has_negative_infinity() && taper.top_label().is_none(),
+        Range::Toggle | Range::Choice(_) | Range::SlottedChoice { .. } => false,
+    };
+    numbers && parameter.own_text.is_none() && parameter.decimals() == DEFAULT_DECIMALS
 }
 
 /// How the formats list a parameter of a range.

@@ -286,6 +286,8 @@ Logic Pro (AU):
   Low Latency and the zoom of the first, and its panel says the last state was a project's.
 - The panel's beats and bar follow the playhead.
 - Value text: the generic view shows the gain as "-6.0 dB" and the frequency in Hz, the unit once.
+- Units: the gain and the lookahead read the same number and unit in the plug-in's Controls view and in the editor, and
+  the gain, which is automatable, in the automation lane too.
 - No editor: the window of the instrument and MIDI probes, which have none, shows Logic's own controls.
 - Tail: with Echo on, the sound a bounce renders (Bounce in Place, Include Audio Tail) ends 50 ms later.
 - Latency change: change the lookahead during playback; the log shows the processing set up with the new latency at

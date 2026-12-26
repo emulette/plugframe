@@ -36,8 +36,10 @@ pub use abi::{
     PF_LABEL_ID, PF_LABEL_NAME, PF_LABEL_SHORT_NAME, PF_LABEL_UNIT, PF_PARAMETER_HIDDEN,
     PF_PARAMETER_READ_ONLY, PF_PARAMETER_REVERSED, PF_PARAMETER_WRAPPING, PF_RING_BOOST_CUT,
     PF_RING_DOT, PF_RING_SPREAD, PF_RING_WRAP, PF_SHAPE_INPUT, PF_SHAPE_MIDI_INPUT,
-    PF_SHAPE_MIDI_OUTPUT, PF_SHAPE_OUTPUT, PfBytes, PfClipReader, PfEditor, PfEditorHost, PfEdits,
-    PfMidiSender, PfPacketSender, PfParameterInfo, PfPlugin, PfSize, PfTransport,
+    PF_SHAPE_MIDI_OUTPUT, PF_SHAPE_OUTPUT, PF_UNIT_CUSTOM, PF_UNIT_DECIBELS, PF_UNIT_HERTZ,
+    PF_UNIT_MILLISECONDS, PF_UNIT_PERCENT, PF_UNIT_SECONDS, PfBytes, PfClipReader, PfEditor,
+    PfEditorHost, PfEdits, PfMidiSender, PfPacketSender, PfParameterInfo, PfPlugin, PfSize,
+    PfTransport,
 };
 #[cfg(target_os = "macos")]
 pub use au_view::{PfCocoaView, plugframe_au_cocoa_view};

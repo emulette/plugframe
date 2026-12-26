@@ -95,6 +95,15 @@ const uint32_t PF_RING_WRAP = 2;
 /// They light from the centre to both sides alike.
 const uint32_t PF_RING_SPREAD = 3;
 
+/// PfParameterInfo's unit: one the glue shows as the parameter's label gives it (PF_LABEL_UNIT), or none.
+const uint32_t PF_UNIT_CUSTOM = 0;
+/// Hertz, decibels, milliseconds, seconds and percent, whose values a host that knows the unit may write itself.
+const uint32_t PF_UNIT_HERTZ = 1;
+const uint32_t PF_UNIT_DECIBELS = 2;
+const uint32_t PF_UNIT_MILLISECONDS = 3;
+const uint32_t PF_UNIT_SECONDS = 4;
+const uint32_t PF_UNIT_PERCENT = 5;
+
 /// A parameter as the glue describes it to its host.
 struct PfParameterInfo {
 	/// The numeric id sessions save it by.
@@ -123,6 +132,8 @@ struct PfParameterInfo {
 	uint32_t flags;
 	/// How a control surface's ring of lights shows it: one of PF_RING_*.
 	uint32_t ring;
+	/// The unit hosts may know by themselves: one of PF_UNIT_*.
+	uint32_t unit;
 };
 
 /// How the editor's edits reach the glue's host: each is called with context and the parameter's index, the host
@@ -686,11 +697,12 @@ static_assert(sizeof(PfTransport) == 120 && offsetof(PfTransport, has_position) 
                   offsetof(PfTransport, feet_frames_pulled_down) == 114 &&
                   offsetof(PfTransport, key_signature) == 116,
               "PfTransport as the Rust side lays it out");
-static_assert(sizeof(PfParameterInfo) == 56 && offsetof(PfParameterInfo, steps) == 4 &&
+static_assert(sizeof(PfParameterInfo) == 64 && offsetof(PfParameterInfo, steps) == 4 &&
                   offsetof(PfParameterInfo, min) == 8 && offsetof(PfParameterInfo, max) == 16 &&
                   offsetof(PfParameterInfo, default_value) == 24 && offsetof(PfParameterInfo, automatable) == 32 &&
                   offsetof(PfParameterInfo, toggle) == 33 &&
                   offsetof(PfParameterInfo, logarithmic) == 34 && offsetof(PfParameterInfo, surface_steps) == 36 &&
                   offsetof(PfParameterInfo, in_presets) == 40 && offsetof(PfParameterInfo, choices) == 44 &&
-                  offsetof(PfParameterInfo, flags) == 48 && offsetof(PfParameterInfo, ring) == 52,
+                  offsetof(PfParameterInfo, flags) == 48 && offsetof(PfParameterInfo, ring) == 52 &&
+                  offsetof(PfParameterInfo, unit) == 56,
               "PfParameterInfo as the Rust side lays it out");

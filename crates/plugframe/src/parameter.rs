@@ -470,6 +470,8 @@ const ROUND_TRIP_STEPS: usize = 16;
 /// How far from a whole count, relative to it, a range's count of intervals is taken as whole: well above what the
 /// division of two rounded decimals is off, as 3.6 by 0.1, and well below any part of an interval meant.
 const WHOLE_INTERVALS: f64 = 1e-9;
+/// The decimals the text of a continuous value shows unless `with_decimals` says otherwise.
+pub(crate) const DEFAULT_DECIMALS: usize = 1;
 const ON: &str = "On";
 const OFF: &str = "Off";
 /// −∞ as plugframe writes it, and as it reads it besides `NEGATIVE_INFINITY_SIGN`.
@@ -505,7 +507,7 @@ impl Parameter {
             range,
             default,
             automation: Automation::Automatable,
-            decimals: 1,
+            decimals: DEFAULT_DECIMALS,
             own_text: None,
             modulatable: false,
             in_presets: true,
@@ -634,6 +636,11 @@ impl Parameter {
     }
 
     /// Shows `unit` after the value, as `dB`.
+    ///
+    /// AU hosts know `Hz`, `dB`, `ms`, `s` and `%` by themselves, and may write such a value as they write their own.
+    /// They are told a unit as one of these where that loses nothing of the text: not with a text of the parameter's own
+    /// (`with_text`, `with_text_of`), with other decimals than one (`with_decimals`), or for a taper with −∞ or a top
+    /// label. Any other unit they show as it is given.
     pub const fn with_unit(self, unit: &'static str) -> Self {
         Self { unit, ..self }
     }

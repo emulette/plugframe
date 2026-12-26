@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use plugframe::{Layout, Param, Plugin};
 use plugframe_probe::{
-    ECHO, LOOKAHEAD, LOOKAHEAD_SAMPLES, LOW_LATENCY, Probe, SEEN_MARK, SeenRecord, echo_samples,
-    seen_in,
+    ECHO, FREQUENCY, GAIN, LOOKAHEAD, LOOKAHEAD_SAMPLES, LOW_LATENCY, Probe, SEEN_MARK, SeenRecord,
+    THRESHOLD, echo_samples, seen_in,
 };
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
@@ -60,6 +60,27 @@ const SUPPORTED_LAYOUT_TAGS: u32 = 32;
 const USE_DESCRIPTIONS: u32 = 0;
 /// `kAudioChannelLayoutTag_UseChannelBitmap`.
 const USE_BITMAP: u32 = 1 << 16;
+const PARAMETER_INFO: u32 = 4;
+/// `kAudioUnitParameterUnit_Decibels` and `kAudioUnitParameterUnit_CustomUnit`.
+const DECIBELS: u32 = 13;
+const CUSTOM_UNIT: u32 = 26;
+/// `kAudioUnitParameterFlag_*`.
+const VALUES_HAVE_STRINGS: u32 = 1 << 21;
+
+/// An `AudioUnitParameterInfo`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ParameterInfo {
+    name: [u8; 52],
+    unit_name: CfStringRef,
+    clump: u32,
+    cf_name: CfStringRef,
+    unit: u32,
+    min: f32,
+    max: f32,
+    default: f32,
+    flags: u32,
+}
 
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
@@ -691,6 +712,57 @@ fn the_host_s_identifier_reaches_the_plugin_as_its_bundle_identifier_and_dotted_
     );
 }
 
+/// What the unit gives as `property` of `element` of the global scope, `value` handed to it first; the status
+/// AudioToolbox returns where it gives none.
+fn get<T>(unit: &Unit, property: u32, element: u32, mut value: T) -> Result<T, OsStatus> {
+    let mut size = size_of::<T>() as u32;
+    // SAFETY: the unit is alive, and the value is a local of the size given, of the property's type.
+    let status = unsafe {
+        AudioUnitGetProperty(
+            unit.raw(),
+            property,
+            GLOBAL_SCOPE,
+            element,
+            (&raw mut value).cast(),
+            &raw mut size,
+        )
+    };
+    if status == 0 { Ok(value) } else { Err(status) }
+}
+
+/// What the AU says of the probe's parameter at `index`; its strings are never released.
+fn parameter_info(unit: &Unit, index: impl Into<usize>) -> ParameterInfo {
+    let id = Probe::PARAMETERS[index.into()].numeric_id();
+    let empty = ParameterInfo {
+        name: [0; 52],
+        unit_name: std::ptr::null(),
+        clump: 0,
+        cf_name: std::ptr::null(),
+        unit: 0,
+        min: 0.0,
+        max: 0.0,
+        default: 0.0,
+        flags: 0,
+    };
+    get(unit, PARAMETER_INFO, id, empty)
+        .unwrap_or_else(|status| panic!("the AU gives the parameter's info: {status}"))
+}
+
+fn a_unit_apple_s_hosts_know_is_theirs_where_they_may_write_the_values(component: Component) {
+    let unit = Unit::new(component);
+    // The frequency shows no decimals, and the threshold has names for its ends.
+    for (parameter, expected) in [
+        (GAIN, DECIBELS),
+        (FREQUENCY, CUSTOM_UNIT),
+        (THRESHOLD, CUSTOM_UNIT),
+    ] {
+        let info = parameter_info(&unit, parameter);
+        assert_eq!(info.unit, expected);
+        assert_eq!(info.unit_name.is_null(), expected != CUSTOM_UNIT);
+        assert_ne!(info.flags & VALUES_HAVE_STRINGS, 0);
+    }
+}
+
 /// The sample rate an AU starts at.
 const SAMPLE_RATE: f64 = 44_100.0;
 
@@ -981,6 +1053,10 @@ fn a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread(comp
 }
 
 const TESTS: &[Test] = &[
+    (
+        "a_unit_apple_s_hosts_know_is_theirs_where_they_may_write_the_values",
+        a_unit_apple_s_hosts_know_is_theirs_where_they_may_write_the_values,
+    ),
     (
         "a_changed_tail_is_told_on_the_main_thread",
         a_changed_tail_is_told_on_the_main_thread,
