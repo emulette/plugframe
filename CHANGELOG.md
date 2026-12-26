@@ -65,6 +65,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `EditorContext::hover` tells the host which parameter's control the pointer is on, for an editor of another toolkit than plugframe-ui, over `HostEdits::hovered`; a test's `RecordingHost` records it as `HostEdit::Hovered`.
 - plugframe-ui: `Frame::control_of_several` tells the host of a control that sets several parameters at once, as an XY pad: Pro Tools takes its own clicks on it for all of them. An editor of another toolkit offers it the mouse with `EditorContext::offer_mouse_on_several`, over `HostEdits::mouse_on_several`.
 - plugframe-ui: `Frame::drag_files` drags files out of the editor, as a MIDI or an audio file the plugin made, for the user to drop on a host's track or in a folder; a test takes them with `Frame::take_dragged_files`.
+- `Plugin::URL`, `EMAIL`, `MANUAL_URL` and `SUPPORT_URL` give hosts the addresses of the plugin's page, its maker, its manual and its support page: VST3 hosts read the first two, CLAP hosts all but the e-mail address.
 
 ### Changed
 

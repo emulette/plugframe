@@ -113,6 +113,7 @@ impl<P: Plugin> Instance<P> {
     pub(crate) fn at_defaults() -> Self {
         // Each check a constant of its own, which the compiler gives as many steps as it allows one.
         const { parameters::check(P::PARAMETERS, &Self::IDS) };
+        const { plugin::check_links([P::URL, P::EMAIL, P::MANUAL_URL, P::SUPPORT_URL]) };
         const { parameters::check_overview(P::PARAMETERS, &Self::IDS, P::OVERVIEW) };
         // A plugin that lists `BUSES` has its `LAYOUTS` not read.
         const {

@@ -138,6 +138,9 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
     fn get_descriptor() -> PluginDescriptor {
         PluginDescriptor::new(P::ID, P::NAME)
             .with_vendor(P::VENDOR)
+            .with_url(P::URL)
+            .with_manual_url(P::MANUAL_URL)
+            .with_support_url(P::SUPPORT_URL)
             .with_version(P::VERSION)
             .with_description(P::DESCRIPTION)
             .with_features(feature_list::<P>())
@@ -647,6 +650,8 @@ mod tests {
     impl plugframe::Plugin for Hosted {
         const NAME: &'static str = "Hosted";
         const VENDOR: &'static str = "plugframe";
+        const URL: &'static str = "https://example.com/hosted";
+        const SUPPORT_URL: &'static str = "https://example.com/support";
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
         type Processor = Passing;
@@ -672,6 +677,17 @@ mod tests {
         const ID: &'static str = "dev.plugframe.test.hosted";
         const DESCRIPTION: &'static str = "";
         const FEATURES: &'static [&'static CStr] = &[];
+    }
+
+    #[test]
+    fn the_descriptor_gives_the_links_the_plugin_has_and_leaves_out_the_others() {
+        let descriptor = Clap::<Hosted>::get_descriptor();
+        assert_eq!(descriptor.url(), Some(c"https://example.com/hosted"));
+        assert_eq!(
+            descriptor.support_url(),
+            Some(c"https://example.com/support")
+        );
+        assert_eq!(descriptor.manual_url(), None);
     }
 
     #[test]

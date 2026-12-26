@@ -589,6 +589,10 @@ impl Probe {
 impl Plugin for Probe {
     const NAME: &'static str = "plugframe Probe";
     const VENDOR: &'static str = "plugframe";
+    const URL: &'static str = "https://plugaudio.org";
+    const EMAIL: &'static str = "probe@example.com";
+    const MANUAL_URL: &'static str = "https://docs.rs/plugframe";
+    const SUPPORT_URL: &'static str = "https://github.com/emulette/plugframe/issues";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
     const PARAMETERS: &'static [Parameter] = &PARAMETERS;
     const PRESETS: &'static [Preset] = &PRESETS;

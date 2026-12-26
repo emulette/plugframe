@@ -53,6 +53,17 @@ pub(super) fn copy_utf16(text: &str, target: &mut [TChar]) {
     *last = 0;
 }
 
+/// The UTF-8 text in `bytes` up to its nul.
+#[cfg(test)]
+pub(super) fn read_utf8(bytes: &[c_char]) -> String {
+    let text: Vec<u8> = bytes
+        .iter()
+        .map(|&byte| byte as u8)
+        .take_while(|&byte| byte != 0)
+        .collect();
+    String::from_utf8_lossy(&text).into_owned()
+}
+
 /// The text in `units` up to its nul.
 pub(super) fn read_utf16(units: &[TChar]) -> String {
     let length = units

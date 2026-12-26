@@ -19,6 +19,7 @@ plugframe_clap::export!(Gain);
 Hosts get:
 
 - the audio ports, the parameters in a module for each group, and the host bypass
+- the addresses of the plugin's page, its manual and its support page (`Plugin::URL`, `MANUAL_URL`, `SUPPORT_URL`)
 - the factory presets through preset discovery
 - the state, latency, tail, render mode and the editor
 - the gain reduction, for a plugin with `Plugin::GAIN_REDUCTION_METER` (the draft `gain-adjustment-metering`)

@@ -218,15 +218,20 @@ pub(crate) const fn check(parameters: &[Parameter], ids: &Hashes, presets: &[Pre
 
 /// Whether `id` can be a preset's: not empty, and without a nul, which ends the text a host reads.
 const fn usable_id(id: &str) -> bool {
-    let bytes = id.as_bytes();
+    !id.is_empty() && !has(id, 0)
+}
+
+/// Whether `text` holds the ASCII character `byte`.
+pub(crate) const fn has(text: &str, byte: u8) -> bool {
+    let bytes = text.as_bytes();
     let mut index = 0;
     while index < bytes.len() {
-        if bytes[index] == 0 {
-            return false;
+        if bytes[index] == byte {
+            return true;
         }
         index += 1;
     }
-    !bytes.is_empty()
+    false
 }
 
 /// What a preset is told apart from the others by.

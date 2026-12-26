@@ -31,6 +31,22 @@ const CATEGORY: &str = "Audio Module Class";
 const COMPATIBILITY_CATEGORY: &str = "Plugin Compatibility Class";
 const SDK_VERSION: &str = "VST 3.8.0";
 
+/// The bytes `PFactoryInfo` has for the maker's page, its nul among them.
+const URL_ROOM: usize = 256;
+/// The bytes `PFactoryInfo` has for the maker's e-mail address, its nul among them.
+const EMAIL_ROOM: usize = 128;
+
+/// Panics if the maker's page `url` or e-mail address `email` does not fit the factory's info, as one cut short leads
+/// nowhere. Evaluated as a constant, it stops the plugin's build.
+const fn check_links(url: &str, email: &str) {
+    if url.len() >= URL_ROOM {
+        panic!("the plugin's page (URL) is longer than the 255 bytes VST3 has room for");
+    }
+    if email.len() >= EMAIL_ROOM {
+        panic!("the maker's e-mail address (EMAIL) is longer than the 127 bytes VST3 has room for");
+    }
+}
+
 pub(crate) struct Factory<P> {
     plugin: PhantomData<fn() -> P>,
     /// The run loop of the context the host set, for the instances made after; on the host's UI thread alone.
@@ -40,6 +56,7 @@ pub(crate) struct Factory<P> {
 
 impl<P: Vst3Plugin> Factory<P> {
     pub(crate) fn new() -> Self {
+        const { check_links(P::URL, P::EMAIL) };
         Self {
             plugin: PhantomData,
             #[cfg(target_os = "linux")]
@@ -94,8 +111,8 @@ impl<P: Vst3Plugin> IPluginFactoryTrait for Factory<P> {
                 return kInvalidArgument;
             };
             strings::copy_utf8(P::VENDOR, &mut info.vendor);
-            strings::copy_utf8("", &mut info.url);
-            strings::copy_utf8("", &mut info.email);
+            strings::copy_utf8(P::URL, &mut info.url);
+            strings::copy_utf8(P::EMAIL, &mut info.email);
             // Cubase lists no class of a factory that does not give its class info in UTF-16.
             info.flags = enums::as_i32(PFactoryInfo_::FactoryFlags_::kUnicode);
             kResultOk
@@ -227,6 +244,7 @@ mod tests {
 
     use super::*;
     use crate::stream::tests::Passing;
+    use crate::strings::read_utf8;
 
     /// A plugin whose name is not ASCII.
     struct Named;
@@ -234,6 +252,8 @@ mod tests {
     impl Plugin for Named {
         const NAME: &'static str = "게인 Gain";
         const VENDOR: &'static str = "plugframe";
+        const URL: &'static str = "https://example.com/gain";
+        const EMAIL: &'static str = "support@example.com";
         const VERSION: &'static str = "1.0";
         const PARAMETERS: &'static [plugframe::Parameter] = &[];
         type Processor = Passing;
@@ -267,6 +287,8 @@ mod tests {
                 factory_info.flags,
                 enums::as_i32(PFactoryInfo_::FactoryFlags_::kUnicode)
             );
+            assert_eq!(read_utf8(&factory_info.url), Named::URL);
+            assert_eq!(read_utf8(&factory_info.email), Named::EMAIL);
             let mut info: PClassInfoW = std::mem::zeroed();
             assert_eq!(factory.getClassInfoUnicode(0, &mut info), kResultOk);
             assert_eq!(info.cid, class_id::<Named>());
@@ -276,5 +298,25 @@ mod tests {
             assert_eq!(strings::read_utf16(&info.sdkVersion), SDK_VERSION);
             assert_eq!(factory.getClassInfoUnicode(1, &mut info), kInvalidArgument);
         }
+    }
+
+    #[test]
+    fn links_as_long_as_the_factory_s_info_has_room_for_are_kept_whole() {
+        // SAFETY: the structure is one of integers alone.
+        let info: PFactoryInfo = unsafe { std::mem::zeroed() };
+        assert_eq!((info.url.len(), info.email.len()), (URL_ROOM, EMAIL_ROOM));
+        check_links(&"u".repeat(255), &"e".repeat(127));
+    }
+
+    #[test]
+    #[should_panic(expected = "URL")]
+    fn a_page_too_long_for_the_factory_s_info_is_refused() {
+        check_links(&"u".repeat(256), "");
+    }
+
+    #[test]
+    #[should_panic(expected = "EMAIL")]
+    fn an_e_mail_address_too_long_for_the_factory_s_info_is_refused() {
+        check_links("", &"e".repeat(128));
     }
 }

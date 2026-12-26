@@ -24,6 +24,7 @@ Hosts get:
   CC74 and pressure mapped to the tuning, the brightness and the pressure (`INoteExpressionPhysicalUIMapping`); the
   [crate's documentation](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/) says how a controller reaches the plugin
 - the parameters, in a unit for each group, one within another where its name is a path, and the host bypass
+- the addresses of the plugin's page and its maker's e-mail (`Plugin::URL`, `Plugin::EMAIL`)
 - the factory presets as a program list
 - the state, latency, tail, transport and the editor
 - the gain reduction, for a plugin with `Plugin::GAIN_REDUCTION_METER` (PreSonus' `IGainReductionInfo`)

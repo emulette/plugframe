@@ -214,6 +214,8 @@ Every host:
 - CLAP curves, in a host that reads `mini-curve-display`: beside the plugin's name in the mixer, the bell of the gain at
   the frequency and the compressor's lines at the threshold; each follows its parameters as the editor and the automation
   move them, playing and stopped.
+- Links: a host that shows a plugin's page, manual or support page opens plugframe's page, its API docs and its issues;
+  a VST3 host that shows the maker's e-mail address shows `probe@example.com`.
 
 Pro Tools (AAX, Pro Tools Developer):
 

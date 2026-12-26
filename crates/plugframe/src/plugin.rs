@@ -30,7 +30,7 @@ use crate::note_expressions::NoteExpressionLane;
 use crate::notifier::HostNotifier;
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
-use crate::preset::Preset;
+use crate::preset::{self, Preset};
 use crate::project::Project;
 use crate::state::Saved;
 use crate::track::Track;
@@ -152,6 +152,19 @@ pub(crate) const fn check_notes(midi_input: bool, mpe: bool, voices: u32, overla
     }
 }
 
+/// Checks the maker's links a plugin gives as it builds: a nul would end the text a host reads.
+pub(crate) const fn check_links(links: [&str; 4]) {
+    let mut link = 0;
+    while link < links.len() {
+        if preset::has(links[link], 0) {
+            panic!(
+                "one of the plugin's links (URL, EMAIL, MANUAL_URL, SUPPORT_URL) holds a nul, which ends the text a host reads"
+            );
+        }
+        link += 1;
+    }
+}
+
 /// An audio plugin: by default an effect with a main input and output of the same layout, one of those it takes
 /// (`LAYOUTS`), and a key input if it asks for one (`SIDECHAIN`).
 ///
@@ -169,6 +182,20 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     const NAME: &'static str;
     /// The vendor's name, as hosts list it.
     const VENDOR: &'static str;
+    /// The address of the plugin's page or its maker's, as `https://example.com/gain`, for hosts that show one: VST3 and
+    /// CLAP hosts read it, and AU and AAX have no place for any of the four links. Empty for none, as by default. VST3
+    /// has room for 255 bytes, and an address cut short leads nowhere: the VST3 adapter does not build with a longer
+    /// one. A link that holds a nul does not build in any format.
+    const URL: &'static str = "";
+    /// The maker's e-mail address as it is, as `support@example.com`, without `mailto:`: VST3 hosts read it. Empty for
+    /// none, as by default. VST3 has room for 127 bytes, and the VST3 adapter does not build with a longer one.
+    const EMAIL: &'static str = "";
+    /// The address of the plugin's manual, as `https://example.com/gain/manual`: CLAP hosts read it. Empty for none, as
+    /// by default.
+    const MANUAL_URL: &'static str = "";
+    /// The address of the plugin's support page, as `https://example.com/support`: CLAP hosts read it. Empty for none,
+    /// as by default.
+    const SUPPORT_URL: &'static str = "";
     /// The plugin's version, as `env!("CARGO_PKG_VERSION")`.
     const VERSION: &'static str;
     /// The parameters, in the order hosts list them. plugframe adds the host bypass after them.
@@ -746,6 +773,12 @@ mod tests {
         check_notes(true, false, 8, false);
         check_notes(true, true, 0, false);
         check_notes(true, true, 8, true);
+    }
+
+    #[test]
+    #[should_panic(expected = "holds a nul")]
+    fn a_link_with_a_nul_is_refused() {
+        check_links(["https://example.com", "", "https://example.com/\0", ""]);
     }
 
     #[test]
