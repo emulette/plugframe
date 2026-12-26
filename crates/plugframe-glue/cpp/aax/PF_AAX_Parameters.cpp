@@ -84,8 +84,31 @@ void SetTimecode(PfTransport& transport, AAX_EFrameRate frameRate, int64_t start
 	transport.timecode_drop = drop;
 }
 
-/// Writes the meter and, during playback, the musical position and the bar's start into transport: like the sample
-/// position, Pro Tools answers 0 for the tick position while stopped.
+/// Writes the film count Pro Tools gives as rate and start, the count at timeline position 0 in frames, into transport;
+/// leaves it without one for a rate this does not know.
+void SetFeetFrames(PfTransport& transport, AAX_EFeetFramesRate rate, int64_t start)
+{
+	switch (rate)
+	{
+		case AAX_eFeetFramesRate_23976:
+			transport.feet_frames = 24;
+			transport.feet_frames_pulled_down = true;
+			break;
+		case AAX_eFeetFramesRate_24: transport.feet_frames = 24; break;
+		case AAX_eFeetFramesRate_25: transport.feet_frames = 25; break;
+		default: return;
+	}
+	transport.feet_frames_start = start;
+}
+
+/// The byte of PfTransport for an answer the host gives.
+constexpr uint8_t Said(bool yes)
+{
+	return yes ? 2 : 1;
+}
+
+/// Writes the meter and, during playback, the musical position, the bar's start and its number into transport: like the
+/// sample position, Pro Tools answers 0 for the tick position while stopped.
 void SetMusicalTime(PfTransport& transport, const AAX_ITransport& host)
 {
 	int64_t ticks = 0;
@@ -111,6 +134,8 @@ void SetMusicalTime(PfTransport& transport, const AAX_ITransport& host)
 		const double intoBar = (beat - 1) * 4.0 / denominator + static_cast<double>(beatTicks) / cPF_TicksPerQuarter;
 		transport.has_bar_start = true;
 		transport.bar_start = transport.beats - intoBar;
+		transport.has_bar_number = true;
+		transport.bar_number = bar;
 	}
 }
 
@@ -734,13 +759,14 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 		plugframe_analysis_run(mPlugin);
 	if (mAnalysis && processingState == AAX_eProcessingState_EndPassGroup)
 		plugframe_analysis_end_run(mPlugin);
-	// Pro Tools 2021.10 and later tell a plugin that observes the transport state whether it records and whether it
-	// scrubs or shuttles; the render call's transport does not.
+	// Pro Tools 2021.10 and later tell a plugin that observes the transport state whether it records, whether it is
+	// ready to and whether it scrubs or shuttles; the render call's transport does not.
 	if (inNotificationType == AAX_eNotificationEvent_TransportStateChanged && inNotificationData &&
 	    inNotificationDataSize >= sizeof(AAX_TransportStateInfo_V1))
 	{
 		const auto* const state = static_cast<const AAX_TransportStateInfo_V1*>(inNotificationData);
 		mRecording.store(state->mIsRecording != 0, std::memory_order_relaxed);
+		mRecordEnabled.store(Said(state->mIsRecordEnabled != 0), std::memory_order_relaxed);
 		// As a scrub stops, the host still says for a block or two that it plays at 0: they are the scrub's.
 		if (state->mTransportState != AAX_eTransportState_Stopping)
 			mScrubbing.store(state->mTransportState == AAX_eTransportState_Scrub ||
@@ -828,6 +854,7 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 		if (host->GetCurrentTempo(&tempo) == AAX_SUCCESS)
 			transport.tempo = tempo;
 		transport.recording = mRecording.load(std::memory_order_relaxed);
+		transport.record_enabled = mRecordEnabled.load(std::memory_order_relaxed);
 		bool looping = false;
 		int64_t loopStart = 0;
 		int64_t loopEnd = 0;
@@ -857,6 +884,22 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 				frameRate = AAX_eFrameRate_Undeclared;
 		}
 		SetTimecode(transport, frameRate, start);
+		AAX_EFeetFramesRate filmRate = AAX_eFeetFramesRate_24;
+		int64_t filmStart = 0;
+		if (instance->GetFeetFramesInfo(&filmRate, &filmStart) == AAX_SUCCESS)
+			SetFeetFrames(transport, filmRate, filmStart);
+		int64_t selectionStart = 0;
+		int64_t selectionEnd = 0;
+		if (instance->GetTimelineSelectionStartPosition(&selectionStart) == AAX_SUCCESS &&
+		    instance->GetTimelineSelectionEndPosition(&selectionEnd) == AAX_SUCCESS)
+		{
+			transport.has_selection = true;
+			transport.selection_start = selectionStart;
+			transport.selection_end = selectionEnd;
+		}
+		int32_t metronome = 0;
+		if (instance->IsMetronomeEnabled(&metronome) == AAX_SUCCESS)
+			transport.metronome = Said(metronome != 0);
 	}
 	// The key, a mono channel among the inputs, where the user routes one. The main input comes first, an instrument's
 	// too, so the key's index is past it, and 0 while none is routed.

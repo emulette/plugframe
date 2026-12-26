@@ -284,7 +284,7 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_Parameters::Create), kAAX_ProcPtrID_Create_EffectParameters);
 	if (asked.HasEditor())
 		err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_GUI::Create), kAAX_ProcPtrID_Create_EffectGUI);
-	// The transport state notifications, which alone say whether Pro Tools records.
+	// The transport state notifications, which alone say whether Pro Tools records or is ready to.
 	AAX_IPropertyMap* const properties = effect->NewPropertyMap();
 	if (!properties)
 		return AAX_ERROR_NULL_OBJECT;

@@ -12,7 +12,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use plugframe::{HostNotifier, Layout, Notice, Timecode, Transport};
+use plugframe::{FeetFrames, FrameRate, HostNotifier, Layout, Notice, Timecode, Transport};
 use plugframe_ui::egui::{self, KeyboardShortcut, Modifiers, Ui, Vec2, vec2};
 use plugframe_ui::{EguiEditor, Frame, widgets};
 
@@ -295,9 +295,14 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
         ui.label(&analysed[0]);
         ui.separator();
         ui.label("What the processor last saw:");
-        for line in host {
-            ui.label(line);
-        }
+        // More lines than the editor has room for under its controls.
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                for line in host {
+                    ui.label(line);
+                }
+            });
     });
     if shown.panel {
         panel(ui, shown);
@@ -532,7 +537,72 @@ fn report(shown: &Shown) -> Vec<String> {
         Some(timecode) => format!("Timecode: {}", timecode_text(&timecode)),
         None => "Timecode: none".to_owned(),
     });
+    lines.extend(timeline_lines(&transport));
     lines
+}
+
+/// The rest the host says of its timeline, each fact on a line, with "none" for one it leaves out.
+fn timeline_lines(transport: &Transport) -> [String; 9] {
+    fn or_none<T>(value: Option<T>, text: impl FnOnce(T) -> String) -> String {
+        value.map_or_else(|| "none".to_owned(), text)
+    }
+    fn on(value: Option<bool>) -> String {
+        or_none(value, |on| if on { "on" } else { "off" }.to_owned())
+    }
+    [
+        format!(
+            "Seconds: {}",
+            or_none(transport.seconds(), |at| format!("{at:.3}"))
+        ),
+        format!(
+            "Loop in seconds: {}",
+            or_none(transport.loop_seconds(), |(start, end)| format!(
+                "{start:.3} to {end:.3}"
+            ))
+        ),
+        format!(
+            "Bar number: {}",
+            or_none(transport.bar_number(), |number| number.to_string())
+        ),
+        format!(
+            "Steady position: {}",
+            or_none(transport.steady_position(), |at| at.to_string())
+        ),
+        format!(
+            "System time: {}",
+            or_none(transport.system_time(), |at| format!("{at} ns"))
+        ),
+        format!(
+            "Selection: {}",
+            or_none(transport.selection(), |(start, end)| format!(
+                "{start} to {end}"
+            ))
+        ),
+        format!("Click: {}", on(transport.metronome())),
+        format!("Record button: {}", on(transport.record_enabled())),
+        format!(
+            "Feet and frames: {}",
+            or_none(transport.feet_frames(), |film| film_text(&film))
+        ),
+    ]
+}
+
+/// The film count's rate, and its start in feet and frames.
+fn film_text(film: &FeetFrames) -> String {
+    let (feet, frames) = (
+        film.start().div_euclid(FeetFrames::FRAMES_PER_FOOT),
+        film.start().rem_euclid(FeetFrames::FRAMES_PER_FOOT),
+    );
+    format!("{} fps, start {feet}+{frames:02}", speed_text(film.rate()))
+}
+
+/// A rate's frames a second: "24", or "23.976" pulled down.
+fn speed_text(rate: FrameRate) -> String {
+    if rate.pulled_down() {
+        format!("{:.3}", rate.frames_per_second() as f64 * 1000.0 / 1001.0)
+    } else {
+        rate.frames_per_second().to_string()
+    }
 }
 
 /// `layout`'s name: "5.1".
@@ -586,11 +656,7 @@ fn timecode_text(timecode: &Timecode) -> String {
     let (hours, rest) = (frames / (fps * 3600), frames % (fps * 3600));
     let (minutes, rest) = (rest / (fps * 60), rest % (fps * 60));
     let (seconds, frame) = (rest / fps, rest % fps);
-    let speed = if rate.pulled_down() {
-        format!("{:.3}", rate.frames_per_second() as f64 * 1000.0 / 1001.0)
-    } else {
-        rate.frames_per_second().to_string()
-    };
+    let speed = speed_text(rate);
     let drop = if rate.drop_frame() { " drop" } else { "" };
     format!(
         "{speed}{drop} fps, start {hours:02}:{minutes:02}:{seconds:02}:{frame:02} ({frames} frames)"

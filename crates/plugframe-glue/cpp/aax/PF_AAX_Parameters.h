@@ -165,6 +165,9 @@ private:
 	mutable std::mutex mStateChunkLock;
 	/// Whether the host records, as its transport state notifications say, for the audio thread to read.
 	std::atomic<bool> mRecording{ false };
+	/// Whether the host is ready to record, as its transport state notifications say, for the audio thread to read, as
+	/// PfTransport's record_enabled: 0 until the first one.
+	std::atomic<uint8_t> mRecordEnabled{ 0 };
 	/// Whether the host scrubs or shuttles, as its transport state notifications say, for the audio thread to read.
 	std::atomic<bool> mScrubbing{ false };
 	/// The instance is the analysis AudioSuite plugin's, whose runs end in its analysis, and whose host processor sets

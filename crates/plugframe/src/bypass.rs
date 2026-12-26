@@ -917,7 +917,13 @@ impl<T: Processor> Bypassable<T> {
                     channel.fill(0.0);
                 }
             }
-            let transport = self.advanced(block_transport, start - transport_from);
+            let mut transport = self.advanced(block_transport, start - transport_from);
+            // Only a CLAP host gives the position in seconds.
+            transport.seconds = transport.seconds.or_else(|| {
+                transport
+                    .position
+                    .map(|position| position as f64 / self.sample_rate)
+            });
             let mut delayed: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
             for (slot, line) in delayed.iter_mut().zip(&self.delayed) {
                 *slot = &line[..length];
@@ -1263,8 +1269,9 @@ impl<T: Processor> Bypassable<T> {
         self.given = 0;
     }
 
-    /// `transport` as it is `frames` into its block: its position and its musical position moved on. Its musical
-    /// position moves at its tempo; without a tempo, it stays.
+    /// `transport` as it is `frames` into its block: its position, in samples and in seconds, its steady position, its
+    /// system time and its musical position moved on. Its musical position moves at its tempo; without a tempo, it
+    /// stays.
     fn advanced(&self, transport: Transport, frames: usize) -> Transport {
         if frames == 0 {
             return transport;
@@ -1277,6 +1284,15 @@ impl<T: Processor> Bypassable<T> {
             let quarters = frames as f64 / self.sample_rate * tempo / 60.0;
             transport.beats = transport.beats.map(|beats| beats + quarters);
         }
+        let seconds = frames as f64 / self.sample_rate;
+        transport.seconds = transport.seconds.map(|at| at + seconds);
+        transport.steady_position = transport
+            .steady_position
+            .map(|at| at.saturating_add_unsigned(frames as u64));
+        let nanoseconds = (seconds * 1e9).round() as i64;
+        transport.system_time = transport
+            .system_time
+            .map(|at| at.saturating_add(nanoseconds));
         transport
     }
 
@@ -2083,37 +2099,92 @@ mod tests {
         assert_eq!(processor.processor.0, [true, false, false]);
     }
 
-    /// Notes each part's musical position.
-    struct Beats(Vec<Option<f64>>);
+    /// Notes each part's transport.
+    struct Transports(Vec<Transport>);
 
-    impl Processor for Beats {
+    impl Processor for Transports {
         fn process(&mut self, block: &mut Block<'_, '_>) {
-            self.0.push(block.transport().beats);
+            self.0.push(*block.transport());
         }
 
         fn reset(&mut self) {}
     }
 
     #[test]
-    fn a_split_block_s_parts_move_on_in_beats_at_the_tempo() {
+    fn a_split_block_s_parts_move_on_at_the_tempo_and_the_sample_rate() {
         let parameters = Parameters::new(&LIST);
-        // Parts of 24 frames at 48 kHz and 120 BPM: a quarter note is 24,000 frames, so each part is 1/1000 of one.
-        let mut processor =
-            Bypassable::new(Beats(Vec::with_capacity(4)), 1, 0, 0, 24, 48_000.0, false);
-        let mut samples = [0.0; 48];
-        let transport = Transport {
-            playing: true,
-            tempo: Some(120.0),
-            beats: Some(8.0),
-            ..Transport::default()
+        // Parts of 24 frames at 48 kHz and 120 BPM: half a millisecond, and as a quarter note is 24,000 frames, 1/1000
+        // of one.
+        let mut processor = Bypassable::new(
+            Transports(Vec::with_capacity(4)),
+            1,
+            0,
+            0,
+            24,
+            48_000.0,
+            false,
+        );
+        let transport = Transport::new()
+            .with_playing(true)
+            .with_tempo(Some(120.0))
+            .with_beats(Some(8.0))
+            .with_bar_start(Some(8.0))
+            .with_bar_number(Some(2))
+            .with_position(Some(96_000))
+            .with_steady_position(Some(i64::MAX - 1))
+            .with_system_time(Some(1_000))
+            .with_selection(Some((5, 6)));
+        let given = transport.with_seconds(Some(7.0));
+        for transport in [transport, given] {
+            processor.process(
+                &mut [&mut [0.0; 48]],
+                &parameters,
+                transport,
+                ProcessMode::Realtime,
+            );
+        }
+        let later = transport
+            .with_beats(Some(8.001))
+            .with_position(Some(96_024))
+            .with_steady_position(Some(i64::MAX))
+            .with_system_time(Some(501_000));
+        assert_eq!(
+            processor.processor.0,
+            [
+                transport.with_seconds(Some(2.0)),
+                later.with_seconds(Some(96_024.0 / 48_000.0)),
+                given,
+                later.with_seconds(Some(7.0005)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_transport_within_a_block_has_its_own_position_in_seconds() {
+        let parameters = Parameters::new(&LIST);
+        let mut processor = Bypassable::new(
+            Transports(Vec::with_capacity(4)),
+            1,
+            0,
+            0,
+            64,
+            48_000.0,
+            false,
+        );
+        let playing = |position| {
+            Transport::new()
+                .with_playing(true)
+                .with_position(Some(position))
         };
+        processor.transport_at(8, playing(144_000));
         processor.process(
-            &mut [&mut samples],
+            &mut [&mut [0.0; 16]],
             &parameters,
-            transport,
+            playing(48_000),
             ProcessMode::Realtime,
         );
-        assert_eq!(processor.processor.0, [Some(8.0), Some(8.001)]);
+        let seconds = processor.processor.0.iter().map(Transport::seconds);
+        assert!(seconds.eq([Some(1.0), Some(3.0)]));
     }
 
     /// Notes whether a denormal computed while processing came out as zero.

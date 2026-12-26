@@ -14,8 +14,8 @@ use plugframe::wrapper::{
     Shape, from_midi,
 };
 use plugframe::{
-    AuxBus, Buses, Editor, Event, FrameRate, Host, Layout, Message, Note, Notice, Role, StateKind,
-    Tail, TimeSignature, Timecode, Track, Transport, logging, panics,
+    AuxBus, Buses, Editor, Event, FeetFrames, FrameRate, Host, Layout, Message, Note, Notice, Role,
+    StateKind, Tail, TimeSignature, Timecode, Track, Transport, logging, panics,
 };
 
 use super::changes::PendingChanges;
@@ -202,6 +202,10 @@ pub struct PfTransport {
     pub has_loop_range: bool,
     /// The host scrubs or shuttles; it then plays, and gives no position.
     pub scrubbing: bool,
+    /// The host's click: 0 when the host does not say, 1 off, 2 on.
+    pub metronome: u8,
+    /// The host's transport is ready to record: 0 when the host does not say, 1 not, 2 ready.
+    pub record_enabled: u8,
     /// The time signature; 0 when the host gives none.
     pub time_signature_numerator: u32,
     /// The note value of a beat, as the 8 of 6/8; 0 when the host gives none.
@@ -214,6 +218,31 @@ pub struct PfTransport {
     pub loop_start: f64,
     /// The loop's end, in quarter notes, when `has_loop_range`.
     pub loop_end: f64,
+    /// The start of the timeline's selection, in samples, when `has_selection`.
+    pub selection_start: i64,
+    /// The end of the timeline's selection, in samples, when `has_selection`.
+    pub selection_end: i64,
+    /// The film count at timeline position 0, in frames.
+    pub feet_frames_start: i64,
+    /// The frames the host's film count numbers in a second; 0 when it gives none.
+    pub feet_frames: u32,
+    /// The bar the block starts in, 1 for the timeline's first, when `has_bar_number`.
+    pub bar_number: i32,
+    /// The host gives `selection_start` and `selection_end`.
+    pub has_selection: bool,
+    /// The host gives `bar_number`.
+    pub has_bar_number: bool,
+    /// The film count's frames run 1000/1001 as fast, as 23.976's do.
+    pub feet_frames_pulled_down: bool,
+}
+
+/// What a byte of `PfTransport` that is 0 when the host does not say, 1 for no and 2 for yes says.
+fn said(value: u8) -> Option<bool> {
+    match value {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
 }
 
 /// The sub-frames a frame of `Timecode::start` counts.
@@ -231,7 +260,7 @@ const _: () = assert!(
         && offset_of!(PfEdits, request_analysis) == 32
 );
 const _: () = assert!(
-    size_of::<PfTransport>() == 80
+    size_of::<PfTransport>() == 120
         && offset_of!(PfTransport, has_position) == 3
         && offset_of!(PfTransport, timecode_frames) == 4
         && offset_of!(PfTransport, position) == 8
@@ -243,12 +272,22 @@ const _: () = assert!(
         && offset_of!(PfTransport, has_bar_start) == 35
         && offset_of!(PfTransport, has_loop_range) == 36
         && offset_of!(PfTransport, scrubbing) == 37
+        && offset_of!(PfTransport, metronome) == 38
+        && offset_of!(PfTransport, record_enabled) == 39
         && offset_of!(PfTransport, time_signature_numerator) == 40
         && offset_of!(PfTransport, time_signature_denominator) == 44
         && offset_of!(PfTransport, beats) == 48
         && offset_of!(PfTransport, bar_start) == 56
         && offset_of!(PfTransport, loop_start) == 64
         && offset_of!(PfTransport, loop_end) == 72
+        && offset_of!(PfTransport, selection_start) == 80
+        && offset_of!(PfTransport, selection_end) == 88
+        && offset_of!(PfTransport, feet_frames_start) == 96
+        && offset_of!(PfTransport, feet_frames) == 104
+        && offset_of!(PfTransport, bar_number) == 108
+        && offset_of!(PfTransport, has_selection) == 112
+        && offset_of!(PfTransport, has_bar_number) == 113
+        && offset_of!(PfTransport, feet_frames_pulled_down) == 114
 );
 
 /// A new instance of `P` for the glue, which frees it with `plugframe_free`; logging starts, as `format`. Null, the
@@ -732,6 +771,25 @@ pub(super) unsafe extern "C" fn plugframe_process(
                         .with_pulled_down(transport.timecode_pulled_down)
                         .with_drop_frame(transport.timecode_drop),
                     transport.timecode_start * SUBFRAMES,
+                )
+            }))
+            .with_bar_number(
+                transport
+                    .has_bar_number
+                    .then(|| transport.bar_number.saturating_sub(1)),
+            )
+            .with_selection(
+                transport
+                    .has_selection
+                    .then_some((transport.selection_start, transport.selection_end)),
+            )
+            .with_metronome(said(transport.metronome))
+            .with_record_enabled(said(transport.record_enabled))
+            .with_feet_frames((transport.feet_frames > 0).then(|| {
+                FeetFrames::new(
+                    FrameRate::new(transport.feet_frames)
+                        .with_pulled_down(transport.feet_frames_pulled_down),
+                    transport.feet_frames_start,
                 )
             }));
         let apart = glued.input_apart();
@@ -1575,12 +1633,22 @@ pub(crate) mod tests {
             has_bar_start: false,
             has_loop_range: false,
             scrubbing: false,
+            metronome: 0,
+            record_enabled: 0,
             time_signature_numerator: 4,
             time_signature_denominator: 4,
             beats: 0.0,
             bar_start: 0.0,
             loop_start: 0.0,
             loop_end: 0.0,
+            selection_start: 0,
+            selection_end: 0,
+            feet_frames_start: 0,
+            feet_frames: 0,
+            bar_number: 0,
+            has_selection: false,
+            has_bar_number: false,
+            feet_frames_pulled_down: false,
         }
     }
 
@@ -1628,51 +1696,54 @@ pub(crate) mod tests {
         assert!(heard[LATENCY..].iter().all(|&sample| sample == 0.5));
     }
 
-    /// Writes 1 where the block's transport scrubs, and 0 where it does not.
-    struct Scrubbed;
+    thread_local! {
+        /// The transport of the last block a `Transported` processed on the thread.
+        static HEARD: Cell<Option<Transport>> = const { Cell::new(None) };
+    }
 
-    impl Processor for Scrubbed {
+    /// Notes the block's transport.
+    struct Transported;
+
+    impl Processor for Transported {
         fn process(&mut self, block: &mut Block<'_, '_>) {
-            let scrubbing = f32::from(u8::from(block.transport().scrubbing()));
-            for channel in block.channels() {
-                channel.fill(scrubbing);
-            }
+            HEARD.set(Some(*block.transport()));
         }
 
         fn reset(&mut self) {}
     }
 
-    struct Scrubbing;
+    struct Transporting;
 
-    impl Plugin for Scrubbing {
-        const NAME: &'static str = "Scrubbing";
+    impl Plugin for Transporting {
+        const NAME: &'static str = "Transporting";
         const VENDOR: &'static str = "plugframe";
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &[];
-        type Processor = Scrubbed;
+        type Processor = Transported;
 
         fn new() -> Self {
-            Scrubbing
+            Transporting
         }
 
         fn processor(
             &self,
             _setup: &Setup,
             _parameters: &Parameters,
-        ) -> Result<Scrubbed, PluginError> {
-            Ok(Scrubbed)
+        ) -> Result<Transported, PluginError> {
+            Ok(Transported)
         }
     }
 
-    /// What `Scrubbing` writes for each of `scrubs`, an instance of `role` (none for an insert) told each in turn.
-    fn scrubbed(role: Option<u32>, scrubs: &[bool]) -> Vec<f32> {
+    /// The transport the processor gets for each of `given`, an instance of `role` (none for an insert) given each in
+    /// turn.
+    fn heard(role: Option<u32>, given: &[PfTransport]) -> Vec<Transport> {
         let input = [0.0f32; BLOCK];
-        let mut output = [-1.0f32; BLOCK];
-        let mut written = Vec::new();
+        let mut output = [0.0f32; BLOCK];
+        let mut heard = Vec::new();
         // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
         // buffer holds a block.
         unsafe {
-            let plugin = new::<Scrubbing>(c"test".as_ptr(), PF_KIND_EFFECT);
+            let plugin = new::<Transporting>(c"test".as_ptr(), PF_KIND_EFFECT);
             if let Some(role) = role {
                 plugframe_set_role(plugin, role);
             }
@@ -1684,7 +1755,7 @@ pub(crate) mod tests {
                 PF_LAYOUT_NONE,
                 4_096
             ));
-            for &scrubbing in scrubs {
+            for &transport in given {
                 plugframe_process(
                     plugin,
                     [input.as_ptr()].as_ptr(),
@@ -1698,23 +1769,95 @@ pub(crate) mod tests {
                     0,
                     ptr::null(),
                     0,
-                    PfTransport {
-                        has_position: false,
-                        scrubbing,
-                        ..transport()
-                    },
+                    transport,
                 );
-                written.push(output[0]);
+                heard.extend(HEARD.take());
             }
             plugframe_free(plugin);
         }
-        written
+        heard
     }
 
     #[test]
     fn a_block_scrubs_as_the_glue_says_except_in_audiosuite() {
-        assert_eq!(scrubbed(None, &[true, false]), [1.0, 0.0]);
-        assert_eq!(scrubbed(Some(PF_ROLE_AUDIOSUITE), &[true]), [0.0]);
+        let scrubbed = |role, scrubs: &[bool]| -> Vec<bool> {
+            let given: Vec<_> = scrubs
+                .iter()
+                .map(|&scrubbing| PfTransport {
+                    has_position: false,
+                    scrubbing,
+                    ..transport()
+                })
+                .collect();
+            heard(role, &given)
+                .iter()
+                .map(Transport::scrubbing)
+                .collect()
+        };
+        assert_eq!(scrubbed(None, &[true, false]), [true, false]);
+        assert_eq!(scrubbed(Some(PF_ROLE_AUDIOSUITE), &[true]), [false]);
+    }
+
+    #[test]
+    fn a_block_has_of_the_transport_what_the_glue_says() {
+        let plain = Transport::new()
+            .with_playing(true)
+            .with_position(Some(0))
+            .with_seconds(Some(0.0))
+            .with_tempo(Some(120.0))
+            .with_time_signature(Some(TimeSignature::new(4, 4)));
+        let bar = PfTransport {
+            has_bar_number: true,
+            bar_number: 1,
+            ..transport()
+        };
+        for (given, expected) in [
+            (transport(), plain),
+            (bar, plain.with_bar_number(Some(0))),
+            (
+                PfTransport {
+                    bar_number: i32::MIN,
+                    ..bar
+                },
+                plain.with_bar_number(Some(i32::MIN)),
+            ),
+            (
+                PfTransport {
+                    has_selection: true,
+                    selection_start: 100,
+                    selection_end: 200,
+                    ..transport()
+                },
+                plain.with_selection(Some((100, 200))),
+            ),
+            (
+                PfTransport {
+                    metronome: 1,
+                    record_enabled: 2,
+                    ..transport()
+                },
+                plain
+                    .with_metronome(Some(false))
+                    .with_record_enabled(Some(true)),
+            ),
+            (
+                PfTransport {
+                    feet_frames: 24,
+                    feet_frames_pulled_down: true,
+                    feet_frames_start: 160,
+                    ..transport()
+                },
+                plain.with_feet_frames(Some(FeetFrames::new(
+                    FrameRate::new(24).with_pulled_down(true),
+                    160,
+                ))),
+            ),
+        ] {
+            assert_eq!(heard(None, &[given]), [expected]);
+        }
+        // An AudioSuite clip is at no place of the timeline.
+        let clip = heard(Some(PF_ROLE_AUDIOSUITE), &[bar])[0];
+        assert_eq!((clip.seconds(), clip.bar_number()), (None, None));
     }
 
     /// Writes its key, the first channel's, to every output: the key a host gave in the output's own buffer as well.

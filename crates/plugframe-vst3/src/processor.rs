@@ -15,12 +15,12 @@ use plugframe::{
 use vst3::ComRef;
 use vst3::Steinberg::Vst::FrameRate_::FrameRateFlags_::{kDropRate, kPullDownRate};
 use vst3::Steinberg::Vst::IProcessContextRequirements_::Flags_::{
-    kNeedBarPositionMusic, kNeedCycleMusic, kNeedFrameRate, kNeedProjectTimeMusic, kNeedTempo,
-    kNeedTimeSignature, kNeedTransportState,
+    kNeedBarPositionMusic, kNeedContinousTimeSamples, kNeedCycleMusic, kNeedFrameRate,
+    kNeedProjectTimeMusic, kNeedSystemTime, kNeedTempo, kNeedTimeSignature, kNeedTransportState,
 };
 use vst3::Steinberg::Vst::ProcessContext_::StatesAndFlags_::{
-    kBarPositionValid, kCycleActive, kCycleValid, kPlaying, kProjectTimeMusicValid, kRecording,
-    kSmpteValid, kTempoValid, kTimeSigValid,
+    kBarPositionValid, kContTimeValid, kCycleActive, kCycleValid, kPlaying, kProjectTimeMusicValid,
+    kRecording, kSmpteValid, kSystemTimeValid, kTempoValid, kTimeSigValid,
 };
 use vst3::Steinberg::Vst::{
     AudioBusBuffers, BusDirection, BusDirections_, IAudioProcessorTrait,
@@ -96,6 +96,8 @@ fn transport(context: Option<&ProcessContext>) -> Transport {
                 .then_some((context.cycleStartMusic, context.cycleEndMusic)),
         )
         .with_timecode(timecode(context))
+        .with_steady_position(on(kContTimeValid).then_some(context.continousTimeSamples))
+        .with_system_time(on(kSystemTimeValid).then_some(context.systemTime))
 }
 
 impl<P: Vst3Plugin> Component<P> {
@@ -668,7 +670,9 @@ impl<P: Vst3Plugin> IProcessContextRequirementsTrait for Component<P> {
                     | kNeedProjectTimeMusic
                     | kNeedBarPositionMusic
                     | kNeedTimeSignature
-                    | kNeedCycleMusic,
+                    | kNeedCycleMusic
+                    | kNeedSystemTime
+                    | kNeedContinousTimeSamples,
             )
         })
     }
@@ -753,6 +757,24 @@ mod tests {
             assert_eq!(channels, speakers, "{layout:?}");
             assert_eq!(super::layout(arrangement), Some(layout));
             assert_eq!(super::arrangement(layout), Some(arrangement));
+        }
+    }
+
+    #[test]
+    fn the_transport_has_of_the_optional_fields_those_the_host_marks_valid() {
+        // SAFETY: ProcessContext is plain C data, all of it zero.
+        let mut context: ProcessContext = unsafe { std::mem::zeroed() };
+        context.projectTimeSamples = 100;
+        context.continousTimeSamples = 900;
+        context.systemTime = 7_000;
+        let unsaid = Transport::new().with_position(Some(100));
+        assert_eq!(transport(Some(&context)), unsaid);
+        for (flag, said) in [
+            (kContTimeValid, unsaid.with_steady_position(Some(900))),
+            (kSystemTimeValid, unsaid.with_system_time(Some(7_000))),
+        ] {
+            context.state = enums::as_u32(flag);
+            assert_eq!(transport(Some(&context)), said);
         }
     }
 

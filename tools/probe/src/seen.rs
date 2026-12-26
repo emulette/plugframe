@@ -1,15 +1,15 @@
 //! What the processor last saw of its host, for the editor to show beside what the host says it does: its transport,
-//! its musical time, its timecode, whether it bypasses the plugin, the key's channels, how many blocks started over,
-//! and the set-up, layouts and latency the processor was made with. The processor writes it each block, field by
-//! field, without allocating; the editor reads what is there. Beside it, what the instance was told on the main thread:
+//! its musical time, its timecode and film count, whether it bypasses the plugin, the key's channels, how many blocks
+//! started over, and the set-up, layouts and latency the processor was made with. The processor writes it each block,
+//! field by field, without allocating; the editor reads what is there. Beside it, what the instance was told on the main thread:
 //! the track and the kind of the last state taken back.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use plugframe::{
-    Block, Host, Layout, ProcessMode, Setup, StateKind, TimeSignature, Timecode, Track, TrackKind,
-    Transport,
+    Block, FeetFrames, Host, Layout, ProcessMode, Setup, StateKind, TimeSignature, Timecode, Track,
+    TrackKind, Transport,
 };
 
 use crate::LAYOUTS;
@@ -36,6 +36,24 @@ impl MaybeF64 {
     }
 }
 
+/// An `i64` that may be absent, held as it is: `NO_POSITION` for none.
+struct MaybeI64(AtomicI64);
+
+impl MaybeI64 {
+    fn none() -> Self {
+        Self(AtomicI64::new(NO_POSITION))
+    }
+
+    fn store(&self, value: Option<i64>) {
+        self.0
+            .store(value.unwrap_or(NO_POSITION), Ordering::Relaxed);
+    }
+
+    fn load(&self) -> Option<i64> {
+        Some(self.0.load(Ordering::Relaxed)).filter(|&value| value != NO_POSITION)
+    }
+}
+
 pub struct Seen {
     playing: AtomicBool,
     recording: AtomicBool,
@@ -57,6 +75,22 @@ pub struct Seen {
     timecode_drop: AtomicBool,
     /// In 1/80 frames.
     timecode_start: AtomicI64,
+    seconds: MaybeF64,
+    loop_seconds_start: MaybeF64,
+    loop_seconds_end: MaybeF64,
+    bar_number: MaybeI64,
+    steady_position: MaybeI64,
+    system_time: MaybeI64,
+    selection_start: MaybeI64,
+    selection_end: MaybeI64,
+    /// 1 for on, 0 for off.
+    metronome: MaybeI64,
+    /// 1 for ready, 0 for not.
+    record_enabled: MaybeI64,
+    /// The film count's frames a second and its start, the first none where the host has no count.
+    film_frames: MaybeI64,
+    film_pulled_down: AtomicBool,
+    film_start: MaybeI64,
     /// The key's channels; 0 for no key.
     key_channels: AtomicU32,
     /// As bits; 0 before a processor was made.
@@ -98,6 +132,8 @@ pub struct SeenRecord {
     pub host: Option<Host>,
     /// The channels of the last block's key; `None` for no key.
     pub key_channels: Option<u32>,
+    /// The last block's steady position.
+    pub steady_position: Option<i64>,
     /// The kind of the last state taken back; `None` before one was, and for a project's, which the record leaves out.
     pub restored: Option<StateKind>,
 }
@@ -230,6 +266,7 @@ impl SeenRecord {
             }
         };
         let key_channels = u32::from_le_bytes(reader.array()?);
+        let steady_position = i64::from_le_bytes(reader.array()?);
         let restored = reader.byte().and_then(kind_of);
         Some(Self {
             mode,
@@ -240,6 +277,7 @@ impl SeenRecord {
             offline_edit,
             host,
             key_channels: (key_channels > 0).then_some(key_channels),
+            steady_position: (steady_position != NO_POSITION).then_some(steady_position),
             restored,
         })
     }
@@ -265,6 +303,19 @@ impl Default for Seen {
             timecode_pulled_down: AtomicBool::new(false),
             timecode_drop: AtomicBool::new(false),
             timecode_start: AtomicI64::new(0),
+            seconds: MaybeF64::none(),
+            loop_seconds_start: MaybeF64::none(),
+            loop_seconds_end: MaybeF64::none(),
+            bar_number: MaybeI64::none(),
+            steady_position: MaybeI64::none(),
+            system_time: MaybeI64::none(),
+            selection_start: MaybeI64::none(),
+            selection_end: MaybeI64::none(),
+            metronome: MaybeI64::none(),
+            record_enabled: MaybeI64::none(),
+            film_frames: MaybeI64::none(),
+            film_pulled_down: AtomicBool::new(false),
+            film_start: MaybeI64::none(),
             key_channels: AtomicU32::new(0),
             sample_rate: AtomicU64::new(0),
             latency: AtomicU32::new(0),
@@ -351,6 +402,29 @@ impl Seen {
             self.timecode_start
                 .store(timecode.start(), Ordering::Relaxed);
         }
+        self.seconds.store(transport.seconds());
+        self.loop_seconds_start
+            .store(transport.loop_seconds().map(|(start, _)| start));
+        self.loop_seconds_end
+            .store(transport.loop_seconds().map(|(_, end)| end));
+        self.bar_number.store(transport.bar_number().map(i64::from));
+        self.steady_position.store(transport.steady_position());
+        self.system_time.store(transport.system_time());
+        self.selection_start
+            .store(transport.selection().map(|(start, _)| start));
+        self.selection_end
+            .store(transport.selection().map(|(_, end)| end));
+        self.metronome.store(transport.metronome().map(i64::from));
+        self.record_enabled
+            .store(transport.record_enabled().map(i64::from));
+        let film = transport.feet_frames();
+        self.film_frames
+            .store(film.map(|film| i64::from(film.rate().frames_per_second())));
+        self.film_pulled_down.store(
+            film.is_some_and(|film| film.rate().pulled_down()),
+            Ordering::Relaxed,
+        );
+        self.film_start.store(film.map(|film| film.start()));
     }
 
     /// The transport as last seen.
@@ -381,6 +455,25 @@ impl Seen {
                     self.timecode_start.load(Ordering::Relaxed),
                 )
             }))
+            .with_seconds(self.seconds.load())
+            .with_loop_seconds(
+                self.loop_seconds_start
+                    .load()
+                    .zip(self.loop_seconds_end.load()),
+            )
+            .with_bar_number(self.bar_number.load().map(|number| number as i32))
+            .with_steady_position(self.steady_position.load())
+            .with_system_time(self.system_time.load())
+            .with_selection(self.selection_start.load().zip(self.selection_end.load()))
+            .with_metronome(self.metronome.load().map(|on| on != 0))
+            .with_record_enabled(self.record_enabled.load().map(|ready| ready != 0))
+            .with_feet_frames(self.film_frames.load().zip(self.film_start.load()).map(
+                |(frames, start)| {
+                    let rate = plugframe::FrameRate::new(frames as u32)
+                        .with_pulled_down(self.film_pulled_down.load(Ordering::Relaxed));
+                    FeetFrames::new(rate, start)
+                },
+            ))
     }
 
     /// Whether the last block was bypassed.
@@ -447,6 +540,7 @@ impl Seen {
     /// lengths two bytes, `u16::MAX` for none, at most `TEXT_BYTES_MAX` bytes kept), 0 for no colour or 1 and its four bytes, and its kind, as
     /// `track_kind_byte` gives it, then whether the processor was made for an offline edit (1) or not (0), then 0 for no
     /// host, or 1 and the host's name and version, as the track's name, then the key's channels (0 for none), four bytes,
+    /// then the last block's steady position (`i64::MIN` for none),
     /// then, once a state other than a project's was taken back, its kind, as `kind_byte` gives it: a project's is left
     /// out, so that a project taken back saves the bytes it was. Numbers are little-endian.
     pub fn record(&self) -> Vec<u8> {
@@ -481,6 +575,8 @@ impl Seen {
             }
         }
         bytes.extend_from_slice(&self.key_channels().unwrap_or(0).to_le_bytes());
+        let steady_position = self.steady_position.load().unwrap_or(NO_POSITION);
+        bytes.extend_from_slice(&steady_position.to_le_bytes());
         if let Some(kind) = self
             .last_restored()
             .filter(|&kind| kind != StateKind::Project)

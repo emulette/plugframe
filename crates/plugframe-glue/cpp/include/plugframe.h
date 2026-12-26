@@ -44,6 +44,10 @@ struct PfTransport {
 	bool has_loop_range;
 	/// The host scrubs or shuttles; it then plays, and gives no position.
 	bool scrubbing;
+	/// The host's click: 0 when the host does not say, 1 off, 2 on.
+	uint8_t metronome;
+	/// The host's transport is ready to record: 0 when the host does not say, 1 not, 2 ready.
+	uint8_t record_enabled;
 	/// The time signature; 0 when the host gives none.
 	uint32_t time_signature_numerator;
 	uint32_t time_signature_denominator;
@@ -54,6 +58,19 @@ struct PfTransport {
 	/// The loop's start and end, in quarter notes, when has_loop_range.
 	double loop_start;
 	double loop_end;
+	/// The start and end of the timeline's selection, in samples, when has_selection.
+	int64_t selection_start;
+	int64_t selection_end;
+	/// The film count at timeline position 0, in frames.
+	int64_t feet_frames_start;
+	/// The frames the host's film count numbers in a second; 0 when it gives none.
+	uint32_t feet_frames;
+	/// The bar the block starts in, 1 for the timeline's first, when has_bar_number.
+	int32_t bar_number;
+	bool has_selection;
+	bool has_bar_number;
+	/// The film count's frames run 1000/1001 as fast, as 23.976's do.
+	bool feet_frames_pulled_down;
 };
 
 /// A bit of PfParameterInfo's flags: hosts only read the parameter. A format whose hosts have no such parameter leaves
@@ -581,14 +598,20 @@ static_assert(sizeof(PfMidiSender) == 16 && offsetof(PfMidiSender, send) == 8,
               "PfMidiSender as the Rust side lays it out");
 static_assert(sizeof(PfClipReader) == 16 && offsetof(PfClipReader, read) == 8,
               "PfClipReader as the Rust side lays it out");
-static_assert(sizeof(PfTransport) == 80 && offsetof(PfTransport, has_position) == 3 &&
+static_assert(sizeof(PfTransport) == 120 && offsetof(PfTransport, has_position) == 3 &&
                   offsetof(PfTransport, timecode_frames) == 4 && offsetof(PfTransport, position) == 8 &&
                   offsetof(PfTransport, tempo) == 16 && offsetof(PfTransport, timecode_start) == 24 &&
                   offsetof(PfTransport, timecode_pulled_down) == 32 && offsetof(PfTransport, timecode_drop) == 33 &&
                   offsetof(PfTransport, has_beats) == 34 && offsetof(PfTransport, has_loop_range) == 36 &&
-                  offsetof(PfTransport, scrubbing) == 37 &&
+                  offsetof(PfTransport, scrubbing) == 37 && offsetof(PfTransport, metronome) == 38 &&
+                  offsetof(PfTransport, record_enabled) == 39 &&
                   offsetof(PfTransport, time_signature_numerator) == 40 && offsetof(PfTransport, beats) == 48 &&
-                  offsetof(PfTransport, bar_start) == 56 && offsetof(PfTransport, loop_end) == 72,
+                  offsetof(PfTransport, bar_start) == 56 && offsetof(PfTransport, loop_end) == 72 &&
+                  offsetof(PfTransport, selection_start) == 80 && offsetof(PfTransport, selection_end) == 88 &&
+                  offsetof(PfTransport, feet_frames_start) == 96 && offsetof(PfTransport, feet_frames) == 104 &&
+                  offsetof(PfTransport, bar_number) == 108 && offsetof(PfTransport, has_selection) == 112 &&
+                  offsetof(PfTransport, has_bar_number) == 113 &&
+                  offsetof(PfTransport, feet_frames_pulled_down) == 114,
               "PfTransport as the Rust side lays it out");
 static_assert(sizeof(PfParameterInfo) == 56 && offsetof(PfParameterInfo, steps) == 4 &&
                   offsetof(PfParameterInfo, min) == 8 && offsetof(PfParameterInfo, max) == 16 &&

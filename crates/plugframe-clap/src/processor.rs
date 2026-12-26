@@ -318,16 +318,22 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
                 active.push_event(event)
             });
         }
+        let steady = process
+            .steady_time
+            .and_then(|steady| i64::try_from(steady).ok());
         let transport = match process.transport {
             Some(time) => self.transport(time),
             None => Transport::default(),
-        };
+        }
+        .with_steady_position(steady);
         // The transport events within the block split it, and one at its first frame is its transport.
         for event in events.input {
             if let Some(CoreEventSpace::Transport(time)) = event.as_core_event() {
-                let transport = self.transport(time);
-                self.active
-                    .transport_at(event.header().time() as usize, transport);
+                let frame = event.header().time();
+                let transport = self.transport(time).with_steady_position(
+                    steady.map(|steady| steady.saturating_add(i64::from(frame))),
+                );
+                self.active.transport_at(frame as usize, transport);
             }
         }
         // SAFETY: the pointers are the host's channels of the call, each of `frames` samples, the outputs' writable:
@@ -474,23 +480,22 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
     }
 
     /// What the host's transport event says. The timeline position is in seconds, at 2^31 steps a second, which the
-    /// sample rate turns back into the host's sample.
+    /// sample rate turns back into the host's sample. The steady position is the process call's, not the event's.
     fn transport(&self, time: &TransportEvent) -> Transport {
         let flags = time.flags;
         let beats = flags.contains(TransportFlags::HAS_BEATS_TIMELINE);
+        let seconds = flags.contains(TransportFlags::HAS_SECONDS_TIMELINE);
+        let looping = flags.contains(TransportFlags::IS_LOOP_ACTIVE);
         // CLAP's transport has no timecode. Its tempo increment is left out.
         Transport::new()
             .with_playing(flags.contains(TransportFlags::IS_PLAYING))
             .with_pre_roll(Some(flags.contains(TransportFlags::IS_WITHIN_PRE_ROLL)))
             .with_recording(flags.contains(TransportFlags::IS_RECORDING))
-            .with_looping(flags.contains(TransportFlags::IS_LOOP_ACTIVE))
-            .with_position(
-                flags
-                    .contains(TransportFlags::HAS_SECONDS_TIMELINE)
-                    .then(|| {
-                        (time.song_pos_seconds.to_float() * self.setup.sample_rate).round() as i64
-                    }),
-            )
+            .with_looping(looping)
+            .with_position(seconds.then(|| {
+                (time.song_pos_seconds.to_float() * self.setup.sample_rate).round() as i64
+            }))
+            .with_seconds(seconds.then(|| time.song_pos_seconds.to_float()))
             .with_tempo(
                 flags
                     .contains(TransportFlags::HAS_TEMPO)
@@ -498,6 +503,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             )
             .with_beats(beats.then(|| time.song_pos_beats.to_float()))
             .with_bar_start(beats.then(|| time.bar_start.to_float()))
+            .with_bar_number(beats.then_some(time.bar_number))
             .with_time_signature(
                 (flags.contains(TransportFlags::HAS_TIME_SIGNATURE)
                     && time.time_signature_numerator > 0
@@ -509,14 +515,18 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
                         )
                     }),
             )
-            .with_loop_range(
-                (beats && flags.contains(TransportFlags::IS_LOOP_ACTIVE)).then(|| {
-                    (
-                        time.loop_start_beats.to_float(),
-                        time.loop_end_beats.to_float(),
-                    )
-                }),
-            )
+            .with_loop_range((beats && looping).then(|| {
+                (
+                    time.loop_start_beats.to_float(),
+                    time.loop_end_beats.to_float(),
+                )
+            }))
+            .with_loop_seconds((seconds && looping).then(|| {
+                (
+                    time.loop_start_seconds.to_float(),
+                    time.loop_end_seconds.to_float(),
+                )
+            }))
     }
 }
 
@@ -908,38 +918,55 @@ mod tests {
         });
     }
 
-    /// The host's transport at `time`, playing from `seconds` at 120 beats per minute in its pre-roll if `pre_roll`.
-    fn playing(time: u32, seconds: f64, pre_roll: bool) -> TransportEvent {
+    /// The host's transport at `time`, playing from `seconds` at 120 beats per minute in its pre-roll if `pre_roll`, in
+    /// a loop whose places are not the same in seconds as in beats. It has the timelines `timelines` say.
+    fn playing(
+        time: u32,
+        seconds: f64,
+        pre_roll: bool,
+        timelines: TransportFlags,
+    ) -> TransportEvent {
         let mut flags = TransportFlags::IS_PLAYING
-            | TransportFlags::HAS_SECONDS_TIMELINE
-            | TransportFlags::HAS_TEMPO;
+            | TransportFlags::IS_LOOP_ACTIVE
+            | TransportFlags::HAS_TEMPO
+            | timelines;
         flags.set(TransportFlags::IS_WITHIN_PRE_ROLL, pre_roll);
         TransportEvent {
             header: EventHeader::new_core(time, EventFlags::empty()),
             flags,
-            song_pos_beats: BeatTime::from_int(0),
+            song_pos_beats: BeatTime::from_int(9),
             song_pos_seconds: SecondsTime::from_float(seconds),
             tempo: 120.0,
             tempo_inc: 0.0,
-            loop_start_beats: BeatTime::from_int(0),
-            loop_end_beats: BeatTime::from_int(0),
-            loop_start_seconds: SecondsTime::from_int(0),
-            loop_end_seconds: SecondsTime::from_int(0),
-            bar_start: BeatTime::from_int(0),
-            bar_number: 0,
+            loop_start_beats: BeatTime::from_int(4),
+            loop_end_beats: BeatTime::from_int(12),
+            loop_start_seconds: SecondsTime::from_int(2),
+            loop_end_seconds: SecondsTime::from_int(6),
+            bar_start: BeatTime::from_int(8),
+            bar_number: 2,
             time_signature_numerator: 4,
             time_signature_denominator: 4,
         }
     }
 
+    /// The transport of `playing` as the processor gets it, without what a timeline gives.
+    fn heard(pre_roll: bool, steady: i64) -> Transport {
+        Transport::new()
+            .with_playing(true)
+            .with_looping(true)
+            .with_pre_roll(Some(pre_roll))
+            .with_tempo(Some(120.0))
+            .with_steady_position(Some(steady))
+    }
+
     #[test]
     fn a_transport_event_within_a_block_is_the_transport_from_its_frame() {
-        // 48 kHz: 1 s is sample 48 000.
         let mut input = EventBuffer::new();
-        input.push(&playing(16, 2.0, false));
+        input.push(&playing(16, 2.0, false, TransportFlags::HAS_BEATS_TIMELINE));
         with_processor::<Effect, _>(|processor, main_thread| {
             let mut ports = [vec![vec![0.25; 64]; 2]];
-            let (status, _) = process_at(processor, 64, &mut ports, &input, &playing(0, 1.0, true));
+            let first = playing(0, 1.0, true, TransportFlags::HAS_SECONDS_TIMELINE);
+            let (status, _) = process_at(processor, 64, &mut ports, &input, &first, 500);
             assert!(status.is_ok());
             let transports: Vec<_> = main_thread
                 .shared
@@ -947,19 +974,27 @@ mod tests {
                 .plugin
                 .parts()
                 .iter()
-                .map(|part| {
-                    (
-                        part.frames,
-                        part.transport.position(),
-                        part.transport.pre_roll(),
-                    )
-                })
+                .map(|part| (part.frames, part.transport))
                 .collect();
             assert_eq!(
                 transports,
                 [
-                    (16, Some(48_000), Some(true)),
-                    (48, Some(96_000), Some(false))
+                    // 48 kHz: 1 s is sample 48 000.
+                    (
+                        16,
+                        heard(true, 500)
+                            .with_position(Some(48_000))
+                            .with_seconds(Some(1.0))
+                            .with_loop_seconds(Some((2.0, 6.0)))
+                    ),
+                    (
+                        48,
+                        heard(false, 516)
+                            .with_beats(Some(9.0))
+                            .with_bar_start(Some(8.0))
+                            .with_bar_number(Some(2))
+                            .with_loop_range(Some((4.0, 12.0)))
+                    ),
                 ]
             );
         });

@@ -510,16 +510,19 @@ pub(crate) fn process<P: ClapPlugin>(
         &mut output_buffers,
         input,
         None,
+        None,
     )
 }
 
-/// A process call as `process` makes it, at the host's transport `transport` as the block starts.
+/// A process call as `process` makes it, at the host's transport `transport` as the block starts and at its steady time
+/// `steady_time`.
 pub(crate) fn process_at<P: ClapPlugin>(
     processor: &mut AudioProcessor<'_, P>,
     frames: u32,
     ports: &mut [Vec<Vec<f32>>],
     input: &EventBuffer,
     transport: &TransportEvent,
+    steady_time: u64,
 ) -> (Result<ProcessStatus, ClapError>, EventBuffer) {
     let mut pointers = pointers(ports);
     let input_buffers = buffers(&mut pointers);
@@ -531,6 +534,7 @@ pub(crate) fn process_at<P: ClapPlugin>(
         &mut output_buffers,
         input,
         Some(transport),
+        Some(steady_time),
     )
 }
 
@@ -551,6 +555,7 @@ pub(crate) fn process_in_place<P: ClapPlugin>(
         &input_buffers,
         &mut output_buffers,
         input,
+        None,
         None,
     )
 }
@@ -582,7 +587,7 @@ fn buffers(pointers: &mut [Vec<*mut f32>]) -> Vec<clap_audio_buffer> {
 }
 
 /// A process call of `frames` frames with the ports `inputs` and `outputs`, the host's events `input` and its
-/// transport as the block starts, if any.
+/// transport and its steady time as the block starts, if any.
 fn call<P: ClapPlugin>(
     processor: &mut AudioProcessor<'_, P>,
     frames: u32,
@@ -590,6 +595,7 @@ fn call<P: ClapPlugin>(
     outputs: &mut [clap_audio_buffer],
     input: &EventBuffer,
     transport: Option<&TransportEvent>,
+    steady_time: Option<u64>,
 ) -> (Result<ProcessStatus, ClapError>, EventBuffer) {
     let mut sent = EventBuffer::new();
     let status = {
@@ -600,7 +606,7 @@ fn call<P: ClapPlugin>(
         processor.process(
             Process {
                 transport,
-                steady_time: None,
+                steady_time,
             },
             audio,
             ClapEvents {

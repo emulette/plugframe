@@ -851,6 +851,13 @@ pub fn a_project_keeps_the_mode_transport_and_host_the_processor_last_saw(format
         (seen.mode, seen.playing, seen.position),
         (3, true, Some(last_block as i64))
     );
+    // plughost's steady count goes on from 0 as its position does, and an AU host has none.
+    let steady = match format {
+        Format::Vst3 | Format::Clap => Some(last_block as i64),
+        #[cfg(target_os = "macos")]
+        Format::Au => None,
+    };
+    assert_eq!(seen.steady_position, steady);
     // plughost names itself to a VST3 and a CLAP plugin, and sets no AU host identifier.
     let named = seen
         .host

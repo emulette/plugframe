@@ -382,6 +382,7 @@ impl<P: Plugin> Glue<P> {
                 .with_position(None)
                 .with_beats(None)
                 .with_bar_start(None)
+                .with_bar_number(None)
         } else {
             transport
         }

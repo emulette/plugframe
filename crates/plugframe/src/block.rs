@@ -79,6 +79,33 @@ impl Timecode {
     }
 }
 
+/// The host's film count, 16 frames a foot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeetFrames {
+    pub(crate) rate: FrameRate,
+    pub(crate) start: i64,
+}
+
+impl FeetFrames {
+    /// The frames in a foot.
+    pub const FRAMES_PER_FOOT: i64 = 16;
+
+    /// A count in `rate` that is `start` at timeline position 0, in frames.
+    pub const fn new(rate: FrameRate, start: i64) -> Self {
+        Self { rate, start }
+    }
+
+    /// The frame rate the film counts in.
+    pub const fn rate(&self) -> FrameRate {
+        self.rate
+    }
+
+    /// The count at timeline position 0, in frames.
+    pub const fn start(&self) -> i64 {
+        self.start
+    }
+}
+
 /// A time signature: so many beats of a note value, as 6/8.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeSignature {
@@ -107,7 +134,8 @@ impl TimeSignature {
 }
 
 /// What the host's transport is doing, as it says. A host that says nothing leaves it stopped, with no position, as
-/// `new` and `default` make it. Musical positions are in quarter notes, as hosts count them, whatever the time
+/// `new` and `default` make it, and what a host leaves out is `None`: the getters say which formats give what not all
+/// do. Musical positions are in quarter notes, as hosts count them, whatever the time
 /// signature.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Transport {
@@ -123,11 +151,20 @@ pub struct Transport {
     pub(crate) timecode: Option<Timecode>,
     pub(crate) pre_roll: Option<bool>,
     pub(crate) scrubbing: bool,
+    pub(crate) seconds: Option<f64>,
+    pub(crate) loop_seconds: Option<(f64, f64)>,
+    pub(crate) bar_number: Option<i32>,
+    pub(crate) steady_position: Option<i64>,
+    pub(crate) system_time: Option<i64>,
+    pub(crate) selection: Option<(i64, i64)>,
+    pub(crate) metronome: Option<bool>,
+    pub(crate) record_enabled: Option<bool>,
+    pub(crate) feet_frames: Option<FeetFrames>,
 }
 
 impl Transport {
-    /// A transport that is stopped, neither recording nor set to loop, with no position, tempo, musical position, bar
-    /// start, time signature, loop range or timecode.
+    /// A transport that is stopped, neither recording nor set to loop, with no position and nothing else a host may
+    /// leave out.
     pub const fn new() -> Self {
         Self {
             playing: false,
@@ -142,6 +179,15 @@ impl Transport {
             timecode: None,
             pre_roll: None,
             scrubbing: false,
+            seconds: None,
+            loop_seconds: None,
+            bar_number: None,
+            steady_position: None,
+            system_time: None,
+            selection: None,
+            metronome: None,
+            record_enabled: None,
+            feet_frames: None,
         }
     }
 
@@ -209,12 +255,79 @@ impl Transport {
         Self { scrubbing, ..self }
     }
 
+    /// The transport, the block's first frame at the timeline position `seconds`, in seconds. With `None`, a block has
+    /// `position` over the sample rate, and none without a position.
+    pub const fn with_seconds(self, seconds: Option<f64>) -> Self {
+        Self { seconds, ..self }
+    }
+
+    /// The transport, its loop from the start to the end of `loop_seconds`, in seconds; without one if `None`.
+    pub const fn with_loop_seconds(self, loop_seconds: Option<(f64, f64)>) -> Self {
+        Self {
+            loop_seconds,
+            ..self
+        }
+    }
+
+    /// The transport, the bar the block starts in the one of the number `bar_number`, 0 for the timeline's first; of
+    /// none if `None`.
+    pub const fn with_bar_number(self, bar_number: Option<i32>) -> Self {
+        Self { bar_number, ..self }
+    }
+
+    /// The transport, the block's first frame at `steady_position` of the count of samples that does not jump back with
+    /// the timeline; at none if `None`.
+    pub const fn with_steady_position(self, steady_position: Option<i64>) -> Self {
+        Self {
+            steady_position,
+            ..self
+        }
+    }
+
+    /// The transport, the host's system time for the block `system_time`, in nanoseconds; none if `None`.
+    pub const fn with_system_time(self, system_time: Option<i64>) -> Self {
+        Self {
+            system_time,
+            ..self
+        }
+    }
+
+    /// The transport, the timeline selected from the start to the end of `selection`, in samples; saying nothing of it
+    /// if `None`.
+    pub const fn with_selection(self, selection: Option<(i64, i64)>) -> Self {
+        Self { selection, ..self }
+    }
+
+    /// The transport, the host's click on if `metronome` is `Some(true)`, and off if `Some(false)`; saying neither if
+    /// `None`.
+    pub const fn with_metronome(self, metronome: Option<bool>) -> Self {
+        Self { metronome, ..self }
+    }
+
+    /// The transport, ready to record if `record_enabled` is `Some(true)`, and not if `Some(false)`; saying neither if
+    /// `None`.
+    pub const fn with_record_enabled(self, record_enabled: Option<bool>) -> Self {
+        Self {
+            record_enabled,
+            ..self
+        }
+    }
+
+    /// The transport, with the host's film count `feet_frames`; without one if `None`.
+    pub const fn with_feet_frames(self, feet_frames: Option<FeetFrames>) -> Self {
+        Self {
+            feet_frames,
+            ..self
+        }
+    }
+
     /// Whether the host plays.
     pub const fn playing(&self) -> bool {
         self.playing
     }
 
-    /// Whether the host records. False where the host does not say so, as some do not while they record.
+    /// Whether the host records. False where the host does not say so, as some do not while they record, Pro Tools
+    /// before 2021.10 among them.
     pub const fn recording(&self) -> bool {
         self.recording
     }
@@ -224,7 +337,8 @@ impl Transport {
         self.looping
     }
 
-    /// The timeline position of the block's first frame, in samples. In Pro Tools' half-speed playback it moves on by
+    /// The timeline position of the block's first frame, in samples. Pro Tools gives it only while it plays, and a CLAP
+    /// host only where it has a timeline in seconds. In Pro Tools' half-speed playback it moves on by
     /// each block's frames, twice as fast as the timeline; while Pro Tools scrubs or shuttles, playing, there is none.
     /// A host may play without moving it, as Audacity does, which gives every block as at 0.
     pub const fn position(&self) -> Option<i64> {
@@ -236,12 +350,12 @@ impl Transport {
         self.tempo
     }
 
-    /// The musical position of the block's first frame, in quarter notes.
+    /// The musical position of the block's first frame, in quarter notes; from Pro Tools only while it plays.
     pub const fn beats(&self) -> Option<f64> {
         self.beats
     }
 
-    /// Where the bar the block starts in began, in quarter notes.
+    /// Where the bar the block starts in began, in quarter notes; from Pro Tools only while it plays.
     pub const fn bar_start(&self) -> Option<f64> {
         self.bar_start
     }
@@ -274,6 +388,60 @@ impl Transport {
     /// out of what it measures or learns.
     pub const fn scrubbing(&self) -> bool {
         self.scrubbing
+    }
+
+    /// The timeline position of the block's first frame, in seconds: a CLAP host's own, and in the other formats
+    /// `position` over the sample rate.
+    pub const fn seconds(&self) -> Option<f64> {
+        self.seconds
+    }
+
+    /// The loop's start and end, in seconds, when the host is set to loop, as CLAP hosts alone say; `loop_range` gives
+    /// the other formats' in quarter notes.
+    pub const fn loop_seconds(&self) -> Option<(f64, f64)> {
+        self.loop_seconds
+    }
+
+    /// The number of the bar that began at `bar_start`, 0 for the timeline's first: a host that shows bars from 1 shows
+    /// one more. CLAP and AAX hosts give it; VST3 and AU have none.
+    pub const fn bar_number(&self) -> Option<i32> {
+        self.bar_number
+    }
+
+    /// A count of samples that goes on where the timeline's position jumps back, as at a loop's wrap: for telling blocks
+    /// apart, or lining up instances. It need not start at 0 or match `position`. A CLAP host's never goes back, but may
+    /// be the instance's own, which lines up with no other's; a VST3 host's is its project's time without the loop,
+    /// which a locate may move. AU and AAX have none.
+    pub const fn steady_position(&self) -> Option<i64> {
+        self.steady_position
+    }
+
+    /// The host's system time for the block, in nanoseconds, on a clock the format does not name, as VST3 hosts alone
+    /// give.
+    pub const fn system_time(&self) -> Option<i64> {
+        self.system_time
+    }
+
+    /// The start and end of the timeline's selection, in samples, both the same for a cursor, as AAX hosts alone say.
+    pub const fn selection(&self) -> Option<(i64, i64)> {
+        self.selection
+    }
+
+    /// Whether the host's click is on, as AAX hosts alone say.
+    pub const fn metronome(&self) -> Option<bool> {
+        self.metronome
+    }
+
+    /// Whether the host's transport is ready to record, as with its record button lit, recording or not; not the
+    /// track's own record button. AAX hosts alone say so, Pro Tools from 2021.10 on, and `None` until its transport
+    /// first changed.
+    pub const fn record_enabled(&self) -> Option<bool> {
+        self.record_enabled
+    }
+
+    /// The host's film count, as AAX hosts alone give.
+    pub const fn feet_frames(&self) -> Option<FeetFrames> {
+        self.feet_frames
     }
 }
 

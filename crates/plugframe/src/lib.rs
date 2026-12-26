@@ -54,7 +54,7 @@ mod worker;
 pub mod wrapper;
 
 pub use analysis::Analysis;
-pub use block::{Block, FrameRate, TimeSignature, Timecode, Transport};
+pub use block::{Block, FeetFrames, FrameRate, TimeSignature, Timecode, Transport};
 pub use curve::{Curve, CurveKind};
 pub use editor::{
     Editor, EditorContext, HostEdits, MousePhase, NoHost, OpenEditor, ParentWindow, ResizeLimits,

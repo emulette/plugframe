@@ -28,13 +28,14 @@ one AudioSuite plugin that both processes the clips and notes each clip's peak, 
 presets, and a panel of what the instance last saw: the track the host told, the kind of the last state taken back, the
 sample rate, the latency, whether the host processes it as an offline edit, the bypass, how many blocks started over,
 the layout and the speaker each channel feeds, the key, the transport, the musical position, the time signature, the
-loop and the timecode. A project keeps the editor's zoom, which it opens at; the process mode, the offline edit, the
-transport, the blocks that started over, the track and the last state's kind unless a project's, which the bundle tests
-read; and the Name field's text, a setting, which the plugin tells the host of as it changes; the editor shows the size
-that fits the screen and asks for no more, and whether the host last refused its size or the user dragged it; its Name
-field takes typing, an input method's included, and logs its text as it changes; its About button opens a window beside
-the host's, its Website button plugframe's web page in the browser, its Panel button a panel over the editor that takes
-Esc and leaves the host the other keys, and its Menu button a menu of its own in popups outside the editor, with a
+loop, the timecode and the rest a host may say of its timeline, a line each, the panel scrolling where it has no room
+for them. A project keeps the editor's zoom, which it opens at; the process mode, the offline edit, the transport, its
+steady position, the blocks that started over, the track and the last state's kind unless a project's, which the bundle
+tests read; and the Name field's text, a setting, which the plugin tells the host of as it changes; the editor shows the
+size that fits the screen and asks for no more, and whether the host last refused its size or the user dragged it; its
+Name field takes typing, an input method's included, and logs its text as it changes; its About button opens a window
+beside the host's, its Website button plugframe's web page in the browser, its Panel button a panel over the editor that
+takes Esc and leaves the host the other keys, and its Menu button a menu of its own in popups outside the editor, with a
 submenu.
 
 ## Building
@@ -234,6 +235,15 @@ Pro Tools (AAX, Pro Tools Developer):
   `disable-handles = true`, the processing plugin does the same; with handles, its clip starts at the selection.
 - Scrub: the panel shows scrubbing while the Scrubber drags across the track and while shuttling, and not while
   playing or stopped.
+- Selection: the panel's selection is the Edit window's start and end in samples, both the same for a cursor, and
+  follows it while stopped and while playing.
+- Click and record button: the panel says the click is on and off as the Transport window's metronome button is, and the
+  record button "none" until the transport first changed, then on while the transport's record button is lit, before it
+  records as well, and off for a track's own record button alone.
+- Feet and frames: with the Session Setup window's feet and frames at each of its rates and a start other than 0, the
+  panel shows that rate and that start.
+- Bar number: while playing, the panel's bar number is one less than the bar the main counter shows, across a change of
+  the meter too.
 - Measure: turned on, the insert's latency in the track's delay compensation grows by 32 samples.
 - First latency: insert the Look ahead example; the track's delay compensation shows its latency, 960 samples at 48 kHz,
   as the insert appears, and as a session saved with it opens. An AudioSuite Render of the example lines up with the
@@ -297,6 +307,12 @@ REAPER (VST3 and CLAP):
 - Gain reduction: with the gain at -6 dB, the track's meter shows 6 dB of gain reduction in VST3 and CLAP, and
   none bypassed.
 - CLAP: the processing restarts cleanly after REAPER lets a quiet plugin sleep.
+
+Bitwig Studio (CLAP) and REAPER (VST3 and CLAP):
+
+- Timeline: while playing, the panel's seconds are the host's own clock; the steady position goes on as a loop wraps,
+  where the position goes back. In CLAP the bar number is one less than the bar the host shows, and the loop in seconds
+  is the host's.
 
 Cubase (VST3):
 

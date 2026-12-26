@@ -82,7 +82,8 @@ What the formats and hosts leave out:
 - Meters: a plugin's gain reduction (`Plugin::GAIN_REDUCTION_METER`) shows in Pro Tools, in the VST3 hosts that read
   PreSonus' `IGainReductionInfo` and in the CLAP hosts that read the draft `gain-adjustment-metering`; no AU host shows
   it, and Pro Tools alone shows the plugin's other meters (`Plugin::METERS`).
-- Transport and track: no format tells a plugin whether its track is armed to record or monitors its input, or that the
+- Transport and track: no format tells a plugin whether its track is armed to record or monitors its input (AAX tells of
+  the transport's own record button alone), or that the
   host plays at half speed. VST3 and Audio Unit do not tell that the host scrubs. AAX tells the track's name but no
   identifier, place or slot (`Track`); only VST3 tells those, and an AU host tells the name alone. Each format tells the
   host (`Host`) in its own form, and an AU host may not tell it at all.
@@ -233,6 +234,10 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   its settings tells the host from any thread, and the session shows unsaved changes. A plugin can rename its parameters
   as it runs, as for macros the user assigns, and change the texts of their values, and the host reads the new ones. A
   processor that could not process a block says so, and the host gets an error.
+- **The transport.** Each block has what the host says of its timeline: whether it plays, records or loops, the tempo, the
+  time signature, the position in samples, seconds, quarter notes and bars, and, from the formats that have them, the
+  timecode, the film count, the selection, the click and a count of samples that a loop does not turn back
+  ([`Transport`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Transport.html) says which).
 - **The track.** The plugin hears of the track the host has it on: its name, its colour where the host gives it, and in
   CLAP whether it is a return track, a bus or the master.
 - **Presets and state.** Factory presets reach hosts the way each format lists them: VST3's program list, CLAP's preset
