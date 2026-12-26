@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use plugframe::{Param, Plugin};
+use plugframe::{Layout, Param, Plugin};
 use plugframe_probe::{
     ECHO, LOOKAHEAD, LOOKAHEAD_SAMPLES, LOW_LATENCY, Probe, SEEN_MARK, SeenRecord, echo_samples,
     seen_in,
@@ -54,6 +54,13 @@ const ELEMENT_NAME: u32 = 30;
 const LATENCY: u32 = 12;
 const TAIL_TIME: u32 = 20;
 const IMMEDIATE: u32 = 1;
+const STREAM_FORMAT: u32 = 8;
+const CHANNEL_LAYOUT: u32 = 19;
+const SUPPORTED_LAYOUT_TAGS: u32 = 32;
+/// `kAudioChannelLayoutTag_UseChannelDescriptions`.
+const USE_DESCRIPTIONS: u32 = 0;
+/// `kAudioChannelLayoutTag_UseChannelBitmap`.
+const USE_BITMAP: u32 = 1 << 16;
 
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
@@ -732,6 +739,144 @@ fn the_host_s_identifier_reaches_the_plugin_as_its_bundle_identifier_and_dotted_
 /// The sample rate an AU starts at.
 const SAMPLE_RATE: f64 = 44_100.0;
 
+/// An `AudioStreamBasicDescription`.
+#[repr(C)]
+struct StreamFormat {
+    sample_rate: f64,
+    format: u32,
+    flags: u32,
+    bytes_per_packet: u32,
+    frames_per_packet: u32,
+    bytes_per_frame: u32,
+    channels: u32,
+    bits_per_channel: u32,
+    reserved: u32,
+}
+
+/// Sets `property` of the element of `scope` of `unit` to `value`; the status AudioToolbox returns.
+fn set<T>(unit: &Unit, property: u32, scope: u32, element: u32, value: &[T]) -> OsStatus {
+    // SAFETY: the unit is alive; the value is of the size given and outlives the call.
+    unsafe {
+        AudioUnitSetProperty(
+            unit.raw(),
+            property,
+            scope,
+            element,
+            value.as_ptr().cast(),
+            size_of_val(value) as u32,
+        )
+    }
+}
+
+/// The words of `property` of the element 0 of `scope` of `unit`, up to 64.
+fn words(unit: &Unit, property: u32, scope: u32) -> Vec<u32> {
+    let mut words = vec![0u32; 64];
+    let mut size = size_of_val(&words[..]) as u32;
+    // SAFETY: the unit is alive; the words are of the size given.
+    let status = unsafe {
+        AudioUnitGetProperty(
+            unit.raw(),
+            property,
+            scope,
+            0,
+            words.as_mut_ptr().cast(),
+            &raw mut size,
+        )
+    };
+    assert_eq!(status, 0, "the AU gives property {property}");
+    words.truncate(size as usize / size_of::<u32>());
+    words
+}
+
+/// The main input, the main output and the key, by scope and element.
+const MAIN: [(u32, u32); 2] = [(INPUT_SCOPE, 0), (OUTPUT_SCOPE, 0)];
+const KEY_ELEMENT: (u32, u32) = (INPUT_SCOPE, 1);
+
+/// An uninitialized instance of the probe's AU, `elements` of it of `channels` channels.
+fn of_channels(component: Component, channels: u32, elements: &[(u32, u32)]) -> Unit {
+    let unit = Unit::open(component);
+    for &(scope, element) in elements {
+        let format = StreamFormat {
+            sample_rate: SAMPLE_RATE,
+            format: u32::from_be_bytes(*b"lpcm"),
+            // Float, packed, each channel in a buffer of its own.
+            flags: 1 | 8 | 32,
+            bytes_per_packet: 4,
+            frames_per_packet: 1,
+            bytes_per_frame: 4,
+            channels,
+            bits_per_channel: 32,
+            reserved: 0,
+        };
+        let status = set(&unit, STREAM_FORMAT, scope, element, &[format]);
+        assert_eq!(status, 0, "the AU takes {channels} channels");
+    }
+    unit
+}
+
+/// The main and the key layout the probe's processor has once `unit` is initialized.
+fn initialized_layouts(unit: &Unit) -> (Option<Layout>, Option<Layout>) {
+    // SAFETY: the unit is alive.
+    let status = unsafe { AudioUnitInitialize(unit.raw()) };
+    assert_eq!(status, 0, "the AU initializes");
+    let seen = seen(unit);
+    (seen.layout, seen.key)
+}
+
+fn a_layout_without_a_tag_is_the_one_whose_speakers_the_host_describes(component: Component) {
+    // An `AudioChannelLayout`'s words: its tag, its bitmap, how many descriptions it has, and each one's label, flags
+    // and three coordinates.
+    let described = |labels: [u32; 9]| {
+        let mut layout = vec![USE_DESCRIPTIONS, 0, labels.len() as u32];
+        layout.extend(labels.iter().flat_map(|&label| [label, 0, 0, 0, 0]));
+        layout
+    };
+    let cases = [
+        // L R C Ls Rs (the sides) Rls Rrs Ltm Rtm
+        (
+            described([1, 2, 3, 5, 6, 33, 34, 49, 51]),
+            Layout::Surround702,
+        ),
+        // L R C Ls Rs Vhl Vhr Ltr Rtr
+        (
+            described([1, 2, 3, 5, 6, 13, 15, 52, 54]),
+            Layout::Surround504,
+        ),
+        // The same as a bitmap.
+        (
+            vec![USE_BITMAP, 0b111 | 0b11 << 4 | 0b101 << 12 | 0b101 << 24, 0],
+            Layout::Surround504,
+        ),
+    ];
+    for (words_of_layout, layout) in cases {
+        let unit = of_channels(component, 9, &MAIN);
+        for (scope, element) in MAIN {
+            assert!(words(&unit, SUPPORTED_LAYOUT_TAGS, scope).contains(&USE_DESCRIPTIONS));
+            let status = set(&unit, CHANNEL_LAYOUT, scope, element, &words_of_layout);
+            assert_eq!(status, 0, "the AU takes {layout:?}");
+            assert_eq!(words(&unit, CHANNEL_LAYOUT, scope), words_of_layout);
+        }
+        assert_eq!(initialized_layouts(&unit).0, Some(layout));
+    }
+    // Nine channels the probe has no layout for: second-order ambisonics by its tag, and nine of one label.
+    let unit = of_channels(component, 9, &MAIN);
+    for refused in [vec![190 << 16 | 9, 0, 0], described([1; 9])] {
+        assert_ne!(set(&unit, CHANNEL_LAYOUT, OUTPUT_SCOPE, 0, &refused), 0);
+    }
+}
+
+fn channels_alone_are_the_first_layout_of_as_many_the_plugin_lists(component: Component) {
+    let first = |channels| {
+        let mut layouts = Probe::LAYOUTS.iter().copied();
+        layouts.find(|layout| layout.channels() == channels)
+    };
+    for channels in [7, 9, 13] {
+        let unit = of_channels(component, channels, &[MAIN[0], MAIN[1], KEY_ELEMENT]);
+        let expected = first(channels as usize);
+        assert_eq!(initialized_layouts(&unit), (expected, expected));
+    }
+}
+
 fn a_changed_tail_is_told_on_the_main_thread(component: Component) {
     let unit = listened(component);
     let echo = &Probe::PARAMETERS[ECHO.index()];
@@ -910,6 +1055,14 @@ const TESTS: &[Test] = &[
     (
         "a_state_s_element_names_keyed_other_than_by_text_are_left_out",
         a_state_s_element_names_keyed_other_than_by_text_are_left_out,
+    ),
+    (
+        "a_layout_without_a_tag_is_the_one_whose_speakers_the_host_describes",
+        a_layout_without_a_tag_is_the_one_whose_speakers_the_host_describes,
+    ),
+    (
+        "channels_alone_are_the_first_layout_of_as_many_the_plugin_lists",
+        channels_alone_are_the_first_layout_of_as_many_the_plugin_lists,
     ),
     (
         "a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread",

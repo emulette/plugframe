@@ -196,16 +196,21 @@ void AddLayout(std::vector<uint32_t>& layouts, uint32_t layout)
 		layouts.push_back(layout);
 }
 
-/// The channel layout tags an AU offers for layouts.
+/// The channel layout tags an AU offers for layouts, that of a layout given by its channels' descriptions last where one
+/// of them has no tag of its own.
 std::vector<AudioChannelLayoutTag> Tags(const std::vector<uint32_t>& layouts)
 {
 	std::vector<AudioChannelLayoutTag> tags;
+	bool described = false;
 	for (const uint32_t layout : layouts)
 	{
 		std::vector<uint32_t> each(plugframe_au_tags(layout, nullptr, 0));
 		plugframe_au_tags(layout, each.data(), static_cast<uint32_t>(each.size()));
 		tags.insert(tags.end(), each.begin(), each.end());
+		described = described || each.empty();
 	}
+	if (described)
+		tags.push_back(kAudioChannelLayoutTag_UseChannelDescriptions);
 	return tags;
 }
 
@@ -229,24 +234,35 @@ void TellSetUpLatency(ausdk::AUBase& unit, std::atomic<bool>& toTell)
 		toTell.store(true, std::memory_order_release);
 }
 
-/// The labels of the channels of the layout tag names, in its order, as the system gives them; none where it gives
-/// none. An element's layout always has a tag: the SDK sets only the tags the element offers.
-std::vector<uint32_t> Labels(AudioChannelLayoutTag tag)
+/// The labels of the channels layout describes, in its order.
+std::vector<uint32_t> DescribedLabels(const AudioChannelLayout& layout)
 {
+	std::vector<uint32_t> labels;
+	for (UInt32 channel = 0; channel < layout.mNumberChannelDescriptions; channel++)
+		labels.push_back(layout.mChannelDescriptions[channel].mChannelLabel);
+	return labels;
+}
+
+/// The labels of the channels of layout, in its order: those it describes, or, of a tag or a bitmap, as the system
+/// gives them; none where it gives none.
+std::vector<uint32_t> Labels(const AudioChannelLayout& layout)
+{
+	if (layout.mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelDescriptions)
+		return DescribedLabels(layout);
+	const bool bitmap = layout.mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelBitmap;
+	const AudioFormatPropertyID property =
+		bitmap ? kAudioFormatProperty_ChannelLayoutForBitmap : kAudioFormatProperty_ChannelLayoutForTag;
+	// A tag and a bitmap are each a UInt32.
+	const UInt32 name = bitmap ? static_cast<UInt32>(layout.mChannelBitmap) : layout.mChannelLayoutTag;
 	UInt32 size = 0;
-	if (AudioFormatGetPropertyInfo(kAudioFormatProperty_ChannelLayoutForTag, sizeof(tag), &tag, &size) != noErr ||
+	if (AudioFormatGetPropertyInfo(property, sizeof(name), &name, &size) != noErr ||
 	    size < offsetof(AudioChannelLayout, mChannelDescriptions))
 		return {};
 	// Whole layouts, as the SDK holds a variable-length one, for its alignment.
 	std::vector<AudioChannelLayout> expanded((size + sizeof(AudioChannelLayout) - 1) / sizeof(AudioChannelLayout));
-	if (AudioFormatGetProperty(kAudioFormatProperty_ChannelLayoutForTag, sizeof(tag), &tag, &size, expanded.data()) !=
-	    noErr)
+	if (AudioFormatGetProperty(property, sizeof(name), &name, &size, expanded.data()) != noErr)
 		return {};
-	const AudioChannelLayout& described = expanded.front();
-	std::vector<uint32_t> labels;
-	for (UInt32 channel = 0; channel < described.mNumberChannelDescriptions; channel++)
-		labels.push_back(described.mChannelDescriptions[channel].mChannelLabel);
-	return labels;
+	return DescribedLabels(expanded.front());
 }
 
 /// An element's layout, and for each of its channels in plugframe's order, the element's channel it is.
@@ -263,19 +279,28 @@ struct PF_ElementLayout
 	}
 };
 
-/// How the host set an element: the layout its channel layout tag's labels are, where it set a tag, and its channels.
+/// The layout whose channels layout's labels are, and their order; a layout of none for labels of no layout.
+PF_ElementLayout Labelled(const AudioChannelLayout& layout)
+{
+	const std::vector<uint32_t> labels = Labels(layout);
+	PF_ElementLayout found;
+	found.layout = plugframe_au_layout(labels.data(), static_cast<uint32_t>(labels.size()), found.order.data());
+	return found;
+}
+
+/// How the host set an element: the layout its channels' labels are, where it set a channel layout, and its channels.
 struct PF_Element
 {
-	bool tagged{ false };
-	PF_ElementLayout tag;
+	bool labelled{ false };
+	PF_ElementLayout named;
 	UInt32 channels{ 0 };
 
-	/// The element as layout, and its channels' order, where it matches it: its tag's, or, where the host set none, one
-	/// of as many channels, in plugframe's order. A layout of none where it does not.
+	/// The element as layout, and its channels' order, where it matches it: its labels', or, where the host set no
+	/// channel layout, one of as many channels, in plugframe's order. A layout of none where it does not.
 	[[nodiscard]] PF_ElementLayout As(uint32_t layout) const
 	{
-		if (tagged)
-			return tag.layout == layout ? tag : PF_ElementLayout{};
+		if (labelled)
+			return named.layout == layout ? named : PF_ElementLayout{};
 		PF_ElementLayout found;
 		if (layout == PF_LAYOUT_NONE || plugframe_layout_channels(layout) != channels)
 			return found;
@@ -350,13 +375,11 @@ public:
 		ausdk::ThrowExceptionIf(mPlugin == nullptr, kAudioUnitErr_FailedInitialization);
 		mSendsMIDI = (plugframe_shape() & PF_SHAPE_MIDI_OUTPUT) != 0;
 		mTakesMIDI = (plugframe_shape() & PF_SHAPE_MIDI_INPUT) != 0;
-		std::vector<uint32_t> inputs;
-		std::vector<uint32_t> outputs;
 		mKeyLayouts = { PF_LAYOUT_MONO, PF_LAYOUT_STEREO };
 		for (const PF_Pair& pair : mPairs)
 		{
-			AddLayout(inputs, pair.input);
-			AddLayout(outputs, pair.output);
+			AddLayout(mInputLayouts, pair.input);
+			AddLayout(mOutputLayouts, pair.output);
 			AddLayout(mKeyLayouts, pair.input);
 			AddLayout(mKeyLayouts, pair.output);
 		}
@@ -386,9 +409,6 @@ public:
 		}
 		mInitializeInfo = mChannelInfo;
 		mInitializeInfo.push_back(AUChannelInfo{ -1, -1 });
-		mInputTags = Tags(inputs);
-		mOutputTags = Tags(outputs);
-		mKeyTags = Tags(mKeyLayouts);
 		if (mSendsMIDI)
 			mPackets.assign(cPF_PacketListWords, 0);
 		const UInt32 count = plugframe_parameter_count(mPlugin);
@@ -549,15 +569,24 @@ public:
 	/// mono, stereo and those of the pairs, and an auxiliary one its layout's.
 	std::vector<AudioChannelLayoutTag> GetChannelLayoutTags(AudioUnitScope inScope, AudioUnitElement inElement) override
 	{
-		if (const uint32_t aux = AuxLayout(inScope, inElement); aux != PF_LAYOUT_NONE)
-			return Tags({ aux });
-		if (mSidechain && inScope == kAudioUnitScope_Input && inElement == cPF_KeyElement)
-			return mKeyTags;
-		if (cPF_Effect && inScope == kAudioUnitScope_Input && inElement == 0)
-			return mInputTags;
-		if (cPF_Audio && inScope == kAudioUnitScope_Output && inElement == 0)
-			return mOutputTags;
-		return Base::GetChannelLayoutTags(inScope, inElement);
+		const std::vector<uint32_t> layouts = Layouts(inScope, inElement);
+		return layouts.empty() ? Base::GetChannelLayoutTags(inScope, inElement) : Tags(layouts);
+	}
+
+	/// The SDK takes any layout of as many channels for an element that takes one by its descriptions: of those whose tag
+	/// the element does not offer, it takes the ones whose labels are a layout's of its own.
+	OSStatus SetAudioChannelLayout(AudioUnitScope scope, AudioUnitElement element,
+	                               const AudioChannelLayout* inLayout) override
+	{
+		const std::vector<uint32_t> layouts = Layouts(scope, element);
+		const std::vector<AudioChannelLayoutTag> tags = Tags(layouts);
+		const AudioChannelLayoutTag tag = inLayout->mChannelLayoutTag;
+		const bool offered = tag != kAudioChannelLayoutTag_UseChannelDescriptions &&
+		                     std::find(tags.begin(), tags.end(), tag) != tags.end();
+		if (!layouts.empty() && !offered &&
+		    std::find(layouts.begin(), layouts.end(), Labelled(*inLayout).layout) == layouts.end())
+			return kAudioUnitErr_InvalidPropertyValue;
+		return Base::SetAudioChannelLayout(scope, element, inLayout);
 	}
 
 	bool StreamFormatWritable(AudioUnitScope /*scope*/, AudioUnitElement /*element*/) override
@@ -1186,6 +1215,21 @@ protected:
 		return (layout == PF_LAYOUT_STEREO && channels == 1) || (layout == PF_LAYOUT_MONO && channels == 2);
 	}
 
+	/// The layouts the element takes, the main ones those of their side of the plugin's pairs, in the pairs' order; none
+	/// for an element whose channels are no audio of the plugin's.
+	[[nodiscard]] std::vector<uint32_t> Layouts(AudioUnitScope scope, AudioUnitElement element) const
+	{
+		if (const uint32_t aux = AuxLayout(scope, element); aux != PF_LAYOUT_NONE)
+			return { aux };
+		if (mSidechain && scope == kAudioUnitScope_Input && element == cPF_KeyElement)
+			return mKeyLayouts;
+		if (cPF_Effect && scope == kAudioUnitScope_Input && element == 0)
+			return mInputLayouts;
+		if (cPF_Audio && scope == kAudioUnitScope_Output && element == 0)
+			return mOutputLayouts;
+		return {};
+	}
+
 	/// The layout of the auxiliary element of scope; none for an element that is not an auxiliary one.
 	[[nodiscard]] uint32_t AuxLayout(AudioUnitScope scope, AudioUnitElement element) const
 	{
@@ -1470,15 +1514,14 @@ protected:
 	const std::vector<uint32_t> mAuxOutputLayouts;
 	/// The layouts the key's element takes: mono, stereo and those of the pairs.
 	std::vector<uint32_t> mKeyLayouts;
-	/// The channels of input element 0 and of the output with which the unit initializes, and the tags of the layouts
-	/// each element takes.
+	/// The channels of input element 0 and of the output with which the unit initializes.
 	std::vector<AUChannelInfo> mChannelInfo;
 	/// mChannelInfo, and as many channels in as out, for the effect base while it initializes the unit.
 	std::vector<AUChannelInfo> mInitializeInfo;
 	bool mInitializing{ false };
-	std::vector<AudioChannelLayoutTag> mInputTags;
-	std::vector<AudioChannelLayoutTag> mOutputTags;
-	std::vector<AudioChannelLayoutTag> mKeyTags;
+	/// The layouts the main input's element and the main output's take: those of their side of the pairs, in their order.
+	std::vector<uint32_t> mInputLayouts;
+	std::vector<uint32_t> mOutputLayouts;
 	/// The layouts processing is set up in, of the input and the output, and their channels, none for none. Where each
 	/// channel has a processor of its own, the layouts are none, and the channels in the elements' order.
 	PF_ElementLayout mInputLayout;
@@ -1493,7 +1536,7 @@ private:
 	{
 		return cPF_Effect && plugframe_processor_per_channel() && input.channels == output.channels &&
 		       input.channels >= 2 && input.channels <= cPF_MaxChannels &&
-		       !(input.tagged && output.tagged && !input.tag.Same(output.tag));
+		       !(input.labelled && output.labelled && !input.named.Same(output.named));
 	}
 
 	/// Sets processing up in the first of the plugin's pairs the elements match, or where they match none and it may,
@@ -1605,10 +1648,8 @@ private:
 		found.channels = io.GetStreamFormat().mChannelsPerFrame;
 		if (io.ChannelLayout().IsValid())
 		{
-			const std::vector<uint32_t> labels = Labels(io.ChannelLayout().Tag());
-			found.tagged = true;
-			found.tag.layout =
-				plugframe_au_layout(labels.data(), static_cast<uint32_t>(labels.size()), found.tag.order.data());
+			found.labelled = true;
+			found.named = Labelled(io.ChannelLayout().Layout());
 		}
 		return found;
 	}

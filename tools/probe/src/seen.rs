@@ -138,6 +138,10 @@ pub struct SeenRecord {
     pub key_channels: Option<u32>,
     /// The last block's steady position.
     pub steady_position: Option<i64>,
+    /// The main layout the processor was made with; `None` before one was.
+    pub layout: Option<Layout>,
+    /// The key's layout the processor was made with; `None` before one was.
+    pub key: Option<Layout>,
     /// The kind of the last state taken back; `None` before one was, and for a project's, which the record leaves out.
     pub restored: Option<StateKind>,
 }
@@ -271,6 +275,7 @@ impl SeenRecord {
         };
         let key_channels = u32::from_le_bytes(reader.array()?);
         let steady_position = i64::from_le_bytes(reader.array()?);
+        let (layout, key) = (reader.byte()?, reader.byte()?);
         let restored = reader.byte().and_then(kind_of);
         Some(Self {
             mode,
@@ -282,6 +287,8 @@ impl SeenRecord {
             host,
             key_channels: (key_channels > 0).then_some(key_channels),
             steady_position: (steady_position != NO_POSITION).then_some(steady_position),
+            layout: loaded(layout),
+            key: loaded(key),
             restored,
         })
     }
@@ -512,12 +519,12 @@ impl Seen {
 
     /// The main layout the processor was made with; `None` before one was.
     pub fn layout(&self) -> Option<Layout> {
-        loaded(&self.layout)
+        loaded(self.layout.load(Ordering::Relaxed))
     }
 
     /// The key's layout the processor was made with; `None` for a plugin without a key, or before one was made.
     pub fn key(&self) -> Option<Layout> {
-        loaded(&self.key)
+        loaded(self.key.load(Ordering::Relaxed))
     }
 
     /// Notes, on the main thread, the track the host told.
@@ -565,9 +572,10 @@ impl Seen {
     /// `TEXT_BYTES_MAX` bytes kept), 0 for no colour or 1 and its four bytes, and its kind, as `track_kind_byte` gives
     /// it, then whether the processor was made for an offline edit (1) or not (0), then 0 for no host, or 1 and the
     /// host's name and version, as the track's name, then the key's channels (0 for none), four bytes, then the last
-    /// block's steady position (`i64::MIN` for none), then, once a state other than a project's was taken back, its
-    /// kind, as `kind_byte` gives it: a project's is left out, so that a project taken back saves the bytes it was.
-    /// Numbers are little-endian.
+    /// block's steady position (`i64::MIN` for none), then the main and the key layout the processor was made with, a
+    /// byte each, as `stored` gives them, then, once a state other than a project's was taken back, its kind, as
+    /// `kind_byte` gives it: a project's is left out, so that a project taken back saves the bytes it was. Numbers are
+    /// little-endian.
     pub fn record(&self) -> Vec<u8> {
         let mut bytes = vec![
             self.mode.load(Ordering::Relaxed),
@@ -602,6 +610,7 @@ impl Seen {
         bytes.extend_from_slice(&self.key_channels().unwrap_or(0).to_le_bytes());
         let steady_position = self.steady_position.load().unwrap_or(NO_POSITION);
         bytes.extend_from_slice(&steady_position.to_le_bytes());
+        bytes.extend([&self.layout, &self.key].map(|layout| layout.load(Ordering::Relaxed)));
         if let Some(kind) = self
             .last_restored()
             .filter(|&kind| kind != StateKind::Project)
@@ -630,8 +639,7 @@ fn stored(layout: Option<Layout>) -> u8 {
         .map_or(0, |index| index as u8 + 1)
 }
 
-/// The layout `stored` gave `value`.
-fn loaded(value: &AtomicU8) -> Option<Layout> {
-    let value = value.load(Ordering::Relaxed);
-    (value > 0).then(|| LAYOUTS[usize::from(value) - 1])
+/// The layout `stored` gave `value`; `None` for a value it gives none.
+fn loaded(value: u8) -> Option<Layout> {
+    LAYOUTS.get(usize::from(value).checked_sub(1)?).copied()
 }

@@ -161,6 +161,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// not choose one gets stereo where they have it, or else the first, unless `DEFAULT_BUSES` names another. A plugin
     /// that lists none, or one twice, does not build. A plugin that lists `BUSES` takes those pairs instead, and its
     /// `LAYOUTS` are not read.
+    ///
+    /// The order counts for an AU host that tells how many channels it has and not in which layout: of the layouts of as
+    /// many, it gets the first listed, for the key too. So list the likelier first, as 7.0 before 7.0 SDDS.
     const LAYOUTS: &'static [Layout] = &[Layout::Mono, Layout::Stereo];
     /// The factory presets, which the editor can apply and VST3, CLAP and AU hosts list; none by default. A preset's
     /// id, which hosts know it by, never changes. A preset naming a parameter id none of the parameters has, or that of
@@ -231,6 +234,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// the first whose output is stereo, or else the first, unless `DEFAULT_BUSES` names another. A plugin whose pairs
     /// mix having an input or an output with not, that lists one twice, that lists `Buses::NONE` otherwise, or that has
     /// a key input (`SIDECHAIN`) without audio, does not build.
+    ///
+    /// Of the pairs of as many channels in and out, an AU host that tells its channels and not their layout gets the
+    /// first listed, as with `LAYOUTS`.
     ///
     /// Bypassed, the output is the input delayed by the latency: a mono input in every channel of the output, and
     /// otherwise each input channel in the output's of its index, the output's channels past the input's silent and the
