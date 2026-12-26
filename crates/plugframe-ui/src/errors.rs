@@ -72,18 +72,18 @@ impl fmt::Display for NotDragged {
 impl std::error::Error for NotDragged {}
 
 /// The system did not start a drag of files, with what it says.
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 #[derive(Debug)]
 pub(crate) struct DragNotStarted<E>(pub(crate) E);
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 impl<E: fmt::Display> fmt::Display for DragNotStarted<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "the editor's files are not dragged out: {}", self.0)
     }
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 impl<E: fmt::Debug + fmt::Display> std::error::Error for DragNotStarted<E> {}
 
 /// The host did not resize its window to the editor's new size.

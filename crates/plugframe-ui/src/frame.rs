@@ -683,8 +683,10 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// own, as `plugframe::support_folder` gives, not to one that is emptied behind the drop. The target copies them.
     ///
     /// egui has the button's release as the drag starts, as the system keeps the rest of it. A window beside the editor
-    /// and a popup drag files out as the editor does. Esc ends the drag without a drop. On Windows a finger drags
-    /// nothing out, and a pen does where Windows makes a mouse's button of it. On Linux nothing is dragged out.
+    /// and a popup drag files out as the editor does. Esc ends the drag without a drop on macOS and Windows. On Windows
+    /// a finger drags nothing out, and a pen does where Windows makes a mouse's button of it. On Linux no key ends the
+    /// drag, which a drop on the editor does, and the files go to the windows of X11, not to a Wayland program's but
+    /// where the desktop passes them on.
     pub fn drag_files(&mut self, files: Vec<PathBuf>) {
         self.dragged_files = files;
     }

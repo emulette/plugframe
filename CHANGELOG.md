@@ -64,7 +64,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `HostNotifier::start_progress` has a VST3 host show the progress of a task that takes long, as of samples a plugin reads after a project opened, from any thread but the audio one, with or without an editor: a `Progress` of a `ProgressKind`, finished as it is dropped; `TestHost::progresses` gives a test those that run.
 - `EditorContext::hover` tells the host which parameter's control the pointer is on, for an editor of another toolkit than plugframe-ui, over `HostEdits::hovered`; a test's `RecordingHost` records it as `HostEdit::Hovered`.
 - plugframe-ui: `Frame::control_of_several` tells the host of a control that sets several parameters at once, as an XY pad: Pro Tools takes its own clicks on it for all of them. An editor of another toolkit offers it the mouse with `EditorContext::offer_mouse_on_several`, over `HostEdits::mouse_on_several`.
-- plugframe-ui: `Frame::drag_files` drags files out of the editor on macOS and Windows, as a MIDI or an audio file the plugin made, for the user to drop on a host's track or in a folder; a test takes them with `Frame::take_dragged_files`.
+- plugframe-ui: `Frame::drag_files` drags files out of the editor, as a MIDI or an audio file the plugin made, for the user to drop on a host's track or in a folder; a test takes them with `Frame::take_dragged_files`.
 
 ### Changed
 

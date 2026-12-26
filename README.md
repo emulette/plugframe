@@ -233,8 +233,8 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   fields take input methods such as Korean, and links open in the browser. The same editor also opens in an app window
   of its own. Pro Tools takes its own clicks on a control, a widget of the plugin's own and one of several parameters
   among them, and learns which one the pointer is on, as VST3 and CLAP hosts may. A plugin may ask a VST3 or CLAP host
-  to show its editor, and a VST3 host to turn on its key input or another bus. On macOS and Windows the user drags files
-  the plugin made out of the editor, onto a track or into a folder.
+  to show its editor, and a VST3 host to turn on its key input or another bus. The user drags files the plugin made out
+  of the editor, onto a track or into a folder.
 - **Parameters.** Typed handles (`Param<f64>`, `Param<bool>`, …) with linear, logarithmic and stepped ranges, tapers
   of the plugin's own with −∞ and a named end, choices, units and groups, one within another as `EQ/Low`. In VST3,
   CLAP and AU an automation change inside a block takes effect where it happens. A low-latency switch that VST3 hosts

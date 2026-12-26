@@ -225,7 +225,7 @@ fn path_of(uri: &str) -> Option<PathBuf> {
 }
 
 /// The `file` URI of `path`; none for one that is not absolute.
-fn uri_of(path: &Path) -> Option<String> {
+pub(super) fn uri_of(path: &Path) -> Option<String> {
     path.is_absolute().then(|| {
         format!(
             "file://{}",
