@@ -1898,6 +1898,7 @@ dependencies = [
  "plugframe-clap",
  "plugframe-glue",
  "plugframe-test-host",
+ "plugframe-ui",
  "plugframe-vst3",
 ]
 

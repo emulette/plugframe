@@ -20,6 +20,7 @@ fn editor(&self) -> Option<Box<dyn Editor>> {
   Shift, ⌘ or Ctrl held, sets the default on a double-click and turns with the wheel
 - a pad of two parameters, moved the same way
 - a level meter that falls between peaks and holds the last one
+- a piano's keyboard that gives the notes played on it and shows those that sound
 - the same fine drags and wheel for a knob the plugin draws itself
 - zoom, and resizing by the edges within limits
 - the system's menus and file dialogs, and windows and popups beside the editor

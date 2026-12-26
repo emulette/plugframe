@@ -82,6 +82,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: `Frame::drag` and `Frame::wheel` give a knob a plugin draws itself the movement the slider has: a drag's, a tenth with Shift, ⌘ or Ctrl held, with the pointer held in its place, and the wheel's in notches; `Frame::with_wheel` gives a detached frame a turn of the wheel.
 - plugframe-ui: `widgets::xy_pad` sets two parameters at once by a dot on a pad, with the slider's fine drags, double-click and wheel, told to the host as one control of both.
 - plugframe-ui: `widgets::LevelMeter` shows a level in dBFS as a bar, standing or lying, that rises at once and falls evenly, with a line that holds the last peak, and asks for frames only while it moves.
+- plugframe-ui: `widgets::Keyboard` is a piano's keyboard that gives the keys played on it with the pointer (`KeyPlayed`), with their velocity, and shows the notes that sound.
 
 ### Changed
 

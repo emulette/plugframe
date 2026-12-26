@@ -1,15 +1,15 @@
 //! egui widgets bound to one of the plugin's parameters, which reach the host as edits: a drag is one edit from `begin`
-//! to `end`, and a click, a key, a turn of the wheel or typed text is an edit of its own. A slider shows the parameter's
-//! name and its value as the host shows it, with its unit, moves along the parameter's taper, as the host's control does,
-//! and takes typed text as the parameter reads it.
+//! to `end`, and a click, a key, a turn of the wheel or typed text is an edit of its own. A slider shows the
+//! parameter's name and its value as the host shows it, with its unit, moves along the parameter's taper, as the host's
+//! control does, and takes typed text as the parameter reads it.
 //!
 //! A slider goes to the pointer as it is pressed and follows it. With Shift held, or ⌘, on Windows and Linux Ctrl, it
 //! moves by a tenth of the pointer's movement from where it is, the pointer held in its place meanwhile
 //! (`Frame::lock_pointer`), and goes on from there at full speed once the key is let go. A double-click sets the
-//! parameter's default. A notch of the wheel over it moves it by a hundredth of its range, a thousandth with one of those
-//! keys held, or by a step of a parameter that has steps or an interval, up and right being more; in a `ScrollArea` the
-//! wheel scrolls the area instead. An editor that wants egui's own slider has `egui::Slider` with the edits of
-//! `EditorContext`, and one that draws a knob has `Frame::drag` and `Frame::wheel`.
+//! parameter's default. A notch of the wheel over it moves it by a hundredth of its range, a thousandth with one of
+//! those keys held, or by a step of a parameter that has steps or an interval, up and right being more; in a
+//! `ScrollArea` the wheel scrolls the area instead. An editor that wants egui's own slider has `egui::Slider` with the
+//! edits of `EditorContext`, and one that draws a knob has `Frame::drag` and `Frame::wheel`.
 //!
 //! `xy_pad` sets two parameters at once, moved as a slider is.
 //!
@@ -18,8 +18,9 @@
 //! `presets` is bound to the plugin's factory presets instead. Each parameter's widget is told to the host as the
 //! parameter's control (`Frame::control`).
 //!
-//! Bound to no parameter, `LevelMeter` shows a level it is given.
+//! Bound to no parameter, `LevelMeter` shows a level it is given, and `Keyboard` gives the notes played on it.
 
+mod keyboard;
 mod level_meter;
 mod xy_pad;
 
@@ -32,6 +33,7 @@ use plugframe::{EditorContext, Param, Parameter, Preset};
 use crate::frame::{self, Frame};
 use crate::menu::Item;
 
+pub use keyboard::{KeyPlayed, Keyboard, KeyboardResponse};
 pub use level_meter::LevelMeter;
 pub use xy_pad::xy_pad;
 
@@ -218,8 +220,8 @@ impl Grip {
     }
 }
 
-/// The part of the slider drawn at `slider` in the frame before that the pointer drags, or let go of in this frame, if it
-/// is the rail, which is where the slider starts and not its number; with whether the drag starts in this frame, and
+/// The part of the slider drawn at `slider` in the frame before that the pointer drags, or let go of in this frame, if
+/// it is the rail, which is where the slider starts and not its number; with whether the drag starts in this frame, and
 /// whether it stops.
 fn dragged_rail(ui: &Ui, slider: Rect) -> Option<[bool; 2]> {
     let egui = ui.ctx();
@@ -328,8 +330,8 @@ fn along_taper<S: 'static>(ui: &mut Ui, frame: &Frame<'_, S>, index: usize) -> R
     response
 }
 
-/// Sets the parameter at `index` to `normalized` as an edit of its own, if that is another value than it has; whether it
-/// is.
+/// Sets the parameter at `index` to `normalized` as an edit of its own, if that is another value than it has; whether
+/// it is.
 fn edit_if_new(context: &EditorContext, index: usize, normalized: f64) -> bool {
     let is_new = context.parameter(index).is_some_and(|parameter| {
         parameter.normalized(parameter.plain(normalized)) != context.normalized(index)
@@ -342,8 +344,8 @@ fn edit_if_new(context: &EditorContext, index: usize, normalized: f64) -> bool {
     is_new
 }
 
-/// Where `notches` of the wheel move `parameter` from `normalized`: a share of the range each, times `slowed`, or a step or
-/// an interval for each whole one, `parts` keeping what is left of the others.
+/// Where `notches` of the wheel move `parameter` from `normalized`: a share of the range each, times `slowed`, or a
+/// step or an interval for each whole one, `parts` keeping what is left of the others.
 fn turned(
     parameter: &Parameter,
     normalized: f64,

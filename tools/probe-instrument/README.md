@@ -16,10 +16,11 @@ an end, and controller 86, Quiet, sets the state's level to a quarter and tells 
 controllers, not parameters, so that a host that sets the parameters, whether it processes or not, reads the values it
 set. It plays three articulations of the orchestral ones MIDI 2.0 defines, and the nearest of them for any other: the
 core sound in two variations, the second at half the first's level, and a short one, 0.1 seconds long at 48 kHz. Its
-log, `~/Library/Logs/plugframe Probe Instrument/plugframe Probe Instrument.log` on macOS and in the folders [the probe's
-README](../probe/README.md) names elsewhere, says of the last note started whether the host gave it as played live and
-with which articulation, and which scale and which chord the host's track last gave as events, as a root, C 0, and a bit
-for each semitone above it.
+editor has the Gain, a keyboard of two octaves, whose notes start with the next block, and the names of the notes that
+sound, the host's and its own. Its log, `~/Library/Logs/plugframe Probe Instrument/plugframe Probe Instrument.log` on
+macOS and in the folders [the probe's README](../probe/README.md) names elsewhere, says of the last note started whether
+the host gave it as played live and with which articulation, and which scale and which chord the host's track last gave
+as events, as a root, C 0, and a bit for each semitone above it.
 
 ## Building
 
@@ -53,6 +54,11 @@ Every host:
   it as an edit: in its undo history, in the automation lane with the track in Touch or Latch.
 - Quiet: controller 86 sent to 127, the output falls to a quarter, and the host marks the project as changed and not
   saved.
+- Keyboard: in the editor a press on the keyboard plays its key, louder further down it, and a drag goes from key to
+  key, one note at a time; leaving the keyboard ends the note, as does closing the editor by the host's shortcut amid a
+  press. The keys of the notes a MIDI clip plays show as pressed while they sound, and Space still starts and stops the
+  host's transport after a key was clicked. A CLAP host that lets the silent probe sleep plays the keys only once it
+  wakes it.
 - Mark: with Mark on, save the project and open it again; the probe refuses its state, and the host opens the project
   all the same, with the probe at its defaults or a message that it could not restore it.
 

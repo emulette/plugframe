@@ -1,14 +1,14 @@
-//! plugframe's instrument probe: notes in, audio out, to check plugframe's instruments in hosts and in its bundle tests,
-//! not to learn from. It plays up to `VOICES` notes at once, or fewer as its Voices has it, which it tells the host, a
-//! new note past them taking the place of the oldest; notes of one key over each other end by their ids. Its
+//! plugframe's instrument probe: notes in, audio out, to check plugframe's instruments in hosts and in its bundle
+//! tests, not to learn from. It plays up to `VOICES` notes at once, or fewer as its Voices has it, which it tells the
+//! host, a new note past them taking the place of the oldest; notes of one key over each other end by their ids. Its
 //! Shape plays each note as a sine at the note's pitch, or as a level that tells a test which notes play: the note's
 //! velocity times its pitch's fraction `(key + tuning + 1) / 128`. Each note's volume and tuning expressions shape it,
 //! and its Gain all of it, from the frame a change comes at; a VST3 host lists the two and the probe's own, Note Gain,
 //! a note's own value of Gain. It reads MPE, in a zone the host's configuration message sets or its MPE turned on, a
-//! lower one of 15 members. It takes a key, which its Key set to Listen adds to the
-//! output, a mono key to every channel. Its state holds a level, which multiplies the output: the factory preset Soft
-//! halves it, through the bytes the preset keeps beside its values. A state saved while Mark is on is marked: the
-//! plugin refuses to take it back, before any of its parameters is set.
+//! lower one of 15 members. It takes a key, which its Key set to Listen adds to the output, a mono key to every
+//! channel. Its state holds a level, which multiplies the output: the factory preset Soft halves it, through the bytes
+//! the preset keeps beside its values. A state saved while Mark is on is marked: the plugin refuses to take it back,
+//! before any of its parameters is set.
 //!
 //! Two controllers stand for what changes an instrument outside its editor, as a remote control or the plugin's own
 //! work: turned on, `REMOTE_CONTROLLER` sets the Gain to `REMOTE_GAIN` as an edit the host is told of
@@ -21,10 +21,14 @@
 //! of the core sound, the second at `SECOND_LEVEL` of the first, and a short one, silent after `SHORT_FRAMES`. A note
 //! without a tag plays as the first.
 //!
+//! Its editor has a keyboard, whose notes start at the next block's first frame, and shows which notes sound.
+//!
 //! Its log says of the last note started whether the host gave it as played live (`Event::live`) and with which
 //! articulation, and which scale and which chord the host's track last gave as events.
 
+mod editor;
 mod errors;
+mod keys;
 
 use std::f64::consts::TAU;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -35,12 +39,14 @@ use plugframe::articulation::{Articulation, ArticulationClass, Articulations, St
 use plugframe::mpe::{Mpe, Zone};
 use plugframe::voices::VoiceAllocator;
 use plugframe::{
-    Automation, Block, Buses, Chord, Event, Expression, HostNotifier, Layout, Message, Note,
-    NoteExpressionLane, Notice, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
-    Preset, Processor, Range, Scale, Setup, StateKind, Worker, units,
+    Automation, Block, Buses, Chord, Editor, Event, Expression, HostNotifier, Layout, Message,
+    Note, NoteExpressionLane, Notice, Param, Parameter, ParameterEdits, Parameters, Plugin,
+    PluginError, Preset, Processor, Range, Scale, Setup, StateKind, Worker, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
+
+use keys::{Keys, Played};
 
 const PARAMETERS: [Parameter; 6] = [
     Parameter::new("shape", "Shape", Range::Choice(&["Sine", "Level"]), 0.0),
@@ -316,6 +322,8 @@ pub struct ProbeInstrument {
     marked: Arc<AtomicU32>,
     edits: OnceLock<ParameterEdits>,
     notifier: OnceLock<HostNotifier>,
+    /// What the editor's keyboard plays and shows.
+    keys: Arc<Keys>,
 }
 
 impl ProbeInstrument {
@@ -357,6 +365,7 @@ impl Plugin for ProbeInstrument {
             marked: Arc::default(),
             edits: OnceLock::new(),
             notifier: OnceLock::new(),
+            keys: Arc::default(),
         }
     }
 
@@ -407,8 +416,14 @@ impl Plugin for ProbeInstrument {
                 harmony,
             },
             marked: Arc::clone(&self.marked),
+            played: Played::new(self.keys.queue()),
+            keys: Arc::clone(&self.keys),
             _worker: worker,
         })
+    }
+
+    fn editor(&self) -> Option<Box<dyn Editor>> {
+        Some(Box::new(editor::editor(Arc::clone(&self.keys))))
     }
 
     fn voices(&self, parameters: &Parameters) -> u32 {
@@ -509,6 +524,9 @@ pub struct InstrumentProcessor {
     limit: i32,
     playing: Playing,
     marked: Arc<AtomicU32>,
+    /// The keys played on the editor's keyboard, and where it reads which notes sound.
+    played: Played,
+    keys: Arc<Keys>,
     /// Logs the last note, scale and chord, until the processor is dropped.
     _worker: Worker,
 }
@@ -653,6 +671,9 @@ impl Processor for InstrumentProcessor {
             .key()
             .filter(|_| block.value(KEY) == KEY_LISTEN)
             .unwrap_or_default();
+        let ends = block.starts_over() || !block.editor_open();
+        self.played
+            .take(ends, |message| self.playing.take(message, true));
         let events = block.events();
         let mut events = events.iter().peekable();
         let frames = block.frames();
@@ -674,12 +695,14 @@ impl Processor for InstrumentProcessor {
         for event in events {
             self.take(event);
         }
+        self.keys.show_notes(&self.playing.allocator);
     }
 
     /// Ends every note.
     fn reset(&mut self) {
         self.playing.allocator.clear();
         self.mpe.reset();
+        self.keys.show_notes(&self.playing.allocator);
     }
 }
 

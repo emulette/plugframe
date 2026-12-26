@@ -121,6 +121,7 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   Sizes are logical pixels, the layout points at the editor's zoom. egui's own `Ui::hyperlink` and `Context::open_url`
   open `http` and `https` addresses in the user's browser. What one gesture sets of several parameters at once goes in
   `EditorContext::together`.
+  An instrument's `widgets::Keyboard` gives the keys played on it, which go to the processor through a `ring::queue`.
   A knob the editor draws itself takes its movement from `Frame::drag` and `Frame::wheel`, as the `widgets` do.
   A widget the editor draws itself is told to the host as its parameter's control with `Frame::control`, for the host's
   menu of the parameter and for what it does with the one under the pointer; one of several parameters, as an XY pad,
