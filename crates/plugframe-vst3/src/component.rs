@@ -44,7 +44,7 @@ use vst3::{Class, ComPtr, ComRef, Interface};
 
 use crate::Vst3Plugin;
 use crate::enums;
-use crate::events::Incoming;
+use crate::events::{Incoming, Outgoing};
 use crate::midi;
 use crate::programs;
 use crate::replaced;
@@ -131,6 +131,9 @@ pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) apart: AtomicBool,
     /// What the audio thread keeps of the host's events between process calls, for a plugin that takes notes and MIDI.
     pub(crate) incoming: Mutex<Incoming>,
+    /// The notes the plugin sent that have not ended, for a plugin that sends notes and MIDI. They outlive a reset and
+    /// a processor handed over: plugframe ends them in the next block, under the ids kept here.
+    pub(crate) outgoing: Mutex<Outgoing>,
     /// The values of the MIDI controllers' parameters the host reads back, by their index in the block, as `f64` bits:
     /// each as the host last set it or as the processor last got it. For a plugin that takes notes and MIDI, which has
     /// them.
@@ -226,6 +229,7 @@ impl<P: Vst3Plugin> Component<P> {
             event_buses: EventBuses::default(),
             apart: AtomicBool::new(false),
             incoming: Mutex::new(Incoming::new(P::MIDI_INPUT)),
+            outgoing: Mutex::new(Outgoing::new(P::MIDI_OUTPUT)),
             controllers,
             editor: RefCell::new(None),
             notices: RefCell::new(None),
@@ -742,8 +746,13 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
             if state == 0 {
                 return kResultOk;
             }
-            // The notes the host gave ids and its controllers' values end with the processing they played in.
+            // The notes the host gave ids and its controllers' values end with the processing they played in, and so do
+            // the notes the plugin sent, which the processor made next knows nothing of and does not end.
             self.restart_incoming();
+            self.outgoing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .restart();
             // The buses stay as they are while processing is active.
             let buses = self.shared.instance.prepared().bus.buses;
             self.apart

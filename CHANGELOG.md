@@ -15,6 +15,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: `dialogs::trash` gives a `dialogs::TrashError`, which tells a user's no from a file the system did not move, where it gave a `String`; its `to_string()` gives that text.
 - `support_folder::path` gives an error of the kind `InvalidInput` for an entry or a name that leads out of the plugin's folder, as an absolute path or one with `..`, where it gave that path: join such a path yourself.
 - `MousePhase` may gain phases: a `match` on it needs a wildcard arm.
+- VST3: each note a plugin sends reaches the host under an id of the range VST3 leaves to plugins, and what the plugin sends of the note, and the note's end where plugframe ends it, under the same, whether the plugin gave the note an id or not, where the plugin's own id went out and could be that of a note of the host's; an expression, poly pressure or a note off without an id goes out for each note playing of its key.
 
 ### Fixed
 
@@ -24,6 +25,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: a changed latency reaches the processing while Pro Tools' delay compensation is off too, where the processor kept the earlier one.
 - AAX: an insert whose plugin has a latency at its defaults shows it to Pro Tools from the start, as the descriptions declare it at 48 kHz, where the host learned it only once the instance was made.
 - AAX on Windows: the editor opens in a window of its own size on a screen scaled past 100%, and follows the scale Pro Tools gives as its window moves to another screen, where the window was given the size at 100%.
+- VST3: a plugin gets the ids below 0 of the notes it takes, and the expressions of those notes, as after another plugin that sends notes, where the ids and the expressions were dropped.
 
 ## [0.3.9] - 2026-12-24
 

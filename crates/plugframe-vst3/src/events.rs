@@ -6,8 +6,15 @@
 //! VST3 names a note expression's note by its id alone: the notes the host gives ids are kept, as they start, with their
 //! channel and key, which plugframe's expressions carry. An expression of a note not kept is dropped. A note on's
 //! tuning follows it as the note's tuning expression, which names the note by its id too: a note without one plays
-//! untuned.
+//! untuned. Every id but -1 is one, negative ones too, as those another plugin gives the notes it sends.
+//!
+//! The notes the plugin sends go out under ids of VST3's range for plugins, which plugframe gives them as they start,
+//! whether the plugin gave them one or not: a plugin's own id could be the host's of another note. What the plugin
+//! sends of a note goes out under the same: with an id, of the note it sent under that id, key and channel, and without
+//! one of every note of the key and channel, an event for each. So the notes plugframe ends for the plugin, as after a
+//! reset, end under the ids they started under.
 
+use std::ops::RangeInclusive;
 use std::slice;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -20,6 +27,9 @@ use vst3::Steinberg::Vst::Event_::EventTypes_::{
     kDataEvent, kLegacyMIDICCOutEvent, kNoteExpressionValueEvent, kNoteOffEvent, kNoteOnEvent,
     kPolyPressureEvent,
 };
+use vst3::Steinberg::Vst::NoteIDUserRange_::{
+    kNoteIDUserRangeLowerBound, kNoteIDUserRangeUpperBound,
+};
 use vst3::Steinberg::Vst::{
     DataEvent, Event__type0, IEventList, IEventListTrait, IParameterChanges, LegacyMIDICCOutEvent,
     NoteExpressionValueEvent, NoteOffEvent, NoteOnEvent, PolyPressureEvent,
@@ -31,10 +41,17 @@ use crate::expressions::{self, expression_value, normalized};
 use crate::midi;
 use crate::parameters;
 
-/// The most notes with ids kept at once; past it, the note kept longest is forgotten. Chosen well past the notes a
-/// performance holds at once, all 128 keys of several channels, so that what is forgotten is a note whose end the host
-/// never sent; each takes 8 bytes, made room for from the processor's start so that the audio thread does not allocate.
+/// The most notes kept at once, the host's with ids and the plugin's each; past it, the note kept longest is forgotten.
+/// Chosen well past the notes a performance holds at once, all 128 keys of several channels, so that what is forgotten is
+/// a note whose end never came; each takes 8 bytes, or 16 of the plugin's, made room for from the processor's start so
+/// that the audio thread does not allocate.
 const KEPT_NOTES: usize = 1024;
+
+/// VST3's id of a note that has none.
+const NO_ID: i32 = -1;
+
+/// The ids VST3 leaves the notes a plugin sends, which a host gives none of its own: many more than `KEPT_NOTES`.
+const SENT_IDS: RangeInclusive<i32> = kNoteIDUserRangeLowerBound..=kNoteIDUserRangeUpperBound;
 
 /// What the processor's side keeps between the host's events: room for the controllers' events of a call, made before
 /// processing, the value each controller last gave the plugin, and the notes playing that the host gave ids.
@@ -230,7 +247,7 @@ impl Incoming {
                 ..
             } = unsafe { event.__field0.noteOn };
             let (channel, key) = channel_key(channel, pitch)?;
-            if noteId >= 0 {
+            if noteId != NO_ID {
                 self.keep(noteId, channel, key);
             }
             let note = with_id(Note::new(channel, key, velocity.clamp(0.0, 1.0)), noteId);
@@ -255,7 +272,7 @@ impl Incoming {
                 ..
             } = unsafe { event.__field0.noteOff };
             let (channel, key) = channel_key(channel, pitch)?;
-            if noteId >= 0 {
+            if noteId != NO_ID {
                 self.forget(noteId);
             }
             Message::NoteOff(with_id(
@@ -273,9 +290,9 @@ impl Incoming {
             let (channel, key) = channel_key(channel, pitch)?;
             let expression =
                 NoteExpression::new(channel, key, Expression::Pressure, pressure.clamp(0.0, 1.0));
-            Message::Expression(match u32::try_from(noteId) {
-                Ok(id) => expression.with_id(id),
-                Err(_) => expression,
+            Message::Expression(match given_id(noteId) {
+                Some(id) => expression.with_id(id),
+                None => expression,
             })
         } else if kind == enums::as_u32(kNoteExpressionValueEvent) {
             // SAFETY: the event's type says it is a note expression's value.
@@ -288,7 +305,7 @@ impl Incoming {
             let (channel, key) = self.note(noteId)?;
             Message::Expression(
                 NoteExpression::new(channel, key, kind, expression_value(kind, value))
-                    .with_id(u32::try_from(noteId).ok()?),
+                    .with_id(given_id(noteId)?),
             )
         } else if kind == enums::as_u32(kDataEvent) {
             // SAFETY: the event's type says it is data.
@@ -316,11 +333,16 @@ fn channel_key(channel: i16, pitch: i16) -> Option<(u8, u8)> {
     Some((channel, key))
 }
 
-/// `note` with VST3's note id `id`, which is none below 0.
+/// The id plugframe gives the plugin for VST3's note id `id`: its bits, as a negative one is an id too; `None` for none.
+fn given_id(id: i32) -> Option<u32> {
+    (id != NO_ID).then_some(id.cast_unsigned())
+}
+
+/// `note` with VST3's note id `id`, if it is one.
 fn with_id(note: Note, id: i32) -> Note {
-    match u32::try_from(id) {
-        Ok(id) => note.with_id(id),
-        Err(_) => note,
+    match given_id(id) {
+        Some(id) => note.with_id(id),
+        None => note,
     }
 }
 
@@ -329,108 +351,213 @@ fn channel_pitch(channel: u8, key: u8) -> Option<(i16, i16)> {
     (channel < 16 && key < 128).then(|| (i16::from(channel), i16::from(key)))
 }
 
-/// VST3's note id of plugframe's `id`: -1 for none, and for one past VST3's.
-fn note_id(id: Option<u32>) -> i32 {
-    id.and_then(|id| i32::try_from(id).ok()).unwrap_or(-1)
+/// A note the plugin sent that has not ended.
+struct Sent {
+    /// The id it went out under, of `SENT_IDS`.
+    number: i32,
+    /// The plugin's id of it, if it gave one.
+    id: Option<u32>,
+    channel: u8,
+    key: u8,
 }
 
-/// Gives `list` the events the processor sent, at their frames: system exclusive data points into `events`, whose
-/// bytes the host reads before the next process call. An event VST3 cannot say is dropped: an expression other than
-/// pressure of no note's id, and one out of MIDI's range.
-pub(crate) fn send(events: Events<'_>, list: ComRef<'_, IEventList>) {
-    for event in events {
-        let Some(mut event) = outgoing(event) else {
-            continue;
+/// The notes the plugin sent that have not ended, each under an id of its own of VST3's range for plugins.
+pub(crate) struct Outgoing {
+    /// The notes, the one started first at the front.
+    notes: Vec<Sent>,
+    /// The id the next note goes out under, unless a note playing has it: each in turn, so that an ended note's is
+    /// taken again as late as can be.
+    next: i32,
+}
+
+impl Outgoing {
+    /// The room a plugin that sends notes and MIDI (`midi_output`) needs; none for another. Allocates.
+    pub(crate) fn new(midi_output: bool) -> Self {
+        Self {
+            notes: Vec::with_capacity(if midi_output { KEPT_NOTES } else { 0 }),
+            next: *SENT_IDS.start(),
+        }
+    }
+
+    /// Forgets the notes playing, which nothing the plugin or plugframe sends from here on ends. Allocates nothing.
+    pub(crate) fn restart(&mut self) {
+        self.notes.clear();
+    }
+
+    /// Gives `list` the events the processor sent, at their frames: system exclusive data points into `events`, whose
+    /// bytes the host reads before the next process call. An event VST3 cannot say is dropped: an expression other than
+    /// pressure of no note playing, and one out of MIDI's range. Allocates nothing.
+    pub(crate) fn send(&mut self, events: Events<'_>, list: ComRef<'_, IEventList>) {
+        for event in events {
+            self.each(event, |mut event| {
+                // SAFETY: the host's event list is valid for the process call, and copies the event it is given.
+                unsafe { list.addEvent(&mut event) };
+            });
+        }
+    }
+
+    /// Gives `give` the host's events that `event` is: one of a note that starts, one for each note playing that an
+    /// end, poly pressure or an expression names, each naming its note by the id it went out under, and one of anything
+    /// else VST3 can say. Where no note playing is named, an end and poly pressure go once without an id. Keeps the
+    /// notes that start, and forgets those that end. Allocates nothing.
+    fn each(&mut self, event: Event<'_>, mut give: impl FnMut(vst3::Steinberg::Vst::Event)) {
+        let mut named = false;
+        let mut say = |number| {
+            named = true;
+            if let Some(event) = Self::event(event, number) {
+                give(event);
+            }
         };
-        // SAFETY: the host's event list is valid for the process call, and copies the event it is given.
-        unsafe { list.addEvent(&mut event) };
+        match event.message {
+            Message::NoteOn(note) => {
+                if channel_pitch(note.channel, note.key).is_some() {
+                    say(self.start(note));
+                }
+                return;
+            }
+            Message::NoteOff(note) => self.notes.retain(|sent| {
+                let ends = sent.is_named(note.id, note.channel, note.key);
+                if ends {
+                    say(sent.number);
+                }
+                !ends
+            }),
+            Message::Expression(change) => {
+                for sent in &self.notes {
+                    if sent.is_named(change.id, change.channel, change.key) {
+                        say(sent.number);
+                    }
+                }
+                if change.kind != Expression::Pressure {
+                    return;
+                }
+            }
+            _ => {}
+        }
+        if !named && let Some(event) = Self::event(event, NO_ID) {
+            give(event);
+        }
+    }
+
+    /// Keeps `note`, which starts; the id it goes out under.
+    fn start(&mut self, note: Note) -> i32 {
+        if self.notes.len() >= KEPT_NOTES {
+            self.notes.remove(0);
+        }
+        let after = |number: i32| {
+            if number < *SENT_IDS.end() {
+                number + 1
+            } else {
+                *SENT_IDS.start()
+            }
+        };
+        let mut number = self.next;
+        // Ends, as there are more ids than notes kept.
+        while self.notes.iter().any(|sent| sent.number == number) {
+            number = after(number);
+        }
+        self.next = after(number);
+        self.notes.push(Sent {
+            number,
+            id: note.id,
+            channel: note.channel,
+            key: note.key,
+        });
+        number
+    }
+
+    /// The host's event `event` is, its velocity or pressure within 0 to 1, its note, if it is of one, the note of
+    /// VST3's id `number`; none for one VST3 cannot say, or of a channel or key out of MIDI's range.
+    fn event(event: Event<'_>, number: i32) -> Option<vst3::Steinberg::Vst::Event> {
+        let (kind, data) = match event.message {
+            Message::NoteOn(note) => {
+                let (channel, pitch) = channel_pitch(note.channel, note.key)?;
+                (
+                    kNoteOnEvent,
+                    Event__type0 {
+                        noteOn: NoteOnEvent {
+                            channel,
+                            pitch,
+                            tuning: 0.0,
+                            velocity: note.velocity.clamp(0.0, 1.0),
+                            length: 0,
+                            noteId: number,
+                        },
+                    },
+                )
+            }
+            Message::NoteOff(note) => {
+                let (channel, pitch) = channel_pitch(note.channel, note.key)?;
+                (
+                    kNoteOffEvent,
+                    Event__type0 {
+                        noteOff: NoteOffEvent {
+                            channel,
+                            pitch,
+                            velocity: note.velocity.clamp(0.0, 1.0),
+                            noteId: number,
+                            tuning: 0.0,
+                        },
+                    },
+                )
+            }
+            Message::Expression(expression) if expression.kind == Expression::Pressure => {
+                let (channel, pitch) = channel_pitch(expression.channel, expression.key)?;
+                (
+                    kPolyPressureEvent,
+                    Event__type0 {
+                        polyPressure: PolyPressureEvent {
+                            channel,
+                            pitch,
+                            pressure: expression.value.clamp(0.0, 1.0),
+                            noteId: number,
+                        },
+                    },
+                )
+            }
+            Message::Expression(expression) => (
+                kNoteExpressionValueEvent,
+                Event__type0 {
+                    noteExpressionValue: NoteExpressionValueEvent {
+                        typeId: expressions::type_id(expression.kind)?,
+                        noteId: number,
+                        value: normalized(expression.kind, expression.value),
+                    },
+                },
+            ),
+            Message::SysEx(bytes) => (
+                kDataEvent,
+                Event__type0 {
+                    data: DataEvent {
+                        size: u32::try_from(bytes.len()).ok()?,
+                        r#type: enums::as_u32(kMidiSysEx),
+                        bytes: bytes.as_ptr(),
+                    },
+                },
+            ),
+            ref message => (
+                kLegacyMIDICCOutEvent,
+                Event__type0 {
+                    midiCCOut: controller_out(message)?,
+                },
+            ),
+        };
+        Some(vst3::Steinberg::Vst::Event {
+            busIndex: 0,
+            sampleOffset: i32::try_from(event.offset).unwrap_or(i32::MAX),
+            ppqPosition: 0.0,
+            flags: 0,
+            r#type: enums::as_u32(kind) as u16,
+            __field0: data,
+        })
     }
 }
 
-/// The host's event `event` is, its velocity or pressure within 0 to 1; none for one VST3 cannot say, or of a channel
-/// or key out of MIDI's range.
-fn outgoing(event: Event<'_>) -> Option<vst3::Steinberg::Vst::Event> {
-    let (kind, data) = match event.message {
-        Message::NoteOn(note) => {
-            let (channel, pitch) = channel_pitch(note.channel, note.key)?;
-            (
-                kNoteOnEvent,
-                Event__type0 {
-                    noteOn: NoteOnEvent {
-                        channel,
-                        pitch,
-                        tuning: 0.0,
-                        velocity: note.velocity.clamp(0.0, 1.0),
-                        length: 0,
-                        noteId: note_id(note.id),
-                    },
-                },
-            )
-        }
-        Message::NoteOff(note) => {
-            let (channel, pitch) = channel_pitch(note.channel, note.key)?;
-            (
-                kNoteOffEvent,
-                Event__type0 {
-                    noteOff: NoteOffEvent {
-                        channel,
-                        pitch,
-                        velocity: note.velocity.clamp(0.0, 1.0),
-                        noteId: note_id(note.id),
-                        tuning: 0.0,
-                    },
-                },
-            )
-        }
-        Message::Expression(expression) if expression.kind == Expression::Pressure => {
-            let (channel, pitch) = channel_pitch(expression.channel, expression.key)?;
-            (
-                kPolyPressureEvent,
-                Event__type0 {
-                    polyPressure: PolyPressureEvent {
-                        channel,
-                        pitch,
-                        pressure: expression.value.clamp(0.0, 1.0),
-                        noteId: note_id(expression.id),
-                    },
-                },
-            )
-        }
-        Message::Expression(expression) => (
-            kNoteExpressionValueEvent,
-            Event__type0 {
-                noteExpressionValue: NoteExpressionValueEvent {
-                    typeId: expressions::type_id(expression.kind)?,
-                    noteId: i32::try_from(expression.id?).ok()?,
-                    value: normalized(expression.kind, expression.value),
-                },
-            },
-        ),
-        Message::SysEx(bytes) => (
-            kDataEvent,
-            Event__type0 {
-                data: DataEvent {
-                    size: u32::try_from(bytes.len()).ok()?,
-                    r#type: enums::as_u32(kMidiSysEx),
-                    bytes: bytes.as_ptr(),
-                },
-            },
-        ),
-        ref message => (
-            kLegacyMIDICCOutEvent,
-            Event__type0 {
-                midiCCOut: controller_out(message)?,
-            },
-        ),
-    };
-    Some(vst3::Steinberg::Vst::Event {
-        busIndex: 0,
-        sampleOffset: i32::try_from(event.offset).unwrap_or(i32::MAX),
-        ppqPosition: 0.0,
-        flags: 0,
-        r#type: enums::as_u32(kind) as u16,
-        __field0: data,
-    })
+impl Sent {
+    /// Whether what the plugin sends of `key` on `channel` is of it: with an `id`, where it is the note's too.
+    fn is_named(&self, id: Option<u32>, channel: u8, key: u8) -> bool {
+        (self.channel, self.key) == (channel, key) && (id.is_none() || id == self.id)
+    }
 }
 
 /// A controller's, a channel's pressure's, a pitch bend's or a program change's event as VST3 sends MIDI's: the
@@ -1302,7 +1429,8 @@ mod tests {
 
     #[test]
     fn the_processor_s_events_out_of_midi_s_range_are_dropped_and_its_values_kept_within_it() {
-        let send = |message| outgoing(Event::new(0, message));
+        let mut outgoing = Outgoing::new(true);
+        let mut send = |message| sent(&mut outgoing, &[message]).pop();
         assert!(send(Message::NoteOn(Note::new(16, 60, 1.0))).is_none());
         assert!(send(Message::NoteOff(Note::new(0, 128, 1.0))).is_none());
         let pressure = |channel, key, value| {
@@ -1332,6 +1460,192 @@ mod tests {
         assert_eq!((on.channel, on.pitch, on.velocity), (15, 127, 1.0));
         assert_eq!(off.velocity, 0.0);
         assert_eq!(pressed.pressure, 1.0);
+    }
+
+    /// The host's events `outgoing` gives of `messages`, in their order.
+    fn sent(
+        outgoing: &mut Outgoing,
+        messages: &[Message<'static>],
+    ) -> Vec<vst3::Steinberg::Vst::Event> {
+        let mut sent = Vec::new();
+        for &message in messages {
+            outgoing.each(Event::new(0, message), |event| sent.push(event));
+        }
+        sent
+    }
+
+    /// The note's id of a note on, a note off, poly pressure or a note expression.
+    fn note_id(event: &vst3::Steinberg::Vst::Event) -> i32 {
+        let kind = u32::from(event.r#type);
+        // SAFETY: the event holds the data its type says.
+        unsafe {
+            if kind == enums::as_u32(kNoteOnEvent) {
+                event.__field0.noteOn.noteId
+            } else if kind == enums::as_u32(kNoteOffEvent) {
+                event.__field0.noteOff.noteId
+            } else if kind == enums::as_u32(kPolyPressureEvent) {
+                event.__field0.polyPressure.noteId
+            } else {
+                event.__field0.noteExpressionValue.noteId
+            }
+        }
+    }
+
+    /// Key 60 on channel 0, of the plugin's `id`.
+    fn sixty(id: Option<u32>) -> Note {
+        let note = Note::new(0, 60, 1.0);
+        id.map_or(note, |id| note.with_id(id))
+    }
+
+    /// `kind` of key 60 on channel 0, of the plugin's `id`, set to 1.
+    fn change(kind: Expression, id: Option<u32>) -> Message<'static> {
+        let change = NoteExpression::new(0, 60, kind, 1.0);
+        Message::Expression(id.map_or(change, |id| change.with_id(id)))
+    }
+
+    #[test]
+    fn the_notes_a_plugin_sends_reach_another_s_input_each_with_its_own_expressions() {
+        let ids = [Some(7), Some(8), Some(9)];
+        let on = ids.map(|id| Message::NoteOn(sixty(id)));
+        let tune = ids.map(|id| change(Expression::Tuning, id));
+        let press = ids.map(|id| change(Expression::Pressure, id));
+        let off = ids.map(|id| Message::NoteOff(sixty(id)));
+        let sent = sent(&mut Outgoing::new(true), &[on, tune, press, off].concat());
+        let numbers: Vec<i32> = sent[..3].iter().map(note_id).collect();
+        assert!(numbers.iter().all(|number| SENT_IDS.contains(number)));
+        let events = list(sent)
+            .to_com_ptr::<IEventList>()
+            .expect("the class implements the interface it is cast to");
+        let (given, _) = given(&mut Incoming::new(true), None, Some(&events), usize::MAX);
+        let ids: Vec<Option<u32>> = given
+            .iter()
+            .map(|(_, message)| match message {
+                Ok(Message::NoteOn(note) | Message::NoteOff(note)) => note.id,
+                Ok(Message::Expression(expression)) => expression.id,
+                _ => None,
+            })
+            .collect();
+        let each: Vec<Option<u32>> = numbers
+            .iter()
+            .map(|number| Some(number.cast_unsigned()))
+            .collect();
+        assert!(each[0] != each[1] && each[1] != each[2] && each[0] != each[2]);
+        assert_eq!(ids, [&each[..]; 4].concat());
+    }
+
+    #[test]
+    fn what_a_plugin_sends_without_an_id_is_of_every_note_of_its_key() {
+        let mut outgoing = Outgoing::new(true);
+        let on = |id| Message::NoteOn(sixty(id));
+        let off = |id| Message::NoteOff(sixty(id));
+        let press = |id| change(Expression::Pressure, id);
+        let pan = |id| change(Expression::Pan, id);
+        let mut ids = |messages: &[Message<'static>]| -> Vec<i32> {
+            sent(&mut outgoing, messages).iter().map(note_id).collect()
+        };
+        let other = ids(&[Message::NoteOn(Note::new(0, 61, 1.0))]);
+        let started = ids(&[on(None), on(None), on(Some(3))]);
+        assert_eq!(ids(&[pan(None)]), started);
+        assert_eq!(ids(&[press(None)]), started);
+        assert_eq!(ids(&[pan(Some(3)), off(Some(3))]), [started[2]; 2]);
+        assert_eq!(ids(&[off(None)]), started[..2]);
+        assert_eq!(
+            ids(&[
+                pan(None),
+                pan(Some(9)),
+                press(None),
+                off(None),
+                off(Some(3))
+            ]),
+            [NO_ID; 3],
+            "of no note playing, an expression is dropped, pressure and an end go without an id"
+        );
+        assert_eq!(ids(&[Message::NoteOff(Note::new(0, 61, 0.0))]), other);
+        // Two notes of one id, which names both.
+        let twice = ids(&[on(Some(3)), on(Some(3))]);
+        assert_ne!(twice[0], twice[1]);
+        assert_eq!(ids(&[off(Some(3))]), twice);
+    }
+
+    #[test]
+    fn a_note_plugframe_ends_ends_under_the_id_it_started_under() {
+        // What has plugframe end the processor's note as the next block starts.
+        type End = fn(&Component<Arpeggiator>);
+        let ends: [(&str, End); 3] = [
+            ("processing stopped and started", |component| {
+                // SAFETY: plain calls on the component, which processes no call meanwhile.
+                unsafe {
+                    assert_eq!(component.setProcessing(0), kResultOk);
+                    assert_eq!(component.setProcessing(1), kResultOk);
+                }
+            }),
+            ("another processor handed over", |component| {
+                let (made, _) = component
+                    .shared
+                    .instance
+                    .activate()
+                    .expect("the test plugin makes a processor for the processing set up");
+                component.shared.audio.hand_over(made);
+            }),
+            ("bypassed", |component| {
+                let parameters = &component.shared.instance.parameters;
+                parameters.set_normalized(parameters.bypass_index(), 1.0);
+            }),
+        ];
+        for (name, end) in ends {
+            let component = active::<Arpeggiator>();
+            let given = list(vec![host_event(
+                0,
+                enums::as_u32(kNoteOnEvent),
+                note_on(60, 1.0, -1),
+            )])
+            .to_com_ptr::<IEventList>()
+            .expect("the class implements the interface it is cast to");
+            let sent = list(Vec::new());
+            let sent_list = sent
+                .to_com_ptr::<IEventList>()
+                .expect("the class implements the interface it is cast to");
+            let mut data = data(16);
+            data.inputEvents = given.as_ptr();
+            data.outputEvents = sent_list.as_ptr();
+            // SAFETY: the data and its event lists live for the call.
+            assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+            let started = note_id(&sent.0.borrow()[0]);
+            sent.0.borrow_mut().clear();
+            data.inputEvents = std::ptr::null_mut();
+            end(&component);
+            // SAFETY: as above.
+            assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+            let sent = sent.0.borrow();
+            let ended: Vec<_> = sent
+                .iter()
+                .map(|event| (u32::from(event.r#type), note_id(event)))
+                .collect();
+            assert_eq!(ended, [(enums::as_u32(kNoteOffEvent), started)], "{name}");
+        }
+    }
+
+    #[test]
+    fn a_note_playing_keeps_its_id_to_itself_and_the_oldest_past_the_most_is_forgotten() {
+        let mut outgoing = Outgoing::new(true);
+        let ends = |outgoing: &mut Outgoing, id| -> Vec<i32> {
+            let off = Message::NoteOff(sixty(Some(id)));
+            sent(outgoing, &[off]).iter().map(note_id).collect()
+        };
+        let held = outgoing.start(sixty(Some(0)));
+        for _ in SENT_IDS {
+            let number = outgoing.start(sixty(Some(1)));
+            assert_ne!(number, held);
+            assert_eq!(ends(&mut outgoing, 1), [number]);
+        }
+        let numbers: Vec<i32> = (1..=KEPT_NOTES as u32)
+            .map(|id| outgoing.start(sixty(Some(id))))
+            .collect();
+        assert_eq!(ends(&mut outgoing, 0), [NO_ID], "forgotten");
+        for (id, &number) in (1..).zip(&numbers) {
+            assert!(SENT_IDS.contains(&number));
+            assert_eq!(ends(&mut outgoing, id), [number], "its own");
+        }
     }
 
     #[test]
@@ -1420,6 +1734,17 @@ mod tests {
             assert_eq!(component.activateBus(event, output, 0, 1), kResultOk);
             assert_eq!(component.process(&mut data), kResultOk);
             assert!(!sent.0.borrow().is_empty());
+            let playing = || {
+                let outgoing = component.outgoing.lock();
+                outgoing
+                    .expect("no test thread panicked while holding the notes sent")
+                    .notes
+                    .len()
+            };
+            assert_eq!(playing(), 1);
+            assert_eq!(component.activateBus(event, output, 0, 0), kResultOk);
+            assert_eq!(component.process(&mut data), kResultOk);
+            assert_eq!(playing(), 0, "a note whose end the host would not get");
         }
     }
 
@@ -1615,8 +1940,8 @@ mod tests {
                 (5, kind(kDataEvent)),
                 (5, kind(kPolyPressureEvent)),
                 (5, kind(kNoteExpressionValueEvent)),
-            ],
-            "an expression of no note's id is dropped"
+                (5, kind(kNoteExpressionValueEvent)),
+            ]
         );
         // SAFETY: each event holds the data its type says.
         let (note, controllers, data, pressure, tuning) = unsafe {
@@ -1632,7 +1957,8 @@ mod tests {
                 sent[7].__field0.noteExpressionValue,
             )
         };
-        assert_eq!((note.channel, note.pitch, note.noteId), (0, 64, 7));
+        assert_eq!((note.channel, note.pitch), (0, 64));
+        assert!(SENT_IDS.contains(&note.noteId), "an id of a plugin's");
         assert_eq!(
             controllers,
             [
@@ -1647,11 +1973,19 @@ mod tests {
         assert_eq!(bytes, SYSEX);
         assert_eq!(
             (pressure.pitch, pressure.pressure, pressure.noteId),
-            (64, 0.5, 7)
+            (64, 0.5, note.noteId)
         );
         let tuning_id = crate::expressions::type_id(Expression::Tuning);
-        assert_eq!((Some(tuning.typeId), tuning.noteId), (tuning_id, 7));
+        assert_eq!(
+            (Some(tuning.typeId), tuning.noteId),
+            (tuning_id, note.noteId)
+        );
         assert!((tuning.value - 0.55).abs() < 1e-9);
+        assert_eq!(
+            note_id(&sent[8]),
+            note.noteId,
+            "an expression without an id is of the key's note"
+        );
     }
 
     #[test]

@@ -42,4 +42,8 @@ Logic Pro (AU): the probe is in the MIDI FX slot; its output plays the track's i
 
 REAPER (VST3 and CLAP): on a track before an instrument, with the probe's MIDI output going to the track.
 
-Cubase (VST3): the probe is a MIDI insert's VST3 plugin.
+Cubase (VST3): the probe is a MIDI insert's VST3 plugin. Before an instrument that takes note expressions, as the
+instrument probe:
+
+- Expressions: of two notes of one key that overlap, a tuning drawn on one as a note expression bends that note alone,
+  and each ends at its own end.

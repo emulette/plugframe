@@ -35,7 +35,6 @@ use vst3::Steinberg::{
 use crate::Vst3Plugin;
 use crate::component::Component;
 use crate::enums;
-use crate::events;
 use crate::parameters;
 
 /// The processing mode a VST3 host names.
@@ -216,24 +215,33 @@ impl<P: Vst3Plugin> Component<P> {
     }
 
     /// Gives the host, in the process call `data`, the events the processor sent in it, for a plugin that sends notes
-    /// and MIDI: none while the host has its event output bus off.
+    /// and MIDI: none while the host has its event output bus off, or gives no list for them, and while another thread
+    /// turns processing on. Allocates nothing.
     ///
     /// # Safety
     ///
     /// `data` is the host's process data of the call under way: its output event list is valid for the call, or null.
     unsafe fn send_events(&self, data: &ProcessData) {
-        if !P::MIDI_OUTPUT || !self.event_buses.output.load(Ordering::Relaxed) {
+        if !P::MIDI_OUTPUT {
             return;
         }
+        let mut outgoing = match self.outgoing.try_lock() {
+            Ok(outgoing) => outgoing,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
         // SAFETY: the caller passes a valid event list for the call, or null.
-        let Some(list) = (unsafe { ComRef::from_raw(data.outputEvents) }) else {
+        let list = unsafe { ComRef::from_raw(data.outputEvents) };
+        let Some(list) = list.filter(|_| self.event_buses.output.load(Ordering::Relaxed)) else {
+            // The ends of the notes playing do not reach the host either: a later note off is not theirs.
+            outgoing.restart();
             return;
         };
         // The bytes of system exclusive data the host is given stay where they are, in the processor's output, until
         // the next process call: the host reads them before it.
         self.shared
             .audio
-            .output_events(|sent| events::send(sent, list));
+            .output_events(|sent| outgoing.send(sent, list));
     }
 }
 

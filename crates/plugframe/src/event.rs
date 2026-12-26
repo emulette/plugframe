@@ -102,7 +102,10 @@ pub enum Message<'a> {
 #[non_exhaustive]
 pub struct Note {
     /// The id the host gives the note, which its expressions and its end name; `None` where it gives none, as MIDI
-    /// does, and the note is its key on its channel.
+    /// does, and the note is its key on its channel. Its number means nothing but which note it is: VST3's ids below 0
+    /// come as their bits, past `i32::MAX`. Of a note the plugin sends, it is the plugin's own choice, a host's id passed
+    /// on or another, by which it names the note in what it sends after; a VST3 host gets an id plugframe gives the note
+    /// in its place, with one or without.
     pub id: Option<u32>,
     /// The channel.
     pub channel: u8,
@@ -123,7 +126,7 @@ impl Note {
         }
     }
 
-    /// The note with the host's id `id`.
+    /// The note with the id `id`, the host's or, for a note the plugin sends, the plugin's.
     pub const fn with_id(mut self, id: u32) -> Self {
         self.id = Some(id);
         self
@@ -158,7 +161,7 @@ impl NoteExpression {
         }
     }
 
-    /// The change for the note of the host's id `id` alone.
+    /// The change for the note of the id `id` alone.
     pub const fn with_id(mut self, id: u32) -> Self {
         self.id = Some(id);
         self
