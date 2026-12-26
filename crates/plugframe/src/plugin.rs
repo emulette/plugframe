@@ -391,12 +391,22 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     }
 
     /// How long the processor made with these arguments goes on sounding after its input falls silent, its latency not
-    /// counted (`Tail`); none by default. Hosts ask on the audio thread too, and plugframe asks after each CLAP block,
-    /// to tell the host of a tail the parameters changed: it neither blocks nor allocates. A tail the plugin's own
-    /// state changes is told the host with `Notice::Tail`. Like the latency, it is the set-up's (`Setup::mode`),
-    /// whatever a block's mode: AU's tail is asked of the set-up alone.
-    fn tail(&self, _setup: &Setup, _parameters: &Parameters) -> Tail {
-        Tail::None
+    /// counted (`Tail`); by default none, or infinite for a plugin with nothing in that could fall silent, neither audio,
+    /// a key, an auxiliary input nor notes and MIDI, as a tone generator, which a host that hears of no tail may stop
+    /// processing. Hosts ask on the audio thread too, and plugframe asks after each CLAP block, to tell the host of a
+    /// tail the parameters changed: it neither blocks nor allocates. A tail the plugin's own state changes is told the
+    /// host with `Notice::Tail`. Like the latency, it is the set-up's (`Setup::mode`), whatever a block's mode: AU's tail
+    /// is asked of the set-up alone.
+    fn tail(&self, setup: &Setup, _parameters: &Parameters) -> Tail {
+        let nothing_in = setup.input.is_none()
+            && setup.key.is_none()
+            && !Self::MIDI_INPUT
+            && Self::AUX_INPUTS.is_empty();
+        if nothing_in {
+            Tail::Infinite
+        } else {
+            Tail::None
+        }
     }
 
     /// How many voices the plugin plays at most now, as a polyphony setting leaves it, no more than `VOICES`, which it

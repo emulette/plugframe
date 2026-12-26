@@ -88,6 +88,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: a host older than Pro Tools 2023.3 is asked for its timecode only as its transport's version has it, where the render call asked it past its transport's end, which could crash it.
 - Of two notes of one key on a channel that a plugin sends with ids of their own, the one left playing ends after a reset, as the bypass switches or as another processor takes over, where ending the other left it playing on.
 - VST3, CLAP, AU and AAX: a host reads the parameters' names again as a state or a preset it sets changes one (`Plugin::parameter_name`), before any block is processed too, where it did only once the plugin told it.
+- `Plugin::tail`'s default is `Tail::Infinite` for a plugin without an audio input, a key input, an auxiliary input, notes and MIDI, as a tone generator, where it was `Tail::None`, by which a host may stop processing the plugin, which then fell silent.
 
 ## [0.3.9] - 2026-12-24
 

@@ -724,6 +724,7 @@ mod tests {
 
     use super::*;
     use crate::block::{Block, Transport};
+    use crate::layout::AuxBus;
     use crate::parameter::{Automation, Parameter, Range};
     use crate::plugin::{ProcessMode, Processor, Setup};
     use crate::preset::Preset;
@@ -1662,6 +1663,67 @@ mod tests {
         assert!(!instance.update_tail());
         instance.parameters.set_plain(0usize, 1.0);
         assert!(instance.update_tail());
+    }
+
+    /// An instrument that keeps the default tail, and takes notes and MIDI, a key or an auxiliary input as told.
+    struct Sounding<const NOTES: bool, const KEY: bool, const AUX: bool>;
+
+    impl<const NOTES: bool, const KEY: bool, const AUX: bool> Plugin for Sounding<NOTES, KEY, AUX> {
+        const NAME: &'static str = "Sounding";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const BUSES: &'static [Buses] = &[Buses::instrument(Layout::Stereo)];
+        const MIDI_INPUT: bool = NOTES;
+        const SIDECHAIN: bool = KEY;
+        const AUX_INPUTS: &'static [AuxBus] = if AUX {
+            &[AuxBus::new("Return", Layout::Stereo)]
+        } else {
+            &[]
+        };
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Sounding
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+    }
+
+    #[test]
+    fn a_plugin_with_nothing_in_sounds_on_by_default() {
+        fn tail<P: Plugin>() -> Tail {
+            let instance = Instance::<P>::new();
+            instance.set_up(Processing {
+                sample_rate: 48_000.0,
+                max_frames: 64,
+                mode: ProcessMode::Realtime,
+            });
+            instance.tail()
+        }
+        for (what, tail, expected) in [
+            (
+                "nothing",
+                tail::<Sounding<false, false, false>>(),
+                Tail::Infinite,
+            ),
+            ("notes", tail::<Sounding<true, false, false>>(), Tail::None),
+            ("a key", tail::<Sounding<false, true, false>>(), Tail::None),
+            (
+                "an auxiliary input",
+                tail::<Sounding<false, false, true>>(),
+                Tail::None,
+            ),
+            ("audio", tail::<Lookahead>(), Tail::None),
+        ] {
+            assert_eq!(tail, expected, "{what} in");
+        }
     }
 
     /// Reads the lookahead twice a block, a host's thread changing it between the reads.
