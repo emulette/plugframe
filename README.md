@@ -271,7 +271,8 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   the bypass, and the parameters the plugin keeps out of presets, as they are, where the host tells a preset from a
   project. A session saved with an older version of the plugin restores the parameters it knows, and the plugin's own
   state comes through its `migrate` when it raised `STATE_VERSION` since. A product moved from another framework can
-  take over its old VST3 class and parameter ids, and read the states saved with it in VST3 and CLAP.
+  take over its old VST3 class and parameter ids, the place of its older AU and AAX plugins, and the states saved with
+  any of them, in CLAP too.
 - **Permissive license.** MIT OR Apache-2.0, as are the [`vst3`](https://crates.io/crates/vst3) and
   [clack](https://github.com/prokopyl/clack) bindings it builds on.
 

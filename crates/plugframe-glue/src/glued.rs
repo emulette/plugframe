@@ -199,6 +199,8 @@ pub(crate) trait Glued {
     fn save(&self, kind: StateKind) -> Vec<u8>;
     /// Takes back a saved state: what it changed.
     fn restore(&self, bytes: &[u8], kind: StateKind) -> Restored;
+    /// As `restore`, but `None`, not logged, for bytes that are neither plugframe's state nor one the plugin adopts.
+    fn restore_known(&self, bytes: &[u8], kind: StateKind) -> Option<Restored>;
     /// Whether taking back a project's state as a preset would leave the instance's settings as they are.
     fn matches_as_preset(&self, bytes: &[u8]) -> bool;
     /// The ids of the parameters that say most of the plugin.
@@ -924,6 +926,14 @@ impl<P: Plugin> Glued for Glue<P> {
     fn restore(&self, bytes: &[u8], kind: StateKind) -> Restored {
         let restored = self.instance.take_back(bytes, kind);
         if matches!(restored, Restored::Parameters(_)) {
+            self.follow_instance();
+        }
+        restored
+    }
+
+    fn restore_known(&self, bytes: &[u8], kind: StateKind) -> Option<Restored> {
+        let restored = self.instance.take_back_known(bytes, kind);
+        if matches!(restored, Some(Restored::Parameters(_))) {
             self.follow_instance();
         }
         restored

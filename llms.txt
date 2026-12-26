@@ -100,8 +100,9 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   `StateKind::Preset` and leaves aside what a preset does not hold.
 - **Moving a product from another framework.** `Vst3Plugin::REPLACES` lists the older VST3 classes with their parameters'
   places, and `Plugin::adopt_state` reads the states they saved. An AAX layout's `replaces` in the manifest lists the
-  older inserts whose instances become the plugin's. AU hosts and CLAP ones know a plugin by its codes or its id, which
-  the new version keeps.
+  older inserts whose instances become the plugin's, and the AU's `replaces` the older units and VST2 plugins, with
+  their parameters' numbers, for hosts that move them. Otherwise an AU host knows a plugin by its codes, as a CLAP host
+  always does by its id, which the new version keeps.
 - **AudioSuite.** A block neither plays nor has a position, and each clip starts over from a new processor. An analysis
   run is an `Analysis` on the main thread, told of from Pro Tools 12.0 on. The editor asks for an analysis and for a
   render with `EditorContext::request_analysis` and `request_render`. `Setup::preview` and `Analysis::set_preview` tell a

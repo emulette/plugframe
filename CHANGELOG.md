@@ -70,6 +70,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - cargo-plugframe: `bundle` writes the VST3's `moduleinfo.json`, by which a host knows the plugin without loading it, and carries the pictures of its editor that `[package.metadata.plugframe.vst3.snapshots]` names; for it, the command opens the library it built and asks its factory.
 - cargo-plugframe: `presets` writes the factory presets as `.vstpreset` files, and on macOS as `.aupreset` files, for the plugin's installer to copy to where hosts look.
 - cargo-plugframe: `replaces` on a layout of `[package.metadata.plugframe.aax.layouts]` lists older plugins' inserts, whose instances Pro Tools gives to the plugin, and `Plugin::adopt_state` gets the chunks they saved.
+- AU: `[[package.metadata.plugframe.au.replaces]]` lists the older units and VST2 plugins whose place a unit takes, with their parameters, for hosts that move their users' sessions, and `Plugin::adopt_state` gets the data of a class info that holds no state of plugframe's.
 
 ### Changed
 

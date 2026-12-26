@@ -735,21 +735,29 @@ impl<P: Plugin> Instance<P> {
     /// a state plugframe saved nor one the plugin adopts (`adopt_state`), or that `check_state` refuses, change nothing.
     /// Names it changed are among the notices then (`Notice::ParameterNames`, `Notice::AuxNames`).
     pub fn take_back(&self, bytes: &[u8], kind: StateKind) -> Restored {
-        let nothing = |error: StateNotRestored| {
-            log::warn!("{error}");
-            Restored::Nothing(error.into_cause())
-        };
-        let decoded = state::decode(bytes).or_else(|error| {
-            if error != StateError::NotPlugframe {
-                return Err(error);
-            }
-            let mut adopted = self.plugin.adopt_state(bytes, kind).ok_or(error)?;
-            adopted.plugin_version = P::STATE_VERSION;
-            log::info!("the plugin took a state plugframe did not save");
-            Ok(adopted)
-        });
-        let saved = match decoded {
+        self.take_back_known(bytes, kind).unwrap_or_else(|| {
+            Self::not_restored(StateNotRestored::Unread(StateError::NotPlugframe.into()))
+        })
+    }
+
+    /// What `take_back` gives for a state it leaves the instance as it was for, which it logs.
+    fn not_restored(error: StateNotRestored) -> Restored {
+        log::warn!("{error}");
+        Restored::Nothing(error.into_cause())
+    }
+
+    /// As `take_back`, but `None`, which is not logged, for bytes that are neither a state plugframe saved nor one the
+    /// plugin adopts: for a format whose host gives bytes that may be no state at all, as an AU's class info holds.
+    pub fn take_back_known(&self, bytes: &[u8], kind: StateKind) -> Option<Restored> {
+        let nothing = |error| Some(Self::not_restored(error));
+        let saved = match state::decode(bytes) {
             Ok(saved) => saved,
+            Err(StateError::NotPlugframe) => {
+                let mut adopted = self.plugin.adopt_state(bytes, kind)?;
+                adopted.plugin_version = P::STATE_VERSION;
+                log::info!("the plugin took a state plugframe did not save");
+                adopted
+            }
             Err(error) => return nothing(StateNotRestored::Unread(error.into())),
         };
         let plugin = match self.plugin_bytes(&saved, kind) {
@@ -771,7 +779,7 @@ impl<P: Plugin> Instance<P> {
         let restored = self.plugin.restore(&plugin, kind);
         // After `restore`, whose own state may name parameters too, and though it failed: the values are set.
         self.tell_names_changed_since(&names);
-        Restored::Parameters(restored)
+        Some(Restored::Parameters(restored))
     }
 
     /// Sets the parameters to the factory preset at `index`, with the bytes the plugin's `preset_state` gives it beside
@@ -1223,6 +1231,11 @@ mod tests {
             instance.take_back(b"OLD", StateKind::Project),
             Restored::Nothing(_)
         ));
+        assert!(
+            instance
+                .take_back_known(b"OLD", StateKind::Project)
+                .is_none()
+        );
         assert_eq!(instance.parameters.plain(0usize), 1.0);
     }
 

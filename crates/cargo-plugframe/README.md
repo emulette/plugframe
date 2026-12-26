@@ -139,6 +139,18 @@ In `[package.metadata.plugframe.au]`:
   for an `instrument` that takes no notes and MIDI, an `augn`, as a tone or noise source is, which fails to load where
   the plugin takes them. Any other stops the build. Sessions find a unit by its type, so without the key it is the
   plugin's kind's, and a released plugin keeps the key as it is from release to release
+- `replaces`, the older plugins whose place the unit takes, as one built with another framework, each a table
+  `[[package.metadata.plugframe.au.replaces]]`:
+  - `subtype` and `manufacturer`, and `type`, the older unit's (`aufx`, `aumf`), the unit's own where left out
+  - `format`, `au` by default, or `vst` for a VST2 plugin, which needs a `type`: Apple's documents do not say what a
+    host looks for in the three codes of a VST2 plugin
+  - `parameters`, the older plugin's parameter numbers with the ids of the plugin's, as `{ 0 = "gain", 7 = "mix" }`. A
+    host asks what a value of one becomes: an older unit's is taken as it is, within the parameter's range, and a VST2
+    plugin's, from 0 to 1, along it. The bypass's id may stand there too, though no host gets a parameter for it, as a
+    unit has its bypass apart. An id the plugin does not have is logged as an instance is made
+
+  Hosts that move their users' sessions from one plugin to another read the list. `Plugin::adopt_state` reads the older
+  plugin's state
 
 In `[package.metadata.plugframe.aax]`:
 

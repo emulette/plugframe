@@ -367,6 +367,9 @@ Logic Pro (AU):
 - The preset menu lists Quiet and Look ahead, and choosing one sets the parameters.
 - Preset files: with the `plugframe` folder of `target/bundles/plugframe Probe.presets` in `/Library/Audio/Presets`, the
   preset menu lists Quiet and Look ahead a second time, as files, and choosing one sets the parameters.
+- An older plugin: no unit of the codes `aufx`, `PfOP`, `PfOM` is there, which the probe takes the place of. Where one of
+  a plugin of your own is, listed in `replaces`, a project with an instance of it opens with the older plugin removed;
+  see whether Logic offers or loads the new one, and whether its settings and automation come over.
 - A .pst: save the probe's setting from the plug-in's menu, save the project and open it again, turn the bypass and Low
   Latency on and load the .pst; both stay on, and the panel says the last state was a preset's.
 - Undo: in a project saved and opened again, turn Low Latency on in the editor and undo it; it is off again. So too in

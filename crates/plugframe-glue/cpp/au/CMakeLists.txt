@@ -65,6 +65,10 @@ if(PF_COPYRIGHT)
 	set(PF_COPYRIGHT_ENTRY "<key>NSHumanReadableCopyright</key>\n\t<string>${PF_COPYRIGHT_XML}</string>")
 endif()
 configure_file(Info.plist.in Info.plist @ONLY)
+# PF_AU_REPLACED_C, the older plugins whose place the unit takes as the elements of a C array of
+# AudioUnitOtherPluginDesc, and PF_AU_REPLACED_PARAMETERS_C, their parameters as those of one of PF_ReplacedParameter,
+# may each be empty, or unset by a cargo-plugframe that does not pass them.
+configure_file(PF_AU_Config.h.in PF_AU_Config.h @ONLY)
 
 file(GLOB AU_SDK_SOURCES CONFIGURE_DEPENDS ${AU_SDK_DIR}/src/AudioUnitSDK/*.cpp)
 
@@ -101,7 +105,8 @@ set_target_properties(PlugframeAU PROPERTIES
 	VISIBILITY_INLINES_HIDDEN ON
 )
 
-target_include_directories(PlugframeAU PRIVATE ${AU_SDK_DIR}/include ${PF_GLUE_DIR}/include)
+target_include_directories(PlugframeAU PRIVATE ${AU_SDK_DIR}/include ${PF_GLUE_DIR}/include
+	${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(PlugframeAU PRIVATE PF_KIND=${PF_KIND_NUMBER} PF_UNIT_KIND=${PF_UNIT_KIND_NUMBER})
 
 # Hosts call only the factory the registry names; the Rust library's own entry points stay inside the bundle.

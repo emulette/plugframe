@@ -27,6 +27,7 @@ struct PfImage {
 	uint32_t (*plugframe_parameter_count)(const PfPlugin* plugin);
 	PfParameterInfo (*plugframe_parameter_info)(const PfPlugin* plugin, uint32_t index);
 	bool (*plugframe_parameter_label)(const PfPlugin* plugin, uint32_t index, uint32_t kind, char* buffer, size_t capacity);
+	uint32_t (*plugframe_replaced_parameter)(const PfPlugin* plugin, const char* id);
 	uint32_t (*plugframe_parameter_dependents)(const PfPlugin* plugin, uint32_t index, uint32_t* ids, uint32_t capacity);
 	uint32_t (*plugframe_overview)(const PfPlugin* plugin, uint32_t* ids, uint32_t capacity);
 	uint32_t (*plugframe_parameter_group)(const PfPlugin* plugin, uint32_t index);
@@ -104,6 +105,7 @@ struct PfImage {
 	PfBytes (*plugframe_save)(const PfPlugin* plugin, bool preset);
 	void (*plugframe_bytes_free)(PfBytes bytes);
 	uint32_t (*plugframe_restore)(const PfPlugin* plugin, const uint8_t* data, size_t len, bool preset);
+	uint32_t (*plugframe_restore_known)(const PfPlugin* plugin, const uint8_t* data, size_t len, bool preset);
 	bool (*plugframe_matches_as_preset)(const PfPlugin* plugin, const uint8_t* data, size_t len);
 	void (*plugframe_analysis_run)(const PfPlugin* plugin);
 	bool (*plugframe_analysis_begin)(const PfPlugin* plugin, double sample_rate, uint32_t layout);
@@ -161,6 +163,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_parameter_count = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_parameter_count"));
 	image.plugframe_parameter_info = reinterpret_cast<PfParameterInfo (*)(const PfPlugin* plugin, uint32_t index)>(PF_Symbol(image.library, "plugframe_parameter_info"));
 	image.plugframe_parameter_label = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t index, uint32_t kind, char* buffer, size_t capacity)>(PF_Symbol(image.library, "plugframe_parameter_label"));
+	image.plugframe_replaced_parameter = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, const char* id)>(PF_Symbol(image.library, "plugframe_replaced_parameter"));
 	image.plugframe_parameter_dependents = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, uint32_t index, uint32_t* ids, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_parameter_dependents"));
 	image.plugframe_overview = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, uint32_t* ids, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_overview"));
 	image.plugframe_parameter_group = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, uint32_t index)>(PF_Symbol(image.library, "plugframe_parameter_group"));
@@ -238,6 +241,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_save = reinterpret_cast<PfBytes (*)(const PfPlugin* plugin, bool preset)>(PF_Symbol(image.library, "plugframe_save"));
 	image.plugframe_bytes_free = reinterpret_cast<void (*)(PfBytes bytes)>(PF_Symbol(image.library, "plugframe_bytes_free"));
 	image.plugframe_restore = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, const uint8_t* data, size_t len, bool preset)>(PF_Symbol(image.library, "plugframe_restore"));
+	image.plugframe_restore_known = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, const uint8_t* data, size_t len, bool preset)>(PF_Symbol(image.library, "plugframe_restore_known"));
 	image.plugframe_matches_as_preset = reinterpret_cast<bool (*)(const PfPlugin* plugin, const uint8_t* data, size_t len)>(PF_Symbol(image.library, "plugframe_matches_as_preset"));
 	image.plugframe_analysis_run = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_analysis_run"));
 	image.plugframe_analysis_begin = reinterpret_cast<bool (*)(const PfPlugin* plugin, double sample_rate, uint32_t layout)>(PF_Symbol(image.library, "plugframe_analysis_begin"));
@@ -318,6 +322,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_parameter_info";
 	if (!image.plugframe_parameter_label)
 		return "plugframe_parameter_label";
+	if (!image.plugframe_replaced_parameter)
+		return "plugframe_replaced_parameter";
 	if (!image.plugframe_parameter_dependents)
 		return "plugframe_parameter_dependents";
 	if (!image.plugframe_overview)
@@ -472,6 +478,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_bytes_free";
 	if (!image.plugframe_restore)
 		return "plugframe_restore";
+	if (!image.plugframe_restore_known)
+		return "plugframe_restore_known";
 	if (!image.plugframe_matches_as_preset)
 		return "plugframe_matches_as_preset";
 	if (!image.plugframe_analysis_run)
@@ -659,6 +667,12 @@ bool plugframe_parameter_label(const PfPlugin* plugin, uint32_t index, uint32_t 
 {
 	const PF_Guard guard(plugin);
 	return guard.image->plugframe_parameter_label(guard.inner, index, kind, buffer, capacity);
+}
+
+uint32_t plugframe_replaced_parameter(const PfPlugin* plugin, const char* id)
+{
+	const PF_Guard guard(plugin);
+	return guard.image->plugframe_replaced_parameter(guard.inner, id);
 }
 
 uint32_t plugframe_parameter_dependents(const PfPlugin* plugin, uint32_t index, uint32_t* ids, uint32_t capacity)
@@ -977,6 +991,12 @@ bool plugframe_given_aux_name(const PfPlugin* plugin, bool input, uint32_t index
 {
 	const PF_Guard guard(plugin);
 	return guard.image->plugframe_given_aux_name(guard.inner, input, index, buffer, capacity);
+}
+
+uint32_t plugframe_restore_known(const PfPlugin* plugin, const uint8_t* data, size_t len, bool preset)
+{
+	const PF_Guard guard(plugin);
+	return guard.image->plugframe_restore_known(guard.inner, data, len, preset);
 }
 
 bool plugframe_matches_as_preset(const PfPlugin* plugin, const uint8_t* data, size_t len)

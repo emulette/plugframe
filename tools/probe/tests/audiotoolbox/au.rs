@@ -11,8 +11,8 @@ use std::time::Duration;
 use plugframe::{Layout, Param, Plugin};
 use plugframe_probe::{
     DRIVE_KIND, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, LOOKAHEAD, LOOKAHEAD_SAMPLES, LOW_LATENCY,
-    MACRO, OFFLINE_FAIL, PEAK, PHASE, Probe, SEEN_MARK, SeenRecord, THRESHOLD, echo_samples,
-    seen_in,
+    MACRO, OFFLINE_FAIL, OLD_STATE_MARK, PEAK, PHASE, Probe, SEEN_MARK, SeenRecord, THRESHOLD,
+    echo_samples, seen_in,
 };
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
@@ -84,6 +84,49 @@ const CAN_RAMP: u32 = 1 << 25;
 const EXPERT_MODE: u32 = 1 << 26;
 const GLOBAL_META: u32 = 1 << 28;
 
+/// `kAudioUnitMigrateProperty_FromPlugin` and `kAudioUnitMigrateProperty_OldAutomation`.
+const MIGRATE_FROM_PLUGIN: u32 = 4000;
+const MIGRATE_OLD_AUTOMATION: u32 = 4001;
+const INVALID_PROPERTY_VALUE: OsStatus = -10851;
+/// `kOtherPluginFormat_kVST` and `kOtherPluginFormat_AU`.
+const VST: u32 = 2;
+const AU: u32 = 3;
+
+/// An `AudioUnitOtherPluginDesc`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OtherPlugin {
+    format: u32,
+    unit_type: u32,
+    subtype: u32,
+    manufacturer: u32,
+}
+
+impl OtherPlugin {
+    const fn new(format: u32, subtype: [u8; 4]) -> Self {
+        Self {
+            format,
+            unit_type: u32::from_be_bytes(*b"aufx"),
+            subtype: u32::from_be_bytes(subtype),
+            manufacturer: u32::from_be_bytes(*b"PfOM"),
+        }
+    }
+}
+
+/// The older plugins the probe's manifest lists.
+const OLD_UNIT: OtherPlugin = OtherPlugin::new(AU, *b"PfOP");
+const OLD_VST: OtherPlugin = OtherPlugin::new(VST, *b"PfOV");
+
+/// An `AudioUnitParameterValueTranslation`.
+#[repr(C)]
+struct Translation {
+    plugin: OtherPlugin,
+    old_parameter: u32,
+    old_value: f32,
+    parameter: u32,
+    value: f32,
+}
+
 /// An `AudioUnitParameterInfo`.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -127,8 +170,11 @@ unsafe extern "C" {
     fn CFNumberCreate(allocator: *const c_void, kind: isize, value: *const c_void)
     -> *const c_void;
     fn CFEqual(first: *const c_void, second: *const c_void) -> u8;
+    fn CFDictionaryRemoveValue(dictionary: *mut c_void, key: *const c_void);
     fn CFDictionaryGetValue(dictionary: *const c_void, key: *const c_void) -> *const c_void;
     fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize) -> *const c_void;
+    fn CFArrayGetCount(array: *const c_void) -> isize;
+    fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
     fn CFDataGetLength(data: *const c_void) -> isize;
     fn CFDataGetBytePtr(data: *const c_void) -> *const u8;
     fn CFPropertyListCreateWithData(
@@ -164,6 +210,8 @@ unsafe extern "C" {
 
 /// The notification the probe posts as an instance drops, on the thread that drops it.
 const DROPPED: &std::ffi::CStr = c"plugframe Probe dropped";
+/// `kCFNumberSInt32Type`.
+const SINT32: isize = 3;
 /// `CFNotificationSuspensionBehaviorDeliverImmediately`.
 const DELIVER_IMMEDIATELY: isize = 4;
 
@@ -407,7 +455,7 @@ fn a_state_s_element_names_keyed_other_than_by_text_are_left_out(component: Comp
         CFDictionarySetValue(input, zero, main);
         let number = 0i32;
         // `kCFNumberSInt32Type`.
-        let number = CFNumberCreate(std::ptr::null(), 3, (&raw const number).cast());
+        let number = CFNumberCreate(std::ptr::null(), SINT32, (&raw const number).cast());
         let output = new_names();
         CFDictionarySetValue(output, number, wrong);
         let scopes = new_names();
@@ -656,6 +704,168 @@ fn a_class_info_is_a_project_s_until_a_document_s_was_set_and_a_preset_s_after(
             CFRelease(info);
         }
     }
+}
+
+fn the_older_plugins_the_unit_replaces_are_listed(component: Component) {
+    let unit = Unit::new(component);
+    let mut listed: *const c_void = std::ptr::null();
+    let mut size = size_of::<*const c_void>() as u32;
+    // SAFETY: the unit is alive; the property is an array of pointers to structures the unit keeps, released once.
+    let plugins: Vec<OtherPlugin> = unsafe {
+        let status = AudioUnitGetProperty(
+            unit.raw(),
+            MIGRATE_FROM_PLUGIN,
+            GLOBAL_SCOPE,
+            0,
+            (&raw mut listed).cast(),
+            &raw mut size,
+        );
+        assert_eq!(status, 0, "the AU lists the older plugins");
+        let plugins = (0..CFArrayGetCount(listed))
+            .map(|index| *CFArrayGetValueAtIndex(listed, index).cast::<OtherPlugin>())
+            .collect();
+        CFRelease(listed);
+        plugins
+    };
+    assert_eq!(plugins, [OLD_UNIT, OLD_VST]);
+}
+
+fn an_older_plugin_s_automation_becomes_the_plugin_s(component: Component) {
+    let unit = Unit::new(component);
+    let translated = |plugin, old_parameter, old_value| {
+        let mut translation = Translation {
+            plugin,
+            old_parameter,
+            old_value,
+            parameter: 0,
+            value: 0.0,
+        };
+        let mut size = size_of::<Translation>() as u32;
+        // SAFETY: the unit is alive, and the property is a translation of the size given.
+        let status = unsafe {
+            AudioUnitGetProperty(
+                unit.raw(),
+                MIGRATE_OLD_AUTOMATION,
+                GLOBAL_SCOPE,
+                0,
+                (&raw mut translation).cast(),
+                &raw mut size,
+            )
+        };
+        if status == 0 {
+            Ok((translation.parameter, translation.value))
+        } else {
+            Err(status)
+        }
+    };
+    let gain = Probe::PARAMETERS[GAIN.index()].numeric_id();
+    assert_eq!(translated(OLD_UNIT, 7, -6.0), Ok((gain, -6.0)));
+    assert_eq!(
+        translated(OLD_UNIT, 7, 100.0),
+        Ok((gain, 12.0)),
+        "the range's end"
+    );
+    assert_eq!(translated(OLD_VST, 0, 0.0), Ok((gain, -24.0)));
+    assert_eq!(translated(OLD_VST, 0, 0.5), Ok((gain, -6.0)));
+    // An unknown number, the bypass, which is no parameter of a unit's, and an unknown plugin.
+    assert_eq!(translated(OLD_UNIT, 0, 0.0), Err(INVALID_PARAMETER));
+    assert_eq!(translated(OLD_UNIT, 3, 1.0), Err(INVALID_PARAMETER));
+    let stranger = OtherPlugin::new(AU, *b"PfOV");
+    assert_eq!(translated(stranger, 0, 0.0), Err(INVALID_PARAMETER));
+
+    let mut short = [0u8; 8];
+    let mut size = short.len() as u32;
+    // SAFETY: the unit is alive, and the buffer holds the bytes its size says.
+    let status = unsafe {
+        AudioUnitGetProperty(
+            unit.raw(),
+            MIGRATE_OLD_AUTOMATION,
+            GLOBAL_SCOPE,
+            0,
+            short.as_mut_ptr().cast(),
+            &raw mut size,
+        )
+    };
+    assert_eq!(status, INVALID_PROPERTY_VALUE, "a buffer too short");
+}
+
+/// The class info of `unit` with the ids of `of`, where given, and in place of plugframe's state the data `held`, each
+/// under its key, which the caller releases.
+fn foreign_class_info(
+    unit: &Unit,
+    of: Option<OtherPlugin>,
+    held: &[(&std::ffi::CStr, &[u8])],
+) -> *const c_void {
+    let info = class_info(unit, CLASS_INFO)
+        .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"));
+    // SAFETY: each CF object but the one returned is released once, after its last use; the data copies the bytes.
+    unsafe {
+        let foreign = CFDictionaryCreateMutableCopy(std::ptr::null(), 0, info);
+        CFRelease(info);
+        let state = cf_string(c"PlugframeState");
+        CFDictionaryRemoveValue(foreign, state);
+        CFRelease(state);
+        let set = |key: &std::ffi::CStr, value: *const c_void| {
+            let key = cf_string(key);
+            CFDictionarySetValue(foreign, key, value);
+            CFRelease(key);
+            CFRelease(value);
+        };
+        if let Some(of) = of {
+            for (key, id) in [
+                (c"type", of.unit_type),
+                (c"subtype", of.subtype),
+                (c"manufacturer", of.manufacturer),
+            ] {
+                set(
+                    key,
+                    CFNumberCreate(std::ptr::null(), SINT32, (&raw const id).cast()),
+                );
+            }
+        }
+        for (key, bytes) in held {
+            set(
+                key,
+                CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize),
+            );
+        }
+        foreign.cast_const()
+    }
+}
+
+fn an_older_unit_s_class_info_is_taken_as_the_plugin_reads_it(component: Component) {
+    let state = [OLD_STATE_MARK, &(-9.0f64).to_le_bytes()].concat();
+    let held: &[(&std::ffi::CStr, &[u8])] = &[(c"Another", b"no state"), (c"OldState", &state)];
+    let set = |of, held: &[(&std::ffi::CStr, &[u8])]| {
+        let unit = Unit::new(component);
+        let info = foreign_class_info(&unit, of, held);
+        let status = set_class_info(&unit, CLASS_INFO, info);
+        // SAFETY: the class info is released once, after its last use.
+        unsafe { CFRelease(info) };
+        (status, value(&unit, GAIN))
+    };
+    assert_eq!(set(Some(OLD_UNIT), held), (0, -9.0), "an older unit's");
+    assert_eq!(
+        set(None, held),
+        (0, -9.0),
+        "the unit's own, moved by a host"
+    );
+    let another_type = OtherPlugin {
+        unit_type: u32::from_be_bytes(*b"aumu"),
+        ..OLD_UNIT
+    };
+    for stranger in [OtherPlugin::new(AU, *b"PfOX"), another_type, OLD_VST] {
+        assert_eq!(
+            set(Some(stranger), held),
+            (INVALID_PROPERTY_VALUE, 0.0),
+            "a stranger's"
+        );
+    }
+    assert_eq!(
+        set(Some(OLD_UNIT), &held[..1]),
+        (INVALID_PROPERTY_VALUE, 0.0),
+        "no state anyone takes"
+    );
 }
 
 fn the_class_info_from_a_document_reads_as_the_class_info(component: Component) {
@@ -1440,6 +1650,18 @@ const TESTS: &[Test] = &[
     (
         "a_unit_apple_s_hosts_know_is_theirs_where_they_may_write_the_values",
         a_unit_apple_s_hosts_know_is_theirs_where_they_may_write_the_values,
+    ),
+    (
+        "the_older_plugins_the_unit_replaces_are_listed",
+        the_older_plugins_the_unit_replaces_are_listed,
+    ),
+    (
+        "an_older_plugin_s_automation_becomes_the_plugin_s",
+        an_older_plugin_s_automation_becomes_the_plugin_s,
+    ),
+    (
+        "an_older_unit_s_class_info_is_taken_as_the_plugin_reads_it",
+        an_older_unit_s_class_info_is_taken_as_the_plugin_reads_it,
     ),
     (
         "an_auxiliary_output_s_new_name_is_told_on_the_main_thread",

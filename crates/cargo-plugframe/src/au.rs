@@ -22,7 +22,7 @@ use crate::cargo;
 use crate::command;
 use crate::errors::{AuError, BuildError, Error, ManifestError};
 use crate::glue;
-use crate::package::{Au, AuKind, Kind, Package};
+use crate::package::{Au, AuKind, AuReplaced, AuReplacedFormat, Kind, Package};
 use crate::pluginval;
 
 const ARCHITECTURES: &str = "arm64";
@@ -48,6 +48,8 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Error
     let au = au(package)?;
     // Before the build, which a version CMake does not take would fail after.
     let version = package.glue_version()?;
+    check_replaced(au, package.kind)?;
+    let (replaced, replaced_parameters) = replaced_c(au, package.kind);
     let glue = glue::folder(package, build)?;
     let library = cargo::build_static_library(package, build)?;
     let reload = glue::reload_library(&library, build)?;
@@ -86,6 +88,8 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Error
             .arg(define("PF_AU_KIND", au.kind.map_or("", AuKind::name)))
             .arg(define("PF_SUBTYPE", &au.subtype))
             .arg(define("PF_MANUFACTURER", &au.manufacturer))
+            .arg(define("PF_AU_REPLACED_C", &replaced))
+            .arg(define("PF_AU_REPLACED_PARAMETERS_C", &replaced_parameters))
             .arg(define("PF_RUST_LIBRARY", &library.to_string_lossy()))
             .arg(define("PF_RELOAD_DYLIB", &reload))
             .arg(define("PF_BUNDLE_DIRECTORY", &bundles.to_string_lossy()))
@@ -124,6 +128,71 @@ pub(crate) fn unit_type(kind: Kind, au_kind: Option<AuKind>) -> &'static str {
         (None, Kind::Instrument) => "aumu",
         (None, Kind::MidiEffect) => "aumi",
     }
+}
+
+/// The codes of `replaced`, an older plugin of the unit `au` of a plugin of `kind`: its type, subtype and manufacturer.
+fn replaced_codes<'a>(replaced: &'a AuReplaced, au: &Au, kind: Kind) -> [&'a str; 3] {
+    [
+        replaced
+            .unit_type
+            .as_deref()
+            .unwrap_or_else(|| unit_type(kind, au.kind)),
+        &replaced.subtype,
+        &replaced.manufacturer,
+    ]
+}
+
+/// An error where the manifest lists the unit itself among the older plugins, or an older one twice.
+fn check_replaced(au: &Au, kind: Kind) -> Result<(), AuError> {
+    let own = [unit_type(kind, au.kind), &au.subtype, &au.manufacturer];
+    let mut seen = Vec::new();
+    for replaced in &au.replaces {
+        let codes = replaced_codes(replaced, au, kind);
+        if replaced.format == AuReplacedFormat::Au && codes == own {
+            return Err(AuError::ReplacesItself(codes.map(str::to_owned)));
+        }
+        if seen.contains(&(replaced.format, codes)) {
+            return Err(AuError::ReplacedTwice(codes.map(str::to_owned)));
+        }
+        seen.push((replaced.format, codes));
+    }
+    Ok(())
+}
+
+/// The older plugins as the elements of a C array of `AudioUnitOtherPluginDesc`, and their parameters as those of one
+/// of `PF_ReplacedParameter`: the plugin's index in the first array, the parameter's number there and the id of the
+/// plugin's.
+fn replaced_c(au: &Au, kind: Kind) -> (String, String) {
+    let (mut plugins, mut parameters) = (String::new(), String::new());
+    for (index, replaced) in au.replaces.iter().enumerate() {
+        let format = match replaced.format {
+            AuReplacedFormat::Au => "kOtherPluginFormat_AU",
+            AuReplacedFormat::Vst => "kOtherPluginFormat_kVST",
+        };
+        let [unit_type, subtype, manufacturer] = replaced_codes(replaced, au, kind);
+        plugins.push_str(&format!(
+            "{{ {format}, {{ '{unit_type}', '{subtype}', '{manufacturer}' }} }}, "
+        ));
+        for (number, id) in &replaced.parameters {
+            parameters.push_str(&format!("{{ {index}, {number}u, {} }}, ", c_string(id)));
+        }
+    }
+    (plugins, parameters)
+}
+
+/// `text` as a C string literal, any byte but a letter, a digit or an underscore as its octal escape, so that neither C
+/// nor CMake reads one as its own.
+fn c_string(text: &str) -> String {
+    let mut literal = String::from("\"");
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || byte == b'_' {
+            literal.push(char::from(byte));
+        } else {
+            literal.push_str(&format!("\\{byte:03o}"));
+        }
+    }
+    literal.push('"');
+    literal
 }
 
 /// The codes the registry knows the copy validated by: its type, subtype and the validation manufacturer.
@@ -311,6 +380,7 @@ mod tests {
             manufacturer: "Plgf".to_owned(),
             vendor: "plugframe".to_owned(),
             description: "Probe".to_owned(),
+            replaces: Vec::new(),
         };
         for (kind, au_kind, unit_type) in [
             (Kind::Effect, None, "aufx"),
@@ -322,6 +392,57 @@ mod tests {
         ] {
             assert_eq!(codes(&au(au_kind), kind), [unit_type, "Prob", "PfVd"]);
         }
+    }
+
+    #[test]
+    fn the_older_plugins_are_told_the_glue_by_their_codes_and_parameters() {
+        let older = |unit_type: Option<&str>, subtype: &str| AuReplaced {
+            format: AuReplacedFormat::Au,
+            unit_type: unit_type.map(str::to_owned),
+            subtype: subtype.to_owned(),
+            manufacturer: "Plgf".to_owned(),
+            parameters: vec![(3, "out-gain".to_owned()), (7, "mix".to_owned())],
+        };
+        let vst = AuReplaced {
+            format: AuReplacedFormat::Vst,
+            parameters: Vec::new(),
+            ..older(Some("aufx"), "Prob")
+        };
+        let au = |replaces| Au {
+            kind: None,
+            subtype: "Prob".to_owned(),
+            manufacturer: "Plgf".to_owned(),
+            vendor: "plugframe".to_owned(),
+            description: "Probe".to_owned(),
+            replaces,
+        };
+        // A VST2 plugin's codes may be the unit's own, and so may an older unit's but for its type.
+        let listed = au(vec![
+            older(None, "OldP"),
+            vst.clone(),
+            older(Some("aumf"), "Prob"),
+        ]);
+        assert!(check_replaced(&listed, Kind::Effect).is_ok());
+        let (plugins, parameters) = replaced_c(&listed, Kind::Effect);
+        assert_eq!(
+            plugins,
+            "{ kOtherPluginFormat_AU, { 'aufx', 'OldP', 'Plgf' } }, \
+             { kOtherPluginFormat_kVST, { 'aufx', 'Prob', 'Plgf' } }, \
+             { kOtherPluginFormat_AU, { 'aumf', 'Prob', 'Plgf' } }, "
+        );
+        assert_eq!(
+            parameters,
+            r#"{ 0, 3u, "out\055gain" }, { 0, 7u, "mix" }, { 2, 3u, "out\055gain" }, { 2, 7u, "mix" }, "#
+        );
+        assert!(matches!(
+            check_replaced(&au(vec![older(None, "Prob")]), Kind::Effect),
+            Err(AuError::ReplacesItself(_))
+        ));
+        let twice = au(vec![older(None, "OldP"), older(Some("aufx"), "OldP")]);
+        assert!(matches!(
+            check_replaced(&twice, Kind::Effect),
+            Err(AuError::ReplacedTwice(_))
+        ));
     }
 
     #[test]

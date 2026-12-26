@@ -1436,12 +1436,44 @@ pub(super) unsafe extern "C" fn plugframe_restore(
         // SAFETY: the caller passes `len` readable bytes.
         let bytes = unsafe { slice::from_raw_parts(data, len) };
         // SAFETY: the caller passes a live instance.
-        match unsafe { glued(plugin) }.restore(bytes, kind(preset)) {
-            Restored::Nothing(_) => PF_RESTORED_NOTHING,
-            Restored::Parameters(Ok(())) => PF_RESTORED_ALL,
-            Restored::Parameters(Err(_)) => PF_RESTORED_PARAMETERS,
-        }
+        restored_number(&unsafe { glued(plugin) }.restore(bytes, kind(preset)))
     })
+}
+
+/// As `plugframe_restore`, for the `len` bytes at `data` that may be no state at all: `PF_RESTORED_NOTHING`, without a
+/// warning in the log, for bytes that are neither plugframe's state nor one the plugin adopts.
+///
+/// # Safety
+///
+/// As `plugframe_restore`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_restore_known(
+    plugin: *const PfPlugin,
+    data: *const u8,
+    len: usize,
+    preset: bool,
+) -> u32 {
+    panics::caught(PF_RESTORED_NOTHING, || {
+        if data.is_null() {
+            return PF_RESTORED_NOTHING;
+        }
+        // SAFETY: the caller passes `len` readable bytes.
+        let bytes = unsafe { slice::from_raw_parts(data, len) };
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }
+            .restore_known(bytes, kind(preset))
+            .as_ref()
+            .map_or(PF_RESTORED_NOTHING, restored_number)
+    })
+}
+
+/// What a state `restored` changed, as `PF_RESTORED_*`.
+fn restored_number(restored: &Restored) -> u32 {
+    match restored {
+        Restored::Nothing(_) => PF_RESTORED_NOTHING,
+        Restored::Parameters(Ok(())) => PF_RESTORED_ALL,
+        Restored::Parameters(Err(_)) => PF_RESTORED_PARAMETERS,
+    }
 }
 
 /// Whether taking back the `len` bytes at `data`, a project's state `plugframe_save` gave, as a preset would leave the

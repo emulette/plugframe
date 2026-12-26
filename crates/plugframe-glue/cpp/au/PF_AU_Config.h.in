@@ -1,0 +1,19 @@
+// Written by CMake from PF_AU_Config.h.in: what the plugin's manifest says of the older plugins whose place the unit
+// takes.
+
+#pragma once
+
+#include <AudioToolbox/AudioToolbox.h>
+
+/// The older plugins, then one of no format that ends them. Hosts keep pointers to them.
+const AudioUnitOtherPluginDesc cPF_Replaced[] = { @PF_AU_REPLACED_C@{ kOtherPluginFormat_Undefined, { 0, 0, 0 } } };
+/// A parameter of the older plugin at the index `plugin` of cPF_Replaced: its number there, and the id of the plugin's
+/// parameter it becomes.
+struct PF_ReplacedParameter
+{
+	UInt32 plugin;
+	UInt32 number;
+	const char* id;
+};
+/// Each older plugin's parameters, then one without an id that ends them.
+const PF_ReplacedParameter cPF_ReplacedParameters[] = { @PF_AU_REPLACED_PARAMETERS_C@{ 0, 0, nullptr } };

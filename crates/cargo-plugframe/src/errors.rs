@@ -248,6 +248,14 @@ pub(crate) enum ManifestError {
         layout: String,
         value: Value,
     },
+    /// The AU's `replaces`, or one of its tables, which is no older plugin.
+    AuReplaces(Value),
+    /// The `format` of an older plugin the AU replaces, which is neither `au` nor `vst`.
+    AuReplacesFormat(Value),
+    AuReplacesVstWithoutType,
+    /// A key of an older plugin's `parameters` that is no parameter's number.
+    AuParameterNumber(String),
+    AuParameterTwice(u32),
 }
 
 impl fmt::Display for ManifestError {
@@ -310,6 +318,26 @@ impl fmt::Display for ManifestError {
             Self::AaxReplaces { layout, value } => write!(
                 f,
                 "replaces of a layout in [package.metadata.plugframe.aax.layouts] is no list of older inserts, as [{{ manufacturer = \"<code>\", product = \"<code>\", insert = \"<id>\" }}], the first two the plugin's own where left out: {layout:?}: {value}"
+            ),
+            Self::AuReplaces(value) => write!(
+                f,
+                "[[package.metadata.plugframe.au.replaces]] gives no older plugin, whose subtype, manufacturer and type are codes, and whose parameters are a table of their numbers to ids: {value}"
+            ),
+            Self::AuReplacesFormat(value) => write!(
+                f,
+                "the format in [[package.metadata.plugframe.au.replaces]] is neither \"au\" nor \"vst\": {value}"
+            ),
+            Self::AuReplacesVstWithoutType => f.write_str(
+                "a VST2 plugin in [[package.metadata.plugframe.au.replaces]] needs a type",
+            ),
+            Self::AuParameterNumber(number) => write!(
+                f,
+                "parameters in [[package.metadata.plugframe.au.replaces]] has a key that is no parameter's number, from 0 to {}: {number:?}",
+                u32::MAX
+            ),
+            Self::AuParameterTwice(number) => write!(
+                f,
+                "parameters in [[package.metadata.plugframe.au.replaces]] gives a parameter's number twice: {number}"
             ),
             Self::NoAax => f.write_str(
                 "the package's [package.metadata.plugframe.aax] names no manufacturer, product, vendor and category",
@@ -765,6 +793,10 @@ impl StdError for BuildError {
 #[cfg(target_os = "macos")]
 #[derive(Debug)]
 pub(crate) enum AuError {
+    /// The manifest lists the unit's own codes among the older plugins': type, subtype and manufacturer.
+    ReplacesItself([String; 3]),
+    /// The codes of an older plugin the manifest lists twice.
+    ReplacedTwice([String; 3]),
     CMake(StepError),
     NotBuilt,
     /// `HOME` names no home folder to install the copy in.
@@ -788,6 +820,16 @@ pub(crate) enum AuError {
 impl fmt::Display for AuError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ReplacesItself(codes) => write!(
+                f,
+                "[[package.metadata.plugframe.au.replaces]] lists the codes of an older plugin, and these are the unit's own: {}",
+                codes.join(", ")
+            ),
+            Self::ReplacedTwice(codes) => write!(
+                f,
+                "[[package.metadata.plugframe.au.replaces]] lists an older plugin twice: {}",
+                codes.join(", ")
+            ),
             Self::CMake(error) => write!(f, "CMake did not build the AU: {error}"),
             Self::NotBuilt => f.write_str("the AU is not built; run cargo plugframe au first"),
             Self::NoHome => {
@@ -827,7 +869,11 @@ impl StdError for AuError {
             | Self::AuvalNotRun(error) => Some(error),
             Self::CopyLeft { error, .. } => Some(error),
             Self::NotPrinted(error) => error.source(),
-            Self::NotBuilt | Self::NoHome | Self::Auval => None,
+            Self::ReplacesItself(_)
+            | Self::ReplacedTwice(_)
+            | Self::NotBuilt
+            | Self::NoHome
+            | Self::Auval => None,
         }
     }
 }

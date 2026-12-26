@@ -74,6 +74,9 @@
 // - The class info holds plugframe's state under a key of its own, a project's whole state, as a host asks for the same
 //   class info for its sessions and its presets. Taken back, it is a preset's where the host sets it outside a document
 //   once it has set a document's.
+// - The unit takes the place of the older plugins its manifest lists (PF_AU_Config.h): a host reads them, asks what an
+//   older one's parameter and value become, and gives the class info of an older unit, whose ids become the unit's own.
+//   A class info without plugframe's state has its data offered to the plugin (Plugin::adopt_state).
 // - The editor's view comes from a view factory class the Rust side registers; a private property gives the view the
 //   unit's instance. A plugin without an editor has no Cocoa UI property, so that its host shows its own view.
 // - The Rust side refuses an instance whose plugin's buses and MIDI make it another kind than the bundle's, so that
@@ -107,6 +110,7 @@
 #include <utility>
 #include <vector>
 
+#include "PF_AU_Config.h"
 #include "plugframe.h"
 #include "plugframe_au.h"
 #if defined(PF_RELOAD)
@@ -517,6 +521,8 @@ public:
 			                              static_cast<AudioUnitParameterValue>(plugframe_parameter_value(mPlugin, index)));
 		}
 		mMoved.resize(count);
+		for (size_t index = 0; index + 1 < std::size(cPF_ReplacedParameters); index++)
+			mReplacedParameters.push_back(plugframe_replaced_parameter(mPlugin, cPF_ReplacedParameters[index].id));
 		const UInt32 presets = plugframe_preset_count(mPlugin);
 		for (UInt32 index = 0; index < presets; index++)
 		{
@@ -921,6 +927,15 @@ public:
 					outDataSize = sizeof(AudioUnitCocoaViewInfo);
 					outWritable = false;
 					return noErr;
+				// The older plugins the unit takes the place of, and what a value of one's parameter becomes.
+				case kAudioUnitMigrateProperty_FromPlugin:
+				case kAudioUnitMigrateProperty_OldAutomation:
+					if (std::size(cPF_Replaced) == 1)
+						return kAudioUnitErr_InvalidProperty;
+					outDataSize = inID == kAudioUnitMigrateProperty_FromPlugin ? sizeof(CFArrayRef)
+					                                                          : sizeof(AudioUnitParameterValueTranslation);
+					outWritable = false;
+					return noErr;
 				case PLUGFRAME_AU_PROPERTY_PLUGIN:
 					outDataSize = sizeof(mPlugin);
 					outWritable = false;
@@ -1068,6 +1083,28 @@ public:
 					info.mCocoaAUViewClass[0] = static_cast<CFStringRef>(view.class_name);
 					std::memcpy(outData, &info, sizeof(info));
 					return noErr;
+				}
+				// The array, which the host releases, holds plain pointers.
+				case kAudioUnitMigrateProperty_FromPlugin:
+				{
+					std::array<const void*, std::size(cPF_Replaced)> plugins{};
+					for (size_t index = 0; index < plugins.size(); index++)
+						plugins[index] = &cPF_Replaced[index];
+					CFArrayRef const replaced =
+						CFArrayCreate(nullptr, plugins.data(), static_cast<CFIndex>(plugins.size() - 1), nullptr);
+					if (!replaced)
+						return kAudio_MemFullError;
+					std::memcpy(outData, &replaced, sizeof(replaced));
+					return noErr;
+				}
+				case kAudioUnitMigrateProperty_OldAutomation:
+				{
+					AudioUnitParameterValueTranslation translation{};
+					std::memcpy(&translation, outData, sizeof(translation));
+					const OSStatus result = Translate(translation);
+					if (result == noErr)
+						std::memcpy(outData, &translation, sizeof(translation));
+					return result;
 				}
 				case PLUGFRAME_AU_PROPERTY_PLUGIN:
 				{
@@ -1406,13 +1443,17 @@ public:
 	/// The base's call for the class info set outside a document.
 	OSStatus RestoreState(CFPropertyListRef plist) override { return TakeBack(plist, mTookDocument); }
 
-	/// Takes back a class info, a preset's or a project's. One that is not this unit's, or that holds no state plugframe
-	/// takes back, as one the plugin's check_state refuses, is an error that changes nothing: plugframe takes its state
-	/// back before the base restores the rest of the class info, the preset's name, the element names and the render
-	/// quality.
+	/// Takes back a class info, a preset's or a project's. One that is neither this unit's nor an older one's whose place
+	/// it takes, or that holds no state plugframe or the plugin takes back, as one the plugin's check_state refuses, is an
+	/// error that changes nothing: plugframe takes its state back before the base restores the rest of the class info, the
+	/// preset's name, the element names and the render quality.
 	OSStatus TakeBack(CFPropertyListRef plist, bool preset)
 	{
-		if (!plist || CFGetTypeID(plist) != CFDictionaryGetTypeID() || !IsOwn(static_cast<CFDictionaryRef>(plist)))
+		if (!plist || CFGetTypeID(plist) != CFDictionaryGetTypeID())
+			return kAudioUnitErr_InvalidPropertyValue;
+		const auto* const given = static_cast<CFDictionaryRef>(plist);
+		const bool own = IsOwn(given);
+		if (!own && !IsReplaced(given))
 			return kAudioUnitErr_InvalidPropertyValue;
 		// The base class reads the parameters' values from the class info's data without checking its length, so broken
 		// data is read past its end. plugframe's state holds the values, so the base class is given the class info
@@ -1422,16 +1463,18 @@ public:
 		if (!*classInfo)
 			return kAudio_MemFullError;
 		CFDictionaryRemoveValue(*classInfo, CFSTR(kAUPresetDataKey));
-		const auto* const state =
-			static_cast<CFDataRef>(CFDictionaryGetValue(static_cast<CFDictionaryRef>(plist), StateKey()));
+		// The base class takes the unit's own alone.
+		if (!own && !SetOwnIDs(*classInfo))
+			return kAudio_MemFullError;
+		const auto* const state = static_cast<CFDataRef>(CFDictionaryGetValue(given, StateKey()));
 		const uint32_t restored =
 			state && CFGetTypeID(state) == CFDataGetTypeID()
 				? plugframe_restore(mPlugin, CFDataGetBytePtr(state), static_cast<size_t>(CFDataGetLength(state)), preset)
-				: PF_RESTORED_NOTHING;
+				: Adopt(given, preset);
 		if (restored == PF_RESTORED_NOTHING)
 			return kAudioUnitErr_InvalidPropertyValue;
 		if (!preset && mTakesMIDI)
-			TakeMappings(static_cast<CFDictionaryRef>(plist));
+			TakeMappings(given);
 		const OSStatus result = Base::RestoreState(*classInfo);
 		// The element's parameters take the values plugframe holds: the state's, though the plugin did not take back its
 		// own part of it.
@@ -2376,28 +2419,125 @@ private:
 			   });
 	}
 
-	/// Whether classInfo is this unit's, as the base checks it before it restores any of it: the global state, not a
-	/// part's, saved in the base's version, by a unit of this one's subtype and manufacturer.
-	bool IsOwn(CFDictionaryRef classInfo) const
+	/// Reads the number at key of classInfo as the base reads it, one that is no SInt32 as converted; false for none.
+	static bool Number(CFDictionaryRef classInfo, CFStringRef key, SInt32& value)
 	{
-		// Read as the base reads them: a number that is no SInt32 is taken as converted.
-		const auto number = [classInfo](CFStringRef key, SInt32& value) {
-			const auto* const found = static_cast<CFNumberRef>(CFDictionaryGetValue(classInfo, key));
-			if (!found || CFGetTypeID(found) != CFNumberGetTypeID())
-				return false;
-			CFNumberGetValue(found, kCFNumberSInt32Type, &value);
-			return true;
-		};
-		const AudioComponentDescription description = this->GetComponentDescription();
+		const auto* const found = static_cast<CFNumberRef>(CFDictionaryGetValue(classInfo, key));
+		if (!found || CFGetTypeID(found) != CFNumberGetTypeID())
+			return false;
+		CFNumberGetValue(found, kCFNumberSInt32Type, &value);
+		return true;
+	}
+
+	/// Whether classInfo is of a unit of the subtype and manufacturer given, as the base checks it before it restores any
+	/// of it: the global state, not a part's, saved in the base's version.
+	static bool IsOf(CFDictionaryRef classInfo, OSType ofSubtype, OSType ofManufacturer)
+	{
 		SInt32 version = 0;
 		SInt32 subtype = 0;
 		SInt32 manufacturer = 0;
 		return !CFDictionaryContainsKey(classInfo, CFSTR(kAUPresetPartKey)) &&
-		       number(CFSTR(kAUPresetVersionKey), version) && version == cPF_ClassInfoVersion &&
-		       number(CFSTR(kAUPresetSubtypeKey), subtype) &&
-		       static_cast<UInt32>(subtype) == description.componentSubType &&
-		       number(CFSTR(kAUPresetManufacturerKey), manufacturer) &&
-		       static_cast<UInt32>(manufacturer) == description.componentManufacturer;
+		       Number(classInfo, CFSTR(kAUPresetVersionKey), version) && version == cPF_ClassInfoVersion &&
+		       Number(classInfo, CFSTR(kAUPresetSubtypeKey), subtype) && static_cast<UInt32>(subtype) == ofSubtype &&
+		       Number(classInfo, CFSTR(kAUPresetManufacturerKey), manufacturer) &&
+		       static_cast<UInt32>(manufacturer) == ofManufacturer;
+	}
+
+	/// Whether classInfo is this unit's.
+	bool IsOwn(CFDictionaryRef classInfo) const
+	{
+		const AudioComponentDescription description = this->GetComponentDescription();
+		return IsOf(classInfo, description.componentSubType, description.componentManufacturer);
+	}
+
+	/// Whether classInfo is that of an older unit whose place this one takes, of its type too where it gives one.
+	static bool IsReplaced(CFDictionaryRef classInfo)
+	{
+		SInt32 type = 0;
+		const bool typed = Number(classInfo, CFSTR(kAUPresetTypeKey), type);
+		return std::any_of(std::begin(cPF_Replaced), std::end(cPF_Replaced), [&](const auto& replaced) {
+			return replaced.format == kOtherPluginFormat_AU &&
+			       IsOf(classInfo, replaced.plugin.mSubType, replaced.plugin.mManufacturer) &&
+			       (!typed || static_cast<UInt32>(type) == replaced.plugin.mType);
+		});
+	}
+
+	/// Gives classInfo this unit's type, subtype and manufacturer; whether each could be made.
+	bool SetOwnIDs(CFMutableDictionaryRef classInfo) const
+	{
+		const AudioComponentDescription description = this->GetComponentDescription();
+		const auto set = [classInfo](CFStringRef key, OSType id) {
+			const auto value = static_cast<SInt32>(id);
+			CFNumberRef const number = CFNumberCreate(nullptr, kCFNumberSInt32Type, &value);
+			if (!number)
+				return false;
+			CFDictionarySetValue(classInfo, key, number);
+			CFRelease(number);
+			return true;
+		};
+		return set(CFSTR(kAUPresetTypeKey), description.componentType) &&
+		       set(CFSTR(kAUPresetSubtypeKey), description.componentSubType) &&
+		       set(CFSTR(kAUPresetManufacturerKey), description.componentManufacturer);
+	}
+
+	/// Offers the plugin the data of a class info without plugframe's state, one value at a time in the order of their
+	/// keys, until it takes one: what that changed, PF_RESTORED_*. An older plugin's framework keeps its state under a key
+	/// it chose, and a host that moves a VST2 plugin's settings to the unit does so in a class info of the unit's own.
+	uint32_t Adopt(CFDictionaryRef classInfo, bool preset)
+	{
+		const auto count = static_cast<size_t>(CFDictionaryGetCount(classInfo));
+		std::vector<const void*> keys(count);
+		std::vector<const void*> values(count);
+		CFDictionaryGetKeysAndValues(classInfo, keys.data(), values.data());
+		std::vector<std::pair<CFStringRef, CFDataRef>> data;
+		for (size_t index = 0; index < count; index++)
+			if (keys[index] && CFGetTypeID(keys[index]) == CFStringGetTypeID() && values[index] &&
+			    CFGetTypeID(values[index]) == CFDataGetTypeID())
+				data.emplace_back(static_cast<CFStringRef>(keys[index]), static_cast<CFDataRef>(values[index]));
+		std::sort(data.begin(), data.end(), [](const auto& first, const auto& second) {
+			return CFStringCompare(first.first, second.first, 0) == kCFCompareLessThan;
+		});
+		for (const auto& [key, bytes] : data)
+		{
+			const uint32_t restored = plugframe_restore_known(mPlugin, CFDataGetBytePtr(bytes),
+			                                                  static_cast<size_t>(CFDataGetLength(bytes)), preset);
+			if (restored != PF_RESTORED_NOTHING)
+				return restored;
+		}
+		return PF_RESTORED_NOTHING;
+	}
+
+	/// Fills in the unit's parameter and value for those translation gives of an older plugin's: an older unit's value is
+	/// the parameter's plain one, a VST2 plugin's its normalized one. The bypass, which is no parameter of a unit's, is
+	/// answered as an unknown parameter is.
+	OSStatus Translate(AudioUnitParameterValueTranslation& translation) const
+	{
+		// The SDK hands a buffer shorter than the property over as zeros.
+		if (translation.otherDesc.format == kOtherPluginFormat_Undefined)
+			return kAudioUnitErr_InvalidPropertyValue;
+		for (size_t index = 0; index < mReplacedParameters.size(); index++)
+		{
+			const PF_ReplacedParameter& parameter = cPF_ReplacedParameters[index];
+			const AudioUnitOtherPluginDesc& plugin = cPF_Replaced[parameter.plugin];
+			if (parameter.number != translation.otherParamID || plugin.format != translation.otherDesc.format ||
+			    plugin.plugin.mType != translation.otherDesc.plugin.mType ||
+			    plugin.plugin.mSubType != translation.otherDesc.plugin.mSubType ||
+			    plugin.plugin.mManufacturer != translation.otherDesc.plugin.mManufacturer)
+				continue;
+			const uint32_t own = mReplacedParameters[index];
+			if (own >= mParameters.size() || !IsHosts(own))
+				return kAudioUnitErr_InvalidParameter;
+			if (std::isnan(translation.otherValue))
+				return kAudioUnitErr_InvalidParameterValue;
+			const PfParameterInfo info = plugframe_parameter_info(mPlugin, own);
+			double value = translation.otherValue;
+			if (plugin.format == kOtherPluginFormat_kVST)
+				value = plugframe_parameter_to_plain(mPlugin, own, std::clamp(value, 0.0, 1.0));
+			translation.auParamID = info.id;
+			translation.auValue = static_cast<AudioUnitParameterValue>(std::clamp(value, info.min, info.max));
+			return noErr;
+		}
+		return kAudioUnitErr_InvalidParameter;
 	}
 
 	/// Whether the plugin has an editor, for the view property. The plugin is asked on the main thread alone, as its
@@ -2528,6 +2668,9 @@ private:
 	std::vector<std::pair<AudioUnitParameterID, uint32_t>> mParameters;
 	/// On the main thread: the parameters mapped messages moved, as a tick of the timer takes them.
 	std::vector<uint32_t> mMoved;
+	/// The plugin's parameter each of cPF_ReplacedParameters becomes, by index: the parameter count for the bypass, and
+	/// UINT32_MAX for one the plugin does not have.
+	std::vector<uint32_t> mReplacedParameters;
 	/// The factory presets, by index, with their names.
 	std::vector<AUPreset> mPresets;
 	/// The host renders offline.

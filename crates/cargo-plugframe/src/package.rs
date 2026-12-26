@@ -242,6 +242,89 @@ pub(crate) struct Au {
     /// The vendor's name, shown before the plugin's.
     pub(crate) vendor: String,
     pub(crate) description: String,
+    /// The older plugins whose place the unit takes.
+    pub(crate) replaces: Vec<AuReplaced>,
+}
+
+/// An older plugin whose place the unit takes, from `[[package.metadata.plugframe.au.replaces]]`.
+#[cfg_attr(
+    not(any(target_os = "macos", test)),
+    expect(dead_code, reason = "Audio Units are built on macOS only")
+)]
+#[derive(Clone, Debug)]
+pub(crate) struct AuReplaced {
+    pub(crate) format: AuReplacedFormat,
+    /// Four characters each; without a type, an older unit's is the plugin's own unit's.
+    pub(crate) unit_type: Option<String>,
+    pub(crate) subtype: String,
+    pub(crate) manufacturer: String,
+    /// Each parameter's number in the older plugin, with the id of the plugin's it becomes, in the order of the
+    /// numbers.
+    pub(crate) parameters: Vec<(u32, String)>,
+}
+
+/// What an older plugin is one of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AuReplacedFormat {
+    Au,
+    Vst,
+}
+
+impl AuReplaced {
+    /// The older plugins of `value`, the manifest's `au.replaces`; none where it has none.
+    fn from_manifest(value: &Value) -> Result<Vec<Self>, ManifestError> {
+        if value.is_null() {
+            return Ok(Vec::new());
+        }
+        let listed = value
+            .as_array()
+            .ok_or_else(|| ManifestError::AuReplaces(value.clone()))?;
+        listed.iter().map(Self::one_from_manifest).collect()
+    }
+
+    fn one_from_manifest(value: &Value) -> Result<Self, ManifestError> {
+        let refused = || ManifestError::AuReplaces(value.clone());
+        let code = |key: &str| value[key].as_str().map(str::to_owned);
+        let format = match &value["format"] {
+            Value::Null => AuReplacedFormat::Au,
+            Value::String(format) if format == "au" => AuReplacedFormat::Au,
+            Value::String(format) if format == "vst" => AuReplacedFormat::Vst,
+            format => return Err(ManifestError::AuReplacesFormat(format.clone())),
+        };
+        let unit_type = code("type");
+        if unit_type.is_none() && !value["type"].is_null() {
+            return Err(refused());
+        }
+        if unit_type.is_none() && format == AuReplacedFormat::Vst {
+            return Err(ManifestError::AuReplacesVstWithoutType);
+        }
+        let mut parameters: Vec<(u32, String)> = Vec::new();
+        let given = match &value["parameters"] {
+            Value::Null => None,
+            given => Some(given.as_object().ok_or_else(refused)?),
+        };
+        for (number, id) in given.into_iter().flatten() {
+            // `parse` alone also takes a plus sign.
+            let parsed = number
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+                .then(|| number.parse::<u32>().ok())
+                .flatten()
+                .ok_or_else(|| ManifestError::AuParameterNumber(number.clone()))?;
+            if parameters.iter().any(|(other, _)| *other == parsed) {
+                return Err(ManifestError::AuParameterTwice(parsed));
+            }
+            parameters.push((parsed, id.as_str().ok_or_else(refused)?.to_owned()));
+        }
+        parameters.sort_unstable();
+        Ok(Self {
+            format,
+            unit_type,
+            subtype: code("subtype").ok_or_else(refused)?,
+            manufacturer: code("manufacturer").ok_or_else(refused)?,
+            parameters,
+        })
+    }
 }
 
 /// The kind of unit an AU is built as in place of the plugin's kind, from `[package.metadata.plugframe.au] kind`. Hosts
@@ -393,6 +476,7 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
                 vendor,
                 // Cargo has the description optional; the AU's names the plugin without one.
                 description: text(&package["description"]).unwrap_or_else(|| bundle_name.clone()),
+                replaces: AuReplaced::from_manifest(&au["replaces"])?,
             }),
             _ => None,
         };
@@ -592,7 +676,19 @@ impl Package {
                 })
             })
         });
-        let codes: Vec<(String, &String)> = au.chain(aax).chain(replaced).collect();
+        let au_replaced = self.au.iter().flat_map(|au| {
+            au.replaces.iter().flat_map(|replaced| {
+                [
+                    ("type", replaced.unit_type.as_ref()),
+                    ("subtype", Some(&replaced.subtype)),
+                    ("manufacturer", Some(&replaced.manufacturer)),
+                ]
+                .into_iter()
+                .filter_map(|(kind, code)| Some((format!("au.replaces.{kind}"), code?)))
+            })
+        });
+        let codes: Vec<(String, &String)> =
+            au.chain(aax).chain(replaced).chain(au_replaced).collect();
         if let Some((field, code)) = codes.iter().find(|(_, code)| {
             code.len() != 4
                 || !code
@@ -725,6 +821,90 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_older_plugins_an_au_replaces_are_read_with_their_parameters() {
+        let read_replacing = |replaces: Value| {
+            let mut metadata = metadata("Plugin", None);
+            metadata["packages"][0]["metadata"]["plugframe"]["au"]["replaces"] = replaces;
+            read(&metadata, None).map(|package| package.au.expect("the manifest has an au table"))
+        };
+        let older = |more: Value| {
+            let mut older = serde_json::json!({ "subtype": "OldP", "manufacturer": "OldM" });
+            for (key, value) in more.as_object().into_iter().flatten() {
+                older[key] = value.clone();
+            }
+            serde_json::json!([older])
+        };
+        let Ok(au) = read_replacing(older(serde_json::json!({
+            "parameters": { "10": "gain", "2": "bypass", "4294967295": "mix" },
+        }))) else {
+            panic!("the manifest is right");
+        };
+        let [replaced] = au.replaces.as_slice() else {
+            panic!("the manifest lists one older plugin");
+        };
+        assert_eq!(replaced.format, AuReplacedFormat::Au);
+        assert_eq!(replaced.unit_type, None);
+        assert_eq!(
+            replaced.parameters,
+            [
+                (2, "bypass".to_owned()),
+                (10, "gain".to_owned()),
+                (u32::MAX, "mix".to_owned())
+            ]
+        );
+        assert!(
+            read_replacing(older(
+                serde_json::json!({ "format": "vst", "type": "aufx" })
+            ))
+            .is_ok()
+        );
+        let refused = |replaces| match read_replacing(replaces) {
+            Err(Error::Manifest(error)) => error,
+            _ => panic!("the manifest is wrong"),
+        };
+        assert_eq!(
+            refused(older(serde_json::json!({ "format": "vst" }))),
+            ManifestError::AuReplacesVstWithoutType
+        );
+        assert_eq!(
+            refused(older(serde_json::json!({ "format": "vst3" }))),
+            ManifestError::AuReplacesFormat("vst3".into())
+        );
+        for number in ["-1", "+1", "", "gain", "4294967296"] {
+            assert_eq!(
+                refused(older(
+                    serde_json::json!({ "parameters": { number: "gain" } })
+                )),
+                ManifestError::AuParameterNumber(number.to_owned())
+            );
+        }
+        assert_eq!(
+            refused(older(
+                serde_json::json!({ "parameters": { "1": "gain", "01": "mix" } })
+            )),
+            ManifestError::AuParameterTwice(1)
+        );
+        for wrong in [
+            serde_json::json!({ "subtype": 1 }),
+            serde_json::json!({ "type": 1 }),
+            serde_json::json!({ "parameters": ["gain"] }),
+            serde_json::json!({ "parameters": { "1": 2 } }),
+        ] {
+            assert!(matches!(
+                refused(older(wrong)),
+                ManifestError::AuReplaces(_)
+            ));
+        }
+        assert_eq!(
+            refused(older(serde_json::json!({ "subtype": "Old" }))),
+            ManifestError::CodeNotFourCharacters {
+                field: "au.replaces.subtype".to_owned(),
+                code: "Old".to_owned(),
+            }
+        );
+    }
+
+    #[test]
     fn the_glue_s_version_is_the_numbers_alone_within_a_byte_each() {
         let version = |version: &str| {
             Package {
@@ -750,6 +930,7 @@ pub(crate) mod tests {
             manufacturer: "Exmp".to_owned(),
             vendor: "Example".to_owned(),
             description: "Plugin".to_owned(),
+            replaces: Vec::new(),
         }
     }
 

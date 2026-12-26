@@ -23,6 +23,18 @@ subtype = "PfPr"
 manufacturer = "Pfrm"
 vendor = "plugframe"
 
+[[package.metadata.plugframe.au.replaces]]
+subtype = "PfOP"
+manufacturer = "PfOM"
+parameters = { 3 = "bypass", 7 = "gain" }
+
+[[package.metadata.plugframe.au.replaces]]
+format = "vst"
+type = "aufx"
+subtype = "PfOV"
+manufacturer = "PfOM"
+parameters = { 0 = "gain" }
+
 [package.metadata.plugframe.aax]
 manufacturer = "Pfrm"
 product = "PfPr"

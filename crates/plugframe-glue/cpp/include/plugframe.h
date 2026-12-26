@@ -334,6 +334,9 @@ PfParameterInfo plugframe_parameter_info(const PfPlugin* plugin, uint32_t index)
 /// Writes the name, unit, id or short name, as kind says (PF_LABEL_*), nul-terminated; whether it fit. A name or a short
 /// name that does not fit is cut between characters to what does; a unit or an id is not written.
 bool plugframe_parameter_label(const PfPlugin* plugin, uint32_t index, uint32_t kind, char* buffer, size_t capacity);
+/// The index of the parameter an older plugin's becomes, by id, nul-terminated, as the manifest gives it:
+/// plugframe_parameter_count for the host bypass's, and UINT32_MAX for none of the plugin's, which it logs.
+uint32_t plugframe_replaced_parameter(const PfPlugin* plugin, const char* id);
 /// Writes the numeric ids of the parameters that change as the one at index does into ids, as many as capacity holds,
 /// in the plugin's order; returns how many there are.
 uint32_t plugframe_parameter_dependents(const PfPlugin* plugin, uint32_t index, uint32_t* ids, uint32_t capacity);
@@ -692,6 +695,9 @@ const uint32_t PF_RESTORED_NOTHING = 0;
 const uint32_t PF_RESTORED_ALL = 1;
 const uint32_t PF_RESTORED_PARAMETERS = 2;
 uint32_t plugframe_restore(const PfPlugin* plugin, const uint8_t* data, size_t len, bool preset);
+/// As plugframe_restore, for bytes that may be no state at all: PF_RESTORED_NOTHING, without a warning in the log, for
+/// bytes that are neither plugframe's state nor one the plugin adopts.
+uint32_t plugframe_restore_known(const PfPlugin* plugin, const uint8_t* data, size_t len, bool preset);
 /// Whether restoring a project's state as a preset would leave the parameters and the plugin's settings as they are, as
 /// Pro Tools' Compare asks of a .tfx preset, which holds a project's state.
 bool plugframe_matches_as_preset(const PfPlugin* plugin, const uint8_t* data, size_t len);

@@ -321,6 +321,38 @@ pub(super) unsafe extern "C" fn plugframe_parameter_label(
     })
 }
 
+/// The index of the parameter an older plugin's becomes, by `id`, as the manifest gives it: the plugin's parameter count
+/// for the host bypass's, and `u32::MAX` for none of the plugin's, which it logs.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `id` is a nul-terminated string.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_replaced_parameter(
+    plugin: *const PfPlugin,
+    id: *const c_char,
+) -> u32 {
+    panics::caught(u32::MAX, || {
+        // SAFETY: the caller passes a nul-terminated string.
+        let id = unsafe { CStr::from_ptr(id) }.to_string_lossy();
+        // SAFETY: the caller passes a live instance.
+        let parameters = unsafe { glued(plugin) }.parameters();
+        let index = (0..=parameters.bypass_index()).find(|&index| {
+            parameters
+                .info(index)
+                .is_some_and(|parameter| parameter.id() == id)
+        });
+        index
+            .and_then(|index| u32::try_from(index).ok())
+            .unwrap_or_else(|| {
+                log::warn!(
+                    "the manifest moves an older plugin's parameter to one the plugin does not have: {id:?}"
+                );
+                u32::MAX
+            })
+    })
+}
+
 /// Writes the numeric ids of the parameters that change as the one at `index` does into `ids`, as many as `capacity`
 /// holds, in the plugin's order; how many there are.
 ///
@@ -886,6 +918,20 @@ mod tests {
             .expect("the glue writes a parameter's text as UTF-8")
             .to_owned();
         (text, fit)
+    }
+
+    #[test]
+    fn an_older_plugin_s_parameter_becomes_the_one_of_the_id_or_the_bypass() {
+        // SAFETY: the format and the ids are nul-terminated strings, and the instance is freed once, after its last use.
+        unsafe {
+            let plugin = new::<Renamed>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(!plugin.is_null());
+            let becomes = |id: &CStr| plugframe_replaced_parameter(plugin, id.as_ptr());
+            assert_eq!(becomes(c"drive"), 0);
+            assert_eq!(becomes(c"bypass"), plugframe_parameter_count(plugin));
+            assert_eq!(becomes(c"Drive"), u32::MAX);
+            plugframe_free(plugin);
+        }
     }
 
     #[test]

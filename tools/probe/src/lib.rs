@@ -46,6 +46,7 @@ use seen::Seen;
 pub use seen::SeenRecord;
 use work::Work;
 
+use plugframe::state::Saved;
 use plugframe::{
     Analysis, Automation, AuxBus, AuxDirection, BandKind, BandState, Block, Curve, CurveKind,
     Editor, EditorContext, EqualizerBand, Function, Host, HostNotifier, Layout, Meter, MeterKind,
@@ -60,6 +61,10 @@ use plugframe_vst3::{Replaced, Vst3Plugin};
 /// The class of a plugin that never was, which the probe says it takes the place of: its parameter 7 is the probe's gain
 /// and its parameter 3 the bypass.
 pub const OLD_CLASS: [u32; 4] = [0x5046_5052, 0x4F42_00FF, 0x1C74_E2B9, 0xA60D_3F58];
+
+/// What the state of the older plugin the probe takes the place of starts with, before its gain in dB, an `f64` in
+/// little-endian bytes.
+pub const OLD_STATE_MARK: &[u8] = b"PfOldGain";
 
 /// The ratio of the compressor the probe's curves show.
 const CURVE_RATIO: f64 = 4.0;
@@ -869,6 +874,11 @@ impl Plugin for Probe {
             bytes.extend_from_slice(name.as_bytes());
         }
         bytes
+    }
+
+    fn adopt_state(&self, bytes: &[u8], _kind: StateKind) -> Option<Saved> {
+        let gain = f64::from_le_bytes(bytes.strip_prefix(OLD_STATE_MARK)?.try_into().ok()?);
+        Some(Saved::new(vec![("gain".to_owned(), gain)], Vec::new()))
     }
 
     /// A state without a zoom, or a preset's, even in a project's bytes, leaves the zoom as it is; a zoom that is not a
