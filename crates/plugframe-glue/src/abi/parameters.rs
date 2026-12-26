@@ -331,6 +331,26 @@ pub(super) unsafe extern "C" fn plugframe_parameter_dependents(
     })
 }
 
+/// Writes the numeric ids of the parameters that say most of the plugin (`Plugin::OVERVIEW`), the first the most, into
+/// `ids`, as many as `capacity` holds; how many there are.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `ids` holds `capacity` writable numbers, or `capacity` is 0.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_overview(
+    plugin: *const PfPlugin,
+    ids: *mut u32,
+    capacity: u32,
+) -> u32 {
+    panics::caught(0, || {
+        // SAFETY: the caller passes a live instance.
+        let glued = unsafe { glued(plugin) };
+        // SAFETY: the caller passes `capacity` writable numbers.
+        unsafe { write_ids(glued.parameters(), glued.overview(), ids, capacity) }
+    })
+}
+
 /// Writes the numeric ids of the parameters named `named` into `ids`, as many as `capacity` holds; how many are named.
 /// The plugin's build checked that each names a parameter.
 ///

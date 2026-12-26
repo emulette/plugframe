@@ -187,6 +187,8 @@ pub(crate) trait Glued {
     fn restore(&self, bytes: &[u8], kind: StateKind) -> Restored;
     /// Whether taking back a project's state as a preset would leave the instance's settings as they are.
     fn matches_as_preset(&self, bytes: &[u8]) -> bool;
+    /// The ids of the parameters that say most of the plugin.
+    fn overview(&self) -> &'static [&'static str];
     /// The plugin's factory presets.
     fn presets(&self) -> &'static [Preset];
     /// Sets the parameters to the factory preset at `index`; whether it did, which it does not where there is none or the
@@ -875,6 +877,10 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn matches_as_preset(&self, bytes: &[u8]) -> bool {
         self.instance.matches_as_preset(bytes)
+    }
+
+    fn overview(&self) -> &'static [&'static str] {
+        P::OVERVIEW
     }
 
     fn presets(&self) -> &'static [Preset] {

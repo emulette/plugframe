@@ -916,6 +916,15 @@ public:
 					outWritable = false;
 					return noErr;
 				}
+				case kAudioUnitProperty_ParametersForOverview:
+				{
+					const uint32_t count = plugframe_overview(mPlugin, nullptr, 0);
+					if (count == 0)
+						return kAudioUnitErr_InvalidProperty;
+					outDataSize = count * static_cast<UInt32>(sizeof(AudioUnitParameter));
+					outWritable = false;
+					return noErr;
+				}
 				case kAudioUnitProperty_ParameterStringFromValue:
 					outDataSize = sizeof(AudioUnitParameterStringFromValue);
 					outWritable = false;
@@ -1069,6 +1078,18 @@ public:
 					auto* const dependents = static_cast<AUDependentParameter*>(outData);
 					for (size_t at = 0; at < ids.size(); ++at)
 						dependents[at] = {kAudioUnitScope_Global, ids[at]};
+					return noErr;
+				}
+				// The SDK gives outData the size GetPropertyInfo said, and hands a host with less room the first ones.
+				case kAudioUnitProperty_ParametersForOverview:
+				{
+					std::vector<uint32_t> ids(plugframe_overview(mPlugin, nullptr, 0));
+					if (ids.empty())
+						return kAudioUnitErr_InvalidProperty;
+					plugframe_overview(mPlugin, ids.data(), static_cast<uint32_t>(ids.size()));
+					auto* const overview = static_cast<AudioUnitParameter*>(outData);
+					for (size_t at = 0; at < ids.size(); ++at)
+						overview[at] = {this->GetComponentInstance(), ids[at], kAudioUnitScope_Global, 0};
 					return noErr;
 				}
 				case kAudioUnitProperty_ParameterStringFromValue:

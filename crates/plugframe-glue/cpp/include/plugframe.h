@@ -316,6 +316,9 @@ bool plugframe_parameter_label(const PfPlugin* plugin, uint32_t index, uint32_t 
 /// Writes the numeric ids of the parameters that change as the one at index does into ids, as many as capacity holds,
 /// in the plugin's order; returns how many there are.
 uint32_t plugframe_parameter_dependents(const PfPlugin* plugin, uint32_t index, uint32_t* ids, uint32_t capacity);
+/// Writes the numeric ids of the parameters that say most of the plugin into ids, as many as capacity holds, the first
+/// the most; returns how many there are.
+uint32_t plugframe_overview(const PfPlugin* plugin, uint32_t* ids, uint32_t capacity);
 /// The number of the group the parameter is in, from 1 in the order of each group's first parameter; 0 for none.
 uint32_t plugframe_parameter_group(const PfPlugin* plugin, uint32_t index);
 /// Writes the name of the group numbered group, nul-terminated; whether there is one and it fit.

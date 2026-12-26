@@ -289,6 +289,7 @@ Logic Pro (AU):
 - Value text: the generic view shows the gain as "-6.0 dB" and the frequency in Hz, the unit once.
 - Units: the gain and the lookahead read the same number and unit in the plug-in's Controls view and in the editor, and
   the gain, which is automatable, in the automation lane too.
+- Overview: where Logic shows a few of the plug-in's parameters alone, they are the gain and the lookahead.
 - Macro: moving Macro in the Controls view moves Fine Steps there too, from 0 at 0% to 4096 at 100%.
 - No editor: the window of the instrument and MIDI probes, which have none, shows Logic's own controls.
 - Tail: with Echo on, the sound a bounce renders (Bounce in Place, Include Audio Tail) ends 50 ms later.

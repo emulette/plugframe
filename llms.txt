@@ -58,7 +58,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   continuous range's values, which stay continuous to hosts. A `reversed` one's normalized 0 is its most value: code
   that maps normalized values itself, as a drawn knob, takes `Parameter::plain` and `normalized`. `with_ring` is for
   the lights around a control surface's knob, in AAX alone. AU hosts alone hear that one is `for_experts`, and which
-  others a macro moves, `with_dependents`; the plugin moves them itself, with `ParameterEdits`.
+  others a macro moves, `with_dependents`; the plugin moves them itself, with `ParameterEdits`. `Plugin::OVERVIEW`
+  names the few an AU host shows where it has little room.
 
 ## Model
 

@@ -569,6 +569,7 @@ impl Plugin for Probe {
     /// So that a processing AudioSuite render logs the clip it scanned before rendering it.
     const SCANS_CLIPS: bool = true;
     const LAYOUTS: &'static [Layout] = &LAYOUTS;
+    const OVERVIEW: &'static [&'static str] = &["gain", "lookahead"];
     /// Return, which Send carries where the host gives it.
     const AUX_INPUTS: &'static [AuxBus] = &[AuxBus::new("Return", Layout::Stereo)];
     /// Send: Return, or the main input.

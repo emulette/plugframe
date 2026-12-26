@@ -175,6 +175,11 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// lists its values in the parameters' order. Presets past the compiler's limit (its `long_running_const_eval`
     /// lint) build only with the lint allowed.
     const PRESETS: &'static [Preset] = &[];
+    /// The ids of the parameters that say most of the plugin, the first the most: AU hosts with room for a few, as a
+    /// mixer's strip, show those (`kAudioUnitProperty_ParametersForOverview`). Without any, such hosts choose by
+    /// themselves. The other formats have nothing like it. An id none of the parameters has, that of a hidden or a
+    /// read-only parameter, and one listed twice do not build. None by default.
+    const OVERVIEW: &'static [&'static str] = &[];
     /// The crates besides the plugin's own whose lines its log keeps from `info` up, by the name their log lines' target
     /// starts with (`env!("CARGO_CRATE_NAME")` of each, as `meter_ui`): the plugin's screen or measurement in crates of
     /// their own. None by default; other crates log only their warnings and errors.

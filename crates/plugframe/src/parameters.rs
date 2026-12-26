@@ -160,6 +160,24 @@ const fn check_dependents(list: &[Parameter], ids: &Hashes, index: usize, depend
     }
 }
 
+/// Panics if `overview`, a plugin's `OVERVIEW`, names no parameter of `list`, a hidden or a read-only one, or one
+/// twice. Evaluated as a constant, it stops the plugin's build. `ids` are `Hashes::ids(list)`.
+pub(crate) const fn check_overview(list: &[Parameter], ids: &Hashes, overview: &[&str]) {
+    let mut at = 0;
+    while at < overview.len() {
+        match index_in(list, ids, overview[at]) {
+            Some(found) if !list[found].hidden && !list[found].read_only => {}
+            _ => panic!(
+                "OVERVIEW names no parameter of the plugin's that hosts set: name them by their ids, not the host bypass or a hidden or read-only one"
+            ),
+        }
+        if is_listed(overview, at) {
+            panic!("OVERVIEW names a parameter twice: name each once");
+        }
+        at += 1;
+    }
+}
+
 /// Whether the id at `at` of `ids` is in the list before it too.
 const fn is_listed(ids: &[&str], at: usize) -> bool {
     let mut other = 0;
@@ -816,6 +834,23 @@ mod tests {
                 std::panic::catch_unwind(|| checked(&of(ids))).is_err(),
                 "{ids:?}"
             );
+        }
+    }
+
+    #[test]
+    fn an_overview_of_what_hosts_do_not_set_fails_the_check() {
+        let list = [
+            toggle("one"),
+            toggle("two"),
+            toggle("own").hidden(),
+            REDUCTION,
+        ];
+        let check = |overview: &[&str]| {
+            std::panic::catch_unwind(|| check_overview(&list, &Hashes::ids(&list), overview))
+        };
+        assert!(check(&[]).is_ok() && check(&["two", "one"]).is_ok());
+        for overview in [&["three"][..], &["own"], &[REDUCTION.id()], &["one", "one"]] {
+            assert!(check(overview).is_err(), "{overview:?}");
         }
     }
 

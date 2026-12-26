@@ -68,6 +68,7 @@ const FULL_NAME: i32 = -1;
 const INVALID_PARAMETER: OsStatus = -10878;
 const INVALID_PROPERTY: OsStatus = -10879;
 const DEPENDENT_PARAMETERS: u32 = 45;
+const PARAMETERS_FOR_OVERVIEW: u32 = 57;
 /// `kAudioUnitParameterUnit_Decibels` and `kAudioUnitParameterUnit_CustomUnit`.
 const DECIBELS: u32 = 13;
 const CUSTOM_UNIT: u32 = 26;
@@ -896,6 +897,37 @@ fn a_macro_s_dependents_are_listed_and_move_with_it(component: Component) {
     assert_eq!(moved, Some(FINE_STEPS as f32 / 2.0));
 }
 
+fn the_overview_lists_the_parameters_the_plugin_names_the_first_first(component: Component) {
+    /// An `AudioUnitParameter`.
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    struct UnitParameter {
+        unit: AudioUnit,
+        id: u32,
+        scope: u32,
+        element: u32,
+    }
+    let unit = Unit::new(component);
+    let of = |index: usize| UnitParameter {
+        unit: unit.raw(),
+        id: Probe::PARAMETERS[index].numeric_id(),
+        scope: GLOBAL_SCOPE,
+        element: 0,
+    };
+    let (gain, lookahead) = (of(GAIN.index()), of(LOOKAHEAD.index()));
+    let none = UnitParameter {
+        unit: std::ptr::null_mut(),
+        id: 0,
+        scope: 0,
+        element: 0,
+    };
+    assert_eq!(
+        get(&unit, PARAMETERS_FOR_OVERVIEW, 0, [none; 3]),
+        Ok([gain, lookahead, none])
+    );
+    assert_eq!(get(&unit, PARAMETERS_FOR_OVERVIEW, 0, [none]), Ok([gain]));
+}
+
 /// The sample rate an AU starts at.
 const SAMPLE_RATE: f64 = 44_100.0;
 
@@ -1186,6 +1218,10 @@ fn a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread(comp
 }
 
 const TESTS: &[Test] = &[
+    (
+        "the_overview_lists_the_parameters_the_plugin_names_the_first_first",
+        the_overview_lists_the_parameters_the_plugin_names_the_first_first,
+    ),
     (
         "the_flags_say_what_a_parameter_is",
         the_flags_say_what_a_parameter_is,
