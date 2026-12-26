@@ -92,9 +92,9 @@ fn bend_bits(value: f64) -> u32 {
 }
 
 /// `key` tuned to `pitch`, in semitones as keys are.
-fn tuned(channel: u8, key: u8, pitch: f64) -> Message<'static> {
+pub fn tuned(channel: u8, key: u8, pitch: f64) -> NoteExpression {
     let off = (pitch - f64::from(key)) as f32;
-    Message::Expression(NoteExpression::new(channel, key, Expression::Tuning, off))
+    NoteExpression::new(channel, key, Expression::Tuning, off)
 }
 
 /// How many words the packet whose first is `first` has.
@@ -216,7 +216,8 @@ fn voice(
             }
             give(Message::NoteOn(note));
             if extra == PITCH_ATTRIBUTE {
-                give(tuned(channel, index, f64::from(value & 0xFFFF) / 512.0));
+                let pitch = f64::from(value & 0xFFFF) / 512.0;
+                give(Message::Expression(tuned(channel, index, pitch)));
             }
         }
         POLY_PRESSURE => give(expression(Expression::Pressure, unit(value))),
@@ -225,11 +226,8 @@ fn voice(
             (bend(value) * BEND_SEMITONES) as f32,
         )),
         REGISTERED_PER_NOTE if extra == PITCH_PER_NOTE => {
-            give(tuned(
-                channel,
-                index,
-                f64::from(value) / f64::from(1u32 << 25),
-            ));
+            let pitch = f64::from(value) / f64::from(1u32 << 25);
+            give(Message::Expression(tuned(channel, index, pitch)));
         }
         REGISTERED_PER_NOTE | ASSIGNABLE_PER_NOTE => {
             let assignable = opcode == ASSIGNABLE_PER_NOTE;

@@ -360,9 +360,10 @@ bool plugframe_process(const PfPlugin* plugin, const float* const* inputs, uint3
 /// A plugin that takes no notes and MIDI, a system message other than system exclusive, and a full block take none.
 bool plugframe_push_midi(const PfPlugin* plugin, uint32_t offset, const uint8_t* data, size_t len);
 /// On the audio thread, before plugframe_process: starts a note in the next block, at offset frames from its first, on
-/// channel, its lowest 4 bits: its key pitch rounded, in semitones as keys are, and its velocity MIDI's 0 to 127, at
-/// least 1. Returns the note's id, which the plugin gets with it, neither 0 nor 0xFFFFFFFF; 0 where the note was not
-/// taken, as plugframe_push_midi takes none, or for a pitch or a velocity that is not finite.
+/// channel, its lowest 4 bits: its key pitch rounded, in semitones as keys are, with how far the pitch is off it as the
+/// note's tuning, and its velocity MIDI's 0 to 127, at least 1. Returns the note's id, which the plugin gets with it,
+/// neither 0 nor 0xFFFFFFFF; 0 where the note was not taken, as plugframe_push_midi takes none, or for a pitch or a
+/// velocity that is not finite.
 uint32_t plugframe_start_note(const PfPlugin* plugin, uint32_t offset, uint32_t channel, double pitch, double velocity);
 /// What became of the note plugframe_stop_note was to end: nothing, as plugframe_start_note gives no note the id; its
 /// end was given to the next block; or its end was not taken, as plugframe_push_midi takes none.

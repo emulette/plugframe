@@ -845,8 +845,10 @@ pub(super) unsafe extern "C" fn plugframe_push_midi(
 
 /// Starts a note in the next block, at `offset` frames from its first, on `channel`, its lowest 4 bits: its key `pitch`
 /// rounded, in semitones as keys are, and its velocity `velocity`, MIDI's 0 to 127 and at least 1, so that it starts.
-/// The note's id, which `plugframe_stop_note` ends it by and which the plugin gets with it, neither 0 nor `u32::MAX`; 0
-/// where the note was not taken, as `plugframe_push_midi` takes none, or for a pitch or a velocity that is not finite.
+/// A pitch that is not its key's own follows the note as its tuning, which is left out where the block has no room for
+/// it. The note's id, which `plugframe_stop_note` ends it by and which the plugin gets with it, neither 0 nor
+/// `u32::MAX`; 0 where the note was not taken, as `plugframe_push_midi` takes none, or for a pitch or a velocity that is
+/// not finite.
 /// On the audio thread, before `plugframe_process`; allocates nothing.
 ///
 /// # Safety
@@ -867,15 +869,21 @@ pub(super) unsafe extern "C" fn plugframe_start_note(
         // SAFETY: the caller passes a live instance.
         let glued = unsafe { glued(plugin) };
         let channel = (channel & 0x0F) as u8;
-        let key = pitch.clamp(0.0, 127.0).round() as u8;
+        let pitch = pitch.clamp(0.0, 127.0);
+        let key = pitch.round() as u8;
         let velocity = (velocity.clamp(1.0, 127.0) / 127.0) as f32;
         let id = glued.note_ids().next(channel, key);
         let note = Note::new(channel, key, velocity).with_id(id);
-        if glued.push_event(Event::new(offset as usize, Message::NoteOn(note))) {
-            id
-        } else {
-            0
+        let push = |message| glued.push_event(Event::new(offset as usize, message));
+        if !push(Message::NoteOn(note)) {
+            return 0;
         }
+        if pitch != f64::from(key) {
+            push(Message::Expression(
+                wrapper::tuned(channel, key, pitch).with_id(id),
+            ));
+        }
+        id
     })
 }
 

@@ -16,7 +16,7 @@ mod timer;
 
 pub use crate::bypass::{Bypassable, ResetRequest};
 pub use crate::event::{from_midi, to_midi};
-pub use crate::midi2::{PacketReader, PacketWriter, packet_words, write_midi_1_0};
+pub use crate::midi2::{PacketReader, PacketWriter, packet_words, tuned, write_midi_1_0};
 pub use crate::notifier::Notices;
 pub use audio_slot::{AudioSlot, HostBuffers, Outcome, process_host};
 pub use formats::{

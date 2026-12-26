@@ -22,6 +22,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3: each note a plugin sends reaches the host under an id of the range VST3 leaves to plugins, and what the plugin sends of the note, and the note's end where plugframe ends it, under the same, whether the plugin gave the note an id or not, where the plugin's own id went out and could be that of a note of the host's; an expression, poly pressure or a note off without an id goes out for each note playing of its key.
 - VST3: a plugin with `Plugin::GAIN_REDUCTION_METER` shows its gain reduction in the hosts that read PreSonus' `IGainReductionInfo`, as REAPER, where only Pro Tools showed it.
 - CLAP: a plugin with `Plugin::GAIN_REDUCTION_METER` shows its gain reduction in the hosts that read the draft extension `gain-adjustment-metering`, as REAPER, where they showed none.
+- AU: a note a host starts through an instrument's music device calls at a pitch between two keys reaches the plugin with the fraction as the note's `Expression::Tuning`, where the pitch was rounded to the key.
 
 ### Fixed
 

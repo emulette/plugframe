@@ -163,7 +163,7 @@ fn assert_plays(unit: &Unit, notes: &[(f32, f32)]) {
     );
 }
 
-fn notes_the_host_starts_have_ids_of_their_own_and_end_by_them(component: Component) {
+fn notes_the_host_starts_play_at_their_pitches_and_end_by_ids_of_their_own(component: Component) {
     let unit = Unit::new(component);
     set(&unit, SHAPE, SHAPE_LEVEL as f32);
     set(&unit, GAIN, 0.0);
@@ -178,9 +178,9 @@ fn notes_the_host_starts_have_ids_of_their_own_and_end_by_them(component: Compon
     let below = start(0, 59.6, 127.0);
     let above = start(0, 60.4, 50.0);
     assert_ne!(below, above);
-    assert_plays(&unit, &[(60.0, 127.0), (60.0, 50.0)]);
+    assert_plays(&unit, &[(59.6, 127.0), (60.4, 50.0)]);
     assert_eq!(unit.stop_note(0, below), 0);
-    assert_plays(&unit, &[(60.0, 50.0)]);
+    assert_plays(&unit, &[(60.4, 50.0)]);
     // The id names the note, whatever group the host gives with it.
     assert_eq!(unit.stop_note(1, above), 0);
     assert_plays(&unit, &[]);
@@ -199,8 +199,8 @@ fn notes_the_host_starts_have_ids_of_their_own_and_end_by_them(component: Compon
 
 const TESTS: &[Test] = &[
     (
-        "notes_the_host_starts_have_ids_of_their_own_and_end_by_them",
-        notes_the_host_starts_have_ids_of_their_own_and_end_by_them,
+        "notes_the_host_starts_play_at_their_pitches_and_end_by_ids_of_their_own",
+        notes_the_host_starts_play_at_their_pitches_and_end_by_ids_of_their_own,
     ),
     (
         "a_unit_without_an_editor_names_no_cocoa_view",
