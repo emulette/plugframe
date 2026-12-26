@@ -184,6 +184,10 @@ impl Dragged {
                 self.send(&source.give_up())?;
             }
             self.connection.flush()?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a poll: the display says nothing of the pointer as it moves"
+            )]
             thread::sleep(LOOK);
         }
         // The display has the last message before the connection closes.

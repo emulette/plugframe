@@ -1081,6 +1081,8 @@ mod tests {
     #[test]
     fn a_host_may_turn_a_bus_on_and_open_the_editor_within_the_request() {
         let component = Component::<Controlled>::new();
+        #[cfg(target_os = "linux")]
+        component.set_run_loop(Some(crate::run_loop::tests::Looping::given().1));
         let shared = &component.shared;
         let without = ComWrapper::new(Menus(Opened::default()))
             .to_com_ptr::<IComponentHandler>()
