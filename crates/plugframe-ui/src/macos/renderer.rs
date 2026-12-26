@@ -34,7 +34,7 @@ use baseview::{HandlerError, WindowContext, WindowSize, WindowWaker};
 use block2::RcBlock;
 use egui::epaint::{ImageDelta, Vertex};
 
-use crate::errors;
+use crate::errors::TextureRefused;
 use crate::meshes::gather;
 use crate::textures::{BYTES_PER_TEXEL, Copies};
 use egui::{Context, FullOutput, TextureFilter, TextureId, TextureOptions, TextureWrapMode};
@@ -563,8 +563,8 @@ impl Renderer {
                         self.failed.remove(id);
                         Ok(())
                     }
-                    Err(Unmade::Size) => {
-                        log::warn!("{} ({id:?}): {}", errors::TEXTURE_REFUSED, Unmade::Size);
+                    Err(why @ Unmade::Size) => {
+                        log::warn!("{}", TextureRefused { id, why });
                         self.textures.remove(&id);
                         self.failed.remove(id);
                         Ok(())

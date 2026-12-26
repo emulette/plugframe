@@ -17,7 +17,7 @@ use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::Type;
 use zbus::zvariant::{Fd, OwnedObjectPath, OwnedValue, Value};
 
-use super::errors::NotTrashed;
+use super::errors::{FileManagerNotOpened, LinkNotOpened, NotTrashed};
 use super::message;
 use super::window;
 
@@ -303,11 +303,11 @@ fn show(what: &'static str, path: &Path, folder: &Path) {
                 return;
             }
             if let Err(error) = open(folder.as_os_str()) {
-                log::warn!("the file manager did not open: {error}");
+                log::warn!("{}", FileManagerNotOpened(error));
             }
         });
     if let Err(error) = shown {
-        log::warn!("the file manager did not open: {error}");
+        log::warn!("{}", FileManagerNotOpened(error));
     }
 }
 
@@ -318,8 +318,8 @@ pub(crate) fn open_url(url: &str) -> bool {
         .name("plugframe browser".to_owned())
         .spawn(move || match open(OsStr::new(&url)) {
             Ok(status) if status.success() => {}
-            Ok(status) => log::warn!("the desktop did not open the editor's link: {status}"),
-            Err(error) => log::warn!("the desktop did not open the editor's link: {error}"),
+            Ok(status) => log::warn!("{}", LinkNotOpened(status)),
+            Err(error) => log::warn!("{}", LinkNotOpened(error)),
         })
         .is_ok()
 }

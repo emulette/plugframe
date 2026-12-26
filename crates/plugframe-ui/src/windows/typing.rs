@@ -37,6 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_USER,
 };
 
+use super::errors::NoInputMethod;
 use super::subclass;
 use super::view::hwnd;
 use crate::composition::{Composition, interrupts};
@@ -61,9 +62,7 @@ pub(crate) fn take_text_input(
         } {
             Ok(hook) => HOOK.set(Some(hook)),
             Err(error) => {
-                log::error!(
-                    "the editor's window could not take the text an input method composes: {error}"
-                );
+                log::error!("{}", NoInputMethod(error));
                 return None;
             }
         }

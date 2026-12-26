@@ -8,7 +8,7 @@ use std::fmt::Display;
 use egui::epaint::ImageDelta;
 use egui::{TextureId, TextureOptions};
 
-use crate::errors;
+use crate::errors::TextureRefused;
 
 /// The bytes of a texel: egui's colour images are 8-bit RGBA.
 pub(crate) const BYTES_PER_TEXEL: usize = 4;
@@ -118,8 +118,8 @@ impl Copies {
                         self.0.remove(&id);
                     }
                 }
-                Err(refused) if lasting(&refused) => {
-                    log::warn!("{} ({id:?}): {refused}", errors::TEXTURE_REFUSED);
+                Err(why) if lasting(&why) => {
+                    log::warn!("{}", TextureRefused { id, why });
                     self.0.remove(&id);
                 }
                 Err(refused) => return Err(refused),

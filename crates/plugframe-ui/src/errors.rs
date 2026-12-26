@@ -1,12 +1,40 @@
-//! The editor's errors, and the messages it gives in more than one place. Each system's side has its own as well.
+//! The editor's errors. Each system's side has its own as well.
 
 use std::fmt;
 
-pub(crate) const TITLE: &str = "plugframe editor";
+/// The GPU refused the texture `id` for good, as `why` says: the editor draws without it.
 #[cfg(not(target_os = "linux"))]
-pub(crate) const TEXTURE_REFUSED: &str =
-    "the GPU refused an editor texture for good, which is drawn without";
-pub(crate) const SCALING_RANGE: &str = "an editor scales within a zoom range whose least and most are finite and above 0, the least no more than the most";
+#[derive(Debug)]
+pub(crate) struct TextureRefused<E> {
+    pub(crate) id: egui::TextureId,
+    pub(crate) why: E,
+}
+
+#[cfg(not(target_os = "linux"))]
+impl<E: fmt::Display> fmt::Display for TextureRefused<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { id, why } = self;
+        write!(
+            f,
+            "the GPU refused an editor texture for good, which is drawn without ({id:?}): {why}"
+        )
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+impl<E: fmt::Debug + fmt::Display> std::error::Error for TextureRefused<E> {}
+
+/// The window did not take the cursor egui asks for, with what the window library says.
+#[derive(Debug)]
+pub(crate) struct CursorNotShown<E>(pub(crate) E);
+
+impl<E: fmt::Display> fmt::Display for CursorNotShown<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the editor's cursor is not shown: {}", self.0)
+    }
+}
+
+impl<E: fmt::Debug + fmt::Display> std::error::Error for CursorNotShown<E> {}
 
 /// A popup's window could not be placed and styled: the window that opened it is in no window on a screen.
 #[derive(Debug)]

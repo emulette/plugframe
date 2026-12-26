@@ -52,7 +52,7 @@ use crate::accessibility::Accessibility;
 use crate::controls::{self, Controls, HostPress};
 use crate::drawing::{Drawing, Drawn, Framed, Pass};
 use crate::edges;
-use crate::errors;
+use crate::errors::{CursorNotShown, PopupNotPlaced, ResizeRefused};
 use crate::frame::{After, Asked, AskedPopup, AskedWindow, Frame, PopupsClosed};
 use crate::host_keys::HostKeys;
 use crate::input::{self, RawKey, Typed};
@@ -69,6 +69,9 @@ use crate::resizing::{Asker, Learnt, Sizing, same};
 use crate::scaling::Scaling;
 use crate::waker::{Connection, Waker};
 use crate::windowing::{Host, TimerHandle, Window, WindowContext, WindowHandler};
+
+/// The title of the editor's window in a host, and of its popups.
+const TITLE: &str = "plugframe editor";
 
 /// How often the window looks for a frame egui asked for after a delay, and for parameters the host changed: just under
 /// Windows' timer tick, as Windows fires a timer at the first tick after its period has passed.
@@ -203,7 +206,7 @@ pub(crate) fn open<S: 'static>(
 ) -> Result<Box<dyn OpenEditor>, PluginError> {
     let size = content.borrow().size;
     let settings = WindowSettings::new()
-        .with_title(errors::TITLE)
+        .with_title(TITLE)
         .with_size(logical(size))
         .with_fallback_scale_factor(scale)
         .with_parent(&ParentView(parent.handle()));
@@ -390,7 +393,7 @@ impl HostCallbacks for Resizer {
             Ok(())
         } else {
             self.sizing.refused();
-            Err(HandlerError::from(errors::ResizeRefused))
+            Err(HandlerError::from(ResizeRefused))
         }
     }
 
@@ -527,7 +530,7 @@ impl<S: 'static> EditorWindow<S> {
                 *size,
                 *depth > 0,
             ) {
-                return Err(HandlerError::from(errors::PopupNotPlaced));
+                return Err(HandlerError::from(PopupNotPlaced));
             }
             shown.open.set(true);
             *shown.handle.borrow_mut() = Some(window.platform_handle());
@@ -946,7 +949,7 @@ impl<S: 'static> EditorWindow<S> {
         if self.cursor.replace(cursor) != cursor
             && let Err(error) = self.window.set_mouse_cursor(cursor)
         {
-            log::warn!("the editor's cursor is not shown: {error}");
+            log::warn!("{}", CursorNotShown(error));
         }
         // A frame the renderer fails still does what it asked for, as a menu a click opened: the click is spent.
         let rendered = self.renderer.borrow_mut().render(
@@ -1067,7 +1070,7 @@ impl<S: 'static> EditorWindow<S> {
         let opener_scale = self.window.size().scale_factor;
         // Where Windows gives the popup no DPI of its own, it draws at the editor's scale.
         let settings = WindowSettings::new()
-            .with_title(errors::TITLE)
+            .with_title(TITLE)
             .with_size(logical(size))
             .with_fallback_scale_factor(opener_scale)
             .with_resizable(false);

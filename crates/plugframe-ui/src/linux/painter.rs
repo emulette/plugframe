@@ -22,6 +22,7 @@ use plugframe::panics;
 use super::errors::NoOpenGl;
 use super::typing::Said;
 use super::window::Pulse;
+use crate::errors::CursorNotShown;
 
 /// What came to the window, for the main thread.
 pub(super) enum Sent {
@@ -261,7 +262,7 @@ impl Painter {
             match order {
                 Order::Cursor(cursor) => {
                     if let Err(error) = self.window.set_mouse_cursor(cursor) {
-                        log::warn!("the editor's cursor is not shown: {error}");
+                        log::warn!("{}", CursorNotShown(error));
                     }
                 }
                 Order::Timer(period) => match self.window.create_timer(period) {

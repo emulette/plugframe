@@ -8,7 +8,6 @@ use egui::{KeyboardShortcut, Rect, Response, Ui, Vec2, vec2};
 use plugframe::{EditorContext, ResizeLimits};
 
 use crate::controls::Control;
-use crate::errors;
 use crate::input::RawKey;
 use crate::menu::Item;
 use crate::platform::menu;
@@ -367,11 +366,7 @@ impl<'a, S: 'static> Frame<'a, S> {
     ///
     /// If `least` or `most` is not finite or not above 0, or `least` is more than `most`.
     pub fn with_scaling(mut self, base: Vec2, least: f32, most: f32) -> Self {
-        assert!(
-            Scaling::takes_range(least, most),
-            "{}",
-            errors::SCALING_RANGE
-        );
+        Scaling::check_range(least, most);
         let scaling = Scaling { base, least, most };
         self.scaling = Some(scaling);
         self.limits = self.limits.or(scaling.limits());

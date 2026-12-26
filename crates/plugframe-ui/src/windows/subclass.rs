@@ -26,6 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_DPICHANGED_AFTERPARENT, WM_NCDESTROY, WM_PAINT, WNDPROC,
 };
 
+use super::errors::NotSubclassed;
 use super::touch::Fingers;
 use super::typing::{self, Composer};
 use super::view::{hwnd, rect_in_parent};
@@ -65,10 +66,7 @@ pub(crate) fn subclass(
         unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, subclassed as *const () as isize) };
     // A window always has a procedure: none back is the call failing.
     if previous == 0 {
-        log::error!(
-            "the editor's window could not take the messages baseview leaves: {}",
-            windows::core::Error::from_thread()
-        );
+        log::error!("{}", NotSubclassed(windows::core::Error::from_thread()));
         return;
     }
     // SAFETY: a window's procedure, as `GWLP_WNDPROC` gives it, is a window procedure.

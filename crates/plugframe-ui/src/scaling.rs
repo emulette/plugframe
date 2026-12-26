@@ -56,10 +56,16 @@ impl Scaling {
         )
     }
 
-    /// Whether `least` to `most` is a zoom range an editor scales within: both finite and above 0, the least no more
-    /// than the most.
-    pub(crate) fn takes_range(least: f32, most: f32) -> bool {
-        least.is_finite() && most.is_finite() && least > 0.0 && least <= most
+    /// Checks that `least` to `most` is a zoom range an editor scales within.
+    ///
+    /// # Panics
+    ///
+    /// If `least` or `most` is not finite or not above 0, or `least` is more than `most`.
+    pub(crate) fn check_range(least: f32, most: f32) {
+        assert!(
+            least.is_finite() && most.is_finite() && least > 0.0 && least <= most,
+            "an editor scales within a zoom range whose least and most are finite and above 0, the least no more than the most"
+        );
     }
 }
 

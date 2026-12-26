@@ -26,6 +26,7 @@ use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::{Message, Type};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
+use super::errors::NoInputMethod;
 use super::keys;
 use super::painter::{Link, Sent};
 use super::window::WindowContext;
@@ -402,12 +403,12 @@ impl Composer {
             .spawn(move || {
                 if let Err(error) = listen(&new, &link) {
                     // As on a desktop without one.
-                    log::info!("the editor has no input method: {error}");
+                    log::info!("{}", NoInputMethod(error));
                 }
                 link.send(Sent::Said(Said::Gone));
             });
         if let Err(error) = listening {
-            log::warn!("the editor has no input method: {error}");
+            log::warn!("{}", NoInputMethod(error));
         }
     }
 

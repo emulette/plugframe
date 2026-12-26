@@ -6,7 +6,6 @@ use std::rc::Rc;
 use egui::{Context, Ui, Vec2};
 use plugframe::{Editor, EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits};
 
-use crate::errors;
 use crate::frame::Frame;
 use crate::scaling::{self, Scaling};
 use crate::standalone::{self, Standalone};
@@ -81,11 +80,7 @@ impl<S> EguiEditor<S> {
     ///
     /// If `least` or `most` is not finite or not above 0, or `least` is more than `most`.
     pub fn with_scaling(self, least: f32, most: f32) -> Self {
-        assert!(
-            Scaling::takes_range(least, most),
-            "{}",
-            errors::SCALING_RANGE
-        );
+        Scaling::check_range(least, most);
         {
             let mut content = self.content.borrow_mut();
             let scaling = Scaling {

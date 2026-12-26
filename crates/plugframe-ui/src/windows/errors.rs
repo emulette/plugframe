@@ -1,8 +1,40 @@
-//! The Windows editor's errors, and the messages it gives in more than one place.
+//! The Windows editor's errors.
 
 use std::fmt;
 
 pub(crate) const RECYCLE_FAILED: &str = "Windows could not move it to the Recycle Bin: error";
+
+/// The editor's window could not take the messages it handles itself, as Windows refused its procedure.
+#[derive(Debug)]
+pub(super) struct NotSubclassed(pub(super) windows::core::Error);
+
+impl fmt::Display for NotSubclassed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the editor's window could not take the messages baseview leaves: {}",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for NotSubclassed {}
+
+/// The editor's window could not take the text an input method composes, as Windows refused its hook.
+#[derive(Debug)]
+pub(super) struct NoInputMethod(pub(super) windows::core::Error);
+
+impl fmt::Display for NoInputMethod {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the editor's window could not take the text an input method composes: {}",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for NoInputMethod {}
 
 /// The editor could not set up Direct3D 11 to draw with, or a call to it failed.
 #[derive(Debug)]

@@ -41,6 +41,42 @@ impl fmt::Display for NoDisplay {
 
 impl std::error::Error for NoDisplay {}
 
+/// The editor goes on without an input method, as on a desktop without one.
+#[derive(Debug)]
+pub(super) struct NoInputMethod<E>(pub(super) E);
+
+impl<E: fmt::Display> fmt::Display for NoInputMethod<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the editor has no input method: {}", self.0)
+    }
+}
+
+impl<E: fmt::Debug + fmt::Display> std::error::Error for NoInputMethod<E> {}
+
+/// The desktop showed no file or folder.
+#[derive(Debug)]
+pub(super) struct FileManagerNotOpened(pub(super) io::Error);
+
+impl fmt::Display for FileManagerNotOpened {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the file manager did not open: {}", self.0)
+    }
+}
+
+impl std::error::Error for FileManagerNotOpened {}
+
+/// The desktop opened no browser on a link, with the error or the status of the program that opens it.
+#[derive(Debug)]
+pub(super) struct LinkNotOpened<E>(pub(super) E);
+
+impl<E: fmt::Display> fmt::Display for LinkNotOpened<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the desktop did not open the editor's link: {}", self.0)
+    }
+}
+
+impl<E: fmt::Debug + fmt::Display> std::error::Error for LinkNotOpened<E> {}
+
 /// A file did not go to the trash.
 #[derive(Debug)]
 pub(super) enum NotTrashed {
