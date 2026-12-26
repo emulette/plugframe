@@ -23,6 +23,7 @@ Hosts get:
   parameters (`IMidiMapping`), and the note expressions it lists (`Plugin::NOTE_EXPRESSIONS`), with MPE's pitch bend,
   CC74 and pressure mapped to the tuning, the brightness and the pressure (`INoteExpressionPhysicalUIMapping`); the
   [crate's documentation](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/) says how a controller reaches the plugin
+- the articulations a plugin with `Plugin::ARTICULATIONS` has (`NoteOnOrchestralArticulation::IInfo`)
 - the parameters, in a unit for each group, one within another where its name is a path, and the host bypass
 - the addresses of the plugin's page and its maker's e-mail (`Plugin::URL`, `Plugin::EMAIL`)
 - the factory presets as a program list, with the creator, description and tags of each

@@ -18,6 +18,7 @@
 use std::error::Error;
 
 use crate::analysis::Analysis;
+use crate::articulation::Articulations;
 use crate::block::Block;
 use crate::curve::{Curve, CurveKind};
 use crate::editor::{Editor, EditorContext};
@@ -196,6 +197,16 @@ pub(crate) const fn check_midi_outputs(midi_output: bool, names: &[&str]) {
             other += 1;
         }
         each += 1;
+    }
+}
+
+/// Checks a plugin's articulations as it builds: one that plays them (`articulations`) takes notes and MIDI
+/// (`midi_input`).
+pub(crate) const fn check_articulations(midi_input: bool, articulations: bool) {
+    if articulations && !midi_input {
+        panic!(
+            "a plugin plays articulations (ARTICULATIONS) without taking notes and MIDI: set MIDI_INPUT too"
+        );
     }
 }
 
@@ -400,6 +411,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// `Note::id`: CLAP hosts are told so (`CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES`) and may then send such notes.
     /// Not by default. A plugin that sets it without `VOICES` does not build.
     const OVERLAPPING_NOTES: bool = false;
+    /// Whether the plugin plays the articulations a host tags its notes with (`Note::articulation`): VST3 hosts ask it
+    /// for those it has (`articulations`), and give them to such a plugin alone. Not by default. A plugin that sets it
+    /// without `MIDI_INPUT` does not build.
+    const ARTICULATIONS: bool = false;
     /// The version of the bytes `save` gives, which plugframe saves with them: a plugin raises it when it changes how
     /// it lays them out, and `migrate` takes the bytes of an earlier version to this one. 0 by default, a state of
     /// which plugframe saves in a format with no field for the version. A state saved with a higher version, by a newer
@@ -499,6 +514,14 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// and gets at least 1. Not asked of a plugin whose `VOICES` is 0.
     fn voices(&self, _parameters: &Parameters) -> u32 {
         Self::VOICES
+    }
+
+    /// The articulations the plugin has for the notes of `channel`, 0 to 15, with `ARTICULATIONS`: none by default. A
+    /// VST3 host reads them, on its main thread; the plugin tells it of a change, as of a library loaded, or one the
+    /// parameters or a state brought, with `Notice::Articulations`. The processor finds what to play for one it has not
+    /// with `Articulations::nearest`.
+    fn articulations(&self, _channel: u8, _parameters: &Parameters) -> Articulations {
+        Articulations::new()
     }
 
     /// How many samples before its input the processor made with these arguments starts sounding, using its latency as
@@ -860,6 +883,18 @@ mod tests {
     #[should_panic(expected = "have one name")]
     fn two_midi_outputs_of_one_name_are_refused() {
         check_midi_outputs(true, &["Kick", "Snare", "Kick"]);
+    }
+
+    #[test]
+    fn a_plugin_that_takes_notes_may_play_articulations() {
+        check_articulations(false, false);
+        check_articulations(true, true);
+    }
+
+    #[test]
+    #[should_panic(expected = "set MIDI_INPUT too")]
+    fn articulations_without_notes_are_refused() {
+        check_articulations(false, true);
     }
 
     #[test]

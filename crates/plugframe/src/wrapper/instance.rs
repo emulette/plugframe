@@ -138,6 +138,7 @@ impl<P: Plugin> Instance<P> {
         const { preset::check(P::PARAMETERS, &Self::IDS, P::PRESETS) };
         const { plugin::check_notes(P::MIDI_INPUT, P::MPE, P::VOICES, P::OVERLAPPING_NOTES) };
         const { plugin::check_midi_outputs(P::MIDI_OUTPUT, P::MIDI_OUTPUTS) };
+        const { plugin::check_articulations(P::MIDI_INPUT, P::ARTICULATIONS) };
         const { note_expressions::check(P::NOTE_EXPRESSIONS, P::PARAMETERS, &Self::IDS) };
         let parameters = Arc::new(Parameters::new(P::PARAMETERS));
         let notifier = HostNotifier::default();
@@ -246,6 +247,12 @@ impl<P: Plugin> Instance<P> {
             Some(name) if !name.is_empty() => Cow::Owned(name),
             _ => Cow::Borrowed(bus.name()),
         })
+    }
+
+    /// How many variations the plugin has of each kind of articulation on `channel` (`Plugin::articulations`): a row
+    /// for each class, in the order of their attributes' numbers, the two reserved ones among them.
+    pub fn articulations(&self, channel: u8) -> [[u8; 16]; 16] {
+        self.plugin.articulations(channel, &self.parameters).rows()
     }
 
     /// The text hosts show for the value `plain` of the parameter at `index`, with the unit after it if `with_unit`: the

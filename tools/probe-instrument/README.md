@@ -14,10 +14,12 @@ automatable. Two MIDI controllers stand for what changes an instrument outside i
 64 or more from less: controller 85, Remote, sets the Gain to -3 dB as an edit the host is told of, a begin, a value and
 an end, and controller 86, Quiet, sets the state's level to a quarter and tells the host the state changed. They are
 controllers, not parameters, so that a host that sets the parameters, whether it processes or not, reads the values it
-set. Its log, `~/Library/Logs/plugframe Probe Instrument/plugframe Probe Instrument.log` on macOS and in the folders
-[the probe's README](../probe/README.md) names elsewhere, says of the last note started whether the host gave it as
-played live, and which scale and which chord the host's track last gave as events, as a root, C 0, and a bit for each
-semitone above it.
+set. It plays three articulations of the orchestral ones MIDI 2.0 defines, and the nearest of them for any other: the
+core sound in two variations, the second at half the first's level, and a short one, 0.1 seconds long at 48 kHz. Its
+log, `~/Library/Logs/plugframe Probe Instrument/plugframe Probe Instrument.log` on macOS and in the folders [the probe's
+README](../probe/README.md) names elsewhere, says of the last note started whether the host gave it as played live and
+with which articulation, and which scale and which chord the host's track last gave as events, as a root, C 0, and a bit
+for each semitone above it.
 
 ## Building
 
@@ -64,6 +66,23 @@ Note Gain reads in dB, as Gain does, and changes its note alone.
 
 Cubase (VST3): with a chord track of C and C/E and a scale of C major on it, the log gives the chords as root 0 with
 notes 0x091, the second with bass 4, and the scale as root 0 with notes 0xab5, as the playhead passes each.
+
+Cubase and Nuendo (VST3), if the version sends the orchestral articulations of VST 3.8.1; the log says "with the
+articulation" and the class, the kind and the variation of each note that has one:
+
+- Articulations offered: the host shows two variations of the core's first kind and one short sound for the probe, and
+  no other.
+- Articulations played: notes given each of the three play held, held at half the level, and cut after a tenth of a
+  second, each beside a note without one, which plays held; the log names each as the host does, `Core 0, variation 0`,
+  `Core 0, variation 1` and `Short 0, variation 0`, and "without an articulation".
+- Articulations the probe has not: if the host lets a note have another, as a trill, the note plays held, and the log
+  names the one asked for.
+- Two notes at once: two notes that start together with different articulations each play their own.
+- If a note given an articulation is logged without one, note the host and its version: it may send it at another time
+  than the note's.
+
+An AU or a CLAP host that sends MIDI 2.0: if a track's notes carry an attribute of the articulation profile, the log
+names it as above.
 
 Logic Pro (AU): an instrument in the track's instrument slot; the Side Chain menu routes the key. With the track's MIDI
 Mono Mode on, its pitch range at 48, the probe's MPE on and an MPE controller, two notes held bend each on its own.

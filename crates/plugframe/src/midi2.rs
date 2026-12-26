@@ -4,11 +4,13 @@
 //! A registered or an assignable controller is to the plugin the controllers MIDI 1.0 says it by, 101 and 100 or 99 and
 //! 98, then 6 and 38, and a program change's bank controllers 0 and 32 before it, so that a plugin that reads them
 //! reads both; joined again as the plugin sends them. What a message has for a note, a per-note pitch bend, the pitch a
-//! note starts at and the per-note controllers of pan, expression and brightness, is the note's expression.
+//! note starts at and the per-note controllers of pan, expression and brightness, is the note's expression; how a note
+//! is to be played or ends, which its attribute says too, is the note's own (`Note::articulation`).
 //!
 //! The packets are of group 0, the channels a plugin's messages have; those of other groups are left out. So are the
 //! relative controllers, whose step only their receiver knows, and per-note management.
 
+use crate::articulation::{Articulation, ArticulationClass};
 use crate::event::{Expression, MAX_BLOCK_SYSEX, Message, Note, NoteExpression};
 use crate::event::{from_midi, seven_bit, to_midi};
 use crate::rpn::{
@@ -46,6 +48,11 @@ const SYSEX_PACKET_BYTES: usize = 6;
 const BANK_VALID: u8 = 1;
 /// A note's attribute that is the pitch it starts at, in semitones of 1/512.
 const PITCH_ATTRIBUTE: u8 = 3;
+/// The attribute of a note on that is an articulation of the first class, those of the others following it, and that of
+/// a note off that is how the note ends.
+const ARTICULATION_ATTRIBUTE: u8 = 0x10;
+/// The bits of a note off's articulation that say something: its kind, its variation and its string.
+const END_BITS: u16 = 0xFF07;
 /// The registered per-note controller that is a note's pitch, in semitones of 1/2^25.
 const PITCH_PER_NOTE: u8 = 3;
 
@@ -91,6 +98,30 @@ fn bend_bits(value: f64) -> u32 {
 pub fn tuned(channel: u8, key: u8, pitch: f64) -> NoteExpression {
     let off = (pitch - f64::from(key)) as f32;
     NoteExpression::new(channel, key, Expression::Tuning, off)
+}
+
+/// The articulation the attribute numbered `attribute`, of the 16 bits `data`, gives a note on, or a note off where
+/// `end`; `None` for an attribute of another kind, a reserved class and a reserved stroke.
+pub fn attribute_articulation(end: bool, attribute: u8, data: u16) -> Option<Articulation> {
+    let number = attribute.checked_sub(ARTICULATION_ATTRIBUTE)?;
+    let class = ArticulationClass::of_number(number)?;
+    if end {
+        return (class == ArticulationClass::Core)
+            .then(|| Articulation::from_bits(class, data & END_BITS))
+            .flatten();
+    }
+    Articulation::from_bits(class, data)
+}
+
+/// The number and the 16 bits of data of the attribute that gives a note on `articulation`, or a note off where `end`;
+/// `None` for a note off whose class is not `ArticulationClass::Core`, which no attribute says.
+pub fn articulation_attribute(end: bool, articulation: Articulation) -> Option<(u8, u16)> {
+    let attribute = ARTICULATION_ATTRIBUTE + articulation.class().number();
+    if !end {
+        return Some((attribute, articulation.bits()));
+    }
+    (articulation.class() == ArticulationClass::Core)
+        .then(|| (attribute, articulation.bits() & END_BITS))
 }
 
 /// How many words the packet whose first is `first` has.
@@ -205,7 +236,8 @@ fn voice(
     match opcode {
         NOTE_ON | NOTE_OFF => {
             let velocity = f32::from((value >> 16) as u16) / f32::from(u16::MAX);
-            let note = Note::new(channel, index, velocity);
+            let mut note = Note::new(channel, index, velocity);
+            note.articulation = attribute_articulation(opcode == NOTE_OFF, extra, value as u16);
             if opcode == NOTE_OFF {
                 give(Message::NoteOff(note));
                 return;
@@ -304,8 +336,8 @@ impl PacketWriter {
     /// Gives `give` the packets of `message`, of group 0, each of `packet_words` words with the rest 0. A controller
     /// that only chooses what a later message sets gives none. Nor does what MIDI 2.0's messages of a channel cannot
     /// say: a scale, a chord, the expressions of volume and vibrato and the plugin's own, one of a single note's id,
-    /// and a channel, key, controller or program out of MIDI's range. A tuning past 48 semitones is sent as 48.
-    /// Allocates nothing.
+    /// and a channel, key, controller or program out of MIDI's range. A tuning past 48 semitones is sent as 48. A
+    /// note's one attribute is its articulation: the pitch it starts at is the tuning sent after it. Allocates nothing.
     pub fn write(&mut self, message: &Message<'_>, mut give: impl FnMut([u32; 4])) {
         let mut send = |opcode: u8, channel: u8, index: u8, extra: u8, value: u32| {
             let head = (MIDI2 as u8) << 4;
@@ -319,14 +351,17 @@ impl PacketWriter {
                 ]);
             }
         };
-        let velocity =
-            |velocity: f32| ((velocity.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u32) << 16;
         match *message {
-            Message::NoteOn(note) => {
-                send(NOTE_ON, note.channel, note.key, 0, velocity(note.velocity));
-            }
-            Message::NoteOff(note) => {
-                send(NOTE_OFF, note.channel, note.key, 0, velocity(note.velocity));
+            Message::NoteOn(note) | Message::NoteOff(note) => {
+                let end = matches!(message, Message::NoteOff(_));
+                let opcode = if end { NOTE_OFF } else { NOTE_ON };
+                let (attribute, data) = note
+                    .articulation
+                    .and_then(|articulation| articulation_attribute(end, articulation))
+                    .unwrap_or_default();
+                let velocity = (note.velocity.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u32;
+                let value = velocity << 16 | u32::from(data);
+                send(opcode, note.channel, note.key, attribute, value);
             }
             Message::Expression(NoteExpression { id: Some(_), .. }) => {}
             Message::Expression(NoteExpression {
@@ -488,6 +523,7 @@ fn write_system_exclusive(bytes: &[u8], mut give: impl FnMut([u32; 4])) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::articulation::Stroke;
     use crate::event::{Event, EventBuffer};
     use crate::harmony::{Chord, Scale};
 
@@ -532,58 +568,76 @@ mod tests {
             value: 1.0,
         };
         let expression = |kind, value| Message::Expression(NoteExpression::new(2, 60, kind, value));
-        let cases = [
-            // The velocity 0 of a note on stays one.
-            ([0x4092_3C00, 0], Message::NoteOn(Note::new(2, 60, 0.0))),
-            (
-                [0x4082_3C00, 0xFFFF_0000],
-                Message::NoteOff(Note::new(2, 60, 1.0)),
-            ),
-            (
-                [0x40A2_3C00, 0x8000_0000],
-                expression(Expression::Pressure, 0.5),
-            ),
-            (
-                [0x4062_3C00, 0xC000_0000],
-                expression(Expression::Tuning, 24.0),
-            ),
-            ([0x4002_3C0A, 0x8000_0000], expression(Expression::Pan, 0.5)),
-            (
-                [0x4002_3C4A, u32::MAX],
-                expression(Expression::Brightness, 1.0),
-            ),
-            ([0x4002_3CC8, u32::MAX], note_controller(false)),
-            ([0x4012_3CC8, u32::MAX], note_controller(true)),
-            (
-                [0x40B2_0700, 0x4000_0000],
-                Message::ControlChange {
-                    channel: 2,
-                    controller: 7,
-                    value: 0.25,
-                },
-            ),
-            (
-                [0x40D2_0000, 0x8000_0000],
-                Message::ChannelPressure {
-                    channel: 2,
-                    pressure: 0.5,
-                },
-            ),
-            (
-                [0x40E2_0000, 0x4000_0000],
-                Message::PitchBend {
-                    channel: 2,
-                    value: -0.5,
-                },
-            ),
-            (
-                [0x40C2_0000, 0x0500_0000],
-                Message::ProgramChange {
-                    channel: 2,
-                    program: 5,
-                },
-            ),
-        ];
+        let cases =
+            [
+                // The velocity 0 of a note on stays one.
+                ([0x4092_3C00, 0], Message::NoteOn(Note::new(2, 60, 0.0))),
+                (
+                    [0x4082_3C00, 0xFFFF_0000],
+                    Message::NoteOff(Note::new(2, 60, 1.0)),
+                ),
+                (
+                    [0x4092_3C1A, 0xFFFF_2183],
+                    Message::NoteOn(
+                        Note::new(2, 60, 1.0).with_articulation(
+                            Articulation::new(ArticulationClass::Own(0), 2)
+                                .with_variation(1)
+                                .with_stroke(Stroke::Up)
+                                .on_string(3),
+                        ),
+                    ),
+                ),
+                (
+                    [0x4082_3C10, 0xFFFF_4001],
+                    Message::NoteOff(Note::new(2, 60, 1.0).with_articulation(
+                        Articulation::new(ArticulationClass::Core, 4).on_string(1),
+                    )),
+                ),
+                (
+                    [0x40A2_3C00, 0x8000_0000],
+                    expression(Expression::Pressure, 0.5),
+                ),
+                (
+                    [0x4062_3C00, 0xC000_0000],
+                    expression(Expression::Tuning, 24.0),
+                ),
+                ([0x4002_3C0A, 0x8000_0000], expression(Expression::Pan, 0.5)),
+                (
+                    [0x4002_3C4A, u32::MAX],
+                    expression(Expression::Brightness, 1.0),
+                ),
+                ([0x4002_3CC8, u32::MAX], note_controller(false)),
+                ([0x4012_3CC8, u32::MAX], note_controller(true)),
+                (
+                    [0x40B2_0700, 0x4000_0000],
+                    Message::ControlChange {
+                        channel: 2,
+                        controller: 7,
+                        value: 0.25,
+                    },
+                ),
+                (
+                    [0x40D2_0000, 0x8000_0000],
+                    Message::ChannelPressure {
+                        channel: 2,
+                        pressure: 0.5,
+                    },
+                ),
+                (
+                    [0x40E2_0000, 0x4000_0000],
+                    Message::PitchBend {
+                        channel: 2,
+                        value: -0.5,
+                    },
+                ),
+                (
+                    [0x40C2_0000, 0x0500_0000],
+                    Message::ProgramChange {
+                        channel: 2,
+                        program: 5,
+                    },
+                ),
+            ];
         for (packet, message) in cases {
             let mut events = read(&mut PacketReader::new(), &[packet]);
             let events: Vec<_> = events.events().iter().collect();
@@ -610,6 +664,43 @@ mod tests {
             };
             assert_eq!(sent >> 18, u32::from(value));
         }
+    }
+
+    #[test]
+    fn an_attribute_that_says_no_articulation_leaves_the_note_without_one() {
+        let on = Message::NoteOn(Note::new(0, 60, 1.0));
+        let off = Message::NoteOff(Note::new(0, 60, 1.0));
+        for (first, data, message) in [
+            // A reserved class, a reserved stroke, attributes on either side, and one of a note on on a note off.
+            (0x4090_3C18, 0, on),
+            (0x4090_3C19, 0, on),
+            (0x4090_3C10, 0x00C0, on),
+            (0x4090_3C0F, 0, on),
+            (0x4090_3C20, 0, on),
+            (0x4080_3C11, 0, off),
+        ] {
+            let mut events = read(&mut PacketReader::new(), &[[first, 0xFFFF_0000 | data]]);
+            let events: Vec<_> = events.events().iter().collect();
+            assert_eq!(events, [Event::new(0, message)], "{first:08X}");
+        }
+        // What a note off has not is left out, the reserved bits as they come and the rest as it goes.
+        let ending = Articulation::new(ArticulationClass::Core, 2);
+        let mut events = read(&mut PacketReader::new(), &[[0x4080_3C10, 0xFFFF_20F8]]);
+        let hard = Message::NoteOff(Note::new(0, 60, 1.0).with_articulation(ending));
+        let events: Vec<_> = events.events().iter().collect();
+        assert_eq!(events, [Event::new(0, hard)]);
+        let stroke = ending.with_stroke(Stroke::Down).restarting_round_robin();
+        let note = Note::new(0, 60, 1.0).with_articulation(stroke);
+        assert_eq!(
+            written(&[Message::NoteOff(note)]),
+            [[0x4080_3C10, 0xFFFF_2000]]
+        );
+        let other = Articulation::new(ArticulationClass::Short, 0);
+        let note = Note::new(0, 60, 1.0).with_articulation(other);
+        assert_eq!(
+            written(&[Message::NoteOff(note)]),
+            [[0x4080_3C00, 0xFFFF_0000]]
+        );
     }
 
     #[test]

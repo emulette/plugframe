@@ -17,8 +17,12 @@
 //! on, of any channel: to half or more from less. They are controllers, not parameters, so that a host that sets the
 //! parameters, whether it processes or not, reads the values it set.
 //!
-//! Its log says of the last note started whether the host gave it as played live (`Event::live`), and which scale and
-//! which chord the host's track last gave as events.
+//! It plays three articulations (`SOUNDS`), or the nearest of them to the one a host tags a note with: two variations
+//! of the core sound, the second at `SECOND_LEVEL` of the first, and a short one, silent after `SHORT_FRAMES`. A note
+//! without a tag plays as the first.
+//!
+//! Its log says of the last note started whether the host gave it as played live (`Event::live`) and with which
+//! articulation, and which scale and which chord the host's track last gave as events.
 
 mod errors;
 
@@ -27,6 +31,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use plugframe::articulation::{Articulation, ArticulationClass, Articulations, Stroke};
 use plugframe::mpe::{Mpe, Zone};
 use plugframe::voices::VoiceAllocator;
 use plugframe::{
@@ -108,19 +113,99 @@ pub const VOICES: usize = 8;
 /// The number of the probe's own note expression, a note's own Gain in place of the parameter's.
 pub const NOTE_GAIN: u8 = 0;
 
+/// The articulations the probe plays.
+pub const SOUNDS: Articulations = Articulations::new()
+    .with(ArticulationClass::Core, 0, 2)
+    .with(ArticulationClass::Short, 0, 1);
+/// How loud the core sound's second variation is beside its first.
+pub const SECOND_LEVEL: f32 = 0.5;
+/// How long the short sound lasts, in samples: 0.1 seconds at 48 kHz, told from a held note by ear.
+pub const SHORT_FRAMES: u32 = 4_800;
+
 /// How often the worker looks for a note, a scale or a chord to log.
 const LOG_INTERVAL: Duration = Duration::from_millis(100);
 
+/// The classes of articulations, each by its place in `packed`.
+const CLASSES: [ArticulationClass; 14] = [
+    ArticulationClass::Core,
+    ArticulationClass::Short,
+    ArticulationClass::Repeat,
+    ArticulationClass::Trill,
+    ArticulationClass::Color,
+    ArticulationClass::Gesture,
+    ArticulationClass::Run,
+    ArticulationClass::Effect,
+    ArticulationClass::Own(0),
+    ArticulationClass::Own(1),
+    ArticulationClass::Own(2),
+    ArticulationClass::Own(3),
+    ArticulationClass::Own(4),
+    ArticulationClass::Own(5),
+];
+
+/// How many bits `packed` gives.
+const PACKED_BITS: u32 = 18;
+
+/// `articulation` as bits: from the lowest on its class's place in `CLASSES`, past them for none, its kind and its
+/// variation in 4 each, its string in 3, its stroke in 2, and whether it restarts the round robin in 1.
+fn packed(articulation: Option<Articulation>) -> u64 {
+    let Some(articulation) = articulation else {
+        return CLASSES.len() as u64;
+    };
+    let class = CLASSES
+        .iter()
+        .position(|&class| class == articulation.class())
+        .unwrap_or(CLASSES.len());
+    let stroke = match articulation.stroke() {
+        None => 0,
+        Some(Stroke::Down) => 1,
+        Some(Stroke::Up) => 2,
+    };
+    class as u64
+        | u64::from(articulation.kind()) << 4
+        | u64::from(articulation.variation()) << 8
+        | u64::from(articulation.string().unwrap_or(0)) << 12
+        | stroke << 15
+        | u64::from(articulation.restarts_round_robin()) << 17
+}
+
+/// What the log says of the articulation `packed` gave as `bits`.
+fn articulation_text(bits: u64) -> String {
+    let Some(class) = CLASSES.get((bits & 0x0F) as usize) else {
+        return "without an articulation".to_owned();
+    };
+    let mut text = format!(
+        "with the articulation {class:?} {}, variation {}",
+        bits >> 4 & 0x0F,
+        bits >> 8 & 0x0F
+    );
+    match bits >> 12 & 0x07 {
+        0 => {}
+        string => text.push_str(&format!(", string {string}")),
+    }
+    match bits >> 15 & 0x03 {
+        1 => text.push_str(", down"),
+        2 => text.push_str(", up"),
+        _ => {}
+    }
+    if bits >> 17 & 1 == 1 {
+        text.push_str(", restarting the round robin");
+    }
+    text
+}
+
 /// The last note started, for the worker to log: from the lowest bit on its key in 7, its channel in 4, whether it is
-/// played live in 1, and how many notes started, which tells it from the one before. 0 before any.
+/// played live in 1, its articulation in `PACKED_BITS`, and how many notes started, which tells it from the one before.
+/// 0 before any.
 #[derive(Default)]
 struct LastNote(AtomicU64);
 
 impl LastNote {
     fn set(&self, note: Note, live: bool, started: u64) {
+        let articulation = packed(note.articulation);
         let note = u64::from(note.key & 0x7F) | u64::from(note.channel & 0x0F) << 7;
         self.0.store(
-            note | u64::from(live) << 11 | started << 12,
+            note | u64::from(live) << 11 | articulation << 12 | started << (12 + PACKED_BITS),
             Ordering::Relaxed,
         );
     }
@@ -131,14 +216,15 @@ impl LastNote {
         if last != *logged {
             *logged = last;
             log::info!(
-                "The last note, key {} on channel {}, is {}",
+                "The last note, key {} on channel {}, is {}, {}",
                 last & 0x7F,
                 (last >> 7 & 0x0F) + 1,
                 if last >> 11 & 1 == 1 {
                     "live"
                 } else {
                     "not live"
-                }
+                },
+                articulation_text(last >> 12 & ((1 << PACKED_BITS) - 1))
             );
         }
     }
@@ -261,6 +347,7 @@ impl Plugin for ProbeInstrument {
     ];
     const VOICES: u32 = VOICES as u32;
     const OVERLAPPING_NOTES: bool = true;
+    const ARTICULATIONS: bool = true;
 
     type Processor = InstrumentProcessor;
 
@@ -328,6 +415,10 @@ impl Plugin for ProbeInstrument {
         parameters.value(VOICE_LIMIT).unsigned_abs()
     }
 
+    fn articulations(&self, _channel: u8, _parameters: &Parameters) -> Articulations {
+        SOUNDS
+    }
+
     fn save(&self, _kind: StateKind) -> Vec<u8> {
         state_bytes(
             f32::from_bits(self.level.load(Ordering::Relaxed)),
@@ -371,16 +462,40 @@ struct Voice {
     gain: Option<f32>,
     /// Where its sine is, in turns.
     phase: f64,
+    /// How loud its articulation is, a linear gain.
+    level: f32,
+    /// How many frames it goes on sounding, for the short sound; `None` until the note ends.
+    left: Option<u32>,
+}
+
+impl Voice {
+    /// As a note starts with `articulation`, played as the nearest of `SOUNDS`.
+    fn articulated(articulation: Option<Articulation>) -> Self {
+        let Some(sound) = articulation.map(|articulation| SOUNDS.nearest(articulation)) else {
+            return Self::default();
+        };
+        Self {
+            level: if sound.variation() == 1 {
+                SECOND_LEVEL
+            } else {
+                1.0
+            },
+            left: (sound.class() == ArticulationClass::Short).then_some(SHORT_FRAMES),
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for Voice {
-    /// As a note starts.
+    /// As a note without an articulation starts.
     fn default() -> Self {
         Self {
             volume: 1.0,
             tuning: 0.0,
             gain: None,
             phase: 0.0,
+            level: 1.0,
+            left: None,
         }
     }
 }
@@ -419,7 +534,7 @@ struct Playing {
 impl Playing {
     fn start(&mut self, note: Note, live: bool) {
         let voice = self.allocator.start(note).voice;
-        self.voices[voice] = Voice::default();
+        self.voices[voice] = Voice::articulated(note.articulation);
         self.started += 1;
         self.last_note.set(note, live, self.started);
     }
@@ -488,8 +603,13 @@ impl Playing {
             let Some(note) = self.allocator.note(index) else {
                 continue;
             };
+            match &mut voice.left {
+                Some(0) => continue,
+                Some(left) => *left -= 1,
+                None => {}
+            }
             let pitch = f64::from(note.key) + f64::from(voice.tuning);
-            let amplitude = note.velocity * voice.volume * voice.gain.unwrap_or(gain);
+            let amplitude = note.velocity * voice.volume * voice.level * voice.gain.unwrap_or(gain);
             if level {
                 sum += amplitude * (pitch as f32 + 1.0) / 128.0;
                 continue;

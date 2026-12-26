@@ -17,7 +17,7 @@ import re
 import sys
 
 # The modules of plugframe-vst3 that declare interfaces by hand.
-DECLARED = ["presonus"]
+DECLARED = ["presonus", "orchestral"]
 
 # The component's interfaces and the field of `Instance` that holds each. `IComponent`, which every component has, is the
 # first, and the shell offers each of the others where the plugin does.
@@ -34,6 +34,7 @@ COMPONENT = [
     ("INoteExpressionController", "note_expression"),
     ("INoteExpressionPhysicalUIMapping", "note_expression_mapping"),
     ("IGainReductionInfo", "gain_reduction"),
+    ("IInfo", "articulations"),
 ]
 VIEW = [("IPlugView", "view")]
 

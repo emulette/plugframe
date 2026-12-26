@@ -20,7 +20,10 @@ mod timer;
 pub use crate::bypass::{Bypassable, ResetRequest};
 pub use crate::event::{from_midi, to_midi};
 pub use crate::meter::{MAX_METERS, join as join_meters, rest as rest_meters};
-pub use crate::midi2::{PacketReader, PacketWriter, packet_words, tuned, write_midi_1_0};
+pub use crate::midi2::{
+    PacketReader, PacketWriter, articulation_attribute, attribute_articulation, packet_words,
+    tuned, write_midi_1_0,
+};
 pub use crate::notifier::Notices;
 pub use crate::on_stack::{AuxPointers, OnStack};
 pub use crate::open_editors::{OpenEditors, OpenedEditor};

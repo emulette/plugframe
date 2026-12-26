@@ -28,6 +28,11 @@
 //! first value of 0 does not reach the plugin: take every controller as 0 until an event says otherwise. Channel mode
 //! messages, 120 to 127, as All Notes Off, reach it each time the host sends them.
 //!
+//! A plugin that plays articulations (`Plugin::ARTICULATIONS`) offers VST3 3.8.1's interface that says which it has
+//! (`NoteOnOrchestralArticulation::IInfo`), and gets the host's with the note of the id and the frame they are given
+//! for; one for a note at another frame is left out. The articulations of the notes any plugin sends reach the host as
+//! the same note expressions, as integers.
+//!
 //! A plugin with a gain reduction meter (`Plugin::GAIN_REDUCTION_METER`) offers PreSonus' `IGainReductionInfo`, which
 //! hosts read the most of the blocks since they last asked from.
 //!
@@ -38,6 +43,7 @@
 #![warn(unreachable_pub)]
 #![warn(clippy::unwrap_used)]
 
+mod articulations;
 mod component;
 mod controller;
 mod describe;
@@ -52,6 +58,7 @@ mod gain_reduction;
 #[doc(hidden)]
 pub mod hot_reload;
 mod midi;
+mod orchestral;
 mod parameters;
 mod presonus;
 mod processor;

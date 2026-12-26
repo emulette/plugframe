@@ -3,7 +3,7 @@
 use plugframe::{Param, Parameter, Plugin};
 use plugframe_probe_instrument::{
     GAIN, KEY, KEY_LISTEN, MARK, MPE, NOTE_GAIN, ProbeInstrument, QUIET_CONTROLLER, QUIET_LEVEL,
-    REMOTE_CONTROLLER, REMOTE_GAIN, SHAPE, SHAPE_LEVEL, SOFT_LEVEL,
+    REMOTE_CONTROLLER, REMOTE_GAIN, SECOND_LEVEL, SHAPE, SHAPE_LEVEL, SHORT_FRAMES, SOFT_LEVEL,
 };
 
 use plugframe_test_host::plughost::{
@@ -197,6 +197,51 @@ pub fn a_note_s_own_gain_takes_the_place_of_the_parameter_s(format: Format) {
     assert_levels(&output, |frame| match frame {
         0..100 => level(60) + level(48),
         _ => level(60) * gain(-6.0) + level(48),
+    });
+}
+
+pub fn an_articulation_plays_as_the_nearest_the_plugin_has(format: Format) {
+    if matches!(format, Format::Vst3) {
+        plugframe_test_host::skip(
+            "plughost gives a VST3 plugin no note expression of the articulations' ids",
+        );
+    }
+    let mut plugin = instrument(format);
+    let short = SHORT_FRAMES as usize;
+    // Each note's key, frame and end, and the attribute it is tagged with: the core's second variation, its sixth,
+    // which the probe has not, a trill, whose class it has not, the third short sound, and none.
+    let notes = [
+        (60, 0, 100, 0x10, 0x0100),
+        (61, 200, 300, 0x10, 0x0500),
+        (62, 400, 500, 0x13, 0x0000),
+        (63, 600, 600 + 2 * short, 0x11, 0x2000),
+        (64, 700 + 2 * short, 800 + 2 * short, 0x00, 0x0000),
+    ];
+    let mut played = Events::new();
+    for (key, start, end, attribute, data) in notes {
+        let on = [
+            0x4090_0000 | u32::from(key) << 8 | attribute,
+            0xFFFF_0000 | data,
+            0,
+            0,
+        ];
+        for event in [
+            Event::new(start, EventData::Ump(on)),
+            Event::note_off(end, 0, key, 0),
+        ] {
+            played.push(event).expect("a few events fit");
+        }
+    }
+    let output = plugin
+        .play_with(Play::new(2 * short + 2 * BLOCK).events(&played))
+        .channels;
+    assert_levels(&output, |frame| match frame {
+        0..100 => SECOND_LEVEL * level(60),
+        200..300 => level(61),
+        400..500 => level(62),
+        _ if (600..600 + short).contains(&frame) => level(63),
+        _ if (700 + 2 * short..800 + 2 * short).contains(&frame) => level(64),
+        _ => 0.0,
     });
 }
 

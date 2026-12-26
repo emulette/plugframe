@@ -76,6 +76,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AU: `[package.metadata.plugframe.au] icon` gives a plugin's Audio Unit an icon, an .icns file, for the hosts that show one.
 - AU: `Track::instance_name` gives the name a host gives the instance, by which the user tells several of the plugin apart.
 - A plugin that sends notes and MIDI may have up to 16 MIDI outputs, which `Plugin::MIDI_OUTPUTS` names and hosts show each as a port of its own; `Event::output` says which one an event goes to, and `BlockBuilder::with_midi_outputs` gives a test's block several.
+- A plugin may play the orchestral articulations of MIDI 2.0's profile M2-123-UM: `Note::articulation` says how a note is to be played, or a note off how it ends, as VST3 hosts give it a plugin with `Plugin::ARTICULATIONS` and CLAP and AU hosts in MIDI 2.0's notes, `Plugin::articulations` tells VST3 hosts which the plugin has, `Notice::Articulations` that they changed, and `plugframe::articulation` finds the nearest to one it has not; what a plugin sends carries them to VST3 and AU hosts.
 
 ### Changed
 

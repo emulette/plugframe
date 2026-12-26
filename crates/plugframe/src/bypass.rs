@@ -344,6 +344,7 @@ fn end_waiting(waiting: Events<'_>, mut playing: Playing, output: &mut EventBuff
                 if playing.end(note) {
                     let off = Note {
                         velocity: 0.0,
+                        articulation: None,
                         ..note
                     };
                     output.push(Event::new(0, Message::NoteOff(off)));

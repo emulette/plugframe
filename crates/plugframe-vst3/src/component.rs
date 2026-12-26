@@ -29,7 +29,8 @@ use plugframe::{
 use vst3::Steinberg::Linux::IRunLoop;
 use vst3::Steinberg::Vst::ChannelContext::IInfoListener;
 use vst3::Steinberg::Vst::RestartFlags_::{
-    kIoTitlesChanged, kLatencyChanged, kParamTitlesChanged, kParamValuesChanged,
+    kIoTitlesChanged, kLatencyChanged, kNoteExpressionChanged, kParamTitlesChanged,
+    kParamValuesChanged,
 };
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
@@ -52,6 +53,7 @@ use crate::enums;
 use crate::events::{Incoming, Outgoing};
 use crate::gain_reduction::ReductionMeter;
 use crate::midi;
+use crate::orchestral::IInfo;
 use crate::presonus::IGainReductionInfo;
 use crate::programs;
 use crate::progress::HostProgress;
@@ -233,10 +235,12 @@ type All = (
     INoteExpressionController,
     INoteExpressionPhysicalUIMapping,
     IGainReductionInfo,
+    IInfo,
 );
 
-/// The interfaces of `P`'s class as hosts find them: those for notes and MIDI only for a plugin that takes them, and
-/// the gain reduction's only for one that shows it, so that another is the class it would be without them.
+/// The interfaces of `P`'s class as hosts find them: those for notes and MIDI only for a plugin that takes them, the
+/// gain reduction's only for one that shows it, and the articulations' only for one that plays them, so that another is
+/// the class it would be without them.
 pub(crate) struct Interfaces<P>(PhantomData<fn() -> P>);
 
 // SAFETY: the header is `All`'s, and `query` gives `All`'s offsets within it, or none.
@@ -253,6 +257,9 @@ unsafe impl<P: Vst3Plugin> InterfaceList for Interfaces<P> {
             return None;
         }
         if !P::GAIN_REDUCTION_METER && *iid == IGainReductionInfo::IID {
+            return None;
+        }
+        if !P::ARTICULATIONS && *iid == IInfo::IID {
             return None;
         }
         All::query(iid)
@@ -305,7 +312,10 @@ impl<P: Vst3Plugin> Component<P> {
             arrangements: Arrangements::default(),
             event_buses: EventBuses::new(wrapper::midi_outputs::<P>().len()),
             apart: AtomicBool::new(false),
-            incoming: Mutex::new(Incoming::new(P::MIDI_INPUT, P::NOTE_EXPRESSIONS)),
+            incoming: Mutex::new(
+                Incoming::new(P::MIDI_INPUT, P::NOTE_EXPRESSIONS)
+                    .with_articulations(P::ARTICULATIONS),
+            ),
             outgoing: Mutex::new(Outgoing::new(P::MIDI_OUTPUT, P::NOTE_EXPRESSIONS)),
             controllers,
             reduction: ReductionMeter::default(),
@@ -450,6 +460,12 @@ impl<P: Vst3Plugin> Shared<P> {
         if notices.contains(Notice::AuxNames) {
             // SAFETY: as above.
             unsafe { handler.restartComponent(kIoTitlesChanged) };
+        }
+        if notices.contains(Notice::Articulations) {
+            // The articulations' interface names no flag of its own; the note expressions', which VST3 has the
+            // articulations' tags be, is the nearest there is, so that a host reading it so asks for both again.
+            // SAFETY: as above.
+            unsafe { handler.restartComponent(kNoteExpressionChanged) };
         }
         if notices.contains(Notice::State)
             && let Some(handler) = handler.cast::<IComponentHandler2>()
@@ -1438,6 +1454,12 @@ mod tests {
         component.shared.tell_notices();
         assert_eq!(restarts.load(Ordering::Relaxed), kIoTitlesChanged);
         assert_eq!(bus(output, 1), ("Late 64".to_owned(), on));
+        notifier(&component).notify(Notice::Articulations);
+        component.shared.tell_notices();
+        assert_eq!(
+            restarts.load(Ordering::Relaxed),
+            kIoTitlesChanged | kNoteExpressionChanged
+        );
     }
 
     #[test]

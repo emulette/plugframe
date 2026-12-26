@@ -6,7 +6,8 @@
 //! VST3 names a note expression's note by its id alone: the notes the host gives ids are kept, as they start, with their
 //! channel and key, which plugframe's expressions carry. An expression of a note not kept is dropped. A note on's
 //! tuning follows it as the note's tuning expression, which names the note by its id too: a note without one plays
-//! untuned. Every id but -1 is one, negative ones too, as those another plugin gives the notes it sends.
+//! untuned. Every id but -1 is one, negative ones too, as those another plugin gives the notes it sends. A note's
+//! articulation comes and goes as an event of its own beside the note's (`articulations`).
 //!
 //! The notes the plugin sends go out under ids of VST3's range for plugins, which plugframe gives them as they start,
 //! whether the plugin gave them one or not: a plugin's own id could be the host's of another note. What the plugin
@@ -28,9 +29,10 @@ use vst3::ComRef;
 use vst3::Steinberg::Vst::ControllerNumbers_::{kAfterTouch, kCtrlProgramChange, kPitchBend};
 use vst3::Steinberg::Vst::DataEvent_::DataTypes_::kMidiSysEx;
 use vst3::Steinberg::Vst::Event_::EventFlags_::kIsLive;
+use vst3::Steinberg::Vst::Event_::EventTypes;
 use vst3::Steinberg::Vst::Event_::EventTypes_::{
-    kChordEvent, kDataEvent, kLegacyMIDICCOutEvent, kNoteExpressionValueEvent, kNoteOffEvent,
-    kNoteOnEvent, kPolyPressureEvent, kScaleEvent,
+    kChordEvent, kDataEvent, kLegacyMIDICCOutEvent, kNoteExpressionIntValueEvent,
+    kNoteExpressionValueEvent, kNoteOffEvent, kNoteOnEvent, kPolyPressureEvent, kScaleEvent,
 };
 use vst3::Steinberg::Vst::NoteIDUserRange_::{
     kNoteIDUserRangeLowerBound, kNoteIDUserRangeUpperBound,
@@ -42,6 +44,7 @@ use vst3::Steinberg::Vst::{
 };
 use vst3::Steinberg::kResultOk;
 
+use crate::articulations::{self, Tag};
 use crate::enums;
 use crate::expressions::{self, expression_value, normalized};
 use crate::midi;
@@ -71,7 +74,14 @@ pub(crate) struct Incoming {
     notes: Vec<(i32, u8, u8)>,
     /// The note expressions the plugin lists; another's change is left out.
     lanes: &'static [NoteExpressionLane],
+    /// Whether the plugin plays the articulations the host gives its notes.
+    articulated: bool,
+    /// The articulations of a call's notes, in the order of `TagKey`: each with its frame and its place in the list.
+    tags: Vec<(TagKey, usize, Tag)>,
 }
+
+/// What a note's event and its articulation's have alike: the frame, the host's id of the note, and whether it ends.
+type TagKey = (usize, i32, bool);
 
 impl Incoming {
     /// The room a plugin that takes notes and MIDI (`midi_input`), and the changes of the note expressions `lanes`,
@@ -86,7 +96,16 @@ impl Incoming {
                 .collect(),
             notes: Vec::with_capacity(room(KEPT_NOTES)),
             lanes,
+            articulated: false,
+            tags: Vec::new(),
         }
+    }
+
+    /// The same, giving the notes the articulations the host gives them if `articulated`. Allocates.
+    pub(crate) fn with_articulations(mut self, articulated: bool) -> Self {
+        self.articulated = articulated;
+        self.tags = Vec::with_capacity(if articulated { MAX_BLOCK_EVENTS } else { 0 });
+        self
     }
 
     /// Forgets the notes playing and the controllers' values, each its default again, as the plugin, reset, forgets
@@ -141,35 +160,24 @@ impl Incoming {
         mut give: impl FnMut(Event<'_>) -> bool,
     ) -> usize {
         let past = self.take_controllers(changes, noted);
+        self.take_articulations(events);
         let mut taken = 0;
         let mut next = 0;
         let mut push = |event: Event<'_>| taken += usize::from(give(event));
-        if let Some(events) = events {
-            // SAFETY: the host's event list is valid for the process call.
-            let count = unsafe { events.getEventCount() };
-            for index in 0..count {
-                // SAFETY: an Event is plain C data, all of it zero a valid one.
-                let mut event: vst3::Steinberg::Vst::Event = unsafe { std::mem::zeroed() };
-                // SAFETY: the host's event list is valid for the process call, `index` is within its count, and the
-                // event outlives the call.
-                if unsafe { events.getEvent(index, &mut event) } != kResultOk || event.busIndex != 0
-                {
-                    continue;
-                }
-                // SAFETY: the event is the host's, its data valid for the process call.
-                let Some((event, tuning)) = (unsafe { self.incoming(&event) }) else {
-                    continue;
-                };
-                while let Some(&(offset, _, message)) = self.controllers.get(next)
-                    && offset <= event.offset
-                {
-                    push(Event::new(offset, message));
-                    next += 1;
-                }
-                push(event);
-                if let Some(tuning) = tuning {
-                    push(tuning);
-                }
+        for event in events.into_iter().flat_map(listed) {
+            // SAFETY: the event is the host's, its data valid for the process call.
+            let Some((event, tuning)) = (unsafe { self.incoming(&event) }) else {
+                continue;
+            };
+            while let Some(&(offset, _, message)) = self.controllers.get(next)
+                && offset <= event.offset
+            {
+                push(Event::new(offset, message));
+                next += 1;
+            }
+            push(event);
+            if let Some(tuning) = tuning {
+                push(tuning);
             }
         }
         for &(offset, _, message) in &self.controllers[next..] {
@@ -231,6 +239,41 @@ impl Incoming {
         past
     }
 
+    /// Holds the articulations `events` give notes for the notes' own events to take, whichever side of them they stand
+    /// on, as many as a block has room for notes; none for a plugin that plays none. Allocates nothing.
+    fn take_articulations(&mut self, events: Option<ComRef<'_, IEventList>>) {
+        if !self.articulated {
+            return;
+        }
+        self.tags.clear();
+        for event in events.into_iter().flat_map(listed) {
+            // SAFETY: the event is the host's, its data valid for the process call.
+            let Some(tag) = (unsafe { articulations::tag(&event) }) else {
+                continue;
+            };
+            if self.tags.len() >= MAX_BLOCK_EVENTS {
+                break;
+            }
+            let key = (offset_of(&event), tag.note, tag.end);
+            self.tags.push((key, self.tags.len(), tag));
+        }
+        self.tags
+            .sort_unstable_by_key(|&(key, order, _)| (key, order));
+    }
+
+    /// `note`, of the host's id `id`, which starts, or ends where `end`, at frame `offset`, with the last articulation
+    /// the host gave it there, if any.
+    fn tagged(&self, mut note: Note, offset: usize, id: i32, end: bool) -> Note {
+        let key = (offset, id, end);
+        let after = self.tags.partition_point(|&(each, ..)| each <= key);
+        note.articulation = after
+            .checked_sub(1)
+            .and_then(|last| self.tags.get(last))
+            .filter(|&&(each, ..)| each == key && id != NO_ID)
+            .map(|(_, _, tag)| tag.articulation);
+        note
+    }
+
     /// The event the host's `event` is for the processor, its system exclusive data borrowed from it, with the tuning
     /// expression that follows a tuned note on with an id; none for one plugframe does not take, or of a channel, key
     /// or note out of range. Keeps the notes with ids that start, and forgets those that end.
@@ -243,8 +286,9 @@ impl Incoming {
         &mut self,
         event: &'a vst3::Steinberg::Vst::Event,
     ) -> Option<(Event<'a>, Option<Event<'a>>)> {
+        let offset = offset_of(event);
         let at = |message: Message<'a>| {
-            let mut at = Event::new(event.sampleOffset.max(0) as usize, message);
+            let mut at = Event::new(offset, message);
             at.live = u32::from(event.flags) & enums::as_u32(kIsLive) != 0;
             at
         };
@@ -275,7 +319,7 @@ impl Incoming {
                         NoteExpression::new(channel, key, Expression::Tuning, semitones);
                     at(Message::Expression(expression.with_id(id)))
                 });
-            Message::NoteOn(note)
+            Message::NoteOn(self.tagged(note, offset, noteId, false))
         } else if kind == enums::as_u32(kNoteOffEvent) {
             // SAFETY: the event's type says it is a note off.
             let NoteOffEvent {
@@ -289,10 +333,8 @@ impl Incoming {
             if noteId != NO_ID {
                 self.forget(noteId);
             }
-            Message::NoteOff(with_id(
-                Note::new(channel, key, velocity.clamp(0.0, 1.0)),
-                noteId,
-            ))
+            let note = with_id(Note::new(channel, key, velocity.clamp(0.0, 1.0)), noteId);
+            Message::NoteOff(self.tagged(note, offset, noteId, true))
         } else if kind == enums::as_u32(kPolyPressureEvent) {
             // SAFETY: the event's type says it is poly pressure.
             let PolyPressureEvent {
@@ -358,6 +400,25 @@ impl Incoming {
         };
         Some((at(message), tuned))
     }
+}
+
+/// The events of `events` on the event input bus, in their order; one the host does not give is left out.
+fn listed(events: ComRef<'_, IEventList>) -> impl Iterator<Item = vst3::Steinberg::Vst::Event> {
+    // SAFETY: the host's event list is valid for the process call.
+    let count = unsafe { events.getEventCount() };
+    (0..count).filter_map(move |index| {
+        // SAFETY: an Event is plain C data, all of it zero a valid one.
+        let mut event: vst3::Steinberg::Vst::Event = unsafe { std::mem::zeroed() };
+        // SAFETY: the host's event list is valid for the process call, `index` is within its count, and the event
+        // outlives the call.
+        let given = unsafe { events.getEvent(index, &mut event) };
+        (given == kResultOk && event.busIndex == 0).then_some(event)
+    })
+}
+
+/// The frame `event` comes at, from the call's first.
+fn offset_of(event: &vst3::Steinberg::Vst::Event) -> usize {
+    event.sampleOffset.max(0) as usize
 }
 
 /// The channel and key VST3's `channel` and `pitch` are; none out of MIDI's range.
@@ -465,8 +526,20 @@ impl Outgoing {
         let mut named = false;
         let mut say = |number| {
             named = true;
-            if let Some(event) = Self::event(event, number) {
-                give(event);
+            let Some(said) = Self::event(event, number) else {
+                return;
+            };
+            // How a note ends is said while it plays.
+            match (Self::articulation(event, number), event.message) {
+                (Some(ending), Message::NoteOff(_)) => {
+                    give(ending);
+                    give(said);
+                }
+                (Some(articulation), _) => {
+                    give(said);
+                    give(articulation);
+                }
+                (None, _) => give(said),
             }
         };
         match event.message {
@@ -534,6 +607,25 @@ impl Outgoing {
             output,
         });
         number
+    }
+
+    /// The host's event that gives the note of VST3's id `number`, which `event` starts or ends, its articulation; none
+    /// for a note without one and any other event.
+    fn articulation(event: Event<'_>, number: i32) -> Option<vst3::Steinberg::Vst::Event> {
+        let (note, end) = match event.message {
+            Message::NoteOn(note) => (note, false),
+            Message::NoteOff(note) => (note, true),
+            _ => return None,
+        };
+        let value = articulations::event_data(Tag {
+            note: number,
+            end,
+            articulation: note.articulation?,
+        })?;
+        let data = Event__type0 {
+            noteExpressionIntValue: value,
+        };
+        Some(Self::host_event(event, kNoteExpressionIntValueEvent, data))
     }
 
     /// The host's event `event` is, its velocity or pressure within 0 to 1, its note, if it is of one, the note of
@@ -612,7 +704,16 @@ impl Outgoing {
                 },
             ),
         };
-        Some(vst3::Steinberg::Vst::Event {
+        Some(Self::host_event(event, kind, data))
+    }
+
+    /// The host's event of the type `kind` with `data`, on the bus and at the frame of `event`.
+    fn host_event(
+        event: Event<'_>,
+        kind: EventTypes,
+        data: Event__type0,
+    ) -> vst3::Steinberg::Vst::Event {
+        vst3::Steinberg::Vst::Event {
             busIndex: i32::from(event.output),
             sampleOffset: i32::try_from(event.offset).unwrap_or(i32::MAX),
             ppqPosition: 0.0,
@@ -623,7 +724,7 @@ impl Outgoing {
             },
             r#type: enums::as_u32(kind) as u16,
             __field0: data,
-        })
+        }
     }
 }
 
@@ -670,10 +771,12 @@ mod tests {
     use std::cell::RefCell;
     use std::sync::{Arc, Mutex};
 
+    use plugframe::articulation::{Articulation, ArticulationClass};
     use plugframe::{
         Block, Buses, Layout, Parameter, Parameters, Plugin, PluginError, Processor, Range, Setup,
     };
     use vst3::Steinberg::Vst::BusTypes_;
+    use vst3::Steinberg::Vst::NoteExpressionIntValueEvent;
     use vst3::Steinberg::Vst::{
         AudioBusBuffers, BusDirection, BusDirections_, BusInfo, IAudioProcessor,
         IAudioProcessorTrait, IComponent, IComponentTrait, IEditController, IEditControllerTrait,
@@ -1760,6 +1863,177 @@ mod tests {
         }
     }
 
+    /// The type ids of the articulation of a note that starts, of the short sounds, and of one that ends.
+    const SHORT_TYPE_ID: u32 = 203_017;
+    const END_TYPE_ID: u32 = 204_016;
+
+    /// The articulation of the type id `type_id` and the 16 bits `bits` of the host's note `note`, as an integer.
+    fn tagged(offset: i32, type_id: u32, note: i32, bits: u64) -> vst3::Steinberg::Vst::Event {
+        let data = Event__type0 {
+            noteExpressionIntValue: NoteExpressionIntValueEvent {
+                typeId: type_id,
+                noteId: note,
+                value: bits,
+            },
+        };
+        host_event(offset, enums::as_u32(kNoteExpressionIntValueEvent), data)
+    }
+
+    /// The same as a normalized value.
+    fn normalized_tag(
+        offset: i32,
+        type_id: u32,
+        note: i32,
+        value: f64,
+    ) -> vst3::Steinberg::Vst::Event {
+        let data = Event__type0 {
+            noteExpressionValue: NoteExpressionValueEvent {
+                typeId: type_id,
+                noteId: note,
+                value,
+            },
+        };
+        host_event(offset, enums::as_u32(kNoteExpressionValueEvent), data)
+    }
+
+    #[test]
+    fn a_note_has_the_articulation_the_host_gives_it_on_either_side_of_it_at_its_frame() {
+        let on = |offset, id| host_event(offset, enums::as_u32(kNoteOnEvent), note_on(60, 1.0, id));
+        let off = |offset, id| host_event(offset, enums::as_u32(kNoteOffEvent), note_off(60, id));
+        let short = |kind| Some(Articulation::new(ArticulationClass::Short, kind));
+        let ending = |kind| Some(Articulation::new(ArticulationClass::Core, kind));
+        let cases = [
+            (
+                "after",
+                vec![on(4, 1), tagged(4, SHORT_TYPE_ID, 1, 0x2000)],
+                short(2),
+            ),
+            (
+                "before",
+                vec![tagged(4, SHORT_TYPE_ID, 1, 0x2000), on(4, 1)],
+                short(2),
+            ),
+            (
+                "as a normalized value",
+                vec![
+                    on(4, 1),
+                    normalized_tag(4, SHORT_TYPE_ID, 1, f64::from(0x2000) / 65_535.0),
+                ],
+                short(2),
+            ),
+            (
+                "twice, the last standing",
+                vec![
+                    on(4, 1),
+                    tagged(4, SHORT_TYPE_ID, 1, 0x2000),
+                    tagged(4, SHORT_TYPE_ID, 1, 0x3000),
+                ],
+                short(3),
+            ),
+            (
+                "how it ends",
+                vec![tagged(4, END_TYPE_ID, 1, 0x1000), off(4, 1)],
+                ending(1),
+            ),
+            (
+                "at another frame",
+                vec![on(4, 1), tagged(5, SHORT_TYPE_ID, 1, 0x2000)],
+                None,
+            ),
+            (
+                "of another note",
+                vec![on(4, 1), tagged(4, SHORT_TYPE_ID, 2, 0x2000)],
+                None,
+            ),
+            (
+                "of no note",
+                vec![on(4, NO_ID), tagged(4, SHORT_TYPE_ID, NO_ID, 0x2000)],
+                None,
+            ),
+            (
+                "of a note that ends for one that starts",
+                vec![on(4, 1), tagged(4, END_TYPE_ID, 1, 0x1000)],
+                None,
+            ),
+            (
+                "past 16 bits",
+                vec![on(4, 1), tagged(4, SHORT_TYPE_ID, 1, 0x1_2000)],
+                None,
+            ),
+            (
+                "no number",
+                vec![on(4, 1), normalized_tag(4, SHORT_TYPE_ID, 1, f64::NAN)],
+                None,
+            ),
+            (
+                "of a reserved class",
+                vec![on(4, 1), tagged(4, 203_024, 1, 0x2000)],
+                None,
+            ),
+        ];
+        for (how, events, articulation) in cases {
+            let events = list(events)
+                .to_com_ptr::<IEventList>()
+                .expect("the class implements the interface it is cast to");
+            for articulated in [true, false] {
+                let mut incoming =
+                    Incoming::new(true, &NoteExpressionLane::ALL).with_articulations(articulated);
+                let (given, _) = given(&mut incoming, None, Some(&events), usize::MAX);
+                let [(4, Ok(Message::NoteOn(note) | Message::NoteOff(note)))] = given[..] else {
+                    panic!("{how}: the note alone comes, at its frame: {given:?}");
+                };
+                assert_eq!(
+                    note.articulation,
+                    articulation.filter(|_| articulated),
+                    "{how}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_note_the_plugin_sends_has_its_articulation_beside_it_under_its_id() {
+        let mut outgoing = Outgoing::new(true, &[]);
+        let short = Articulation::new(ArticulationClass::Short, 2).with_variation(1);
+        let soft = Articulation::new(ArticulationClass::Core, 1);
+        let on = |id| Message::NoteOn(sixty(Some(id)).with_articulation(short));
+        let off = Message::NoteOff(sixty(None).with_articulation(soft));
+        let started = sent(&mut outgoing, &[on(1), on(2)]);
+        let ended = sent(&mut outgoing, &[off]);
+        let ids = [note_id(&started[0]), note_id(&started[2])];
+        /// An event's type, its note's id, and an articulation's type id and value.
+        type Said = (u32, i32, Option<(u32, u64)>);
+        let said = |events: &[vst3::Steinberg::Vst::Event]| -> Vec<Said> {
+            events
+                .iter()
+                .map(|event| {
+                    let kind = u32::from(event.r#type);
+                    let tag = (kind == enums::as_u32(kNoteExpressionIntValueEvent)).then(|| {
+                        // SAFETY: the event's type says it is a note expression's integer.
+                        let tag = unsafe { event.__field0.noteExpressionIntValue };
+                        (tag.typeId, tag.value)
+                    });
+                    (kind, note_id(event), tag)
+                })
+                .collect()
+        };
+        let tag = enums::as_u32(kNoteExpressionIntValueEvent);
+        let start = enums::as_u32(kNoteOnEvent);
+        let end = enums::as_u32(kNoteOffEvent);
+        assert_eq!(
+            said(&started),
+            ids.map(|id| [(start, id, None), (tag, id, Some((SHORT_TYPE_ID, 0x2100)))])
+                .concat()
+        );
+        assert_eq!(
+            said(&ended),
+            ids.map(|id| [(tag, id, Some((END_TYPE_ID, 0x1000))), (end, id, None)])
+                .concat()
+        );
+        // Of no note playing, the note off goes out alone, as no id names it.
+        assert_eq!(said(&sent(&mut outgoing, &[off])), [(end, NO_ID, None)]);
+    }
+
     #[test]
     fn what_a_plugin_sends_without_an_id_is_of_every_note_of_its_key() {
         let mut outgoing = Outgoing::new(true, &NoteExpressionLane::ALL);
@@ -2514,9 +2788,9 @@ mod tests {
     }
 
     /// A plugin of `Quiet`, of the pairs of buses `$buses`, taking and sending notes and MIDI as `$midi` says, with a
-    /// key input as `$key` says, and the MIDI outputs `$outputs`, if any, rather than one.
+    /// key input as `$key` says, and what else `$more` declares.
     macro_rules! quiet {
-        ($name:ident, $buses:expr, $midi:expr, $key:expr, $id:expr $(, $outputs:expr)?) => {
+        ($name:ident, $buses:expr, $midi:expr, $key:expr, $id:expr $(, { $($more:tt)* })?) => {
             struct $name;
 
             impl Plugin for $name {
@@ -2527,7 +2801,7 @@ mod tests {
                 const BUSES: &'static [Buses] = $buses;
                 const MIDI_INPUT: bool = $midi;
                 const MIDI_OUTPUT: bool = $midi;
-                $(const MIDI_OUTPUTS: &'static [&'static str] = $outputs;)?
+                $($($more)*)?
                 const SIDECHAIN: bool = $key;
                 type Processor = Quiet;
 
@@ -2585,7 +2859,19 @@ mod tests {
         true,
         false,
         [56, 57, 58, 59],
-        &["Main", "Dry"]
+        {
+            const MIDI_OUTPUTS: &'static [&'static str] = &["Main", "Dry"];
+        }
+    );
+    quiet!(
+        QuietSelector,
+        &[Buses::NONE],
+        true,
+        false,
+        [64, 65, 66, 67],
+        {
+            const ARTICULATIONS: bool = true;
+        }
     );
 
     /// The host's process context: playing from `position` at 120 beats a minute in 4/4.
@@ -2654,6 +2940,8 @@ mod tests {
                 ]);
                 let given = list(vec![
                     host_event(0, enums::as_u32(kNoteOnEvent), note_on(60, 1.0, 1)),
+                    tagged(0, SHORT_TYPE_ID, 1, 0x2100),
+                    tagged(last, END_TYPE_ID, 1, 0x2000),
                     host_event(last, enums::as_u32(kNoteOffEvent), note_off(60, 1)),
                 ])
                 .to_com_ptr::<IEventList>()
@@ -2715,5 +3003,6 @@ mod tests {
         );
         assert_eq!(calls_of::<QuietArpeggiator>(None), 0, "a MIDI effect's");
         assert_eq!(calls_of::<QuietSplitter>(None), 0, "one's of two outputs");
+        assert_eq!(calls_of::<QuietSelector>(None), 0, "one's of articulations");
     }
 }

@@ -140,11 +140,13 @@ Each type's documentation holds the rest:
   [`units`](https://docs.rs/plugframe/0.3.9/plugframe/units/index.html); values as text:
   [`text`](https://docs.rs/plugframe/0.3.9/plugframe/text/index.html).
 - Notes and MIDI: [`Message`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Message.html), a scale's and a chord's
-  events among them; [`NoteExpressionLane`](https://docs.rs/plugframe/0.3.9/plugframe/struct.NoteExpressionLane.html), the note
-  expressions a VST3 host lists; [`rpn`](https://docs.rs/plugframe/0.3.9/plugframe/rpn/index.html), which reads parameter
-  numbers; [`mpe`](https://docs.rs/plugframe/0.3.9/plugframe/mpe/index.html), which gives CLAP, AU and AAX hosts' MPE as
-  note expressions; [`voices`](https://docs.rs/plugframe/0.3.9/plugframe/voices/index.html), which gives a synthesizer's
-  notes their voices; what [VST3](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/) and
+  events among them; [`NoteExpressionLane`](https://docs.rs/plugframe/0.3.9/plugframe/struct.NoteExpressionLane.html),
+  the note expressions a VST3 host lists; [`rpn`](https://docs.rs/plugframe/0.3.9/plugframe/rpn/index.html), which reads
+  parameter numbers; [`mpe`](https://docs.rs/plugframe/0.3.9/plugframe/mpe/index.html), which gives CLAP, AU and AAX
+  hosts' MPE as note expressions; [`voices`](https://docs.rs/plugframe/0.3.9/plugframe/voices/index.html), which gives a
+  synthesizer's notes their voices; [`articulation`](https://docs.rs/plugframe/0.3.9/plugframe/articulation/index.html),
+  how a note is to be played, and the nearest to it a plugin has; what
+  [VST3](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/) and
   [CLAP](https://docs.rs/plugframe-clap/0.3.9/plugframe_clap/) make of the host's.
 - The host: [`HostNotifier`](https://docs.rs/plugframe/0.3.9/plugframe/struct.HostNotifier.html), [`ParameterEdits`](https://docs.rs/plugframe/0.3.9/plugframe/struct.ParameterEdits.html),
   [`Transport`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Transport.html) (whose getters say which formats give what),

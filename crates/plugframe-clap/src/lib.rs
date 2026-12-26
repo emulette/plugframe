@@ -9,7 +9,8 @@
 //! names with a note off of velocity 0. One that names no key and no note id, as a host's panic or stop does, is then
 //! MIDI's All Sound Off (controller 120 at 0) on each channel it names, all 16 where it names none, which silences notes
 //! already released as well. A choke of a single key or note id is its note off alone, as plugframe has no message that
-//! silences one key.
+//! silences one key. A note has an articulation (`plugframe::Note::articulation`) where the host sends it as MIDI 2.0;
+//! CLAP's own note events have no field for one, so that a note the plugin sends goes out without.
 //!
 //! A plugin with a gain reduction meter (`Plugin::GAIN_REDUCTION_METER`) offers CLAP's draft
 //! `gain-adjustment-metering`, which gives the most of the last block, not its last sample's. Every plugin offers the

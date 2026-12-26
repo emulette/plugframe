@@ -45,10 +45,11 @@ fixed layout, as an instrument's separate outputs or the bands a splitter sends 
 Any plugin may send notes and MIDI too. A block gives the processor the host's notes, controllers, channel and poly
 pressure, pitch bend, program changes, system exclusive data and each note's expressions at their frames, and takes what
 it sends, without allocating. MPE comes as each note's expressions, from VST3 hosts by themselves and from the others
-through `mpe::Mpe`. MIDI 2.0 comes and goes as the same messages with finer values, in CLAP and AU. VST3, AU and AAX
-take every layout, and CLAP every one but those with wide speakers, 9.0.4 to 9.1.6. Intel Macs, AU v3 and MIDI's system
-messages (clock, start, stop and song position; the transport stands for them) are not supported. plugframe is young,
-and its API still changes between releases; the
+through `mpe::Mpe`. MIDI 2.0 comes and goes as the same messages with finer values, in CLAP and AU. A note may say how
+it is to be played, by the orchestral articulations MIDI 2.0 defines: from VST3 hosts, which ask the plugin for those it
+has, and in the MIDI 2.0 of CLAP and AU hosts. VST3, AU and AAX take every layout, and CLAP every one but those with
+wide speakers, 9.0.4 to 9.1.6. Intel Macs, AU v3 and MIDI's system messages (clock, start, stop and song position; the
+transport stands for them) are not supported. plugframe is young, and its API still changes between releases; the
 [changelog](https://github.com/emulette/plugframe/blob/v0.3.9/CHANGELOG.md) lists every change.
 
 Each format takes the kinds its own way:

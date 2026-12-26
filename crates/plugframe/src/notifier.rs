@@ -1,6 +1,6 @@
 //! What a plugin tells its host outside its parameters' values: that its latency, its tail, the state it keeps beside
-//! its parameters, the names or the texts it gives them, its voices, its auxiliary buses' names or its noise floor
-//! changed; and how it asks for a call on the host's main thread, or has it show a progress.
+//! its parameters, the names or the texts it gives them, its voices, its auxiliary buses' names, its noise floor or its
+//! articulations changed; and how it asks for a call on the host's main thread, or has it show a progress.
 
 use std::fmt;
 use std::sync::atomic::{self, AtomicBool, AtomicU32, Ordering};
@@ -46,11 +46,14 @@ pub enum Notice {
     /// The level `Plugin::noise_floor` gives changed: an AAX host is told the new one. The other formats have nothing to
     /// tell.
     NoiseFloor,
+    /// The articulations `Plugin::articulations` gives changed, as of a sampler that loads another library: a VST3 host
+    /// is told that the note expressions changed (`kNoteExpressionChanged`). The other formats have nothing to tell.
+    Articulations,
 }
 
 impl Notice {
     /// Every notice, in the order a host is told them.
-    pub(crate) const ALL: [Notice; 8] = [
+    pub(crate) const ALL: [Notice; 9] = [
         Notice::Latency,
         Notice::Tail,
         Notice::State,
@@ -59,6 +62,7 @@ impl Notice {
         Notice::Voices,
         Notice::AuxNames,
         Notice::NoiseFloor,
+        Notice::Articulations,
     ];
 
     fn bit(self) -> u32 {
@@ -71,13 +75,14 @@ impl Notice {
             Notice::Voices => 32,
             Notice::AuxNames => 64,
             Notice::NoiseFloor => 128,
+            Notice::Articulations => 256,
         }
     }
 }
 
 /// What tells the host of an instance that its latency, its tail, its state, its parameters' names or texts, its
-/// voices, its auxiliary buses' names or its noise floor changed, outside its parameters' values, which plugframe tells
-/// the host of itself. `Plugin::set_host_notifier` gives it.
+/// voices, its auxiliary buses' names, its noise floor or its articulations changed, outside its parameters' values,
+/// which plugframe tells the host of itself. `Plugin::set_host_notifier` gives it.
 ///
 /// It is cheap to clone, and any thread may hold it and call it, the audio thread too: a call neither blocks nor
 /// allocates, as it notes the notice, which the format's adapter tells the host on the host's main thread soon after;
@@ -287,7 +292,8 @@ impl Notices {
     }
 
     /// Them, as a C ABI's bits: 1 for the latency, 2 for the tail, 4 for the state, 8 for the parameters' names, 16 for
-    /// their texts, 32 for the voices, 64 for the auxiliary buses' names, 128 for the noise floor.
+    /// their texts, 32 for the voices, 64 for the auxiliary buses' names, 128 for the noise floor, 256 for the
+    /// articulations.
     pub fn bits(self) -> u32 {
         self.0
     }

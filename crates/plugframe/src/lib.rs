@@ -15,15 +15,16 @@
 //! input, an effect controlled by MIDI, or a MIDI effect, without audio: its processor gets the host's events in each
 //! block (`Block::events`) and sends its own (`Block::send`), through several outputs where it names them
 //! (`Plugin::MIDI_OUTPUTS`), without allocating; [`mpe`] reads MPE from the MIDI of hosts that do not turn it into note
-//! expressions, [`rpn`] the parameter numbers controllers set, and [`voices`] gives a synthesizer's notes their voices.
-//! Bypassed, an instrument is silent, a MIDI effect passes the host's events on delayed by the latency, and the notes
-//! the plugin left playing end.
+//! expressions, [`rpn`] the parameter numbers controllers set, [`articulation`] how a note is to be played, and
+//! [`voices`] gives a synthesizer's notes their voices. Bypassed, an instrument is silent, a MIDI effect passes the
+//! host's events on delayed by the latency, and the notes the plugin left playing end.
 
 #![warn(missing_docs)]
 #![warn(unreachable_pub)]
 #![warn(clippy::unwrap_used)]
 
 mod analysis;
+pub mod articulation;
 pub mod audit;
 mod block;
 mod bypass;

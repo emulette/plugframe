@@ -8,6 +8,7 @@
 use std::fmt;
 use std::ops::RangeInclusive;
 
+use crate::articulation::Articulation;
 use crate::harmony::{Chord, Scale};
 
 /// The most events a block holds, the host's to the plugin and the plugin's to the host each.
@@ -142,6 +143,15 @@ pub struct Note {
     pub key: u8,
     /// How hard it is played or released, 0 to 1: MIDI's 0 to 127.
     pub velocity: f32,
+    /// How the note is to be played, or, of a note off, how it ends, as MIDI 2.0's profile for orchestral articulations
+    /// tags it; `None` where the host says nothing, which leaves it to the plugin. Of a note off, the kinds of
+    /// `ArticulationClass::Core` are the endings: 0 without a sound of its own, 1 soft, 2 hard, and 3 rising and 4
+    /// falling in pitch; it has no other class, no stroke and no round robin.
+    ///
+    /// Given by VST3 hosts, to a plugin with `Plugin::ARTICULATIONS`, for a note with an id, and in the MIDI 2.0 notes
+    /// AU and CLAP hosts send. What a plugin sends carries it to VST3 hosts, and to AU hosts that take MIDI 2.0; a CLAP
+    /// host gets the note without.
+    pub articulation: Option<Articulation>,
 }
 
 impl Note {
@@ -152,12 +162,19 @@ impl Note {
             channel,
             key,
             velocity,
+            articulation: None,
         }
     }
 
     /// The note with the id `id`, the host's or, for a note the plugin sends, the plugin's.
     pub const fn with_id(mut self, id: u32) -> Self {
         self.id = Some(id);
+        self
+    }
+
+    /// The note played, or of a note off ended, as `articulation` says.
+    pub const fn with_articulation(mut self, articulation: Articulation) -> Self {
+        self.articulation = Some(articulation);
         self
     }
 }

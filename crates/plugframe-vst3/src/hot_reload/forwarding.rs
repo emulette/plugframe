@@ -16,6 +16,7 @@ use vst3::com_scrape_types::Guid;
 use vst3::{ComPtr, Interface};
 
 use super::{Image, Proxy, ViewProxy};
+use crate::orchestral::*;
 use crate::presonus::*;
 
 /// Every interface the shell's component has.
@@ -32,10 +33,11 @@ pub(super) type All = (
     INoteExpressionController,
     INoteExpressionPhysicalUIMapping,
     IGainReductionInfo,
+    IInfo,
 );
 
 /// The interfaces a component may lack, as bits of `OFFERED`.
-pub(super) const OPTIONAL: [Guid; 11] = [
+pub(super) const OPTIONAL: [Guid; 12] = [
     IAudioProcessor::IID,
     IProcessContextRequirements::IID,
     IEditController::IID,
@@ -47,6 +49,7 @@ pub(super) const OPTIONAL: [Guid; 11] = [
     INoteExpressionController::IID,
     INoteExpressionPhysicalUIMapping::IID,
     IGainReductionInfo::IID,
+    IInfo::IID,
 ];
 
 /// An instance of an image, with each of its interfaces.
@@ -65,6 +68,7 @@ pub(super) struct Instance {
     pub(super) note_expression: Option<ComPtr<INoteExpressionController>>,
     pub(super) note_expression_mapping: Option<ComPtr<INoteExpressionPhysicalUIMapping>>,
     pub(super) gain_reduction: Option<ComPtr<IGainReductionInfo>>,
+    pub(super) articulations: Option<ComPtr<IInfo>>,
 }
 
 impl Instance {
@@ -83,6 +87,7 @@ impl Instance {
             note_expression: component.cast(),
             note_expression_mapping: component.cast(),
             gain_reduction: component.cast(),
+            articulations: component.cast(),
             component: Some(component),
         }
     }
@@ -101,6 +106,7 @@ impl Instance {
             self.note_expression.is_some(),
             self.note_expression_mapping.is_some(),
             self.gain_reduction.is_some(),
+            self.articulations.is_some(),
         ]
         .iter()
         .enumerate()
@@ -730,6 +736,23 @@ impl IGainReductionInfoTrait for Proxy {
         };
         // SAFETY: the instance's own interface, with the host's arguments.
         unsafe { target.getGainReductionValueInDb() }
+    }
+}
+
+impl IInfoTrait for Proxy {
+    unsafe fn getVariationsInfo(
+        &self,
+        busIndex: int32,
+        channel: int16,
+        info: *mut ClassificationVariations,
+    ) -> tresult {
+        let instance = self.hold();
+        let target = instance.articulations.as_ref();
+        let Some(target) = target else {
+            return kNotImplemented;
+        };
+        // SAFETY: the instance's own interface, with the host's arguments.
+        unsafe { target.getVariationsInfo(busIndex, channel, info) }
     }
 }
 
