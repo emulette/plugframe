@@ -357,8 +357,9 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     ///
     /// Hosts are told of the plugin's layouts alone, and one that asks, as Logic Pro does, makes its own instance for
     /// each channel; it is for a host that sets the stream's channels without asking, as Audacity does, where the
-    /// plugin would otherwise be refused. `Plugin::processor` is then called once for each channel, with the same
-    /// `Setup`, whose layouts are mono, and the same parameters.
+    /// plugin would otherwise be refused. auval passes such a unit, with a warning for each number of channels it takes
+    /// without telling of it. `Plugin::processor` is then called once for each channel, with the same `Setup`, whose
+    /// layouts are mono, and the same parameters.
     ///
     /// The processors of an instance share the plugin and its parameters: a plugin that hands its processor something
     /// only one may hold, as the end of a queue, leaves it off. Each processor gets the whole of the key, of the
