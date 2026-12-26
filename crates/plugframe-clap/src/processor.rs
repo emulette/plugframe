@@ -22,7 +22,7 @@ use plugframe::wrapper::{
 use plugframe::{Setup, Tail, TimeSignature, Transport};
 
 use crate::ClapPlugin;
-use crate::errors;
+use crate::errors::{BlockFailed, ProcessingRefused, SamplesNotF32};
 use crate::notes;
 use crate::plugin::{MainThread, Shared};
 use crate::ports::Ports;
@@ -60,9 +60,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         if !(config.sample_rate >= 1.0 && config.sample_rate.is_finite())
             || config.max_frames_count == 0
         {
-            return Err(PluginError::Message(
-                "the host activates the plugin at a sample rate below 1 Hz or not finite, or for blocks of no frames",
-            ));
+            return Err(ProcessingRefused.into());
         }
         let mode = shared.mode();
         let before = shared.instance.latency();
@@ -202,8 +200,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
                 Err(error) => return self.skip(Err(error.into()), frames, key, process, events),
             };
             let Some(mut channels) = channels else {
-                let error = PluginError::Message(errors::SAMPLES_NOT_F32);
-                return self.skip(Err(error), frames, key, process, events);
+                return self.skip(Err(SamplesNotF32.into()), frames, key, process, events);
             };
             // A channel past the layout's has nothing of the processor's.
             let count = self.setup.layout.channels().min(MAX_CHANNELS);
@@ -239,8 +236,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             Err(error) => return self.skip(Err(error.into()), frames, key, process, events),
         };
         let Some(channels) = channels else {
-            let error = PluginError::Message(errors::SAMPLES_NOT_F32);
-            return self.skip(Err(error), frames, key, process, events);
+            return self.skip(Err(SamplesNotF32.into()), frames, key, process, events);
         };
         let mut taken = 0;
         let mut length = frames;
@@ -354,7 +350,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             );
         }
         if self.active.failed() {
-            Err(PluginError::Message(errors::BLOCK_FAILED))
+            Err(BlockFailed.into())
         } else {
             Ok(true)
         }

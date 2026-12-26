@@ -26,7 +26,7 @@ use clack_plugin::utils::UniversalPluginId;
 use plugframe::Preset;
 
 use crate::ClapPlugin;
-use crate::errors;
+use crate::errors::PresetError;
 use crate::plugin::{Clap, MainThread};
 
 /// The name of the location the presets are in: the plugin.
@@ -104,9 +104,7 @@ impl<P: ClapPlugin> PresetDiscoveryFactoryImpl for Presets<P> {
                         flags: Flags::IS_FACTORY_CONTENT,
                         location: Location::Plugin,
                     })
-                    .map_err(|_| {
-                        PluginError::Message("the host refused the factory presets' location")
-                    })?;
+                    .map_err(|_| PresetError::LocationRefused)?;
                 Provider::<P>::new()
             },
         ))
@@ -123,7 +121,7 @@ struct Provider<P> {
 impl<P: ClapPlugin> Provider<P> {
     fn new() -> Result<Self, PluginError> {
         Ok(Self {
-            id: CString::new(P::ID).map_err(|_| PluginError::Message(errors::PRESET_TEXT_NUL))?,
+            id: CString::new(P::ID).map_err(|_| PresetError::TextNul)?,
             plugin: PhantomData,
         })
     }
@@ -141,7 +139,7 @@ impl<'a, P: ClapPlugin> ProviderImpl<'a> for Provider<P> {
         for (name, key) in listed(P::PRESETS)? {
             receiver
                 .begin_preset(Some(&name), Some(&key))
-                .map_err(|_| PluginError::Message("the host refused a factory preset"))?
+                .map_err(|_| PresetError::PresetRefused)?
                 .add_plugin_id(UniversalPluginId::clap(&self.id))
                 .set_flags(Flags::IS_FACTORY_CONTENT);
         }
@@ -151,9 +149,8 @@ impl<'a, P: ClapPlugin> ProviderImpl<'a> for Provider<P> {
 
 /// The name and the load key, its id, of each preset of `presets`, in order, as the provider lists them; no two presets
 /// share either.
-fn listed(presets: &[Preset]) -> Result<Vec<(CString, CString)>, PluginError> {
-    let text =
-        |text: &str| CString::new(text).map_err(|_| PluginError::Message(errors::PRESET_TEXT_NUL));
+fn listed(presets: &[Preset]) -> Result<Vec<(CString, CString)>, PresetError> {
+    let text = |text: &str| CString::new(text).map_err(|_| PresetError::TextNul);
     presets
         .iter()
         .map(|preset| Ok((text(preset.name())?, text(preset.id())?)))
@@ -178,29 +175,29 @@ impl<P: ClapPlugin> PluginPresetLoadImpl for MainThread<'_, P> {
     ) -> Result<(), PluginError> {
         let loaded = self.load_preset(location, load_key);
         if let Some(preset_load) = self.host.get_extension::<HostPresetLoad>() {
-            match loaded {
+            match &loaded {
                 Ok(()) => preset_load.loaded(&self.host, location, load_key),
-                Err(message) => {
-                    let message = CString::new(message).ok();
+                Err(error) => {
+                    let message = CString::new(error.to_string()).ok();
                     preset_load.on_error(&self.host, location, load_key, 0, message.as_deref());
                 }
             }
         }
-        loaded.map_err(PluginError::Message)
+        Ok(loaded?)
     }
 }
 
 impl<P: ClapPlugin> MainThread<'_, P> {
     /// Loads the factory preset at `location` that `load_key` names; why not where there is none or the plugin refuses
     /// its state.
-    fn load_preset(&self, location: Location, load_key: Option<&CStr>) -> Result<(), &'static str> {
+    fn load_preset(&self, location: Location, load_key: Option<&CStr>) -> Result<(), PresetError> {
         let index = match location {
             Location::Plugin => preset_index(P::PRESETS, load_key),
             Location::File { .. } => None,
         }
-        .ok_or(errors::PRESET_UNKNOWN)?;
+        .ok_or(PresetError::Unknown)?;
         if !self.shared.instance.apply_preset(index) {
-            return Err(errors::PRESET_STATE_REFUSED);
+            return Err(PresetError::StateRefused);
         }
         self.values_changed();
         Ok(())
@@ -400,21 +397,21 @@ mod tests {
                     loads
                 );
             }
-            let told = |kind, location: &str, load_key: &str, error: Option<&str>| {
-                let error = error.map(|message| (0, message.to_owned()));
+            let told = |kind, location: &str, load_key: &str, error: Option<PresetError>| {
+                let error = error.map(|error| (0, error.to_string()));
                 (kind, location.to_owned(), load_key.to_owned(), error)
             };
             let plugin = CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN;
             assert_eq!(
                 *TOLD.lock().expect("the test panics"),
                 [
-                    told(plugin, "", "newer", Some(errors::PRESET_STATE_REFUSED)),
-                    told(plugin, "", "older", Some(errors::PRESET_UNKNOWN)),
+                    told(plugin, "", "newer", Some(PresetError::StateRefused)),
+                    told(plugin, "", "older", Some(PresetError::Unknown)),
                     told(
                         CLAP_PRESET_DISCOVERY_LOCATION_FILE,
                         "Plain",
                         "plain",
-                        Some(errors::PRESET_UNKNOWN)
+                        Some(PresetError::Unknown)
                     ),
                     told(plugin, "", "plain", None),
                 ]

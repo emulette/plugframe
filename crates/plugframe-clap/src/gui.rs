@@ -25,7 +25,7 @@ use plugframe::{HostEdits, OpenEditor, Parameters, ParentWindow, ResizeLimits};
 
 use crate::ClapPlugin;
 use crate::edits::{Edits, Queued};
-use crate::errors;
+use crate::errors::GuiError;
 #[cfg(target_os = "linux")]
 use crate::notices::Waking;
 use crate::plugin::MainThread;
@@ -123,12 +123,9 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
 
     fn create(&self, configuration: GuiConfiguration) -> Result<(), PluginError> {
         if !is_embedded(&configuration) {
-            return Err(PluginError::Message(errors::GUI_API));
+            return Err(GuiError::OtherWindow.into());
         }
-        let (width, height) = self
-            .editor()
-            .ok_or(PluginError::Message(errors::GUI_NONE))?
-            .size();
+        let (width, height) = self.editor().ok_or(GuiError::NoEditor)?.size();
         let sizing = &self.gui.sizing;
         sizing.size.set(sizing.host_size(width, height));
         Ok(())
@@ -143,9 +140,7 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
     /// editor draws at and the host is asked for. A Cocoa view is sized in points and takes no scale.
     fn set_scale(&self, scale: f64) -> Result<(), PluginError> {
         if API.uses_logical_size() || !scale.is_finite() || scale <= 0.0 {
-            return Err(PluginError::Message(
-                "the editor takes a scale only on Windows and Linux, a positive one",
-            ));
+            return Err(GuiError::Scale.into());
         }
         let sizing = &self.gui.sizing;
         let (width, height) = sizing.logical();
@@ -210,11 +205,10 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
 
     fn set_parent(&self, parent: HostWindow) -> Result<(), PluginError> {
         if parent.api_type() != API {
-            return Err(PluginError::Message(errors::GUI_API));
+            return Err(GuiError::OtherWindow.into());
         }
         // An X11 window's ID, which is as large as a pointer, comes as one too.
-        let parent =
-            NonNull::new(parent.as_generic_ptr()).ok_or(PluginError::Message(errors::GUI_API))?;
+        let parent = NonNull::new(parent.as_generic_ptr()).ok_or(GuiError::OtherWindow)?;
         let host = Rc::new(GuiHost {
             parameters: Arc::clone(&self.shared.instance.parameters),
             edits: Arc::clone(&self.shared.edits),
@@ -229,9 +223,7 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
         });
         let context = self.shared.instance.editor_context(host);
         let scale = self.gui.sizing.scale.get();
-        let editor = self
-            .editor()
-            .ok_or(PluginError::Message(errors::GUI_NONE))?;
+        let editor = self.editor().ok_or(GuiError::NoEditor)?;
         // SAFETY: the host's window of the API it was asked for, which it keeps until it destroys the editor, closing
         // it, on the main thread, where the host sets the parent.
         let parent = unsafe { ParentWindow::new(parent) };
@@ -242,7 +234,7 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
 
     /// Only a floating editor stays above another window; this one is embedded.
     fn set_transient(&self, _window: HostWindow) -> Result<(), PluginError> {
-        Err(PluginError::Message(errors::GUI_API))
+        Err(GuiError::OtherWindow.into())
     }
 
     fn show(&self) -> Result<(), PluginError> {

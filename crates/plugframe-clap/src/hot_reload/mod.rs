@@ -72,6 +72,7 @@ use plugframe::wrapper::hot_reload::{
     HOT_RELOAD_PERIOD, Held, Library, NOTICE_SYMBOL, Notice, Retired, Slot,
 };
 
+use crate::errors::SwapError;
 use crate::swap_activation::{SWAP_ACTIVATION, SwapActivationTable};
 
 mod extensions;
@@ -499,7 +500,7 @@ impl Instance {
                 .map_or(ptr::null(), |create| create(factory, host, id.as_ptr()))
         };
         if plugin.is_null() {
-            log::warn!("hot reload: the library made no instance");
+            log::warn!("hot reload: {}", SwapError::NoInstance);
             return None;
         }
         Some(Self {
@@ -1346,7 +1347,10 @@ fn tick() {
                 log::warn!("hot reload: an instance keeps the library it has: {why}");
                 // The library the instance runs, whose editor shows it: instances may run different generations, as
                 // one that did not activate kept an older one.
-                proxy.hold().image.tell(image.generation, Some(why));
+                proxy
+                    .hold()
+                    .image
+                    .tell(image.generation, Some(&why.to_string()));
                 kept += 1;
             }
         }
@@ -1373,14 +1377,14 @@ struct Changes {
 }
 
 /// What of `old` and `new` the host keeps, compared: the changes to tell it of, or why it cannot take them.
-fn compare(old: &Instance, new: &Instance) -> Result<Changes, &'static str> {
+fn compare(old: &Instance, new: &Instance) -> Result<Changes, SwapError> {
     let has = |instance: &Instance| {
         (0..EXTENSION_COUNT)
             .map(|index| !instance.extension(index).is_null())
             .collect::<Vec<_>>()
     };
     if has(old) != has(new) || old.timer().is_some() != new.timer().is_some() {
-        return Err("the extensions changed");
+        return Err(SwapError::Extensions);
     }
     let mut changes = Changes::default();
     // SAFETY: each instance's own functions, on the main thread, initialized.
@@ -1398,7 +1402,7 @@ fn compare(old: &Instance, new: &Instance) -> Result<Changes, &'static str> {
 /// # Safety
 ///
 /// On the main thread, both instances initialized.
-unsafe fn compare_parameters(old: &Instance, new: &Instance) -> Result<bool, &'static str> {
+unsafe fn compare_parameters(old: &Instance, new: &Instance) -> Result<bool, SwapError> {
     let (Some(a), Some(b)) = (
         old.extension_ref::<clap_plugin_params>(PARAMS),
         new.extension_ref::<clap_plugin_params>(PARAMS),
@@ -1413,7 +1417,7 @@ unsafe fn compare_parameters(old: &Instance, new: &Instance) -> Result<bool, &'s
     };
     let n = count(a, old);
     if n != count(b, new) {
-        return Err("the number of parameters changed");
+        return Err(SwapError::ParameterCount);
     }
     let info = |params: &clap_plugin_params, instance: &Instance, index| {
         // SAFETY: zeroed, a parameter's info is all numbers, pointers and arrays of them.
@@ -1439,7 +1443,7 @@ unsafe fn compare_parameters(old: &Instance, new: &Instance) -> Result<bool, &'s
             {
                 renamed |= p.name != q.name || p.module != q.module || p.flags != q.flags;
             }
-            _ => return Err("a parameter's id, range, default or flags changed"),
+            _ => return Err(SwapError::Parameter),
         }
     }
     Ok(renamed)
@@ -1450,7 +1454,7 @@ unsafe fn compare_parameters(old: &Instance, new: &Instance) -> Result<bool, &'s
 /// # Safety
 ///
 /// On the main thread, both instances initialized.
-unsafe fn compare_audio_ports(old: &Instance, new: &Instance) -> Result<bool, &'static str> {
+unsafe fn compare_audio_ports(old: &Instance, new: &Instance) -> Result<bool, SwapError> {
     let (Some(a), Some(b)) = (
         old.extension_ref::<clap_plugin_audio_ports>(AUDIO_PORTS),
         new.extension_ref::<clap_plugin_audio_ports>(AUDIO_PORTS),
@@ -1467,7 +1471,7 @@ unsafe fn compare_audio_ports(old: &Instance, new: &Instance) -> Result<bool, &'
         };
         let n = count(a, old);
         if n != count(b, new) {
-            return Err("the number of audio ports changed");
+            return Err(SwapError::AudioPortCount);
         }
         let info = |ports: &clap_plugin_audio_ports, instance: &Instance, index| {
             // SAFETY: zeroed, a port's info is all numbers, pointers and arrays of them.
@@ -1494,7 +1498,7 @@ unsafe fn compare_audio_ports(old: &Instance, new: &Instance) -> Result<bool, &'
                 {
                     renamed |= p.name != q.name;
                 }
-                _ => return Err("an audio port changed"),
+                _ => return Err(SwapError::AudioPort),
             }
         }
     }
@@ -1506,7 +1510,7 @@ unsafe fn compare_audio_ports(old: &Instance, new: &Instance) -> Result<bool, &'
 /// # Safety
 ///
 /// On the main thread, both instances initialized.
-unsafe fn compare_note_ports(old: &Instance, new: &Instance) -> Result<bool, &'static str> {
+unsafe fn compare_note_ports(old: &Instance, new: &Instance) -> Result<bool, SwapError> {
     let (Some(a), Some(b)) = (
         old.extension_ref::<clap_plugin_note_ports>(NOTE_PORTS),
         new.extension_ref::<clap_plugin_note_ports>(NOTE_PORTS),
@@ -1523,7 +1527,7 @@ unsafe fn compare_note_ports(old: &Instance, new: &Instance) -> Result<bool, &'s
         };
         let n = count(a, old);
         if n != count(b, new) {
-            return Err("the number of note ports changed");
+            return Err(SwapError::NotePortCount);
         }
         let info = |ports: &clap_plugin_note_ports, instance: &Instance, index| {
             // SAFETY: zeroed, a port's info is all numbers and arrays of them.
@@ -1544,7 +1548,7 @@ unsafe fn compare_note_ports(old: &Instance, new: &Instance) -> Result<bool, &'s
                 {
                     renamed |= p.name != q.name;
                 }
-                _ => return Err("a note port changed"),
+                _ => return Err(SwapError::NotePort),
             }
         }
     }
@@ -1766,13 +1770,13 @@ fn reopen_editor(proxy: &Proxy, instance: &Instance, told: &GuiTold) {
 /// # Safety
 ///
 /// On the main thread, `proxy` not destroyed.
-unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str> {
+unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), SwapError> {
     // SAFETY: the image's factory, with the host the old instance was made with.
-    let new = unsafe { Instance::create(image, proxy.host, &proxy.id) }
-        .ok_or("the library made no instance")?;
+    let new =
+        unsafe { Instance::create(image, proxy.host, &proxy.id) }.ok_or(SwapError::NoInstance)?;
     if !new.init() {
         new.destroy();
-        return Err("the new instance did not initialize");
+        return Err(SwapError::NotInitialized);
     }
     // Told first what the host told the old one, the ports' configuration among it, which their info follows.
     let told = proxy.told().clone();
@@ -1792,7 +1796,7 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
         new.mark_swap_activation();
         if !new.activate(activation) {
             new.destroy();
-            return Err("the new instance did not activate as the old one is");
+            return Err(SwapError::NotActivated);
         }
     }
     let latency_changed = told.activated.is_some() && old.latency() != new.latency();
