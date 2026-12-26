@@ -217,6 +217,8 @@ Pro Tools (AAX, Pro Tools Developer):
   same.
 - Audio passed: the Meter example, which has `passes-audio`, and the MIDI probe on an instrument track show the level and
   send the notes as they play, and leave the sound as it is.
+- Hidden: save a session with the probe, then build it with `show-in-menus = false`; the insert menus leave it out, and the
+  session opens with it. Note whether the AudioSuite menu lists it.
 - Bypass: automate the master bypass and an Avid plug-in's at the same place; the lane draws steps, and the switch
   lands where the Avid plug-in's does, on the first buffer starting at or after the step, not a buffer or more later.
 - Compare: change the gain after saving a setting; Compare lights, and goes dark when the gain is back.

@@ -123,6 +123,8 @@ pub(crate) struct Aax {
     pub(crate) audiosuite: AaxAudioSuite,
     /// Whether the plugin's output is always its input, as the manifest's `passes-audio = true` says of a meter's.
     pub(crate) passes_audio: bool,
+    /// Whether Pro Tools lists the plugin in its menus, which the manifest's `show-in-menus = false` turns off.
+    pub(crate) show_in_menus: bool,
 }
 
 /// The keys of `[package.metadata.plugframe.aax]` for the plugin's AudioSuite plugin, the processing or the analysis one.
@@ -389,6 +391,7 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
                         .unwrap_or_default(),
                     audiosuite: AaxAudioSuite::from_manifest(aax)?,
                     passes_audio: flag(&aax["passes-audio"], "passes-audio")?.unwrap_or_default(),
+                    show_in_menus: flag(&aax["show-in-menus"], "show-in-menus")?.unwrap_or(true),
                 })
             }
             _ => None,
@@ -705,6 +708,7 @@ pub(crate) mod tests {
             disable_handles: false,
             audiosuite: AaxAudioSuite::default(),
             passes_audio: false,
+            show_in_menus: true,
         }
     }
 

@@ -269,6 +269,8 @@ AAX_Result DescribeAnalysis(AAX_ICollection* outCollection, const Asked& asked)
 	err = properties->AddProperty(AAX_eProperty_OptionalAnalysis, true);
 #endif
 	err = properties->AddProperty(AAX_eProperty_DisableHandles, true);
+	if (cPF_HiddenInMenus)
+		err = properties->AddProperty(AAX_eProperty_ShowInMenus, false);
 	// Named and listed as the plugin is, with a preview; its render reads each window's input ahead by the processing's
 	// latency.
 	err = properties->AddProperty(AAX_eProperty_UsesRandomAccess, true);
@@ -339,6 +341,8 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 	err = properties->AddProperty(AAX_eProperty_ObservesTransportState, true);
 	if (plugframe_requests_transport())
 		err = properties->AddProperty(AAX_eProperty_UsesTransportControl, true);
+	if (cPF_HiddenInMenus)
+		err = properties->AddProperty(AAX_eProperty_ShowInMenus, false);
 #if PF_AAX_HAS_AUDIOSUITE
 	// AudioSuite renders through the host processor, which reads ahead by the latency: Pro Tools compensates no host
 	// processor's latency. Without handles it lengthens the clip by the tail, as Pro Tools renders past the selection

@@ -71,6 +71,8 @@ const char* const cPF_RenderLabel = "@PF_AAX_RENDER_LABEL_C@";
 
 /// Whether the plugin's output is always its input, as a meter's.
 const bool cPF_PassesAudio = @PF_AAX_PASSES_AUDIO@ != 0;
+/// Whether the host's menus leave the plugin out, which the sessions that have it still open with.
+const bool cPF_HiddenInMenus = @PF_AAX_HIDDEN_IN_MENUS@ != 0;
 
 const char* const cPF_Name = "@PF_NAME_C@";
 /// Shorter names, for where the name does not fit, longest first; a null ends them.

@@ -140,6 +140,8 @@ In `[package.metadata.plugframe.aax]`:
 - `passes-audio = true`, for a plugin whose output is always its input, as a meter's or an analyser's: Pro Tools routes
   the audio past it, which lowers the latency. An error for an instrument, and beside pairs and AudioSuite plugins, which
   would have nothing to render; a plugin with a latency above 0 fails to load. A MIDI effect is so without the key
+- `show-in-menus = false`, for a version kept for old sessions alone: Pro Tools' insert menus leave the plugin out, and a
+  session that has it opens with it
 - `short-names`, `effect-id` and `analysis-effect-id`
 
 These keys of `[package.metadata.plugframe.aax]` are for the plugin's AudioSuite plugin, the processing or the analysis

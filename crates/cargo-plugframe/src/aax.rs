@@ -441,6 +441,10 @@ pub(crate) fn build(
                 "PF_AAX_PASSES_AUDIO",
                 if aax.passes_audio { "1" } else { "0" },
             ))
+            .arg(define(
+                "PF_AAX_HIDDEN_IN_MENUS",
+                if aax.show_in_menus { "0" } else { "1" },
+            ))
             .arg(define("PF_EFFECT_ID", &aax.effect_id))
             .arg(define("PF_ANALYSIS_EFFECT_ID", &aax.analysis_effect_id))
             .arg(define("PF_AAX_SHORT_NAMES_C", &c_strings(&aax.short_names)))
@@ -553,6 +557,7 @@ mod tests {
             disable_handles: false,
             audiosuite: AaxAudioSuite::default(),
             passes_audio: false,
+            show_in_menus: true,
         }
     }
 

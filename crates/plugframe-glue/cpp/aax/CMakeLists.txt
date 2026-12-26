@@ -56,6 +56,10 @@ endif()
 if(NOT PF_AAX_PASSES_AUDIO)
 	set(PF_AAX_PASSES_AUDIO 0)
 endif()
+# PF_AAX_HIDDEN_IN_MENUS, 1 for a plugin the host's menus leave out, 0 or unset for one they list.
+if(NOT PF_AAX_HIDDEN_IN_MENUS)
+	set(PF_AAX_HIDDEN_IN_MENUS 0)
+endif()
 
 set(PF_GLUE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # PF_AAX_SHORT_NAMES_C, the shorter names as C string literals each followed by a comma, may be empty.

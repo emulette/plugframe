@@ -58,6 +58,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Plugin::noise_floor` and `Notice::NoiseFloor`: the level of the noise the plugin makes by itself, below which Pro Tools' Dynamic Plug-In Processing takes a track as silent and rests its plugins.
 - AAX: the host is told the least size of the plugin's window, the editor's resize limits' or its size without any.
 - `cargo-plugframe`: `passes-audio = true` under `[package.metadata.plugframe.aax]` says the plugin's output is always its input, as a meter's, and has Pro Tools route the audio past it.
+- `cargo-plugframe`: `show-in-menus = false` under `[package.metadata.plugframe.aax]` leaves a version kept for old sessions alone out of Pro Tools' menus.
 
 ### Changed
 
