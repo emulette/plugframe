@@ -6,6 +6,7 @@
 
 use crate::hashes::{self, Hashes};
 use crate::parameter::{self, Parameter};
+use crate::parameters;
 use crate::plugin::{Plugin, StateKind};
 
 /// One of the plugin's factory presets. Made with `new`, and read with the accessor of each property's name.
@@ -291,39 +292,16 @@ const fn first_given_again_pairwise(presets: &[Preset], key: Key) -> usize {
     presets.len()
 }
 
-/// The index of a parameter of `parameters` that presets hold whose id is `id`, found by its hash among `ids`,
-/// `Hashes::ids(parameters)`, or each parameter compared with it where they are more than those hold; none if no
-/// parameter's is.
+/// The index of a parameter of `parameters` that presets hold whose id is `id`, as `parameters::index_in` finds it.
 const fn held(parameters: &[Parameter], ids: &Hashes, id: &str) -> Option<usize> {
-    if parameters.len() > hashes::CAPACITY {
-        return held_scanning(parameters, id);
+    match parameters::index_in(parameters, ids, id) {
+        Some(index) if parameters[index].in_presets => Some(index),
+        _ => None,
     }
-    let hash = parameter::numeric_id_of(id);
-    let mut at = ids.first(hash);
-    while at < ids.len() && ids.hash(at) == hash {
-        let index = ids.index(at);
-        if parameters[index].in_presets && same(parameters[index].id, id) {
-            return Some(index);
-        }
-        at += 1;
-    }
-    None
-}
-
-/// What `held` gives, each parameter compared with `id`.
-const fn held_scanning(parameters: &[Parameter], id: &str) -> Option<usize> {
-    let mut index = 0;
-    while index < parameters.len() {
-        if parameters[index].in_presets && same(parameters[index].id, id) {
-            return Some(index);
-        }
-        index += 1;
-    }
-    None
 }
 
 /// Whether `one` and `other` are the same text, as a `const fn` compares them.
-const fn same(one: &str, other: &str) -> bool {
+pub(crate) const fn same(one: &str, other: &str) -> bool {
     let (whole, other_whole) = (one.as_bytes(), other.as_bytes());
     if whole.len() != other_whole.len() {
         return false;
@@ -515,9 +493,6 @@ mod tests {
             LIST[0],
         ];
         let sorted = Hashes::ids(&ids);
-        for id in ["liquid", "costarring", "altarage", "zinke", "gain", "gian"] {
-            assert_eq!(held(&ids, &sorted, id), held_scanning(&ids, id), "{id}");
-        }
         assert_eq!(held(&ids, &sorted, "zinke"), Some(2));
         assert_eq!(held(&ids, &sorted, "altarage"), None);
     }

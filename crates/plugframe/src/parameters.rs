@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use crate::hashes::{self, Hashes};
 use crate::param::{Param, Value};
 use crate::parameter::{self, Automation, Function, Parameter, Range};
+use crate::preset::same;
 
 /// The host bypass: on, the output is the input delayed by the plugin's latency.
 pub const BYPASS: Parameter =
@@ -131,6 +132,36 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
         }
         index += 1;
     }
+}
+
+/// The index of the parameter of `list` whose id is `id`, found by its hash among `ids`, `Hashes::ids(list)`, or each
+/// parameter compared with it where they are more than those hold; `None` if no parameter's is.
+pub(crate) const fn index_in(list: &[Parameter], ids: &Hashes, id: &str) -> Option<usize> {
+    if list.len() > hashes::CAPACITY {
+        return index_scanning(list, id);
+    }
+    let hash = parameter::numeric_id_of(id);
+    let mut at = ids.first(hash);
+    while at < ids.len() && ids.hash(at) == hash {
+        let index = ids.index(at);
+        if same(list[index].id, id) {
+            return Some(index);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// What `index_in` gives, each parameter compared with `id`.
+const fn index_scanning(list: &[Parameter], id: &str) -> Option<usize> {
+    let mut index = 0;
+    while index < list.len() {
+        if same(list[index].id, id) {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
 }
 
 /// Whether `group` is empty, for no group, or each of its steps, apart by `/`, is named.
@@ -1014,6 +1045,21 @@ mod tests {
             .map(|list| first_shared_pairwise(list))
             .collect();
         assert_eq!(pairwise, firsts);
+    }
+
+    #[test]
+    fn an_id_is_found_the_same_by_its_hash_as_compared_with_each() {
+        let list = [toggle("liquid"), toggle("altarage"), toggle("zinke")];
+        let sorted = Hashes::ids(&list);
+        for id in ["liquid", "costarring", "altarage", "zinke", "gain"] {
+            assert_eq!(
+                index_in(&list, &sorted, id),
+                index_scanning(&list, id),
+                "{id}"
+            );
+        }
+        assert_eq!(index_in(&list, &sorted, "zinke"), Some(2));
+        assert_eq!(index_in(&list, &sorted, "costarring"), None);
     }
 
     #[test]
