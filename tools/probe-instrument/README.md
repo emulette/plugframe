@@ -1,22 +1,23 @@
 # plugframe Probe Instrument
 
 The instrument probe is an instrument, notes in and audio out, to check plugframe's instruments in hosts and in its
-bundle tests, not to learn from. It plays up to eight notes at once, a new note past them taking the oldest's place. Its
-Shape plays each note as a sine at the note's pitch, or as a level that tells a test which notes play: the note's
-velocity times `(key + tuning + 1) / 128`. Each note's volume and tuning expressions shape it, and its Gain all of it,
-from the frame each comes at. A VST3 host lists the two and the probe's own, Note Gain, which is linked to Gain and sets
-the note's own in its place. It reads MPE, in a zone the host's configuration message sets, or its MPE turned on: a
-lower zone of 15 members. It takes a key, mono or stereo, which its Key set to Listen adds to the output. Its state
-holds a level that multiplies the output. Its factory preset Soft plays levels at -18 dB and halves the level through
-the bytes it keeps beside its values. The probe refuses a state saved while its Mark is on, before a parameter is set;
-Mark is not automatable. Two MIDI controllers stand for what changes an instrument outside its editor, each turned on by
-a change to 64 or more from less: controller 85, Remote, sets the Gain to -3 dB as an edit the host is told of, a begin,
-a value and an end, and controller 86, Quiet, sets the state's level to a quarter and tells the host the state changed.
-They are controllers, not parameters, so that a host that sets the parameters, whether it processes or not, reads the
-values it set. Its log, `~/Library/Logs/plugframe Probe Instrument/plugframe Probe Instrument.log` on macOS and
-in the folders [the probe's README](../probe/README.md) names elsewhere, says of the last note started whether the host
-gave it as played live, and which scale and which chord the host's track last gave as events, as a root, C 0, and a bit
-for each semitone above it.
+bundle tests, not to learn from. It plays up to eight notes at once, or as many as its Voices has it, which it tells the
+host, a new note past them taking the oldest's place. Notes of one key over each other end each by its id. Its Shape
+plays each note as a sine at the note's pitch, or as a level that tells a test which notes play: the note's velocity
+times `(key + tuning + 1) / 128`. Each note's volume and tuning expressions shape it, and its Gain all of it, from the
+frame each comes at. A VST3 host lists the two and the probe's own, Note Gain, which is linked to Gain and sets the
+note's own in its place. It reads MPE, in a zone the host's configuration message sets, or its MPE turned on: a lower
+zone of 15 members. It takes a key, mono or stereo, which its Key set to Listen adds to the output. Its state holds a
+level that multiplies the output. Its factory preset Soft plays levels at -18 dB and halves the level through the bytes
+it keeps beside its values. The probe refuses a state saved while its Mark is on, before a parameter is set; Mark is not
+automatable. Two MIDI controllers stand for what changes an instrument outside its editor, each turned on by a change to
+64 or more from less: controller 85, Remote, sets the Gain to -3 dB as an edit the host is told of, a begin, a value and
+an end, and controller 86, Quiet, sets the state's level to a quarter and tells the host the state changed. They are
+controllers, not parameters, so that a host that sets the parameters, whether it processes or not, reads the values it
+set. Its log, `~/Library/Logs/plugframe Probe Instrument/plugframe Probe Instrument.log` on macOS and in the folders
+[the probe's README](../probe/README.md) names elsewhere, says of the last note started whether the host gave it as
+played live, and which scale and which chord the host's track last gave as events, as a root, C 0, and a bit for each
+semitone above it.
 
 ## Building
 
@@ -37,7 +38,7 @@ MIDI clip.
 Every host:
 
 - Notes: each note sounds as a sine at its pitch, starting and ending at the times recorded, not at a block's start.
-- Voices: nine notes held at once leave eight sounding, the first played silent.
+- Voices: nine notes held at once leave eight sounding, the first played silent; with Voices at 2, three leave two.
 - Automation: the gain automated in steps shorter than the host's block changes the level where each step is drawn.
 - Key: route a track to the probe's sidechain and set Key to Listen: the track's audio plays through the probe's
   output, beside its notes.
@@ -75,7 +76,9 @@ REAPER (CLAP): an all-notes-off (the panic button) and a choke end the notes hel
 once every note has ended.
 
 Bitwig Studio (CLAP): a note's pitch expression from the note editor bends that note alone; a note off of its id alone
-ends it. With an MPE controller and the probe's MPE on, two notes held bend each on its own.
+ends it. With an MPE controller and the probe's MPE on, two notes held bend each on its own. The voices Bitwig shows are
+8, and follow Voices as it is turned; two clips' notes of one key over each other sound both, and each ends where its
+own note does.
 
 Only these hosts check the all-notes-off, the choke, the note off of an id alone and the sleep; only an AU host checks
 the AU's Bypass and that it refuses Mark's state.

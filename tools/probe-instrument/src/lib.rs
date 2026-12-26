@@ -1,5 +1,6 @@
 //! plugframe's instrument probe: notes in, audio out, to check plugframe's instruments in hosts and in its bundle tests,
-//! not to learn from. It plays up to `VOICES` notes at once, a new note past them taking the place of the oldest. Its
+//! not to learn from. It plays up to `VOICES` notes at once, or fewer as its Voices has it, which it tells the host, a
+//! new note past them taking the place of the oldest; notes of one key over each other end by their ids. Its
 //! Shape plays each note as a sine at the note's pitch, or as a level that tells a test which notes play: the note's
 //! velocity times its pitch's fraction `(key + tuning + 1) / 128`. Each note's volume and tuning expressions shape it,
 //! and its Gain all of it, from the frame a change comes at; a VST3 host lists the two and the probe's own, Note Gain,
@@ -27,6 +28,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use plugframe::mpe::{Mpe, Zone};
+use plugframe::voices::VoiceAllocator;
 use plugframe::{
     Automation, Block, Buses, Chord, Event, Expression, HostNotifier, Layout, Message, Note,
     NoteExpressionLane, Notice, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
@@ -35,7 +37,7 @@ use plugframe::{
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
 
-const PARAMETERS: [Parameter; 5] = [
+const PARAMETERS: [Parameter; 6] = [
     Parameter::new("shape", "Shape", Range::Choice(&["Sine", "Level"]), 0.0),
     Parameter::new(
         "gain",
@@ -52,6 +54,16 @@ const PARAMETERS: [Parameter; 5] = [
         .with_automation(Automation::NotAutomatable)
         .excluded_from_presets(),
     Parameter::new("mpe", "MPE", Range::Toggle, 0.0).with_automation(Automation::NotAutomatable),
+    Parameter::new(
+        "voices",
+        "Voices",
+        Range::Steps {
+            min: 1,
+            max: VOICES as i32,
+        },
+        VOICES as f64,
+    )
+    .with_automation(Automation::NotAutomatable),
 ];
 /// Shape's choice: `SHAPE_SINE`, or `SHAPE_LEVEL`, a level that tells which notes play.
 pub const SHAPE: Param<usize> = Param::new(&PARAMETERS, 0);
@@ -66,6 +78,8 @@ pub const KEY_LISTEN: usize = 1;
 pub const MARK: Param<bool> = Param::new(&PARAMETERS, 3);
 /// Turned on, sets MPE's lower zone to 15 members; turned off, to none.
 pub const MPE: Param<bool> = Param::new(&PARAMETERS, 4);
+/// How many notes play at once, at most `VOICES`.
+pub const VOICE_LIMIT: Param<i32> = Param::new(&PARAMETERS, 5);
 /// The controller, MIDI's undefined 85, that, turned on, sets the Gain to `REMOTE_GAIN` as an edit from outside the
 /// editor.
 pub const REMOTE_CONTROLLER: u8 = 85;
@@ -88,7 +102,7 @@ pub const PRESETS: [Preset; 1] = [Preset::new(
 /// The level Soft's state holds.
 pub const SOFT_LEVEL: f32 = 0.5;
 
-/// How many notes play at once.
+/// How many notes play at once at most.
 pub const VOICES: usize = 8;
 
 /// The number of the probe's own note expression, a note's own Gain in place of the parameter's.
@@ -246,6 +260,7 @@ impl Plugin for ProbeInstrument {
         NoteExpressionLane::custom(NOTE_GAIN, "Note Gain").with_parameter("gain"),
     ];
     const VOICES: u32 = VOICES as u32;
+    const OVERLAPPING_NOTES: bool = true;
 
     type Processor = InstrumentProcessor;
 
@@ -290,9 +305,11 @@ impl Plugin for ProbeInstrument {
         Ok(InstrumentProcessor {
             mpe: Mpe::new(),
             zone: false,
+            limit: VOICES as i32,
             playing: Playing {
                 sample_rate: setup.sample_rate,
-                voices: [None; VOICES],
+                allocator: VoiceAllocator::new(VOICES),
+                voices: [Voice::default(); VOICES],
                 started: 0,
                 level: Arc::clone(&self.level),
                 edits: self.edits.get().cloned().unwrap_or_default(),
@@ -305,6 +322,10 @@ impl Plugin for ProbeInstrument {
             marked: Arc::clone(&self.marked),
             _worker: worker,
         })
+    }
+
+    fn voices(&self, parameters: &Parameters) -> u32 {
+        parameters.value(VOICE_LIMIT).unsigned_abs()
     }
 
     fn save(&self, _kind: StateKind) -> Vec<u8> {
@@ -339,13 +360,9 @@ impl ClapPlugin for ProbeInstrument {
     const FEATURES: &'static [&'static std::ffi::CStr] = &[features::SYNTHESIZER];
 }
 
-/// A note playing.
+/// What a voice keeps of the note it plays.
 #[derive(Clone, Copy)]
 struct Voice {
-    channel: u8,
-    key: u8,
-    id: Option<u32>,
-    velocity: f32,
     /// Its volume expression, a linear gain.
     volume: f32,
     /// Its tuning expression, in semitones.
@@ -354,22 +371,17 @@ struct Voice {
     gain: Option<f32>,
     /// Where its sine is, in turns.
     phase: f64,
-    /// When it started, among the notes the processor started: the oldest gives its place to a new note.
-    started: u64,
 }
 
-impl Voice {
-    /// Whether `note`, a note off, ends this voice: the note of its id, or of its key on its channel.
-    fn ended_by(&self, note: &Note) -> bool {
-        match note.id {
-            Some(id) if self.id.is_some() => self.id == Some(id),
-            _ => self.channel == note.channel && self.key == note.key,
+impl Default for Voice {
+    /// As a note starts.
+    fn default() -> Self {
+        Self {
+            volume: 1.0,
+            tuning: 0.0,
+            gain: None,
+            phase: 0.0,
         }
-    }
-
-    /// The pitch it plays, in MIDI's keys.
-    fn pitch(&self) -> f64 {
-        f64::from(self.key) + f64::from(self.tuning)
     }
 }
 
@@ -378,6 +390,8 @@ pub struct InstrumentProcessor {
     mpe: Mpe,
     /// Whether MPE is on, as the processor last saw it.
     zone: bool,
+    /// Voices, as the processor last saw it.
+    limit: i32,
     playing: Playing,
     marked: Arc<AtomicU32>,
     /// Logs the last note, scale and chord, until the processor is dropped.
@@ -387,7 +401,8 @@ pub struct InstrumentProcessor {
 /// The voices, and what the messages change beside them.
 struct Playing {
     sample_rate: f64,
-    voices: [Option<Voice>; VOICES],
+    allocator: VoiceAllocator,
+    voices: [Voice; VOICES],
     /// How many notes it started.
     started: u64,
     level: Arc<AtomicU32>,
@@ -403,33 +418,18 @@ struct Playing {
 
 impl Playing {
     fn start(&mut self, note: Note, live: bool) {
-        let place = self
-            .voices
-            .iter()
-            .position(Option::is_none)
-            .or_else(|| {
-                (0..VOICES).min_by_key(|&index| self.voices[index].map_or(0, |voice| voice.started))
-            })
-            .unwrap_or(0);
-        self.voices[place] = Some(Voice {
-            channel: note.channel,
-            key: note.key,
-            id: note.id,
-            velocity: note.velocity,
-            volume: 1.0,
-            tuning: 0.0,
-            gain: None,
-            phase: 0.0,
-            started: self.started,
-        });
+        let voice = self.allocator.start(note).voice;
+        self.voices[voice] = Voice::default();
         self.started += 1;
         self.last_note.set(note, live, self.started);
     }
 
-    fn end(&mut self, note: &Note) {
-        for voice in &mut self.voices {
-            if voice.is_some_and(|voice| voice.ended_by(note)) {
-                *voice = None;
+    /// Ends the notes `note` names, at once.
+    fn end(&mut self, note: Note) {
+        self.allocator.stop(note, |_| {});
+        for voice in 0..VOICES {
+            if !self.allocator.is_held(voice) {
+                self.allocator.free(voice);
             }
         }
     }
@@ -438,16 +438,13 @@ impl Playing {
     fn take(&mut self, message: Message<'_>, live: bool) {
         match message {
             Message::NoteOn(note) => self.start(note, live),
-            Message::NoteOff(note) => self.end(&note),
+            Message::NoteOff(note) => self.end(note),
             Message::Expression(expression) => {
-                for voice in self.voices.iter_mut().flatten() {
-                    let addressed = match expression.id {
-                        Some(id) if voice.id.is_some() => voice.id == Some(id),
-                        _ => voice.channel == expression.channel && voice.key == expression.key,
-                    };
-                    if !addressed {
-                        continue;
-                    }
+                let voices =
+                    self.allocator
+                        .of_note(expression.id, expression.channel, expression.key);
+                for voice in voices {
+                    let voice = &mut self.voices[voice];
                     match expression.kind {
                         Expression::Volume => voice.volume = expression.value,
                         Expression::Tuning => voice.tuning = expression.value,
@@ -486,21 +483,22 @@ impl Playing {
 
     /// The voices' sum at the next frame, each advanced by it and at `gain`, or its own.
     fn next(&mut self, level: bool, gain: f32) -> f32 {
-        let sample_rate = self.sample_rate;
-        self.voices
-            .iter_mut()
-            .flatten()
-            .map(|voice| {
-                let amplitude = voice.velocity * voice.volume * voice.gain.unwrap_or(gain);
-                if level {
-                    return amplitude * (voice.pitch() as f32 + 1.0) / 128.0;
-                }
-                let frequency = units::key_to_hz(voice.pitch());
-                let sample = (voice.phase * TAU).sin() as f32;
-                voice.phase = (voice.phase + frequency / sample_rate).fract();
-                amplitude * sample
-            })
-            .sum()
+        let mut sum = 0.0;
+        for (index, voice) in self.voices.iter_mut().enumerate() {
+            let Some(note) = self.allocator.note(index) else {
+                continue;
+            };
+            let pitch = f64::from(note.key) + f64::from(voice.tuning);
+            let amplitude = note.velocity * voice.volume * voice.gain.unwrap_or(gain);
+            if level {
+                sum += amplitude * (pitch as f32 + 1.0) / 128.0;
+                continue;
+            }
+            let frequency = units::key_to_hz(pitch);
+            sum += amplitude * (voice.phase * TAU).sin() as f32;
+            voice.phase = (voice.phase + frequency / self.sample_rate).fract();
+        }
+        sum
     }
 }
 
@@ -518,6 +516,14 @@ impl Processor for InstrumentProcessor {
         if zone != self.zone {
             self.zone = zone;
             self.mpe.set_zone(Zone::Lower, if zone { 15 } else { 0 });
+        }
+        let limit = block.value(VOICE_LIMIT);
+        if limit != self.limit {
+            self.limit = limit;
+            self.playing
+                .allocator
+                .set_limit(limit.unsigned_abs() as usize);
+            self.playing.notifier.notify(Notice::Voices);
         }
         self.marked
             .store(u32::from(block.value(MARK)), Ordering::Relaxed);
@@ -552,7 +558,7 @@ impl Processor for InstrumentProcessor {
 
     /// Ends every note.
     fn reset(&mut self) {
-        self.playing.voices = [None; VOICES];
+        self.playing.allocator.clear();
         self.mpe.reset();
     }
 }

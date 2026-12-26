@@ -287,6 +287,16 @@ shaped! {
     const VOICES: u32 = 16;
 }
 shaped! {
+    Polyphonic,
+    const MIDI_INPUT: bool = true;
+    const VOICES: u32 = 16;
+    const OVERLAPPING_NOTES: bool = true;
+    /// None with the gain at 0, and past `VOICES` otherwise.
+    fn voices(&self, parameters: &Parameters) -> u32 {
+        if parameters.plain(0usize) == 0.0 { 0 } else { 100 }
+    }
+}
+shaped! {
     Field,
     const LAYOUTS: &'static [Layout] = &[Layout::Stereo, Layout::Ambisonics1];
 }

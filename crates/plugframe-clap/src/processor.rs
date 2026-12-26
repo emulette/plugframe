@@ -97,7 +97,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
             setup,
             tail: shared.instance.tail(),
             ports: Ports::of::<P>(),
-            held: notes::Held::new(P::MIDI_INPUT),
+            held: notes::Held::new(P::MIDI_INPUT, P::OVERLAPPING_NOTES),
             packets: main_thread.packets(),
         })
     }

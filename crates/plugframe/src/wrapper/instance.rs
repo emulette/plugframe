@@ -123,7 +123,7 @@ impl<P: Plugin> Instance<P> {
         const { meter::check(P::METERS) };
         const { curve::check(P::CURVES, P::METERS.len()) };
         const { preset::check(P::PARAMETERS, &Self::IDS, P::PRESETS) };
-        const { plugin::check_notes(P::MIDI_INPUT, P::MPE) };
+        const { plugin::check_notes(P::MIDI_INPUT, P::MPE, P::VOICES, P::OVERLAPPING_NOTES) };
         const { note_expressions::check(P::NOTE_EXPRESSIONS, P::PARAMETERS, &Self::IDS) };
         let parameters = Arc::new(Parameters::new(P::PARAMETERS));
         let notifier = HostNotifier::default();

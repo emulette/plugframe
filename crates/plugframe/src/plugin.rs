@@ -133,10 +133,16 @@ pub enum StateKind {
 pub type PluginError = Box<dyn Error + Send + Sync>;
 
 /// Checks what a plugin declares of its notes as it builds: one that reads MPE (`mpe`) takes notes and MIDI
-/// (`midi_input`).
-pub(crate) const fn check_notes(midi_input: bool, mpe: bool) {
+/// (`midi_input`), and one that plays notes of a key over each other (`overlapping`) says how many voices it has
+/// (`voices`), as CLAP tells the one with the other.
+pub(crate) const fn check_notes(midi_input: bool, mpe: bool, voices: u32, overlapping: bool) {
     if mpe && !midi_input {
         panic!("a plugin reads MPE (MPE) without taking notes and MIDI: set MIDI_INPUT too");
+    }
+    if overlapping && voices == 0 {
+        panic!(
+            "a plugin plays overlapping notes (OVERLAPPING_NOTES) without voices: set VOICES too"
+        );
     }
 }
 
@@ -310,9 +316,12 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// default.
     const MIDI_OUTPUT: bool = false;
     /// How many voices the plugin plays at most, for a host that shows it, as CLAP's voice info; 0, the default, tells
-    /// none. CLAP hosts are not told that the plugin plays a key again on its channel before its note ends: a host that
-    /// offers such overlapping notes plays the key as one note.
+    /// none. `voices` says how many it plays at most now, where a polyphony setting makes them fewer.
     const VOICES: u32 = 0;
+    /// Whether the plugin plays a key again on its channel while an earlier note of it sounds, telling the two apart by
+    /// `Note::id`: CLAP hosts are told so (`CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES`) and may then send such notes.
+    /// Not by default. A plugin that sets it without `VOICES` does not build.
+    const OVERLAPPING_NOTES: bool = false;
     /// The version of the bytes `save` gives, which plugframe saves with them: a plugin raises it when it changes how
     /// it lays them out, and `migrate` takes the bytes of an earlier version to this one. 0 by default, a state of
     /// which plugframe saves in a format with no field for the version. A state saved with a higher version, by a newer
@@ -385,6 +394,13 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// whatever a block's mode: AU's tail is asked of the set-up alone.
     fn tail(&self, _setup: &Setup, _parameters: &Parameters) -> Tail {
         Tail::None
+    }
+
+    /// How many voices the plugin plays at most now, as a polyphony setting leaves it, no more than `VOICES`, which it
+    /// is by default; it tells the host of a change with `Notice::Voices`. A CLAP host reads it, on its main thread,
+    /// and gets at least 1. Not asked of a plugin whose `VOICES` is 0.
+    fn voices(&self, _parameters: &Parameters) -> u32 {
+        Self::VOICES
     }
 
     /// How many samples before its input the processor made with these arguments starts sounding, using its latency as
@@ -653,15 +669,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_plugin_that_takes_notes_may_read_mpe() {
-        check_notes(false, false);
-        check_notes(true, false);
-        check_notes(true, true);
+    fn a_plugin_that_takes_notes_may_read_mpe_and_one_with_voices_may_overlap_notes() {
+        check_notes(false, false, 0, false);
+        check_notes(true, false, 8, false);
+        check_notes(true, true, 0, false);
+        check_notes(true, true, 8, true);
     }
 
     #[test]
     #[should_panic(expected = "set MIDI_INPUT too")]
     fn mpe_without_notes_is_refused() {
-        check_notes(false, true);
+        check_notes(false, true, 0, false);
+    }
+
+    #[test]
+    #[should_panic(expected = "set VOICES too")]
+    fn overlapping_notes_without_voices_are_refused() {
+        check_notes(true, false, 0, true);
     }
 }

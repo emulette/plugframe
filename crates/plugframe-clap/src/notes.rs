@@ -91,13 +91,21 @@ impl<P: ClapPlugin> MainThread<'_, P> {
 }
 
 impl<P: ClapPlugin> PluginVoiceInfoImpl for MainThread<'_, P> {
-    /// The plugin's voices, as many as it plays at most. It does not offer the host overlapping notes, a key played
-    /// again on its channel before its note ends, which not every plugin tells apart.
+    /// The plugin's voices, as many as it plays at most now, at least one, and at most ever, and whether it plays
+    /// overlapping notes.
     fn get(&self) -> Option<VoiceInfo> {
-        (P::VOICES > 0).then_some(VoiceInfo {
-            voice_count: P::VOICES,
+        let instance = &self.shared.instance;
+        (P::VOICES > 0).then(|| VoiceInfo {
+            voice_count: instance
+                .plugin
+                .voices(&instance.parameters)
+                .clamp(1, P::VOICES),
             voice_capacity: P::VOICES,
-            flags: VoiceInfoFlags::empty(),
+            flags: if P::OVERLAPPING_NOTES {
+                VoiceInfoFlags::SUPPORTS_OVERLAPPING_NOTES
+            } else {
+                VoiceInfoFlags::empty()
+            },
         })
     }
 }
@@ -285,71 +293,124 @@ pub(crate) fn received(event: &UnknownEvent) -> Option<Received<'_>> {
     Some(Received::Event(when.event(message)))
 }
 
-/// No id in `Held::ids`: CLAP's ids are below 2^31.
-const NO_ID: u32 = u32::MAX;
+/// The keys a note input has, each of every channel.
+const KEYS: usize = 16 * 128;
 
-/// What the note input holds between the host's events: the notes the processor took, each key of each channel and the
-/// id the host started it with, and the system exclusive message MIDI 2.0's packets are part of. Holds one note of a
-/// key on a channel; a key started twice ends with its first note off.
+/// A note the processor took and holds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HeldNote {
+    channel: u8,
+    key: u8,
+    /// The id the host started it with.
+    id: Option<u32>,
+}
+
+impl HeldNote {
+    /// Whether `pckn` names it.
+    fn is(&self, pckn: Pckn) -> bool {
+        pckn.channel.matches(u16::from(self.channel))
+            && pckn.key.matches(u16::from(self.key))
+            && match pckn.note_id {
+                Match::All => true,
+                Match::Specific(id) => self.id == Some(id),
+            }
+    }
+}
+
+/// What the note input holds between the host's events: the notes the processor took, with the ids the host started
+/// them with, and the system exclusive message MIDI 2.0's packets are part of. Of a plugin that does not play
+/// overlapping notes it holds one note of a key on a channel: a key started twice ends with its first note off.
 pub(crate) struct Held {
-    keys: [u128; 16],
-    ids: [u32; 16 * 128],
+    /// The notes, channel by channel, key by key and in the order they started, in room made for every key once, and
+    /// once more for a plugin's overlapping notes.
+    notes: Vec<HeldNote>,
+    /// Whether the plugin plays a key again while an earlier note of it sounds.
+    overlapping: bool,
     /// `None` for a plugin that takes no notes.
     packets: Option<PacketReader>,
 }
 
 impl Held {
-    /// Nothing held, of the note input of a plugin that has one (`midi_input`). Allocates.
-    pub(crate) fn new(midi_input: bool) -> Self {
+    /// Nothing held, of the note input of a plugin that has one (`midi_input`), and plays overlapping notes or not.
+    /// Allocates.
+    pub(crate) fn new(midi_input: bool, overlapping: bool) -> Self {
+        let room = match (midi_input, overlapping) {
+            (false, _) => 0,
+            (true, false) => KEYS,
+            (true, true) => 2 * KEYS,
+        };
         Self {
-            keys: [0; 16],
-            ids: [NO_ID; 16 * 128],
+            notes: Vec::with_capacity(room),
+            overlapping,
             packets: midi_input.then(PacketReader::new),
         }
     }
 
     /// Whether a note is held.
     pub(crate) fn any(&self) -> bool {
-        self.keys.iter().any(|&keys| keys != 0)
+        !self.notes.is_empty()
     }
 
     /// Forgets every note, as the processor does as it starts over, and the system exclusive message under way.
     pub(crate) fn clear(&mut self) {
-        self.keys = [0; 16];
+        self.notes.clear();
         if let Some(packets) = &mut self.packets {
             packets.clear();
         }
     }
 
-    /// Notes that the processor took `message`: a note on holds its key, a note off lets it go, and All Sound Off or
-    /// All Notes Off, controller 120 or 123, every key of its channel.
+    /// Notes that the processor took `message`: a note on holds its note, a note off lets those it names go, and All
+    /// Sound Off or All Notes Off, controller 120 or 123, every note of its channel.
     fn took(&mut self, message: &Message<'_>) {
-        let (note, on) = match *message {
-            Message::NoteOn(note) => (note, true),
-            Message::NoteOff(note) => (note, false),
+        match *message {
+            Message::NoteOn(note) => self.hold(note),
+            Message::NoteOff(note) => {
+                let overlapping = self.overlapping;
+                self.notes.retain(|held| {
+                    let other = (held.channel, held.key) != (note.channel, note.key);
+                    // Without an id on either side, every note of the key, as the plugin takes it.
+                    let kept = matches!((held.id, note.id), (Some(held), Some(id)) if held != id);
+                    other || overlapping && kept
+                });
+            }
             Message::ControlChange {
                 channel,
                 controller: 120 | 123,
                 ..
-            } => {
-                if let Some(keys) = self.keys.get_mut(usize::from(channel)) {
-                    *keys = 0;
-                }
-                return;
-            }
-            _ => return,
-        };
+            } => self.notes.retain(|held| held.channel != channel),
+            _ => {}
+        }
+    }
+
+    /// Holds `note`, beside the others of its key for a plugin that plays them, or else in their place. Allocates
+    /// nothing.
+    fn hold(&mut self, note: Note) {
         if note.channel >= 16 || note.key >= 128 {
             return;
         }
-        let bit = 1u128 << note.key;
-        let keys = &mut self.keys[usize::from(note.channel)];
-        if on {
-            *keys |= bit;
-            self.ids[usize::from(note.channel) * 128 + usize::from(note.key)] =
-                note.id.unwrap_or(NO_ID);
-        } else {
-            *keys &= !bit;
+        let place = |held: &HeldNote| (held.channel, held.key);
+        let started = HeldNote {
+            channel: note.channel,
+            key: note.key,
+            id: note.id,
+        };
+        let first = self
+            .notes
+            .partition_point(|held| place(held) < place(&started));
+        let past = self
+            .notes
+            .partition_point(|held| place(held) <= place(&started));
+        let room = self.notes.len() < KEYS;
+        let of_key = self.notes.get_mut(first..past).unwrap_or_default();
+        match of_key {
+            // Its key's first always has room: the others stop short of a key each.
+            [] => self.notes.insert(first, started),
+            [held, ..] if !self.overlapping => *held = started,
+            held if held.contains(&started) => {}
+            _ if room => self.notes.insert(past, started),
+            // Without its id, the note held ends with every note of its key where the host ends more than one by one
+            // event.
+            [.., last] => last.id = None,
         }
     }
 
@@ -370,30 +431,6 @@ impl Held {
         self.packets = Some(packets);
     }
 
-    /// Gives `named` the channel, the key and the id it was started with of each note held that `pckn` names, channel
-    /// by channel and key by key.
-    fn each_named(&self, pckn: Pckn, mut named: impl FnMut(u8, u8, Option<u32>)) {
-        for channel in 0..16u8 {
-            if !pckn.channel.matches(u16::from(channel)) {
-                continue;
-            }
-            let mut keys = self.keys[usize::from(channel)];
-            while keys != 0 {
-                let key = keys.trailing_zeros() as u8;
-                keys &= keys - 1;
-                let id = self.ids[usize::from(channel) * 128 + usize::from(key)];
-                let names = pckn.key.matches(u16::from(key))
-                    && match pckn.note_id {
-                        Match::All => true,
-                        Match::Specific(wanted) => id == wanted,
-                    };
-                if names {
-                    named(channel, key, (id != NO_ID).then_some(id));
-                }
-            }
-        }
-    }
-
     /// Gives `push` a note off at `velocity`, that comes `when`, for each note held that `pckn` names, with the id it
     /// was started with, channel by channel and key by key.
     fn release(
@@ -403,16 +440,10 @@ impl Held {
         velocity: f32,
         push: &mut impl FnMut(Event<'_>) -> bool,
     ) {
-        let mut ended = [0u128; 16];
-        self.each_named(pckn, |channel, key, id| {
-            let off = Message::NoteOff(identified(id, channel, key, velocity));
-            if push(when.event(off)) {
-                ended[usize::from(channel)] |= 1 << key;
-            }
+        self.notes.retain(|held| {
+            let off = identified(held.id, held.channel, held.key, velocity);
+            !(held.is(pckn) && push(when.event(Message::NoteOff(off))))
         });
-        for (keys, ended) in self.keys.iter_mut().zip(ended) {
-            *keys &= !ended;
-        }
     }
 
     /// Gives `push` the change, that comes `when`, of the expression `kind` to `value` of each note held that `pckn`
@@ -425,14 +456,14 @@ impl Held {
         value: f32,
         push: &mut impl FnMut(Event<'_>) -> bool,
     ) {
-        self.each_named(pckn, |channel, key, id| {
-            let change = NoteExpression::new(channel, key, kind, value);
-            let change = match id {
+        for held in self.notes.iter().filter(|held| held.is(pckn)) {
+            let change = NoteExpression::new(held.channel, held.key, kind, value);
+            let change = match held.id {
                 Some(id) => change.with_id(id),
                 None => change,
             };
             push(when.event(Message::Expression(change)));
-        });
+        }
     }
 }
 
@@ -577,7 +608,7 @@ mod tests {
     use plugframe::EventBuffer as Room;
 
     use super::*;
-    use crate::testing::{Arpeggiator, Effect, Synth, Vocoder, with_main_thread};
+    use crate::testing::{Arpeggiator, Effect, Polyphonic, Synth, Vocoder, with_main_thread};
 
     fn pckn(channel: i16, key: i16, id: i32) -> Pckn {
         Pckn::from_raw(0, channel, key, id)
@@ -621,7 +652,7 @@ mod tests {
         ));
         input.push(&NoteChokeEvent::new(10, Pckn::from_raw(1, -1, -1, -1)));
         let mut received = Room::new();
-        let mut held = Held::new(true);
+        let mut held = Held::new(true, false);
         receive(&input.as_input(), &mut held, |event| received.push(event));
         assert!(!held.any());
         let events: Vec<_> = received.events().iter().collect();
@@ -673,7 +704,7 @@ mod tests {
         // Every note, as a host's "all notes off" chokes them.
         input.push(&NoteChokeEvent::new(7, pckn(-1, -1, -1)));
         let mut received = Room::new();
-        let mut held = Held::new(true);
+        let mut held = Held::new(true, false);
         let mut offs = Vec::new();
         receive(&input.as_input(), &mut held, |event| {
             if let Message::NoteOff(note) = event.message {
@@ -711,7 +742,7 @@ mod tests {
             input.push(&NoteOnEvent::new(0, pckn(0, 62, 3), 1.0));
             input.push(&MidiEvent::new(0, NOTE_PORT, [0x91, 64, 127]));
             input.push(&MidiEvent::new(1, NOTE_PORT, [0xB0, controller, 0]));
-            let mut held = Held::new(true);
+            let mut held = Held::new(true, false);
             receive(&input.as_input(), &mut held, |_| true);
             assert!(
                 held.any(),
@@ -753,7 +784,7 @@ mod tests {
         // Every note, as a host's panic chokes them, none held now: the notes released may still sound.
         input.push(&NoteChokeEvent::new(4, pckn(-1, -1, -1)));
         let mut received = Room::new();
-        let mut held = Held::new(true);
+        let mut held = Held::new(true, false);
         receive(&input.as_input(), &mut held, |event| received.push(event));
         assert!(!held.any());
         let events: Vec<_> = received.events().iter().skip(3).collect();
@@ -789,7 +820,7 @@ mod tests {
         input.push(&NoteOffEvent::new(7, pckn(2, 60, 11), 0.0));
         input.push(&tuning(8, pckn(-1, -1, 11)));
         let mut received = Room::new();
-        let mut held = Held::new(true);
+        let mut held = Held::new(true, false);
         receive(&input.as_input(), &mut held, |event| received.push(event));
         let changes: Vec<_> = received
             .events()
@@ -813,6 +844,78 @@ mod tests {
                 change(5, 5, 64, None),
                 change(6, 5, 64, None),
             ]
+        );
+    }
+
+    #[test]
+    fn each_of_a_key_s_overlapping_notes_is_held_until_the_host_ends_it() {
+        let mut input = EventBuffer::new();
+        for id in [1, 2, 3, 4] {
+            input.push(&NoteOnEvent::new(0, pckn(0, 60, id), 1.0));
+        }
+        input.push(&NoteOnEvent::new(0, pckn(0, 62, 5), 1.0));
+        input.push(&NoteOffEvent::new(1, pckn(0, 60, 2), 0.0));
+        // By its id alone, and every note of the channel.
+        input.push(&NoteOffEvent::new(2, pckn(-1, -1, 1), 0.0));
+        input.push(&NoteExpressionEvent::new(
+            3,
+            pckn(0, -1, -1),
+            NoteExpressionType::Tuning,
+            2.0,
+        ));
+        input.push(&NoteChokeEvent::new(4, pckn(0, -1, -1)));
+        let mut received = Room::new();
+        let mut held = Held::new(true, true);
+        receive(&input.as_input(), &mut held, |event| received.push(event));
+        assert!(!held.any());
+        let off = |offset, key, id| {
+            Event::new(offset, Message::NoteOff(Note::new(0, key, 0.0).with_id(id)))
+        };
+        let tuned = |key, id| {
+            let change = NoteExpression::new(0, key, Expression::Tuning, 2.0);
+            Event::new(3, Message::Expression(change.with_id(id)))
+        };
+        let events: Vec<_> = received.events().iter().skip(5).collect();
+        assert_eq!(
+            events,
+            [
+                off(1, 60, 2),
+                off(2, 60, 1),
+                tuned(60, 3),
+                tuned(60, 4),
+                tuned(62, 5),
+                off(4, 60, 3),
+                off(4, 60, 4),
+                off(4, 62, 5),
+                sound_off(4, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn notes_past_the_room_for_overlapping_ones_end_with_their_key() {
+        let mut held = Held::new(true, true);
+        let room = held.notes.capacity();
+        for id in 0..2 * KEYS as u32 {
+            held.took(&Message::NoteOn(Note::new(0, 60, 1.0).with_id(id)));
+        }
+        for (channel, key) in (0..16).flat_map(|channel| (0..128).map(move |key| (channel, key))) {
+            held.took(&Message::NoteOn(
+                Note::new(channel, key, 1.0).with_id(9_999),
+            ));
+        }
+        assert_eq!(held.notes.capacity(), room, "no allocation");
+        assert!(
+            held.notes
+                .iter()
+                .any(|note| note.key == 60 && note.id.is_none())
+        );
+        held.took(&Message::NoteOff(Note::new(0, 60, 0.0)));
+        assert!(
+            !held
+                .notes
+                .iter()
+                .any(|note| (note.channel, note.key) == (0, 60))
         );
     }
 
@@ -932,7 +1035,7 @@ mod tests {
         input.push(&NoteChokeEvent::new(8, pckn(0, -1, -1)).with_flags(live));
         input.push(&MidiEvent::new(9, NOTE_PORT, [0xB0, 1, 0]));
         let mut received = Room::new();
-        receive(&input.as_input(), &mut Held::new(true), |event| {
+        receive(&input.as_input(), &mut Held::new(true, false), |event| {
             received.push(event)
         });
         let expected: Vec<(usize, bool)> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 9]
@@ -971,7 +1074,7 @@ mod tests {
         ));
         input.push(&Midi2Event::new(3, 1, [0x4080_3C00, 0, 0, 0]));
         let mut received = Room::new();
-        let mut held = Held::new(true);
+        let mut held = Held::new(true, false);
         receive(&input.as_input(), &mut held, |event| received.push(event));
         assert!(held.any(), "another port's note off ends no note");
         let volume = Message::ControlChange {
@@ -1019,6 +1122,12 @@ mod tests {
         })
     }
 
+    /// The voices a host reads: how many now, how many at most, and the flags.
+    fn voices<P: ClapPlugin>(main_thread: &MainThread<'_, P>) -> (u32, u32, VoiceInfoFlags) {
+        let voices = PluginVoiceInfoImpl::get(main_thread).expect("the test panics");
+        (voices.voice_count, voices.voice_capacity, voices.flags)
+    }
+
     #[test]
     fn a_plugin_has_the_note_ports_and_the_voices_it_declares() {
         let none: Vec<&[u8]> = Vec::new();
@@ -1032,11 +1141,15 @@ mod tests {
         );
         assert!(note_port(true, true, false, true, 1).is_none());
         with_main_thread::<Synth, _>(|main_thread| {
-            let voices = PluginVoiceInfoImpl::get(main_thread).expect("the test panics");
-            assert_eq!(
-                (voices.voice_count, voices.voice_capacity, voices.flags),
-                (16, 16, VoiceInfoFlags::empty())
-            );
+            assert_eq!(voices(main_thread), (16, 16, VoiceInfoFlags::empty()));
+        });
+        with_main_thread::<Polyphonic, _>(|main_thread| {
+            let overlapping = VoiceInfoFlags::SUPPORTS_OVERLAPPING_NOTES;
+            for (gain, count) in [(1.0, 16), (0.0, 1)] {
+                let parameters = &main_thread.shared.instance.parameters;
+                parameters.set_plain(0usize, gain);
+                assert_eq!(voices(main_thread), (count, 16, overlapping));
+            }
         });
         with_main_thread::<Effect, _>(|main_thread| {
             assert!(PluginVoiceInfoImpl::get(main_thread).is_none());

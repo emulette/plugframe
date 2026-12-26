@@ -27,7 +27,7 @@ use clack_extensions::state_context::PluginStateContext;
 use clack_extensions::surround::PluginSurround;
 use clack_extensions::tail::PluginTail;
 use clack_extensions::track_info::{HostTrackInfo, PluginTrackInfo};
-use clack_extensions::voice_info::PluginVoiceInfo;
+use clack_extensions::voice_info::{HostVoiceInfo, PluginVoiceInfo};
 use clack_plugin::entry::DefaultPluginFactory;
 use clack_plugin::extensions::PluginExtensions;
 use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
@@ -168,6 +168,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
         let params = host.get_extension::<HostParams>();
         let state = host.get_extension::<HostState>();
         let track_info = host.get_extension::<HostTrackInfo>();
+        let voice_info = host.get_extension::<HostVoiceInfo>();
         let main_thread = MainThread {
             shared,
             host,
@@ -175,6 +176,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             params,
             state,
             track_info,
+            voice_info,
             gui: Gui::default(),
         };
         let info = host.info();
@@ -273,6 +275,8 @@ pub struct MainThread<'a, P: ClapPlugin> {
     pub(crate) state: Option<HostState>,
     /// The host's track-info extension, which tells the track the plugin is on.
     pub(crate) track_info: Option<HostTrackInfo>,
+    /// The host's voice-info extension, which is told when the plugin plays more or fewer voices.
+    pub(crate) voice_info: Option<HostVoiceInfo>,
     /// The editor while the host shows it; it closes when dropped, at the latest with this part.
     pub(crate) gui: Gui,
 }
@@ -281,7 +285,8 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
     /// The host's call on its main thread, which a notice of the plugin's, an edit through its `ParameterEdits` or a
     /// change of a parameter that changes the latency asked for: the plugin's edits are queued for the host, as the
     /// editor's are, an active plugin whose latency changed asks to be restarted, the host marks a changed state as
-    /// not saved, and rescans the parameters' info for new names and their values' text for new texts.
+    /// not saved, rescans the parameters' info for new names and their values' text for new texts, and reads the voices
+    /// again.
     /// On Linux the open editor asks for it too, and takes what came to its windows.
     fn on_main_thread(&self) {
         self.gui.take_events();
@@ -309,6 +314,11 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
             && let Some(params) = &self.params
         {
             params.rescan(&self.host, ParamRescanFlags::TEXT);
+        }
+        if notices.contains(Notice::Voices)
+            && let Some(voices) = &self.voice_info
+        {
+            voices.changed(&self.host);
         }
     }
 }
@@ -346,6 +356,7 @@ mod tests {
     use clack_plugin::prelude::ClapId;
     use clack_plugin::process::PluginAudioConfiguration;
     use clap_sys::ext::state::{CLAP_EXT_STATE, clap_host_state};
+    use clap_sys::ext::voice_info::{CLAP_EXT_VOICE_INFO, clap_host_voice_info};
     use clap_sys::host::clap_host;
     use plugframe::{Automation, HostNotifier, Parameter, Parameters, Range, Setup};
 
@@ -369,6 +380,7 @@ mod tests {
         const VENDOR: &'static str = "plugframe";
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &LOOKAHEAD;
+        const VOICES: u32 = 8;
         type Processor = Passing;
 
         fn new() -> Self {
@@ -404,6 +416,7 @@ mod tests {
 
     static RESTARTS: AtomicUsize = AtomicUsize::new(0);
     static DIRTIES: AtomicUsize = AtomicUsize::new(0);
+    static VOICES_CHANGED: AtomicUsize = AtomicUsize::new(0);
     static CALLBACKS: AtomicUsize = AtomicUsize::new(0);
 
     extern "C" fn request_callback(_host: *const clap_host) {
@@ -418,19 +431,30 @@ mod tests {
         DIRTIES.fetch_add(1, Ordering::Relaxed);
     }
 
+    extern "C" fn voices_changed(_host: *const clap_host) {
+        VOICES_CHANGED.fetch_add(1, Ordering::Relaxed);
+    }
+
+    static HOST_VOICES: clap_host_voice_info = clap_host_voice_info {
+        changed: Some(voices_changed),
+    };
+
     static HOST_STATE: clap_host_state = clap_host_state {
         mark_dirty: Some(mark_dirty),
     };
 
-    /// The host's state extension, and no other.
+    /// The host's state and voice-info extensions, and no other.
     ///
     /// # Safety
     ///
     /// `id` is a nul-terminated string, as CLAP gives an extension's id.
     unsafe extern "C" fn extension(_host: *const clap_host, id: *const c_char) -> *const c_void {
         // SAFETY: clack passes an extension's nul-terminated id.
-        if unsafe { CStr::from_ptr(id) } == CLAP_EXT_STATE {
+        let id = unsafe { CStr::from_ptr(id) };
+        if id == CLAP_EXT_STATE {
             std::ptr::from_ref(&HOST_STATE).cast()
+        } else if id == CLAP_EXT_VOICE_INFO {
+            std::ptr::from_ref(&HOST_VOICES).cast()
         } else {
             std::ptr::null()
         }
@@ -444,7 +468,7 @@ mod tests {
     };
 
     #[test]
-    fn the_main_thread_s_call_restarts_an_active_plugin_whose_latency_changed_and_marks_a_changed_state()
+    fn the_main_thread_s_call_restarts_an_active_plugin_whose_latency_changed_and_tells_the_notices()
      {
         let raw = NonNull::from(&HOST);
         // SAFETY: the host is a static, valid for the test.
@@ -493,6 +517,10 @@ mod tests {
         assert_eq!(DIRTIES.load(Ordering::Relaxed), 1);
         main_thread.on_main_thread();
         assert_eq!(DIRTIES.load(Ordering::Relaxed), 1, "told once");
+        assert_eq!(VOICES_CHANGED.load(Ordering::Relaxed), 0);
+        notifier.notify(Notice::Voices);
+        main_thread.on_main_thread();
+        assert_eq!(VOICES_CHANGED.load(Ordering::Relaxed), 1);
 
         // SAFETY: as above.
         let mut processor = AudioProcessor::activate(

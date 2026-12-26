@@ -1,5 +1,5 @@
 //! What a plugin tells its host outside its parameters' values: that its latency, its tail, the state it keeps beside
-//! its parameters, or the names or the texts it gives them changed.
+//! its parameters, the names or the texts it gives them, or its voices changed.
 
 use std::fmt;
 use std::sync::atomic::{self, AtomicU8, Ordering};
@@ -29,16 +29,20 @@ pub enum Notice {
     /// parameter's value strings changed (`kAudioUnitProperty_ParameterValueStrings`), and Pro Tools is given each
     /// parameter's value again.
     ParameterTexts,
+    /// The number of voices `Plugin::voices` gives changed: a CLAP host reads it again (`clap_host_voice_info`). The
+    /// other formats have nothing to tell.
+    Voices,
 }
 
 impl Notice {
     /// Every notice, in the order a host is told them.
-    pub(crate) const ALL: [Notice; 5] = [
+    pub(crate) const ALL: [Notice; 6] = [
         Notice::Latency,
         Notice::Tail,
         Notice::State,
         Notice::ParameterNames,
         Notice::ParameterTexts,
+        Notice::Voices,
     ];
 
     fn bit(self) -> u8 {
@@ -48,12 +52,14 @@ impl Notice {
             Notice::State => 4,
             Notice::ParameterNames => 8,
             Notice::ParameterTexts => 16,
+            Notice::Voices => 32,
         }
     }
 }
 
-/// What tells the host of an instance that its latency, its tail, its state, or its parameters' names or texts changed,
-/// outside its parameters' values, which plugframe tells the host of itself. `Plugin::set_host_notifier` gives it.
+/// What tells the host of an instance that its latency, its tail, its state, its parameters' names or texts, or its
+/// voices changed, outside its parameters' values, which plugframe tells the host of itself.
+/// `Plugin::set_host_notifier` gives it.
 ///
 /// It is cheap to clone, and any thread may hold it and call it, the audio thread too: a call neither blocks nor
 /// allocates, as it notes the notice, which the format's adapter tells the host on the host's main thread soon after;
@@ -166,7 +172,8 @@ impl Notices {
             .filter(move |&notice| self.contains(notice))
     }
 
-    /// Them, as a C ABI's bits: 1 for the latency, 2 for the tail, 4 for the state, 8 for the parameters' names.
+    /// Them, as a C ABI's bits: 1 for the latency, 2 for the tail, 4 for the state, 8 for the parameters' names,
+    /// 16 for their texts, 32 for the voices.
     pub fn bits(self) -> u8 {
         self.0
     }

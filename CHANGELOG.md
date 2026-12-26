@@ -39,6 +39,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `rpn::RpnReader` joins the controllers that set a registered or an assignable parameter number (RPN, NRPN), as a pitch bend's range, into one `Rpn`.
 - `mpe::Mpe` turns the MPE that CLAP, AU and AAX hosts send as plain MIDI into each note's tuning, pressure and brightness, as VST3 hosts give them, in the zones the host or the plugin sets; `Plugin::MPE` tells CLAP and AU hosts that a plugin reads it.
 - `voices::VoiceAllocator` says which of a synthesizer's voices plays which note: it takes a voice for a note past them, ends notes by id or key, holds those the sustain pedal does and follows a polyphony setting.
+- `Plugin::voices` says how many voices a plugin plays now, as a polyphony setting leaves it, and `Notice::Voices` that it changed: CLAP hosts read it, where they read `Plugin::VOICES` alone.
+- `Plugin::OVERLAPPING_NOTES` tells CLAP hosts that a plugin plays a key again while an earlier note of it sounds, telling the two apart by `Note::id`; an event of the host's for several notes, as a choke of a channel, then reaches each of them.
 
 ### Changed
 

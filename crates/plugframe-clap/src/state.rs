@@ -326,6 +326,7 @@ pub(crate) mod tests {
             latency: None,
             state: None,
             track_info: None,
+            voice_info: None,
             gui: Gui::default(),
         };
         shared.instance.parameters.set_plain(0usize, 3.0);
