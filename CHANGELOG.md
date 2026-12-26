@@ -36,6 +36,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `plugframe::units` has the sums between decibels and gains (`db_to_gain`, `gain_to_db`) and between MIDI keys and hertz (`key_to_hz`, `hz_to_key`).
 - `plugframe::text` has pairs of functions for `Parameter::with_text` that write a value and read what a user types: hertz and kilohertz, a pan, a ratio, a percentage and a note, whose octaves may count from another middle C.
 - `Plugin::NOTE_EXPRESSIONS` names the note expressions a VST3 host lists for a plugin's notes, each a `NoteExpressionLane` with a name, a unit and a default of the plugin's choice: some of the seven every plugin lists without it, and the plugin's own, which come as `Expression::Custom` and may be a note's own value of a parameter.
+- `rpn::RpnReader` joins the controllers that set a registered or an assignable parameter number (RPN, NRPN), as a pitch bend's range, into one `Rpn`.
 
 ### Changed
 
