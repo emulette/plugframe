@@ -18,7 +18,8 @@
 //! the sound, reads as decibels of gain or of reduction as Drive Kind says, a text that reads another parameter, and is
 //! named Reduction for reduction, a name that follows another parameter, which the processor tells the host of. Peak and
 //! Gain Reduction are read-only: the processor shows in them the output's peak and how far the gain lowers it. Phase,
-//! whose ends lie next to each other, and Mark, hidden, which the editor alone sets, change nothing of the sound. Its
+//! whose ends lie next to each other, Mark, hidden, which the editor alone sets, Snap, on every 1.5 dB, and Depth, whose
+//! control runs from its most to its least, change nothing of the sound. Its
 //! stereo Send, an auxiliary output, carries its stereo Return, an auxiliary input, where the host gives one, and the
 //! main input otherwise, a mono input on both channels, each delayed by the lookahead and not changed by the gain. An
 //! AAX instance keeps its context outside the editor on the main thread, through which its analysis, as a run of clips
@@ -141,7 +142,7 @@ pub(crate) fn abbreviation(speaker: Speaker) -> &'static str {
         .map_or("?", |index| SOLO_CHOICES[index + 1])
 }
 
-const PARAMETERS: [Parameter; 19] = [
+const PARAMETERS: [Parameter; 21] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -274,6 +275,30 @@ const PARAMETERS: [Parameter; 19] = [
     Parameter::new("mark", "Mark", Range::Toggle, 0.0)
         .hidden()
         .with_group("Checks"),
+    Parameter::new(
+        "snap",
+        "Snap",
+        Range::Linear {
+            min: -12.0,
+            max: 12.0,
+        },
+        0.0,
+    )
+    .with_unit("dB")
+    .with_interval(1.5)
+    .with_group("Checks"),
+    Parameter::new(
+        "depth",
+        "Depth",
+        Range::Linear {
+            min: -60.0,
+            max: 0.0,
+        },
+        0.0,
+    )
+    .with_unit("dB")
+    .reversed()
+    .with_group("Checks"),
 ];
 /// Peak's least value, which silence reads as.
 const PEAK_FLOOR: f64 = -60.0;
@@ -360,6 +385,10 @@ pub const GAIN_REDUCTION: Param<f64> = Param::new(&PARAMETERS, 16);
 pub const PHASE: Param<f64> = Param::new(&PARAMETERS, 17);
 /// A mark the editor's user sets, which changes nothing of the sound: hidden, it is in no host's list.
 pub const MARK: Param<bool> = Param::new(&PARAMETERS, 18);
+/// A level in dB that changes nothing of the sound, on every 1.5 dB alone.
+pub const SNAP: Param<f64> = Param::new(&PARAMETERS, 19);
+/// A level in dB that changes nothing of the sound, whose control runs from its most down to its least.
+pub const DEPTH: Param<f64> = Param::new(&PARAMETERS, 20);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.

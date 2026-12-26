@@ -2,10 +2,10 @@
 
 use plugframe::{Parameter, Parameters, Plugin, StateKind};
 use plugframe_probe::{
-    DRIVE, DRIVE_KIND, DRIVE_REDUCTION, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, GAIN_REDUCTION,
-    KEY, KEY_LISTEN, LOOKAHEAD, LOW_LATENCY, MARK, MEASURE, MEASURED_SAMPLES, MEASURED_TEXT,
-    OFFLINE_FAIL, OLD_CLASS, PEAK, Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, SeenRecord,
-    THRESHOLD, echo_samples,
+    DEPTH, DRIVE, DRIVE_KIND, DRIVE_REDUCTION, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN,
+    GAIN_REDUCTION, KEY, KEY_LISTEN, LOOKAHEAD, LOW_LATENCY, MARK, MEASURE, MEASURED_SAMPLES,
+    MEASURED_TEXT, OFFLINE_FAIL, OLD_CLASS, PEAK, Probe, RAMP_SECONDS, SEEN_MARK, SNAP, SOLO,
+    SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
 };
 
 use plugframe_test_host::plughost::{self, FailureKind, Layout, ParameterEvent};
@@ -977,6 +977,39 @@ pub fn a_read_only_parameter_shows_the_host_what_the_processor_measured(format: 
             parameter.id()
         );
     }
+}
+
+pub fn an_interval_and_a_reversed_control_reach_each_format_s_host(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let (snap, depth) = (parameter(SNAP), parameter(DEPTH));
+    // VST3's hosts have the control's position; CLAP's and AU's have the plain range, from its least.
+    let depth_at_a_quarter = match format {
+        Format::Vst3 => -15.0,
+        _ => -45.0,
+    };
+    for (parameter, normalized, plain) in [
+        (snap, 0.55, 1.5),
+        (snap, 0.52, 0.0),
+        (depth, 0.25, depth_at_a_quarter),
+    ] {
+        let id = u64::from(parameter.numeric_id());
+        let details = plugin
+            .chain
+            .parameter_details(0, id)
+            .expect("plughost loads the plugin");
+        assert_eq!(details.info.step_count, 0, "{}", parameter.id());
+        let text = plugin
+            .chain
+            .parameter_text(0, id, normalized)
+            .expect("plughost gives the parameter's text and reads it back");
+        let expected = match format {
+            Format::Clap => parameter.text_with_unit(plain),
+            _ => parameter.text(plain),
+        };
+        assert_eq!(text, expected, "{} at {normalized}", parameter.id());
+    }
+    plugin.set(depth.numeric_id(), 0.25);
+    assert_eq!(plugin.value(depth.numeric_id()), Some(0.25));
 }
 
 pub fn a_hidden_parameter_is_not_the_host_s_to_show_or_set(format: Format) {

@@ -12,6 +12,9 @@ use plugframe::{EditorContext, Param, Parameter, Preset};
 use crate::frame::Frame;
 use crate::menu::Item;
 
+/// The least share of a slider that a search for the next value goes on by, so that it ends soon.
+const LEAST_KEY_STEP: f64 = 1.0 / 1_024.0;
+
 /// A slider for a continuous parameter.
 pub fn slider<S: 'static>(ui: &mut Ui, frame: &Frame<'_, S>, param: Param<f64>) -> Response {
     controlling(
@@ -137,8 +140,9 @@ fn along_taper(ui: &mut Ui, context: &EditorContext, index: usize) -> Response {
         if response.dragged() {
             context.set_normalized(index, normalized);
         } else {
+            let current = context.normalized(index);
             context.begin(index);
-            context.set_normalized(index, normalized);
+            context.set_normalized(index, off_its_value(parameter, current, normalized));
             context.end(index);
         }
     }
@@ -149,6 +153,22 @@ fn along_taper(ui: &mut Ui, context: &EditorContext, index: usize) -> Response {
         context.end(index);
     }
     response
+}
+
+/// `moved`, or the nearest position past it that is another value than the one at `current`, where `moved` is rounded back
+/// to that one: a key moves a slider by a point, which an interval wider than two would undo each time.
+fn off_its_value(parameter: &Parameter, current: f64, moved: f64) -> f64 {
+    if parameter.interval().is_none() || moved == current {
+        return moved;
+    }
+    let value = parameter.plain(current);
+    let by = moved - current;
+    let by = by.signum() * by.abs().max(LEAST_KEY_STEP);
+    let mut position = moved;
+    while (0.0..=1.0).contains(&position) && parameter.plain(position) == value {
+        position += by;
+    }
+    position.clamp(0.0, 1.0)
 }
 
 /// Whether a button of the pointer other than the primary one is held, or was until this frame, and the primary one is
@@ -268,6 +288,21 @@ mod tests {
         click(&egui, &context, PointerButton::Primary, &[true, false]);
         assert_eq!(host.take().first(), Some(&HostEdit::Begin(0)));
         assert!(context.normalized(0usize) < 0.5);
+    }
+
+    #[test]
+    fn a_key_moves_a_slider_over_an_interval_wider_than_its_step() {
+        const SPACED: Parameter = LIST[0].with_interval(6.0);
+        for parameter in [SPACED, SPACED.reversed()] {
+            let at = parameter.normalized(48.0);
+            let up = off_its_value(&parameter, at, at + 0.004);
+            let down = off_its_value(&parameter, at, at - 0.004);
+            let sign = if parameter.is_reversed() { -1.0 } else { 1.0 };
+            assert_eq!(parameter.plain(up), 48.0 + sign * 6.0);
+            assert_eq!(parameter.plain(down), 48.0 - sign * 6.0);
+        }
+        assert_eq!(off_its_value(&LIST[0], 0.5, 0.504), 0.504);
+        assert_eq!(off_its_value(&SPACED, 1.0, 1.0), 1.0);
     }
 
     #[test]

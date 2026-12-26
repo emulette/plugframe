@@ -27,6 +27,8 @@ pub const PF_PARAMETER_READ_ONLY: u32 = 1;
 pub const PF_PARAMETER_HIDDEN: u32 = 2;
 /// A bit of `PfParameterInfo::flags`: its most value lies next to its least.
 pub const PF_PARAMETER_WRAPPING: u32 = 4;
+/// A bit of `PfParameterInfo::flags`: normalized 0 is its most value.
+pub const PF_PARAMETER_REVERSED: u32 = 8;
 
 /// A parameter as the glue describes it to its host.
 #[repr(C)]
@@ -46,8 +48,8 @@ pub struct PfParameterInfo {
     /// Off (0) or on (1).
     pub toggle: bool,
     /// Continuous, evenly in ratio from `min` to `max`, as a frequency is: a host that draws the control's taper draws it
-    /// logarithmic. Every other continuous taper converts through `plugframe_parameter_to_normalized` and
-    /// `plugframe_parameter_to_plain`.
+    /// logarithmic. This taper too converts through `plugframe_parameter_to_normalized` and `plugframe_parameter_to_plain`,
+    /// as it may be reversed or have an interval.
     pub logarithmic: bool,
     /// How many steps a control surface's knob takes over the whole range.
     pub surface_steps: u32,
@@ -134,6 +136,7 @@ fn flags(parameter: &Parameter) -> u32 {
         (parameter.is_read_only(), PF_PARAMETER_READ_ONLY),
         (parameter.is_hidden(), PF_PARAMETER_HIDDEN),
         (parameter.is_wrapping(), PF_PARAMETER_WRAPPING),
+        (parameter.is_reversed(), PF_PARAMETER_REVERSED),
     ]
     .into_iter()
     .filter(|&(is, _)| is)

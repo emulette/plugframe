@@ -20,7 +20,7 @@ pub(crate) use layout::{write_buses, write_numbers};
 pub(crate) use parameters::write as write_text;
 pub use parameters::{
     PF_LABEL_ID, PF_LABEL_NAME, PF_LABEL_SHORT_NAME, PF_LABEL_UNIT, PF_PARAMETER_HIDDEN,
-    PF_PARAMETER_READ_ONLY, PF_PARAMETER_WRAPPING, PfParameterInfo,
+    PF_PARAMETER_READ_ONLY, PF_PARAMETER_REVERSED, PF_PARAMETER_WRAPPING, PfParameterInfo,
 };
 pub(crate) use plugin::shape_bits;
 pub use plugin::{

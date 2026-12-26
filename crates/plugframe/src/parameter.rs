@@ -396,7 +396,8 @@ pub enum Function {
     Randomize,
     /// A panner's position from left, normalized 0, to right, 1: VST3's `PanPosCenterX`.
     PannerX,
-    /// A panner's position from front, normalized 0, to rear, 1: VST3's `PanPosCenterY`.
+    /// A panner's position from front, normalized 0, to rear, 1: VST3's `PanPosCenterY`. `Parameter::reversed` gives a
+    /// range whose most value is the front that direction.
     PannerY,
     /// A panner's position from bottom, normalized 0, to top, 1: VST3's `PanPosCenterZ`.
     PannerZ,
@@ -439,6 +440,8 @@ pub struct Parameter {
     pub(crate) read_only: bool,
     pub(crate) hidden: bool,
     pub(crate) wrapping: bool,
+    pub(crate) interval: Option<f64>,
+    pub(crate) reversed: bool,
     pub(crate) group: &'static str,
     pub(crate) function: Option<Function>,
 }
@@ -449,6 +452,9 @@ const SURFACE_STEPS: u32 = 2_048;
 const SURFACE_DECIMALS: usize = 4;
 /// How many units in the last place on each side `normalized` looks for the value that gives a plain value back.
 const ROUND_TRIP_STEPS: usize = 16;
+/// How far from a whole count, relative to it, a range's count of intervals is taken as whole: well above what the
+/// division of two rounded decimals is off, as 3.6 by 0.1, and well below any part of an interval meant.
+const WHOLE_INTERVALS: f64 = 1e-9;
 const ON: &str = "On";
 const OFF: &str = "Off";
 /// −∞ as plugframe writes it, and as it reads it besides `NEGATIVE_INFINITY_SIGN`.
@@ -491,6 +497,8 @@ impl Parameter {
             read_only: false,
             hidden: false,
             wrapping: false,
+            interval: None,
+            reversed: false,
             group: "",
             function: None,
         }
@@ -544,6 +552,35 @@ impl Parameter {
     pub const fn wrapping(self) -> Self {
         Self {
             wrapping: true,
+            ..self
+        }
+    }
+
+    /// Its plain values fall on multiples of `interval` from the least, as a gain's on each 0.5 dB, the most among them
+    /// though it be none. The processor, the text and the editor have the rounded values alone. A taper's −∞ and its
+    /// top label's value are none that another is rounded to.
+    ///
+    /// For a continuous range: the build fails for steps, a toggle or a choice, for an interval that is not finite, above
+    /// 0 and at most as wide as the range, and for a default that is none of the values. Hosts are given a continuous
+    /// parameter still, so that one given an interval in a later version keeps its automation: VST3's steps are as far
+    /// from each other along the control, as only a linear range's intervals are, and a host may show many as a long
+    /// list.
+    pub const fn with_interval(self, interval: f64) -> Self {
+        Self {
+            interval: Some(interval),
+            ..self
+        }
+    }
+
+    /// Its control runs from the most value to the least, as a threshold's that lowers as it is turned up: normalized 0
+    /// is the most value and 1 the least. The build fails for a toggle or a choice.
+    ///
+    /// VST3 and AAX hosts, which take normalized values, show and automate it so, and an editor's slider follows them.
+    /// CLAP and AU hosts take plain values, whose least is to be below the most, and get the range as it is. A released
+    /// parameter that is given this turns the automation that VST3 and AAX sessions hold around.
+    pub const fn reversed(self) -> Self {
+        Self {
+            reversed: true,
             ..self
         }
     }
@@ -677,6 +714,16 @@ impl Parameter {
         self.wrapping
     }
 
+    /// What its plain values are multiples of, from the least (`with_interval`); `None` for none.
+    pub const fn interval(&self) -> Option<f64> {
+        self.interval
+    }
+
+    /// Whether normalized 0 is the most value (`reversed`).
+    pub const fn is_reversed(&self) -> bool {
+        self.reversed
+    }
+
     /// Whether hosts set it: neither a read-only parameter nor a hidden one.
     pub(crate) const fn is_the_hosts(&self) -> bool {
         !self.read_only && !self.hidden
@@ -717,8 +764,8 @@ impl Parameter {
     }
 
     /// How many steps a control surface's knob takes over the whole range, at most 2,048: a stepped parameter's steps,
-    /// and a continuous one's range counted in its text's last decimal, no finer than the fourth, from 1 (a gain from
-    /// -24 to 12 dB at one decimal takes 360). A stepped parameter of more steps keeps its whole values; the knob moves
+    /// one with an interval's intervals (`with_interval`), and another continuous one's range counted in its text's last
+    /// decimal, no finer than the fourth, from 1 (a gain from -24 to 12 dB at one decimal takes 360). A stepped parameter of more steps keeps its whole values; the knob moves
     /// over more than one a step.
     pub fn surface_steps(&self) -> u32 {
         match self.range {
@@ -726,7 +773,10 @@ impl Parameter {
             | Range::Logarithmic { min, max }
             | Range::Skewed { min, max, .. }
             | Range::Tapered(Taper { min, max, .. }) => {
-                let steps = (max - min) * 10f64.powi(self.decimals.min(SURFACE_DECIMALS) as i32);
+                let steps = match self.interval {
+                    Some(interval) => intervals(min, max, interval),
+                    None => (max - min) * 10f64.powi(self.decimals.min(SURFACE_DECIMALS) as i32),
+                };
                 steps.round().clamp(1.0, f64::from(SURFACE_STEPS)) as u32
             }
             _ => self.step_count().min(SURFACE_STEPS),
@@ -757,33 +807,100 @@ impl Parameter {
         }
     }
 
-    /// The plain value of `normalized`, which is clamped from 0 to 1; a stepped parameter's is its nearest step, and
-    /// `f64::NEG_INFINITY` at 0, or at or below the least, of a taper that has −∞.
+    /// The plain value of `normalized`, which is clamped from 0 to 1, from the least to the most, or from the most to the
+    /// least of a reversed parameter; a stepped parameter's is its nearest step, one with an interval's its nearest
+    /// multiple, and a taper's that has −∞ `f64::NEG_INFINITY` at its least.
     pub fn plain(&self, normalized: f64) -> f64 {
-        let normalized = if normalized.is_nan() {
+        // Not a number reads as the least value.
+        let along = if normalized.is_nan() {
             0.0
+        } else if self.reversed {
+            1.0 - normalized.clamp(0.0, 1.0)
         } else {
             normalized.clamp(0.0, 1.0)
         };
+        self.plain_along(along)
+    }
+
+    /// The plain value `along` the range, from 0 at the least to 1 at the most.
+    fn plain_along(&self, along: f64) -> f64 {
+        let along = along.clamp(0.0, 1.0);
         let (min, max) = self.bounds();
         match self.range {
-            Range::Logarithmic { .. } => min * (max / min).powf(normalized),
-            Range::Skewed { factor, .. } => min + (max - min) * normalized.powf(factor.recip()),
-            Range::Linear { .. } => min + normalized * (max - min),
-            Range::Tapered(taper) => taper.plain(normalized),
-            Range::Steps { .. } | Range::Toggle | Range::Choice(_) => {
-                (min + normalized * (max - min)).round()
+            Range::Logarithmic { .. } => self.spaced(min * (max / min).powf(along)),
+            Range::Skewed { factor, .. } => {
+                self.spaced(min + (max - min) * along.powf(factor.recip()))
             }
-            Range::SlottedChoice { labels, .. } => (min + normalized * (max - min))
-                .round()
-                .min(last_choice(labels)),
+            Range::Linear { .. } => self.spaced(min + along * (max - min)),
+            Range::Tapered(taper) => self.spaced(taper.plain(along)),
+            Range::Steps { .. } | Range::Toggle | Range::Choice(_) => {
+                (min + along * (max - min)).round()
+            }
+            Range::SlottedChoice { labels, .. } => {
+                (min + along * (max - min)).round().min(last_choice(labels))
+            }
+        }
+    }
+
+    /// `plain`, a value of the continuous range, at the nearest multiple of the interval from the least, or at the most
+    /// where that is nearer; as it is without an interval. −∞ and a top label's value stay, and no other becomes one.
+    fn spaced(&self, plain: f64) -> f64 {
+        let Some(interval) = self.interval else {
+            return plain;
+        };
+        let (min, max) = self.bounds();
+        let (endless, labelled) = match self.range {
+            Range::Tapered(taper) => (taper.negative_infinity, taper.top_label.is_some()),
+            _ => (false, false),
+        };
+        if (endless && plain == f64::NEG_INFINITY) || plain >= max {
+            return plain;
+        }
+        if let Range::Tapered(taper) = self.range
+            && labelled
+            && taper.at_most(plain)
+        {
+            return plain;
+        }
+        let last = intervals(min, max, interval);
+        let least = if endless { 1.0 } else { 0.0 };
+        let most = if labelled { last - 1.0 } else { last };
+        // An interval as wide as such a taper leaves no multiple between its ends.
+        if least > most {
+            return if endless { f64::NEG_INFINITY } else { max };
+        }
+        let at = |multiple: f64| {
+            if multiple >= last {
+                max
+            } else {
+                min + multiple * interval
+            }
+        };
+        let below = ((plain - min) / interval).floor().clamp(least, most);
+        let above = (below + 1.0).min(most);
+        let (below, above) = (at(below), at(above));
+        if plain - below < above - plain {
+            below
+        } else {
+            above
         }
     }
 
     /// The normalized value of `plain`, which is clamped to the range; a stepped parameter's is its nearest step's, and
-    /// −∞'s, or a value at or below the least of a taper that has it, 0. A plain value `plain` gave comes back as
-    /// itself, to the bit, so that a state saved, taken back and saved again is the same.
+    /// −∞, or a value at or below the least of a taper that has it, is at the least. A plain value `plain` gave comes
+    /// back as itself, to the bit, so that a state saved, taken back and saved again is the same.
     pub fn normalized(&self, plain: f64) -> f64 {
+        let along = self.along(plain);
+        if !self.reversed {
+            return along;
+        }
+        nearest(1.0 - along, |normalized| {
+            self.plain(normalized) == self.plain_along(along)
+        })
+    }
+
+    /// How far along the range `plain` is, from 0 at the least to 1 at the most.
+    fn along(&self, plain: f64) -> f64 {
         let (min, max) = self.bounds();
         if max <= min || plain.is_nan() {
             return 0.0;
@@ -806,21 +923,7 @@ impl Parameter {
         let normalized = self.mapped(plain, min, max);
         // A taper's power or logarithm can land a few units in the last place off the value whose plain value this
         // is; the nearest one that gives it back is taken instead.
-        if self.plain(normalized) == plain {
-            return normalized;
-        }
-        let (mut below, mut above) = (normalized, normalized);
-        for _ in 0..ROUND_TRIP_STEPS {
-            below = below.next_down();
-            above = above.next_up();
-            if self.plain(below) == plain {
-                return below;
-            }
-            if self.plain(above) == plain {
-                return above;
-            }
-        }
-        normalized
+        nearest(normalized, |along| self.plain_along(along) == plain)
     }
 
     /// `plain`, within the range from `min` to `max`, along the taper.
@@ -987,6 +1090,38 @@ impl Parameter {
     }
 }
 
+/// How many intervals of `interval` there are from `min` to `max`, the last one shorter where the range is no multiple
+/// of it; a quotient that a range of whole intervals misses by its rounding counts as whole.
+fn intervals(min: f64, max: f64, interval: f64) -> f64 {
+    let quotient = (max - min) / interval;
+    let whole = quotient.round();
+    if (quotient - whole).abs() <= whole * WHOLE_INTERVALS {
+        whole
+    } else {
+        quotient.ceil()
+    }
+}
+
+/// `normalized`, or the nearest value within `ROUND_TRIP_STEPS` of it that `gives_back` holds for, where it does not for
+/// `normalized` itself; `normalized` where it does for none.
+fn nearest(normalized: f64, gives_back: impl Fn(f64) -> bool) -> f64 {
+    if gives_back(normalized) {
+        return normalized;
+    }
+    let (mut below, mut above) = (normalized, normalized);
+    for _ in 0..ROUND_TRIP_STEPS {
+        below = below.next_down();
+        above = above.next_up();
+        if gives_back(below) {
+            return below;
+        }
+        if gives_back(above) {
+            return above;
+        }
+    }
+    normalized
+}
+
 /// Whether `text` is `label`, in any case.
 fn is(text: &str, label: &str) -> bool {
     text.eq_ignore_ascii_case(label)
@@ -1019,6 +1154,12 @@ fn decimal_text(plain: f64, decimals: usize) -> String {
 #[cfg(test)]
 mod tests {
 
+    const STRAIGHT: [Segment; 1] = [Segment::linear(1.0, -60.0, 0.0)];
+    const BENT: [Segment; 2] = [
+        Segment::linear(0.5, -60.0, -24.0),
+        Segment::linear(1.0, -24.0, 0.0),
+    ];
+
     #[test]
     fn a_numeric_id_is_the_fnv_1a_hash_of_the_id_below_2_31() {
         let ids = ["", "bypass", "plugframe.program", "band_12_frequency", "ü"];
@@ -1050,18 +1191,101 @@ mod tests {
                 max: 100.0,
                 factor: 0.3,
             },
+            Range::Tapered(
+                Taper::from_segments(&BENT)
+                    .with_negative_infinity()
+                    .with_top_label("Auto"),
+            ),
         ];
         for range in tapers {
             let parameter = Parameter::new("p", "P", range, 0.0);
-            for step in 0..=10_000 {
-                let plain = parameter.plain(f64::from(step) / 10_000.0 + 1e-9);
-                assert_eq!(
-                    parameter.plain(parameter.normalized(plain)).to_bits(),
-                    plain.to_bits(),
-                    "{range:?} at {plain}"
-                );
+            for parameter in [
+                parameter,
+                parameter.reversed(),
+                parameter.with_interval(0.1),
+                parameter.with_interval(0.7).reversed(),
+            ] {
+                for step in 0..=10_000 {
+                    let plain = parameter.plain(f64::from(step) / 10_000.0 + 1e-9);
+                    assert_eq!(
+                        parameter.plain(parameter.normalized(plain)).to_bits(),
+                        plain.to_bits(),
+                        "{parameter:?} at {plain}"
+                    );
+                }
             }
         }
+    }
+
+    #[test]
+    fn values_fall_on_the_interval_s_multiples_from_the_least_and_on_the_most() {
+        let of = |max| {
+            let range = Range::Linear { min: -1.0, max };
+            Parameter::new("p", "P", range, 0.0).with_interval(3.0)
+        };
+        let uneven = of(9.0);
+        for (plain, spaced) in [
+            (-1.0, -1.0),
+            (0.4, -1.0),
+            (0.6, 2.0),
+            (7.9, 8.0),
+            (8.4, 8.0),
+            (8.6, 9.0),
+            (f64::NEG_INFINITY, -1.0),
+        ] {
+            assert_eq!(uneven.plain(uneven.normalized(plain)), spaced, "{plain}");
+        }
+        assert_eq!(uneven.text(3.0), "2.0");
+        assert_eq!(uneven.parse("3"), Some(2.0));
+        assert_eq!(uneven.step_count(), 0, "continuous to a host");
+        assert_eq!(uneven.surface_steps(), 4);
+        assert_eq!(of(8.0).surface_steps(), 3);
+        // 3.6 by 0.1 is not 36 in `f64`.
+        let range = Range::Linear { min: 0.0, max: 3.6 };
+        let fine = Parameter::new("p", "P", range, 0.0).with_interval(0.1);
+        assert_eq!(fine.surface_steps(), 36);
+    }
+
+    #[test]
+    fn no_value_is_rounded_to_negative_infinity_or_the_top_label_s() {
+        let taper = Taper::from_segments(&STRAIGHT)
+            .with_negative_infinity()
+            .with_top_label("Auto");
+        let level =
+            |interval| Parameter::new("p", "P", Range::Tapered(taper), 0.0).with_interval(interval);
+        let spaced = level(6.0);
+        assert_eq!(spaced.plain(0.0), f64::NEG_INFINITY);
+        assert_eq!(spaced.plain(0.01), -54.0);
+        assert_eq!(spaced.plain(0.99), -6.0);
+        assert_eq!(spaced.plain(1.0), 0.0);
+        assert_eq!(spaced.text(-0.5), "-6.0");
+        assert_eq!(spaced.text(0.0), "Auto");
+        // Between its ends an interval as wide as the range leaves no value.
+        assert_eq!(level(60.0).plain(0.5), f64::NEG_INFINITY);
+    }
+
+    #[test]
+    fn a_reversed_parameter_runs_from_the_most_to_the_least() {
+        let of = |range| Parameter::new("p", "P", range, 0.0).reversed();
+        let threshold = of(Range::Linear {
+            min: -60.0,
+            max: 0.0,
+        });
+        assert_eq!(threshold.plain(0.0), 0.0);
+        assert_eq!(threshold.plain(0.25), -15.0);
+        assert_eq!(threshold.plain(1.0), -60.0);
+        assert_eq!(threshold.normalized(-15.0), 0.25);
+        assert_eq!(threshold.default_normalized(), 0.0);
+        assert_eq!(threshold.bounds(), (-60.0, 0.0), "as CLAP and AU take it");
+        assert_eq!(threshold.plain(f64::NAN), -60.0);
+        let steps = of(Range::Steps { min: 1, max: 5 });
+        assert_eq!((steps.plain(0.0), steps.plain(0.25)), (5.0, 4.0));
+        assert_eq!(steps.normalized(4.0), 0.25);
+        let endless = of(Range::Tapered(
+            Taper::from_segments(&STRAIGHT).with_negative_infinity(),
+        ));
+        assert_eq!(endless.plain(1.0), f64::NEG_INFINITY);
+        assert_eq!(endless.normalized(f64::NEG_INFINITY), 1.0);
     }
 
     #[test]

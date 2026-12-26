@@ -159,11 +159,13 @@ private:
 	uint32_t mIndex;
 };
 
-/// A continuous parameter's taper as the Rust side maps it: linear, logarithmic or skewed alike.
-class PF_TaperDelegate : public AAX_ITaperDelegate<float>
+/// A parameter's taper as the Rust side maps it, as a T of the host's: linear, logarithmic or skewed, and reversed,
+/// alike.
+template <typename T>
+class PF_TaperDelegate : public AAX_ITaperDelegate<T>
 {
 public:
-	PF_TaperDelegate(const PfPlugin* plugin, uint32_t index, float min, float max)
+	PF_TaperDelegate(const PfPlugin* plugin, uint32_t index, T min, T max)
 		: mPlugin(plugin)
 		, mIndex(index)
 		, mMin(min)
@@ -171,18 +173,18 @@ public:
 	{
 	}
 
-	AAX_ITaperDelegate<float>* Clone() const AAX_OVERRIDE { return new PF_TaperDelegate(*this); }
-	float GetMinimumValue() const AAX_OVERRIDE { return mMin; }
-	float GetMaximumValue() const AAX_OVERRIDE { return mMax; }
+	AAX_ITaperDelegate<T>* Clone() const AAX_OVERRIDE { return new PF_TaperDelegate(*this); }
+	T GetMinimumValue() const AAX_OVERRIDE { return mMin; }
+	T GetMaximumValue() const AAX_OVERRIDE { return mMax; }
 
-	float ConstrainRealValue(float value) const AAX_OVERRIDE { return NormalizedToReal(RealToNormalized(value)); }
+	T ConstrainRealValue(T value) const AAX_OVERRIDE { return NormalizedToReal(RealToNormalized(value)); }
 
-	float NormalizedToReal(double normalized) const AAX_OVERRIDE
+	T NormalizedToReal(double normalized) const AAX_OVERRIDE
 	{
-		return static_cast<float>(plugframe_parameter_to_plain(mPlugin, mIndex, normalized));
+		return static_cast<T>(plugframe_parameter_to_plain(mPlugin, mIndex, normalized));
 	}
 
-	double RealToNormalized(float value) const AAX_OVERRIDE
+	double RealToNormalized(T value) const AAX_OVERRIDE
 	{
 		return plugframe_parameter_to_normalized(mPlugin, mIndex, static_cast<double>(value));
 	}
@@ -190,8 +192,8 @@ public:
 private:
 	const PfPlugin* mPlugin;
 	uint32_t mIndex;
-	float mMin;
-	float mMax;
+	T mMin;
+	T mMax;
 };
 
 /// The host's parameter for the plugin's parameter at index, which the host calls id.
@@ -211,10 +213,15 @@ AAX_IParameter* MakeParameter(const PfPlugin* plugin, uint32_t index, AAX_CParam
 	}
 	else if (info.steps > 0)
 	{
-		parameter = new AAX_CParameter<int32_t>(
-			id, AAX_CString(name.data()), static_cast<int32_t>(info.default_value),
-			AAX_CLinearTaperDelegate<int32_t, 1>(static_cast<int32_t>(info.min), static_cast<int32_t>(info.max)),
-			PF_DisplayDelegate<int32_t>(plugin, index), info.automatable);
+		const auto min = static_cast<int32_t>(info.min);
+		const auto max = static_cast<int32_t>(info.max);
+		const auto make = [&](const auto& taper) {
+			return new AAX_CParameter<int32_t>(id, AAX_CString(name.data()), static_cast<int32_t>(info.default_value),
+			                                   taper, PF_DisplayDelegate<int32_t>(plugin, index), info.automatable);
+		};
+		// The SDK's own taper of whole steps has no direction but up.
+		parameter = (info.flags & PF_PARAMETER_REVERSED) != 0 ? make(PF_TaperDelegate<int32_t>(plugin, index, min, max))
+		                                                      : make(AAX_CLinearTaperDelegate<int32_t, 1>(min, max));
 		// A stepped parameter of more steps keeps its whole values; a control surface's step moves over more than one.
 		parameter->SetNumberOfSteps(SurfacePositions(info.surface_steps));
 		parameter->SetType(AAX_eParameterType_Discrete);
@@ -223,7 +230,7 @@ AAX_IParameter* MakeParameter(const PfPlugin* plugin, uint32_t index, AAX_CParam
 	{
 		parameter = new AAX_CParameter<float>(
 			id, AAX_CString(name.data()), static_cast<float>(info.default_value),
-			PF_TaperDelegate(plugin, index, static_cast<float>(info.min), static_cast<float>(info.max)),
+			PF_TaperDelegate<float>(plugin, index, static_cast<float>(info.min), static_cast<float>(info.max)),
 			PF_DisplayDelegate<float>(plugin, index), info.automatable);
 		parameter->SetNumberOfSteps(SurfacePositions(info.surface_steps));
 		parameter->SetType(AAX_eParameterType_Continuous);

@@ -13,12 +13,18 @@ use crate::parameter::{self, Automation, Function, Parameter, Range};
 pub const BYPASS: Parameter =
     Parameter::new("bypass", "Bypass", Range::Toggle, 0.0).with_short_name("Byp");
 
+/// How far from a multiple of its interval, in intervals, a default is taken as on it: well above what two rounded
+/// decimals are off, as 0.7 less 0.1 by 0.1, and well below any part of an interval meant.
+const DECIMAL_ROUNDING: f64 = 1e-6;
+
 /// Panics if two of the parameters `list` describes and the bypass have one numeric id (the same id, or ids whose
 /// hashes are the same), which hosts could not tell apart, or if a range cannot map its values: a logarithmic one not
 /// above 0, a skewed one's factor not finite or not above 0, a continuous or stepped one whose least is not below its
 /// most, a continuous one or a taper whose least or most is not finite, one of segments not in order, not rising or not ending at 1, or a slotted choice
 /// without labels or with more labels than slots; or if a parameter's id is longer than 65,535 bytes, its function
-/// does not fit it, two parameters have one function, or a read-only one can be automated or modulated. Evaluated as a constant, it stops the plugin's build. `ids` are `Hashes::ids(list)`.
+/// does not fit it, two parameters have one function, a read-only one can be automated or modulated, an interval
+/// cannot space its range's values or misses its default, or a toggle or a choice is reversed. Evaluated as a constant,
+/// it stops the plugin's build. `ids` are `Hashes::ids(list)`.
 pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
     let shared = if list.len() <= hashes::CAPACITY {
         first_shared(ids)
@@ -93,8 +99,64 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
                 "a wrapping parameter's most value lies next to no least: give it a continuous range, steps, or a taper without negative infinity and a top label"
             );
         }
+        if let Some(interval) = list[index].interval
+            && !spaces(&list[index].range, interval)
+        {
+            panic!(
+                "a parameter's interval cannot space its values: give a continuous range or a taper one that is finite, above 0 and at most as wide as the range"
+            );
+        }
+        if let Some(interval) = list[index].interval
+            && !is_spaced(&list[index].range, interval, list[index].default)
+        {
+            panic!(
+                "a parameter's default falls on no multiple of its interval from the least value, so no host could set it again: take one that does"
+            );
+        }
+        if list[index].reversed
+            && matches!(
+                list[index].range,
+                Range::Toggle | Range::Choice(_) | Range::SlottedChoice { .. }
+            )
+        {
+            panic!(
+                "a reversed parameter is a toggle or a choice, whose values have no direction: leave reversed off it, or list the choices the other way around"
+            );
+        }
         index += 1;
     }
+}
+
+/// The least and the most of a continuous `range`; `None` for another.
+const fn continuous(range: &Range) -> Option<(f64, f64)> {
+    match range {
+        Range::Linear { min, max }
+        | Range::Logarithmic { min, max }
+        | Range::Skewed { min, max, .. } => Some((*min, *max)),
+        Range::Tapered(taper) => Some((taper.min(), taper.max())),
+        Range::Steps { .. } | Range::Toggle | Range::Choice(_) | Range::SlottedChoice { .. } => {
+            None
+        }
+    }
+}
+
+/// Whether `plain`, in `range` or a taper's −∞, is the most value or falls on a multiple of `interval` from the least,
+/// but for the rounding of decimals.
+const fn is_spaced(range: &Range, interval: f64, plain: f64) -> bool {
+    let Some((min, max)) = continuous(range) else {
+        return false;
+    };
+    let multiple = (plain - min) / interval;
+    plain <= min || plain >= max || (multiple - multiple.round()).abs() < DECIMAL_ROUNDING
+}
+
+/// Whether the values of `range` can fall on multiples of `interval`.
+const fn spaces(range: &Range, interval: f64) -> bool {
+    let Some((min, max)) = continuous(range) else {
+        return false;
+    };
+    // The count of intervals is finite for all but one so small that no value could tell it.
+    interval > 0.0 && interval <= max - min && ((max - min) / interval).is_finite()
 }
 
 /// Whether a most value of `range` can lie next to its least: a range of values, each as far from the next.
@@ -655,6 +717,46 @@ mod tests {
             },
             Range::Tapered(LEVEL.with_negative_infinity()),
             Range::Tapered(LEVEL.with_top_label("Auto")),
+        ] {
+            assert!(refused(of(range)), "{range:?}");
+        }
+    }
+
+    #[test]
+    fn an_interval_that_spaces_no_values_or_misses_the_default_fails_the_check() {
+        let of = |min, max, default, interval| {
+            let range = Range::Linear { min, max };
+            Parameter::new("p", "P", range, default).with_interval(interval)
+        };
+        checked(&[of(0.0, 100.0, 0.0, 100.0)]);
+        checked(&[of(0.1, 3.6, 0.7, 0.1)]);
+        checked(&[of(0.0, 9.0, 9.0, 2.0)]);
+        assert!(refused(of(0.0, 9.0, 1.0, 2.0)));
+        for interval in [0.0, -1.0, 100.5, f64::NAN, f64::INFINITY, 1e-310] {
+            assert!(refused(of(0.0, 100.0, 0.0, interval)), "{interval}");
+        }
+        for range in [
+            Range::Toggle,
+            Range::Steps { min: 0, max: 10 },
+            Range::Choice(&["A", "B"]),
+        ] {
+            assert!(refused(
+                Parameter::new("p", "P", range, 0.0).with_interval(1.0)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_reversed_toggle_or_choice_fails_the_check() {
+        let of = |range| Parameter::new("p", "P", range, 0.0).reversed();
+        checked(&[of(Range::Steps { min: 0, max: 10 })]);
+        for range in [
+            Range::Toggle,
+            Range::Choice(&["A", "B"]),
+            Range::SlottedChoice {
+                labels: &["A", "B"],
+                slots: 4,
+            },
         ] {
             assert!(refused(of(range)), "{range:?}");
         }

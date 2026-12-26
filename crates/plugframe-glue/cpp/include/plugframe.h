@@ -63,6 +63,8 @@ const uint32_t PF_PARAMETER_READ_ONLY = 1;
 const uint32_t PF_PARAMETER_HIDDEN = 2;
 /// A bit of PfParameterInfo's flags: the parameter's most value lies next to its least.
 const uint32_t PF_PARAMETER_WRAPPING = 4;
+/// A bit of PfParameterInfo's flags: normalized 0 is the parameter's most value.
+const uint32_t PF_PARAMETER_REVERSED = 8;
 
 /// A parameter as the glue describes it to its host.
 struct PfParameterInfo {
@@ -77,8 +79,9 @@ struct PfParameterInfo {
 	double default_value;
 	bool automatable;
 	bool toggle;
-	/// Continuous, evenly in ratio from min to max, as a frequency is: drawn logarithmic. Every other continuous taper
-	/// converts through plugframe_parameter_to_normalized and plugframe_parameter_to_plain.
+	/// Continuous, evenly in ratio from min to max, as a frequency is: drawn logarithmic. This taper too converts
+	/// through plugframe_parameter_to_normalized and plugframe_parameter_to_plain, as it may be reversed or have an
+	/// interval.
 	bool logarithmic;
 	/// How many steps a control surface's knob takes over the whole range.
 	uint32_t surface_steps;

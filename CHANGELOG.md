@@ -17,6 +17,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3: hosts find the parameter that shows a plugin's gain reduction by its function, `Function::GainReduction`, and its mix of dry and wet, its switch that sets the parameters at random and a panner's position, by `Function::DryWetMix`, `Randomize`, `PannerX`, `PannerY` and `PannerZ`.
 - `Parameter::hidden` makes a parameter that hosts neither show nor set, only the plugin's editor, presets and states: an edit of it tells the host that the plugin's state changed.
 - `Parameter::wrapping` tells VST3, CLAP and AAX hosts that a parameter's most value lies next to its least, as an angle's or a phase's.
+- `Parameter::with_interval` keeps a continuous parameter's values on multiples of an interval, as every 0.5 dB, for the processor, the text and the editor, while hosts have it continuous.
+- `Parameter::reversed` makes a control that runs from the most value to the least, as a threshold's that lowers as it is turned up, in VST3 and AAX hosts and in the editor; CLAP and AU hosts, which take plain values, have the range as it is.
 
 ### Changed
 

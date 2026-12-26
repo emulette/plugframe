@@ -53,7 +53,9 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   index wherever plugframe takes one, and a type that does not fit the parameter's range fails the build.
 - What a parameter is beside its range is said on it, by `Parameter`'s builders, and checked as the plugin builds. A
   `read_only` one is the processor's to set, with `Block::show`; AAX hosts have none. A `hidden` one is no host's, but
-  its editor's, presets' and states' as any other: its edit reaches the host as a changed state.
+  its editor's, presets' and states' as any other: its edit reaches the host as a changed state. `with_interval` rounds a
+  continuous range's values, which stay continuous to hosts. A `reversed` one's normalized 0 is its most value: code
+  that maps normalized values itself, as a drawn knob, takes `Parameter::plain` and `normalized`.
 
 ## Model
 

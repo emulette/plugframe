@@ -150,6 +150,10 @@ const TESTS: &[Test] = &[
         probe::a_read_only_parameter_shows_the_host_what_the_processor_measured,
     ),
     (
+        "an_interval_and_a_reversed_control_reach_each_format_s_host",
+        probe::an_interval_and_a_reversed_control_reach_each_format_s_host,
+    ),
+    (
         "a_hidden_parameter_is_not_the_host_s_to_show_or_set",
         probe::a_hidden_parameter_is_not_the_host_s_to_show_or_set,
     ),
