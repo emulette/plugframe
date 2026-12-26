@@ -12,8 +12,8 @@ use std::io;
 use std::path::PathBuf;
 
 use plugframe::{
-    Block, Editor, Param, Parameter, Parameters, Plugin, PluginError, Preset, Processor, Range,
-    Settings, Setup, Smoothed, Tail, support_folder, text, units,
+    Block, Editor, Param, Parameter, Parameters, Plugin, PluginError, Preset, PresetTag, Processor,
+    Range, Settings, Setup, Smoothed, Tail, support_folder, text, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -76,9 +76,13 @@ pub const OUTPUT: Param<f64> = Param::new(&PARAMETERS, 3);
 pub const CURVE: Param<bool> = Param::new(&PARAMETERS, 4);
 
 /// The factory presets, by parameter id and plain value; a parameter a preset does not name takes its default. The
-/// editor's menu offers them, and VST3, CLAP and AU hosts list them.
+/// editor's menu offers them, and VST3, CLAP and AU hosts list them. What each says of itself, VST3 and CLAP hosts show
+/// and find it by: the tags are of the names VST3 hosts know.
 pub const FACTORY_PRESETS: [Preset; 4] = [
-    Preset::new("subtle", "Subtle", &[("drive", 3.0), ("mix", 50.0)]),
+    Preset::new("subtle", "Subtle", &[("drive", 3.0), ("mix", 50.0)])
+        .with_creator("plugframe")
+        .with_description("A little weight, for a whole mix")
+        .with_tags(&[PresetTag::Character("Clean"), PresetTag::Character("Soft")]),
     Preset::new(
         "warm",
         "Warm",
@@ -88,12 +92,25 @@ pub const FACTORY_PRESETS: [Preset; 4] = [
             ("mix", 80.0),
             ("output", -3.0),
         ],
-    ),
+    )
+    .with_creator("plugframe")
+    .with_description("Rounded highs, for a bass or a voice")
+    .with_tags(&[
+        PresetTag::Instrument("Bass|E. Bass"),
+        PresetTag::Style("Jazz"),
+        PresetTag::Character("Warm"),
+    ]),
     Preset::new(
         "crunch",
         "Crunch",
         &[("drive", 24.0), ("tone", 6_000.0), ("output", -9.0)],
-    ),
+    )
+    .with_creator("plugframe")
+    .with_description("Driven hard, for a guitar")
+    .with_tags(&[
+        PresetTag::Instrument("Guitar/Plucked|E. Guitar"),
+        PresetTag::Character("Distorted"),
+    ]),
     Preset::new(
         "parallel-grit",
         "Parallel grit",
@@ -103,7 +120,13 @@ pub const FACTORY_PRESETS: [Preset; 4] = [
             ("mix", 35.0),
             ("output", -6.0),
         ],
-    ),
+    )
+    .with_creator("plugframe")
+    .with_description("Dirt beneath a clean sound, for drums")
+    .with_tags(&[
+        PresetTag::Instrument("Drum&Perc"),
+        PresetTag::Character("Distorted"),
+    ]),
 ];
 
 /// The file in the plugin's folder that holds the user's default.

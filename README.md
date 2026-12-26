@@ -264,7 +264,8 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   CLAP whether it is a return track, a bus or the master. In Pro Tools the instances of a multi-mono insert, one for each
   channel, learn that they belong together.
 - **Presets and state.** Factory presets reach hosts the way each format lists them: VST3's program list, CLAP's preset
-  discovery and AU's factory presets. Where they show differs from host to host, and some hosts show none. The editor
+  discovery and AU's factory presets. Where they show differs from host to host, and some hosts show none. A preset may
+  say who made it and for which instrument, style and character it is, which VST3 and CLAP hosts find it by. The editor
   can offer user presets and A/B, and a VST3 host may undo one chosen there as one change. A preset the host loads
   leaves the bypass, and the parameters the plugin keeps out of presets, as they are, where the host tells a preset from
   a project. A session saved with an older version of the plugin restores the parameters it knows, and the plugin's own

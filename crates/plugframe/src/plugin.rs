@@ -217,7 +217,8 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// id, which hosts know it by, never changes. A preset naming a parameter id none of the parameters has, or that of
     /// the host bypass or of a parameter excluded from presets (`Parameter::excluded_from_presets`), one whose id is
     /// empty or holds a nul, and two presets of one id or of one name do not build. A preset's bytes beside its values
-    /// come from `preset_state`.
+    /// come from `preset_state`, and what a host's browser finds it by from the preset itself (`Preset::with_tags`,
+    /// `with_creator`, `with_description`).
     ///
     /// The steps the check of the presets takes grow with the count of the values they all list, fewest where each
     /// lists its values in the parameters' order. Presets past the compiler's limit (its `long_running_const_eval`

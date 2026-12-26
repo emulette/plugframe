@@ -25,7 +25,7 @@ Hosts get:
   [crate's documentation](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/) says how a controller reaches the plugin
 - the parameters, in a unit for each group, one within another where its name is a path, and the host bypass
 - the addresses of the plugin's page and its maker's e-mail (`Plugin::URL`, `Plugin::EMAIL`)
-- the factory presets as a program list
+- the factory presets as a program list, with the creator, description and tags of each
 - the state, latency, tail, transport and the editor
 - the gain reduction, for a plugin with `Plugin::GAIN_REDUCTION_METER` (PreSonus' `IGainReductionInfo`)
 - the older classes the plugin takes the place of (`IPluginCompatibility`), and where the parameters of each go

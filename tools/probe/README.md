@@ -412,6 +412,8 @@ Bitwig Studio (CLAP) and REAPER (VST3 and CLAP):
 - Timeline: while playing, the panel's seconds are the host's own clock; the steady position goes on as a loop wraps,
   where the position goes back. In CLAP the bar number is one less than the bar the host shows, and the loop in seconds
   is the host's.
+- Preset details: a CLAP host's browser of presets shows plugframe as the creator of Quiet and its description, and finds
+  it by the tags piano, jazz, soft and clean.
 - Play and stop: where the log says the host took them, the editor's Play button starts the transport from where it is
   and its Stop button stops it there; elsewhere they do nothing.
 
@@ -447,6 +449,8 @@ Cubase (VST3):
 - Preset file: at 150% and bypassed, load a .vstpreset from the plug-in's header saved at 100% and not bypassed, with
   another gain; the gain is the preset's, the panel says the last state was a preset's, and the editor stays at 150% and
   bypassed. A project opened again says a project's.
+- Preset details: the preset browser shows plugframe as the author of Quiet and its comment, and finds it by the
+  instrument, the style and the characters it is given.
 - Older class: save a project with a build of the probe whose `CLASS_ID` is `OLD_CLASS`, without `REPLACES`, and whose
   gain has the id 7, its gain set and automated, then open it with the probe alone installed: Cubase says that the probe
   replaced it, the gain is as saved, and the automation moves it.

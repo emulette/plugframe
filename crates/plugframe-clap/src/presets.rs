@@ -4,7 +4,8 @@
 //! thread, as the editor's choice does, and asks the host to read the values again. A key that is no preset's id is
 //! taken as a name, as plugframe 0.2 keyed its presets, so that a session saved then opens the same preset. A host
 //! with its own preset-load extension is told the preset loaded, or why it did not: no preset at that location has
-//! that key, or the plugin refused its state. A plugin without factory presets has no preset-discovery factory.
+//! that key, or the plugin refused its state. A preset's creator, description and tags reach the host with it, each part
+//! of a tag as a feature. A plugin without factory presets has no preset-discovery factory.
 
 use std::ffi::{CStr, CString};
 use std::marker::PhantomData;
@@ -23,7 +24,7 @@ use clack_extensions::preset_discovery::provider::{
 use clack_plugin::entry::prelude::*;
 use clack_plugin::plugin::PluginError;
 use clack_plugin::utils::UniversalPluginId;
-use plugframe::Preset;
+use plugframe::{Preset, PresetTag};
 
 use crate::ClapPlugin;
 use crate::errors::PresetError;
@@ -136,25 +137,78 @@ impl<'a, P: ClapPlugin> ProviderImpl<'a> for Provider<P> {
         if location != Location::Plugin {
             return Ok(());
         }
-        for (name, key) in listed(P::PRESETS)? {
-            receiver
-                .begin_preset(Some(&name), Some(&key))
+        for preset in listed(P::PRESETS)? {
+            let receiver = receiver
+                .begin_preset(Some(&preset.name), Some(&preset.key))
                 .map_err(|_| PresetError::PresetRefused)?
                 .add_plugin_id(UniversalPluginId::clap(&self.id))
                 .set_flags(Flags::IS_FACTORY_CONTENT);
+            if !preset.creator.is_empty() {
+                receiver.add_creator(&preset.creator);
+            }
+            if !preset.description.is_empty() {
+                receiver.set_description(&preset.description);
+            }
+            for feature in &preset.features {
+                receiver.add_feature(feature);
+            }
         }
         Ok(())
     }
 }
 
-/// The name and the load key, its id, of each preset of `presets`, in order, as the provider lists them; no two presets
-/// share either.
-fn listed(presets: &[Preset]) -> Result<Vec<(CString, CString)>, PresetError> {
+/// A preset as the provider lists it.
+#[derive(Debug, PartialEq)]
+struct Listed {
+    name: CString,
+    /// Its load key, its id.
+    key: CString,
+    /// Who made it; empty where it does not say.
+    creator: CString,
+    /// What it is for; empty where it does not say.
+    description: CString,
+    features: Vec<CString>,
+}
+
+/// Each preset of `presets`, in order, as the provider lists them; no two share a name or a load key.
+fn listed(presets: &[Preset]) -> Result<Vec<Listed>, PresetError> {
     let text = |text: &str| CString::new(text).map_err(|_| PresetError::TextNul);
     presets
         .iter()
-        .map(|preset| Ok((text(preset.name())?, text(preset.id())?)))
+        .map(|preset| {
+            Ok(Listed {
+                name: text(preset.name())?,
+                key: text(preset.id())?,
+                creator: text(preset.creator())?,
+                description: text(preset.description())?,
+                features: features(preset.tags())
+                    .iter()
+                    .map(|feature| text(feature))
+                    .collect::<Result<_, _>>()?,
+            })
+        })
         .collect()
+}
+
+/// The features of a preset with `tags`: each part between the bars by itself, in lower case as CLAP's own features
+/// are, none twice.
+fn features(tags: &[PresetTag]) -> Vec<String> {
+    let mut features = Vec::new();
+    for tag in tags {
+        let text = match tag {
+            PresetTag::Instrument(text) | PresetTag::Style(text) | PresetTag::Character(text) => {
+                text
+            }
+            // A kind of tag this adapter does not know.
+            _ => continue,
+        };
+        for part in text.split('|').map(str::to_lowercase) {
+            if !part.is_empty() && !features.contains(&part) {
+                features.push(part);
+            }
+        }
+    }
+    features
 }
 
 /// The index of the preset of `presets` whose id `load_key` is, or else whose name it is.
@@ -214,29 +268,45 @@ mod tests {
     ];
 
     #[test]
-    fn the_provider_lists_the_presets_by_name_and_id_in_order() {
-        let listed: Vec<(String, String)> = listed(&PRESETS)
-            .into_iter()
-            .flatten()
-            .map(|(name, key)| {
-                (
-                    name.to_string_lossy().into_owned(),
-                    key.to_string_lossy().into_owned(),
-                )
-            })
-            .collect();
+    fn the_provider_lists_the_presets_in_order_with_what_each_says_of_itself() {
+        const DESCRIBED: [Preset; 2] = [
+            PRESETS[0]
+                .with_creator("Ann")
+                .with_description("For a bass that plays along")
+                .with_tags(&[
+                    PresetTag::Instrument("Bass|E. Bass"),
+                    PresetTag::Style("Jazz"),
+                    PresetTag::Character("Soft"),
+                    PresetTag::Character("Bass"),
+                ]),
+            PRESETS[1],
+        ];
         assert_eq!(
-            listed,
-            [
-                ("Quiet".to_owned(), "quiet".to_owned()),
-                ("Loud".to_owned(), "loud".to_owned())
-            ]
+            listed(&DESCRIBED).ok(),
+            Some(vec![
+                Listed {
+                    name: c"Quiet".to_owned(),
+                    key: c"quiet".to_owned(),
+                    creator: c"Ann".to_owned(),
+                    description: c"For a bass that plays along".to_owned(),
+                    features: [c"bass", c"e. bass", c"jazz", c"soft"]
+                        .map(CStr::to_owned)
+                        .to_vec(),
+                },
+                Listed {
+                    name: c"Loud".to_owned(),
+                    key: c"loud".to_owned(),
+                    creator: CString::default(),
+                    description: CString::default(),
+                    features: Vec::new(),
+                },
+            ])
         );
     }
 
     #[test]
     fn a_preset_s_load_key_is_its_id_wherever_it_is_listed_and_whatever_its_name() {
-        for (index, (_, key)) in listed(&PRESETS).into_iter().flatten().enumerate() {
+        for (index, Listed { key, .. }) in listed(&PRESETS).into_iter().flatten().enumerate() {
             assert_eq!(preset_index(&PRESETS, Some(&key)), Some(index));
         }
         // A preset added before it, and another name, leave a kept key naming the same preset.

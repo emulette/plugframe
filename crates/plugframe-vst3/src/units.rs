@@ -3,6 +3,8 @@
 //! group's number. A group whose name is a path is a unit within the ones before it on the path, and a step of a path
 //! that is no group itself is a unit numbered after the groups.
 
+use std::ffi::CStr;
+
 use plugframe::{Parameters, Preset, panics};
 use vst3::Steinberg::Vst::{
     BusDirection, CString, IUnitInfoTrait, MediaType, ProgramListID, ProgramListInfo, String128,
@@ -143,12 +145,33 @@ impl<P: Vst3Plugin> IUnitInfoTrait for Component<P> {
 
     unsafe fn getProgramInfo(
         &self,
-        _list_id: ProgramListID,
-        _program_index: int32,
-        _attribute_id: CString,
-        _attribute_value: *mut String128,
+        list_id: ProgramListID,
+        program_index: int32,
+        attribute_id: CString,
+        attribute_value: *mut String128,
     ) -> tresult {
-        panics::caught(kInternalError, || kNotImplemented)
+        panics::caught(kInternalError, || {
+            // SAFETY: the host passes a writable string or null.
+            let Some(value) = (unsafe { attribute_value.as_mut() }) else {
+                return kResultFalse;
+            };
+            if attribute_id.is_null() || list_id != programs::LIST_ID {
+                return kResultFalse;
+            }
+            // SAFETY: the host passes a nul-terminated string, checked not null above.
+            let id = unsafe { CStr::from_ptr(attribute_id) };
+            let text = usize::try_from(program_index)
+                .ok()
+                .and_then(|index| P::PRESETS.get(index))
+                .and_then(|preset| programs::attribute::<P>(preset, id));
+            match text {
+                Some(text) => {
+                    strings::copy_utf16(&text, value);
+                    kResultOk
+                }
+                None => kResultFalse,
+            }
+        })
     }
 
     unsafe fn hasProgramPitchNames(

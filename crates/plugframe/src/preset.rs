@@ -15,6 +15,27 @@ pub struct Preset {
     pub(crate) id: &'static str,
     pub(crate) name: &'static str,
     pub(crate) values: &'static [(&'static str, f64)],
+    creator: &'static str,
+    description: &'static str,
+    tags: &'static [PresetTag],
+}
+
+/// What a preset is found by in a host's browser of presets, beside its name: the text is the tag's as the host shows
+/// it.
+///
+/// VST3 hosts, as Cubase, know the names of the instruments, styles and characters
+/// [the VST3 SDK lists](https://steinbergmedia.github.io/vst3_doc/vstinterfaces/vstpresetkeys_8h.html)
+/// (`MusicalInstrument`, `MusicalStyle`, `MusicalCharacter`), and show others as they are or not at all; so take a tag
+/// from those lists where one fits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PresetTag {
+    /// The instrument it sounds as, or is for, as `Piano`, or a group and a member of it, as `Piano|A. Piano`.
+    Instrument(&'static str),
+    /// The style of music, as `Jazz`, or a style and one of its kinds, as `Electronica/Dance|Techno`.
+    Style(&'static str),
+    /// How it sounds, as `Bright`, without a bar (`|`).
+    Character(&'static str),
 }
 
 impl Preset {
@@ -24,7 +45,34 @@ impl Preset {
         name: &'static str,
         values: &'static [(&'static str, f64)],
     ) -> Self {
-        Self { id, name, values }
+        Self {
+            id,
+            name,
+            values,
+            creator: "",
+            description: "",
+            tags: &[],
+        }
+    }
+
+    /// The preset with the name of who made it, which VST3 and CLAP hosts show. One that holds a nul does not build.
+    pub const fn with_creator(self, creator: &'static str) -> Self {
+        Self { creator, ..self }
+    }
+
+    /// The preset with a text on what it is for, which VST3 and CLAP hosts show. One that holds a nul does not build.
+    pub const fn with_description(self, description: &'static str) -> Self {
+        Self {
+            description,
+            ..self
+        }
+    }
+
+    /// The preset with what VST3 and CLAP hosts find it by. A VST3 host is told the first instrument and the first
+    /// style of them and every character, a CLAP host each part between the bars of each tag as a feature, in lower
+    /// case. A tag that is empty or holds a nul, and a character with a bar, do not build.
+    pub const fn with_tags(self, tags: &'static [PresetTag]) -> Self {
+        Self { tags, ..self }
     }
 
     /// The id hosts know the preset by, which never changes, whatever its name: a CLAP host's load key, and what a
@@ -41,6 +89,21 @@ impl Preset {
     /// Each parameter's id and plain value.
     pub const fn values(&self) -> &'static [(&'static str, f64)] {
         self.values
+    }
+
+    /// Who made the preset; empty where it does not say.
+    pub const fn creator(&self) -> &'static str {
+        self.creator
+    }
+
+    /// What the preset is for; empty where it does not say.
+    pub const fn description(&self) -> &'static str {
+        self.description
+    }
+
+    /// What hosts find the preset by.
+    pub const fn tags(&self) -> &'static [PresetTag] {
+        self.tags
     }
 
     /// The plain value the preset gives `parameter`: its own, or the parameter's default.
@@ -163,7 +226,7 @@ pub(crate) fn apply<P: Plugin>(
 
 /// Panics if a preset of `presets` names a parameter id none of `parameters` has, as a misspelt one, or one excluded
 /// from presets, if a preset's id is empty or holds a nul, or if two presets share an id, which hosts know a preset by,
-/// or a name, which the user knows it by.
+/// or a name, which the user knows it by, or if what a preset says of itself is no text a host can show.
 /// Evaluated as a constant, it stops the plugin's build. `ids` are `Hashes::ids(parameters)`.
 pub(crate) const fn check(parameters: &[Parameter], ids: &Hashes, presets: &[Preset]) {
     let (identified_again, named_again) = if presets.len() <= hashes::CAPACITY {
@@ -195,6 +258,7 @@ pub(crate) const fn check(parameters: &[Parameter], ids: &Hashes, presets: &[Pre
                 "two factory presets share a name, which the user knows a preset by: give one another name"
             );
         }
+        check_described(&presets[preset]);
         // A preset lists its values in the parameters' order, as a rule: each id is compared with the parameter after
         // the last one found before it is looked up, which takes the compiler fewer of the steps it limits.
         let mut next = 0;
@@ -213,6 +277,32 @@ pub(crate) const fn check(parameters: &[Parameter], ids: &Hashes, presets: &[Pre
             values = rest;
         }
         preset += 1;
+    }
+}
+
+/// Panics if the creator or the description of `preset` holds a nul, or a tag of it is empty or holds one, or if a
+/// character holds a bar, which VST3 separates characters by.
+const fn check_described(preset: &Preset) {
+    if has(preset.creator, 0) || has(preset.description, 0) {
+        panic!(
+            "a factory preset's creator or description holds a nul, which ends the text a host reads"
+        );
+    }
+    let mut tags = preset.tags;
+    while let [tag, rest @ ..] = tags {
+        let (PresetTag::Instrument(text) | PresetTag::Style(text) | PresetTag::Character(text)) =
+            tag;
+        if text.is_empty() || has(text, 0) {
+            panic!(
+                "a factory preset's tag is empty or holds a nul, which ends the text a host reads"
+            );
+        }
+        if matches!(tag, PresetTag::Character(_)) && has(text, b'|') {
+            panic!(
+                "a factory preset's character holds a bar, which separates one from the next: give each a tag of its own"
+            );
+        }
+        tags = rest;
     }
 }
 
@@ -524,6 +614,68 @@ mod tests {
     #[should_panic(expected = "empty or holds a nul")]
     fn a_preset_whose_id_holds_a_nul_fails_the_check() {
         checked(&LIST, &[Preset::new("lo\0ud", "Loud", &[("gain", 6.0)])]);
+    }
+
+    #[test]
+    fn a_preset_says_what_it_is_given_and_nothing_else() {
+        const TAGS: &[PresetTag] = &[
+            PresetTag::Style("Jazz"),
+            PresetTag::Instrument("Bass|Other"),
+        ];
+        let bare = Preset::new("quiet", "Quiet", &[]);
+        assert_eq!(
+            (bare.creator(), bare.description(), bare.tags()),
+            ("", "", &[][..])
+        );
+        let described = bare
+            .with_creator("Ann")
+            .with_description("For a bass")
+            .with_tags(TAGS);
+        checked(&LIST, &[described]);
+        assert_eq!(
+            (
+                described.creator(),
+                described.description(),
+                described.tags()
+            ),
+            ("Ann", "For a bass", TAGS)
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "creator or description")]
+    fn a_description_with_a_nul_fails_the_check() {
+        checked(
+            &LIST,
+            &[Preset::new("quiet", "Quiet", &[]).with_description("a\0b")],
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "tag is empty or holds a nul")]
+    fn an_empty_tag_fails_the_check() {
+        checked(
+            &LIST,
+            &[Preset::new("quiet", "Quiet", &[]).with_tags(&[PresetTag::Style("")])],
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "tag is empty or holds a nul")]
+    fn a_tag_with_a_nul_fails_the_check() {
+        checked(
+            &LIST,
+            &[Preset::new("quiet", "Quiet", &[]).with_tags(&[PresetTag::Instrument("Ba\0ss")])],
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "holds a bar")]
+    fn a_character_with_a_bar_fails_the_check() {
+        checked(
+            &LIST,
+            &[Preset::new("quiet", "Quiet", &[]).with_tags(&[PresetTag::Character("Dry|Soft")])],
+        );
     }
 
     #[test]

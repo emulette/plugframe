@@ -49,9 +49,9 @@ use work::Work;
 use plugframe::{
     Analysis, Automation, AuxBus, AuxDirection, BandKind, BandState, Block, Curve, CurveKind,
     Editor, EditorContext, EqualizerBand, Function, Host, HostNotifier, Layout, Meter, MeterKind,
-    Notice, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError, Preset, ProcessMode,
-    Processor, Project, Range, Ring, Role, Segment, Setup, Smoothed, Speaker, SpeakerKind,
-    StateKind, Tail, Taper, Track, Values, units,
+    Notice, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError, Preset, PresetTag,
+    ProcessMode, Processor, Project, Range, Ring, Role, Segment, Setup, Smoothed, Speaker,
+    SpeakerKind, StateKind, Tail, Taper, Track, Values, units,
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
@@ -506,7 +506,15 @@ pub const SHOW_EDITOR: Param<bool> = Param::new(&PARAMETERS, 25);
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
 pub const PRESETS: [Preset; 2] = [
-    Preset::new("quiet", "Quiet", &[("gain", -12.0)]),
+    Preset::new("quiet", "Quiet", &[("gain", -12.0)])
+        .with_creator("plugframe")
+        .with_description("The gain at -12 dB")
+        .with_tags(&[
+            PresetTag::Instrument("Piano|A. Piano"),
+            PresetTag::Style("Jazz"),
+            PresetTag::Character("Soft"),
+            PresetTag::Character("Clean"),
+        ]),
     Preset::new("look-ahead", "Look ahead", &[("lookahead", 2.0)]),
 ];
 

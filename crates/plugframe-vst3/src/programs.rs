@@ -4,12 +4,17 @@
 //! The parameter is at the preset chosen last, by the host or the editor, the first before one is. Once a preset is
 //! chosen or a state restored, a host that sets it to the preset it is at, as one syncing its values does, leaves the
 //! parameters as they are. A plugin without factory presets has neither.
+//!
+//! What a preset says of itself, its creator, description and tags, reaches hosts as the attributes the SDK names for
+//! presets (`PresetAttributes`, and those of the media attributes its preset files hold).
 
-use plugframe::{Parameter, Parameters, Preset, Range};
+use std::ffi::CStr;
+
+use plugframe::{Parameter, Parameters, Preset, PresetTag, Range};
 use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{kIsList, kIsProgramChange};
 use vst3::Steinberg::Vst::{ParameterInfo, ProgramListID, ProgramListInfo, kRootUnitId};
 
-use crate::strings;
+use crate::{Vst3Plugin, strings};
 
 /// The program list's id, the root unit's only one.
 pub(crate) const LIST_ID: ProgramListID = 1;
@@ -59,6 +64,45 @@ pub(crate) fn list_info(presets: &[Preset], info: &mut ProgramListInfo) {
     info.programCount = presets.len() as i32;
 }
 
+/// What `preset`, one of `P`'s, says at the attribute `id`; `None` where it has nothing to say there.
+pub(crate) fn attribute<P: Vst3Plugin>(preset: &Preset, id: &CStr) -> Option<String> {
+    let text = match id.to_bytes() {
+        b"Name" => preset.name().to_owned(),
+        b"PlugInName" => P::NAME.to_owned(),
+        b"PlugInCategory" => P::SUBCATEGORIES.to_owned(),
+        b"MediaAuthor" => preset.creator().to_owned(),
+        b"MediaComment" => preset.description().to_owned(),
+        b"MusicalInstrument" => tags(preset, |tag| match tag {
+            PresetTag::Instrument(text) => Some(text),
+            _ => None,
+        })
+        .next()?
+        .to_owned(),
+        b"MusicalStyle" => tags(preset, |tag| match tag {
+            PresetTag::Style(text) => Some(text),
+            _ => None,
+        })
+        .next()?
+        .to_owned(),
+        b"MusicalCharacter" => tags(preset, |tag| match tag {
+            PresetTag::Character(text) => Some(text),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("|"),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+/// The texts of the tags of `preset` that `of_kind` takes, in order.
+fn tags(
+    preset: &Preset,
+    of_kind: fn(PresetTag) -> Option<&'static str>,
+) -> impl Iterator<Item = &'static str> {
+    preset.tags().iter().copied().filter_map(of_kind)
+}
+
 /// The index of the last preset.
 fn last(presets: &[Preset]) -> usize {
     presets.len().saturating_sub(1)
@@ -84,10 +128,13 @@ pub(crate) fn normalized(presets: &[Preset], index: usize) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::c_char;
+    use std::ptr;
+
     use plugframe::{Plugin, PluginError, Setup, StateKind};
     use vst3::Steinberg::Vst::IComponentTrait;
     use vst3::Steinberg::Vst::{IEditControllerTrait, IUnitInfoTrait, String128};
-    use vst3::Steinberg::kResultOk;
+    use vst3::Steinberg::{kResultFalse, kResultOk};
 
     use super::*;
     use crate::Vst3Plugin;
@@ -105,6 +152,9 @@ mod tests {
         0.0,
     )];
 
+    /// 62 characters of a UTF-16 unit each, then 40 of two: the 127 units a host's string has room for end within one.
+    const LONG: &str = "01234567890123456789012345678901234567890123456789012345678901🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚🎚";
+
     /// A gain with two factory presets.
     struct Presetted;
 
@@ -115,7 +165,16 @@ mod tests {
         const PARAMETERS: &'static [Parameter] = &GAIN;
         const PRESETS: &'static [Preset] = &[
             Preset::new("quiet", "Quiet", &[("gain", -12.0)]),
-            Preset::new("loud", "Loud", &[("gain", 6.0)]),
+            Preset::new("loud", "Loud", &[("gain", 6.0)])
+                .with_creator("Ann")
+                .with_description(LONG)
+                .with_tags(&[
+                    PresetTag::Character("Dry"),
+                    PresetTag::Instrument("Bass|E. Bass"),
+                    PresetTag::Instrument("Piano"),
+                    PresetTag::Style("Jazz"),
+                    PresetTag::Character("Soft"),
+                ]),
         ];
         type Processor = Passing;
 
@@ -182,6 +241,45 @@ mod tests {
             assert_eq!(component.setParamNormalized(PROGRAM_ID, 0.0), kResultOk);
             assert_eq!(component.shared.instance.parameters.plain(0usize), -12.0);
         }
+    }
+
+    #[test]
+    fn a_program_s_attributes_are_what_its_preset_says_of_itself() {
+        let component = Component::<Presetted>::new();
+        let asked = |list, index, id: *const c_char| {
+            let mut value: String128 = [1; 128];
+            // SAFETY: the component is alive, the id nul-terminated or null, and the value writable.
+            let result = unsafe { component.getProgramInfo(list, index, id, &mut value) };
+            (result == kResultOk).then(|| strings::read_utf16(&value))
+        };
+        for (id, quiet, loud) in [
+            (c"Name", Some("Quiet"), Some("Loud")),
+            (c"PlugInName", Some("Presetted"), Some("Presetted")),
+            (c"PlugInCategory", Some("Fx"), Some("Fx")),
+            (c"MediaAuthor", None, Some("Ann")),
+            (c"MediaComment", None, Some(&LONG[..62 + 32 * 4])),
+            (c"MusicalInstrument", None, Some("Bass|E. Bass")),
+            (c"MusicalStyle", None, Some("Jazz")),
+            (c"MusicalCharacter", None, Some("Dry|Soft")),
+            (c"FileName", None, None),
+        ] {
+            for (index, expected) in [(0, quiet), (1, loud)] {
+                let told = asked(LIST_ID, index, id.as_ptr());
+                assert_eq!(told.as_deref(), expected, "{id:?} of {index}");
+            }
+        }
+        for (list, index, id) in [
+            (LIST_ID + 1, 0, c"Name".as_ptr()),
+            (LIST_ID, 2, c"Name".as_ptr()),
+            (LIST_ID, -1, c"Name".as_ptr()),
+            (LIST_ID, 0, ptr::null()),
+        ] {
+            assert_eq!(asked(list, index, id), None, "list {list}, program {index}");
+        }
+        // SAFETY: the component is alive, and the id nul-terminated.
+        let result =
+            unsafe { component.getProgramInfo(LIST_ID, 0, c"Name".as_ptr(), ptr::null_mut()) };
+        assert_eq!(result, kResultFalse);
     }
 
     #[test]
