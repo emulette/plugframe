@@ -195,11 +195,13 @@ const uint32_t PF_KIND_MIDI_EFFECT = 3;
 /// An instrument that takes no notes and MIDI, as an AU that is a generator is built for.
 const uint32_t PF_KIND_GENERATOR = 4;
 
-/// What plugframe_shape gives: the plugin has a main audio input, an audio output, takes notes and MIDI, and sends them.
+/// What plugframe_shape gives: the plugin has a main audio input, an audio output, takes notes and MIDI, sends them,
+/// and reads MPE.
 const uint32_t PF_SHAPE_INPUT = 1;
 const uint32_t PF_SHAPE_OUTPUT = 2;
 const uint32_t PF_SHAPE_MIDI_INPUT = 4;
 const uint32_t PF_SHAPE_MIDI_OUTPUT = 8;
+const uint32_t PF_SHAPE_MPE = 16;
 
 /// Each speaker layout, by its number, its channels in plugframe's order: mono (M), stereo (L R), LCR (L R C), quad (L
 /// R Ls Rs), 5.0 (L R C Ls Rs), 5.1 (L R C LFE Ls Rs), 7.0 (L R C Ls Rs Lss Rss), 7.1 (L R C LFE Ls Rs Lss Rss), 5.1.2

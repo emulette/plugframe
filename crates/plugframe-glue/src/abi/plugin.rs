@@ -57,14 +57,17 @@ pub const PF_SHAPE_OUTPUT: u32 = 2;
 pub const PF_SHAPE_MIDI_INPUT: u32 = 4;
 /// It sends notes and MIDI.
 pub const PF_SHAPE_MIDI_OUTPUT: u32 = 8;
+/// It reads MPE.
+pub const PF_SHAPE_MPE: u32 = 16;
 
-/// `shape` as `PF_SHAPE_*` bits.
-pub(crate) fn shape_bits(shape: Shape) -> u32 {
+/// `shape`, of a plugin that reads MPE or not (`mpe`), as `PF_SHAPE_*` bits.
+pub(crate) fn shape_bits(shape: Shape, mpe: bool) -> u32 {
     [
         (shape.input, PF_SHAPE_INPUT),
         (shape.output, PF_SHAPE_OUTPUT),
         (shape.midi_input, PF_SHAPE_MIDI_INPUT),
         (shape.midi_output, PF_SHAPE_MIDI_OUTPUT),
+        (mpe, PF_SHAPE_MPE),
     ]
     .into_iter()
     .filter(|&(has, _)| has)
@@ -2901,6 +2904,7 @@ pub(crate) mod tests {
         const PARAMETERS: &'static [Parameter] = &[];
         const BUSES: &'static [Buses] = &[Buses::instrument(plugframe::Layout::Stereo)];
         const MIDI_INPUT: bool = true;
+        const MPE: bool = true;
         type Processor = Sounding;
 
         fn new() -> Self {
@@ -3013,7 +3017,7 @@ pub(crate) mod tests {
         assert_eq!(crate::shape::<Delayed>(), PF_SHAPE_INPUT | PF_SHAPE_OUTPUT);
         assert_eq!(
             crate::shape::<Played>(),
-            PF_SHAPE_OUTPUT | PF_SHAPE_MIDI_INPUT
+            PF_SHAPE_OUTPUT | PF_SHAPE_MIDI_INPUT | PF_SHAPE_MPE
         );
         assert_eq!(
             crate::shape::<Echoing>(),

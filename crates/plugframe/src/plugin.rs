@@ -132,6 +132,14 @@ pub enum StateKind {
 /// An error a plugin gives when it cannot do what the host asks.
 pub type PluginError = Box<dyn Error + Send + Sync>;
 
+/// Checks what a plugin declares of its notes as it builds: one that reads MPE (`mpe`) takes notes and MIDI
+/// (`midi_input`).
+pub(crate) const fn check_notes(midi_input: bool, mpe: bool) {
+    if mpe && !midi_input {
+        panic!("a plugin reads MPE (MPE) without taking notes and MIDI: set MIDI_INPUT too");
+    }
+}
+
 /// An audio plugin: by default an effect with a main input and output of the same layout, one of those it takes
 /// (`LAYOUTS`), and a key input if it asks for one (`SIDECHAIN`).
 ///
@@ -279,6 +287,11 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// An AU host may map messages to the plugin's parameters, as its MIDI Learn, which then change as by automation; the
     /// processor gets the messages too.
     const MIDI_INPUT: bool = false;
+    /// Whether the plugin reads MPE, with `mpe::Mpe` or by itself: a CLAP host is told its note port takes the dialect
+    /// (`CLAP_NOTE_DIALECT_MIDI_MPE`) beside its notes and MIDI, which stay as they are, and an AU host that it
+    /// supports MPE (`kAudioUnitProperty_SupportsMPE`). VST3 hosts turn MPE into note expressions by themselves; AAX
+    /// hosts are told nothing. Not by default. A plugin that sets it without `MIDI_INPUT` does not build.
+    const MPE: bool = false;
     /// The note expressions a VST3 host lists for the plugin's notes, in this order; an empty list for none. The other
     /// formats' hosts do not ask. The seven plugframe names by default.
     ///
@@ -633,4 +646,22 @@ pub trait Processor: Send + 'static {
     /// happens as the render's first window is asked for, so the host's progress stands still for it. Nothing by
     /// default.
     fn scan_clip(&mut self, _channels: &[&[f32]], _key: Option<&[&[f32]]>) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plugin_that_takes_notes_may_read_mpe() {
+        check_notes(false, false);
+        check_notes(true, false);
+        check_notes(true, true);
+    }
+
+    #[test]
+    #[should_panic(expected = "set MIDI_INPUT too")]
+    fn mpe_without_notes_is_refused() {
+        check_notes(false, true);
+    }
 }

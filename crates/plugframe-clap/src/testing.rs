@@ -301,6 +301,7 @@ shaped! {
     Arpeggiator,
     const BUSES: &'static [Buses] = &[Buses::NONE];
     const MIDI_INPUT: bool = true;
+    const MPE: bool = true;
     const MIDI_OUTPUT: bool = true;
 }
 

@@ -34,6 +34,8 @@ const ADD_MAPPING: u32 = 42;
 const REMOVE_MAPPING: u32 = 43;
 /// AudioToolbox's `kAudioUnitProperty_HotMapParameterMIDIMapping`.
 const HOT_MAP: u32 = 44;
+/// AudioToolbox's `kAudioUnitProperty_SupportsMPE`.
+const SUPPORTS_MPE: u32 = 58;
 /// AudioToolbox's `kMusicDeviceProperty_SupportsStartStopNote`.
 const SUPPORTS_START_STOP_NOTE: u32 = 1014;
 /// AudioToolbox's `kAudioUnitErr_InvalidProperty`.
@@ -44,7 +46,9 @@ const INVALID_PROPERTY_VALUE: OsStatus = -10851;
 const INVALID_PARAMETER_VALUE: OsStatus = -66743;
 /// AudioToolbox's `kAudioUnitErr_CannotDoInCurrentContext`.
 const CANNOT_DO_IN_CURRENT_CONTEXT: OsStatus = -10863;
+const NOTE_ON: u32 = 0x90;
 const CONTROL_CHANGE: u32 = 0xB0;
+const PITCH_BEND: u32 = 0xE0;
 
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
@@ -185,17 +189,7 @@ fn a_changed_state_is_told_as_the_class_info_and_the_present_preset_changing(com
         assert_eq!(status, 0, "the AU takes the property listener");
     }
     // The quiet controller, turned on, changes the state and tells the host so.
-    // SAFETY: the unit is alive.
-    let status = unsafe {
-        MusicDeviceMIDIEvent(
-            unit.raw(),
-            CONTROL_CHANGE,
-            u32::from(QUIET_CONTROLLER),
-            127,
-            0,
-        )
-    };
-    assert_eq!(status, 0, "the AU takes the MIDI event");
+    send(&unit, CONTROL_CHANGE, u32::from(QUIET_CONTROLLER), 127);
     assert_eq!(unit.render(), 0, "the AU renders");
     let told = run_main_until(|| {
         let told = TOLD.lock().map(|told| told.clone()).unwrap_or_default();
@@ -203,6 +197,13 @@ fn a_changed_state_is_told_as_the_class_info_and_the_present_preset_changing(com
     })
     .unwrap_or_else(|| TOLD.lock().map(|told| told.clone()).unwrap_or_default());
     assert_eq!(told, [CLASS_INFO, PRESENT_PRESET]);
+}
+
+/// Sends `unit` a MIDI message for its next block's first frame.
+fn send(unit: &Unit, status: u32, data1: u32, data2: u32) {
+    // SAFETY: the unit is alive.
+    let status = unsafe { MusicDeviceMIDIEvent(unit.raw(), status, data1, data2, 0) };
+    assert_eq!(status, 0, "the AU takes the MIDI event");
 }
 
 fn set<T: Value>(unit: &Unit, param: Param<T>, plain: f32) {
@@ -270,22 +271,42 @@ fn notes_the_host_starts_play_at_their_pitches_and_end_by_ids_of_their_own(compo
     );
 }
 
-fn an_instrument_says_it_supports_the_host_s_starting_and_stopping_notes(component: Component) {
+fn two_members_notes_bend_apart_in_the_zone_the_host_s_message_sets(component: Component) {
     let unit = Unit::new(component);
-    let mut supported = 0u32;
-    let mut size = size_of::<u32>() as u32;
-    // SAFETY: the unit is alive; the property is a `UInt32`, of the size given.
-    let status = unsafe {
-        AudioUnitGetProperty(
-            unit.raw(),
-            SUPPORTS_START_STOP_NOTE,
-            GLOBAL_SCOPE,
-            0,
-            (&raw mut supported).cast(),
-            &raw mut size,
-        )
-    };
-    assert_eq!((status, supported), (0, 1));
+    set(&unit, SHAPE, SHAPE_LEVEL as f32);
+    set(&unit, GAIN, 0.0);
+    // MPE's configuration message, 15 members on the lower zone's manager channel.
+    for (controller, value) in [(101, 0), (100, 6), (6, 15)] {
+        send(&unit, CONTROL_CHANGE, controller, value);
+    }
+    // A quarter down ahead of its note, 12 of 48 semitones, and half down as its note plays.
+    send(&unit, PITCH_BEND | 1, 0, 0x30);
+    send(&unit, NOTE_ON | 1, 60, 127);
+    send(&unit, NOTE_ON | 2, 60, 127);
+    send(&unit, PITCH_BEND | 2, 0, 0x20);
+    assert_plays(&unit, &[(48.0, 127.0), (36.0, 127.0)]);
+}
+
+fn an_instrument_says_it_supports_mpe_and_the_host_s_starting_and_stopping_notes(
+    component: Component,
+) {
+    let unit = Unit::new(component);
+    for property in [SUPPORTS_MPE, SUPPORTS_START_STOP_NOTE] {
+        let mut supported = 0u32;
+        let mut size = size_of::<u32>() as u32;
+        // SAFETY: the unit is alive; the property is a `UInt32`, of the size given.
+        let status = unsafe {
+            AudioUnitGetProperty(
+                unit.raw(),
+                property,
+                GLOBAL_SCOPE,
+                0,
+                (&raw mut supported).cast(),
+                &raw mut size,
+            )
+        };
+        assert_eq!((status, supported), (0, 1), "{property}");
+    }
 }
 
 /// The mapping of `param` to messages of `status` and `data1`.
@@ -550,8 +571,12 @@ const TESTS: &[Test] = &[
         a_project_s_class_info_brings_its_mappings_and_a_preset_s_leaves_the_unit_s,
     ),
     (
-        "an_instrument_says_it_supports_the_host_s_starting_and_stopping_notes",
-        an_instrument_says_it_supports_the_host_s_starting_and_stopping_notes,
+        "an_instrument_says_it_supports_mpe_and_the_host_s_starting_and_stopping_notes",
+        an_instrument_says_it_supports_mpe_and_the_host_s_starting_and_stopping_notes,
+    ),
+    (
+        "two_members_notes_bend_apart_in_the_zone_the_host_s_message_sets",
+        two_members_notes_bend_apart_in_the_zone_the_host_s_message_sets,
     ),
     (
         "notes_the_host_starts_play_at_their_pitches_and_end_by_ids_of_their_own",

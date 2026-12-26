@@ -985,6 +985,12 @@ public:
 					outDataSize = sizeof(AUParameterMIDIMapping);
 					outWritable = true;
 					return noErr;
+				case kAudioUnitProperty_SupportsMPE:
+					if ((plugframe_shape() & PF_SHAPE_MPE) == 0)
+						return kAudioUnitErr_InvalidProperty;
+					outDataSize = sizeof(UInt32);
+					outWritable = false;
+					return noErr;
 				default: break;
 			}
 		}
@@ -1173,6 +1179,14 @@ public:
 					if (!plugframe_au_learned_midi_mapping(mPlugin, static_cast<PfMidiMapping*>(outData)))
 						return kAudioUnitErr_InvalidPropertyValue;
 					return noErr;
+				case kAudioUnitProperty_SupportsMPE:
+				{
+					if ((plugframe_shape() & PF_SHAPE_MPE) == 0)
+						return kAudioUnitErr_InvalidProperty;
+					const UInt32 supported = 1;
+					std::memcpy(outData, &supported, sizeof(supported));
+					return noErr;
+				}
 				default: break;
 			}
 		}

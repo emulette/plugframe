@@ -5,7 +5,8 @@ bundle tests, not to learn from. It plays up to eight notes at once, a new note 
 Shape plays each note as a sine at the note's pitch, or as a level that tells a test which notes play: the note's
 velocity times `(key + tuning + 1) / 128`. Each note's volume and tuning expressions shape it, and its Gain all of it,
 from the frame each comes at. A VST3 host lists the two and the probe's own, Note Gain, which is linked to Gain and sets
-the note's own in its place. It takes a key, mono or stereo, which its Key set to Listen adds to the output. Its state
+the note's own in its place. It reads MPE, in a zone the host's configuration message sets, or its MPE turned on: a
+lower zone of 15 members. It takes a key, mono or stereo, which its Key set to Listen adds to the output. Its state
 holds a level that multiplies the output. Its factory preset Soft plays levels at -18 dB and halves the level through
 the bytes it keeps beside its values. The probe refuses a state saved while its Mark is on, before a parameter is set;
 Mark is not automatable. Two MIDI controllers stand for what changes an instrument outside its editor, each turned on by
@@ -63,7 +64,8 @@ Note Gain reads in dB, as Gain does, and changes its note alone.
 Cubase (VST3): with a chord track of C and C/E and a scale of C major on it, the log gives the chords as root 0 with
 notes 0x091, the second with bass 4, and the scale as root 0 with notes 0xab5, as the playhead passes each.
 
-Logic Pro (AU): an instrument in the track's instrument slot; the Side Chain menu routes the key.
+Logic Pro (AU): an instrument in the track's instrument slot; the Side Chain menu routes the key. With the track's MIDI
+Mono Mode on, its pitch range at 48, the probe's MPE on and an MPE controller, two notes held bend each on its own.
 
 An AU host with a MIDI Learn that asks the unit (`kAudioUnitProperty_HotMapParameterMIDIMapping`): learn a controller
 for the Gain. Turned, it moves the Gain in the host's view and in the sound, still does once the project is saved and
@@ -73,7 +75,7 @@ REAPER (CLAP): an all-notes-off (the panic button) and a choke end the notes hel
 once every note has ended.
 
 Bitwig Studio (CLAP): a note's pitch expression from the note editor bends that note alone; a note off of its id alone
-ends it.
+ends it. With an MPE controller and the probe's MPE on, two notes held bend each on its own.
 
 Only these hosts check the all-notes-off, the choke, the note off of an id alone and the sleep; only an AU host checks
 the AU's Bypass and that it refuses Mark's state.

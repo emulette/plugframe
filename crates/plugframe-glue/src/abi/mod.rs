@@ -29,7 +29,7 @@ pub use parameters::{
 pub(crate) use plugin::shape_bits;
 pub use plugin::{
     PF_KIND_EFFECT, PF_KIND_INSTRUMENT, PF_KIND_MIDI_CONTROLLED_EFFECT, PF_KIND_MIDI_EFFECT,
-    PF_SHAPE_INPUT, PF_SHAPE_MIDI_INPUT, PF_SHAPE_MIDI_OUTPUT, PF_SHAPE_OUTPUT, PfBytes, PfEdits,
-    PfMidiSender, PfPacketSender, PfPlugin, PfTransport, new,
+    PF_SHAPE_INPUT, PF_SHAPE_MIDI_INPUT, PF_SHAPE_MIDI_OUTPUT, PF_SHAPE_MPE, PF_SHAPE_OUTPUT,
+    PfBytes, PfEdits, PfMidiSender, PfPacketSender, PfPlugin, PfTransport, new,
 };
 pub use render::PfClipReader;

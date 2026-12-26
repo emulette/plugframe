@@ -2,7 +2,7 @@
 
 use plugframe::{Param, Parameter, Plugin};
 use plugframe_probe_instrument::{
-    GAIN, KEY, KEY_LISTEN, MARK, NOTE_GAIN, ProbeInstrument, QUIET_CONTROLLER, QUIET_LEVEL,
+    GAIN, KEY, KEY_LISTEN, MARK, MPE, NOTE_GAIN, ProbeInstrument, QUIET_CONTROLLER, QUIET_LEVEL,
     REMOTE_CONTROLLER, REMOTE_GAIN, SHAPE, SHAPE_LEVEL, SOFT_LEVEL,
 };
 
@@ -201,15 +201,12 @@ pub fn a_note_s_own_gain_takes_the_place_of_the_parameter_s(format: Format) {
 }
 
 pub fn mpe_s_bend_tunes_the_notes_of_its_channel_alone(format: Format) {
-    if !matches!(format, Format::Vst3) {
-        plugframe_test_host::skip(
-            "plughost turns MPE into note expressions for VST3 alone, by the plugin's physical mapping; a CLAP or AU instrument takes MPE as MIDI",
-        );
-    }
     let mut plugin = instrument(format);
+    // VST3's note expressions, by the plugin's physical mapping; MIDI to the CLAP and the AU, whose zone this sets.
     plugin.set_mpe(true);
-    // 12 semitones of the member channels' 48, up from the centre of 14 bits.
-    let bend: u16 = 8192 + 8192 / 4;
+    plugin.set(parameter(MPE).numeric_id(), 1.0);
+    // 12 semitones of the member channels' 48, down from the centre of 14 bits.
+    let bend: u16 = 8192 - 8192 / 4;
     let played = events(&[
         Event::midi(0, [0xE1, (bend & 0x7F) as u8, (bend >> 7) as u8]),
         Event::note_on(0, 1, 60, 127),
@@ -220,7 +217,7 @@ pub fn mpe_s_bend_tunes_the_notes_of_its_channel_alone(format: Format) {
     let output = plugin.play_with(Play::new(LENGTH).events(&played)).channels;
     // The note of the bent channel a tuning of its own, the other's none.
     assert_levels(&output, |frame| match frame {
-        0..300 => level(72) + level(60),
+        0..300 => level(48) + level(60),
         _ => 0.0,
     });
 }

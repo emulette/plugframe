@@ -13,8 +13,10 @@
 //! A plugin is an audio effect by default. One that lists its pairs of main input and output layouts (`Plugin::BUSES`)
 //! and takes or sends notes and MIDI (`Plugin::MIDI_INPUT`, `Plugin::MIDI_OUTPUT`) is an instrument, without an audio
 //! input, an effect controlled by MIDI, or a MIDI effect, without audio: its processor gets the host's events in each
-//! block (`Block::events`) and sends its own (`Block::send`), without allocating. Bypassed, an instrument is silent, a
-//! MIDI effect passes the host's events on delayed by the latency, and the notes the plugin left playing end.
+//! block (`Block::events`) and sends its own (`Block::send`), without allocating; [`mpe`] reads MPE from the MIDI of
+//! hosts that do not turn it into note expressions, and [`rpn`] the parameter numbers controllers set. Bypassed, an
+//! instrument is silent, a MIDI effect passes the host's events on delayed by the latency, and the notes the plugin
+//! left playing end.
 
 #![warn(missing_docs)]
 #![warn(unreachable_pub)]
@@ -37,6 +39,7 @@ mod layout;
 pub mod logging;
 mod meter;
 mod midi2;
+pub mod mpe;
 mod note_expressions;
 mod notifier;
 mod on_stack;

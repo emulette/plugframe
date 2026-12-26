@@ -3,7 +3,8 @@
 //! Shape plays each note as a sine at the note's pitch, or as a level that tells a test which notes play: the note's
 //! velocity times its pitch's fraction `(key + tuning + 1) / 128`. Each note's volume and tuning expressions shape it,
 //! and its Gain all of it, from the frame a change comes at; a VST3 host lists the two and the probe's own, Note Gain,
-//! a note's own value of Gain. It takes a key, which its Key set to Listen adds to the
+//! a note's own value of Gain. It reads MPE, in a zone the host's configuration message sets or its MPE turned on, a
+//! lower one of 15 members. It takes a key, which its Key set to Listen adds to the
 //! output, a mono key to every channel. Its state holds a level, which multiplies the output: the factory preset Soft
 //! halves it, through the bytes the preset keeps beside its values. A state saved while Mark is on is marked: the
 //! plugin refuses to take it back, before any of its parameters is set.
@@ -25,6 +26,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use plugframe::mpe::{Mpe, Zone};
 use plugframe::{
     Automation, Block, Buses, Chord, Event, Expression, HostNotifier, Layout, Message, Note,
     NoteExpressionLane, Notice, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
@@ -33,7 +35,7 @@ use plugframe::{
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
 
-const PARAMETERS: [Parameter; 4] = [
+const PARAMETERS: [Parameter; 5] = [
     Parameter::new("shape", "Shape", Range::Choice(&["Sine", "Level"]), 0.0),
     Parameter::new(
         "gain",
@@ -49,6 +51,7 @@ const PARAMETERS: [Parameter; 4] = [
     Parameter::new("mark", "Mark", Range::Toggle, 0.0)
         .with_automation(Automation::NotAutomatable)
         .excluded_from_presets(),
+    Parameter::new("mpe", "MPE", Range::Toggle, 0.0).with_automation(Automation::NotAutomatable),
 ];
 /// Shape's choice: `SHAPE_SINE`, or `SHAPE_LEVEL`, a level that tells which notes play.
 pub const SHAPE: Param<usize> = Param::new(&PARAMETERS, 0);
@@ -61,6 +64,8 @@ pub const KEY: Param<usize> = Param::new(&PARAMETERS, 2);
 pub const KEY_LISTEN: usize = 1;
 /// While on, a project's state is saved marked, and the plugin refuses to take it back.
 pub const MARK: Param<bool> = Param::new(&PARAMETERS, 3);
+/// Turned on, sets MPE's lower zone to 15 members; turned off, to none.
+pub const MPE: Param<bool> = Param::new(&PARAMETERS, 4);
 /// The controller, MIDI's undefined 85, that, turned on, sets the Gain to `REMOTE_GAIN` as an edit from outside the
 /// editor.
 pub const REMOTE_CONTROLLER: u8 = 85;
@@ -234,6 +239,7 @@ impl Plugin for ProbeInstrument {
     ];
     const SIDECHAIN: bool = true;
     const MIDI_INPUT: bool = true;
+    const MPE: bool = true;
     const NOTE_EXPRESSIONS: &'static [NoteExpressionLane] = &[
         NoteExpressionLane::new(Expression::Volume),
         NoteExpressionLane::new(Expression::Tuning),
@@ -282,17 +288,21 @@ impl Plugin for ProbeInstrument {
             },
         )?;
         Ok(InstrumentProcessor {
-            sample_rate: setup.sample_rate,
-            voices: [None; VOICES],
-            started: 0,
-            level: Arc::clone(&self.level),
+            mpe: Mpe::new(),
+            zone: false,
+            playing: Playing {
+                sample_rate: setup.sample_rate,
+                voices: [None; VOICES],
+                started: 0,
+                level: Arc::clone(&self.level),
+                edits: self.edits.get().cloned().unwrap_or_default(),
+                notifier: self.notifier.get().cloned().unwrap_or_default(),
+                remote: false,
+                quiet: false,
+                last_note,
+                harmony,
+            },
             marked: Arc::clone(&self.marked),
-            edits: self.edits.get().cloned().unwrap_or_default(),
-            notifier: self.notifier.get().cloned().unwrap_or_default(),
-            remote: false,
-            quiet: false,
-            last_note,
-            harmony,
             _worker: worker,
         })
     }
@@ -365,12 +375,22 @@ impl Voice {
 
 /// The voices, sounding from the frame of each event. It allocates nothing as it processes.
 pub struct InstrumentProcessor {
+    mpe: Mpe,
+    /// Whether MPE is on, as the processor last saw it.
+    zone: bool,
+    playing: Playing,
+    marked: Arc<AtomicU32>,
+    /// Logs the last note, scale and chord, until the processor is dropped.
+    _worker: Worker,
+}
+
+/// The voices, and what the messages change beside them.
+struct Playing {
     sample_rate: f64,
     voices: [Option<Voice>; VOICES],
     /// How many notes it started.
     started: u64,
     level: Arc<AtomicU32>,
-    marked: Arc<AtomicU32>,
     edits: ParameterEdits,
     notifier: HostNotifier,
     /// Whether the remote controller is on, as the processor last saw it.
@@ -379,11 +399,9 @@ pub struct InstrumentProcessor {
     quiet: bool,
     last_note: Arc<LastNote>,
     harmony: Arc<LastHarmony>,
-    /// Logs the last note, scale and chord, until the processor is dropped.
-    _worker: Worker,
 }
 
-impl InstrumentProcessor {
+impl Playing {
     fn start(&mut self, note: Note, live: bool) {
         let place = self
             .voices
@@ -416,9 +434,10 @@ impl InstrumentProcessor {
         }
     }
 
-    fn take(&mut self, event: Event<'_>) {
-        match event.message {
-            Message::NoteOn(note) => self.start(note, event.live),
+    /// Takes a message, played live or not.
+    fn take(&mut self, message: Message<'_>, live: bool) {
+        match message {
+            Message::NoteOn(note) => self.start(note, live),
             Message::NoteOff(note) => self.end(&note),
             Message::Expression(expression) => {
                 for voice in self.voices.iter_mut().flatten() {
@@ -485,8 +504,21 @@ impl InstrumentProcessor {
     }
 }
 
+impl InstrumentProcessor {
+    fn take(&mut self, event: Event<'_>) {
+        self.mpe.read(event.message, |message| {
+            self.playing.take(message, event.live);
+        });
+    }
+}
+
 impl Processor for InstrumentProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
+        let zone = block.value(MPE);
+        if zone != self.zone {
+            self.zone = zone;
+            self.mpe.set_zone(Zone::Lower, if zone { 15 } else { 0 });
+        }
         self.marked
             .store(u32::from(block.value(MARK)), Ordering::Relaxed);
         let gain = units::db_to_gain(block.value(GAIN)) as f32;
@@ -504,8 +536,8 @@ impl Processor for InstrumentProcessor {
                 self.take(event);
             }
             // The quiet controller changes the level at its frame.
-            let sample =
-                f32::from_bits(self.level.load(Ordering::Relaxed)) * self.next(level, gain);
+            let sample = f32::from_bits(self.playing.level.load(Ordering::Relaxed))
+                * self.playing.next(level, gain);
             for (index, channel) in channels.iter_mut().enumerate() {
                 let keyed = key
                     .get(index.min(key.len().saturating_sub(1)))
@@ -520,7 +552,8 @@ impl Processor for InstrumentProcessor {
 
     /// Ends every note.
     fn reset(&mut self) {
-        self.voices = [None; VOICES];
+        self.playing.voices = [None; VOICES];
+        self.mpe.reset();
     }
 }
 

@@ -2,10 +2,11 @@
 //! them, and the voices a plugin tells the host of.
 //!
 //! A plugin that takes notes has a note input, which takes CLAP's note events, its preferred dialect, and MIDI 1.0's
-//! and 2.0's; one that sends them has a note output, which gives notes and their expressions as CLAP's note events, and
-//! what only MIDI says, a controller, a channel's pressure, a pitch bend and a program change, as MIDI 2.0's events to
-//! a host that says it takes them and as MIDI 1.0's to another, with system exclusive data as an event of its own.
-//! Neither takes MIDI's system messages beside system exclusive data, which the transport stands for.
+//! and 2.0's, with MPE for a plugin that reads it (`Plugin::MPE`); one that sends them has a note output, which gives
+//! notes and their expressions as CLAP's note events, and what only MIDI says, a controller, a channel's pressure, a
+//! pitch bend and a program change, as MIDI 2.0's events to a host that says it takes them and as MIDI 1.0's to
+//! another, with system exclusive data as an event of its own. Neither takes MIDI's system messages beside system
+//! exclusive data, which the transport stands for.
 //!
 //! A note off that names no key or no channel, as a host's "all notes off" does, or a note by its id alone, reaches the
 //! processor as a note off for each note it holds that the event names; the crate's documentation says what a choke
@@ -39,10 +40,11 @@ const DIALECTS: NoteDialects = NoteDialects::CLAP
     .union(NoteDialects::MIDI)
     .union(NoteDialects::MIDI2);
 
-/// The note input, or output, at `index`, for a plugin that takes notes, `input`, and that sends them, `output`; `None`
-/// where there is none.
+/// The note input, or output, at `index`, for a plugin that takes notes, `input`, MPE among them, `mpe`, and that sends
+/// them, `output`; `None` where there is none.
 fn note_port(
     input: bool,
+    mpe: bool,
     output: bool,
     is_input: bool,
     index: u32,
@@ -51,7 +53,11 @@ fn note_port(
     (has && index == u32::from(NOTE_PORT)).then_some(NotePortInfo {
         id: NOTE_PORT_ID,
         name: if is_input { b"MIDI In" } else { b"MIDI Out" },
-        supported_dialects: DIALECTS,
+        supported_dialects: if is_input && mpe {
+            DIALECTS.union(NoteDialects::MIDI_MPE)
+        } else {
+            DIALECTS
+        },
         preferred_dialect: Some(NoteDialect::Clap),
     })
 }
@@ -66,7 +72,7 @@ impl<P: ClapPlugin> PluginNotePortsImpl for MainThread<'_, P> {
     }
 
     fn get(&self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
-        if let Some(info) = note_port(P::MIDI_INPUT, P::MIDI_OUTPUT, is_input, index) {
+        if let Some(info) = note_port(P::MIDI_INPUT, P::MPE, P::MIDI_OUTPUT, is_input, index) {
             writer.set(&info);
         }
     }
@@ -997,12 +1003,13 @@ mod tests {
             let ports = |is_input| -> Vec<&'static [u8]> {
                 (0..PluginNotePortsImpl::count(main_thread, is_input))
                     .map(|index| {
-                        let port = note_port(P::MIDI_INPUT, P::MIDI_OUTPUT, is_input, index)
-                            .expect("the test panics");
-                        assert_eq!(
-                            port.supported_dialects,
-                            NoteDialects::CLAP | NoteDialects::MIDI | NoteDialects::MIDI2
-                        );
+                        let port =
+                            note_port(P::MIDI_INPUT, P::MPE, P::MIDI_OUTPUT, is_input, index)
+                                .expect("the test panics");
+                        let mut dialects =
+                            NoteDialects::CLAP | NoteDialects::MIDI | NoteDialects::MIDI2;
+                        dialects.set(NoteDialects::MIDI_MPE, is_input && P::MPE);
+                        assert_eq!(port.supported_dialects, dialects);
                         assert_eq!(port.preferred_dialect, Some(NoteDialect::Clap));
                         port.name
                     })
@@ -1023,7 +1030,7 @@ mod tests {
             note_ports::<Arpeggiator>(),
             (midi_in, vec![&b"MIDI Out"[..]])
         );
-        assert!(note_port(true, false, true, 1).is_none());
+        assert!(note_port(true, true, false, true, 1).is_none());
         with_main_thread::<Synth, _>(|main_thread| {
             let voices = PluginVoiceInfoImpl::get(main_thread).expect("the test panics");
             assert_eq!(
