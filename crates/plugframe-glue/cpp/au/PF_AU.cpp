@@ -574,7 +574,8 @@ public:
 	}
 
 	/// The SDK takes any layout of as many channels for an element that takes one by its descriptions: of those whose tag
-	/// the element does not offer, it takes the ones whose labels are a layout's of its own.
+	/// the element does not offer, it takes the ones whose labels are a layout's of its own. auval has such an element of
+	/// two channels take a binaural layout, whose labels are stereo's too.
 	OSStatus SetAudioChannelLayout(AudioUnitScope scope, AudioUnitElement element,
 	                               const AudioChannelLayout* inLayout) override
 	{

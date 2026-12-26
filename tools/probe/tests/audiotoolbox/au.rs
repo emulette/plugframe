@@ -865,6 +865,16 @@ fn a_layout_without_a_tag_is_the_one_whose_speakers_the_host_describes(component
     }
 }
 
+fn a_binaural_signal_is_stereo(component: Component) {
+    const BINAURAL: u32 = 106 << 16 | 2;
+    let unit = of_channels(component, 2, &MAIN);
+    for (scope, element) in MAIN {
+        let status = set(&unit, CHANNEL_LAYOUT, scope, element, &[BINAURAL, 0, 0]);
+        assert_eq!(status, 0, "the AU takes the layout");
+    }
+    assert_eq!(initialized_layouts(&unit).0, Some(Layout::Stereo));
+}
+
 fn channels_alone_are_the_first_layout_of_as_many_the_plugin_lists(component: Component) {
     let first = |channels| {
         let mut layouts = Probe::LAYOUTS.iter().copied();
@@ -1060,6 +1070,7 @@ const TESTS: &[Test] = &[
         "a_layout_without_a_tag_is_the_one_whose_speakers_the_host_describes",
         a_layout_without_a_tag_is_the_one_whose_speakers_the_host_describes,
     ),
+    ("a_binaural_signal_is_stereo", a_binaural_signal_is_stereo),
     (
         "channels_alone_are_the_first_layout_of_as_many_the_plugin_lists",
         channels_alone_are_the_first_layout_of_as_many_the_plugin_lists,
