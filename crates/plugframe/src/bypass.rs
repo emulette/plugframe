@@ -61,6 +61,47 @@ const POSITION_SLACK: u64 = 1;
 const CHANNELS: usize = 16;
 const KEYS: usize = 128;
 
+/// How many notes play of each key, of each channel: more than one where a plugin plays a key again before it ends,
+/// each note with an id of its own.
+#[derive(Clone, Copy)]
+struct Playing([[u16; KEYS]; CHANNELS]);
+
+impl Playing {
+    const NONE: Self = Self([[0; KEYS]; CHANNELS]);
+
+    /// Whether no note plays.
+    fn is_empty(&self) -> bool {
+        self.0.as_flattened().iter().all(|&count| count == 0)
+    }
+
+    /// How many notes of `note`'s key play on its channel; `None` out of MIDI's range.
+    fn of(&mut self, note: Note) -> Option<&mut u16> {
+        self.0
+            .get_mut(usize::from(note.channel))?
+            .get_mut(usize::from(note.key))
+    }
+
+    /// Notes that `note` starts.
+    fn start(&mut self, note: Note) {
+        if let Some(count) = self.of(note) {
+            *count = count.saturating_add(1);
+        }
+    }
+
+    /// Notes that what `note` names ends, one note with an id and every note of its key without; whether one played.
+    fn end(&mut self, note: Note) -> bool {
+        let Some(count) = self.of(note) else {
+            return false;
+        };
+        let played = *count > 0;
+        *count = match note.id {
+            Some(_) => count.saturating_sub(1),
+            None => 0,
+        };
+        played
+    }
+}
+
 /// The input's bypass switches still in flight, one slot per sample of latency. The processor
 /// sees a constant output switch through each part, including across host buffer boundaries.
 #[derive(Default)]
@@ -254,8 +295,8 @@ pub struct Bypassable<T: Processor> {
     /// The host's events to pass on while bypassed, at their offsets from the next block's start, delayed by the
     /// latency, for a plugin that takes and sends them.
     pending: Option<EventBuffer>,
-    /// The notes the output left playing: a bit of each key, of each channel.
-    notes: [u128; CHANNELS],
+    /// The notes the output left playing.
+    notes: Playing,
     /// How many of `output`'s events `notes` follows.
     tracked: usize,
     /// Whether the last part processed was bypassed.
@@ -264,6 +305,45 @@ pub struct Bypassable<T: Processor> {
     release: bool,
     /// How far the block being processed got.
     progress: Progress,
+}
+
+/// Ends in `output`, at a block's first frame, each note of `playing` whose note off is in `waiting`, the events that
+/// were to pass on and now do not. A note with an id that starts and ends in `waiting` never played.
+fn end_waiting(waiting: Events<'_>, mut playing: Playing, output: &mut EventBuffer) {
+    let mut unplayed = [0u128; CHANNELS];
+    for (index, event) in waiting.iter().enumerate() {
+        match event.message {
+            Message::NoteOn(note) => {
+                if let Some(keys) = unplayed.get_mut(usize::from(note.channel))
+                    && usize::from(note.key) < KEYS
+                {
+                    *keys |= 1 << note.key;
+                }
+            }
+            Message::NoteOff(note) => {
+                let starts_here = |earlier: Event<'_>| {
+                    matches!(earlier.message, Message::NoteOn(on)
+                        if (on.id, on.channel, on.key) == (note.id, note.channel, note.key))
+                };
+                let keys = unplayed.get(usize::from(note.channel)).copied();
+                if note.id.is_some()
+                    && usize::from(note.key) < KEYS
+                    && keys.is_some_and(|keys| keys & (1 << note.key) != 0)
+                    && waiting.iter().take(index).any(starts_here)
+                {
+                    continue;
+                }
+                if playing.end(note) {
+                    let off = Note {
+                        velocity: 0.0,
+                        ..note
+                    };
+                    output.push(Event::new(0, Message::NoteOff(off)));
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Copies `given`'s channels into `buffers`, as many as both have and of as many frames as the shortest and the
@@ -421,7 +501,7 @@ impl<T: Processor> Bypassable<T> {
             events: None,
             output: None,
             pending: None,
-            notes: [0; CHANNELS],
+            notes: Playing::NONE,
             tracked: 0,
             was_bypassed: bypassed,
             release: false,
@@ -1063,8 +1143,9 @@ impl<T: Processor> Bypassable<T> {
         // A block of no frames hands on events alone, and hosts may give it without their transport: it neither
         // starts over nor moves where the last block left the transport.
         let starts_over = frames > 0 && self.starts_over(transport);
-        // The notes playing whose note off was waiting to pass on as the block starts over, which it ends at its start.
-        let mut ending = [0u128; CHANNELS];
+        if let Some(output) = &mut self.output {
+            output.clear();
+        }
         if starts_over {
             // What the delay lines hold is of audio this block does not follow on from: the bypass's output and the
             // processor's delayed input start over with the block, from silence.
@@ -1072,15 +1153,9 @@ impl<T: Processor> Bypassable<T> {
                 line.fill(0.0);
             }
             self.position = 0;
-            if let Some(pending) = &mut self.pending {
-                for event in pending.held() {
-                    if let Message::NoteOff(note) = event.message
-                        && let Some(keys) = ending.get_mut(usize::from(note.channel))
-                        && usize::from(note.key) < KEYS
-                    {
-                        *keys |= self.notes[usize::from(note.channel)] & (1 << note.key);
-                    }
-                }
+            if let (Some(pending), Some(output)) = (&mut self.pending, &mut self.output) {
+                // The notes playing whose note off was waiting to pass on end as the block starts.
+                end_waiting(pending.held(), self.notes, output);
                 pending.clear();
             }
         }
@@ -1093,15 +1168,6 @@ impl<T: Processor> Bypassable<T> {
                     .position
                     .map(|at| at.saturating_add_unsigned(frames as u64)),
             });
-        }
-        if let Some(output) = &mut self.output {
-            output.clear();
-            for (channel, keys) in ending.iter().enumerate() {
-                for key in (0..KEYS).filter(|&key| keys & (1 << key) != 0) {
-                    let note = Note::new(channel as u8, key as u8, 0.0);
-                    output.push(Event::new(0, Message::NoteOff(note)));
-                }
-            }
         }
         self.tracked = 0;
         if let Some(events) = &mut self.events {
@@ -1197,20 +1263,12 @@ impl<T: Processor> Bypassable<T> {
             return;
         };
         for event in output.window(self.tracked..output.len(), 0, usize::MAX) {
-            let (note, on) = match event.message {
-                Message::NoteOn(note) => (note, true),
-                Message::NoteOff(note) => (note, false),
-                _ => continue,
-            };
-            let (channel, key) = (usize::from(note.channel), u32::from(note.key));
-            if let Some(keys) = self.notes.get_mut(channel)
-                && (key as usize) < KEYS
-            {
-                if on {
-                    *keys |= 1 << key;
-                } else {
-                    *keys &= !(1 << key);
+            match event.message {
+                Message::NoteOn(note) => self.notes.start(note),
+                Message::NoteOff(note) => {
+                    self.notes.end(note);
                 }
+                _ => {}
             }
         }
         self.tracked = output.len();
@@ -1221,33 +1279,31 @@ impl<T: Processor> Bypassable<T> {
     pub(crate) fn take_over(&mut self, old: &mut Self) {
         self.moves = old.moves;
         old.track_notes();
-        if old.notes.iter().any(|&keys| keys != 0) {
+        if !old.notes.is_empty() {
             self.notes = old.notes;
             self.release = true;
         }
     }
 
-    /// Ends each note the output left playing, at `offset`; whether every one ended, as there was room for each.
+    /// Ends each note the output left playing, at `offset`, those of one key with one note off without an id, which is
+    /// of each of them; whether every one ended, as there was room for each.
     fn release_notes(&mut self, offset: usize) -> bool {
         self.track_notes();
         let Some(output) = &mut self.output else {
             return true;
         };
-        for (channel, keys) in self.notes.iter_mut().enumerate() {
-            if *keys == 0 {
-                continue;
-            }
-            for key in 0..KEYS {
-                if *keys & (1 << key) != 0 {
+        for (channel, keys) in self.notes.0.iter_mut().enumerate() {
+            for (key, count) in keys.iter_mut().enumerate() {
+                if *count > 0 {
                     let note = Note::new(channel as u8, key as u8, 0.0);
                     if output.push(Event::new(offset, Message::NoteOff(note))) {
-                        *keys &= !(1 << key);
+                        *count = 0;
                     }
                 }
             }
         }
         self.tracked = output.len();
-        self.notes.iter().all(|&keys| keys == 0)
+        self.notes.is_empty()
     }
 
     /// Sets the parameters as every change `change_at` holds for the next block says, at once, in the order of their
@@ -2603,6 +2659,59 @@ mod tests {
                 (3, Message::NoteOn(Note::new(0, 62, 1.0))),
             ]
         );
+    }
+
+    #[test]
+    fn of_two_notes_of_a_key_the_one_left_playing_ends_after_a_reset() {
+        let parameters = Parameters::new(&LIST);
+        let on =
+            |offset, id| Event::new(offset, Message::NoteOn(Note::new(0, 60, 1.0).with_id(id)));
+        let off = |id| Event::new(3, Message::NoteOff(Note::new(0, 60, 0.0).with_id(id)));
+        let every = (0, Message::NoteOff(Note::new(0, 60, 0.0)));
+        for (events, left) in [
+            (&[on(0, 1), on(1, 2), off(1)][..], &[every][..]),
+            (&[on(0, 1), on(1, 2)], &[every]),
+            (&[on(0, 1), on(1, 2), off(1), off(2)], &[]),
+            (&[on(0, 1), on(1, 2), note_off(3, 60)], &[]),
+        ] {
+            let mut processor = echo(0, 8, false);
+            play_events(&mut processor, &parameters, 4, events);
+            processor.reset();
+            let sent = play_events(&mut processor, &parameters, 4, &[]);
+            assert_eq!(sent, left, "after {events:?}");
+        }
+    }
+
+    #[test]
+    fn a_block_that_starts_over_bypassed_ends_of_a_key_the_note_whose_note_off_was_waiting() {
+        let parameters = Parameters::new(&LIST);
+        parameters.set_normalized(parameters.bypass_index(), 1.0);
+        let mut processor = echo(4, 8, true);
+        let at = |position| Transport {
+            playing: true,
+            position: Some(position),
+            ..Transport::default()
+        };
+        let note = |id| Note::new(0, 60, 0.0).with_id(id);
+        let on = |offset, id| Event::new(offset, Message::NoteOn(note(id)));
+        let off = |offset, id| Event::new(offset, Message::NoteOff(note(id)));
+        play_events_with(&mut processor, &parameters, 8, &[], at(-8));
+        play_events_with(
+            &mut processor,
+            &parameters,
+            8,
+            &[on(0, 1), on(1, 2), on(5, 3), off(6, 3), off(7, 2)],
+            at(0),
+        );
+        let sent = play_events_with(&mut processor, &parameters, 8, &[], at(0));
+        assert_eq!(
+            sent,
+            [(0, Message::NoteOff(note(2)))],
+            "neither the note held nor the one that never played"
+        );
+        processor.reset();
+        let sent = play_events_with(&mut processor, &parameters, 8, &[], at(8));
+        assert_eq!(sent, [(0, Message::NoteOff(Note::new(0, 60, 0.0)))]);
     }
 
     #[test]
