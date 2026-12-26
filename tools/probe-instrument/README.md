@@ -11,7 +11,9 @@ Mark is not automatable. Two MIDI controllers stand for what changes an instrume
 a change to 64 or more from less: controller 85, Remote, sets the Gain to -3 dB as an edit the host is told of, a begin,
 a value and an end, and controller 86, Quiet, sets the state's level to a quarter and tells the host the state changed.
 They are controllers, not parameters, so that a host that sets the parameters, whether it processes or not, reads the
-values it set.
+values it set. Its log, `~/Library/Logs/plugframe Probe Instrument/plugframe Probe Instrument.log` on macOS and
+in the folders [the probe's README](../probe/README.md) names elsewhere, says of the last note started whether the host
+gave it as played live.
 
 ## Building
 
@@ -37,6 +39,8 @@ Every host:
 - Key: route a track to the probe's sidechain and set Key to Listen: the track's audio plays through the probe's
   output, beside its notes.
 - Bypass: bypassed while notes are held, the probe falls silent, without a click.
+- Played live (VST3 and CLAP, which alone tell it): a note played from a keyboard is live in the probe's log, where the
+  host says so, and a clip's is not.
 - Presets: the host's preset menu lists Soft, which plays levels at -18 dB and at half the level, quieter than the
   gain alone makes it.
 - Remote: controller 85 sent to 127 from a MIDI track or a controller, the Gain moves to -3 dB, and the host records

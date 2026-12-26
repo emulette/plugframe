@@ -1123,7 +1123,7 @@ impl<T: Processor> Bypassable<T> {
         for event in events.window(indices, 0, last) {
             let delayed = Event {
                 offset: event.offset + self.latency,
-                message: event.message,
+                ..event
             };
             if !pending.push(delayed) {
                 output.count_dropped(1);
@@ -1142,7 +1142,7 @@ impl<T: Processor> Bypassable<T> {
         for event in pending.window(0..due, 0, last) {
             output.push(Event {
                 offset: event.offset.max(start),
-                message: event.message,
+                ..event
             });
         }
         pending.remove_front(due);
@@ -2277,6 +2277,38 @@ mod tests {
         processor.change_at(&parameters, bypass, 2, 1.0);
         let sent = play_events(&mut processor, &parameters, 4, &[]);
         assert_eq!(sent, [(2, Message::NoteOff(Note::new(0, 64, 0.0)))]);
+    }
+
+    #[test]
+    fn a_live_event_stays_live_through_the_processor_and_passed_on_and_an_end_of_plugframe_s_is_none()
+     {
+        let parameters = Parameters::new(&LIST);
+        let bypass = parameters.bypass_index();
+        let live = |event: Event<'static>| Event {
+            live: true,
+            ..event
+        };
+        let sysex = Event::new(3, Message::SysEx(&[0xF0, 0xF7]));
+        // A block of two parts.
+        let played = [live(note_on(5, 60)), note_on(1, 61), live(sysex)];
+        let mut processor = echo(2, 4, false);
+        let sent = |processor: &mut Bypassable<Echo>, events: &[Event<'_>]| -> Vec<(usize, bool)> {
+            play_events(processor, &parameters, 8, events);
+            let sent = processor.output_events();
+            sent.iter()
+                .map(|event| (event.offset, event.live))
+                .collect()
+        };
+        assert_eq!(
+            sent(&mut processor, &played),
+            [(1, false), (3, true), (5, true)]
+        );
+        parameters.set_normalized(bypass, 1.0);
+        assert_eq!(
+            sent(&mut processor, &played),
+            [(0, false), (0, false), (3, false), (5, true), (7, true)],
+            "the ends of the two notes left playing, then the host's events, the latency later"
+        );
     }
 
     #[test]

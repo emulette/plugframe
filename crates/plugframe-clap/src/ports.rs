@@ -270,8 +270,8 @@ pub(crate) fn layouts<P: ClapPlugin>() -> impl Iterator<Item = Layout> {
         .flatten()
 }
 
-/// Every layout but mono and stereo that a port of `P`'s may have: those of its pairs, which the key's port takes too, and
-/// its auxiliary buses'.
+/// Every layout but mono and stereo that a port of `P`'s may have: those of its pairs, which the key's port takes too,
+/// and its auxiliary buses'.
 fn port_layouts<P: ClapPlugin>() -> impl Iterator<Item = Layout> {
     let aux = P::AUX_INPUTS.iter().chain(P::AUX_OUTPUTS);
     layouts::<P>().chain(aux.map(AuxBus::layout))

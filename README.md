@@ -76,6 +76,7 @@ What the formats and hosts leave out:
   only, without AudioSuite or multi-mono. A pair whose output has fewer channels than its input, as stereo in and mono
   out, has no host bypass there: Pro Tools offers none, and a session or the editor leaves it off.
 - Audio Unit: an instrument that takes a key input takes it on its only input element.
+- Notes: only VST3 and CLAP tell whether the user plays a note live (`Event::live`).
 - Transport and track: no format tells a plugin whether its track is armed to record or monitors its input, or that the
   host plays at half speed. VST3 and Audio Unit do not tell that the host scrubs. AAX tells the track's name but no
   identifier, place or slot (`Track`); only VST3 tells those, and an AU host tells the name alone. Each format tells the

@@ -22,12 +22,21 @@ pub struct Event<'a> {
     pub offset: usize,
     /// What it is.
     pub message: Message<'a>,
+    /// Whether the user plays it now, as on a keyboard, rather than the host from its timeline. VST3 and CLAP hosts say
+    /// so of the notes and MIDI they send as events, and are told so of a plugin's; false of all else: VST3's
+    /// controllers, channel pressure and pitch bend, which come as parameter changes, everything in AU and AAX, which
+    /// have no such flag, and the note offs plugframe itself ends notes with.
+    pub live: bool,
 }
 
 impl<'a> Event<'a> {
-    /// `message` at frame `offset` of the block.
+    /// `message` at frame `offset` of the block, not played live.
     pub const fn new(offset: usize, message: Message<'a>) -> Self {
-        Self { offset, message }
+        Self {
+            offset,
+            message,
+            live: false,
+        }
     }
 }
 
@@ -103,9 +112,9 @@ pub enum Message<'a> {
 pub struct Note {
     /// The id the host gives the note, which its expressions and its end name; `None` where it gives none, as MIDI
     /// does, and the note is its key on its channel. Its number means nothing but which note it is: VST3's ids below 0
-    /// come as their bits, past `i32::MAX`. Of a note the plugin sends, it is the plugin's own choice, a host's id passed
-    /// on or another, by which it names the note in what it sends after; a VST3 host gets an id plugframe gives the note
-    /// in its place, with one or without.
+    /// come as their bits, past `i32::MAX`. Of a note the plugin sends, it is the plugin's own choice, a host's id
+    /// passed on or another, by which it names the note in what it sends after; a VST3 host gets an id plugframe gives
+    /// the note in its place, with one or without.
     pub id: Option<u32>,
     /// The channel.
     pub channel: u8,
@@ -208,6 +217,7 @@ pub(crate) struct Record {
     /// The order it was pushed in, among the buffer's.
     order: usize,
     message: Stored,
+    live: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -307,7 +317,11 @@ impl<'a> Events<'a> {
                 Message::SysEx(self.sysex.get(start..start + len).unwrap_or_default())
             }
         };
-        Event { offset, message }
+        Event {
+            offset,
+            message,
+            live: record.live,
+        }
     }
 }
 
@@ -436,6 +450,7 @@ impl EventBuffer {
             offset: event.offset,
             order: self.pushed,
             message,
+            live: event.live,
         });
         self.pushed += 1;
         true

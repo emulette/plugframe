@@ -112,12 +112,13 @@ pub struct MidiProcessor {
 }
 
 impl MidiProcessor {
-    /// Sends `message` `offset` frames after the block's first, in this block if it falls in it and later otherwise.
-    fn send(&mut self, block: &mut Block<'_, '_>, offset: usize, message: Message<'_>) {
-        if offset < block.frames() {
-            block.send(Event::new(offset, message));
+    /// Sends `event` at its offset from the block's first frame, in this block if it falls in it and later otherwise.
+    fn send(&mut self, block: &mut Block<'_, '_>, mut event: Event<'_>) {
+        if event.offset < block.frames() {
+            block.send(event);
         } else {
-            self.pending.push(Event::new(self.now + offset, message));
+            event.offset += self.now;
+            self.pending.push(event);
         }
     }
 
@@ -132,9 +133,10 @@ impl MidiProcessor {
     /// Sends the pending events due in a block of `frames` frames, in their order, and keeps the others.
     fn send_due(&mut self, block: &mut Block<'_, '_>, frames: usize) {
         let end = self.now + frames;
-        for event in self.pending.events() {
+        for mut event in self.pending.events() {
             if event.offset < end {
-                block.send(Event::new(event.offset - self.now, event.message));
+                event.offset -= self.now;
+                block.send(event);
             } else {
                 self.kept.push(event);
             }
@@ -150,8 +152,15 @@ impl Processor for MidiProcessor {
         self.send_due(block, frames);
         let transpose = block.value(TRANSPOSE);
         let echo = block.value(ECHO);
+        let delay = self.delay;
         for event in block.events() {
-            let at = event.offset + self.delay;
+            // `message`, `later` than the event it is of comes out, as live as it.
+            let out = |later: usize, message| {
+                let mut sent = event;
+                sent.offset += delay + later;
+                sent.message = message;
+                sent
+            };
             match event.message {
                 Message::NoteOn(mut note) => {
                     let Some(key) = transposed(note.key, transpose) else {
@@ -163,12 +172,12 @@ impl Processor for MidiProcessor {
                     self.started[usize::from(note.channel & 0x0F)][usize::from(note.key)] =
                         Some(Started { key, echo: echoed });
                     note.key = key;
-                    self.send(block, at, Message::NoteOn(note));
+                    self.send(block, out(0, Message::NoteOn(note)));
                     if let Some(key) = echoed {
                         note.key = key;
                         note.id = None;
                         note.velocity /= 2.0;
-                        self.send(block, at + ECHO_FRAMES, Message::NoteOn(note));
+                        self.send(block, out(ECHO_FRAMES, Message::NoteOn(note)));
                     }
                 }
                 Message::NoteOff(mut note) => {
@@ -184,11 +193,11 @@ impl Processor for MidiProcessor {
                         continue;
                     };
                     note.key = started.key;
-                    self.send(block, at, Message::NoteOff(note));
+                    self.send(block, out(0, Message::NoteOff(note)));
                     if let Some(key) = started.echo {
                         note.key = key;
                         note.id = None;
-                        self.send(block, at + ECHO_FRAMES, Message::NoteOff(note));
+                        self.send(block, out(ECHO_FRAMES, Message::NoteOff(note)));
                     }
                 }
                 Message::Expression(mut expression) => {
@@ -197,7 +206,7 @@ impl Processor for MidiProcessor {
                         continue;
                     };
                     expression.key = key;
-                    self.send(block, at, Message::Expression(expression));
+                    self.send(block, out(0, Message::Expression(expression)));
                 }
                 Message::NoteController {
                     channel,
@@ -216,9 +225,9 @@ impl Processor for MidiProcessor {
                         assignable,
                         value,
                     };
-                    self.send(block, at, message);
+                    self.send(block, out(0, message));
                 }
-                message => self.send(block, at, message),
+                message => self.send(block, out(0, message)),
             }
         }
         self.now += frames;

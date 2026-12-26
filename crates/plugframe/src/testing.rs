@@ -2269,7 +2269,7 @@ mod tests {
     fn a_midi_effect_sends_its_events_and_bypassed_passes_the_host_s_on() {
         let host = TestHost::<Transpose>::new();
         assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
-        let events = [
+        let mut events = [
             Event::new(1, Message::NoteOn(Note::new(0, 60, 1.0))),
             Event::new(2, Message::SysEx(&[0xF0, 0x7E, 0xF7])),
         ];
@@ -2290,11 +2290,16 @@ mod tests {
             host.activate(48_000.0, 64, ProcessMode::Realtime).ok(),
             Some(2)
         );
+        // The note, played live, passes on as it.
+        events[0].live = true;
         host.process_events(4, &mut [], None, &events[..1], Transport::default());
         let mut sent = host.process_events(4, &mut [], None, &events, Transport::default());
         assert_eq!(
             sent.events().iter().collect::<Vec<_>>(),
-            [Event::new(3, Message::NoteOn(Note::new(0, 60, 1.0)))]
+            [Event {
+                offset: 3,
+                ..events[0]
+            }]
         );
         let mut sent = host.process_events(4, &mut [], None, &[], Transport::default());
         assert_eq!(

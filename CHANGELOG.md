@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Event::live` says whether the user plays a note or a MIDI message now, as on a keyboard, rather than the host from its timeline: VST3 and CLAP hosts tell a plugin, and are told of the events it sends.
+
 ### Changed
 
 - plugframe-ui: editors on Windows take touch: a finger drags a control as the mouse does, where only taps reached the editor, held still it opens the host's menu of a parameter's control as a click of the secondary button does, and two fingers give egui's zoom and pan gestures.

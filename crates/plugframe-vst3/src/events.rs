@@ -23,6 +23,7 @@ use plugframe::{Event, Events, Expression, MAX_BLOCK_EVENTS, Message, Note, Note
 use vst3::ComRef;
 use vst3::Steinberg::Vst::ControllerNumbers_::{kAfterTouch, kCtrlProgramChange, kPitchBend};
 use vst3::Steinberg::Vst::DataEvent_::DataTypes_::kMidiSysEx;
+use vst3::Steinberg::Vst::Event_::EventFlags_::kIsLive;
 use vst3::Steinberg::Vst::Event_::EventTypes_::{
     kDataEvent, kLegacyMIDICCOutEvent, kNoteExpressionValueEvent, kNoteOffEvent, kNoteOnEvent,
     kPolyPressureEvent,
@@ -42,9 +43,9 @@ use crate::midi;
 use crate::parameters;
 
 /// The most notes kept at once, the host's with ids and the plugin's each; past it, the note kept longest is forgotten.
-/// Chosen well past the notes a performance holds at once, all 128 keys of several channels, so that what is forgotten is
-/// a note whose end never came; each takes 8 bytes, or 16 of the plugin's, made room for from the processor's start so
-/// that the audio thread does not allocate.
+/// Chosen well past the notes a performance holds at once, all 128 keys of several channels, so that what is forgotten
+/// is a note whose end never came; each takes 8 bytes, or 16 of the plugin's, made room for from the processor's start
+/// so that the audio thread does not allocate.
 const KEPT_NOTES: usize = 1024;
 
 /// VST3's id of a note that has none.
@@ -233,7 +234,11 @@ impl Incoming {
         &mut self,
         event: &'a vst3::Steinberg::Vst::Event,
     ) -> Option<(Event<'a>, Option<Event<'a>>)> {
-        let offset = event.sampleOffset.max(0) as usize;
+        let at = |message: Message<'a>| {
+            let mut at = Event::new(event.sampleOffset.max(0) as usize, message);
+            at.live = u32::from(event.flags) & enums::as_u32(kIsLive) != 0;
+            at
+        };
         let kind = u32::from(event.r#type);
         let mut tuned = None;
         let message = if kind == enums::as_u32(kNoteOnEvent) {
@@ -259,7 +264,7 @@ impl Incoming {
                     let semitones = (tuning / 100.0).clamp(-120.0, 120.0);
                     let expression =
                         NoteExpression::new(channel, key, Expression::Tuning, semitones);
-                    Event::new(offset, Message::Expression(expression.with_id(id)))
+                    at(Message::Expression(expression.with_id(id)))
                 });
             Message::NoteOn(note)
         } else if kind == enums::as_u32(kNoteOffEvent) {
@@ -322,7 +327,7 @@ impl Incoming {
         } else {
             return None;
         };
-        Some((Event::new(offset, message), tuned))
+        Some((at(message), tuned))
     }
 }
 
@@ -333,7 +338,8 @@ fn channel_key(channel: i16, pitch: i16) -> Option<(u8, u8)> {
     Some((channel, key))
 }
 
-/// The id plugframe gives the plugin for VST3's note id `id`: its bits, as a negative one is an id too; `None` for none.
+/// The id plugframe gives the plugin for VST3's note id `id`: its bits, as a negative one is an id too; `None` for
+/// none.
 fn given_id(id: i32) -> Option<u32> {
     (id != NO_ID).then_some(id.cast_unsigned())
 }
@@ -546,7 +552,11 @@ impl Outgoing {
             busIndex: 0,
             sampleOffset: i32::try_from(event.offset).unwrap_or(i32::MAX),
             ppqPosition: 0.0,
-            flags: 0,
+            flags: if event.live {
+                enums::as_u32(kIsLive) as u16
+            } else {
+                0
+            },
             r#type: enums::as_u32(kind) as u16,
             __field0: data,
         })
@@ -1238,6 +1248,34 @@ mod tests {
         assert_eq!(incoming.note(1), Some((2, 3)), "kept anew");
         incoming.forget(1);
         assert_eq!(incoming.note(1), None);
+    }
+
+    #[test]
+    fn an_event_played_live_is_so_to_the_processor_with_its_tuning_and_to_the_host() {
+        let mut tuned = note_on(60, 1.0, 5);
+        tuned.noteOn.tuning = 50.0;
+        let live = vst3::Steinberg::Vst::Event {
+            flags: enums::as_u32(kIsLive) as u16,
+            ..host_event(0, enums::as_u32(kNoteOnEvent), tuned)
+        };
+        // Another flag, `kUserReserved1`, is not it.
+        let other = vst3::Steinberg::Vst::Event {
+            flags: 1 << 14,
+            ..host_event(1, enums::as_u32(kNoteOffEvent), note_off(60, 5))
+        };
+        let events = list(vec![live, other])
+            .to_com_ptr::<IEventList>()
+            .expect("the class implements the interface it is cast to");
+        let mut outgoing = Outgoing::new(true);
+        let mut given = Vec::new();
+        let mut sent = Vec::new();
+        Incoming::new(true).take(None, Some(events.as_com_ref()), &[], |event| {
+            given.push(event.live);
+            outgoing.each(event, |event| sent.push(event.flags));
+            true
+        });
+        assert_eq!(given, [true, true, false], "the note, its tuning, its end");
+        assert_eq!(sent, [live.flags, live.flags, 0]);
     }
 
     #[test]

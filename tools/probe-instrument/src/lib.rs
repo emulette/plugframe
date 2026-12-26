@@ -13,17 +13,20 @@
 //! changed (`Notice::State`). The processor does either from the audio thread, at the change that turns the controller
 //! on, of any channel: to half or more from less. They are controllers, not parameters, so that a host that sets the
 //! parameters, whether it processes or not, reads the values it set.
+//!
+//! Its log says of the last note started whether the host gave it as played live (`Event::live`).
 
 mod errors;
 
 use std::f64::consts::TAU;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use plugframe::{
-    Automation, Block, Buses, Expression, HostNotifier, Layout, Message, Note, Notice, Param,
-    Parameter, ParameterEdits, Parameters, Plugin, PluginError, Preset, Processor, Range, Setup,
-    StateKind,
+    Automation, Block, Buses, Event, Expression, HostNotifier, Layout, Message, Note, Notice,
+    Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError, Preset, Processor, Range,
+    Setup, StateKind, Worker,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -80,6 +83,42 @@ pub const SOFT_LEVEL: f32 = 0.5;
 
 /// How many notes play at once.
 pub const VOICES: usize = 8;
+
+/// How often the worker looks for a note to log.
+const LOG_INTERVAL: Duration = Duration::from_millis(100);
+
+/// The last note started, for the worker to log: from the lowest bit on its key in 7, its channel in 4, whether it is
+/// played live in 1, and how many notes started, which tells it from the one before. 0 before any.
+#[derive(Default)]
+struct LastNote(AtomicU64);
+
+impl LastNote {
+    fn set(&self, note: Note, live: bool, started: u64) {
+        let note = u64::from(note.key & 0x7F) | u64::from(note.channel & 0x0F) << 7;
+        self.0.store(
+            note | u64::from(live) << 11 | started << 12,
+            Ordering::Relaxed,
+        );
+    }
+
+    /// Logs the note, if it is not the one `logged` holds, which it then does.
+    fn log(&self, logged: &mut u64) {
+        let last = self.0.load(Ordering::Relaxed);
+        if last != *logged {
+            *logged = last;
+            log::info!(
+                "The last note, key {} on channel {}, is {}",
+                last & 0x7F,
+                (last >> 7 & 0x0F) + 1,
+                if last >> 11 & 1 == 1 {
+                    "live"
+                } else {
+                    "not live"
+                }
+            );
+        }
+    }
+}
 
 /// What a state starts with; then the level, an `f32`'s bytes in little-endian order, then 1 for a marked state or 0.
 pub const STATE_MARK: &[u8; 4] = b"PfIn";
@@ -172,6 +211,18 @@ impl Plugin for ProbeInstrument {
         setup: &Setup,
         _parameters: &Parameters,
     ) -> Result<InstrumentProcessor, PluginError> {
+        let last_note = Arc::new(LastNote::default());
+        let noted = Arc::clone(&last_note);
+        let mut logged = 0;
+        let worker = Worker::spawn(
+            "plugframe probe instrument",
+            LOG_INTERVAL,
+            LOG_INTERVAL,
+            move || {
+                noted.log(&mut logged);
+                false
+            },
+        )?;
         Ok(InstrumentProcessor {
             sample_rate: setup.sample_rate,
             voices: [None; VOICES],
@@ -182,6 +233,8 @@ impl Plugin for ProbeInstrument {
             notifier: self.notifier.get().cloned().unwrap_or_default(),
             remote: false,
             quiet: false,
+            last_note,
+            _worker: worker,
         })
     }
 
@@ -263,10 +316,13 @@ pub struct InstrumentProcessor {
     remote: bool,
     /// Whether the quiet controller is on, as the processor last saw it.
     quiet: bool,
+    last_note: Arc<LastNote>,
+    /// Logs the last note, until the processor is dropped.
+    _worker: Worker,
 }
 
 impl InstrumentProcessor {
-    fn start(&mut self, note: Note) {
+    fn start(&mut self, note: Note, live: bool) {
         let place = self
             .voices
             .iter()
@@ -286,6 +342,7 @@ impl InstrumentProcessor {
             started: self.started,
         });
         self.started += 1;
+        self.last_note.set(note, live, self.started);
     }
 
     fn end(&mut self, note: &Note) {
@@ -296,9 +353,9 @@ impl InstrumentProcessor {
         }
     }
 
-    fn take(&mut self, message: Message<'_>) {
-        match message {
-            Message::NoteOn(note) => self.start(note),
+    fn take(&mut self, event: Event<'_>) {
+        match event.message {
+            Message::NoteOn(note) => self.start(note, event.live),
             Message::NoteOff(note) => self.end(&note),
             Message::Expression(expression) => {
                 for voice in self.voices.iter_mut().flatten() {
@@ -375,7 +432,7 @@ impl Processor for InstrumentProcessor {
         let channels = block.channels();
         for frame in 0..frames {
             while let Some(event) = events.next_if(|event| event.offset <= frame) {
-                self.take(event.message);
+                self.take(event);
             }
             // The quiet controller changes the level at its frame.
             let sample =
@@ -388,7 +445,7 @@ impl Processor for InstrumentProcessor {
             }
         }
         for event in events {
-            self.take(event.message);
+            self.take(event);
         }
     }
 

@@ -493,7 +493,7 @@ impl<'a, 'b> Block<'a, 'b> {
             Output::Discard => true,
             Output::Buffer { buffer, base } => buffer.push(Event {
                 offset: event.offset.min(last) + *base,
-                message: event.message,
+                ..event
             }),
         }
     }
