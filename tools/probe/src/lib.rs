@@ -324,6 +324,8 @@ const PARAMETERS: [Parameter; 21] = [
         },
         0.0,
     )
+    // Its third letter is two characters, which a name cut to a host's length does not part.
+    .with_short_name("Pha\u{302}s")
     .with_unit("°")
     .with_decimals(0)
     .wrapping()

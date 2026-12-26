@@ -358,6 +358,19 @@ CFStringRef String(const char* text)
 	return string ? string : CFSTR("");
 }
 
+/// text, which this releases, as the host asks for it in length characters: whole where it is no longer or length is 0 or
+/// below, as kAudioUnitParameterName_Full, and otherwise cut to it, a composed character the cut would part left out. The
+/// caller owns it.
+CFStringRef Cut(CFStringRef text, SInt32 length)
+{
+	if (length <= 0 || CFStringGetLength(text) <= length)
+		return text;
+	const CFRange parted = CFStringGetRangeOfComposedCharactersAtIndex(text, length);
+	CFStringRef const cut = CFStringCreateWithSubstring(nullptr, text, CFRangeMake(0, std::min<CFIndex>(parted.location, length)));
+	CFRelease(text);
+	return cut;
+}
+
 /// The AudioUnitParameterUnit of unit, one of PF_UNIT_*.
 AudioUnitParameterUnit UnitOf(uint32_t unit)
 {
@@ -812,8 +825,9 @@ public:
 		return noErr;
 	}
 
-	/// The name of a clump, which is a group of the plugin's parameters, numbered from 1 as the glue numbers them.
-	OSStatus CopyClumpName(AudioUnitScope inScope, UInt32 inClumpID, UInt32 /*inDesiredNameLength*/,
+	/// The name of a clump, which is a group of the plugin's parameters, numbered from 1 as the glue numbers them. The SDK
+	/// passes a length of 0 for a host that asks for the full name.
+	OSStatus CopyClumpName(AudioUnitScope inScope, UInt32 inClumpID, UInt32 inDesiredNameLength,
 	                       CFStringRef* outClumpName) override
 	{
 		if (inScope != kAudioUnitScope_Global)
@@ -821,7 +835,7 @@ public:
 		std::array<char, cPF_TextCapacity> text{};
 		if (!plugframe_group_name(mPlugin, inClumpID, text.data(), text.size()))
 			return kAudioUnitErr_InvalidPropertyValue;
-		*outClumpName = String(text.data());
+		*outClumpName = Cut(String(text.data()), static_cast<SInt32>(inDesiredNameLength));
 		return noErr;
 	}
 
@@ -859,6 +873,10 @@ public:
 					return noErr;
 				case PLUGFRAME_AU_PROPERTY_PLUGIN:
 					outDataSize = sizeof(mPlugin);
+					outWritable = false;
+					return noErr;
+				case kAudioUnitProperty_ParameterIDName:
+					outDataSize = sizeof(AudioUnitParameterIDName);
 					outWritable = false;
 					return noErr;
 				case kAudioUnitProperty_ParameterStringFromValue:
@@ -976,6 +994,30 @@ public:
 					const PfPlugin* const given = mPlugin;
 #endif
 					std::memcpy(outData, &given, sizeof(given));
+					return noErr;
+				}
+				// The name in the length the host asks for: the whole one where it fits, or else the short one. The host
+				// releases it.
+				case kAudioUnitProperty_ParameterIDName:
+				{
+					AudioUnitParameterIDName asked{};
+					std::memcpy(&asked, outData, sizeof(asked));
+					const int index = IndexOf(inScope, asked.inID);
+					if (index < 0)
+						return kAudioUnitErr_InvalidParameter;
+					const auto label = [this, index](uint32_t kind) {
+						std::array<char, cPF_TextCapacity> text{};
+						plugframe_parameter_label(mPlugin, static_cast<uint32_t>(index), kind, text.data(), text.size());
+						return String(text.data());
+					};
+					CFStringRef name = label(PF_LABEL_NAME);
+					if (asked.inDesiredLength > 0 && CFStringGetLength(name) > asked.inDesiredLength)
+					{
+						CFRelease(name);
+						name = Cut(label(PF_LABEL_SHORT_NAME), asked.inDesiredLength);
+					}
+					asked.outName = name;
+					std::memcpy(outData, &asked, sizeof(asked));
 					return noErr;
 				}
 				case kAudioUnitProperty_ParameterStringFromValue:

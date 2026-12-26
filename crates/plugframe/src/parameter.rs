@@ -630,7 +630,9 @@ impl Parameter {
         }
     }
 
-    /// Gives the parameter `short_name` where hosts have little room, in place of its name.
+    /// Gives the parameter `short_name` where hosts have little room, in place of its name: VST3 hosts as its short title,
+    /// AAX hosts on control surfaces, and AU hosts that ask for a name in fewer characters than its name has, cut to as
+    /// many as they ask for. CLAP has the name alone.
     pub const fn with_short_name(self, short_name: &'static str) -> Self {
         Self { short_name, ..self }
     }

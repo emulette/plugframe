@@ -54,6 +54,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3: a host that gives 9.1.6 as the ITU arrangement, left and right of centre in the wides' place, now gets it, each channel at its place, where the plugin refused it; 9.0.4, 9.0.6 and 9.1.4 come in either arrangement too.
 - AAX: an effect that takes notes and MIDI runs in multi-mono where its manifest says `multi-mono = true`, where the key did nothing for it: take the key out to stay out of multi-mono.
 - AU: a parameter in `Hz`, `dB`, `ms`, `s` or `%` has Apple's own unit where a host may write its values itself without losing any of the text (`Parameter::with_unit`), so that a host shows and reads it as its own, where every unit was a custom one.
+- AU: a host that asks for a parameter's name in few characters gets its short name (`Parameter::with_short_name`), and a group's name is cut to as many, where it got no name of the parameter and the group's whole.
 
 ### Fixed
 

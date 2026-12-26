@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use plugframe::{Layout, Param, Plugin};
 use plugframe_probe::{
-    ECHO, FREQUENCY, GAIN, LOOKAHEAD, LOOKAHEAD_SAMPLES, LOW_LATENCY, Probe, SEEN_MARK, SeenRecord,
-    THRESHOLD, echo_samples, seen_in,
+    ECHO, FREQUENCY, GAIN, LOOKAHEAD, LOOKAHEAD_SAMPLES, LOW_LATENCY, PHASE, Probe, SEEN_MARK,
+    SeenRecord, THRESHOLD, echo_samples, seen_in,
 };
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
@@ -61,6 +61,11 @@ const USE_DESCRIPTIONS: u32 = 0;
 /// `kAudioChannelLayoutTag_UseChannelBitmap`.
 const USE_BITMAP: u32 = 1 << 16;
 const PARAMETER_INFO: u32 = 4;
+const PARAMETER_ID_NAME: u32 = 34;
+const PARAMETER_CLUMP_NAME: u32 = 35;
+/// `kAudioUnitParameterName_Full`.
+const FULL_NAME: i32 = -1;
+const INVALID_PARAMETER: OsStatus = -10878;
 /// `kAudioUnitParameterUnit_Decibels` and `kAudioUnitParameterUnit_CustomUnit`.
 const DECIBELS: u32 = 13;
 const CUSTOM_UNIT: u32 = 26;
@@ -115,6 +120,12 @@ unsafe extern "C" {
     fn CFDataGetLength(data: *const c_void) -> isize;
     fn CFDataGetBytePtr(data: *const c_void) -> *const u8;
     fn CFRelease(object: *const c_void);
+    fn CFStringGetCString(
+        string: CfStringRef,
+        buffer: *mut std::ffi::c_char,
+        size: isize,
+        encoding: u32,
+    ) -> u8;
     fn CFNotificationCenterGetLocalCenter() -> *const c_void;
     fn CFNotificationCenterAddObserver(
         center: *const c_void,
@@ -763,6 +774,64 @@ fn a_unit_apple_s_hosts_know_is_theirs_where_they_may_write_the_values(component
     }
 }
 
+/// An `AudioUnitParameterNameInfo`, its name the caller's to release.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NameInfo {
+    id: u32,
+    length: i32,
+    name: CfStringRef,
+}
+
+/// The name the unit gives as `property` for the parameter or the clump `id`, asked for in `length` characters.
+fn name_in(unit: &Unit, property: u32, id: u32, length: i32) -> Result<String, OsStatus> {
+    let asked = NameInfo {
+        id,
+        length,
+        name: std::ptr::null(),
+    };
+    let name = get(unit, property, 0, asked)?.name;
+    let mut text = [0 as std::ffi::c_char; 64];
+    // SAFETY: the name is a CFString the unit gave, released once, after its last use; the text holds its length.
+    let text = unsafe {
+        assert_ne!(
+            CFStringGetCString(name, text.as_mut_ptr(), text.len() as isize, UTF8),
+            0
+        );
+        CFRelease(name);
+        std::ffi::CStr::from_ptr(text.as_ptr())
+    };
+    Ok(text.to_string_lossy().into_owned())
+}
+
+fn a_name_asked_for_in_few_characters_is_the_short_one_or_cut(component: Component) {
+    let unit = Unit::new(component);
+    let lookahead = Probe::PARAMETERS[LOOKAHEAD.index()].numeric_id();
+    let name = |length| name_in(&unit, PARAMETER_ID_NAME, lookahead, length);
+    for whole in [FULL_NAME, 0, 9, 64] {
+        assert_eq!(name(whole).as_deref(), Ok("Lookahead"), "{whole}");
+    }
+    assert_eq!(name(8).as_deref(), Ok("Look"));
+    assert_eq!(name(4).as_deref(), Ok("Look"));
+    assert_eq!(name(3).as_deref(), Ok("Loo"));
+    assert_eq!(
+        name_in(&unit, PARAMETER_ID_NAME, 1, FULL_NAME),
+        Err(INVALID_PARAMETER)
+    );
+
+    let phase = Probe::PARAMETERS[PHASE.index()].numeric_id();
+    let name = |length| name_in(&unit, PARAMETER_ID_NAME, phase, length);
+    assert_eq!(name(4).as_deref(), Ok("Pha\u{302}"));
+    assert_eq!(name(3).as_deref(), Ok("Ph"), "a letter is not parted");
+
+    let clump = parameter_info(&unit, LOOKAHEAD).clump;
+    let name = |length| name_in(&unit, PARAMETER_CLUMP_NAME, clump, length);
+    for whole in [FULL_NAME, 0, 6] {
+        assert_eq!(name(whole).as_deref(), Ok("Timing"), "{whole}");
+    }
+    assert_eq!(name(3).as_deref(), Ok("Tim"));
+}
+
 /// The sample rate an AU starts at.
 const SAMPLE_RATE: f64 = 44_100.0;
 
@@ -1053,6 +1122,10 @@ fn a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread(comp
 }
 
 const TESTS: &[Test] = &[
+    (
+        "a_name_asked_for_in_few_characters_is_the_short_one_or_cut",
+        a_name_asked_for_in_few_characters_is_the_short_one_or_cut,
+    ),
     (
         "a_unit_apple_s_hosts_know_is_theirs_where_they_may_write_the_values",
         a_unit_apple_s_hosts_know_is_theirs_where_they_may_write_the_values,
