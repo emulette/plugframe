@@ -55,7 +55,7 @@ set(AU_SDK_DIR ${PF_GLUE_DIR}/AudioUnitSDK)
 math(EXPR PF_AU_VERSION
 	"(${PROJECT_VERSION_MAJOR} << 16) | (${PROJECT_VERSION_MINOR} << 8) | ${PROJECT_VERSION_PATCH}")
 # The names go into the Info.plist as XML text, their markup characters as entities.
-foreach(variable PF_NAME PF_VENDOR PF_DESCRIPTION PF_BUNDLE_ID PF_COPYRIGHT)
+foreach(variable PF_NAME PF_VENDOR PF_DESCRIPTION PF_BUNDLE_ID PF_COPYRIGHT PF_ICON)
 	string(REPLACE "&" "&amp;" ${variable}_XML "${${variable}}")
 	string(REPLACE "<" "&lt;" ${variable}_XML "${${variable}_XML}")
 	string(REPLACE ">" "&gt;" ${variable}_XML "${${variable}_XML}")
@@ -63,6 +63,11 @@ endforeach()
 # PF_COPYRIGHT, the copyright the bundle shows, only when the manifest gives one.
 if(PF_COPYRIGHT)
 	set(PF_COPYRIGHT_ENTRY "<key>NSHumanReadableCopyright</key>\n\t<string>${PF_COPYRIGHT_XML}</string>")
+endif()
+# PF_ICON, the name of the icon file cargo plugframe copies into the bundle's resources, only when the manifest gives
+# one.
+if(PF_ICON)
+	set(PF_ICON_ENTRY "<key>CFBundleIconFile</key>\n\t<string>${PF_ICON_XML}</string>")
 endif()
 configure_file(Info.plist.in Info.plist @ONLY)
 # PF_AU_REPLACED_C, the older plugins whose place the unit takes as the elements of a C array of
@@ -105,9 +110,9 @@ set_target_properties(PlugframeAU PROPERTIES
 	VISIBILITY_INLINES_HIDDEN ON
 )
 
-target_include_directories(PlugframeAU PRIVATE ${AU_SDK_DIR}/include ${PF_GLUE_DIR}/include
-	${CMAKE_CURRENT_BINARY_DIR})
-target_compile_definitions(PlugframeAU PRIVATE PF_KIND=${PF_KIND_NUMBER} PF_UNIT_KIND=${PF_UNIT_KIND_NUMBER})
+target_include_directories(PlugframeAU PRIVATE ${AU_SDK_DIR}/include ${PF_GLUE_DIR}/include ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_definitions(PlugframeAU PRIVATE PF_KIND=${PF_KIND_NUMBER} PF_UNIT_KIND=${PF_UNIT_KIND_NUMBER}
+	"PF_ICON=\"${PF_ICON}\"")
 
 # Hosts call only the factory the registry names; the Rust library's own entry points stay inside the bundle.
 target_link_options(PlugframeAU PRIVATE "LINKER:-exported_symbol,_PF_AUFactory")

@@ -10,8 +10,9 @@
 //! `~/Library/Audio/Plug-Ins/Components`, where the registry sees it change, in place of a copy an earlier validation
 //! left, and removed once auval and pluginval are done, so that hosts do not find it there.
 
+use std::ffi::OsStr;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
@@ -39,6 +40,9 @@ const VALIDATION_MANUFACTURER: &str = "PfVd";
 const VALIDATION_NAME: &str = " (validation)";
 const VALIDATION_ID: &str = ".validation";
 
+/// The first four bytes of an icon file.
+const ICON_MAGIC: [u8; 4] = *b"icns";
+
 fn au(package: &Package) -> Result<&Au, ManifestError> {
     package.au.as_ref().ok_or(ManifestError::NoAu)
 }
@@ -50,6 +54,7 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Error
     let version = package.glue_version()?;
     check_replaced(au, package.kind)?;
     let (replaced, replaced_parameters) = replaced_c(au, package.kind);
+    let icon = au.icon.as_deref().map(check_icon).transpose()?;
     let glue = glue::folder(package, build)?;
     let library = cargo::build_static_library(package, build)?;
     let reload = glue::reload_library(&library, build)?;
@@ -90,6 +95,10 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Error
             .arg(define("PF_MANUFACTURER", &au.manufacturer))
             .arg(define("PF_AU_REPLACED_C", &replaced))
             .arg(define("PF_AU_REPLACED_PARAMETERS_C", &replaced_parameters))
+            .arg(define(
+                "PF_ICON",
+                &icon.unwrap_or_default().to_string_lossy(),
+            ))
             .arg(define("PF_RUST_LIBRARY", &library.to_string_lossy()))
             .arg(define("PF_RELOAD_DYLIB", &reload))
             .arg(define("PF_BUNDLE_DIRECTORY", &bundles.to_string_lossy()))
@@ -105,9 +114,35 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Error
     )
     .map_err(AuError::CMake)?;
     bundle::strip_locals(&bundle::binary(package, &bundle), build)?;
-    bundle::copy_resources(package, &bundle.join("Contents").join("Resources"))?;
+    let resources = bundle.join("Contents").join("Resources");
+    bundle::copy_resources(package, &resources)?;
+    if let (Some(icon), Some(name)) = (&au.icon, icon) {
+        fs::create_dir_all(&resources)
+            .and_then(|()| fs::copy(icon, resources.join(name)))
+            .map_err(|error| AuError::IconNotCopied {
+                icon: icon.clone(),
+                error,
+            })?;
+    }
     bundle::sign(&bundle)?;
     Ok(())
+}
+
+/// The name of the file `icon`, which the bundle has it under; an error where it cannot be read or is not an icon file.
+fn check_icon(icon: &Path) -> Result<&OsStr, AuError> {
+    let mut first = [0; ICON_MAGIC.len()];
+    let read = fs::File::open(icon).and_then(|mut file| file.read_exact(&mut first));
+    match read {
+        // Shorter than its first four bytes, it is no icon file.
+        Err(error) if error.kind() != std::io::ErrorKind::UnexpectedEof => {
+            Err(AuError::IconNotRead {
+                icon: icon.to_path_buf(),
+                error,
+            })
+        }
+        Ok(()) if first == ICON_MAGIC => Ok(icon.file_name().unwrap_or_default()),
+        _ => Err(AuError::NotIcon(icon.to_path_buf())),
+    }
 }
 
 /// Where the bundle is built.
@@ -381,6 +416,7 @@ mod tests {
             vendor: "plugframe".to_owned(),
             description: "Probe".to_owned(),
             replaces: Vec::new(),
+            icon: None,
         };
         for (kind, au_kind, unit_type) in [
             (Kind::Effect, None, "aufx"),
@@ -415,6 +451,7 @@ mod tests {
             vendor: "plugframe".to_owned(),
             description: "Probe".to_owned(),
             replaces,
+            icon: None,
         };
         // A VST2 plugin's codes may be the unit's own, and so may an older unit's but for its type.
         let listed = au(vec![
@@ -443,6 +480,33 @@ mod tests {
             check_replaced(&twice, Kind::Effect),
             Err(AuError::ReplacedTwice(_))
         ));
+    }
+
+    #[test]
+    fn an_icon_that_cannot_be_read_or_is_no_icon_file_is_refused() {
+        let folder = tempfile::tempdir().expect("the test's temporary folder can be written");
+        for (name, bytes, taken) in [
+            ("icon.icns", &b"icns\0\0\0\x08"[..], true),
+            ("icon.png", b"\x89PNG\r\n\x1a\n", false),
+            ("short.icns", b"icn", false),
+        ] {
+            let icon = folder.path().join(name);
+            fs::write(&icon, bytes).expect("the test's temporary folder can be written");
+            match check_icon(&icon) {
+                Ok(file) => assert!(taken && file == name, "{name}"),
+                Err(AuError::NotIcon(refused)) => assert!(!taken && refused == icon, "{name}"),
+                Err(error) => panic!("{name}: {error}"),
+            }
+        }
+        for unread in ["missing.icns", ""] {
+            assert!(
+                matches!(
+                    check_icon(&folder.path().join(unread)),
+                    Err(AuError::IconNotRead { .. })
+                ),
+                "{unread:?}"
+            );
+        }
     }
 
     #[test]

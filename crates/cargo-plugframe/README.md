@@ -142,6 +142,8 @@ In `[package.metadata.plugframe.au]`:
   for an `instrument` that takes no notes and MIDI, an `augn`, as a tone or noise source is, which fails to load where
   the plugin takes them. Any other stops the build. Sessions find a unit by its type, so without the key it is the
   plugin's kind's, and a released plugin keeps the key as it is from release to release
+- `icon`, the plugin's icon for hosts that show an Audio Unit's: an icon file (`.icns`, which `iconutil` makes) by its
+  path from the package's folder, as `icon = "assets/plugin.icns"`. The bundle carries it in its resources
 - `replaces`, the older plugins whose place the unit takes, as one built with another framework, each a table
   `[[package.metadata.plugframe.au.replaces]]`:
   - `subtype` and `manufacturer`, and `type`, the older unit's (`aufx`, `aumf`), the unit's own where left out

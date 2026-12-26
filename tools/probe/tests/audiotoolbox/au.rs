@@ -1,8 +1,10 @@
 //! AudioToolbox's C interface, as much of it as the tests use, and the tests.
 
 use std::cell::Cell;
-use std::ffi::c_void;
-use std::process::ExitCode;
+use std::ffi::{CStr, c_void};
+use std::fs;
+use std::path::Path;
+use std::process::{Command, ExitCode};
 use std::sync::Mutex;
 use std::sync::mpsc;
 use std::thread;
@@ -73,6 +75,7 @@ const INVALID_PARAMETER: OsStatus = -10878;
 const INVALID_PROPERTY: OsStatus = -10879;
 const DEPENDENT_PARAMETERS: u32 = 45;
 const PARAMETERS_FOR_OVERVIEW: u32 = 57;
+const ICON_LOCATION: u32 = 39;
 /// `kAudioUnitParameterUnit_Decibels` and `kAudioUnitParameterUnit_CustomUnit`.
 const DECIBELS: u32 = 13;
 const CUSTOM_UNIT: u32 = 26;
@@ -185,6 +188,12 @@ unsafe extern "C" {
         error: *mut *const c_void,
     ) -> *const c_void;
     fn CFRelease(object: *const c_void);
+    fn CFURLGetFileSystemRepresentation(
+        url: *const c_void,
+        resolve_against_base: u8,
+        buffer: *mut u8,
+        size: isize,
+    ) -> u8;
     fn CFStringGetCString(
         string: CfStringRef,
         buffer: *mut std::ffi::c_char,
@@ -1029,6 +1038,37 @@ fn the_host_s_identifier_reaches_the_plugin_as_its_bundle_identifier_and_dotted_
     );
 }
 
+fn the_icon_is_a_file_of_the_bundle_s_which_its_property_list_names(component: Component) {
+    let unit = Unit::new(component);
+    let icon = get(&unit, ICON_LOCATION, 0, std::ptr::null::<c_void>())
+        .unwrap_or_else(|status| panic!("the AU gives its icon's place: {status}"));
+    let mut path = [0u8; 1024];
+    // SAFETY: the unit gave a URL, which the caller releases, and the buffer is a local of the size given.
+    let written = unsafe {
+        let written =
+            CFURLGetFileSystemRepresentation(icon, 1, path.as_mut_ptr(), path.len() as isize);
+        CFRelease(icon);
+        written
+    };
+    assert_ne!(written, 0, "the icon's URL is a file's");
+    let path = CStr::from_bytes_until_nul(&path).expect("the path is ended by a nul");
+    let path = Path::new(path.to_str().expect("the path is UTF-8"));
+    let bytes = fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    assert!(bytes.starts_with(b"icns"));
+    let resources = path.parent().expect("the icon is in a folder");
+    assert!(resources.ends_with("plugframe Probe.component/Contents/Resources"));
+    let named = Command::new("plutil")
+        .args(["-extract", "CFBundleIconFile", "raw", "-o", "-"])
+        .arg(resources.with_file_name("Info.plist"))
+        .output()
+        .expect("plutil runs");
+    let file = path.file_name().expect("the icon has a name");
+    assert_eq!(
+        String::from_utf8_lossy(&named.stdout).trim(),
+        file.to_string_lossy()
+    );
+}
+
 /// What the unit gives as `property` of `element` of the global scope, `value` handed to it first; the status
 /// AudioToolbox returns where it gives none.
 fn get<T>(unit: &Unit, property: u32, element: u32, mut value: T) -> Result<T, OsStatus> {
@@ -1631,6 +1671,10 @@ fn a_factory_preset_s_file_is_a_class_info_of_its_values(component: Component) {
 }
 
 const TESTS: &[Test] = &[
+    (
+        "the_icon_is_a_file_of_the_bundle_s_which_its_property_list_names",
+        the_icon_is_a_file_of_the_bundle_s_which_its_property_list_names,
+    ),
     (
         "the_overview_lists_the_parameters_the_plugin_names_the_first_first",
         the_overview_lists_the_parameters_the_plugin_names_the_first_first,

@@ -268,6 +268,8 @@ pub(crate) enum ManifestError {
     /// A key of an older plugin's `parameters` that is no parameter's number.
     AuParameterNumber(String),
     AuParameterTwice(u32),
+    /// The value of the `au` table's `icon`, which is no text.
+    AuIcon(Value),
 }
 
 impl fmt::Display for ManifestError {
@@ -369,6 +371,10 @@ impl fmt::Display for ManifestError {
             Self::AaxCategory(name) => write!(
                 f,
                 "aax.category is none of effect, eq, dynamics, pitch-shift, reverb, delay, modulation, harmonic, noise-reduction, dither, sound-field, sw-generators, hw-generators and midi-effect: {name:?}"
+            ),
+            Self::AuIcon(value) => write!(
+                f,
+                "[package.metadata.plugframe.au] icon is not the path of a file, as \"assets/plugin.icns\": {value}"
             ),
         }
     }
@@ -826,6 +832,16 @@ pub(crate) enum AuError {
     Auval,
     /// What auval says could not be printed.
     NotPrinted(io::Error),
+    IconNotRead {
+        icon: PathBuf,
+        error: io::Error,
+    },
+    /// The file that is not an icon file.
+    NotIcon(PathBuf),
+    IconNotCopied {
+        icon: PathBuf,
+        error: io::Error,
+    },
 }
 
 #[cfg(target_os = "macos")]
@@ -867,6 +883,21 @@ impl fmt::Display for AuError {
             Self::AuvalNotRun(error) => write!(f, "the AU failed auval: {error}"),
             Self::Auval => f.write_str("the AU failed auval"),
             Self::NotPrinted(error) => error.fmt(f),
+            Self::IconNotRead { icon, error } => write!(
+                f,
+                "the file [package.metadata.plugframe.au] icon names could not be read: {}: {error}",
+                icon.display()
+            ),
+            Self::NotIcon(icon) => write!(
+                f,
+                "the file [package.metadata.plugframe.au] icon names is not an icon file: make an .icns of a picture with iconutil: {}",
+                icon.display()
+            ),
+            Self::IconNotCopied { icon, error } => write!(
+                f,
+                "the file [package.metadata.plugframe.au] icon names could not be copied into the bundle: {}: {error}",
+                icon.display()
+            ),
         }
     }
 }
@@ -881,11 +912,13 @@ impl StdError for AuError {
             | Self::AuvalNotRun(error) => Some(error),
             Self::CopyLeft { error, .. } => Some(error),
             Self::NotPrinted(error) => error.source(),
+            Self::IconNotRead { error, .. } | Self::IconNotCopied { error, .. } => Some(error),
             Self::ReplacesItself(_)
             | Self::ReplacedTwice(_)
             | Self::NotBuilt
             | Self::NoHome
-            | Self::Auval => None,
+            | Self::Auval
+            | Self::NotIcon(_) => None,
         }
     }
 }

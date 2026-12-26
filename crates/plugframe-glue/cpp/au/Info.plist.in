@@ -21,6 +21,7 @@
 	<key>CFBundleVersion</key>
 	<string>@PROJECT_VERSION@</string>
 	@PF_COPYRIGHT_ENTRY@
+	@PF_ICON_ENTRY@
 	<key>AudioComponents</key>
 	<array>
 		<dict>

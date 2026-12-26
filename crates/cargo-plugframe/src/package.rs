@@ -1,6 +1,6 @@
 //! The plugin package, as `cargo metadata` describes it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
@@ -244,6 +244,8 @@ pub(crate) struct Au {
     pub(crate) description: String,
     /// The older plugins whose place the unit takes.
     pub(crate) replaces: Vec<AuReplaced>,
+    /// The icon file the bundle carries, where the manifest gives one.
+    pub(crate) icon: Option<PathBuf>,
 }
 
 /// An older plugin whose place the unit takes, from `[[package.metadata.plugframe.au.replaces]]`.
@@ -373,6 +375,18 @@ impl AuKind {
     }
 }
 
+/// The file the manifest's `au.icon` names, from the package's folder `directory`; `None` where it has none, and an
+/// error for a value that is no text.
+fn icon(value: &Value, directory: &Path) -> Result<Option<PathBuf>, ManifestError> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    value
+        .as_str()
+        .map(|icon| Some(directory.join(icon)))
+        .ok_or_else(|| ManifestError::AuIcon(value.clone()))
+}
+
 /// The manifest's `[package.metadata.plugframe.aax]` `key`, whose value is `value`: `None` where it has none; an error
 /// for a value other than `true` and `false`.
 fn flag(value: &Value, key: &'static str) -> Result<Option<bool>, ManifestError> {
@@ -464,6 +478,7 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
         };
         let au = &plugframe["au"];
         let au_kind = AuKind::from_manifest(&au["kind"], kind)?;
+        let au_icon = icon(&au["icon"], &directory)?;
         let au = match (
             text(&au["subtype"]),
             text(&au["manufacturer"]),
@@ -477,6 +492,7 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
                 // Cargo has the description optional; the AU's names the plugin without one.
                 description: text(&package["description"]).unwrap_or_else(|| bundle_name.clone()),
                 replaces: AuReplaced::from_manifest(&au["replaces"])?,
+                icon: au_icon,
             }),
             _ => None,
         };
@@ -931,6 +947,7 @@ pub(crate) mod tests {
             vendor: "Example".to_owned(),
             description: "Plugin".to_owned(),
             replaces: Vec::new(),
+            icon: None,
         }
     }
 
@@ -1012,6 +1029,20 @@ pub(crate) mod tests {
                     "{kind:?} {value}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_au_s_icon_is_a_file_from_the_package_s_folder_or_none_and_no_value_but_a_text() {
+        for (value, expected) in [
+            (Value::Null, Ok(None)),
+            (
+                Value::from("assets/plugin.icns"),
+                Ok(Some(PathBuf::from("/work/plugin/assets/plugin.icns"))),
+            ),
+            (Value::from(3), Err(ManifestError::AuIcon(Value::from(3)))),
+        ] {
+            assert_eq!(icon(&value, Path::new("/work/plugin")), expected, "{value}");
         }
     }
 

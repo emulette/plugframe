@@ -79,6 +79,7 @@
 //   A class info without plugframe's state has its data offered to the plugin (Plugin::adopt_state).
 // - The editor's view comes from a view factory class the Rust side registers; a private property gives the view the
 //   unit's instance. A plugin without an editor has no Cocoa UI property, so that its host shows its own view.
+// - The icon the manifest gives, whose file's name the build passes as PF_ICON, is the unit's and its bundle's.
 // - The Rust side refuses an instance whose plugin's buses and MIDI make it another kind than the bundle's, so that
 //   the host fails to open the unit.
 
@@ -92,6 +93,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreMIDI/CoreMIDI.h>
 #include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <pthread.h>
 
 #include <algorithm>
@@ -103,9 +105,11 @@
 #include <cstdint>
 #include <condition_variable>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -424,6 +428,21 @@ AudioUnitParameterUnit UnitOf(uint32_t unit)
 	}
 }
 
+/// The URL of the icon the bundle carries, which the caller owns; null for none. The bundle is the one this function's
+/// image is in, whatever its identifier: the copy cargo plugframe validate-au checks has another.
+CFURLRef CopyIcon()
+{
+	constexpr std::string_view icon = PF_ICON;
+	Dl_info image{};
+	if (icon.empty() || dladdr(reinterpret_cast<const void*>(&CopyIcon), &image) == 0 || !image.dli_fname)
+		return nullptr;
+	// The binary is in the bundle's Contents/MacOS, and the icon in its Contents/Resources.
+	const std::filesystem::path binary = image.dli_fname;
+	const std::string path = (binary.parent_path().parent_path() / "Resources" / icon).string();
+	return CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(path.data()),
+	                                               static_cast<CFIndex>(path.size()), false);
+}
+
 /// text as UTF-8, up to its first nul; empty when it does not convert.
 std::string Utf8(CFStringRef text)
 {
@@ -651,6 +670,9 @@ public:
 			});
 		return result;
 	}
+
+	/// The SDK answers the property where this gives one.
+	CFURLRef CopyIconLocation() override { return CopyIcon(); }
 
 	/// The channels of each of the plugin's pairs, the input's those of input element 0: an instrument's key's, in each
 	/// of its layouts, or else its first auxiliary input's, and none for an instrument without either; nothing for a

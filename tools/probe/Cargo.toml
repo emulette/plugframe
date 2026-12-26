@@ -22,6 +22,7 @@ bundle-id = "dev.plugframe.probe"
 subtype = "PfPr"
 manufacturer = "Pfrm"
 vendor = "plugframe"
+icon = "assets/probe.icns"
 
 [[package.metadata.plugframe.au.replaces]]
 subtype = "PfOP"

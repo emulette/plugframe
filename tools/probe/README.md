@@ -383,6 +383,7 @@ Logic Pro (AU):
 - Overview: where Logic shows a few of the plug-in's parameters alone, they are the gain and the lookahead.
 - Macro: moving Macro in the Controls view moves Fine Steps there too, from 0 at 0% to 4096 at 100%.
 - No editor: the window of the instrument and MIDI probes, which have none, shows Logic's own controls.
+- Icon: if Logic shows an Audio Unit's icon anywhere, the probe's is a yellow wave on a dark square.
 - Tail: with Echo on, the sound a bounce renders (Bounce in Place, Include Audio Tail) ends 50 ms later.
 - Latency change: change the lookahead during playback; the log shows the processing set up with the new latency at
   once.
