@@ -67,7 +67,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
 
 - **Threads.** `Plugin::processor` and the processor's drop run on the main thread. `Processor::process`, `reset`,
   `gain_reduction` and `meters` run on the audio thread and must not allocate, free, lock, block, log or do I/O. In
-  `ProcessMode::Offline` a block may wait. `Smoothed`, `ring` and `Worker` cover ramps and hand-off from the audio thread.
+  `ProcessMode::Offline` a block may wait. `Smoothed` covers ramps, `ring` and `Worker` the hand-off from the audio
+  thread, and `handover` the way to it, for a sample or an impulse response loaded while it plays.
 - **What never changes.** Sessions find a plugin by its format ids and codes, and its settings by each parameter's `id`,
   whose hash is its numeric id in VST3, CLAP and AU. Presets are known by their ids, and layouts by the AAX ids the
   manifest gives them.

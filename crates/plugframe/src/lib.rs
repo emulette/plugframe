@@ -32,6 +32,7 @@ mod editor;
 mod edits;
 mod errors;
 mod event;
+pub mod handover;
 mod harmony;
 mod hashes;
 mod host;

@@ -3,11 +3,12 @@
 //! block too, and the bypass switching on and off, more changes than a block splits at, and a reset after each, and the
 //! gain reduction and the meters read after each block. The plugin is a gain behind a lookahead, which allocates
 //! nothing itself, so that what is counted is plugframe's. Nor do the edits a plugin makes through its
-//! `ParameterEdits`, from any thread, and their telling on the main thread.
+//! `ParameterEdits`, from any thread, and their telling on the main thread, nor the audio thread's end of a `handover`.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use plugframe::handover::{Handed, handover};
 use plugframe::wrapper::{AudioSlot, Instance, Processing};
 use plugframe::{
     Automation, Block, Layout, Meter, MeterKind, NoHost, Param, Parameter, ParameterEdits,
@@ -237,6 +238,23 @@ fn parameter_edits_allocate_nothing() {
     });
     assert_eq!(calls, 0);
     assert_eq!(wakes.load(Ordering::Relaxed), 100);
+}
+
+#[test]
+fn taking_a_value_handed_over_and_dropping_it_allocates_and_frees_nothing() {
+    let (giver, mut taker) = handover();
+    let mut held: [Option<Handed<Vec<f32>>>; 2] = [None, None];
+    let calls = |giving: u8| {
+        giver.give(vec![f32::from(giving); 64]);
+        audit::allocator_calls(|| {
+            // Kept beside the one before, which the one before that makes room for.
+            held.swap(0, 1);
+            held[0] = taker.take();
+            assert!(taker.take().is_none());
+        })
+    };
+    assert_eq!([1, 2, 3, 4].map(calls), [0; 4]);
+    assert_eq!(audit::allocator_calls(|| held = [None, None]), 0);
 }
 
 #[test]
