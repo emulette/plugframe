@@ -1,6 +1,7 @@
 //! The mono probe's AU bundle opened through AudioToolbox itself, as a host opens it that sets a stream of two channels
 //! on a unit that reports mono alone: each channel is processed on its own. plughost sets only the channels a unit
-//! reports, so this checks them where an AU host sees them.
+//! reports, so this checks them where an AU host sees them. The unit is an effect that gets no MIDI, though the plugin
+//! takes it.
 //!
 //! Its own runner, on the main thread, whose run loop the unit's timer needs: the tests run in turn.
 

@@ -36,6 +36,8 @@ pub const PF_KIND_MIDI_CONTROLLED_EFFECT: u32 = 1;
 pub const PF_KIND_INSTRUMENT: u32 = 2;
 /// A MIDI effect.
 pub const PF_KIND_MIDI_EFFECT: u32 = 3;
+/// An instrument that takes no notes and MIDI, as an AU that is a generator is built for.
+pub(crate) const PF_KIND_GENERATOR: u32 = 4;
 
 /// The number of `kind` across the C ABI.
 pub(crate) fn kind_number(kind: Kind) -> u32 {
@@ -307,8 +309,8 @@ const _: () = assert!(
 
 /// A new instance of `P` for the glue, which frees it with `plugframe_free`; logging starts, as `format`. Null, the
 /// host failing to make the instance rather than stopping, when the plugin's `new` or `initial_values` panics, and,
-/// logged, when the bundle was built as another kind of plugin, `kind` (`PF_KIND_*`), than `P`'s buses and MIDI make
-/// it.
+/// logged, when the bundle was built as another kind of plugin, `kind` (`PF_KIND_*`, and 4 for an instrument that takes
+/// no notes and MIDI, as an AU that is a generator is built for), than `P`'s buses and MIDI make it.
 ///
 /// # Safety
 ///
@@ -317,8 +319,22 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
     // SAFETY: the caller passes a nul-terminated string.
     let format = unsafe { CStr::from_ptr(format) };
     logging::init::<P>(&format.to_string_lossy());
-    let shaped = Shape::of::<P>().kind();
-    if kind_number(shaped) != kind {
+    let shape = Shape::of::<P>();
+    let shaped = shape.kind();
+    if kind == PF_KIND_GENERATOR {
+        if shaped != Kind::Instrument || shape.midi_input {
+            log::error!(
+                "the AU was built as a generator, which gets no notes and MIDI, so the host is not given an instance: the plugin is a {}{}; take `kind` out of the manifest's [package.metadata.plugframe.au]",
+                shaped.name(),
+                if shape.midi_input {
+                    " that takes them"
+                } else {
+                    ""
+                }
+            );
+            return ptr::null_mut();
+        }
+    } else if kind_number(shaped) != kind {
         let built = [
             Kind::Effect,
             Kind::MidiControlledEffect,
@@ -2941,6 +2957,30 @@ pub(crate) mod tests {
         }
     }
 
+    /// An instrument that takes no notes and MIDI, as a tone source.
+    struct Toned;
+
+    impl Plugin for Toned {
+        const NAME: &'static str = "Toned";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const BUSES: &'static [Buses] = &[Buses::instrument(plugframe::Layout::Stereo)];
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Toned
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+    }
+
     #[test]
     fn a_bundle_built_as_another_kind_than_the_plugin_gives_no_instance() {
         // SAFETY: the format is a nul-terminated string; each instance is freed, null freeing nothing.
@@ -2955,6 +2995,10 @@ pub(crate) mod tests {
                 (new::<Played>(c"test".as_ptr(), 7), false),
                 (new::<Played>(c"test".as_ptr(), PF_KIND_INSTRUMENT), true),
                 (new::<Echoing>(c"test".as_ptr(), PF_KIND_MIDI_EFFECT), true),
+                (new::<Toned>(c"test".as_ptr(), PF_KIND_INSTRUMENT), true),
+                (new::<Toned>(c"test".as_ptr(), PF_KIND_GENERATOR), true),
+                (new::<Played>(c"test".as_ptr(), PF_KIND_GENERATOR), false),
+                (new::<Delayed>(c"test".as_ptr(), PF_KIND_GENERATOR), false),
             ] {
                 assert_eq!(!plugin.is_null(), made);
                 plugframe_free(plugin);

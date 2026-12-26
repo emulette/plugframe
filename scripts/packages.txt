@@ -2,7 +2,8 @@
 # bundles' name and, separated by colons, the words that say what is done with it.
 #
 #   probe     the format validators run on its bundles: each probe takes its own path through the formats, an effect's
-#             with every feature, an instrument's, a MIDI effect's, a MIDI-controlled effect's and a mono effect's
+#             with every feature, an instrument's, a MIDI effect's, a MIDI-controlled effect's, a mono effect's
+#             whose AU gets no MIDI, and a tone source's whose AU is a generator
 #   example   its bundles, which take the same paths, are built, and on macOS and Linux checked with plughost check
 #   template  built and checked by the packaged crates' check alone
 #   aax       its AAX is built, given the AAX SDK
@@ -12,6 +13,7 @@ plugframe-probe-midi:plugframe Probe MIDI:probe aax
 plugframe-probe-instrument:plugframe Probe Instrument:probe aax
 plugframe-probe-wide:plugframe Probe Wide:probe aax
 plugframe-probe-mono:plugframe Probe Mono:probe aax
+plugframe-probe-tone:plugframe Probe Tone:probe aax
 plugframe-example-gain:plugframe Gain:example
 plugframe-example-meter:plugframe Meter:example
 plugframe-example-lookahead:plugframe Lookahead:example aax

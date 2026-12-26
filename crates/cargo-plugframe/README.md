@@ -88,12 +88,19 @@ In `[package.metadata.plugframe]`:
 | Key | |
 |---|---|
 | `name`, `bundle-id` | Required: the bundles' name, a file name on every system (no `/`, `\`, `:` and the like, no leading dot, and no Windows device name such as `CON`), and identifier |
-| `kind` | The kind of plugin the AU and AAX are built as, which must be the kind its buses and MIDI make it: `effect` (by default), `midi-controlled-effect`, `instrument` or `midi-effect`. The AU is an `aufx`, `aumf`, `aumu` or `aumi` unit |
+| `kind` | The kind of plugin the AU and AAX are built as, which must be the kind its buses and MIDI make it: `effect` (by default), `midi-controlled-effect`, `instrument` or `midi-effect`. The AU is an `aufx`, `aumf`, `aumu` or `aumi` unit, unless `au.kind` gives another |
 | `formats` | The bundles `bundle` makes; `["vst3", "clap"]` by default |
 | `copyright` | The copyright the bundles show: the macOS VST3, CLAP and AU in their `Info.plist`, and the AAX on both systems, which shows `aax.vendor` where the manifest gives none |
 | `resources` | Files every bundle but the Windows and Linux CLAP files, which are one file each, carries, such as third-party notices |
 
-In `[package.metadata.plugframe.au]`: `subtype`, `manufacturer` and `vendor`.
+In `[package.metadata.plugframe.au]`:
+
+- required: `subtype`, `manufacturer` and `vendor`
+- `kind`, for a unit of another kind than the plugin's: `effect` for a `midi-controlled-effect`, an `aufx` that gets no
+  notes and MIDI, as for a plugin that takes them from a later version on than its users' sessions know; and `generator`
+  for an `instrument` that takes no notes and MIDI, an `augn`, as a tone or noise source is, which fails to load where
+  the plugin takes them. Any other stops the build. Sessions find a unit by its type, so without the key it is the
+  plugin's kind's, and a released plugin keeps the key as it is from release to release
 
 In `[package.metadata.plugframe.aax]`:
 

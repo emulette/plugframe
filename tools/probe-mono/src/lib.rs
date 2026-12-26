@@ -2,9 +2,16 @@
 //! channels with a processor of its own (`Plugin::PROCESSOR_PER_CHANNEL`), to check that in hosts and in its bundle
 //! tests, not to learn from. Its Hold plays the highest sample its processor has had since it started over, which shows
 //! whose samples the processor had; its Gain sets the level.
+//!
+//! It takes MIDI: `REMOTE_CONTROLLER`, turned on, sets the Gain to `REMOTE_GAIN` as an edit the host is told of
+//! (`ParameterEdits`), as the instrument probe's does. Its AU is an effect that gets no MIDI all the same, and Pro Tools
+//! runs it in multi-mono, an instance and a MIDI input for each channel, as its manifest says.
+
+use std::sync::OnceLock;
 
 use plugframe::{
-    Block, Layout, Param, Parameter, Parameters, Plugin, PluginError, Processor, Range, Setup,
+    Block, Layout, Message, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
+    Processor, Range, Setup,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -27,8 +34,15 @@ const PARAMETERS: &[Parameter] = &[
 pub const GAIN: Param<f64> = Param::new(PARAMETERS, 0);
 /// Whether the output is the highest sample so far rather than the input.
 pub const HOLD: Param<bool> = Param::new(PARAMETERS, 1);
+/// The controller, MIDI's undefined 85, that, turned on, sets the Gain to `REMOTE_GAIN` as an edit from outside the
+/// editor.
+pub const REMOTE_CONTROLLER: u8 = 85;
+/// The Gain, in dB, the remote controller sets.
+pub const REMOTE_GAIN: f64 = -12.0;
 
-pub struct ProbeMono;
+pub struct ProbeMono {
+    edits: OnceLock<ParameterEdits>,
+}
 
 impl Plugin for ProbeMono {
     const NAME: &'static str = "plugframe Probe Mono";
@@ -37,11 +51,18 @@ impl Plugin for ProbeMono {
     const PARAMETERS: &'static [Parameter] = PARAMETERS;
     const LAYOUTS: &'static [Layout] = &[Layout::Mono];
     const PROCESSOR_PER_CHANNEL: bool = true;
+    const MIDI_INPUT: bool = true;
 
     type Processor = MonoProcessor;
 
     fn new() -> Self {
-        ProbeMono
+        ProbeMono {
+            edits: OnceLock::new(),
+        }
+    }
+
+    fn set_parameter_edits(&self, edits: ParameterEdits) {
+        let _ = self.edits.set(edits);
     }
 
     fn processor(
@@ -49,7 +70,11 @@ impl Plugin for ProbeMono {
         _setup: &Setup,
         _parameters: &Parameters,
     ) -> Result<MonoProcessor, PluginError> {
-        Ok(MonoProcessor { highest: 0.0 })
+        Ok(MonoProcessor {
+            highest: 0.0,
+            edits: self.edits.get().cloned().unwrap_or_default(),
+            remote: false,
+        })
     }
 }
 
@@ -68,10 +93,29 @@ impl ClapPlugin for ProbeMono {
 pub struct MonoProcessor {
     /// The highest sample since the start, and not below 0.
     highest: f32,
+    edits: ParameterEdits,
+    /// Whether the remote controller is on, as the processor last saw it.
+    remote: bool,
 }
 
 impl Processor for MonoProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
+        for event in block.events().iter() {
+            if let Message::ControlChange {
+                controller: REMOTE_CONTROLLER,
+                value,
+                ..
+            } = event.message
+            {
+                let on = value >= 0.5;
+                if on && !self.remote {
+                    self.edits.begin(GAIN);
+                    self.edits.set_value(GAIN, REMOTE_GAIN);
+                    self.edits.end(GAIN);
+                }
+                self.remote = on;
+            }
+        }
         let gain = 10f32.powf(block.value(GAIN) as f32 / 20.0);
         let hold = block.value(HOLD);
         for channel in block.channels() {

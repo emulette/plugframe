@@ -4,11 +4,11 @@ use std::ffi::c_void;
 use std::process::ExitCode;
 
 use plugframe::Plugin;
-use plugframe_probe_mono::{GAIN, HOLD, ProbeMono};
+use plugframe_probe_mono::{GAIN, HOLD, ProbeMono, REMOTE_CONTROLLER};
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
     self, AudioUnitGetProperty, AudioUnitInitialize, AudioUnitSetParameter, AudioUnitSetProperty,
-    Component, GLOBAL_SCOPE, OsStatus, StereoBuffers, Test, Unit,
+    Component, GLOBAL_SCOPE, MusicDeviceMIDIEvent, OsStatus, StereoBuffers, Test, Unit,
 };
 
 const BUNDLE: Bundle = Bundle {
@@ -23,6 +23,12 @@ const STREAM_FORMAT: u32 = 8;
 const SUPPORTED_NUM_CHANNELS: u32 = 13;
 /// AudioToolbox's `kAudioUnitProperty_SetRenderCallback`.
 const SET_RENDER_CALLBACK: u32 = 23;
+/// AudioToolbox's `kAudioUnitProperty_AudioUnitMIDIProtocol`.
+const AUDIO_UNIT_MIDI_PROTOCOL: u32 = 64;
+/// AudioToolbox's `kAudioUnitErr_InvalidProperty`.
+const INVALID_PROPERTY: OsStatus = -10879;
+/// CoreServices' `badComponentSelector`, of a call a unit's factory does not look up.
+const NO_SUCH_CALL: OsStatus = -4;
 /// AudioToolbox's `kAudioUnitScope_Input` and `kAudioUnitScope_Output`.
 const INPUT_SCOPE: u32 = 1;
 const OUTPUT_SCOPE: u32 = 2;
@@ -184,10 +190,39 @@ fn a_stereo_stream_is_processed_channel_by_channel_though_mono_alone_is_reported
     }
 }
 
-const TESTS: &[Test] = &[(
-    "a_stereo_stream_is_processed_channel_by_channel_though_mono_alone_is_reported",
-    a_stereo_stream_is_processed_channel_by_channel_though_mono_alone_is_reported,
-)];
+/// The runner finds the unit by the type of `BUNDLE`, an effect's.
+fn an_effect_s_unit_of_a_plugin_that_takes_midi_takes_none(component: Component) {
+    let unit = Unit::new(component);
+    // SAFETY: the unit is alive.
+    let status =
+        unsafe { MusicDeviceMIDIEvent(unit.raw(), 0xB0, u32::from(REMOTE_CONTROLLER), 127, 0) };
+    assert_eq!(status, NO_SUCH_CALL);
+    let mut protocol = 0i32;
+    let mut size = size_of::<i32>() as u32;
+    // SAFETY: the unit is alive; the property is an `SInt32`, of the size given.
+    let status = unsafe {
+        AudioUnitGetProperty(
+            unit.raw(),
+            AUDIO_UNIT_MIDI_PROTOCOL,
+            GLOBAL_SCOPE,
+            0,
+            (&raw mut protocol).cast(),
+            &raw mut size,
+        )
+    };
+    assert_eq!(status, INVALID_PROPERTY);
+}
+
+const TESTS: &[Test] = &[
+    (
+        "a_stereo_stream_is_processed_channel_by_channel_though_mono_alone_is_reported",
+        a_stereo_stream_is_processed_channel_by_channel_though_mono_alone_is_reported,
+    ),
+    (
+        "an_effect_s_unit_of_a_plugin_that_takes_midi_takes_none",
+        an_effect_s_unit_of_a_plugin_that_takes_midi_takes_none,
+    ),
+];
 
 pub fn run() -> ExitCode {
     audiotoolbox::run(&BUNDLE, env!("CARGO_PKG_NAME"), TESTS, || {})

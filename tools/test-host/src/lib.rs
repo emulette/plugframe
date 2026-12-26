@@ -56,7 +56,7 @@ pub struct Bundle {
     pub clap_id: &'static str,
     /// The AU's type, subtype and manufacturer, joined by colons, as `aufx:PfGn:Pfrm`. The type is the one of the
     /// manifest's `kind`: `aufx` for an effect, `aumf` for a MIDI-controlled effect, `aumu` for an instrument and
-    /// `aumi` for a MIDI effect.
+    /// `aumi` for a MIDI effect, or of its `au.kind`: `aufx` for an effect and `augn` for a generator.
     pub au_unit: &'static str,
 }
 

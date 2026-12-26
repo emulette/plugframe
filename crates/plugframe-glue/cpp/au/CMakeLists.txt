@@ -1,6 +1,6 @@
 # A plugframe plugin's AU v2 bundle: the C++ glue built with Apple's AudioUnitSDK and linked with the plugin's Rust
-# static library. `cargo plugframe au` builds it, passing the plugin's names, codes and version, its kind, its library,
-# and where to put the bundle.
+# static library. `cargo plugframe au` builds it, passing the plugin's names, codes and version, its kind and the unit's,
+# its library, and where to put the bundle.
 cmake_minimum_required(VERSION 3.19)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cargo-plugframe.cmake)
 foreach(variable PF_NAME PF_VENDOR PF_DESCRIPTION PF_BUNDLE_ID PF_VERSION PF_SUBTYPE PF_MANUFACTURER PF_RUST_LIBRARY
@@ -32,6 +32,20 @@ elseif(PF_KIND STREQUAL "midi-effect")
 	set(PF_AU_TAG MIDI)
 else()
 	message(FATAL_ERROR "PF_KIND is effect, midi-controlled-effect, instrument or midi-effect, not ${PF_KIND}")
+endif()
+# PF_AU_KIND, the kind of unit the manifest gives in place of the plugin's kind, empty or unset for the plugin's own.
+set(PF_UNIT_KIND_NUMBER ${PF_KIND_NUMBER})
+if(PF_AU_KIND STREQUAL "effect" AND PF_KIND STREQUAL "midi-controlled-effect")
+	set(PF_UNIT_KIND_NUMBER 0)
+	set(PF_AU_TYPE aufx)
+elseif(PF_AU_KIND STREQUAL "generator" AND PF_KIND STREQUAL "instrument")
+	set(PF_UNIT_KIND_NUMBER 4)
+	set(PF_AU_TYPE augn)
+	set(PF_AU_TAG Generator)
+elseif(NOT "${PF_AU_KIND}" STREQUAL "")
+	message(FATAL_ERROR
+		"PF_AU_KIND is effect for a midi-controlled-effect, generator for an instrument, or empty, not "
+		"${PF_AU_KIND} for ${PF_KIND}")
 endif()
 
 set(PF_GLUE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
@@ -88,7 +102,7 @@ set_target_properties(PlugframeAU PROPERTIES
 )
 
 target_include_directories(PlugframeAU PRIVATE ${AU_SDK_DIR}/include ${PF_GLUE_DIR}/include)
-target_compile_definitions(PlugframeAU PRIVATE PF_KIND=${PF_KIND_NUMBER})
+target_compile_definitions(PlugframeAU PRIVATE PF_KIND=${PF_KIND_NUMBER} PF_UNIT_KIND=${PF_UNIT_KIND_NUMBER})
 
 # Hosts call only the factory the registry names; the Rust library's own entry points stay inside the bundle.
 target_link_options(PlugframeAU PRIVATE "LINKER:-exported_symbol,_PF_AUFactory")

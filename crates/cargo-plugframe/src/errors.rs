@@ -185,6 +185,12 @@ pub(crate) enum ManifestError {
     /// `name`, which is no file name on every system.
     Name(String),
     Kind(Value),
+    /// The `au` table's `kind`, for a plugin of the kind `plugin`: `fitting` is the one it can have.
+    AuKind {
+        plugin: &'static str,
+        fitting: Option<&'static str>,
+        value: Value,
+    },
     Format(String),
     /// The package's version, past what an AU's and an AAX plugin's holds.
     Version(String),
@@ -228,6 +234,22 @@ impl fmt::Display for ManifestError {
             Self::Kind(value) => write!(
                 f,
                 "[package.metadata.plugframe] kind is none of effect, midi-controlled-effect, instrument and midi-effect: {value}"
+            ),
+            Self::AuKind {
+                plugin,
+                fitting: Some(fitting),
+                value,
+            } => write!(
+                f,
+                "[package.metadata.plugframe.au] kind can only be {fitting:?} for a plugin of the kind {plugin}, or left out: {value}"
+            ),
+            Self::AuKind {
+                plugin,
+                fitting: None,
+                value,
+            } => write!(
+                f,
+                "[package.metadata.plugframe.au] kind is for a plugin of the kind midi-controlled-effect, as \"effect\", or instrument, as \"generator\": leave it out for the kind {plugin}: {value}"
             ),
             Self::Format(name) => write!(
                 f,

@@ -138,12 +138,60 @@ const AAX_REPLACED: [&str; 4] = ["mono", "stereo", "audiosuite-mono", "audiosuit
     expect(dead_code, reason = "Audio Units are built on macOS only")
 )]
 pub(crate) struct Au {
+    /// The kind of unit, where the manifest gives another than the plugin's.
+    pub(crate) kind: Option<AuKind>,
     /// Four characters each.
     pub(crate) subtype: String,
     pub(crate) manufacturer: String,
     /// The vendor's name, shown before the plugin's.
     pub(crate) vendor: String,
     pub(crate) description: String,
+}
+
+/// The kind of unit an AU is built as in place of the plugin's kind, from `[package.metadata.plugframe.au] kind`. Hosts
+/// and their sessions know a unit by its type, so a kind is another only where the manifest says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AuKind {
+    /// An effect that gets no notes and MIDI: a MIDI-controlled effect's.
+    Effect,
+    /// A generator, as a tone or noise source is: an instrument's that takes no notes and MIDI.
+    Generator,
+}
+
+impl AuKind {
+    /// The kind's name in the manifest, which the glue's CMake build takes as `PF_AU_KIND`.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            AuKind::Effect => "effect",
+            AuKind::Generator => "generator",
+        }
+    }
+
+    /// The one kind of unit, besides its own, a plugin of `kind` is built as.
+    fn fitting(kind: Kind) -> Option<AuKind> {
+        match kind {
+            Kind::MidiControlledEffect => Some(AuKind::Effect),
+            Kind::Instrument => Some(AuKind::Generator),
+            Kind::Effect | Kind::MidiEffect => None,
+        }
+    }
+
+    /// The kind of unit the manifest's `au.kind` names for a plugin of `kind`, `None` where it has none; an error for a
+    /// value that does not fit the plugin.
+    fn from_manifest(value: &Value, kind: Kind) -> Result<Option<AuKind>, ManifestError> {
+        if value.is_null() {
+            return Ok(None);
+        }
+        let fitting = AuKind::fitting(kind);
+        if fitting.is_some_and(|fitting| value.as_str() == Some(fitting.name())) {
+            return Ok(fitting);
+        }
+        Err(ManifestError::AuKind {
+            plugin: kind.name(),
+            fitting: fitting.map(AuKind::name),
+            value: value.clone(),
+        })
+    }
 }
 
 /// The manifest's `[package.metadata.plugframe.aax]` `key`, whose value is `value`: `None` where it has none; an error
@@ -220,12 +268,14 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
                 .map(|names| names.iter().filter_map(text).collect())
         };
         let au = &plugframe["au"];
+        let au_kind = AuKind::from_manifest(&au["kind"], kind)?;
         let au = match (
             text(&au["subtype"]),
             text(&au["manufacturer"]),
             text(&au["vendor"]),
         ) {
             (Some(subtype), Some(manufacturer), Some(vendor)) => Some(Au {
+                kind: au_kind,
                 subtype,
                 manufacturer,
                 vendor,
@@ -555,6 +605,7 @@ pub(crate) mod tests {
 
     fn au(subtype: &str) -> Au {
         Au {
+            kind: None,
             subtype: subtype.to_owned(),
             manufacturer: "Exmp".to_owned(),
             vendor: "Example".to_owned(),
@@ -610,6 +661,33 @@ pub(crate) mod tests {
             Kind::from_manifest(&Value::from(2)),
             Err(ManifestError::Kind(Value::from(2)))
         );
+    }
+
+    #[test]
+    fn the_unit_is_of_another_kind_only_where_the_manifest_names_the_one_that_fits_the_plugin() {
+        for (kind, fitting) in [
+            (Kind::Effect, None),
+            (Kind::MidiControlledEffect, Some(AuKind::Effect)),
+            (Kind::Instrument, Some(AuKind::Generator)),
+            (Kind::MidiEffect, None),
+        ] {
+            assert_eq!(AuKind::from_manifest(&Value::Null, kind), Ok(None));
+            for value in ["effect", "generator", "instrument", ""].map(Value::from) {
+                let expected = match fitting {
+                    Some(fitting) if value == fitting.name() => Ok(Some(fitting)),
+                    _ => Err(ManifestError::AuKind {
+                        plugin: kind.name(),
+                        fitting: fitting.map(AuKind::name),
+                        value: value.clone(),
+                    }),
+                };
+                assert_eq!(
+                    AuKind::from_manifest(&value, kind),
+                    expected,
+                    "{kind:?} {value}"
+                );
+            }
+        }
     }
 
     #[test]

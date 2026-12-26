@@ -22,7 +22,7 @@ use crate::cargo;
 use crate::command;
 use crate::errors::{AuError, BuildError, Error, ManifestError};
 use crate::glue;
-use crate::package::{Au, Kind, Package};
+use crate::package::{Au, AuKind, Kind, Package};
 use crate::pluginval;
 
 const ARCHITECTURES: &str = "arm64";
@@ -83,6 +83,7 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Error
             .arg(define("PF_BUNDLE_ID", &package.bundle_id))
             .arg(define("PF_VERSION", &version))
             .arg(define("PF_KIND", package.kind.name()))
+            .arg(define("PF_AU_KIND", au.kind.map_or("", AuKind::name)))
             .arg(define("PF_SUBTYPE", &au.subtype))
             .arg(define("PF_MANUFACTURER", &au.manufacturer))
             .arg(define("PF_RUST_LIBRARY", &library.to_string_lossy()))
@@ -113,20 +114,22 @@ pub(crate) fn path(package: &Package) -> PathBuf {
         .join(format!("{}.component", package.bundle_name))
 }
 
-/// The type of the unit the glue builds for a plugin of `kind`, as its property list declares it.
-fn unit_type(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Effect => "aufx",
-        Kind::MidiControlledEffect => "aumf",
-        Kind::Instrument => "aumu",
-        Kind::MidiEffect => "aumi",
+/// The type of the unit the glue builds for a plugin of `kind`, as its property list declares it: `au_kind`'s, where the
+/// manifest gives one.
+fn unit_type(kind: Kind, au_kind: Option<AuKind>) -> &'static str {
+    match (au_kind, kind) {
+        (Some(AuKind::Generator), _) => "augn",
+        (Some(AuKind::Effect), _) | (None, Kind::Effect) => "aufx",
+        (None, Kind::MidiControlledEffect) => "aumf",
+        (None, Kind::Instrument) => "aumu",
+        (None, Kind::MidiEffect) => "aumi",
     }
 }
 
 /// The codes the registry knows the copy validated by: its type, subtype and the validation manufacturer.
 fn codes(au: &Au, kind: Kind) -> [&str; 3] {
     [
-        unit_type(kind),
+        unit_type(kind, au.kind),
         au.subtype.as_str(),
         VALIDATION_MANUFACTURER,
     ]
@@ -301,20 +304,23 @@ mod tests {
     }
 
     #[test]
-    fn auval_checks_the_unit_of_the_plugin_s_kind() {
-        let au = Au {
+    fn auval_checks_the_unit_of_the_plugin_s_kind_or_the_manifest_s() {
+        let au = |kind| Au {
+            kind,
             subtype: "Prob".to_owned(),
             manufacturer: "Plgf".to_owned(),
             vendor: "plugframe".to_owned(),
             description: "Probe".to_owned(),
         };
-        for (kind, unit_type) in [
-            (Kind::Effect, "aufx"),
-            (Kind::MidiControlledEffect, "aumf"),
-            (Kind::Instrument, "aumu"),
-            (Kind::MidiEffect, "aumi"),
+        for (kind, au_kind, unit_type) in [
+            (Kind::Effect, None, "aufx"),
+            (Kind::MidiControlledEffect, None, "aumf"),
+            (Kind::MidiControlledEffect, Some(AuKind::Effect), "aufx"),
+            (Kind::Instrument, None, "aumu"),
+            (Kind::Instrument, Some(AuKind::Generator), "augn"),
+            (Kind::MidiEffect, None, "aumi"),
         ] {
-            assert_eq!(codes(&au, kind), [unit_type, "Prob", "PfVd"]);
+            assert_eq!(codes(&au(au_kind), kind), [unit_type, "Prob", "PfVd"]);
         }
     }
 

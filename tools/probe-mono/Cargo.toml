@@ -1,6 +1,6 @@
 [package]
 name = "plugframe-probe-mono"
-description = "plugframe's mono probe: an effect of mono in and out alone, whose AU processes each channel of a stereo stream with a processor of its own, to check that in hosts and in its bundle tests"
+description = "plugframe's mono probe: an effect of mono in and out alone that takes MIDI, whose AU is an effect without it and processes each channel of a stereo stream with a processor of its own, and which runs in multi-mono, to check that in hosts and in its bundle tests"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,8 +12,10 @@ publish = false
 [package.metadata.plugframe]
 name = "plugframe Probe Mono"
 bundle-id = "dev.plugframe.probe.mono"
+kind = "midi-controlled-effect"
 
 [package.metadata.plugframe.au]
+kind = "effect"
 subtype = "PfMo"
 manufacturer = "Pfrm"
 vendor = "plugframe"
@@ -24,6 +26,7 @@ product = "PfMo"
 vendor = "plugframe"
 category = "dynamics"
 short-names = ["Pf Mono", "PfMo"]
+multi-mono = true
 
 [package.metadata.plugframe.aax.layouts]
 mono = { insert = "PfO1" }

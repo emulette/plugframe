@@ -4,6 +4,9 @@
 // PF_Unit, holds what every kind does, handing each host call on to the Rust instance it holds, and the kinds add their
 // render and their MIDI input on top of it.
 //
+// - The unit is of another kind than the plugin where the manifest says so, which the build passes as PF_UNIT_KIND: a
+//   MIDI-controlled effect's an effect (aufx), and an instrument's that takes no notes and MIDI a generator (augn), on
+//   the SDK's plain base. Neither gets MIDI or says it takes it; everything else is as the plugin's kind has it.
 // - An effect has one input and one output element, an instrument one output element and no input, and a MIDI effect
 //   one output element that carries no audio: its render is silence. Each main element offers the channel layout tags
 //   of the layouts its side of the plugin's pairs takes, and processing is set up in the first pair the elements match:
@@ -108,6 +111,10 @@ namespace
 
 /// The kind of plugin the bundle is built as.
 constexpr uint32_t cPF_Kind = PF_KIND;
+/// The kind of the unit, a PF_KIND_* number: the plugin's, or the one its manifest gives the AU in its place.
+constexpr uint32_t cPF_UnitKind = PF_UNIT_KIND;
+/// The unit gets the plugin's notes and MIDI from the host, where the plugin takes them.
+constexpr bool cPF_UnitTakesMIDI = cPF_UnitKind != PF_KIND_EFFECT && cPF_UnitKind != PF_KIND_GENERATOR;
 /// An effect, with a main input element, as against a music device.
 constexpr bool cPF_Effect = cPF_Kind == PF_KIND_EFFECT || cPF_Kind == PF_KIND_MIDI_CONTROLLED_EFFECT;
 /// A unit whose output element carries audio: all but a MIDI effect.
@@ -363,7 +370,7 @@ public:
 	template <class... BaseArguments>
 	explicit PF_Unit(AudioComponentInstance unit, BaseArguments... arguments)
 		: Base(unit, arguments...)
-		, mPlugin(plugframe_new("AU", cPF_Kind))
+		, mPlugin(plugframe_new("AU", cPF_UnitKind == PF_KIND_GENERATOR ? PF_KIND_GENERATOR : cPF_Kind))
 		, mSidechain(plugframe_sidechain())
 		, mPairs(Pairs())
 		, mAuxInputLayouts(AuxLayouts(true))
@@ -374,7 +381,7 @@ public:
 		// kind of plugin than the bundle.
 		ausdk::ThrowExceptionIf(mPlugin == nullptr, kAudioUnitErr_FailedInitialization);
 		mSendsMIDI = (plugframe_shape() & PF_SHAPE_MIDI_OUTPUT) != 0;
-		mTakesMIDI = (plugframe_shape() & PF_SHAPE_MIDI_INPUT) != 0;
+		mTakesMIDI = cPF_UnitTakesMIDI && (plugframe_shape() & PF_SHAPE_MIDI_INPUT) != 0;
 		mKeyLayouts = { PF_LAYOUT_MONO, PF_LAYOUT_STEREO };
 		for (const PF_Pair& pair : mPairs)
 		{
@@ -852,7 +859,7 @@ public:
 					return noErr;
 				// An instrument alone has the calls, as its factory is the one that looks them up.
 				case kMusicDeviceProperty_SupportsStartStopNote:
-					if (cPF_Kind != PF_KIND_INSTRUMENT)
+					if (cPF_UnitKind != PF_KIND_INSTRUMENT)
 						return kAudioUnitErr_InvalidProperty;
 					outDataSize = sizeof(UInt32);
 					outWritable = false;
@@ -971,7 +978,7 @@ public:
 				}
 				case kMusicDeviceProperty_SupportsStartStopNote:
 				{
-					if (cPF_Kind != PF_KIND_INSTRUMENT)
+					if (cPF_UnitKind != PF_KIND_INSTRUMENT)
 						return kAudioUnitErr_InvalidProperty;
 					const UInt32 supported = 1;
 					std::memcpy(outData, &supported, sizeof(supported));
@@ -2092,7 +2099,7 @@ private:
 	std::atomic<bool> mInLogic{ false };
 	/// The plugin sends notes and MIDI: the unit has a MIDI output.
 	bool mSendsMIDI{ false };
-	/// The plugin takes notes and MIDI.
+	/// The unit takes notes and MIDI, which its plugin gets.
 	bool mTakesMIDI{ false };
 	/// How long `HasEditor` waits for the main thread: far past the answer in Logic Pro's hosting process, which takes
 	/// less than a millisecond, and short enough for a host whose main thread waits meanwhile.
@@ -2181,8 +2188,8 @@ protected:
 	bool ShouldBypassEffect() AUSDK_RTSAFE override { return false; }
 };
 
-/// An instrument or a MIDI effect, on the SDK's music device base, which renders its output without an input: an
-/// instrument's audio, a MIDI effect's silence.
+/// An instrument or a MIDI effect, on the SDK's music device base, or a generator, on its plain base, which renders its
+/// output without an input: an instrument's and a generator's audio, a MIDI effect's silence.
 template <class Base>
 class PF_Device : public PF_Unit<Base>
 {
@@ -2304,9 +2311,11 @@ protected:
 
 /// The unit of the kind the bundle is built as.
 using PF_Kind = std::conditional_t<
-	cPF_Kind == PF_KIND_EFFECT, PF_Effect<ausdk::AUEffectBase>,
-	std::conditional_t<cPF_Kind == PF_KIND_MIDI_CONTROLLED_EFFECT, PF_MIDIInput<PF_Effect<ausdk::AUMIDIEffectBase>>,
-	                   PF_MIDIInput<PF_Device<ausdk::MusicDeviceBase>>>>;
+	cPF_UnitKind == PF_KIND_EFFECT, PF_Effect<ausdk::AUEffectBase>,
+	std::conditional_t<
+		cPF_UnitKind == PF_KIND_GENERATOR, PF_Device<ausdk::AUBase>,
+		std::conditional_t<cPF_UnitKind == PF_KIND_MIDI_CONTROLLED_EFFECT, PF_MIDIInput<PF_Effect<ausdk::AUMIDIEffectBase>>,
+	                       PF_MIDIInput<PF_Device<ausdk::MusicDeviceBase>>>>>;
 
 /// The class the factory the registry names makes.
 class PF_AU final : public PF_Kind
@@ -2319,8 +2328,9 @@ public:
 /// the MIDI calls.
 template <class Implementor>
 using PF_Factory = ausdk::APFactory<
-	std::conditional_t<cPF_Kind == PF_KIND_EFFECT, ausdk::AUBaseLookup,
-	                   std::conditional_t<cPF_Kind == PF_KIND_INSTRUMENT, ausdk::AUMusicLookup, ausdk::AUMIDILookup>>,
+	std::conditional_t<
+		!cPF_UnitTakesMIDI, ausdk::AUBaseLookup,
+		std::conditional_t<cPF_UnitKind == PF_KIND_INSTRUMENT, ausdk::AUMusicLookup, ausdk::AUMIDILookup>>,
 	Implementor>;
 
 AUSDK_END_NO_RT_WARNINGS

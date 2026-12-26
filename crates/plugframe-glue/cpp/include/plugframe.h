@@ -177,6 +177,8 @@ const uint32_t PF_KIND_EFFECT = 0;
 const uint32_t PF_KIND_MIDI_CONTROLLED_EFFECT = 1;
 const uint32_t PF_KIND_INSTRUMENT = 2;
 const uint32_t PF_KIND_MIDI_EFFECT = 3;
+/// An instrument that takes no notes and MIDI, as an AU that is a generator is built for.
+const uint32_t PF_KIND_GENERATOR = 4;
 
 /// What plugframe_shape gives: the plugin has a main audio input, an audio output, takes notes and MIDI, and sends them.
 const uint32_t PF_SHAPE_INPUT = 1;
