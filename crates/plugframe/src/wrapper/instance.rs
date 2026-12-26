@@ -651,7 +651,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::block::Block;
+    use crate::block::{Block, Transport};
     use crate::parameter::{Automation, Parameter, Range};
     use crate::plugin::{ProcessMode, Processor, Setup};
     use crate::preset::Preset;
@@ -1208,6 +1208,55 @@ mod tests {
         instance.parameters.set_plain(0usize, 1.0);
         assert!(!instance.state_matches(&state, StateKind::Project));
         assert!(!instance.state_matches(b"not a state", StateKind::Project));
+    }
+
+    #[test]
+    fn a_refused_bypass_stays_off_whatever_sets_it() {
+        let bypassed = Instance::<Lookahead>::new();
+        let bypass = bypassed.parameters.bypass_index();
+        bypassed.parameters.set_normalized(bypass, 1.0);
+        let state = bypassed.save(StateKind::Project);
+
+        let instance = Instance::<Lookahead>::new();
+        let parameters = &instance.parameters;
+        instance.set_up(Processing {
+            sample_rate: 48_000.0,
+            max_frames: 64,
+            mode: ProcessMode::Realtime,
+        });
+        assert!(instance.restore(&state, StateKind::Project).is_ok());
+        assert!(parameters.bypassed());
+        parameters.refuse_bypass();
+        assert!(!parameters.bypassed(), "a bypass on already is turned off");
+
+        assert!(!parameters.set_plain(bypass, 1.0), "the host's");
+        assert!(!parameters.bypassed(), "the host's");
+
+        assert!(instance.restore(&state, StateKind::Project).is_ok());
+        assert!(!parameters.bypassed(), "a state's");
+
+        let host = Rc::new(crate::testing::RecordingHost::default());
+        instance
+            .editor_context(host.clone())
+            .set_normalized(bypass, 1.0);
+        assert!(!parameters.bypassed(), "the editor's");
+        assert!(host.take().is_empty(), "which the host is not told");
+
+        ParameterEdits::of(&instance.edits).edit(bypass, 1.0);
+        assert!(!parameters.bypassed(), "the plugin's");
+
+        // A change held within a block, to a processor made since.
+        let (mut active, _) = instance.activate().expect("the test plugin runs");
+        active.change_at(parameters, bypass, 2, 1.0);
+        let mut channels = [[0.5f32; 4]; 2];
+        let mut channels = channels.each_mut().map(|channel| &mut channel[..]);
+        active.process(
+            &mut channels,
+            parameters,
+            Transport::new(),
+            ProcessMode::Realtime,
+        );
+        assert!(!parameters.bypassed(), "a change's held for a frame");
     }
 
     #[test]

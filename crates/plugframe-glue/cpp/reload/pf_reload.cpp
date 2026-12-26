@@ -136,6 +136,7 @@ struct PF_Told
 	bool hostNameNull = true, hostVersionNull = true;
 	bool hasRole = false;
 	uint32_t role = 0;
+	bool refusesBypass = false;
 	bool hasTrack = false;
 	std::string track;
 	bool trackNull = true;
@@ -559,6 +560,8 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 		                          said.hostVersionNull ? nullptr : said.hostVersion.c_str(), true);
 	if (said.hasRole)
 		image->plugframe_set_role(inner, said.role);
+	if (said.refusesBypass)
+		image->plugframe_refuse_bypass(inner);
 	if (said.hasTrack)
 		image->plugframe_set_track_name(inner, said.trackNull ? nullptr : said.track.c_str(), true);
 	if (said.connected)
@@ -916,6 +919,17 @@ void plugframe_set_bypass(const PfPlugin* plugin, bool bypassed)
 	HandleOf(plugin)->bypass.store(bypassed ? 1 : 0, std::memory_order_seq_cst);
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_set_bypass(guard.inner, bypassed);
+}
+
+void plugframe_refuse_bypass(const PfPlugin* plugin)
+{
+	PF_Handle* const handle = HandleOf(plugin);
+	{
+		const std::lock_guard<std::mutex> told(handle->told);
+		handle->said.refusesBypass = true;
+	}
+	const PF_Guard guard(plugin);
+	guard.image->plugframe_refuse_bypass(guard.inner);
 }
 
 void plugframe_set_edits(const PfPlugin* plugin, PfEdits edits)

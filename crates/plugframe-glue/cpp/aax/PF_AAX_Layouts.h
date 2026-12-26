@@ -31,6 +31,13 @@ inline bool PF_AAX_HasPair(uint32_t input, uint32_t output)
 	return false;
 }
 
+/// Whether Pro Tools bypasses the version of layout input in and layout output out: not one that narrows, whose bypass
+/// would drop the channels past the output's.
+inline bool PF_AAX_CanBypass(uint32_t input, uint32_t output)
+{
+	return plugframe_layout_channels(output) >= plugframe_layout_channels(input);
+}
+
 /// The ids of each pair the manifest names, in its order.
 inline std::vector<PF_AAX_PairIDs> PF_AAX_Pairs()
 {

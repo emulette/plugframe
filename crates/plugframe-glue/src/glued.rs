@@ -22,6 +22,9 @@ use plugframe::{
 pub(crate) trait Glued {
     /// The instance's parameters.
     fn parameters(&self) -> &Arc<Parameters>;
+    /// Before processing is set up: turns the host bypass off and has it stay off, whatever sets it
+    /// (`Parameters::refuse_bypass`).
+    fn refuse_bypass(&self);
     /// Sets up processing for the main input and output in `buses`, and the key in `key`, `None` keeping the key's;
     /// whether the plugin takes the layouts and can run so.
     fn prepare(
@@ -278,6 +281,13 @@ impl<P: Plugin> Glue<P> {
 impl<P: Plugin> Glued for Glue<P> {
     fn parameters(&self) -> &Arc<Parameters> {
         &self.instance.parameters
+    }
+
+    fn refuse_bypass(&self) {
+        self.instance.parameters.refuse_bypass();
+        if let Some(curved) = &self.curved {
+            curved.refuse_bypass();
+        }
     }
 
     fn prepare(

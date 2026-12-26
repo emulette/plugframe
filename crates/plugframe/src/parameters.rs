@@ -3,7 +3,7 @@
 //!
 //! Hosts see the plugin's parameters followed by the host bypass, which plugframe adds and handles itself.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crate::hashes::{self, Hashes};
 use crate::param::{Param, Value};
@@ -150,6 +150,8 @@ pub struct Parameters {
     /// hashing, in a time that grows with the logarithm of the parameters' count.
     ids: Box<[(u32, usize)]>,
     values: Box<[AtomicU64]>,
+    /// The bypass stays off, whatever sets it (`refuse_bypass`).
+    refuses_bypass: AtomicBool,
     /// How many states the instance took back, so that the audio thread ends the parameters' modulation after one.
     taken_back: AtomicU32,
     /// The groups the parameters are in, each once, in the order of the first parameter in each.
@@ -171,6 +173,7 @@ impl Parameters {
             values: all()
                 .map(|parameter| AtomicU64::new(parameter.default_normalized().to_bits()))
                 .collect(),
+            refuses_bypass: AtomicBool::new(false),
             taken_back: AtomicU32::new(0),
             groups: list
                 .iter()
@@ -195,6 +198,7 @@ impl Parameters {
                 .iter()
                 .map(|value| AtomicU64::new(value.load(Ordering::Relaxed)))
                 .collect(),
+            refuses_bypass: AtomicBool::new(self.refuses_bypass.load(Ordering::Relaxed)),
             taken_back: AtomicU32::new(self.taken_back()),
             groups: self.groups.clone(),
         }
@@ -327,13 +331,18 @@ impl Parameters {
     }
 
     /// Sets the parameter at `index` to `normalized`, clamped from 0 to 1, a stepped one to its nearest step; whether
-    /// that changed its value. Nothing past the last.
+    /// that changed its value. Nothing past the last. A bypass the instance refuses (`refuse_bypass`) stays off.
     pub fn set_normalized(&self, index: impl Into<usize>, normalized: f64) -> bool {
         let index = index.into();
         let (Some(parameter), Some(value)) = (self.info(index), self.values.get(index)) else {
             return false;
         };
-        let normalized = parameter.normalized(parameter.plain(normalized));
+        let normalized =
+            if index == self.bypass_index() && self.refuses_bypass.load(Ordering::Relaxed) {
+                0.0
+            } else {
+                parameter.normalized(parameter.plain(normalized))
+            };
         value.swap(normalized.to_bits(), Ordering::Relaxed) != normalized.to_bits()
     }
 
@@ -359,6 +368,14 @@ impl Parameters {
     /// Whether the host bypasses the plugin.
     pub fn bypassed(&self) -> bool {
         self.normalized(self.bypass_index()) >= 0.5
+    }
+
+    /// Turns the bypass off and has it stay off, whatever sets it from now: the host, a state or the editor. For a
+    /// format whose host bypasses no plugin of the buses set up; called before processing is.
+    #[doc(hidden)]
+    pub fn refuse_bypass(&self) {
+        self.refuses_bypass.store(true, Ordering::Relaxed);
+        self.set_normalized(self.bypass_index(), 0.0);
     }
 
     /// The parameters' values as they are now, as a parameter's text reads them (`Parameter::text_in`).

@@ -73,7 +73,8 @@ What the formats and hosts leave out:
   AudioSuite plugin. Pro Tools does not compensate a MIDI effect's latency: what follows it on the track plays late by
   that much, though the plugin reports it. The manifest describes a version for each layout the same in and out, or out
   alone, and an effect's for each pair of another layout in than out it names, as mono in and stereo out: an insert
-  only, without AudioSuite or multi-mono.
+  only, without AudioSuite or multi-mono. A pair whose output has fewer channels than its input, as stereo in and mono
+  out, has no host bypass there: Pro Tools offers none, and a session or the editor leaves it off.
 - Audio Unit: an instrument that takes a key input takes it on its only input element.
 - Transport and track: no format tells a plugin whether its track is armed to record or monitors its input, or that the
   host plays at half speed. VST3 and Audio Unit do not tell that the host scrubs. AAX tells the track's name but no

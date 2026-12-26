@@ -165,7 +165,7 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, const Asked& a
 		return AAX_ERROR_NULL_OBJECT;
 	err = properties->AddProperty(AAX_eProperty_InputStemFormat, static_cast<int32_t>(plugframe_aax_stem(input)));
 	err = properties->AddProperty(AAX_eProperty_OutputStemFormat, static_cast<int32_t>(plugframe_aax_stem(output)));
-	err = properties->AddProperty(AAX_eProperty_CanBypass, true);
+	err = properties->AddProperty(AAX_eProperty_CanBypass, PF_AAX_CanBypass(input, output));
 	err = properties->AddProperty(AAX_eProperty_Constraint_Location, AAX_eConstraintLocationMask_DataModel);
 	err = properties->AddProperty(AAX_eProperty_UsesTransport, true);
 	// The first latency; an instance whose latency is another, as at another sample rate, tells it as it is made.

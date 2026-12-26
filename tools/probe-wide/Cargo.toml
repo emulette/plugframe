@@ -27,10 +27,12 @@ category = "dynamics"
 short-names = ["Pf Wide", "PfWi"]
 group-pages = true
 
-# AAX versions of the stereo pair, a stem of one layout in and out, and of mono in to stereo out for a mono track.
+# AAX versions of the stereo pair, a stem of one layout in and out, of mono in to stereo out for a mono track, and of stereo
+# in to mono out, which narrows and so has no bypass in Pro Tools.
 [package.metadata.plugframe.aax.layouts]
 stereo = { insert = "PfV2" }
 "mono-stereo" = { insert = "PfV1" }
+"stereo-mono" = { insert = "PfV3" }
 
 [lib]
 # cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.

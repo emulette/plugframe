@@ -28,6 +28,7 @@ SPECIAL = {
     "plugframe_au_take_edits",
     "plugframe_au_cocoa_view",
     "plugframe_set_bypass",
+    "plugframe_refuse_bypass",
     "plugframe_set_edits",
     "plugframe_host_connected",
     "plugframe_set_offline",

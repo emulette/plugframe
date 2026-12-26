@@ -1,6 +1,6 @@
-//! plugframe's wide probe: an effect that takes notes, mono or stereo in and stereo out, with 487 parameters, to check
+//! plugframe's wide probe: an effect that takes notes, mono or stereo in and out, with 487 parameters, to check
 //! plugframe's MIDI-controlled effects and many parameters in hosts and in its bundle tests, and to measure what many
-//! parameters cost, not to learn from. A mono input plays on both channels of the output, and a stereo one on its own.
+//! parameters cost, not to learn from. A mono input plays on both channels of a stereo output, a stereo one on its own, and its left alone on a mono output.
 //! Its Gate set to Notes lets the audio through only while a note is held, from the frame of the note's start to the
 //! frame of its end; Off, the audio passes as it came. Its Output sets the level, from the frame it changes at. Its 24
 //! bands of 20 parameters each, an equalizer's with dynamics, as many as a full EQ, change nothing of the sound.
@@ -77,6 +77,7 @@ impl Plugin for ProbeWide {
     const BUSES: &'static [Buses] = &[
         Buses::new(Layout::Mono, Layout::Stereo),
         Buses::effect(Layout::Stereo),
+        Buses::new(Layout::Stereo, Layout::Mono),
     ];
     const MIDI_INPUT: bool = true;
 
@@ -106,7 +107,7 @@ impl Vst3Plugin for ProbeWide {
 impl ClapPlugin for ProbeWide {
     const ID: &'static str = "dev.plugframe.probe.wide";
     const DESCRIPTION: &'static str =
-        "Mono or stereo in, stereo out, gated by notes, with 487 parameters";
+        "Mono or stereo in and out, gated by notes, with 487 parameters";
     const FEATURES: &'static [&'static std::ffi::CStr] = &[features::EQUALIZER];
 }
 
@@ -149,7 +150,7 @@ impl Processor for WideProcessor {
             }
             let open = if !gated || self.notes > 0 { gain } else { 0.0 };
             for (index, channel) in channels.iter_mut().enumerate() {
-                // A mono input plays on every channel; channels the same as the input's hold it already.
+                // A mono input plays on every channel, and a mono output is the left; channels the same as the input's hold it already.
                 let sample = match input.get(index).or_else(|| input.first()) {
                     Some(input) => input[frame],
                     None => channel[frame],

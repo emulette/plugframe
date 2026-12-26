@@ -2,11 +2,11 @@
 
 The wide probe is a MIDI-controlled effect, audio in and out with notes in, to check plugframe's MIDI-controlled effects
 and plugins of many parameters in hosts and in its bundle tests, and to measure what many parameters cost, not to learn
-from. It takes a mono input to a stereo output, playing the input on both channels, or stereo to stereo in place; its
-Gate set to Notes lets the input through only while a note is held, from the frame each note comes at; its Output is a
-gain. Beside them it has 24 bands of 20 parameters each, an equalizer's with dynamics, 487 parameters in all, as many as
-a full equalizer with dynamics: they change nothing of the sound. Its AAX manifest names the mono-to-stereo pair, a
-version of its own for a mono track's insert.
+from. It takes a mono input to a stereo output, playing the input on both channels, stereo to stereo in place, or stereo
+to mono, playing the left alone; its Gate set to Notes lets the input through only while a note is held, from the frame
+each note comes at; its Output is a gain. Beside them it has 24 bands of 20 parameters each, an equalizer's with
+dynamics, 487 parameters in all, as many as a full equalizer with dynamics: they change nothing of the sound. Its AAX
+manifest names the mono-to-stereo and the stereo-to-mono pair, each a version of its own.
 
 ## Building
 
@@ -63,7 +63,12 @@ Every host:
 Pro Tools (AAX): a stereo insert taking MIDI from an instrument or MIDI track. On a mono track the insert menu offers
 the probe as mono/stereo, which plays the input on both channels, the track stereo after it. A control surface of 8 knobs shows the
 globals on its first page, then each band from a page of its own, its 20 controls over three pages, and the master
-bypass on the last page.
+bypass on the last page. On a stereo track the insert menu offers it as stereo/mono too:
+
+- Bypass: in the stereo/mono version Pro Tools' Bypass button is off, and the automation menu lists no Master Bypass; in
+  the stereo and the mono/stereo version both are there.
+- A bypassed session: one saved with the stereo/mono version bypassed, by a build with plugframe 0.3.9 of the probe with
+  this pair, opens with it processing: with the Output at -24 dB the input stays quiet.
 
 Logic Pro (AU): an `aumf` in a software instrument track's instrument slot (AU MIDI-controlled Effects), its notes the
 track's and the audio it processes from the Side Chain menu. The parameter list shows every band.

@@ -67,8 +67,10 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
 - **Latency and bypass.** Every plugin has a host bypass: the processor keeps running, and the output is the input
   delayed by the latency, which `Block::delayed_input` also gives. A switch follows the input through the latency, so
   that it lands on its automation once the host has compensated: `Block::bypassed` has it at the output, the parameter
-  at the input; in AudioSuite it switches at once. A processor keeps the latency `Plugin::latency` gave as it was made;
-  a new latency, from a parameter with `Automation::ChangesLatency` or told with `Notice::Latency`, makes the next.
+  at the input; in AudioSuite it switches at once. AAX bypasses no pair of `Plugin::BUSES` whose output has fewer
+  channels than its input: the bypass stays off there. A processor keeps the latency `Plugin::latency` gave as it was
+  made; a new latency, from a parameter with `Automation::ChangesLatency` or told with `Notice::Latency`, makes the
+  next.
 - **Telling the host.** plugframe tells it of the parameters. The plugin tells it of the rest, a changed latency, tail,
   state, or parameter name or text (`Plugin::parameter_name`, `Plugin::parameter_text`), from any thread through its
   `HostNotifier`, and sets parameters from outside its editor through `ParameterEdits`.

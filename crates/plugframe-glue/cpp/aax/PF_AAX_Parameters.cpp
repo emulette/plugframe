@@ -458,6 +458,18 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 {
 	if (!mPlugin)
 		return AAX_ERROR_NULL_OBJECT;
+	// The stems' layouts, one of the plugin's or a pair of them as it is described; none for the analysis AudioSuite
+	// plugin, which has no stems.
+	AAX_EStemFormat inputStem = AAX_eStemFormat_None;
+	AAX_EStemFormat outputStem = AAX_eStemFormat_None;
+	AAX_Result stemsRead = Controller()->GetInputStemFormat(&inputStem);
+	if (stemsRead == AAX_SUCCESS)
+		stemsRead = Controller()->GetOutputStemFormat(&outputStem);
+	const uint32_t inputLayout = plugframe_aax_layout(static_cast<uint32_t>(inputStem), mInputOrder.data());
+	const uint32_t outputLayout = plugframe_aax_layout(static_cast<uint32_t>(outputStem), mOutputOrder.data());
+	const bool canBypass = PF_AAX_CanBypass(inputLayout, outputLayout);
+	if (!canBypass)
+		plugframe_refuse_bypass(mPlugin);
 	for (size_t index = 0; index < mIds.size(); index++)
 	{
 		mParameterManager.AddParameter(MakeParameter(mPlugin, static_cast<uint32_t>(index), mIds[index].c_str()));
@@ -467,9 +479,11 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 		if (!plugframe_parameter_info(mPlugin, static_cast<uint32_t>(index)).in_presets)
 			FilterParameterIDOnSave(mIds[index].c_str());
 	}
+	// Where the host bypasses none of the version's layouts, the parameter does nothing: it is there for the sessions
+	// whose chunks and automation name it.
 	AAX_IParameter* bypass = new AAX_CParameter<bool>(cDefaultMasterBypassID, AAX_CString("Master Bypass"), false,
 	                                                  AAX_CBinaryTaperDelegate<bool>(),
-	                                                  AAX_CBinaryDisplayDelegate<bool>("Off", "On"), true);
+	                                                  AAX_CBinaryDisplayDelegate<bool>("Off", "On"), canBypass);
 	// A switch, which Pro Tools automates in steps: left continuous, its automation ramps between breakpoints and
 	// bypasses from the first value above off.
 	bypass->SetNumberOfSteps(2);
@@ -529,22 +543,14 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 		}
 	}
 	plugframe_host_connected(mPlugin);
-	AAX_EStemFormat inputStem = AAX_eStemFormat_Mono;
-	AAX_EStemFormat outputStem = AAX_eStemFormat_Mono;
-	AAX_Result result = Controller()->GetInputStemFormat(&inputStem);
-	if (result == AAX_SUCCESS)
-		result = Controller()->GetOutputStemFormat(&outputStem);
-	if (result != AAX_SUCCESS)
-		return result;
+	if (stemsRead != AAX_SUCCESS)
+		return stemsRead;
 	AAX_CSampleRate sampleRate = 0;
-	result = Controller()->GetSampleRate(&sampleRate);
+	const AAX_Result result = Controller()->GetSampleRate(&sampleRate);
 	if (result != AAX_SUCCESS)
 		return result;
-	// The stems' layouts, one of the plugin's or a pair of them as it is described. The input stem's is an effect's
-	// input, where an instrument has none, its input stem the output's; a MIDI effect's audio passes through in the one
-	// layout of both. Pro Tools gives a key in mono.
-	const uint32_t inputLayout = plugframe_aax_layout(static_cast<uint32_t>(inputStem), mInputOrder.data());
-	const uint32_t outputLayout = plugframe_aax_layout(static_cast<uint32_t>(outputStem), mOutputOrder.data());
+	// The input stem's layout is an effect's input, where an instrument has none, its input stem the output's; a MIDI
+	// effect's audio passes through in the one layout of both. Pro Tools gives a key in mono.
 	mInputChannels = plugframe_layout_channels(inputLayout);
 	mOutputChannels = plugframe_layout_channels(outputLayout);
 	const uint32_t input = cPF_Effect ? inputLayout : PF_LAYOUT_NONE;

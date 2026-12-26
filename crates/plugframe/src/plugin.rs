@@ -220,7 +220,8 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     ///
     /// Bypassed, the output is the input delayed by the latency: a mono input in every channel of the output, and
     /// otherwise each input channel in the output's of its index, the output's channels past the input's silent and the
-    /// input's past the output's not heard, as a stereo input bypassed to a mono output gives its left alone. Without an
+    /// input's past the output's not heard, as a stereo input bypassed to a mono output gives its left alone. AAX
+    /// bypasses no pair with fewer channels out than in: the bypass stays off there, whatever sets it. Without an
     /// input, an instrument's bypassed output is silent.
     const BUSES: &'static [Buses] = &[];
     /// The pair of main input and output layouts the plugin starts in where the host does not choose one, as REAPER

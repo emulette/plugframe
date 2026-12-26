@@ -266,6 +266,9 @@ double plugframe_parameter_to_plain(const PfPlugin* plugin, uint32_t index, doub
 bool plugframe_set_normalized(const PfPlugin* plugin, uint32_t index, double value, bool check_latency);
 /// Sets the host bypass, on any thread: AAX sets it on the audio thread, with the buffer it applies to.
 void plugframe_set_bypass(const PfPlugin* plugin, bool bypassed);
+/// Turns the host bypass off and has it stay off, whatever sets it from then, a state or the editor among them: for an
+/// insert whose host bypasses none of its layouts. Called once, before processing is set up.
+void plugframe_refuse_bypass(const PfPlugin* plugin);
 /// Keeps the plain value the host gave the parameter at index, the host bypass's being the plugin's parameter count, for
 /// plugframe_take_change to give with the audio of state or later, in place of the change kept before. States count up
 /// from one change of the audio's parameters to the next.

@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - plugframe-ui: editors on Windows take touch: a finger drags a control as the mouse does, where only taps reached the editor, held still it opens the host's menu of a parameter's control as a click of the secondary button does, and two fingers give egui's zoom and pan gestures.
 - The glue's C ABI is `plugframe_glue_abi_21`: the glue's C++ and Rust of one version go together, as before.
+- AAX: a version whose output has fewer channels than its input, as stereo in and mono out, has no bypass, which Pro Tools then does not offer and a session or the editor leaves off, where bypassing it kept the input's first channels alone.
 
 ### Fixed
 

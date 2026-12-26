@@ -384,6 +384,20 @@ pub(super) unsafe extern "C" fn plugframe_set_bypass(plugin: *const PfPlugin, by
     });
 }
 
+/// Turns the host bypass off and has it stay off, whatever sets it from then, a state or the editor among them: for an
+/// insert whose host bypasses none of its layouts. Called once, before processing is set up.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_refuse_bypass(plugin: *const PfPlugin) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.refuse_bypass();
+    });
+}
+
 /// The pair of the main input's and output's layouts numbered `input` and `output`, `PF_LAYOUT_NONE` for none; `None`
 /// for a number of no layout, and for an input without an output.
 pub(crate) fn buses_of(input: u32, output: u32) -> Option<Buses> {
@@ -2102,6 +2116,38 @@ pub(crate) mod tests {
                 );
             }
             plugframe_free(plugin);
+        }
+    }
+
+    #[test]
+    fn a_refused_bypass_stays_off_through_a_restore_and_is_saved_off() {
+        // SAFETY: the format is a nul-terminated string; each instance is freed below and used only before, and each
+        // state's bytes after their last use.
+        unsafe {
+            let bypassed = new::<Delayed>(c"test".as_ptr(), PF_KIND_EFFECT);
+            plugframe_set_bypass(bypassed, true);
+            let state = plugframe_save(bypassed, false);
+            plugframe_free(bypassed);
+
+            let refusing = new::<Delayed>(c"test".as_ptr(), PF_KIND_EFFECT);
+            plugframe_refuse_bypass(refusing);
+            assert_eq!(
+                plugframe_restore(refusing, state.data, state.len, false),
+                PF_RESTORED_ALL
+            );
+            assert!(!glued(refusing).parameters().bypassed());
+            plugframe_set_bypass(refusing, true);
+            assert!(!glued(refusing).parameters().bypassed());
+            let saved = plugframe_save(refusing, false);
+            plugframe_free(refusing);
+
+            let taking = new::<Delayed>(c"test".as_ptr(), PF_KIND_EFFECT);
+            plugframe_set_bypass(taking, true);
+            plugframe_restore(taking, saved.data, saved.len, false);
+            assert!(!glued(taking).parameters().bypassed(), "the state says off");
+            plugframe_free(taking);
+            plugframe_bytes_free(state);
+            plugframe_bytes_free(saved);
         }
     }
 

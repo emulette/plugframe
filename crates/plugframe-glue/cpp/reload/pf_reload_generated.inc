@@ -41,6 +41,7 @@ struct PfImage {
 	double (*plugframe_parameter_to_plain)(const PfPlugin* plugin, uint32_t index, double value);
 	bool (*plugframe_set_normalized)(const PfPlugin* plugin, uint32_t index, double value, bool check_latency);
 	void (*plugframe_set_bypass)(const PfPlugin* plugin, bool bypassed);
+	void (*plugframe_refuse_bypass)(const PfPlugin* plugin);
 	void (*plugframe_keep_change)(const PfPlugin* plugin, uint32_t index, double value, int64_t state);
 	bool (*plugframe_take_change)(const PfPlugin* plugin, uint32_t index, int64_t state, double* value);
 	void (*plugframe_set_edits)(const PfPlugin* plugin, PfEdits edits);
@@ -145,6 +146,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_parameter_to_plain = reinterpret_cast<double (*)(const PfPlugin* plugin, uint32_t index, double value)>(PF_Symbol(image.library, "plugframe_parameter_to_plain"));
 	image.plugframe_set_normalized = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t index, double value, bool check_latency)>(PF_Symbol(image.library, "plugframe_set_normalized"));
 	image.plugframe_set_bypass = reinterpret_cast<void (*)(const PfPlugin* plugin, bool bypassed)>(PF_Symbol(image.library, "plugframe_set_bypass"));
+	image.plugframe_refuse_bypass = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_refuse_bypass"));
 	image.plugframe_keep_change = reinterpret_cast<void (*)(const PfPlugin* plugin, uint32_t index, double value, int64_t state)>(PF_Symbol(image.library, "plugframe_keep_change"));
 	image.plugframe_take_change = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t index, int64_t state, double* value)>(PF_Symbol(image.library, "plugframe_take_change"));
 	image.plugframe_set_edits = reinterpret_cast<void (*)(const PfPlugin* plugin, PfEdits edits)>(PF_Symbol(image.library, "plugframe_set_edits"));
@@ -286,6 +288,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_set_normalized";
 	if (!image.plugframe_set_bypass)
 		return "plugframe_set_bypass";
+	if (!image.plugframe_refuse_bypass)
+		return "plugframe_refuse_bypass";
 	if (!image.plugframe_keep_change)
 		return "plugframe_keep_change";
 	if (!image.plugframe_take_change)

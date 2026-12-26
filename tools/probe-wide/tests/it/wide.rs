@@ -88,11 +88,12 @@ fn held(frame: usize) -> bool {
 }
 
 pub fn notes_open_the_gate_from_their_frames(format: Format) {
-    for (input_layout, input) in [
-        (Layout::Mono, vec![ramp(0)]),
-        (Layout::Stereo, vec![ramp(0), ramp(1)]),
+    for (input_layout, output_layout, input) in [
+        (Layout::Mono, Layout::Stereo, vec![ramp(0)]),
+        (Layout::Stereo, Layout::Stereo, vec![ramp(0), ramp(1)]),
+        (Layout::Stereo, Layout::Mono, vec![ramp(0), ramp(1)]),
     ] {
-        let mut plugin = Hosted::with_buses(&BUNDLE, format, input_layout, Layout::Stereo);
+        let mut plugin = Hosted::with_buses(&BUNDLE, format, input_layout, output_layout);
         let gate = parameter(GATE);
         plugin.set(gate.numeric_id(), gate.normalized(GATE_NOTES as f64));
         let notes = notes();
@@ -128,8 +129,8 @@ pub fn a_host_that_asks_for_the_input_alone_keeps_the_output(format: Format) {
             "a VST3 host sets the input's and the output's arrangements in one call (setBusArrangements), so it cannot ask for one side alone",
         );
     }
-    // plughost asks a CLAP plugin only for the ports whose layout is not the one wanted: the output, stereo in each of
-    // the plugin's configurations, never, and the input alone, from mono to stereo and back. An AU host sets each
+    // plughost asks a CLAP plugin only for the ports whose layout is not the one wanted: the output, stereo before
+    // and after, never, and the input alone, from stereo to mono. An AU host sets each
     // element's stream format on its own.
     let mut plugin = Hosted::with_buses(&BUNDLE, format, Layout::Stereo, Layout::Stereo);
     assert_eq!(
