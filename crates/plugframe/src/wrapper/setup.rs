@@ -53,7 +53,7 @@ pub struct Prepared {
     pub offline_edit: bool,
 }
 
-/// The most channels a bus has: fourth-order ambisonics'.
+/// The most channels a bus has: seventh-order ambisonics'.
 pub const MAX_CHANNELS: usize = layout::MAX_CHANNELS;
 
 /// The most auxiliary inputs a plugin has, and the most auxiliary outputs.

@@ -189,8 +189,8 @@ const uint32_t PF_SHAPE_MIDI_OUTPUT = 8;
 /// R C LFE Ls Rs Ltm Rtm), 5.1.4 (L R C LFE Ls Rs Ltf Rtf Ltr Rtr), 7.1.2 (L R C LFE Ls Rs Lss Rss Ltm Rtm), 7.1.4 (L R
 /// C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr), 9.1.6 (L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm Lw Rw), 7.0.2 (L R C Ls
 /// Rs Lss Rss Ltm Rtm), 7.1.6 (L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm), and ambisonics of the first to the
-/// fourth order (4, 9, 16 and 25 channels, in ACN order, SN3D normalized). A layout with sides (Lss Rss) has its Ls Rs
-/// at the rear.
+/// seventh order (4, 9, 16, 25, 36, 49 and 64 channels, in ACN order, SN3D normalized). A layout with sides (Lss Rss)
+/// has its Ls Rs at the rear.
 const uint32_t PF_LAYOUT_MONO = 0;
 const uint32_t PF_LAYOUT_STEREO = 1;
 const uint32_t PF_LAYOUT_LCR = 2;
@@ -210,10 +210,13 @@ const uint32_t PF_LAYOUT_AMBISONICS_1 = 15;
 const uint32_t PF_LAYOUT_AMBISONICS_2 = 16;
 const uint32_t PF_LAYOUT_AMBISONICS_3 = 17;
 const uint32_t PF_LAYOUT_AMBISONICS_4 = 18;
+const uint32_t PF_LAYOUT_AMBISONICS_5 = 19;
+const uint32_t PF_LAYOUT_AMBISONICS_6 = 20;
+const uint32_t PF_LAYOUT_AMBISONICS_7 = 21;
 /// No layout.
 const uint32_t PF_LAYOUT_NONE = UINT32_MAX;
 /// The most channels a layout has.
-const uint32_t PF_MAX_CHANNELS = 25;
+const uint32_t PF_MAX_CHANNELS = 64;
 /// The most auxiliary inputs, and the most auxiliary outputs, a plugin has.
 const uint32_t PF_MAX_AUX = 8;
 

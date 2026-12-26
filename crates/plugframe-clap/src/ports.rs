@@ -361,7 +361,7 @@ struct Sides {
 }
 
 /// Every layout plugframe has, which a port request may name.
-const LAYOUTS: [Layout; 19] = [
+const LAYOUTS: [Layout; 22] = [
     Layout::Mono,
     Layout::Stereo,
     Layout::Lcr,
@@ -381,6 +381,9 @@ const LAYOUTS: [Layout; 19] = [
     Layout::Ambisonics2,
     Layout::Ambisonics3,
     Layout::Ambisonics4,
+    Layout::Ambisonics5,
+    Layout::Ambisonics6,
+    Layout::Ambisonics7,
 ];
 
 /// The ambisonic configuration of plugframe's ambisonic layouts.
@@ -391,7 +394,13 @@ const ACN_SN3D: AmbisonicConfig =
 pub(crate) fn is_ambisonic(layout: Layout) -> bool {
     matches!(
         layout,
-        Layout::Ambisonics1 | Layout::Ambisonics2 | Layout::Ambisonics3 | Layout::Ambisonics4
+        Layout::Ambisonics1
+            | Layout::Ambisonics2
+            | Layout::Ambisonics3
+            | Layout::Ambisonics4
+            | Layout::Ambisonics5
+            | Layout::Ambisonics6
+            | Layout::Ambisonics7
     )
 }
 
@@ -674,6 +683,7 @@ mod tests {
             AmbisonicConfig::new(AmbisonicOrdering::ACN, AmbisonicNormalization::N3D);
         assert_eq!(request(&ACN_SN3D, 4), Some(Layout::Ambisonics1));
         assert_eq!(request(&ACN_SN3D, 25), Some(Layout::Ambisonics4));
+        assert_eq!(request(&ACN_SN3D, 64), Some(Layout::Ambisonics7));
         // Channels of no order, and another order or normalization, are no layout.
         assert_eq!(request(&ACN_SN3D, 5), None);
         assert_eq!(request(&FUMA, 4), None);

@@ -33,7 +33,7 @@ have issues; a plugin may not load where glibc is older than on the machine that
 plugframe makes four kinds of plugin:
 
 - **Effects:** one main input and output in the same speaker layout, from mono to 9.1.6 or ambisonics of the first to
-  the fourth order (mono and stereo unless the plugin lists others), or in pairs of layouts the plugin lists, as mono in
+  the seventh order (mono and stereo unless the plugin lists others), or in pairs of layouts the plugin lists, as mono in
   and stereo out, and an optional key (sidechain) input.
 - **MIDI-controlled effects:** effects that also take notes and MIDI, as a gate the notes open.
 - **Instruments:** an output and no input, playing the notes and MIDI the host gives them.

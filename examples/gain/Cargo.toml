@@ -46,6 +46,9 @@ ambisonics1 = { insert = "PfGH" }
 ambisonics2 = { insert = "PfGI" }
 ambisonics3 = { insert = "PfGJ" }
 ambisonics4 = { insert = "PfGK" }
+ambisonics5 = { insert = "PfGL" }
+ambisonics6 = { insert = "PfGM" }
+ambisonics7 = { insert = "PfGN" }
 
 [lib]
 # cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.

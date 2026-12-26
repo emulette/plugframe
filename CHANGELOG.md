@@ -23,6 +23,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Transport` gives more of what hosts say: the position in seconds (`seconds`); CLAP's loop in seconds (`loop_seconds`); the bar's number in CLAP and AAX (`bar_number`); a count of samples that a loop does not turn back in VST3 and CLAP (`steady_position`); VST3's system time (`system_time`); and Pro Tools' selection, click, record button and film count (`selection`, `metronome`, `record_enabled`, `feet_frames`, a `FeetFrames`).
 - `Scale` and `Chord` say in which key and on which chord a host is: `Transport::scale` gives Pro Tools' key signature, `Transport::chord` the chord of a VST3 host's chord track, and `Message::Scale` and `Message::Chord` bring those a VST3 host sends an instrument or another plugin that takes notes as events.
 - `EditorContext::request_transport` asks the host to start or stop playing (`TransportRequest`), for a plugin that declares `Plugin::REQUESTS_TRANSPORT`: Pro Tools, VST3 hosts from the SDK 3.8.1 on and CLAP hosts with the draft extension `transport-control` take it.
+- `Layout::Ambisonics5`, `Layout::Ambisonics6` and `Layout::Ambisonics7`, ambisonics of the fifth to the seventh order in ACN order and SN3D normalized (AmbiX), their channels `Speaker::Acn0` to `Speaker::Acn63`, in every format; AAX manifests name them `ambisonics5` to `ambisonics7`.
 
 ### Changed
 

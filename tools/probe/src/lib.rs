@@ -60,7 +60,7 @@ pub const LOOKAHEAD_SAMPLES: [u32; 3] = [0, 64, 256];
 
 /// The layouts the probe takes: every one plugframe has but second-order ambisonics, which its bundle tests ask for as a
 /// layout a plugin does not take.
-pub const LAYOUTS: [Layout; 18] = [
+pub const LAYOUTS: [Layout; 21] = [
     Layout::Mono,
     Layout::Stereo,
     Layout::Lcr,
@@ -79,10 +79,13 @@ pub const LAYOUTS: [Layout; 18] = [
     Layout::Ambisonics1,
     Layout::Ambisonics3,
     Layout::Ambisonics4,
+    Layout::Ambisonics5,
+    Layout::Ambisonics6,
+    Layout::Ambisonics7,
 ];
 
 /// The speakers Solo keeps, in the order of its choices after Off.
-pub const SPEAKERS: [Speaker; 42] = [
+pub const SPEAKERS: [Speaker; 81] = [
     Speaker::Mono,
     Speaker::Left,
     Speaker::Right,
@@ -125,14 +128,57 @@ pub const SPEAKERS: [Speaker; 42] = [
     Speaker::Acn22,
     Speaker::Acn23,
     Speaker::Acn24,
+    Speaker::Acn25,
+    Speaker::Acn26,
+    Speaker::Acn27,
+    Speaker::Acn28,
+    Speaker::Acn29,
+    Speaker::Acn30,
+    Speaker::Acn31,
+    Speaker::Acn32,
+    Speaker::Acn33,
+    Speaker::Acn34,
+    Speaker::Acn35,
+    Speaker::Acn36,
+    Speaker::Acn37,
+    Speaker::Acn38,
+    Speaker::Acn39,
+    Speaker::Acn40,
+    Speaker::Acn41,
+    Speaker::Acn42,
+    Speaker::Acn43,
+    Speaker::Acn44,
+    Speaker::Acn45,
+    Speaker::Acn46,
+    Speaker::Acn47,
+    Speaker::Acn48,
+    Speaker::Acn49,
+    Speaker::Acn50,
+    Speaker::Acn51,
+    Speaker::Acn52,
+    Speaker::Acn53,
+    Speaker::Acn54,
+    Speaker::Acn55,
+    Speaker::Acn56,
+    Speaker::Acn57,
+    Speaker::Acn58,
+    Speaker::Acn59,
+    Speaker::Acn60,
+    Speaker::Acn61,
+    Speaker::Acn62,
+    Speaker::Acn63,
 ];
 
 /// Solo's choices: Off, then each of `SPEAKERS` by its abbreviation.
-const SOLO_CHOICES: [&str; 43] = [
+const SOLO_CHOICES: [&str; 82] = [
     "Off", "M", "L", "R", "C", "LFE", "Ls", "Rs", "Lss", "Rss", "Ltf", "Rtf", "Ltm", "Rtm", "Ltr",
     "Rtr", "Lw", "Rw", "ACN0", "ACN1", "ACN2", "ACN3", "ACN4", "ACN5", "ACN6", "ACN7", "ACN8",
     "ACN9", "ACN10", "ACN11", "ACN12", "ACN13", "ACN14", "ACN15", "ACN16", "ACN17", "ACN18",
-    "ACN19", "ACN20", "ACN21", "ACN22", "ACN23", "ACN24",
+    "ACN19", "ACN20", "ACN21", "ACN22", "ACN23", "ACN24", "ACN25", "ACN26", "ACN27", "ACN28",
+    "ACN29", "ACN30", "ACN31", "ACN32", "ACN33", "ACN34", "ACN35", "ACN36", "ACN37", "ACN38",
+    "ACN39", "ACN40", "ACN41", "ACN42", "ACN43", "ACN44", "ACN45", "ACN46", "ACN47", "ACN48",
+    "ACN49", "ACN50", "ACN51", "ACN52", "ACN53", "ACN54", "ACN55", "ACN56", "ACN57", "ACN58",
+    "ACN59", "ACN60", "ACN61", "ACN62", "ACN63",
 ];
 
 /// The abbreviation of `speaker`, as Solo lists it.

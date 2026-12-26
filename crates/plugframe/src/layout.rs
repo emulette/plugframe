@@ -9,7 +9,7 @@
 ///
 /// Ls and Rs are the surrounds of a layout without side surrounds, and the rear surrounds of one with them, Lss and
 /// Rss. The heights are top front (Ltf, Rtf), top middle (Ltm, Rtm) and top rear (Ltr, Rtr); Lw and Rw are the wides.
-/// The ambisonic layouts are of the first to the fourth order, their components in ACN order and SN3D normalized
+/// The ambisonic layouts are of the first to the seventh order, their components in ACN order and SN3D normalized
 /// (AmbiX), as `Speaker::Acn0` and on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -52,6 +52,12 @@ pub enum Layout {
     Ambisonics3,
     /// Fourth-order ambisonics: ACN 0 to 24, twenty-five channels.
     Ambisonics4,
+    /// Fifth-order ambisonics: ACN 0 to 35, thirty-six channels.
+    Ambisonics5,
+    /// Sixth-order ambisonics: ACN 0 to 48, forty-nine channels.
+    Ambisonics6,
+    /// Seventh-order ambisonics: ACN 0 to 63, sixty-four channels.
+    Ambisonics7,
 }
 
 /// The speaker a channel feeds, or the ambisonic component it is.
@@ -142,6 +148,84 @@ pub enum Speaker {
     Acn23,
     /// Ambisonic component 24, by its Ambisonic Channel Number.
     Acn24,
+    /// Ambisonic component 25, by its Ambisonic Channel Number.
+    Acn25,
+    /// Ambisonic component 26, by its Ambisonic Channel Number.
+    Acn26,
+    /// Ambisonic component 27, by its Ambisonic Channel Number.
+    Acn27,
+    /// Ambisonic component 28, by its Ambisonic Channel Number.
+    Acn28,
+    /// Ambisonic component 29, by its Ambisonic Channel Number.
+    Acn29,
+    /// Ambisonic component 30, by its Ambisonic Channel Number.
+    Acn30,
+    /// Ambisonic component 31, by its Ambisonic Channel Number.
+    Acn31,
+    /// Ambisonic component 32, by its Ambisonic Channel Number.
+    Acn32,
+    /// Ambisonic component 33, by its Ambisonic Channel Number.
+    Acn33,
+    /// Ambisonic component 34, by its Ambisonic Channel Number.
+    Acn34,
+    /// Ambisonic component 35, by its Ambisonic Channel Number.
+    Acn35,
+    /// Ambisonic component 36, by its Ambisonic Channel Number.
+    Acn36,
+    /// Ambisonic component 37, by its Ambisonic Channel Number.
+    Acn37,
+    /// Ambisonic component 38, by its Ambisonic Channel Number.
+    Acn38,
+    /// Ambisonic component 39, by its Ambisonic Channel Number.
+    Acn39,
+    /// Ambisonic component 40, by its Ambisonic Channel Number.
+    Acn40,
+    /// Ambisonic component 41, by its Ambisonic Channel Number.
+    Acn41,
+    /// Ambisonic component 42, by its Ambisonic Channel Number.
+    Acn42,
+    /// Ambisonic component 43, by its Ambisonic Channel Number.
+    Acn43,
+    /// Ambisonic component 44, by its Ambisonic Channel Number.
+    Acn44,
+    /// Ambisonic component 45, by its Ambisonic Channel Number.
+    Acn45,
+    /// Ambisonic component 46, by its Ambisonic Channel Number.
+    Acn46,
+    /// Ambisonic component 47, by its Ambisonic Channel Number.
+    Acn47,
+    /// Ambisonic component 48, by its Ambisonic Channel Number.
+    Acn48,
+    /// Ambisonic component 49, by its Ambisonic Channel Number.
+    Acn49,
+    /// Ambisonic component 50, by its Ambisonic Channel Number.
+    Acn50,
+    /// Ambisonic component 51, by its Ambisonic Channel Number.
+    Acn51,
+    /// Ambisonic component 52, by its Ambisonic Channel Number.
+    Acn52,
+    /// Ambisonic component 53, by its Ambisonic Channel Number.
+    Acn53,
+    /// Ambisonic component 54, by its Ambisonic Channel Number.
+    Acn54,
+    /// Ambisonic component 55, by its Ambisonic Channel Number.
+    Acn55,
+    /// Ambisonic component 56, by its Ambisonic Channel Number.
+    Acn56,
+    /// Ambisonic component 57, by its Ambisonic Channel Number.
+    Acn57,
+    /// Ambisonic component 58, by its Ambisonic Channel Number.
+    Acn58,
+    /// Ambisonic component 59, by its Ambisonic Channel Number.
+    Acn59,
+    /// Ambisonic component 60, by its Ambisonic Channel Number.
+    Acn60,
+    /// Ambisonic component 61, by its Ambisonic Channel Number.
+    Acn61,
+    /// Ambisonic component 62, by its Ambisonic Channel Number.
+    Acn62,
+    /// Ambisonic component 63, by its Ambisonic Channel Number.
+    Acn63,
 }
 
 use Speaker::{
@@ -149,12 +233,15 @@ use Speaker::{
     TopFrontRight, TopMiddleLeft, TopMiddleRight, TopRearLeft, TopRearRight, WideLeft, WideRight,
 };
 
-/// The ambisonic components of the fourth order, in ACN order; a lower order's are the first of them.
+/// The ambisonic components of the seventh order, in ACN order; a lower order's are the first of them.
 const ACN: &[Speaker] = {
     use Speaker::*;
     &[
         Acn0, Acn1, Acn2, Acn3, Acn4, Acn5, Acn6, Acn7, Acn8, Acn9, Acn10, Acn11, Acn12, Acn13,
-        Acn14, Acn15, Acn16, Acn17, Acn18, Acn19, Acn20, Acn21, Acn22, Acn23, Acn24,
+        Acn14, Acn15, Acn16, Acn17, Acn18, Acn19, Acn20, Acn21, Acn22, Acn23, Acn24, Acn25, Acn26,
+        Acn27, Acn28, Acn29, Acn30, Acn31, Acn32, Acn33, Acn34, Acn35, Acn36, Acn37, Acn38, Acn39,
+        Acn40, Acn41, Acn42, Acn43, Acn44, Acn45, Acn46, Acn47, Acn48, Acn49, Acn50, Acn51, Acn52,
+        Acn53, Acn54, Acn55, Acn56, Acn57, Acn58, Acn59, Acn60, Acn61, Acn62, Acn63,
     ]
 };
 
@@ -288,7 +375,10 @@ impl Layout {
             Self::Ambisonics1 => ACN.split_at(4).0,
             Self::Ambisonics2 => ACN.split_at(9).0,
             Self::Ambisonics3 => ACN.split_at(16).0,
-            Self::Ambisonics4 => ACN,
+            Self::Ambisonics4 => ACN.split_at(25).0,
+            Self::Ambisonics5 => ACN.split_at(36).0,
+            Self::Ambisonics6 => ACN.split_at(49).0,
+            Self::Ambisonics7 => ACN,
         }
     }
 
@@ -376,8 +466,8 @@ impl AuxBus {
     }
 }
 
-/// The most channels a layout has: fourth-order ambisonics'.
-pub(crate) const MAX_CHANNELS: usize = Layout::Ambisonics4.channels();
+/// The most channels a layout has: seventh-order ambisonics'.
+pub(crate) const MAX_CHANNELS: usize = Layout::Ambisonics7.channels();
 
 /// The most auxiliary inputs a plugin has, and the most auxiliary outputs.
 pub(crate) const MAX_AUX: usize = 8;
@@ -571,7 +661,7 @@ pub(crate) fn takes_key(layouts: &[Layout], key: Layout) -> bool {
 mod tests {
     use super::*;
 
-    const ALL: [Layout; 19] = [
+    const ALL: [Layout; 22] = [
         Layout::Mono,
         Layout::Stereo,
         Layout::Lcr,
@@ -591,6 +681,9 @@ mod tests {
         Layout::Ambisonics2,
         Layout::Ambisonics3,
         Layout::Ambisonics4,
+        Layout::Ambisonics5,
+        Layout::Ambisonics6,
+        Layout::Ambisonics7,
     ];
 
     #[test]
@@ -599,7 +692,7 @@ mod tests {
         assert_eq!(
             channels,
             [
-                1, 2, 3, 4, 5, 6, 7, 8, 8, 10, 10, 12, 16, 9, 14, 4, 9, 16, 25
+                1, 2, 3, 4, 5, 6, 7, 8, 8, 10, 10, 12, 16, 9, 14, 4, 9, 16, 25, 36, 49, 64
             ]
         );
         for layout in ALL {
@@ -616,6 +709,7 @@ mod tests {
         assert_eq!(Layout::Surround714.index(Speaker::SideLeft), Some(6));
         assert_eq!(Layout::Ambisonics1.index(Speaker::Acn4), None);
         assert_eq!(Layout::Ambisonics4.index(Speaker::Acn24), Some(24));
+        assert_eq!(Layout::Ambisonics7.index(Speaker::Acn63), Some(63));
     }
 
     #[test]

@@ -11,6 +11,9 @@ use plugframe::{Buses, Layout, Speaker, panics};
 /// No layout, where the C ABI takes or gives a layout's number.
 pub(super) const PF_LAYOUT_NONE: u32 = u32::MAX;
 
+/// The glue's C++ gives as much room, its `PF_MAX_CHANNELS`, to the orders written there.
+const _: () = assert!(MAX_CHANNELS == 64);
+
 /// The number of `layout` across the C ABI; `PF_LAYOUT_NONE` for one it has none for.
 pub(crate) fn number(layout: Layout) -> u32 {
     LAYOUTS
@@ -130,8 +133,8 @@ use Speaker::{
     WideLeft as Lw, WideRight as Rw,
 };
 
-/// The ambisonic components of the fourth order, in ACN order, a stem's order; a lower order's are the first of them.
-const ACN: &[Speaker] = Layout::Ambisonics4.speakers();
+/// The ambisonic components of the seventh order, in ACN order, a stem's order; a lower order's are the first of them.
+const ACN: &[Speaker] = Layout::Ambisonics7.speakers();
 
 /// A layout as the formats whose glue is C++ name it.
 pub(super) struct Named {
@@ -149,7 +152,7 @@ pub(super) struct Named {
 }
 
 /// Each layout, by its number across the C ABI, as an AU and as AAX name it.
-const LAYOUTS: [Named; 19] = [
+const LAYOUTS: [Named; 22] = [
     Named {
         layout: Layout::Mono,
         au_labels: &[MONO],
@@ -420,6 +423,33 @@ const LAYOUTS: [Named; 19] = [
         au_tags: &[tag(190, 25)],
         // Ambi_4_ACN
         stem: stem_format(31, 25),
+        stem_speakers: ACN.split_at(25).0,
+    },
+    Named {
+        layout: Layout::Ambisonics5,
+        au_labels: &hoa::<36>(),
+        // HOA_ACN_SN3D
+        au_tags: &[tag(190, 36)],
+        // Ambi_5_ACN
+        stem: stem_format(32, 36),
+        stem_speakers: ACN.split_at(36).0,
+    },
+    Named {
+        layout: Layout::Ambisonics6,
+        au_labels: &hoa::<49>(),
+        // HOA_ACN_SN3D
+        au_tags: &[tag(190, 49)],
+        // Ambi_6_ACN
+        stem: stem_format(33, 49),
+        stem_speakers: ACN.split_at(49).0,
+    },
+    Named {
+        layout: Layout::Ambisonics7,
+        au_labels: &hoa::<64>(),
+        // HOA_ACN_SN3D
+        au_tags: &[tag(190, 64)],
+        // Ambi_7_ACN
+        stem: stem_format(34, 64),
         stem_speakers: ACN,
     },
 ];
@@ -543,7 +573,7 @@ mod tests {
             Speaker::TopRearRight => RIGHT_TOP_REAR,
             Speaker::WideLeft => LEFT_WIDE,
             Speaker::WideRight => RIGHT_WIDE,
-            speaker => match Layout::Ambisonics4.index(speaker) {
+            speaker => match Layout::Ambisonics7.index(speaker) {
                 Some(component) => HOA_SN3D | component as u32,
                 None => unreachable!("{speaker:?} is in no layout"),
             },

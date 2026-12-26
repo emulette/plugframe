@@ -55,7 +55,7 @@ const HANGUL_FONT: &str = "Fonts/malgun.ttf";
 const HANGUL_FONT: &str = "/System/Library/Fonts/AppleSDGothicNeo.ttc";
 
 /// The name of each of `LAYOUTS`.
-const LAYOUT_NAMES: [&str; 18] = [
+const LAYOUT_NAMES: [&str; 21] = [
     "mono",
     "stereo",
     "LCR",
@@ -74,6 +74,9 @@ const LAYOUT_NAMES: [&str; 18] = [
     "ambisonics 1",
     "ambisonics 3",
     "ambisonics 4",
+    "ambisonics 5",
+    "ambisonics 6",
+    "ambisonics 7",
 ];
 
 /// What the editor shows.

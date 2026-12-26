@@ -46,6 +46,9 @@ quad = { insert = "PfP4" }
 ambisonics1 = { insert = "PfPH" }
 ambisonics3 = { insert = "PfPJ" }
 ambisonics4 = { insert = "PfPK" }
+ambisonics5 = { insert = "PfPL" }
+ambisonics6 = { insert = "PfPM" }
+ambisonics7 = { insert = "PfPN" }
 
 [lib]
 # cdylib for the VST3 and CLAP bundles, staticlib for linking into the AU and AAX bundles' C++ glue.

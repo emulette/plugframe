@@ -60,7 +60,7 @@ fn c_strings(names: &[String]) -> String {
 }
 
 /// Each layout's name in `[package.metadata.plugframe.aax.layouts]`, and its constant in the glue's C header.
-const LAYOUTS: [(&str, &str); 19] = [
+const LAYOUTS: [(&str, &str); 22] = [
     ("mono", "PF_LAYOUT_MONO"),
     ("stereo", "PF_LAYOUT_STEREO"),
     ("lcr", "PF_LAYOUT_LCR"),
@@ -80,6 +80,9 @@ const LAYOUTS: [(&str, &str); 19] = [
     ("ambisonics2", "PF_LAYOUT_AMBISONICS_2"),
     ("ambisonics3", "PF_LAYOUT_AMBISONICS_3"),
     ("ambisonics4", "PF_LAYOUT_AMBISONICS_4"),
+    ("ambisonics5", "PF_LAYOUT_AMBISONICS_5"),
+    ("ambisonics6", "PF_LAYOUT_AMBISONICS_6"),
+    ("ambisonics7", "PF_LAYOUT_AMBISONICS_7"),
 ];
 
 /// The constants of the input and output layouts a name in `[package.metadata.plugframe.aax.layouts]` gives: a layout's

@@ -309,9 +309,10 @@ unsafe fn silence(bus: &mut AudioBusBuffers, first: usize, frames: usize) {
 }
 
 /// Each layout's arrangement: the arrangement whose speakers are the layout's. VST3 orders a bus's channels by speaker
-/// bit, which is plugframe's order, the ambisonic components' bits rising in ACN order. 5.1.2's top speakers are the top
-/// side ones (`k51_2_TS`); `k51_2`'s are top front.
-const ARRANGEMENTS: [(Layout, SpeakerArrangement); 19] = [
+/// bit, which is plugframe's order, the ambisonic components' bits rising in ACN order; from the fifth order on, whose
+/// components have no bits of their own, an arrangement is as many bits from the lowest on. 5.1.2's top speakers are the
+/// top side ones (`k51_2_TS`); `k51_2`'s are top front.
+const ARRANGEMENTS: [(Layout, SpeakerArrangement); 22] = [
     (Layout::Mono, SpeakerArr::kMono),
     (Layout::Stereo, SpeakerArr::kStereo),
     (Layout::Lcr, SpeakerArr::k30Cine),
@@ -331,6 +332,9 @@ const ARRANGEMENTS: [(Layout, SpeakerArrangement); 19] = [
     (Layout::Ambisonics2, SpeakerArr::kAmbi2cdOrderACN),
     (Layout::Ambisonics3, SpeakerArr::kAmbi3rdOrderACN),
     (Layout::Ambisonics4, SpeakerArr::kAmbi4thOrderACN),
+    (Layout::Ambisonics5, SpeakerArr::kAmbi5thOrderACN),
+    (Layout::Ambisonics6, SpeakerArr::kAmbi6thOrderACN),
+    (Layout::Ambisonics7, SpeakerArr::kAmbi7thOrderACN),
 ];
 
 /// The layout of `arrangement`; `None` for one that is no layout's.
@@ -739,11 +743,19 @@ mod tests {
     #[test]
     fn each_layout_s_arrangement_has_its_speakers_in_plugframe_s_order() {
         for (layout, arrangement) in ARRANGEMENTS {
+            let components = matches!(
+                layout,
+                Layout::Ambisonics5 | Layout::Ambisonics6 | Layout::Ambisonics7
+            );
             // A bus's channels are its arrangement's speakers, by bit from the lowest.
             let channels: Vec<_> = (0..u64::BITS)
                 .map(|bit| 1u64 << bit)
                 .filter(|bit| arrangement & bit != 0)
                 .map(|bit| {
+                    if components {
+                        let component = bit.trailing_zeros() as usize;
+                        return Layout::Ambisonics7.speakers().get(component).copied();
+                    }
                     SPEAKER_BITS
                         .iter()
                         .find(|&&(each, _)| each == bit)

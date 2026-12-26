@@ -59,6 +59,9 @@ impl Plugin for Gain {
         Layout::Ambisonics2,
         Layout::Ambisonics3,
         Layout::Ambisonics4,
+        Layout::Ambisonics5,
+        Layout::Ambisonics6,
+        Layout::Ambisonics7,
     ];
 
     type Processor = GainProcessor;
