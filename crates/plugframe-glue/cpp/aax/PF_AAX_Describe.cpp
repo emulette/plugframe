@@ -223,6 +223,12 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, const Asked& a
 #else
 	static_cast<void>(audioSuiteID);
 #endif
+	// The older plugins' inserts whose instances become this version's, listed in static storage. A host that does not
+	// take the list has the plugin all the same.
+	for (const PF_AAX_ReplacedInserts& replaced : cPF_ReplacedInserts)
+		if (replaced.count != 0 && replaced.insert == plugInID)
+			static_cast<void>(properties->AddPropertyWithIDArray(AAX_eProperty_Deprecated_Native_Plugin_List,
+			                                                     cPF_ReplacedIDs + replaced.first, replaced.count));
 	err = component->AddProcessProc_Native(AAX_CMonolithicParameters::StaticRenderAudio, properties);
 	err = ioDescriptor->AddComponent(component);
 	return err;

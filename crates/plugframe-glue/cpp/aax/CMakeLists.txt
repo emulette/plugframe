@@ -15,7 +15,9 @@ if("${PF_AAX_LAYOUTS_C}" STREQUAL "" OR "${PF_AAX_HAS_AUDIOSUITE}" STREQUAL "")
 	message(FATAL_ERROR "PF_AAX_LAYOUTS_C and PF_AAX_HAS_AUDIOSUITE must be set")
 endif()
 # PF_AAX_PAIRS_C, each pair's ids as the elements of a C array of PF_AAX_PairIDs, may be empty: a plugin without pairs
-# has none, as a cargo-plugframe that does not pass it builds.
+# has none, as a cargo-plugframe that does not pass it builds. So may PF_AAX_REPLACED_C, the ids of the older inserts the
+# plugin's take the place of as the elements of a C array of AAX_SPlugInIdentifierTriad, and PF_AAX_REPLACED_INSERTS_C,
+# which of them each of the plugin's takes the place of as those of one of PF_AAX_ReplacedInserts.
 project(PlugframeAAX VERSION ${PF_VERSION} LANGUAGES C CXX)
 
 # PF_KIND, the kind of plugin the manifest says the bundle is, and PF_AAX_MULTI_MONO_KEY, what its `multi-mono` says,

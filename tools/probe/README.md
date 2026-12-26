@@ -223,6 +223,9 @@ Pro Tools (AAX, Pro Tools Developer):
 - Step the gain using the host controls and compare with typing that gain into the editor. Check both endpoints
   and the midpoint of a linear range. The display and a bounce of the same signal should agree.
 
+- Older plugin: save a session with a build of the probe whose `product` is `PfOP` and whose stereo `insert` is `PfO2`,
+  without `replaces`, its gain set and automated on a stereo track, then open it with the probe alone installed: the
+  insert is the probe's, and the automation moves its gain.
 - Mouse: on the gain's slider in the editor, ⌃⌥⌘-click opens Pro Tools' menu that enables the gain's automation, and
   ⌃⌘-click shows the gain's automation on the track in the Edit window; neither moves the gain, and an Avid plug-in's
   control does the same. Between the controls neither does anything.

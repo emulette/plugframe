@@ -37,7 +37,8 @@ render-label = "Render Pf"
 
 [package.metadata.plugframe.aax.layouts]
 mono = { insert = "PfP1" }
-stereo = { insert = "PfP2" }
+# A made-up older plugin's insert, of the probe's maker.
+stereo = { insert = "PfP2", replaces = [{ product = "PfOP", insert = "PfO2" }] }
 lcr = { insert = "PfP3" }
 quad = { insert = "PfP4" }
 "5.0" = { insert = "PfP5" }

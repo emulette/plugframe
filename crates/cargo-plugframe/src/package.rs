@@ -178,6 +178,51 @@ pub(crate) struct AaxLayout {
     pub(crate) insert: Option<String>,
     /// The processing AudioSuite plugin's id; `None` for a plugin without one.
     pub(crate) audiosuite: Option<String>,
+    /// The older inserts whose instances become this one's.
+    pub(crate) replaces: Vec<AaxReplaced>,
+}
+
+/// An older plugin's insert, from a layout's `replaces`: its ids, four characters each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AaxReplaced {
+    pub(crate) manufacturer: String,
+    pub(crate) product: String,
+    pub(crate) insert: String,
+}
+
+impl AaxReplaced {
+    /// The older inserts of `value`, the `replaces` of the layout named `layout` of the plugin of `manufacturer` and
+    /// `product`, whose codes an insert has that gives none.
+    fn from_manifest(
+        value: &Value,
+        layout: &str,
+        manufacturer: &str,
+        product: &str,
+    ) -> Result<Vec<Self>, ManifestError> {
+        if value.is_null() {
+            return Ok(Vec::new());
+        }
+        let refused = || ManifestError::AaxReplaces {
+            layout: layout.to_owned(),
+            value: value.clone(),
+        };
+        let code = |code: &Value, own: &str| match code {
+            Value::Null => Ok(own.to_owned()),
+            Value::String(code) => Ok(code.clone()),
+            _ => Err(refused()),
+        };
+        let listed = value.as_array().ok_or_else(refused)?;
+        listed
+            .iter()
+            .map(|replaced| {
+                Ok(Self {
+                    manufacturer: code(&replaced["manufacturer"], manufacturer)?,
+                    product: code(&replaced["product"], product)?,
+                    insert: replaced["insert"].as_str().ok_or_else(refused)?.to_owned(),
+                })
+            })
+            .collect()
+    }
 }
 
 /// The keys of `[package.metadata.plugframe.aax]` that its `layouts` table replaced.
@@ -362,18 +407,26 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
             (Some(manufacturer), Some(product), Some(vendor), Some(category)) => {
                 let effect_id = field("effect-id").unwrap_or_else(|| bundle_id.clone());
                 Some(Aax {
-                    manufacturer,
-                    product,
                     layouts: aax["layouts"]
                         .as_object()
                         .into_iter()
                         .flatten()
-                        .map(|(name, ids)| AaxLayout {
-                            name: name.clone(),
-                            insert: text(&ids["insert"]),
-                            audiosuite: text(&ids["audiosuite"]),
+                        .map(|(name, ids)| {
+                            Ok(AaxLayout {
+                                name: name.clone(),
+                                insert: text(&ids["insert"]),
+                                audiosuite: text(&ids["audiosuite"]),
+                                replaces: AaxReplaced::from_manifest(
+                                    &ids["replaces"],
+                                    name,
+                                    &manufacturer,
+                                    &product,
+                                )?,
+                            })
                         })
-                        .collect(),
+                        .collect::<Result<_, ManifestError>>()?,
+                    manufacturer,
+                    product,
                     replaced: AAX_REPLACED
                         .into_iter()
                         .filter(|key| !aax[*key].is_null())
@@ -524,7 +577,22 @@ impl Package {
                 })
             }))
         });
-        let codes: Vec<(String, &String)> = au.chain(aax).collect();
+        let replaced = self.aax.iter().flat_map(|aax| {
+            aax.layouts.iter().flat_map(|layout| {
+                layout.replaces.iter().flat_map(|replaced| {
+                    [
+                        ("manufacturer", &replaced.manufacturer),
+                        ("product", &replaced.product),
+                        ("insert", &replaced.insert),
+                    ]
+                    .map(|(kind, code)| {
+                        let field = format!("aax.layouts.\"{}\".replaces.{kind}", layout.name);
+                        (field, code)
+                    })
+                })
+            })
+        });
+        let codes: Vec<(String, &String)> = au.chain(aax).chain(replaced).collect();
         if let Some((field, code)) = codes.iter().find(|(_, code)| {
             code.len() != 4
                 || !code
@@ -549,7 +617,7 @@ impl Package {
             .iter()
             .filter(|(field, _)| {
                 field == "aax.analysis"
-                    || field.ends_with(".insert")
+                    || (field.ends_with(".insert") && !field.ends_with(".replaces.insert"))
                     || field.ends_with(".audiosuite")
             })
             .collect();
@@ -697,6 +765,7 @@ pub(crate) mod tests {
                     name: format!("layout {index}"),
                     insert: Some((*insert).to_owned()),
                     audiosuite: Some((*audiosuite).to_owned()),
+                    replaces: Vec::new(),
                 })
                 .collect(),
             replaced: Vec::new(),
@@ -854,6 +923,62 @@ pub(crate) mod tests {
             Err(ManifestError::CodeNotFourCharacters {
                 field: "au.subtype".to_owned(),
                 code: "Plg".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn an_older_insert_has_the_plugin_s_codes_where_it_gives_none_and_four_characters_each() {
+        let read = |value: Value| AaxReplaced::from_manifest(&value, "stereo", "Exmp", "Plug");
+        let replaced = |manufacturer: &str, product: &str, insert: &str| AaxReplaced {
+            manufacturer: manufacturer.to_owned(),
+            product: product.to_owned(),
+            insert: insert.to_owned(),
+        };
+        assert_eq!(read(Value::Null), Ok(Vec::new()));
+        assert_eq!(
+            read(serde_json::json!([
+                { "insert": "Old2" },
+                { "manufacturer": "OldM", "product": "OldP", "insert": "OldI" },
+            ])),
+            Ok(vec![
+                replaced("Exmp", "Plug", "Old2"),
+                replaced("OldM", "OldP", "OldI"),
+            ])
+        );
+        for value in [
+            serde_json::json!("Old2"),
+            serde_json::json!(["Old2"]),
+            serde_json::json!([{ "product": "OldP" }]),
+            serde_json::json!([{ "insert": "Old2", "product": 2 }]),
+        ] {
+            assert_eq!(
+                read(value.clone()),
+                Err(ManifestError::AaxReplaces {
+                    layout: "stereo".to_owned(),
+                    value,
+                })
+            );
+        }
+        let mut aax = aax(&[("Pl1i", "Pl1a")], None);
+        // An older insert may have an id of the plugin's, under another product.
+        aax.layouts[0].replaces = vec![replaced("OldM", "OldP", "Pl1i")];
+        assert_eq!(package(None, Some(aax)).check_codes(), Ok(()));
+    }
+
+    #[test]
+    fn an_older_insert_s_code_that_is_no_code_is_refused() {
+        let mut aax = aax(&[("Pl1i", "Pl1a")], None);
+        aax.layouts[0].replaces = vec![AaxReplaced {
+            manufacturer: "OldM".to_owned(),
+            product: "OldP".to_owned(),
+            insert: "Old".to_owned(),
+        }];
+        assert_eq!(
+            package(None, Some(aax)).check_codes(),
+            Err(ManifestError::CodeNotFourCharacters {
+                field: "aax.layouts.\"layout 0\".replaces.insert".to_owned(),
+                code: "Old".to_owned(),
             })
         );
     }

@@ -157,6 +157,12 @@ In `[package.metadata.plugframe.aax]`:
   name and the output's, input first and quoted, as `"mono-stereo" = { insert = "<id>" }`: an insert id alone, as a
   pair has no AudioSuite plugin and runs in no multi-mono. A pair is optional, and a pair the plugin does not have stops
   the build
+- in `layouts`, on a layout or a pair: `replaces`, a list of older plugins' inserts whose instances become this one's,
+  as `stereo = { insert = "<id>", replaces = [{ manufacturer = "<code>", product = "<code>", insert = "<id>" }] }`,
+  `manufacturer` and `product` the plugin's own where left out. Pro Tools then lists the older insert no more, and gives
+  its instances in a session it opens to the plugin, which saves them under its own ids: list only an insert the plugin
+  takes the place of altogether. Automation goes on where the parameters' ids are the same, and `Plugin::adopt_state`
+  reads the older plugin's state. Inserts alone: Pro Tools converts no AudioSuite plugin
 - `analysis`, required for a plugin with an analysis: its analysis AudioSuite plugin analyses and renders through the
   processing, as the plugin's one AudioSuite plugin, so the layouts then have no `audiosuite` ids
 - `analysis-required = true`, for an analysis AudioSuite plugin Pro Tools analyses with before each render, its window

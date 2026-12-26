@@ -35,6 +35,19 @@ struct PF_AAX_PairIDs
 };
 /// The ids of each pair the manifest names, then a pair of no layouts that ends them.
 const PF_AAX_PairIDs cPF_PairIDs[] = { @PF_AAX_PAIRS_C@{ PF_LAYOUT_NONE, PF_LAYOUT_NONE, 0 } };
+/// The ids of the older inserts the plugin's take the place of, those of one of the plugin's together, then one of no
+/// plugin's that ends them.
+const AAX_SPlugInIdentifierTriad cPF_ReplacedIDs[] = { @PF_AAX_REPLACED_C@{ 0, 0, 0 } };
+/// The older inserts the plugin's insert of the id `insert` takes the place of: `count` of `cPF_ReplacedIDs` from
+/// `first`.
+struct PF_AAX_ReplacedInserts
+{
+	AAX_CTypeID insert;
+	uint32_t first;
+	uint32_t count;
+};
+/// Each of the plugin's inserts that takes the place of any, then one of no insert that ends them.
+const PF_AAX_ReplacedInserts cPF_ReplacedInserts[] = { @PF_AAX_REPLACED_INSERTS_C@{ 0, 0, 0 } };
 /// What the manifest says of multi-mono, on a track of more channels than one, an instance a channel.
 enum class PF_AAX_MultiMono
 {

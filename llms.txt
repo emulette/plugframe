@@ -99,8 +99,9 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   Pro Tools, Logic Pro and REAPER save a preset as a project, so `restore` gets a project's bytes as
   `StateKind::Preset` and leaves aside what a preset does not hold.
 - **Moving a product from another framework.** `Vst3Plugin::REPLACES` lists the older VST3 classes with their parameters'
-  places, and `Plugin::adopt_state` reads the states they saved. AU and AAX hosts, and CLAP ones, know a plugin by its
-  codes or its id, which the new version keeps.
+  places, and `Plugin::adopt_state` reads the states they saved. An AAX layout's `replaces` in the manifest lists the
+  older inserts whose instances become the plugin's. AU hosts and CLAP ones know a plugin by its codes or its id, which
+  the new version keeps.
 - **AudioSuite.** A block neither plays nor has a position, and each clip starts over from a new processor. An analysis
   run is an `Analysis` on the main thread, told of from Pro Tools 12.0 on. The editor asks for an analysis and for a
   render with `EditorContext::request_analysis` and `request_render`. `Setup::preview` and `Analysis::set_preview` tell a

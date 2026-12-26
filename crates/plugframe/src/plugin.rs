@@ -674,9 +674,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// state of its own, `check_state` first; a parameter it does not name goes to its default. `None`, the default,
     /// for bytes the plugin does not know: the host is told the restore failed.
     ///
-    /// The bytes come as a VST3 or CLAP host saved them, a host's own header around a VST2 plugin's among them, and are
-    /// read as hostile. An AU's and an AAX plugin's do not come: a host gives those under a name each framework
-    /// chooses.
+    /// The bytes come as a VST3 or CLAP host saved them, a host's own header around a VST2 plugin's among them, or as
+    /// one of the chunks of an older AAX plugin whose place the plugin takes (`replaces` in the manifest's AAX
+    /// layouts), each by itself. They come without the format's name or the chunk's, so tell them apart by what they
+    /// hold, and read them as hostile. An AU's do not come: a host gives those under a name each framework chooses.
     fn adopt_state(&self, _bytes: &[u8], _kind: StateKind) -> Option<Saved> {
         None
     }

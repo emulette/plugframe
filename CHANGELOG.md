@@ -69,6 +69,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Preset::with_creator`, `with_description` and `with_tags` say who made a factory preset, what it is for and by which instrument, style and character (`PresetTag`) a host's browser finds it: CLAP hosts read them through preset discovery, VST3 hosts as the attributes of the program (`getProgramInfo`).
 - cargo-plugframe: `bundle` writes the VST3's `moduleinfo.json`, by which a host knows the plugin without loading it, and carries the pictures of its editor that `[package.metadata.plugframe.vst3.snapshots]` names; for it, the command opens the library it built and asks its factory.
 - cargo-plugframe: `presets` writes the factory presets as `.vstpreset` files, and on macOS as `.aupreset` files, for the plugin's installer to copy to where hosts look.
+- cargo-plugframe: `replaces` on a layout of `[package.metadata.plugframe.aax.layouts]` lists older plugins' inserts, whose instances Pro Tools gives to the plugin, and `Plugin::adopt_state` gets the chunks they saved.
 
 ### Changed
 

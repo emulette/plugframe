@@ -16,7 +16,7 @@ use crate::cargo;
 use crate::command;
 use crate::errors::{AaxError, AaxManifestError, BuildError, Error, ManifestError};
 use crate::glue;
-use crate::package::{Aax, AaxLayout, Kind, Package};
+use crate::package::{Aax, AaxLayout, AaxReplaced, Kind, Package};
 
 const SDK_VARIABLE: &str = "AAX_SDK_DIR";
 const NOTICE: &str = "AAX_SDK_NOTICE.txt";
@@ -230,6 +230,37 @@ fn check_layouts(aax: &Aax) -> Result<(), AaxManifestError> {
     Ok(())
 }
 
+/// An error for an older insert whose ids are one of the plugin's own, or that is listed twice.
+fn check_replaced(aax: &Aax) -> Result<(), AaxManifestError> {
+    let mut seen: Vec<&AaxReplaced> = Vec::new();
+    for layout in &aax.layouts {
+        for replaced in &layout.replaces {
+            let ids = || {
+                [
+                    replaced.manufacturer.clone(),
+                    replaced.product.clone(),
+                    replaced.insert.clone(),
+                ]
+            };
+            let own = aax
+                .layouts
+                .iter()
+                .flat_map(|layout| [&layout.insert, &layout.audiosuite])
+                .chain([&aax.analysis])
+                .flatten()
+                .any(|id| *id == replaced.insert);
+            if own && replaced.manufacturer == aax.manufacturer && replaced.product == aax.product {
+                return Err(AaxManifestError::ReplacesItself(layout.name.clone(), ids()));
+            }
+            if seen.contains(&replaced) {
+                return Err(AaxManifestError::ReplacedTwice(layout.name.clone(), ids()));
+            }
+            seen.push(replaced);
+        }
+    }
+    Ok(())
+}
+
 /// An error for AudioSuite plugins the manifest cannot have: an analysis one beside a processing one, which it replaces,
 /// the `analysis-renders` key, `disable-handles` without a processing one, the one plugin it turns handles off for, or
 /// `analysis-required` without an analysis one.
@@ -322,6 +353,32 @@ fn pairs_c(aax: &Aax) -> String {
         .collect()
 }
 
+/// The older inserts the plugin's take the place of, as the elements of two C arrays of the glue's, each followed by a
+/// comma: each older insert's ids, those of one of the plugin's together, and for each of the plugin's that has any,
+/// its id, where its first one is and how many it has.
+fn replaced_c(aax: &Aax) -> (String, String) {
+    let (mut ids, mut inserts) = (String::new(), String::new());
+    let mut first = 0;
+    for layout in &aax.layouts {
+        let Some(insert) = layout.insert.as_deref() else {
+            continue;
+        };
+        if layout.replaces.is_empty() {
+            continue;
+        }
+        for replaced in &layout.replaces {
+            ids.push_str(&format!(
+                "{{ '{}', '{}', '{}' }}, ",
+                replaced.manufacturer, replaced.product, replaced.insert
+            ));
+        }
+        let count = layout.replaces.len();
+        inserts.push_str(&format!("{{ '{insert}', {first}, {count} }}, "));
+        first += count;
+    }
+    (ids, inserts)
+}
+
 /// Builds the static library and the bundle, against the SDK in `sdk`, or the one `AAX_SDK_DIR` names.
 pub(crate) fn build(
     package: &Package,
@@ -339,6 +396,7 @@ pub(crate) fn build(
     check_audiosuite(aax)?;
     check_audiosuite_keys(aax)?;
     check_passes_audio(aax, package.kind)?;
+    check_replaced(aax)?;
     // Pro Tools, the one AAX host, runs on macOS and Windows; the manifest is checked all the same.
     if cfg!(target_os = "linux") {
         return Err(AaxError::OnLinux.into());
@@ -364,6 +422,7 @@ pub(crate) fn build(
     let source = glue.join("cpp/aax");
     glue::clear_stale_build(&cmake_build, &source)?;
     let define = |name: &str, value: &str| format!("-D{name}={value}");
+    let (replaced_ids, replaced_inserts) = replaced_c(aax);
     command::run(
         Command::new("cmake")
             .arg("-S")
@@ -387,6 +446,8 @@ pub(crate) fn build(
             .arg(define("PF_AAX_PRODUCT", &aax.product))
             .arg(define("PF_AAX_LAYOUTS_C", &layouts_c(aax)))
             .arg(define("PF_AAX_PAIRS_C", &pairs_c(aax)))
+            .arg(define("PF_AAX_REPLACED_C", &replaced_ids))
+            .arg(define("PF_AAX_REPLACED_INSERTS_C", &replaced_inserts))
             .arg(define(
                 "PF_AAX_HAS_AUDIOSUITE",
                 if has_audiosuite(aax) { "1" } else { "0" },
@@ -531,6 +592,7 @@ mod tests {
             name: name.to_owned(),
             insert: Some(insert.to_owned()),
             audiosuite: audiosuite.map(str::to_owned),
+            replaces: Vec::new(),
         }
     }
 
@@ -842,6 +904,62 @@ mod tests {
         assert_eq!(
             pairs_c(&pair),
             "{ PF_LAYOUT_MONO, PF_LAYOUT_STEREO, 'PfT6' }, "
+        );
+    }
+
+    /// The insert `insert` of an older plugin of the maker `manufacturer`.
+    fn older(manufacturer: &str, insert: &str) -> AaxReplaced {
+        AaxReplaced {
+            manufacturer: manufacturer.to_owned(),
+            product: "PfTs".to_owned(),
+            insert: insert.to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_older_inserts_are_written_as_c_by_the_insert_that_takes_their_place() {
+        let mut replacing = aax(false, false, false);
+        assert_eq!(replaced_c(&replacing), (String::new(), String::new()));
+        replacing.layouts.push(layout("5.1", "PfT6", None));
+        replacing.layouts[0].replaces = vec![older("OldM", "Old1"), older("OldN", "Old1")];
+        replacing.layouts[2].replaces = vec![older("OldM", "Old6")];
+        assert_eq!(check_replaced(&replacing), Ok(()));
+        assert_eq!(
+            replaced_c(&replacing),
+            (
+                "{ 'OldM', 'PfTs', 'Old1' }, { 'OldN', 'PfTs', 'Old1' }, { 'OldM', 'PfTs', 'Old6' }, "
+                    .to_owned(),
+                "{ 'PfT1', 0, 2 }, { 'PfT6', 2, 1 }, ".to_owned(),
+            )
+        );
+    }
+
+    #[test]
+    fn an_older_insert_is_another_plugin_s_and_becomes_one() {
+        for own in ["PfT1", "PfT2", "PfT4"] {
+            let mut itself = aax(true, false, false);
+            itself.layouts[0].replaces = vec![older("Pfrm", own)];
+            assert!(
+                matches!(
+                    check_replaced(&itself),
+                    Err(AaxManifestError::ReplacesItself(..))
+                ),
+                "{own}"
+            );
+            // Another maker's of the same id is another plugin's.
+            itself.layouts[0].replaces = vec![older("OldM", own)];
+            assert_eq!(check_replaced(&itself), Ok(()));
+        }
+        let mut twice = aax(false, false, false);
+        for layout in &mut twice.layouts {
+            layout.replaces = vec![older("OldM", "Old1")];
+        }
+        assert_eq!(
+            check_replaced(&twice),
+            Err(AaxManifestError::ReplacedTwice(
+                "stereo".to_owned(),
+                ["OldM", "PfTs", "Old1"].map(str::to_owned)
+            ))
         );
     }
 }

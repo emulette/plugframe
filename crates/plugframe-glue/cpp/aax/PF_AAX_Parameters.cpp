@@ -1166,16 +1166,23 @@ AAX_Result PF_AAX_Parameters::SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInCh
 {
 	if (!iChunk)
 		return AAX_ERROR_NULL_ARGUMENT;
-	if (iChunkID != cPF_StateChunkID)
+	AAX_CTypeID controls = 0;
+	if (AAX_CMonolithicParameters::GetChunkIDFromIndex(0, &controls) == AAX_SUCCESS && iChunkID == controls)
 		return AAX_CMonolithicParameters::SetChunk(iChunkID, iChunk);
+	// A chunk of another id is an older plugin's, whose place this one takes, for the plugin to adopt.
+	const bool own = iChunkID == cPF_StateChunkID;
+	const auto refused = [&] {
+		return own ? AAX_ERROR_INCORRECT_CHUNK_SIZE : AAX_CMonolithicParameters::SetChunk(iChunkID, iChunk);
+	};
 	// Saved as a project's, it is taken as a preset's from a .tfx preset: the bypass and what presets leave out stay.
-	const bool preset = std::exchange(mPresetOpened, false);
+	const bool preset = own ? std::exchange(mPresetOpened, false) : mPresetOpened;
 	if (iChunk->fSize < 0)
-		return AAX_ERROR_INCORRECT_CHUNK_SIZE;
+		return refused();
 	const uint32_t restored = plugframe_restore(mPlugin, reinterpret_cast<const uint8_t*>(iChunk->fData),
 	                                            static_cast<size_t>(iChunk->fSize), preset);
 	if (restored == PF_RESTORED_NOTHING)
-		return AAX_ERROR_INCORRECT_CHUNK_SIZE;
+		return refused();
+	mPresetOpened = false;
 	// The state's values, as plugframe took them, are the host's too, though the plugin did not take back its own part.
 	PushValues();
 	if (mTellsLatency && plugframe_update_latency(mPlugin))

@@ -243,6 +243,11 @@ pub(crate) enum ManifestError {
     },
     AaxClipSuffix(String),
     AaxCategory(String),
+    /// The `replaces` of the layout, which is no list of older inserts.
+    AaxReplaces {
+        layout: String,
+        value: Value,
+    },
 }
 
 impl fmt::Display for ManifestError {
@@ -302,6 +307,10 @@ impl fmt::Display for ManifestError {
             Self::NoAu => f.write_str(
                 "the package's [package.metadata.plugframe.au] names no subtype, manufacturer and vendor",
             ),
+            Self::AaxReplaces { layout, value } => write!(
+                f,
+                "replaces of a layout in [package.metadata.plugframe.aax.layouts] is no list of older inserts, as [{{ manufacturer = \"<code>\", product = \"<code>\", insert = \"<id>\" }}], the first two the plugin's own where left out: {layout:?}: {value}"
+            ),
             Self::NoAax => f.write_str(
                 "the package's [package.metadata.plugframe.aax] names no manufacturer, product, vendor and category",
             ),
@@ -355,6 +364,10 @@ pub(crate) enum AaxManifestError {
     PassesAudioNotIn,
     PassesAudioWithAudioSuite,
     PassesAudioWithPair,
+    /// The layout that lists one of the plugin's own ids among the older inserts, and the ids.
+    ReplacesItself(String, [String; 3]),
+    /// The second layout that lists an older insert, or the one that lists it twice, and its ids.
+    ReplacedTwice(String, [String; 3]),
 }
 
 impl fmt::Display for AaxManifestError {
@@ -422,6 +435,16 @@ impl fmt::Display for AaxManifestError {
             ),
             Self::PassesAudioWithPair => f.write_str(
                 "passes-audio says the plugin's output is its input, which it is not in a pair of two layouts: leave the key out, or the pairs in [package.metadata.plugframe.aax.layouts]",
+            ),
+            Self::ReplacesItself(layout, ids) => write!(
+                f,
+                "replaces of a layout in [package.metadata.plugframe.aax.layouts] lists the ids of an older plugin's insert, and these are the plugin's own: {layout:?}: {}",
+                ids.join(", ")
+            ),
+            Self::ReplacedTwice(layout, ids) => write!(
+                f,
+                "an older insert becomes one of the plugin's, and replaces in [package.metadata.plugframe.aax.layouts] lists it twice: {layout:?}: {}",
+                ids.join(", ")
             ),
         }
     }
