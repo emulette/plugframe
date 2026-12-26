@@ -10,23 +10,23 @@
 //! plugframe has, and its Solo parameter silences every channel but the one that feeds the speaker chosen. A project's
 //! state keeps the editor's zoom, which the editor opens at; what the instance last saw, for a host's test to read
 //! (`seen_in`): the process mode and whether processing is an offline edit, the transport, how many blocks started
-//! over, the track, the host, the project and the kind of the last state taken back; and the Name typed in the editor,
-//! a setting, which the plugin tells the host of as it changes. Its Echo repeats the output once, at half its level,
-//! which is its tail. Its Measure stands for a measurement made on the audio thread: turned on, the processor adds to
-//! the latency and tells the host so, as a plugin whose own state sets its latency does, and has the main thread call
-//! the probe, which counts the call and logs it. Fine Steps has 4,096 steps over 4,097 values, more than a control
-//! surface takes. Threshold, which changes nothing of the sound either, is a level along a taper of segments, −∞ at its
-//! least and Auto at its most. Drive, which changes nothing of the sound, reads as decibels of gain or of reduction as
-//! Drive Kind says, a text that reads another parameter, and is named Reduction for reduction, a name that follows
-//! another parameter, which the processor tells the host of. Peak and Gain Reduction are read-only: the processor shows
-//! in them the output's peak and how far the gain lowers it, while Show Levels is on. Phase, whose ends lie next to
-//! each other, Mark, hidden, which the editor alone sets, Snap, on every 1.5 dB, and Depth, whose control runs from its
-//! most to its least, change nothing of the sound. Its stereo Send, an auxiliary output, carries its stereo Return, an
-//! auxiliary input, where the host gives one, and the main input otherwise, a mono input on both channels, each delayed
-//! by the lookahead and not changed by the gain. Its mono Gain CV, another, carries the gain as a control voltage, or
-//! how far it lowers the level under the name Reduction CV, as Drive Kind says. An AAX instance keeps its context
-//! outside the editor on the main thread, through which its analysis, as a run of clips ends, sets the gain that would
-//! bring the last clip's peak to -6 dBFS; the log says on which threads.
+//! over, whether an editor was open, the track, the host, the project and the kind of the last state taken back; and
+//! the Name typed in the editor, a setting, which the plugin tells the host of as it changes. Its Echo repeats the
+//! output once, at half its level, which is its tail. Its Measure stands for a measurement made on the audio thread:
+//! turned on, the processor adds to the latency and tells the host so, as a plugin whose own state sets its latency
+//! does, and has the main thread call the probe, which counts the call and logs it. Fine Steps has 4,096 steps over
+//! 4,097 values, more than a control surface takes. Threshold, which changes nothing of the sound either, is a level
+//! along a taper of segments, −∞ at its least and Auto at its most. Drive, which changes nothing of the sound, reads as
+//! decibels of gain or of reduction as Drive Kind says, a text that reads another parameter, and is named Reduction for
+//! reduction, a name that follows another parameter, which the processor tells the host of. Peak and Gain Reduction are
+//! read-only: the processor shows in them the output's peak and how far the gain lowers it, while Show Levels is on.
+//! Phase, whose ends lie next to each other, Mark, hidden, which the editor alone sets, Snap, on every 1.5 dB, and
+//! Depth, whose control runs from its most to its least, change nothing of the sound. Its stereo Send, an auxiliary
+//! output, carries its stereo Return, an auxiliary input, where the host gives one, and the main input otherwise, a
+//! mono input on both channels, each delayed by the lookahead and not changed by the gain. Its mono Gain CV, another,
+//! carries the gain as a control voltage, or how far it lowers the level under the name Reduction CV, as Drive Kind
+//! says. An AAX instance keeps its context outside the editor on the main thread, through which its analysis, as a run
+//! of clips ends, sets the gain that would bring the last clip's peak to -6 dBFS; the log says on which threads.
 mod analysis;
 mod editor;
 mod errors;

@@ -15,8 +15,8 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use plugframe::wrapper::KeptEditor;
-use plugframe::{HostEdits, OpenEditor, ParentWindow, Preset, TransportRequest, panics};
+use plugframe::wrapper::{KeptEditor, OpenedEditor};
+use plugframe::{HostEdits, ParentWindow, Preset, TransportRequest, panics};
 #[cfg(not(target_os = "macos"))]
 use vst3::Steinberg::IPlugViewContentScaleSupport;
 #[cfg(not(target_os = "macos"))]
@@ -136,7 +136,7 @@ pub(crate) struct View<P: Vst3Plugin> {
 }
 
 /// The open editor, shared with the call that has it take its events, within which the host may close it.
-type Open = Rc<RefCell<Option<Rc<dyn OpenEditor>>>>;
+type Open = Rc<RefCell<Option<Rc<OpenedEditor>>>>;
 
 impl<P: Vst3Plugin> Class for View<P> {
     #[cfg(target_os = "macos")]
@@ -254,7 +254,7 @@ impl<P: Vst3Plugin> IPlugViewTrait for View<P> {
             let parent = unsafe { ParentWindow::new(parent) };
             match self.editor.open(parent, scale, context) {
                 Ok(open) => {
-                    *self.open.borrow_mut() = Some(Rc::from(open));
+                    *self.open.borrow_mut() = Some(Rc::new(open));
                     #[cfg(target_os = "linux")]
                     let _before = self.calls.replace(Some(calls));
                     kResultOk
@@ -514,7 +514,7 @@ mod tests {
     use std::sync::Mutex;
 
     use plugframe::{
-        Editor, EditorContext, Parameter, Parameters, Plugin, PluginError, Range, Setup,
+        Editor, EditorContext, OpenEditor, Parameter, Parameters, Plugin, PluginError, Range, Setup,
     };
 
     use vst3::Steinberg::Vst::{

@@ -27,6 +27,7 @@ use objc2::runtime::{
 use objc2::{ClassType, MainThreadMarker, msg_send, sel};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSBundle, NSPoint, NSRect, NSSize, NSString};
+use plugframe::wrapper::OpenedEditor;
 use plugframe::{HostEdits, Parameters, ParentWindow, panics, wrapper};
 
 use crate::abi::{PfEditor, PfPlugin, tell_gathered};
@@ -234,7 +235,9 @@ unsafe extern "C-unwind" fn view_for_unit(
         let context = glued.editor_context(host);
         // SAFETY: the NSView made above, on the main thread, which holds the editor and closes it as it goes.
         let parent = unsafe { ParentWindow::new(parent) };
-        let open = match plugin.with_editor(|editor| editor.open(parent, None, context)) {
+        let open = match plugin
+            .with_editor(|editor| OpenedEditor::open(&mut **editor, parent, None, context))
+        {
             Some(Ok(open)) => open,
             Some(Err(error)) => {
                 log::error!("{error}");

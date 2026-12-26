@@ -42,6 +42,7 @@ use crate::event::{Event, EventBuffer, Events, Message, Note};
 use crate::layout::{AuxBus, MAX_AUX, MAX_CHANNELS};
 use crate::meter::{self, Meter};
 use crate::on_stack::{AUX_CHANNELS, OnStack};
+use crate::open_editors::OpenEditors;
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 use crate::plugin::{ProcessMode, Processor};
@@ -249,6 +250,10 @@ pub struct Bypassable<T: Processor> {
     moves: bool,
     /// The editor's requests to start over, and how many of them this processor took.
     reset_request: Option<(ResetRequest, u32)>,
+    /// The count of the instance's open editors, and whether one was open as the block being processed started, which
+    /// all its parts are told (`Block::editor_open`).
+    open_editors: OpenEditors,
+    editor_open: bool,
     /// The host's parameter changes within the next block.
     changes: Vec<Change>,
     /// Each parameter's modulation, in plain units, which its blocks add to its value (`Block::plain`); none for a
@@ -481,6 +486,8 @@ impl<T: Processor> Bypassable<T> {
             left: None,
             moves: false,
             reset_request: None,
+            open_editors: OpenEditors::default(),
+            editor_open: false,
             changes: Vec::with_capacity(CHANGES),
             modulation: Box::default(),
             taken_back: 0,
@@ -650,6 +657,12 @@ impl<T: Processor> Bypassable<T> {
     pub fn with_reset_request(mut self, request: ResetRequest) -> Self {
         let asked = request.asked();
         self.reset_request = Some((request, asked));
+        self
+    }
+
+    /// Tells the processor in each block whether `open_editors` counts one.
+    pub(crate) fn with_open_editors(mut self, open_editors: OpenEditors) -> Self {
+        self.open_editors = open_editors;
         self
     }
 
@@ -1073,7 +1086,8 @@ impl<T: Processor> Bypassable<T> {
             .with_aux(&aux_inputs, &mut aux)
             .with_frames(length)
             .with_input(&input)
-            .with_events(part_events);
+            .with_events(part_events)
+            .with_editor_open(self.editor_open);
             if let Some(output) = &mut self.output {
                 block = if bypassed {
                     block.discarding_output()
@@ -1123,6 +1137,7 @@ impl<T: Processor> Bypassable<T> {
 
     /// Starts a block of `frames` frames with `transport`, or the one held at its first frame, before its first span.
     fn begin(&mut self, frames: usize, transport: Transport) {
+        self.editor_open = self.open_editors.any();
         if let Some((request, taken)) = &mut self.reset_request {
             let asked = request.asked();
             if std::mem::replace(taken, asked) != asked {
@@ -1415,6 +1430,7 @@ impl<T: Processor> Bypassable<T> {
 mod tests {
     use super::*;
     use crate::meter::MeterKind;
+    use crate::open_editors::CountedEditor;
     use crate::parameter::Parameter;
 
     const LIST: [Parameter; 0] = [];
@@ -1640,6 +1656,38 @@ mod tests {
         assert_eq!(parts[MAX_SPLITS - 1], (1, (MAX_SPLITS - 1) as f64));
         // The last split, at the cap, takes every change left, the last one's value.
         assert_eq!(parts[MAX_SPLITS], (64 - MAX_SPLITS, changes as f64));
+    }
+
+    /// Notes for each part whether an editor is open, and closes the one it holds open, if any.
+    struct Watching {
+        counted: Option<CountedEditor>,
+        told: Vec<bool>,
+    }
+
+    impl Processor for Watching {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            self.told.push(block.editor_open());
+            self.counted = None;
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn a_block_s_parts_agree_on_the_editor_that_closes_meanwhile() {
+        let parameters = Parameters::new(&LEVEL);
+        let editors = OpenEditors::default();
+        let watching = Watching {
+            counted: Some(editors.count()),
+            told: Vec::new(),
+        };
+        let mut processor = Bypassable::new(watching, 1, 0, 0, 8, 48_000.0, false)
+            .with_open_editors(editors.clone());
+        for _ in 0..2 {
+            processor.change_at(&parameters, 0, 4, 0.5);
+            process(&mut processor, &mut [&mut [0.0; 8]], &parameters);
+        }
+        assert_eq!(processor.processor.told, [true, true, false, false]);
     }
 
     #[test]

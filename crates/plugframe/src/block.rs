@@ -500,6 +500,7 @@ pub struct Block<'a, 'b> {
     mode: ProcessMode,
     bypassed: bool,
     starts_over: bool,
+    editor_open: bool,
     failed: bool,
 }
 
@@ -532,6 +533,7 @@ impl<'a, 'b> Block<'a, 'b> {
             mode,
             bypassed,
             starts_over,
+            editor_open: false,
             failed: false,
         }
     }
@@ -583,6 +585,12 @@ impl<'a, 'b> Block<'a, 'b> {
     /// The block, the events the host gives in it `events`, their offsets from its first frame.
     pub(crate) fn with_events(mut self, events: Events<'a>) -> Self {
         self.events = events;
+        self
+    }
+
+    /// The block, processed with an editor of the instance open if `editor_open`.
+    pub(crate) fn with_editor_open(mut self, editor_open: bool) -> Self {
+        self.editor_open = editor_open;
         self
     }
 
@@ -788,6 +796,14 @@ impl<'a, 'b> Block<'a, 'b> {
     /// (Pro Tools does not reset an AAX plugin).
     pub fn starts_over(&self) -> bool {
         self.starts_over
+    }
+
+    /// Whether an editor of the instance is open, so that a processor may leave out what only an editor shows, as a
+    /// spectrum. An editor that opens later finds what was left out missing: what must be there then is not to be left
+    /// out. True from before the editor opens to after it closes, hidden or not; in Pro Tools for the plugin window. A
+    /// worker learns it from the processor, as in the header of a block it is handed ([`ring`](crate::ring)).
+    pub fn editor_open(&self) -> bool {
+        self.editor_open
     }
 
     /// Says that the processor could not process the block, as one whose sound comes from elsewhere does when it did

@@ -2,7 +2,8 @@
 
 use std::cell::{Cell, RefCell};
 
-use crate::editor::{Editor, EditorContext, OpenEditor, ParentWindow, ResizeLimits};
+use crate::editor::{Editor, EditorContext, ParentWindow, ResizeLimits};
+use crate::open_editors::OpenedEditor;
 use crate::plugin::PluginError;
 
 /// The editor an instance keeps while it lives, which each window the host gives opens as the last was left. On the
@@ -54,10 +55,10 @@ impl KeptEditor {
         parent: ParentWindow,
         scale: Option<f64>,
         context: EditorContext,
-    ) -> Result<Box<dyn OpenEditor>, PluginError> {
+    ) -> Result<OpenedEditor, PluginError> {
         let mut editor = self.editor.borrow_mut();
         self.opening.set(editor.resize_limits());
-        editor.open(parent, scale, context)
+        OpenedEditor::open(&mut **editor, parent, scale, context)
     }
 }
 
@@ -69,7 +70,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::editor::HostEdits;
+    use crate::editor::{HostEdits, OpenEditor};
     use crate::parameters::Parameters;
 
     const LIMITS: ResizeLimits = ResizeLimits::new((300.0, 200.0), (1200.0, 800.0)).unwrap();

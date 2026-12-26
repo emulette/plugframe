@@ -53,6 +53,7 @@ use crate::host::Host;
 use crate::layout::{Buses, Layout};
 use crate::meter;
 use crate::notifier::Notice;
+use crate::open_editors::CountedEditor;
 use crate::parameters::Parameters;
 use crate::plugin::{Plugin, PluginError, ProcessMode, Processor, Role, StateKind, Tail};
 use crate::preset::Preset;
@@ -169,6 +170,8 @@ pub struct TestHost<P: Plugin> {
     /// The processor, from `activate` to `deactivate`, and the mode its blocks are processed in: the one processing was
     /// set up in, until `set_mode`.
     active: RefCell<Option<(Active<P>, ProcessMode)>>,
+    /// The editor `set_editor_open` has the instance count.
+    editor: RefCell<Option<CountedEditor>>,
 }
 
 impl<P: Plugin> Default for TestHost<P> {
@@ -195,6 +198,7 @@ impl<P: Plugin> TestHost<P> {
             instance,
             host: Rc::new(NoHost),
             active: RefCell::new(None),
+            editor: RefCell::new(None),
         }
     }
 
@@ -291,6 +295,12 @@ impl<P: Plugin> TestHost<P> {
     /// The context an editor of the instance reads and changes it through, with the latency and set-up processing has.
     pub fn editor_context(&self) -> EditorContext {
         self.instance.editor_context(Rc::clone(&self.host))
+    }
+
+    /// Has the blocks from now on processed with an editor of the instance open, or without one, as `Block::editor_open`
+    /// tells the processor; without one until then. It opens no editor: a test runs an editor's with `editor_context`.
+    pub fn set_editor_open(&self, open: bool) {
+        *self.editor.borrow_mut() = open.then(|| self.instance.count_editor());
     }
 
     /// Sets processing up at `sample_rate`, in blocks of up to `max_frames`, in `mode`, and makes the processor, as a
@@ -632,8 +642,8 @@ pub enum TakenBack {
 /// Makes a `Block` for a test, to hand to code of its processor that takes one, as a plugin's own helpers do: `Block`
 /// itself is made only by plugframe. The block's channels, as long as each other, and the parameters it reads are given; the
 /// rest starts as a host's plain block has it: no delayed input, no key or auxiliary bus, no events, the transport
-/// stopped, processed in real time, neither bypassed nor starting over, and no room for events the processor sends, as
-/// for a plugin that sends none.
+/// stopped, processed in real time, neither bypassed nor starting over, no editor open, and no room for events the
+/// processor sends, as for a plugin that sends none.
 pub struct BlockBuilder<'a, 'b> {
     channels: &'a mut [&'b mut [f32]],
     parameters: &'a Parameters,
@@ -649,6 +659,7 @@ pub struct BlockBuilder<'a, 'b> {
     mode: ProcessMode,
     bypassed: bool,
     starts_over: bool,
+    editor_open: bool,
 }
 
 impl<'a, 'b> BlockBuilder<'a, 'b> {
@@ -669,6 +680,7 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
             mode: ProcessMode::Realtime,
             bypassed: false,
             starts_over: false,
+            editor_open: false,
         }
     }
 
@@ -751,6 +763,12 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
         self
     }
 
+    /// The block, processed with an editor of the instance open if `editor_open`.
+    pub fn with_editor_open(mut self, editor_open: bool) -> Self {
+        self.editor_open = editor_open;
+        self
+    }
+
     /// The block.
     pub fn build(self) -> Block<'a, 'b> {
         let block = Block::new(
@@ -765,7 +783,8 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
         .with_key(self.key)
         .with_aux(self.aux_inputs, self.aux_outputs)
         .with_input(self.input)
-        .with_events(self.events);
+        .with_events(self.events)
+        .with_editor_open(self.editor_open);
         let block = match self.frames {
             Some(frames) => block.with_frames(frames),
             None => block,
@@ -926,6 +945,59 @@ mod tests {
                 .expect("no test thread panicked while holding the lock")
                 .push(role);
         }
+    }
+
+    /// Notes whether an editor was open at the last block.
+    struct Watching(Arc<AtomicBool>);
+
+    impl Processor for Watching {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            self.0.store(block.editor_open(), Ordering::Relaxed);
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[derive(Default)]
+    struct Watched {
+        open: Arc<AtomicBool>,
+    }
+
+    impl Plugin for Watched {
+        const NAME: &'static str = "Watched";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        type Processor = Watching;
+
+        fn new() -> Self {
+            Self::default()
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Watching, PluginError> {
+            Ok(Watching(Arc::clone(&self.open)))
+        }
+    }
+
+    #[test]
+    fn the_processor_learns_whether_the_test_has_an_editor_open() {
+        let host = TestHost::<Watched>::new();
+        host.activate(48_000.0, 8, ProcessMode::Realtime)
+            .expect("the plugin activates");
+        let told = || {
+            host.process(&mut [&mut [0.0; 8], &mut [0.0; 8]], Transport::default());
+            host.plugin().open.load(Ordering::Relaxed)
+        };
+        assert!(!told());
+        host.set_editor_open(true);
+        host.set_editor_open(true);
+        assert!(told());
+        host.set_editor_open(false);
+        assert!(!told());
     }
 
     static RESETS: AtomicU32 = AtomicU32::new(0);

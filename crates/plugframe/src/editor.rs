@@ -8,6 +8,7 @@ use std::sync::{Arc, Weak};
 
 use crate::bypass::ResetRequest;
 use crate::edits;
+use crate::open_editors::{CountedEditor, OpenEditors};
 use crate::param::{Param, Value};
 use crate::parameter::Parameter;
 use crate::parameters::{Parameters, Values};
@@ -132,6 +133,8 @@ pub struct EditorContext {
     plugin: Option<Weak<dyn FactoryPresets>>,
     /// Whether the plugin declares that it asks for the transport (`Plugin::REQUESTS_TRANSPORT`).
     requests_transport: bool,
+    /// The count of the instance's open editors; one of its own for a context made without an instance.
+    open_editors: OpenEditors,
 }
 
 impl EditorContext {
@@ -147,6 +150,7 @@ impl EditorContext {
             gestures: None,
             plugin: None,
             requests_transport: false,
+            open_editors: OpenEditors::default(),
         }
     }
 
@@ -166,6 +170,17 @@ impl EditorContext {
     pub(crate) fn with_transport_requests(mut self, requests_transport: bool) -> Self {
         self.requests_transport = requests_transport;
         self
+    }
+
+    /// The context, of an instance whose open editors `open_editors` counts.
+    pub(crate) fn with_open_editors(mut self, open_editors: OpenEditors) -> Self {
+        self.open_editors = open_editors;
+        self
+    }
+
+    /// Counts an editor opened with the context among the instance's, until what this returns is dropped.
+    pub(crate) fn count_open(&self) -> CountedEditor {
+        self.open_editors.count()
     }
 
     /// The context of an instance's editor, telling its `ParameterEdits` of the editor's gestures through `edits`, and

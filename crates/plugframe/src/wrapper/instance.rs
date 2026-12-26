@@ -18,6 +18,7 @@ use crate::layout::{self, AuxDirection, Buses, Layout};
 use crate::meter;
 use crate::note_expressions;
 use crate::notifier::{HostNotifier, Notice, Notices};
+use crate::open_editors::{CountedEditor, OpenEditors};
 use crate::parameters::{self, Parameters};
 use crate::plugin::{self, Plugin, PluginError, ProcessMode, Role, Setup, StateKind, Tail};
 use crate::preset::{self, FactoryPresets};
@@ -80,6 +81,8 @@ pub struct Instance<P: Plugin> {
     configured: Arc<Configured>,
     /// The editor's requests that the processor start over.
     reset_request: ResetRequest,
+    /// The count of the instance's open editors, which its processors read.
+    open_editors: OpenEditors,
     /// What the plugin tells the host through, outside its parameters.
     notifier: HostNotifier,
     /// What the host was given of the read-only parameters, for a format that gives it their values.
@@ -147,6 +150,7 @@ impl<P: Plugin> Instance<P> {
                 P::SIDECHAIN.then_some(Layout::Stereo),
             ))),
             reset_request: ResetRequest::default(),
+            open_editors: OpenEditors::default(),
             notifier,
             shown: Shown::new(P::PARAMETERS),
         };
@@ -596,6 +600,7 @@ impl<P: Plugin> Instance<P> {
             parameters.bypassed(),
         )
         .with_reset_request(self.reset_request.clone())
+        .with_open_editors(self.open_editors.clone())
         .holding_values(parameters.snapshot());
         if buses.input() != buses.output() {
             active = active.with_input_channels(buses.input().map_or(0, Layout::channels));
@@ -623,9 +628,15 @@ impl<P: Plugin> Instance<P> {
         let plugin: Weak<dyn FactoryPresets> = Arc::downgrade(&self.plugin) as Weak<P>;
         EditorContext::new(Arc::clone(&self.parameters), host)
             .with_reset_request(self.reset_request.clone())
+            .with_open_editors(self.open_editors.clone())
             .with_configured(Arc::clone(&self.configured))
             .with_transport_requests(P::REQUESTS_TRANSPORT)
             .with_instance(self.edits.downgrade(), plugin)
+    }
+
+    /// Counts an editor among the instance's open ones until what this returns is dropped, for a test that opens none.
+    pub(crate) fn count_editor(&self) -> CountedEditor {
+        self.open_editors.count()
     }
 
     /// The state to save for `kind`.

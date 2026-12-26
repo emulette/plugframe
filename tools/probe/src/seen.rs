@@ -3,7 +3,7 @@
 //! started over, and the set-up, layouts and latency the processor was made with. The processor writes it each block,
 //! field by field, without allocating; the editor reads what is there. Beside it, what the instance was told on the
 //! main thread: the track, the host, the project, the kind of the last state taken back and how often the processor had
-//! that thread call it.
+//! that thread call it. Whether an editor was open at the last block goes into the state alone.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -112,6 +112,8 @@ pub struct Seen {
     starts_over: AtomicU32,
     /// How many calls on the main thread the processor asked for came (`Plugin::on_main_thread`).
     main_thread_calls: AtomicU32,
+    /// Whether an editor was open at the last block (`Block::editor_open`).
+    editor_open: AtomicBool,
     /// The kind of the last state taken back, as `kind_byte` gives it.
     restored: AtomicU8,
     /// The track the host last told; `None` before it told one.
@@ -165,6 +167,8 @@ pub struct SeenRecord {
     pub project_path: Option<String>,
     /// Where in the project the host last told the instance is, as `location_text` writes it; empty for nowhere told.
     pub location: String,
+    /// Whether an editor was open at the last block.
+    pub editor_open: bool,
     /// The kind of the last state taken back; `None` before one was, and for a project's, which the record leaves out.
     pub restored: Option<StateKind>,
 }
@@ -307,6 +311,7 @@ impl SeenRecord {
         let main_thread_calls = u32::from_le_bytes(reader.array()?);
         let project_path = reader.text()?;
         let location = reader.text()?.unwrap_or_default();
+        let editor_open = reader.byte()? != 0;
         let restored = reader.byte().and_then(kind_of);
         Some(Self {
             mode,
@@ -323,6 +328,7 @@ impl SeenRecord {
             main_thread_calls,
             project_path,
             location,
+            editor_open,
             restored,
         })
     }
@@ -372,6 +378,7 @@ impl Default for Seen {
             offline_edit: AtomicBool::new(false),
             starts_over: AtomicU32::new(0),
             main_thread_calls: AtomicU32::new(0),
+            editor_open: AtomicBool::new(false),
             restored: AtomicU8::new(0),
             track: Mutex::new(None),
             host: Mutex::new(None),
@@ -411,6 +418,8 @@ impl Seen {
             .store(transport.scrubbing(), Ordering::Relaxed);
         self.looping.store(transport.looping(), Ordering::Relaxed);
         self.bypassed.store(block.bypassed(), Ordering::Relaxed);
+        self.editor_open
+            .store(block.editor_open(), Ordering::Relaxed);
         if block.starts_over() {
             self.starts_over.fetch_add(1, Ordering::Relaxed);
         }
@@ -633,9 +642,9 @@ impl Seen {
     /// signed byte, then the key's channels (0 for none), four bytes, then the last
     /// block's steady position (`i64::MIN` for none), then the main and the key layout the processor was made with, a
     /// byte each, as `stored` gives them, then how many calls on the main thread came, four bytes, then the project's
-    /// path and the instance's location in it (`location_text`), as the track's name, then, once a state other than a
-    /// project's was taken back, its kind, as `kind_byte` gives it: a project's is left out, so that a project taken
-    /// back saves the bytes it was. Numbers are little-endian.
+    /// path and the instance's location in it (`location_text`), as the track's name, then whether an editor was open at
+    /// the last block (1) or not (0), then, once a state other than a project's was taken back, its kind, as `kind_byte`
+    /// gives it: a project's is left out, so that a project taken back saves the bytes it was. Numbers are little-endian.
     pub fn record(&self) -> Vec<u8> {
         let mut bytes = vec![
             self.mode.load(Ordering::Relaxed),
@@ -680,6 +689,7 @@ impl Seen {
         let project = self.project().unwrap_or_default();
         write_text(&mut bytes, project.path.as_deref());
         write_text(&mut bytes, Some(&location_text(&project.location)));
+        bytes.push(u8::from(self.editor_open.load(Ordering::Relaxed)));
         if let Some(kind) = self
             .last_restored()
             .filter(|&kind| kind != StateKind::Project)

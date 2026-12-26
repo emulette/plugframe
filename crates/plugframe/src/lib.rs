@@ -44,6 +44,7 @@ pub mod mpe;
 mod note_expressions;
 mod notifier;
 mod on_stack;
+mod open_editors;
 pub mod panics;
 mod param;
 mod parameter;

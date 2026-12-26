@@ -20,8 +20,8 @@ use clack_extensions::gui::{
 use clack_extensions::params::HostParams;
 use clack_plugin::host::HostSharedHandle;
 use clack_plugin::plugin::PluginError;
-use plugframe::wrapper::KeptEditor;
-use plugframe::{HostEdits, OpenEditor, Parameters, ParentWindow, ResizeLimits, TransportRequest};
+use plugframe::wrapper::{KeptEditor, OpenedEditor};
+use plugframe::{HostEdits, Parameters, ParentWindow, ResizeLimits, TransportRequest};
 
 use crate::ClapPlugin;
 use crate::edits::{Edits, Queued};
@@ -45,7 +45,7 @@ pub(crate) struct Gui {
     /// Made as the host first asks about the editor.
     editor: OnceCell<Option<KeptEditor>>,
     /// Shared with the call that has it take its events, within which the host may close it.
-    open: RefCell<Option<Rc<dyn OpenEditor>>>,
+    open: RefCell<Option<Rc<OpenedEditor>>>,
     /// The size the host has, or is asked for, and the scale it gave; shared with the editor's requests.
     sizing: Rc<Sizing>,
 }
@@ -230,7 +230,7 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
         // it, on the main thread, where the host sets the parent.
         let parent = unsafe { ParentWindow::new(parent) };
         let open = editor.open(parent, scale, context).map_err(failed)?;
-        *self.gui.open.borrow_mut() = Some(Rc::from(open));
+        *self.gui.open.borrow_mut() = Some(Rc::new(open));
         Ok(())
     }
 
@@ -335,7 +335,9 @@ mod tests {
     use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
     use clap_sys::ext::gui::{CLAP_EXT_GUI, clap_host_gui};
     use clap_sys::host::clap_host;
-    use plugframe::{Editor, EditorContext, Parameter, Parameters, Plugin, Setup, wrapper};
+    use plugframe::{
+        Editor, EditorContext, OpenEditor, Parameter, Parameters, Plugin, Setup, wrapper,
+    };
 
     use clack_plugin::entry::DefaultPluginFactory;
     use clack_plugin::plugin::PluginMainThread;

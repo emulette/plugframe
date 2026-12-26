@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 #[cfg(any(target_os = "macos", test))]
 use plugframe::Parameters;
-use plugframe::{HostEdits, MousePhase, OpenEditor, ParentWindow, TransportRequest, panics};
+use plugframe::wrapper::OpenedEditor;
+use plugframe::{HostEdits, MousePhase, ParentWindow, TransportRequest, panics};
 
 use super::plugin::{PfEdits, PfPlugin};
 
@@ -57,7 +58,7 @@ const _: () = assert!(
 
 /// An open editor's window, as the glue holds it; the editor stays with the instance.
 pub struct PfEditor {
-    pub(crate) open: Box<dyn OpenEditor>,
+    pub(crate) open: OpenedEditor,
 }
 
 /// Whether the plugin has an editor, which it makes the first time; on the host's main thread.
@@ -120,7 +121,8 @@ pub(super) unsafe extern "C" fn plugframe_editor_open(
         let context = plugin.glued().editor_context(host);
         // SAFETY: the caller passes the host's view, alive until it closes the editor, on the main thread.
         let parent = unsafe { ParentWindow::new(parent) };
-        match plugin.with_editor(|editor| editor.open(parent, None, context)) {
+        match plugin.with_editor(|editor| OpenedEditor::open(&mut **editor, parent, None, context))
+        {
             Some(Ok(open)) => Box::into_raw(Box::new(PfEditor { open })),
             Some(Err(error)) => {
                 log::error!("{error}");
@@ -379,8 +381,8 @@ mod tests {
     use std::cell::RefCell;
 
     use plugframe::{
-        Editor, EditorContext, HostNotifier, Param, Parameter, ParameterEdits, Parameters, Plugin,
-        PluginError, Range, Setup,
+        Editor, EditorContext, HostNotifier, OpenEditor, Param, Parameter, ParameterEdits,
+        Parameters, Plugin, PluginError, Range, Setup,
     };
 
     use super::*;

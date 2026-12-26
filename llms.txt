@@ -106,7 +106,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   draws an equalizer's for a plugin in its EQ category alone, CLAP hosts with the draft `mini-curve-display`, and AU
   hosts, an equalizer's alone.
 - **Editors.** plugframe keeps the editor of `plugframe_ui::editor(size, state, update)` for the instance's life, so its
-  state, size and zoom outlive a window. `update` lays out each frame with egui itself. Edits reach the host through
+  state, size and zoom outlive a window. `update` lays out each frame with egui itself. `Block::editor_open`
+  tells the processor whether one is open, for work only an editor shows. Edits reach the host through
   `frame.context()` or the `widgets`; what a frame asks for besides (a size, a menu, a window) is done once it is drawn.
   Sizes are logical pixels, the layout points at the editor's zoom. egui's own `Ui::hyperlink` and `Context::open_url`
   open `http` and `https` addresses in the user's browser.

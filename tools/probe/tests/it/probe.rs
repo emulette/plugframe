@@ -150,6 +150,8 @@ pub fn a_saved_state_brings_the_parameters_back(format: Format) {
 
 pub fn the_editor_opens_closes_and_opens_again(format: Format) {
     let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let told_open =
+        |plugin: &mut Hosted| seen(&saved(plugin, plughost::StatePurpose::Project)).editor_open;
     plugin
         .chain
         .open_editor_without_focus(0)
@@ -160,10 +162,11 @@ pub fn the_editor_opens_closes_and_opens_again(format: Format) {
             .editor_open(0)
             .expect("plughost opens and closes the plugin's editor")
     );
-    // It draws and takes the host's changes while open.
+    // It draws and takes the host's changes while open, and the processor learns that it is.
     let gain = parameter(GAIN);
     plugin.set(gain.numeric_id(), gain.normalized(-3.0));
     plugin.play(&ramp());
+    assert!(told_open(&mut plugin));
     plugin
         .chain
         .close_editor(0)
@@ -174,6 +177,8 @@ pub fn the_editor_opens_closes_and_opens_again(format: Format) {
             .editor_open(0)
             .expect("plughost opens and closes the plugin's editor")
     );
+    plugin.play(&ramp());
+    assert!(!told_open(&mut plugin));
     // The instance keeps its editor, which opens again in a new window.
     plugin
         .chain
