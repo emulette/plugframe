@@ -77,8 +77,16 @@ silence (`FLOOR_DB`, -96 dBFS): a level at rest does not change, which the edito
 
 ## 3. An editor that draws when its data changed
 
-The editor shows the level as egui's `ProgressBar`, the highest peak in dBFS, a button that clears it, and the
-fall-off's slider. Nothing in it asks egui to draw at a fixed rate. `redraw_when` is asked about sixty times a second
+The editor shows the level as a bar, the highest peak in dBFS, a button that clears it, and the fall-off's slider. The
+bar is `widgets::LevelMeter`, which lets a level fall by itself, for a plugin that only measures a block's peak. This
+one's level falls already, by the audio's time and at the speed the user set, so the bar shows it as it is:
+
+```rust
+let bar = LevelMeter::new("level", level).with_fall(f32::INFINITY);
+ui.add(bar.horizontal().with_size(BAR));
+```
+
+Nothing in it asks egui to draw at a fixed rate. `redraw_when` is asked about sixty times a second
 whether the editor shows something new, and the editor says yes when the worker's values differ from what it drew
 last:
 

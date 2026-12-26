@@ -17,7 +17,10 @@
 //! A read-only parameter's widget shows the value, greyed out, and takes no input.
 //! `presets` is bound to the plugin's factory presets instead. Each parameter's widget is told to the host as the
 //! parameter's control (`Frame::control`).
+//!
+//! Bound to no parameter, `LevelMeter` shows a level it is given.
 
+mod level_meter;
 mod xy_pad;
 
 use egui::{
@@ -29,6 +32,7 @@ use plugframe::{EditorContext, Param, Parameter, Preset};
 use crate::frame::{self, Frame};
 use crate::menu::Item;
 
+pub use level_meter::LevelMeter;
 pub use xy_pad::xy_pad;
 
 /// The least share of a slider that a search for the next value goes on by, so that it ends soon.
