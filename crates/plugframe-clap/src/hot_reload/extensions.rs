@@ -1,4 +1,5 @@
-// Written by gen_extensions.py beside it, from clap-sys; edit that, not this.
+// Written by gen_extensions.py beside it, from clap-sys and the extensions plugframe-clap
+// declares; edit that, not this.
 
 // Every extension has its index named, which mod.rs uses where it needs one.
 #![allow(
@@ -22,8 +23,9 @@ use clap_sys::plugin::clap_plugin;
 use clap_sys::stream::{clap_istream, clap_ostream};
 
 use super::Proxy;
+use crate::gain_reduction::*;
 
-pub(super) const EXTENSION_COUNT: usize = 17;
+pub(super) const EXTENSION_COUNT: usize = 18;
 
 pub(super) const AUDIO_PORTS: usize = 0;
 pub(super) const PARAMS: usize = 1;
@@ -42,6 +44,7 @@ pub(super) const NOTE_PORTS: usize = 13;
 pub(super) const VOICE_INFO: usize = 14;
 pub(super) const TRACK_INFO: usize = 15;
 pub(super) const REMOTE_CONTROLS: usize = 16;
+pub(super) const GAIN_ADJUSTMENT_METERING: usize = 17;
 
 /// The ids of each extension, by its index in an instance's extensions.
 pub(super) const IDS: [&[&std::ffi::CStr]; EXTENSION_COUNT] = [
@@ -68,6 +71,7 @@ pub(super) const IDS: [&[&std::ffi::CStr]; EXTENSION_COUNT] = [
     &[CLAP_EXT_VOICE_INFO],
     &[CLAP_EXT_TRACK_INFO, CLAP_EXT_TRACK_INFO_COMPAT],
     &[CLAP_EXT_REMOTE_CONTROLS, CLAP_EXT_REMOTE_CONTROLS_COMPAT],
+    &[CLAP_EXT_GAIN_ADJUSTMENT_METERING],
 ];
 
 unsafe extern "C" fn audio_ports_count(plugin: *const clap_plugin, is_input: bool) -> u32 {
@@ -1032,6 +1036,25 @@ unsafe extern "C" fn remote_controls_get(
     result
 }
 
+unsafe extern "C" fn gain_adjustment_metering_get(plugin: *const clap_plugin) -> f64 {
+    // SAFETY: the host passes the shell's plugin, alive for the call.
+    let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
+        return 0.0;
+    };
+    let instance = proxy.hold();
+    let extension = instance
+        .extension(17)
+        .cast::<clap_plugin_gain_adjustment_metering>();
+    // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
+    let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.get) else {
+        return 0.0;
+    };
+    // SAFETY: the instance's own function, with its plugin and the host's arguments.
+    let result = unsafe { call(instance.plugin) };
+    drop(instance);
+    result
+}
+
 /// The shell's table of each extension, by its index.
 pub(super) fn table(index: usize) -> *const c_void {
     match index {
@@ -1167,6 +1190,13 @@ pub(super) fn table(index: usize) -> *const c_void {
                 count: Some(remote_controls_count),
                 get: Some(remote_controls_get),
             };
+            (&raw const TABLE).cast()
+        }
+        17 => {
+            static TABLE: clap_plugin_gain_adjustment_metering =
+                clap_plugin_gain_adjustment_metering {
+                    get: Some(gain_adjustment_metering_get),
+                };
             (&raw const TABLE).cast()
         }
         _ => std::ptr::null(),

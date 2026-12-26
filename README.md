@@ -77,8 +77,9 @@ What the formats and hosts leave out:
   out, has no host bypass there: Pro Tools offers none, and a session or the editor leaves it off.
 - Audio Unit: an instrument that takes a key input takes it on its only input element.
 - Notes: only VST3 and CLAP tell whether the user plays a note live (`Event::live`).
-- Meters: a plugin's gain reduction (`Plugin::GAIN_REDUCTION_METER`) shows in Pro Tools and in the VST3 hosts that read
-  PreSonus' `IGainReductionInfo`, and its other meters (`Plugin::METERS`) in Pro Tools alone.
+- Meters: a plugin's gain reduction (`Plugin::GAIN_REDUCTION_METER`) shows in Pro Tools, in the VST3 hosts that read
+  PreSonus' `IGainReductionInfo` and in the CLAP hosts that read the draft `gain-adjustment-metering`; no AU host shows
+  it, and Pro Tools alone shows the plugin's other meters (`Plugin::METERS`).
 - Transport and track: no format tells a plugin whether its track is armed to record or monitors its input, or that the
   host plays at half speed. VST3 and Audio Unit do not tell that the host scrubs. AAX tells the track's name but no
   identifier, place or slot (`Track`); only VST3 tells those, and an AU host tells the name alone. Each format tells the
@@ -220,7 +221,7 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   inside a block takes effect where it happens. A low-latency switch that VST3 hosts find, as Cubase does to record, and
   pages of remote controls that CLAP hosts map their controllers' knobs to.
 - **Gain reduction.** A compressor or a limiter shows how far it lowers the gain in the host's own meter, in Pro Tools
-  and in the VST3 hosts that read it, as REAPER.
+  and in the VST3 and CLAP hosts that read it, as REAPER.
 - **Bypass, latency and tail.** Every plugin gets a host bypass that stays in time with its latency, its automation too,
   and every format hears about its latency and tail. AudioSuite's render reads each clip ahead by the latency, and goes
   on for the tail where the plugin renders without handles. A plugin whose own state changes its latency, its tail or

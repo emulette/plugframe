@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Writes extensions.rs beside it: the hot reload shell's CLAP extension tables, from clap-sys's plugin extensions.
+"""Writes extensions.rs beside it: the hot reload shell's CLAP extension tables, from clap-sys's plugin extensions and
+from the modules of plugframe-clap that declare the ones it has not.
 
 Each function of an extension the shell forwards becomes one that takes the shell's plugin, holds its instance for the
 call and calls the instance's own. Those in HOOKED then tell mod.rs what the host asked, so that a swap can tell the new
 instance the same; those in OWN are mod.rs's alone.
+
+To add an extension, add its line to EXTENSIONS. One clap-sys has not is declared by hand, its id and its table
+`clap_plugin_<name>` as clap-sys declares its own, in a module that DECLARED names.
 
 Usage: gen_extensions.py <clap-sys src folder>, then `cargo fmt`
 """
@@ -12,7 +16,7 @@ import pathlib
 import re
 import sys
 
-# (module, the ids the extension is known by)
+# (the extension's name, which is its clap-sys module's, and the ids it is known by)
 EXTENSIONS = [
     ("audio_ports", ["CLAP_EXT_AUDIO_PORTS"]),
     ("params", ["CLAP_EXT_PARAMS"]),
@@ -33,7 +37,11 @@ EXTENSIONS = [
     ("voice_info", ["CLAP_EXT_VOICE_INFO"]),
     ("track_info", ["CLAP_EXT_TRACK_INFO", "CLAP_EXT_TRACK_INFO_COMPAT"]),
     ("remote_controls", ["CLAP_EXT_REMOTE_CONTROLS", "CLAP_EXT_REMOTE_CONTROLS_COMPAT"]),
+    ("gain_adjustment_metering", ["CLAP_EXT_GAIN_ADJUSTMENT_METERING"]),
 ]
+
+# The extensions declared by hand, and the module of plugframe-clap that declares each.
+DECLARED = {"gain_adjustment_metering": "gain_reduction"}
 
 # Functions whose result mod.rs is told, with the host's arguments, after the call.
 HOOKED = {
@@ -46,15 +54,15 @@ HOOKED = {
 # Functions mod.rs implements itself.
 OWN = {("params", "flush")}
 
-DEFAULTS = {"bool": "false", "u32": "0", "()": "()"}
+DEFAULTS = {"bool": "false", "u32": "0", "f64": "0.0", "()": "()"}
 
 
 def fields(source, struct):
-    block = re.search(r"pub struct " + struct + r" \{(.*?)\n\}", source, re.S)
+    block = re.search(r"pub(?:\(crate\))? struct " + struct + r" \{(.*?)\n\}", source, re.S)
     if not block:
         raise SystemExit(f"no {struct}")
     body = " ".join(block.group(1).split())
-    for m in re.finditer(r"pub (\w+): Option<\s*unsafe extern \"C\" fn\((.*?)\)(?:\s*->\s*([\w:]+))?\s*,?\s*>", body):
+    for m in re.finditer(r"pub(?:\(crate\))? (\w+): Option<\s*unsafe extern \"C\" fn\((.*?)\)(?:\s*->\s*([\w:]+))?\s*,?\s*>", body):
         name, params, ret = m.group(1), m.group(2), m.group(3) or "()"
         params = [p.strip() for p in params.split(",") if p.strip()]
         yield name, params[1:], ret
@@ -62,8 +70,10 @@ def fields(source, struct):
 
 def main():
     src = pathlib.Path(sys.argv[1])
+    here = pathlib.Path(__file__).parent
     lines = [
-        "// Written by gen_extensions.py beside it, from clap-sys; edit that, not this.",
+        "// Written by gen_extensions.py beside it, from clap-sys and the extensions plugframe-clap",
+        "// declares; edit that, not this.",
         "",
         "// Every extension has its index named, which mod.rs uses where it needs one.",
         "#![allow(unused_imports, dead_code, clippy::all, reason = \"written for every extension alike, used or not\")]",
@@ -71,13 +81,14 @@ def main():
         "use std::ffi::{c_char, c_void};",
         "",
         "use clap_sys::events::{clap_input_events, clap_output_events};",
-        "use clap_sys::ext::{" + ", ".join(m + "::*" for m, _ in EXTENSIONS) + "};",
+        "use clap_sys::ext::{" + ", ".join(m + "::*" for m, _ in EXTENSIONS if m not in DECLARED) + "};",
         "use clap_sys::factory::preset_discovery::clap_preset_discovery_location_kind;",
         "use clap_sys::id::clap_id;",
         "use clap_sys::plugin::clap_plugin;",
         "use clap_sys::stream::{clap_istream, clap_ostream};",
         "",
         "use super::Proxy;",
+        *(f"use crate::{module}::*;" for module in dict.fromkeys(DECLARED.values())),
         "",
         f"pub(super) const EXTENSION_COUNT: usize = {len(EXTENSIONS)};",
         "",
@@ -95,7 +106,9 @@ def main():
     tables = []
     for index, (module, _) in enumerate(EXTENSIONS):
         struct = f"clap_plugin_{module}"
-        source = (src / "ext" / f"{module}.rs").read_text()
+        declared = DECLARED.get(module)
+        path = here.parent / f"{declared}.rs" if declared else src / "ext" / f"{module}.rs"
+        source = path.read_text()
         entries = []
         for name, params, ret in fields(source, struct):
             fn = f"{module}_{name}"
@@ -142,7 +155,7 @@ def main():
         lines.append("            (&raw const TABLE).cast()")
         lines.append("        }")
     lines += ["        _ => std::ptr::null(),", "    }", "}", ""]
-    out = pathlib.Path(__file__).with_name("extensions.rs")
+    out = here / "extensions.rs"
     out.write_text("\n".join(lines))
     print(f"{len(EXTENSIONS)} extensions -> {out}")
 

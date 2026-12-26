@@ -21,6 +21,7 @@ Hosts get:
 - the audio ports, the parameters in a module for each group, and the host bypass
 - the factory presets through preset discovery
 - the state, latency, tail, render mode and the editor
+- the gain reduction, for a plugin with `Plugin::GAIN_REDUCTION_METER` (the draft `gain-adjustment-metering`)
 
 `cargo plugframe bundle` builds the `.clap`.
 

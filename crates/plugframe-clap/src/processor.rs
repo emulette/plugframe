@@ -103,12 +103,14 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
 
     fn deactivate(self, _main_thread: &MainThread<'a, P>) {
         self.shared.active.store(false, Ordering::Release);
+        self.shared.reduction.clear();
     }
 
     /// The processor starts over, holding no note.
     fn reset(&mut self) {
         self.active.reset();
         self.held.clear();
+        self.shared.reduction.clear();
         if let Some(packets) = &mut self.packets {
             packets.clear();
         }
@@ -119,6 +121,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
     fn stop_processing(&mut self) {
         self.active.reset();
         self.held.clear();
+        self.shared.reduction.clear();
         if let Some(packets) = &mut self.packets {
             packets.clear();
         }
@@ -341,6 +344,9 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
                 transport,
                 self.shared.mode(),
             );
+        }
+        if P::GAIN_REDUCTION_METER && frames > 0 {
+            self.shared.reduction.set(self.active.gain_reduction());
         }
         if P::MIDI_OUTPUT {
             notes::send(

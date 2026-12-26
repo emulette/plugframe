@@ -10,6 +10,9 @@
 //! already released as well. A choke of a single key or note id is its note off alone, as plugframe has no message that
 //! silences one key.
 //!
+//! A plugin with a gain reduction meter (`Plugin::GAIN_REDUCTION_METER`) offers CLAP's draft
+//! `gain-adjustment-metering`, which gives the most of the last block, not its last sample's.
+//!
 //! Export a plugin from its `cdylib` crate with `plugframe_clap::export!(MyPlugin);`, its type implementing
 //! [`ClapPlugin`].
 
@@ -23,6 +26,7 @@ use std::ffi::CStr;
 mod audit;
 mod edits;
 mod errors;
+mod gain_reduction;
 mod gui;
 #[doc(hidden)]
 pub mod hot_reload;

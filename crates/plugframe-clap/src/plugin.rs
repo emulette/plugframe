@@ -37,6 +37,7 @@ use plugframe::{Host, Layout, Notice, ProcessMode, logging, panics};
 
 use crate::ClapPlugin;
 use crate::edits::{Edits, Queued};
+use crate::gain_reduction::{LastReduction, PluginGainAdjustmentMetering};
 use crate::gui::Gui;
 use crate::notices::Waking;
 use crate::ports;
@@ -82,6 +83,9 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
             .register::<PluginSwapActivation>();
         if !P::REMOTE_CONTROLS.is_empty() {
             builder.register::<PluginRemoteControls>();
+        }
+        if P::GAIN_REDUCTION_METER {
+            builder.register::<PluginGainAdjustmentMetering>();
         }
     }
 }
@@ -147,6 +151,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             swap_activation: AtomicBool::new(false),
             key: KeyPort::default(),
             aux: AuxPorts::default(),
+            reduction: LastReduction::default(),
             edits,
         })
     }
@@ -198,6 +203,8 @@ pub struct Shared<'a, P: ClapPlugin> {
     pub(crate) key: KeyPort,
     /// The auxiliary ports, for a plugin with them.
     pub(crate) aux: AuxPorts,
+    /// The gain reduction the host reads, for a plugin with `GAIN_REDUCTION_METER`.
+    pub(crate) reduction: LastReduction,
     /// The editor's edits on their way to the host.
     pub(crate) edits: Arc<Edits>,
 }

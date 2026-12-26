@@ -330,7 +330,7 @@ pub(crate) const BARE_HOST: clap_host = clap_host {
 };
 
 /// A host that offers no extension.
-static HOST: clap_host = clap_host {
+pub(crate) static HOST: clap_host = clap_host {
     request_restart: Some(request),
     request_process: Some(request),
     request_callback: Some(request),
