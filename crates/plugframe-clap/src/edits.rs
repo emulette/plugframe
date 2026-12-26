@@ -8,6 +8,7 @@ use std::rc::Weak;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use clack_extensions::gui::HostGui;
 use clack_extensions::params::HostParams;
 use clack_plugin::events::Pckn;
 use clack_plugin::events::event_types::{
@@ -101,6 +102,9 @@ pub(crate) struct Outside {
     pub(crate) edits: Arc<Edits>,
     pub(crate) params: Option<HostParams>,
     pub(crate) transport: Option<HostTransportControl>,
+    pub(crate) gui: Option<HostGui>,
+    /// Whether the plugin has an editor, asked while `lives` does.
+    pub(crate) has_editor: Box<dyn Fn() -> bool>,
     /// Reached only while `lives` does.
     pub(crate) host: HostSharedHandle<'static>,
 }
@@ -145,6 +149,13 @@ impl HostEdits for Outside {
             && self
                 .transport
                 .is_some_and(|transport| transport.request(&self.host, request))
+    }
+
+    fn open_editor(&self) -> bool {
+        self.lives.strong_count() > 0
+            && self
+                .gui
+                .is_some_and(|gui| (self.has_editor)() && gui.request_show(&self.host).is_ok())
     }
 }
 

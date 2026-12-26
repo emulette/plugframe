@@ -9,6 +9,7 @@ use std::sync::{Arc, Weak};
 
 use crate::bypass::ResetRequest;
 use crate::edits;
+use crate::layout::AuxDirection;
 use crate::open_editors::{CountedEditor, OpenEditors};
 use crate::param::{Param, Value};
 use crate::parameter::Parameter;
@@ -64,6 +65,20 @@ pub trait HostEdits {
     fn request_render(&self) {}
     /// Asks the host to start or stop playing; whether it took the request. No host takes one by default.
     fn request_transport(&self, _request: TransportRequest) -> bool {
+        false
+    }
+    /// Asks the host to show the plugin's editor; whether the host says it did or will. No host does by default.
+    fn open_editor(&self) -> bool {
+        false
+    }
+    /// Asks the host to turn the plugin's key input on or off; whether it took the request. For a plugin with one. No
+    /// host takes one by default.
+    fn activate_sidechain(&self, _on: bool) -> bool {
+        false
+    }
+    /// Asks the host to turn the auxiliary bus at `index` among the plugin's of `direction` on or off; whether it took
+    /// the request. For a bus the plugin has. No host takes one by default.
+    fn activate_aux(&self, _direction: AuxDirection, _index: usize, _on: bool) -> bool {
         false
     }
     /// Asks the host to open its menu of the parameter at `index`, `x` and `y` logical pixels from the editor's top left
@@ -124,6 +139,17 @@ impl HostEdits for NoHost {
     }
 }
 
+/// The buses a plugin has besides the main ones, which its host may turn on and off.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct OptionalBuses {
+    /// Whether it has a key input.
+    pub(crate) sidechain: bool,
+    /// How many auxiliary inputs.
+    pub(crate) aux_inputs: usize,
+    /// How many auxiliary outputs.
+    pub(crate) aux_outputs: usize,
+}
+
 /// What an open editor reads and changes the instance through: its parameters, the host, and the processing the host
 /// set up.
 #[derive(Clone)]
@@ -142,6 +168,8 @@ pub struct EditorContext {
     requests_transport: bool,
     /// The count of the instance's open editors; one of its own for a context made without an instance.
     open_editors: OpenEditors,
+    /// The buses it may ask the host to turn on and off; none for a context made without an instance.
+    buses: OptionalBuses,
     /// How many `together` the context and its clones are in, of which the host is told the outermost.
     together: Rc<Cell<u32>>,
 }
@@ -173,6 +201,7 @@ impl EditorContext {
             plugin: None,
             requests_transport: false,
             open_editors: OpenEditors::default(),
+            buses: OptionalBuses::default(),
             together: Rc::default(),
         }
     }
@@ -204,6 +233,12 @@ impl EditorContext {
     /// Counts an editor opened with the context among the instance's, until what this returns is dropped.
     pub(crate) fn count_open(&self) -> CountedEditor {
         self.open_editors.count()
+    }
+
+    /// The context of a plugin with `buses` besides the main ones.
+    pub(crate) fn with_buses(mut self, buses: OptionalBuses) -> Self {
+        self.buses = buses;
+        self
     }
 
     /// The context of an instance's editor, telling its `ParameterEdits` of the editor's gestures through `edits`, and
@@ -509,6 +544,33 @@ impl EditorContext {
     /// main thread, as every call here; outside the editor, through the context `Plugin::on_main_thread` gets.
     pub fn request_transport(&self, request: TransportRequest) -> bool {
         self.requests_transport && self.host.request_transport(request)
+    }
+
+    /// Asks the host to show the plugin's editor, as when it has something to tell the user while it is closed; whether
+    /// the host says it did or will. VST3 (`requestOpenEditor`) and CLAP hosts (`request_show`) may; AU and AAX hosts
+    /// have no such call. Useful from `Plugin::on_main_thread`; with the editor open it may bring its window to the
+    /// front.
+    pub fn request_open_editor(&self) -> bool {
+        self.host.open_editor()
+    }
+
+    /// Asks the host to turn the plugin's key input (`Plugin::SIDECHAIN`) on or off, as an editor's own key switch
+    /// does, so that the user need not look for the host's; whether the host took the request. VST3 hosts may
+    /// (`IComponentHandlerBusActivation`); in the others the user turns it on. The processor learns of it as of the
+    /// user's own (`Block::key`). False for a plugin without a key input, and for a context made with `new`.
+    pub fn request_sidechain(&self, on: bool) -> bool {
+        self.buses.sidechain && self.host.activate_sidechain(on)
+    }
+
+    /// Asks the host to turn the auxiliary bus at `index` in `Plugin::AUX_INPUTS` or `Plugin::AUX_OUTPUTS`, as
+    /// `direction` says, on or off; whether the host took the request, as `request_sidechain` has it of the key input.
+    /// The processor learns of it as `Block::aux_input` and `Block::aux_output` say. False without the bus.
+    pub fn request_aux(&self, direction: AuxDirection, index: usize, on: bool) -> bool {
+        let count = match direction {
+            AuxDirection::Input => self.buses.aux_inputs,
+            AuxDirection::Output => self.buses.aux_outputs,
+        };
+        index < count && self.host.activate_aux(direction, index, on)
     }
 
     /// Asks the host to open its menu of the parameter at `index`, an index or a `Param`, as for its automation and its

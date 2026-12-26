@@ -33,11 +33,12 @@ use vst3::Steinberg::Vst::RestartFlags_::{
 };
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_, BusTypes_, IAudioProcessor, IComponent,
-    IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
-    IComponentTrait, IEditController, IHostApplication, IHostApplicationTrait, IMidiMapping,
-    INoteExpressionController, INoteExpressionPhysicalUIMapping, IParameterFunctionName,
-    IProcessContextRequirements, IRemapParamID, IUnitInfo, IoMode, IoModes_, MediaType,
-    MediaTypes_, RoutingInfo, SpeakerArrangement, String128,
+    IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerBusActivation,
+    IComponentHandlerBusActivationTrait, IComponentHandlerTrait, IComponentTrait, IEditController,
+    IHostApplication, IHostApplicationTrait, IMidiMapping, INoteExpressionController,
+    INoteExpressionPhysicalUIMapping, IParameterFunctionName, IProcessContextRequirements,
+    IRemapParamID, IUnitInfo, IoMode, IoModes_, MediaType, MediaTypes_, RoutingInfo,
+    SpeakerArrangement, String128, ViewType,
 };
 use vst3::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, kInternalError, kInvalidArgument,
@@ -575,6 +576,49 @@ impl<P: Vst3Plugin> Shared<P> {
         }
     }
 
+    /// On the host's UI thread: asks the host's handler to show the editor; whether it says it did or will. It may ask
+    /// for the view within the call.
+    pub(crate) fn open_editor(&self) -> bool {
+        self.handler_2()
+            // SAFETY: as in `begin_edit`; the name is a constant of the SDK's.
+            .is_some_and(|handler| unsafe {
+                handler.requestOpenEditor(ViewType::kEditor) == kResultOk
+            })
+    }
+
+    /// On the host's UI thread: asks the host's handler to turn the plugin's key input on or off; whether it took the
+    /// request.
+    pub(crate) fn activate_sidechain(&self, on: bool) -> bool {
+        self.activate_bus(
+            BusDirections_::kInput as BusDirection,
+            Component::<P>::key_bus(),
+            on,
+        )
+    }
+
+    /// On the host's UI thread: asks the host's handler to turn the auxiliary bus at `index` among the plugin's of
+    /// `direction` on or off; whether it took the request.
+    pub(crate) fn activate_aux(&self, direction: AuxDirection, index: usize, on: bool) -> bool {
+        let dir = match direction {
+            AuxDirection::Input => BusDirections_::kInput,
+            AuxDirection::Output => BusDirections_::kOutput,
+        } as BusDirection;
+        i32::try_from(index)
+            .is_ok_and(|index| self.activate_bus(dir, Component::<P>::first_aux(dir) + index, on))
+    }
+
+    /// Asks the host's handler to turn the audio bus `index` of `dir` on or off; whether it took the request, which it
+    /// may answer with `activateBus` within the call.
+    fn activate_bus(&self, dir: BusDirection, index: i32, on: bool) -> bool {
+        self.handler()
+            .and_then(|handler| handler.cast::<IComponentHandlerBusActivation>())
+            // SAFETY: as in `begin_edit`.
+            .is_some_and(|handler| unsafe {
+                let audio = MediaTypes_::kAudio as MediaType;
+                handler.requestBusActivation(audio, dir, index, TBool::from(on)) == kResultOk
+            })
+    }
+
     /// The host's handler, if it gave one that has the second interface.
     fn handler_2(&self) -> Option<ComPtr<IComponentHandler2>> {
         self.handler()?.cast()
@@ -631,6 +675,22 @@ impl<P: Vst3Plugin> HostEdits for HandlerEdits<P> {
         self.0
             .upgrade()
             .is_some_and(|shared| shared.request_transport(request))
+    }
+
+    fn open_editor(&self) -> bool {
+        self.0.upgrade().is_some_and(|shared| shared.open_editor())
+    }
+
+    fn activate_sidechain(&self, on: bool) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|shared| shared.activate_sidechain(on))
+    }
+
+    fn activate_aux(&self, direction: AuxDirection, index: usize, on: bool) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|shared| shared.activate_aux(direction, index, on))
     }
 }
 

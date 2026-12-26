@@ -60,6 +60,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `cargo-plugframe`: `passes-audio = true` under `[package.metadata.plugframe.aax]` says the plugin's output is always its input, as a meter's, and has Pro Tools route the audio past it.
 - `cargo-plugframe`: `show-in-menus = false` under `[package.metadata.plugframe.aax]` leaves a version kept for old sessions alone out of Pro Tools' menus.
 - `EditorContext::together` makes edits of several parameters at one time, as an XY pad's two values, which a VST3 host may undo as one; `HostEdits::start_group` and `finish_group` tell a host.
+- `EditorContext::request_open_editor` asks the host to show the plugin's editor, as from `Plugin::on_main_thread` while it is closed, which VST3 and CLAP hosts may do, and `EditorContext::request_sidechain` and `request_aux` ask it to turn the key input or an auxiliary bus on or off, which VST3 hosts may do.
 
 ### Changed
 

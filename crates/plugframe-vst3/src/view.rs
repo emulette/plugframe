@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use plugframe::wrapper::{KeptEditor, OpenedEditor};
-use plugframe::{HostEdits, ParentWindow, Preset, TransportRequest, panics};
+use plugframe::{AuxDirection, HostEdits, ParentWindow, Preset, TransportRequest, panics};
 #[cfg(not(target_os = "macos"))]
 use vst3::Steinberg::IPlugViewContentScaleSupport;
 #[cfg(not(target_os = "macos"))]
@@ -485,6 +485,18 @@ impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
         self.shared.request_transport(request)
     }
 
+    fn open_editor(&self) -> bool {
+        self.shared.open_editor()
+    }
+
+    fn activate_sidechain(&self, on: bool) -> bool {
+        self.shared.activate_sidechain(on)
+    }
+
+    fn activate_aux(&self, direction: AuxDirection, index: usize, on: bool) -> bool {
+        self.shared.activate_aux(direction, index, on)
+    }
+
     #[cfg(target_os = "linux")]
     fn event_wake(&self) -> Option<Box<dyn Fn() + Send + Sync>> {
         let asking = Arc::clone(&self.asking);
@@ -519,15 +531,19 @@ impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use std::sync::atomic::Ordering;
+    use std::sync::{Mutex, OnceLock};
 
     use plugframe::{
-        Editor, EditorContext, OpenEditor, Parameter, Parameters, Plugin, PluginError, Range, Setup,
+        AuxBus, Editor, EditorContext, HostNotifier, Layout, OpenEditor, Parameter, Parameters,
+        Plugin, PluginError, Range, Setup,
     };
 
     use vst3::Steinberg::Vst::{
-        IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait,
-        IContextMenu, IContextMenuItem, IContextMenuTarget, ParamValue,
+        BusDirection, IComponentHandler, IComponentHandler2, IComponentHandler2Trait,
+        IComponentHandlerBusActivation, IComponentHandlerBusActivationTrait,
+        IComponentHandlerTrait, IComponentTrait, IContextMenu, IContextMenuItem,
+        IContextMenuTarget, IEditControllerTrait, MediaType, ParamValue, ViewType,
     };
     use vst3::Steinberg::int32;
 
@@ -544,8 +560,8 @@ mod tests {
     ];
 
     /// A plugin whose editor has the control of its second parameter from 100 logical pixels to the right on, that of a
-    /// parameter it does not have from 200 on, and none before.
-    struct Controlled;
+    /// parameter it does not have from 200 on, and none before. Its call on the main thread keeps the context.
+    struct Controlled(OnceLock<HostNotifier>);
 
     impl Plugin for Controlled {
         const NAME: &'static str = "Controlled";
@@ -553,10 +569,21 @@ mod tests {
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &LIST;
         const REQUESTS_TRANSPORT: bool = true;
+        const SIDECHAIN: bool = true;
+        const AUX_INPUTS: &'static [AuxBus] = &[AuxBus::new("Return", Layout::Stereo)];
+        const AUX_OUTPUTS: &'static [AuxBus] = &[AuxBus::new("Send", Layout::Stereo)];
         type Processor = Passing;
 
         fn new() -> Self {
-            Controlled
+            Controlled(OnceLock::new())
+        }
+
+        fn set_host_notifier(&self, notifier: HostNotifier) {
+            let _ = self.0.set(notifier);
+        }
+
+        fn on_main_thread(&self, context: &EditorContext) {
+            CONTEXT.set(Some(context.clone()));
         }
 
         fn processor(
@@ -578,7 +605,7 @@ mod tests {
     }
 
     thread_local! {
-        /// The context the editor opened with.
+        /// The context the editor opened with, or the plugin's call on the main thread gave.
         static CONTEXT: RefCell<Option<EditorContext>> = const { RefCell::new(None) };
         /// How often the editor took its events.
         static TOOK_EVENTS: Cell<usize> = const { Cell::new(0) };
@@ -973,6 +1000,127 @@ mod tests {
         unsafe fn finishGroupEdit(&self) -> tresult {
             self.note("finish")
         }
+    }
+
+    /// A host's component handler that does what it is asked at once, within the call: it turns the component's bus on
+    /// or off, and opens its editor in a view, or shows the one open.
+    struct Answering {
+        component: *const Component<Controlled>,
+        view: Rc<RefCell<Option<ComPtr<IPlugView>>>>,
+    }
+
+    impl Class for Answering {
+        type Interfaces = (
+            IComponentHandler,
+            IComponentHandler2,
+            IComponentHandlerBusActivation,
+        );
+    }
+
+    impl IComponentHandlerTrait for Answering {
+        unsafe fn beginEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn performEdit(&self, _id: ParamID, _value: ParamValue) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn endEdit(&self, _id: ParamID) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn restartComponent(&self, _flags: int32) -> tresult {
+            kResultOk
+        }
+    }
+
+    impl IComponentHandler2Trait for Answering {
+        unsafe fn setDirty(&self, _state: TBool) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn requestOpenEditor(&self, name: FIDString) -> tresult {
+            if self.view.borrow().is_some() {
+                return kResultOk;
+            }
+            // SAFETY: the test keeps the component alive while its handler is called; `createView` gives a reference,
+            // which this takes, and the editor ignores its parent, which only needs to be a pointer.
+            unsafe {
+                assert_eq!(CStr::from_ptr(name), CStr::from_ptr(ViewType::kEditor));
+                let view = ComPtr::from_raw((*self.component).createView(name))
+                    .expect("the plugin has an editor");
+                let attached = view.attached(NonNull::<c_void>::dangling().as_ptr(), PLATFORM_TYPE);
+                *self.view.borrow_mut() = Some(view);
+                attached
+            }
+        }
+
+        unsafe fn startGroupEdit(&self) -> tresult {
+            kResultOk
+        }
+
+        unsafe fn finishGroupEdit(&self) -> tresult {
+            kResultOk
+        }
+    }
+
+    impl IComponentHandlerBusActivationTrait for Answering {
+        unsafe fn requestBusActivation(
+            &self,
+            media_type: MediaType,
+            dir: BusDirection,
+            index: int32,
+            state: TBool,
+        ) -> tresult {
+            // SAFETY: as above.
+            unsafe { (*self.component).activateBus(media_type, dir, index, state) }
+        }
+    }
+
+    #[test]
+    fn a_host_may_turn_a_bus_on_and_open_the_editor_within_the_request() {
+        let component = Component::<Controlled>::new();
+        let shared = &component.shared;
+        let without = ComWrapper::new(Menus(Opened::default()))
+            .to_com_ptr::<IComponentHandler>()
+            .expect("the class implements the interface it is cast to");
+        shared.set_handler(Some(Handler(without)));
+        let notifier = shared.instance.plugin.0.get();
+        notifier
+            .expect("the plugin is given its notifier as it is made")
+            .call_on_main_thread();
+        shared.tell_notices();
+        let outside = CONTEXT.take().expect("the plugin is called with a context");
+        assert!(!outside.request_sidechain(true));
+        assert!(!outside.request_aux(AuxDirection::Output, 0, true));
+        assert!(!outside.request_open_editor());
+
+        let view = Rc::new(RefCell::new(None));
+        let handler = ComWrapper::new(Answering {
+            component: &component,
+            view: Rc::clone(&view),
+        })
+        .to_com_ptr::<IComponentHandler>()
+        .expect("the class implements the interface it is cast to");
+        shared.set_handler(Some(Handler(handler)));
+        let turns_each = |context: &EditorContext, on: bool| {
+            assert!(context.request_sidechain(on));
+            assert!(context.request_aux(AuxDirection::Input, 0, on));
+            assert!(context.request_aux(AuxDirection::Output, 0, on));
+            let aux = &component.aux;
+            let buses = [&component.key.active, &aux.inputs[0], &aux.outputs[0]];
+            assert_eq!(buses.map(|bus| bus.load(Ordering::Relaxed)), [on; 3]);
+            assert!(context.request_open_editor());
+        };
+        turns_each(&outside, true);
+        let editor = CONTEXT.take().expect("the editor opened with its context");
+        turns_each(&editor, false);
+        let view: Option<ComPtr<IPlugView>> = view.take();
+        // SAFETY: the view is alive.
+        let removed = unsafe { view.expect("the host opened the editor").removed() };
+        assert_eq!(removed, kResultOk);
+        shared.set_handler(None);
     }
 
     #[test]

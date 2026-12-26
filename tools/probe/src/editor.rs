@@ -5,15 +5,16 @@
 //! Its layout is in points, and its zoom follows its size: dragged larger, it draws larger, and its sizes are presets
 //! of the zoom, fitted to the screen. It opens at the zoom the plugin keeps, an About window beside it, a panel over
 //! itself that takes Esc, and a menu of its own in popups outside itself; it shows whether the host refused the
-//! size it last asked for, gave it another, or the user dragged it. While Move Gain is on, it moves the gain itself.
-//! Its first row is a Name field, typed in with the system's input methods, whose text goes to the log; the system's
-//! Hangul font shows a Korean name.
+//! size it last asked for, gave it another, or the user dragged it, and whether the host took its last request to turn
+//! the key input or Send on or off. While Move Gain is on, it moves the gain itself. Its first row is a Name field,
+//! typed in with the system's input methods, whose text goes to the log; the system's Hangul font shows a Korean name.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use plugframe::{
-    FeetFrames, FrameRate, HostNotifier, Layout, Notice, Timecode, Transport, TransportRequest,
+    AuxDirection, FeetFrames, FrameRate, HostNotifier, Layout, Notice, Timecode, Transport,
+    TransportRequest,
 };
 use plugframe_ui::egui::{self, KeyboardShortcut, Modifiers, Ui, Vec2, vec2};
 use plugframe_ui::{EguiEditor, Frame, widgets};
@@ -22,7 +23,7 @@ use crate::analysis::LastPeak;
 use crate::popup_menu::{self, Menu};
 use crate::seen::{Seen, location_text};
 use crate::{
-    BYPASS, GAIN, KEY, LOOKAHEAD, MARK, MOVE_GAIN, OFFLINE_FAIL, OFFLINE_WAIT, PRESETS, SOLO,
+    BYPASS, GAIN, KEY, LOOKAHEAD, MARK, MOVE_GAIN, OFFLINE_FAIL, OFFLINE_WAIT, PRESETS, SEND, SOLO,
 };
 
 /// The editor's base size in points, its size at 100%.
@@ -80,6 +81,10 @@ pub struct Shown {
     text: String,
     /// The Name field's text.
     name: String,
+    /// Whether the key input and Send are on, as the host last took a request to turn each, and what came of the last.
+    key_on: bool,
+    send_on: bool,
+    asked: String,
     /// The editor's own edit of the gain is under way.
     moving: bool,
     /// The menu in popups.
@@ -149,6 +154,9 @@ fn shown(
         keys: Vec::new(),
         text: String::new(),
         name,
+        key_on: false,
+        send_on: false,
+        asked: "nothing yet".to_owned(),
         moving: false,
         menu: Menu::default(),
     }
@@ -283,6 +291,7 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
             widgets::toggle(ui, frame, OFFLINE_WAIT);
             widgets::toggle(ui, frame, OFFLINE_FAIL);
         });
+        ui.horizontal(|ui| asks(ui, shown, frame));
         shown.drawn = report(shown);
         let (analysed, host) = shown.drawn.split_at(1);
         ui.label(&analysed[0]);
@@ -300,6 +309,32 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
     if shown.panel {
         panel(ui, shown);
     }
+}
+
+/// The buttons that ask the host to turn the key input and Send on, or off again, and what came of the last request.
+fn asks(ui: &mut Ui, shown: &mut Shown, frame: &Frame<'_, Shown>) {
+    let context = frame.context();
+    let (key_on, send_on) = (!shown.key_on, !shown.send_on);
+    let mut asked = None;
+    if ui.selectable_label(shown.key_on, "Key").clicked() {
+        let taken = context.request_sidechain(key_on);
+        shown.key_on ^= taken;
+        asked = Some(("Key", key_on, taken));
+    }
+    if ui.selectable_label(shown.send_on, "Send").clicked() {
+        let taken = context.request_aux(AuxDirection::Output, SEND, send_on);
+        shown.send_on ^= taken;
+        asked = Some(("Send", send_on, taken));
+    }
+    if let Some((bus, on, taken)) = asked {
+        shown.asked = format!(
+            "{bus} {}, {}",
+            if on { "on" } else { "off" },
+            if taken { "taken" } else { "not taken" }
+        );
+        log::info!("asked of the host: {}", shown.asked);
+    }
+    ui.label(format!("Asked of the host: {}", shown.asked));
 }
 
 /// While Move Gain is on, the editor's own edit of the gain: from -12 dB to 0 dB over `MOVE_SECONDS`, each

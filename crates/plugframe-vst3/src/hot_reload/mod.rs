@@ -805,6 +805,7 @@ impl Class for Handler {
         IComponentHandler,
         IComponentHandler2,
         IComponentHandler3,
+        IComponentHandlerBusActivation,
         ITransportControl,
     );
 }
@@ -919,6 +920,23 @@ impl IComponentHandler3Trait for Handler {
         view.map_or(ptr::null_mut(), |view| unsafe {
             host.createContextMenu(view, paramID)
         })
+    }
+}
+
+impl IComponentHandlerBusActivationTrait for Handler {
+    unsafe fn requestBusActivation(
+        &self,
+        r#type: MediaType,
+        dir: BusDirection,
+        index: int32,
+        state: TBool,
+    ) -> tresult {
+        // SAFETY: the host's handler, with the instance's arguments, on the main thread.
+        self.host()
+            .and_then(|host| host.cast::<IComponentHandlerBusActivation>())
+            .map_or(kNotImplemented, |host| unsafe {
+                host.requestBusActivation(r#type, dir, index, state)
+            })
     }
 }
 

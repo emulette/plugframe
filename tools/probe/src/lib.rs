@@ -23,19 +23,20 @@
 //! Curve Off, the switch of the equalizer the curve stands for, makes the curve flat and changes nothing of the sound.
 //! Hiss adds a noise of the probe's own, whose floor it tells the host. Phase, whose ends lie next to each other, Mark,
 //! hidden, which the editor alone sets, Snap, on every 1.5 dB, and Depth, whose control runs from its most to its
-//! least, change nothing of the sound. Its stereo Send, an auxiliary output, carries its stereo Return, an auxiliary
-//! input, where the host gives one, and the main input otherwise, a mono input on both channels, each delayed by the
-//! lookahead and not changed by the gain. Its mono Gain CV, another, carries the gain as a control voltage, or how far
-//! it lowers the level under the name Reduction CV, as Drive Kind says. An AAX instance keeps its context outside the
-//! editor on the main thread, through which its analysis, as a run of clips ends, sets the gain that would bring the
-//! last clip's peak to -6 dBFS; the log says on which threads.
+//! least, change nothing of the sound. Show Editor, turned on, has the main thread ask the host to show the editor. Its
+//! stereo Send, an auxiliary output, carries its stereo Return, an auxiliary input, where the host gives one, and the
+//! main input otherwise, a mono input on both channels, each delayed by the lookahead and not changed by the gain. Its
+//! mono Gain CV, another, carries the gain as a control voltage, or how far it lowers the level under the name
+//! Reduction CV, as Drive Kind says. An AAX instance keeps its context outside the editor on the main thread, through
+//! which its analysis, as a run of clips ends, sets the gain that would bring the last clip's peak to -6 dBFS; the log
+//! says on which threads.
 mod analysis;
 mod editor;
 mod errors;
 mod popup_menu;
 mod seen;
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use analysis::{ClipPeak, LastPeak};
@@ -203,7 +204,7 @@ const SOLO_CHOICES: [&str; SPEAKERS.len() + 1] = {
     choices
 };
 
-const PARAMETERS: [Parameter; 25] = [
+const PARAMETERS: [Parameter; 26] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -382,6 +383,9 @@ const PARAMETERS: [Parameter; 25] = [
         .with_function(Function::EqualizerBypass)
         .with_group("Checks"),
     Parameter::new("hiss", "Hiss", Range::Toggle, 0.0).with_group("Checks"),
+    Parameter::new("show_editor", "Show Editor", Range::Toggle, 0.0)
+        .with_automation(Automation::NotAutomatable)
+        .with_group("Checks"),
 ];
 /// Peak's least value, which silence reads as.
 const PEAK_FLOOR: f64 = -60.0;
@@ -450,6 +454,8 @@ pub const DRIVE: Param<f64> = Param::new(&PARAMETERS, 12);
 const DRIVE_KIND_DEFAULT: usize = 0;
 /// Drive's name while Drive Kind is Reduction.
 pub const DRIVE_REDUCTION: &str = "Reduction";
+/// Send's index among the auxiliary outputs.
+const SEND: usize = 0;
 /// The auxiliary output of the gain as a control voltage: its index, its name, and its name while Drive Kind is
 /// Reduction, when it carries how far the gain lowers the level.
 const CV_OUTPUT: usize = 1;
@@ -491,6 +497,8 @@ pub const HISS: Param<bool> = Param::new(&PARAMETERS, 24);
 const HISS_FLOOR_DB: f32 = -60.0;
 /// Hiss's amplitude, 6 dB below its floor.
 const HISS_LEVEL: f32 = 0.0005;
+/// Turned on, the probe's call on the main thread asks the host to show the editor, open or closed.
+pub const SHOW_EDITOR: Param<bool> = Param::new(&PARAMETERS, 25);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
@@ -544,6 +552,8 @@ pub struct Probe {
     name: Arc<Mutex<String>>,
     /// The latency the processor measured beside the lookahead's.
     measured: Arc<AtomicU32>,
+    /// The processor saw Show Editor turned on, and the call on the main thread is to ask for the editor.
+    asks_for_editor: Arc<AtomicBool>,
     /// The peak of the last clip analysed.
     last_peak: Arc<LastPeak>,
     /// What the processor last saw of the host.
@@ -621,6 +631,7 @@ impl Plugin for Probe {
             edits: OnceLock::new(),
             name: Arc::default(),
             measured: Arc::default(),
+            asks_for_editor: Arc::default(),
             last_peak: Arc::default(),
             seen: Arc::default(),
             zoom: Arc::new(AtomicU32::new(1f32.to_bits())),
@@ -697,6 +708,8 @@ impl Plugin for Probe {
             gain_change: 0.0,
             correlation: 1.0,
             measured: Arc::clone(&self.measured),
+            show_editor: parameters.value(SHOW_EDITOR),
+            asks_for_editor: Arc::clone(&self.asks_for_editor),
             notifier: self.notifier.get().cloned(),
             edits: self.edits.get().cloned().unwrap_or_default(),
             moved: (parameters.value(MACRO), parameters.value(FINE)),
@@ -905,14 +918,19 @@ impl Plugin for Probe {
         analysis::keep_context(self.id, context);
     }
 
-    /// The measurement changed: counted, which the editor shows and a project's state keeps, and logged.
-    fn on_main_thread(&self, _context: &EditorContext) {
+    /// The measurement changed, or Show Editor was turned on, which has the host asked for the editor: counted, which
+    /// the editor shows and a project's state keeps, and logged.
+    fn on_main_thread(&self, context: &EditorContext) {
         self.seen.called_on_main_thread();
         log::info!(
             "called on thread {:?}, {} samples measured",
             std::thread::current().id(),
             self.measured.load(Ordering::Relaxed)
         );
+        if self.asks_for_editor.swap(false, Ordering::Relaxed) {
+            let taken = context.request_open_editor();
+            log::info!("editor asked of the host, taken: {taken}");
+        }
     }
 }
 
@@ -977,6 +995,9 @@ pub struct GainProcessor {
     correlation: f32,
     /// The latency measured beside the lookahead's, which Measure sets.
     measured: Arc<AtomicU32>,
+    /// Show Editor as the processor last saw it, and what tells the call on the main thread that it was turned on.
+    show_editor: bool,
+    asks_for_editor: Arc<AtomicBool>,
     notifier: Option<HostNotifier>,
     edits: ParameterEdits,
     /// Macro and Fine Steps as the processor last saw or set them.
@@ -1028,6 +1049,14 @@ impl Processor for GainProcessor {
             notifier.notify(Notice::ParameterTexts);
             notifier.call_on_main_thread();
         }
+        let show_editor = block.value(SHOW_EDITOR);
+        if show_editor && !self.show_editor {
+            self.asks_for_editor.store(true, Ordering::Relaxed);
+            if let Some(notifier) = &self.notifier {
+                notifier.call_on_main_thread();
+            }
+        }
+        self.show_editor = show_editor;
         let drive_kind = block.value(DRIVE_KIND);
         if drive_kind != self.drive_kind {
             self.drive_kind = drive_kind;
@@ -1069,7 +1098,7 @@ impl Processor for GainProcessor {
         // channel otherwise, the input's last where it has fewer.
         let returned = block.aux_input(0);
         let (channels, sends) = block.channels_and_aux_outputs();
-        let mut send = sends.get_mut(0).and_then(|send| send.as_deref_mut());
+        let mut send = sends.get_mut(SEND).and_then(|send| send.as_deref_mut());
         let mut position = self.position;
         for frame in 0..frames {
             let next = (position + 1) % slots;
@@ -1255,8 +1284,12 @@ plugframe_glue::export!(Probe);
 
 #[cfg(test)]
 mod tests {
-    use plugframe::testing::TestHost;
-    use plugframe::{Layout, ProcessMode, ProjectElement, ProjectElementKind, Transport};
+    use std::rc::Rc;
+
+    use plugframe::testing::{HostEdit, RecordingHost, TestHost};
+    use plugframe::{
+        HostEdits, Layout, ProcessMode, ProjectElement, ProjectElementKind, Transport,
+    };
 
     use super::*;
 
@@ -1323,6 +1356,22 @@ mod tests {
             host.take_notices(),
             [Notice::ParameterNames, Notice::AuxNames]
         );
+    }
+
+    #[test]
+    fn show_editor_turned_on_asks_the_host_for_the_editor_once() {
+        let recording = Rc::new(RecordingHost::default());
+        let host = TestHost::<Probe>::new()
+            .with_layout(Layout::Mono)
+            .with_host(Rc::clone(&recording) as Rc<dyn HostEdits>);
+        assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_ok());
+        for (on, asked) in [(true, true), (true, false), (false, false), (true, true)] {
+            host.parameters().set_value(SHOW_EDITOR, on);
+            played(&host, &[], 64);
+            host.call_main_thread();
+            let expected: &[HostEdit] = if asked { &[HostEdit::OpenEditor] } else { &[] };
+            assert_eq!(recording.take(), expected);
+        }
     }
 
     #[test]

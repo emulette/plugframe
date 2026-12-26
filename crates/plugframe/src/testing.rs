@@ -50,7 +50,7 @@ use crate::bypass::Bypassable;
 use crate::editor::{EditorContext, HostEdits, NoHost, TransportRequest};
 use crate::event::{Event, EventBuffer, Events};
 use crate::host::Host;
-use crate::layout::{Buses, Layout};
+use crate::layout::{AuxDirection, Buses, Layout};
 use crate::meter;
 use crate::notifier::Notice;
 use crate::open_editors::CountedEditor;
@@ -638,6 +638,12 @@ pub enum HostEdit {
     Transport(TransportRequest),
     /// The editor asked the host to render the clips selected.
     Render,
+    /// The host was asked to show the editor.
+    OpenEditor,
+    /// The host was asked to turn the plugin's key input on, or off.
+    Sidechain(bool),
+    /// The host was asked to turn the auxiliary bus at this index among those of this direction on, or off.
+    Aux(AuxDirection, usize, bool),
 }
 
 /// What taking back a saved state changed, as `TestHost::take_back` gives it.
@@ -809,11 +815,11 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
     }
 }
 
-/// A host that records each edit, size request, applied preset, menu, transport and render request an editor's context
-/// tells it of, and each edit of the plugin's `ParameterEdits` that `TestHost::tell_edits` tells it of, in order, and
-/// refuses every resize, menu and transport request, as `NoHost` does. A test gives it to the instance with
-/// `TestHost::with_host`, or to an editor's context made with `EditorContext::new`. A preset's and settings' edits come
-/// between a `HostEdit::StartGroup` and a `FinishGroup`, which a test that compares all it took sees too.
+/// A host that records each edit, applied preset and request an editor's context tells it of, as `HostEdit` lists them,
+/// and each edit of the plugin's `ParameterEdits` that `TestHost::tell_edits` tells it of, in order, and refuses every
+/// request, as `NoHost` does. A test gives it to the instance with `TestHost::with_host`, or to an editor's context
+/// made with `EditorContext::new`. A preset's and settings' edits come between a `HostEdit::StartGroup` and a
+/// `FinishGroup`, which a test that compares all it took sees too.
 #[derive(Debug, Default)]
 pub struct RecordingHost {
     edits: RefCell<Vec<HostEdit>>,
@@ -872,6 +878,21 @@ impl HostEdits for RecordingHost {
 
     fn request_render(&self) {
         self.record(HostEdit::Render);
+    }
+
+    fn open_editor(&self) -> bool {
+        self.record(HostEdit::OpenEditor);
+        false
+    }
+
+    fn activate_sidechain(&self, on: bool) -> bool {
+        self.record(HostEdit::Sidechain(on));
+        false
+    }
+
+    fn activate_aux(&self, direction: AuxDirection, index: usize, on: bool) -> bool {
+        self.record(HostEdit::Aux(direction, index, on));
+        false
     }
 }
 
@@ -1681,6 +1702,31 @@ mod tests {
             ]
         );
         assert!(recording.take().is_empty());
+    }
+
+    #[test]
+    fn a_host_is_asked_for_the_buses_the_plugin_has_and_for_its_editor() {
+        let recording = Rc::new(RecordingHost::default());
+        let host = || Rc::clone(&recording) as Rc<dyn HostEdits>;
+        let asked = |context: &EditorContext| {
+            context.request_sidechain(true);
+            context.request_aux(AuxDirection::Input, 0, true);
+            context.request_aux(AuxDirection::Output, 0, false);
+            context.request_aux(AuxDirection::Output, 1, true);
+            recording.take()
+        };
+        let sends = TestHost::<Sends>::new().with_host(host());
+        assert_eq!(
+            asked(&sends.editor_context()),
+            [
+                HostEdit::Aux(AuxDirection::Input, 0, true),
+                HostEdit::Aux(AuxDirection::Output, 0, false),
+            ]
+        );
+        let keyed = TestHost::<Tested>::new().with_host(host());
+        assert_eq!(asked(&keyed.editor_context()), [HostEdit::Sidechain(true)]);
+        assert!(!keyed.editor_context().request_open_editor());
+        assert_eq!(recording.take(), [HostEdit::OpenEditor]);
     }
 
     #[test]

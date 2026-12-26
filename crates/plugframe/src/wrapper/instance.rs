@@ -10,7 +10,7 @@ use std::sync::{Arc, Weak};
 
 use crate::bypass::{Bypassable, ResetRequest};
 use crate::curve::{self, CurveKind};
-use crate::editor::{EditorContext, HostEdits};
+use crate::editor::{EditorContext, HostEdits, OptionalBuses};
 use crate::edits::{self, ParameterEdits};
 use crate::errors::{NotSetUp, StateNotRestored};
 use crate::hashes::Hashes;
@@ -638,6 +638,11 @@ impl<P: Plugin> Instance<P> {
             .with_open_editors(self.open_editors.clone())
             .with_configured(Arc::clone(&self.configured))
             .with_transport_requests(P::REQUESTS_TRANSPORT)
+            .with_buses(OptionalBuses {
+                sidechain: P::SIDECHAIN,
+                aux_inputs: P::AUX_INPUTS.len(),
+                aux_outputs: P::AUX_OUTPUTS.len(),
+            })
             .with_instance(self.edits.downgrade(), plugin)
     }
 

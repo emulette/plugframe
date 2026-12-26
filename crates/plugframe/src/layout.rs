@@ -828,7 +828,7 @@ impl AuxBus {
     }
 }
 
-/// Which of a plugin's auxiliary buses one is among, for `Plugin::aux_name`.
+/// Which of a plugin's auxiliary buses one is among, for `Plugin::aux_name` and `EditorContext::request_aux`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AuxDirection {
     /// `Plugin::AUX_INPUTS`.

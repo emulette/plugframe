@@ -25,24 +25,26 @@ Steps along with it; a hidden Mark, which the editor alone sets; an Echo that re
 level, which is its tail; a Measure that stands for a measurement the processor makes, adding 32 samples to the latency
 and telling the host so from the audio thread, from which it also has the main thread call the probe, which counts the
 calls; an Offline Wait that has each processor's first offline block wait 3 seconds before it is processed, as a plugin
-waiting for its worker would; an Offline Fail that has the processor say it could not process each offline block; each
-parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps, Threshold, Drive Kind, Drive, Offline
-Wait, Offline Fail, Macro, Show Levels, Curve Off and Hiss, which share one, Snap and Depth, which are in Range within
-it, and Lookahead and Low Latency, which share Timing; factory presets, one AudioSuite plugin that both processes the
-clips and notes each clip's peak, an editor with zoom, resize limits and presets, and a panel of what the instance last
-saw: the track, the host and the project it was told, the kind of the last state taken back, how many of those calls on
-the main thread came, the sample rate, the latency, whether the host processes it as an offline edit, the bypass, how
-many blocks started over, the layout and the speaker each channel feeds, the key, the transport, the musical position,
-the time signature, the loop, the timecode and the rest a host may say of its timeline, a line each, the panel scrolling
-where it has no room for them. A project keeps the editor's zoom, which it opens at; the process mode, the offline edit,
-the transport, its steady position, the blocks that started over, the track, the host, the project, the calls on the
-main thread and the last state's kind unless a project's, which the bundle tests read; and the Name field's text, a
-setting, which the plugin tells the host of as it changes; the editor shows the size that fits the screen and asks for
-no more, and whether the host last refused its size or the user dragged it; its Name field takes typing, an input
-method's included, and logs its text as it changes; its About button opens a window beside the host's, its Website
-button plugframe's web page in the browser, its Play and Stop buttons ask the host to play and stop, its Panel button a
-panel over the editor that takes Esc and leaves the host the other keys, and its Menu button a menu of its own in popups
-outside the editor, with a submenu.
+waiting for its worker would; an Offline Fail that has the processor say it could not process each offline block; a Show
+Editor that, turned on, has the probe ask the host to show its editor; each parameter in a group of its own but the
+checks, Move Gain, Measure, Fine Steps, Threshold, Drive Kind, Drive, Offline Wait, Offline Fail, Macro, Show Levels,
+Curve Off, Hiss and Show Editor, which share one, Snap and Depth, which are in Range within it, and Lookahead and Low
+Latency, which share Timing; factory presets, one AudioSuite plugin that both processes the clips and notes each clip's
+peak, an editor with zoom, resize limits and presets, and a panel of what the instance last saw: the track, the host and
+the project it was told, the kind of the last state taken back, how many of those calls on the main thread came, the
+sample rate, the latency, whether the host processes it as an offline edit, the bypass, how many blocks started over,
+the layout and the speaker each channel feeds, the key, the transport, the musical position, the time signature, the
+loop, the timecode and the rest a host may say of its timeline, a line each, the panel scrolling where it has no room
+for them. A project keeps the editor's zoom, which it opens at; the process mode, the offline edit, the transport, its
+steady position, the blocks that started over, the track, the host, the project, the calls on the main thread and the
+last state's kind unless a project's, which the bundle tests read; and the Name field's text, a setting, which the
+plugin tells the host of as it changes; the editor shows the size that fits the screen and asks for no more, and whether
+the host last refused its size or the user dragged it; its Name field takes typing, an input method's included, and logs
+its text as it changes; its About button opens a window beside the host's, its Website button plugframe's web page in
+the browser, its Play and Stop buttons ask the host to play and stop, its Panel button a panel over the editor that
+takes Esc and leaves the host the other keys, its Key and Send buttons ask the host to turn the key input and Send on,
+and off again, showing whether it took the request, and its Menu button a menu of its own in popups outside the editor,
+with a submenu.
 
 ## Building
 
@@ -150,6 +152,13 @@ Every host:
   probe, and follows the probe as it is moved to another track.
 - Main thread: with the editor closed, turn Measure on in the host's own view while the probe plays, then open the
   editor: the panel says one call on the main thread came, and one more each time Measure is switched.
+- Show Editor: with the editor closed, turn Show Editor on in the host's own view while the probe plays: a VST3 or CLAP
+  host that takes the request opens the editor, and the log's "editor asked of the host, taken" says which it is; with
+  the editor open under another window, it may come to the front. AU and AAX hosts take none.
+- Key and Send buttons (VST3; Cubase): the editor's Key button turns the probe's side-chain input on, as the host's own
+  switch in the plug-in's window then shows, and once more off; Send does so with the output in the host's list of the
+  probe's outputs. The editor says "taken" for each, and "not taken" in a host that has no such request, as every CLAP,
+  AU and AAX host.
 - Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature
   follow it where the host gives them.
 - Duplicate (CLAP, where the host tells it): duplicate the probe's track at 150% and bypassed; the copy's panel says the

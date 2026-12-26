@@ -379,6 +379,8 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
                 edits: Arc::clone(&self.shared.edits),
                 params: self.params,
                 transport: self.host.get_extension(),
+                gui: self.host.get_extension(),
+                has_editor: self.has_editor(),
                 // SAFETY: the host outlives this main-thread part, which `lives` goes with, and `Outside` reaches it
                 // only while `lives` does.
                 host: unsafe { self.host.shared().with_arbitrary_lifetime() },

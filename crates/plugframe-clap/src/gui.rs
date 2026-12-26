@@ -43,7 +43,7 @@ const API: GuiApiType<'static> = GuiApiType::X11;
 #[derive(Default)]
 pub(crate) struct Gui {
     /// Made as the host first asks about the editor.
-    editor: OnceCell<Option<KeptEditor>>,
+    editor: Rc<OnceCell<Option<KeptEditor>>>,
     /// Shared with the call that has it take its events, within which the host may close it.
     open: RefCell<Option<Rc<OpenedEditor>>>,
     /// The size the host has, or is asked for, and the scale it gave; shared with the editor's requests.
@@ -94,14 +94,33 @@ fn is_embedded(configuration: &GuiConfiguration) -> bool {
     configuration.api_type == API && !configuration.is_floating
 }
 
+/// The editor of `plugin` in `editor`, made if it is not yet.
+fn made<'a, P: ClapPlugin>(
+    editor: &'a OnceCell<Option<KeptEditor>>,
+    plugin: &P,
+) -> Option<&'a KeptEditor> {
+    editor
+        .get_or_init(|| plugin.editor().map(KeptEditor::new))
+        .as_ref()
+}
+
 impl<P: ClapPlugin> MainThread<'_, P> {
     /// The plugin's editor, made as the host first asks about it: a state the host restores before then sets what the
     /// editor opens at, as its zoom.
     fn editor(&self) -> Option<&KeptEditor> {
-        self.gui
-            .editor
-            .get_or_init(|| self.shared.instance.plugin.editor().map(KeptEditor::new))
-            .as_ref()
+        made(&self.gui.editor, &*self.shared.instance.plugin)
+    }
+
+    /// What says whether the plugin has an editor, which it makes as `editor` does, while the instance lives.
+    pub(crate) fn has_editor(&self) -> Box<dyn Fn() -> bool> {
+        let editor = Rc::downgrade(&self.gui.editor);
+        let plugin = Arc::downgrade(&self.shared.instance.plugin);
+        Box::new(move || {
+            editor
+                .upgrade()
+                .zip(plugin.upgrade())
+                .is_some_and(|(editor, plugin)| made(&editor, &*plugin).is_some())
+        })
     }
 
     /// The editor's limits for the host's resizing.
@@ -318,6 +337,11 @@ impl HostEdits for GuiHost {
             .is_some_and(|transport| transport.request(&self.host, request))
     }
 
+    fn open_editor(&self) -> bool {
+        self.gui
+            .is_some_and(|gui| gui.request_show(&self.host).is_ok())
+    }
+
     #[cfg(target_os = "linux")]
     fn event_wake(&self) -> Option<Box<dyn Fn() + Send + Sync>> {
         let waking = Arc::clone(&self.waking);
@@ -329,6 +353,7 @@ impl HostEdits for GuiHost {
 mod tests {
     use std::cell::Cell;
     use std::ffi::{CStr, c_char, c_void};
+    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use clack_plugin::extensions::Extension;
@@ -336,7 +361,8 @@ mod tests {
     use clap_sys::ext::gui::{CLAP_EXT_GUI, clap_host_gui};
     use clap_sys::host::clap_host;
     use plugframe::{
-        Editor, EditorContext, OpenEditor, Parameter, Parameters, Plugin, Setup, wrapper,
+        Editor, EditorContext, HostNotifier, OpenEditor, Parameter, Parameters, Plugin, Setup,
+        wrapper,
     };
 
     use clack_plugin::entry::DefaultPluginFactory;
@@ -344,7 +370,7 @@ mod tests {
 
     use super::*;
     use crate::plugin::Shared;
-    use crate::testing::{BARE_HOST, Passing};
+    use crate::testing::{BARE_HOST, Passing, Remote};
     use crate::transport_control::tests::{ASKED, TRANSPORT};
 
     const NARROW: ResizeLimits = ResizeLimits::new((300.0, 200.0), (1200.0, 800.0)).unwrap();
@@ -353,8 +379,13 @@ mod tests {
     thread_local! {
         /// The limits the editor has now, which the test changes as an editor's frame would.
         static LIMITS: Cell<ResizeLimits> = const { Cell::new(NARROW) };
-        /// The context the editor opened with.
+        /// The context the editor opened with, or the plugin's call on the main thread gave.
         static CONTEXT: RefCell<Option<EditorContext>> = const { RefCell::new(None) };
+        /// The plugin whose editor the host opens as it is asked to show it.
+        static OPENS: Cell<*const MainThread<'static, Resizable>> =
+            const { Cell::new(std::ptr::null()) };
+        /// How often the host was asked to show an editor.
+        static SHOWN: Cell<usize> = const { Cell::new(0) };
     }
 
     /// How often the host was told the resize hints changed.
@@ -419,7 +450,8 @@ mod tests {
         }
     }
 
-    struct Resizable;
+    /// It keeps its notifier, and the context of its call on the main thread.
+    struct Resizable(OnceLock<HostNotifier>);
 
     impl Plugin for Resizable {
         const NAME: &'static str = "Resizable";
@@ -430,7 +462,15 @@ mod tests {
         type Processor = Passing;
 
         fn new() -> Self {
-            Resizable
+            Resizable(OnceLock::new())
+        }
+
+        fn set_host_notifier(&self, notifier: HostNotifier) {
+            let _ = self.0.set(notifier);
+        }
+
+        fn on_main_thread(&self, context: &EditorContext) {
+            CONTEXT.set(Some(context.clone()));
         }
 
         fn latency(&self, _setup: &Setup, parameters: &Parameters) -> u32 {
@@ -468,6 +508,28 @@ mod tests {
         false
     }
 
+    /// Counts the request, and opens the editor of `OPENS` within it.
+    extern "C" fn show(_host: *const clap_host) -> bool {
+        SHOWN.set(SHOWN.get() + 1);
+        // SAFETY: the test clears the pointer before the plugin is gone.
+        if let Some(main_thread) = unsafe { OPENS.take().as_ref() } {
+            open(main_thread);
+        }
+        true
+    }
+
+    /// Opens the editor of `main_thread`, as a host does.
+    fn open(main_thread: &MainThread<'_, Resizable>) {
+        let configuration = GuiConfiguration {
+            api_type: API,
+            is_floating: false,
+        };
+        assert!(main_thread.create(configuration).is_ok());
+        // The editor ignores its parent, which only needs to be a window's pointer.
+        let parent = HostWindow::from_generic_ptr(API, NonNull::<c_void>::dangling().as_ptr());
+        assert!(main_thread.set_parent(parent).is_ok());
+    }
+
     extern "C" fn resize_refused(_host: *const clap_host, _width: u32, _height: u32) -> bool {
         false
     }
@@ -475,7 +537,7 @@ mod tests {
     static HOST_GUI: clap_host_gui = clap_host_gui {
         resize_hints_changed: Some(resize_hints_changed),
         request_resize: Some(resize_refused),
-        request_show: Some(refused),
+        request_show: Some(show),
         request_hide: Some(refused),
         closed: None,
     };
@@ -586,6 +648,51 @@ mod tests {
             )
         );
         main_thread.destroy();
+    }
+
+    /// Runs `test` with the main thread's part of a new `P` of `HOST`.
+    fn with_gui_host<P: ClapPlugin>(test: impl FnOnce(&MainThread<'_, P>)) {
+        let raw = NonNull::from(&HOST);
+        // SAFETY: the host is a static, valid for the test.
+        let shared =
+            crate::plugin::Clap::<P>::new_shared(unsafe { HostSharedHandle::from_raw(raw) })
+                .expect("the test panics");
+        // SAFETY: as above.
+        let main_thread = crate::plugin::Clap::<P>::new_main_thread(
+            unsafe { HostMainThreadHandle::from_raw(raw) },
+            &shared,
+        )
+        .expect("the test panics");
+        test(&main_thread);
+    }
+
+    #[test]
+    fn a_host_is_asked_to_show_the_editor_of_a_plugin_with_one_and_may_open_it_within_the_request()
+    {
+        with_gui_host::<Remote>(|main_thread| {
+            let notifier = main_thread.shared.instance.plugin.notifier.get();
+            notifier.expect("the test panics").call_on_main_thread();
+            main_thread.on_main_thread();
+            let context = crate::testing::CONTEXT.take().expect("the test panics");
+            assert!(!context.request_open_editor(), "it has no editor");
+        });
+        assert_eq!(SHOWN.get(), 0);
+        with_gui_host::<Resizable>(|main_thread| {
+            let notifier = main_thread.shared.instance.plugin.0.get();
+            notifier.expect("the test panics").call_on_main_thread();
+            main_thread.on_main_thread();
+            let outside = CONTEXT.take().expect("the test panics");
+            OPENS.set(std::ptr::from_ref(main_thread).cast());
+            assert!(outside.request_open_editor());
+            let editor = CONTEXT.take().expect("the editor opened with its context");
+            assert!(editor.request_open_editor());
+            assert_eq!(SHOWN.get(), 2);
+            main_thread.destroy();
+            CONTEXT.set(Some(outside));
+        });
+        let outside = CONTEXT.take().expect("the test panics");
+        assert!(!outside.request_open_editor(), "the instance is gone");
+        assert_eq!(SHOWN.get(), 2);
     }
 
     #[test]
