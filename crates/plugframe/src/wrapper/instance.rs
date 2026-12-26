@@ -18,7 +18,7 @@ use crate::layout::{self, Buses, Layout};
 use crate::meter;
 use crate::notifier::{HostNotifier, Notices};
 use crate::parameters::{self, Parameters};
-use crate::plugin::{Plugin, PluginError, Role, StateKind, Tail};
+use crate::plugin::{Plugin, PluginError, ProcessMode, Role, Setup, StateKind, Tail};
 use crate::preset::{self, FactoryPresets};
 use crate::state::{self, Saved, StateError};
 use crate::wrapper::setup::{Bus, Configured, Prepared, Processing};
@@ -371,36 +371,44 @@ impl<P: Plugin> Instance<P> {
         tail
     }
 
-    /// The set-up offline processing at `sample_rate` in `layout` would have, in blocks as long as those set up, or of one
-    /// frame where none were, with the key and role as they are: for an AudioSuite host, which renders offline and asks
-    /// before it sets processing up. None for a layout the plugin does not take.
+    /// The set-up processing at `sample_rate` in `buses` and `mode` would have, in blocks as long as those set up, or of
+    /// one frame where none were, with the key and role as they are: for a host that asks before it sets processing up.
+    /// None for buses the plugin does not take.
     fn setup_before_set_up(
         &self,
         sample_rate: f64,
-        layout: Layout,
-    ) -> Option<crate::plugin::Setup> {
-        if !self.takes_layout(layout) {
+        buses: Buses,
+        mode: ProcessMode,
+    ) -> Option<Setup> {
+        if !self.takes_buses(buses) {
             return None;
         }
         let prepared = self.prepared();
-        Some(crate::plugin::Setup {
-            sample_rate,
-            max_frames: prepared
-                .processing
-                .map_or(1, |processing| processing.max_frames.max(1)),
-            layout,
-            input: Some(layout),
-            key: prepared.bus.key,
-            mode: crate::plugin::ProcessMode::Offline,
-            role: prepared.role,
-            offline_edit: prepared.offline_edit,
-        })
+        Prepared {
+            bus: Bus::new(buses, prepared.bus.key),
+            processing: Some(Processing {
+                sample_rate,
+                max_frames: prepared
+                    .processing
+                    .map_or(1, |processing| processing.max_frames.max(1)),
+                mode,
+            }),
+            ..prepared
+        }
+        .setup()
+    }
+
+    /// The latency real-time processing set up at `sample_rate` in `buses` would have (`setup_before_set_up`). 0 for buses
+    /// the plugin does not take.
+    pub fn latency_before_set_up(&self, sample_rate: f64, buses: Buses) -> u32 {
+        self.setup_before_set_up(sample_rate, buses, ProcessMode::Realtime)
+            .map_or(0, |setup| self.plugin.latency(&setup, &self.parameters))
     }
 
     /// The tail offline processing set up at `sample_rate` in `layout` would have (`setup_before_set_up`). None for a
     /// layout the plugin does not take.
     pub fn tail_before_set_up(&self, sample_rate: f64, layout: Layout) -> Tail {
-        self.setup_before_set_up(sample_rate, layout)
+        self.setup_before_set_up(sample_rate, Buses::effect(layout), ProcessMode::Offline)
             .map_or(Tail::None, |setup| {
                 self.plugin.tail(&setup, &self.parameters)
             })
@@ -409,7 +417,7 @@ impl<P: Plugin> Instance<P> {
     /// The head offline processing set up at `sample_rate` in `layout` would have (`setup_before_set_up`), at most its
     /// latency. 0 for a layout the plugin does not take.
     pub fn head_before_set_up(&self, sample_rate: f64, layout: Layout) -> u32 {
-        self.setup_before_set_up(sample_rate, layout)
+        self.setup_before_set_up(sample_rate, Buses::effect(layout), ProcessMode::Offline)
             .map_or(0, |setup| {
                 self.plugin
                     .head(&setup, &self.parameters)

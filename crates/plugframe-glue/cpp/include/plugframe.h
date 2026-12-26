@@ -122,7 +122,7 @@ const uint32_t PF_LABEL_ID = 2;
 const uint32_t PF_LABEL_SHORT_NAME = 3;
 
 /// The version of these functions and their types: a glue of another version does not link.
-void plugframe_glue_abi_20();
+void plugframe_glue_abi_21();
 
 /// The kind of plugin a bundle is built as, which plugframe_new takes: an effect, an effect that takes notes and MIDI,
 /// an instrument, and a MIDI effect.
@@ -415,6 +415,9 @@ bool plugframe_curve_values(const PfPlugin* plugin, uint32_t kind, const float* 
 uint32_t plugframe_latency(const PfPlugin* plugin);
 /// Notes the latency the parameters give now; whether it changed.
 bool plugframe_update_latency(const PfPlugin* plugin);
+/// The latency in samples processing set up at sample_rate for input and output, as plugframe_prepare takes them, would
+/// have in real time, before it is, as the AAX plugin is described; 0 for layouts the plugin does not take.
+uint32_t plugframe_latency_at(const PfPlugin* plugin, double sample_rate, uint32_t input, uint32_t output);
 /// The tail in samples at the processing set up; -1 for an infinite one. It never waits.
 int64_t plugframe_tail(const PfPlugin* plugin);
 /// The tail in samples processing set up at sample_rate in layout would have, before it is, as an AudioSuite host asks;

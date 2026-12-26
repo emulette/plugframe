@@ -221,6 +221,9 @@ Pro Tools (AAX, Pro Tools Developer):
 - Scrub: the panel shows scrubbing while the Scrubber drags across the track and while shuttling, and not while
   playing or stopped.
 - Measure: turned on, the insert's latency in the track's delay compensation grows by 32 samples.
+- First latency: insert the Look ahead example; the track's delay compensation shows its latency, 960 samples at 48 kHz,
+  as the insert appears, and as a session saved with it opens. An AudioSuite Render of the example lines up with the
+  original to the sample.
 - Delay compensation off (Options > Delay Compensation), in a session opened with it off and in one where it is turned
   off while open: a changed Lookahead changes the delay heard against a track without the probe, and the log shows the
   processing set up with the new latency, within about two seconds for the first change and at once for the next. With

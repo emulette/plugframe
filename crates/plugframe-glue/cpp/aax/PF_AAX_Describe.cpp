@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <memory>
 #include <vector>
 
 #include "AAX_Exception.h"
@@ -58,22 +59,40 @@ std::vector<AAX_CTypeID> MeterIDs()
 	return ids;
 }
 
-/// Whether the plugin has an editor, which an instance made for the asking says.
-bool HasEditor()
+struct FreePlugin
 {
-	PfPlugin* const plugin = plugframe_new("AAX", cPF_Kind);
-	if (!plugin)
-		return false;
-	const bool editor = plugframe_has_editor(plugin);
-	plugframe_free(plugin);
-	return editor;
-}
+	void operator()(PfPlugin* plugin) const { plugframe_free(plugin); }
+};
 
-/// One component, for inputStem in and outputStem out, with the AudioSuite plugin audioSuiteID, 0 for none; editor says
-/// whether the plugin has an editor. It registers the render context as the SDK's monolithic parameters lay it out, with
-/// the transport node, and the MIDI nodes of a plugin that takes or sends notes and MIDI.
-AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemFormat inputStem, AAX_EStemFormat outputStem,
-                             AAX_CTypeID plugInID, AAX_CTypeID audioSuiteID, bool editor)
+/// What only an instance says of the plugin, for its descriptions: one made for the asking, and nothing where none can
+/// be made.
+class Asked
+{
+public:
+	/// Whether the plugin has an editor.
+	bool HasEditor() const { return mPlugin && plugframe_has_editor(mPlugin.get()); }
+
+	/// The latency an instance starts with at cPF_DeclaredSampleRate, with its input's stem in layout input and its
+	/// output's in output. A MIDI effect delays no audio.
+	uint32_t Latency(uint32_t input, uint32_t output) const
+	{
+		if (!mPlugin || cPF_Kind == PF_KIND_MIDI_EFFECT)
+			return 0;
+		return plugframe_latency_at(mPlugin.get(), cPF_DeclaredSampleRate, cPF_Effect ? input : PF_LAYOUT_NONE, output);
+	}
+
+private:
+	/// The one rate a description declares a latency at, a session's most common.
+	static constexpr double cPF_DeclaredSampleRate = 48000.0;
+
+	std::unique_ptr<PfPlugin, FreePlugin> mPlugin{ plugframe_new("AAX", cPF_Kind) };
+};
+
+/// One component, for the stem of layout input in and that of output out, with the AudioSuite plugin audioSuiteID, 0 for
+/// none; asked says what an instance does. It registers the render context as the SDK's monolithic parameters lay it
+/// out, with the transport node, and the MIDI nodes of a plugin that takes or sends notes and MIDI.
+AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, const Asked& asked, uint32_t input, uint32_t output,
+                             AAX_CTypeID plugInID, AAX_CTypeID audioSuiteID)
 {
 	const uint32_t shape = plugframe_shape();
 	const bool takesMIDI = (shape & PF_SHAPE_MIDI_INPUT) != 0;
@@ -144,15 +163,18 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 	AAX_IPropertyMap* const properties = component->NewPropertyMap();
 	if (!properties)
 		return AAX_ERROR_NULL_OBJECT;
-	err = properties->AddProperty(AAX_eProperty_InputStemFormat, static_cast<int32_t>(inputStem));
-	err = properties->AddProperty(AAX_eProperty_OutputStemFormat, static_cast<int32_t>(outputStem));
+	err = properties->AddProperty(AAX_eProperty_InputStemFormat, static_cast<int32_t>(plugframe_aax_stem(input)));
+	err = properties->AddProperty(AAX_eProperty_OutputStemFormat, static_cast<int32_t>(plugframe_aax_stem(output)));
 	err = properties->AddProperty(AAX_eProperty_CanBypass, true);
 	err = properties->AddProperty(AAX_eProperty_Constraint_Location, AAX_eConstraintLocationMask_DataModel);
 	err = properties->AddProperty(AAX_eProperty_UsesTransport, true);
+	// The first latency; an instance whose latency is another, as at another sample rate, tells it as it is made.
+	if (const uint32_t latency = asked.Latency(input, output); latency != 0)
+		err = properties->AddProperty(AAX_eProperty_LatencyContribution, static_cast<int32_t>(latency));
 	// Pro Tools makes a view of the parameters only when asked: a plugin without a GUI otherwise shows an empty window.
-	if (!editor)
+	if (!asked.HasEditor())
 		err = properties->AddProperty(AAX_eProperty_UsesClientGUI, true);
-	if (takesMIDI || sendsMIDI || !auxOutputs.empty() || !PF_AAX_MULTI_MONO || inputStem != outputStem)
+	if (takesMIDI || sendsMIDI || !auxOutputs.empty() || !PF_AAX_MULTI_MONO || input != output)
 		err = properties->AddProperty(AAX_eProperty_Constraint_MultiMonoSupport, false);
 	// No AAX_eProperty_Constraint_AlwaysProcess: Pro Tools stops a chain once its output has been silent a while, and
 	// Track Commit splits its render into clips there; one plugin that always processes keeps its whole chain going,
@@ -178,7 +200,7 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, AAX_EStemForma
 /// Render does not analyse first), without handles, so that only the clip itself is analysed, and rendered through the
 /// processing; its data model and window are the plugin's. Pro Tools shows any AudioSuite plugin's Render button, so the
 /// analysis plugin renders as a processing one does.
-AAX_Result DescribeAnalysis(AAX_ICollection* outCollection)
+AAX_Result DescribeAnalysis(AAX_ICollection* outCollection, const Asked& asked)
 {
 	AAX_CheckedResult err;
 	AAX_IEffectDescriptor* const effect = outCollection->NewDescriptor();
@@ -212,7 +234,7 @@ AAX_Result DescribeAnalysis(AAX_ICollection* outCollection)
 	err = effect->AddResourceInfo(AAX_eResourceType_PageTable, "PF_Pages.xml");
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_Parameters::Create), kAAX_ProcPtrID_Create_EffectParameters);
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_HostProcessor::Create), kAAX_ProcPtrID_Create_HostProcessor);
-	if (HasEditor())
+	if (asked.HasEditor())
 		err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_GUI::Create), kAAX_ProcPtrID_Create_EffectGUI);
 	err = effect->SetProperties(properties);
 	err = outCollection->AddEffect(cPF_AnalysisEffectID, effect);
@@ -244,25 +266,23 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 		layouts = PF_AAX_Layouts();
 	if (layouts.size() != std::size(cPF_LayoutIDs))
 		return AAX_ERROR_INVALID_INTERNAL_DATA;
-	const bool editor = HasEditor();
+	const Asked asked;
 	for (const uint32_t layout : layouts)
 	{
 		const PF_AAX_LayoutIDs* const ids = PF_AAX_IDsOf(layout);
 		if (!ids)
 			return AAX_ERROR_INVALID_INTERNAL_DATA;
-		const auto stem = static_cast<AAX_EStemFormat>(plugframe_aax_stem(layout));
-		err = DescribeComponent(effect, stem, stem, ids->insert, ids->audioSuite, editor);
+		err = DescribeComponent(effect, asked, layout, layout, ids->insert, ids->audioSuite);
 	}
 	// A pair is an effect's, and one of the plugin's: a manifest's pair the plugin does not have is not described.
 	for (const PF_AAX_PairIDs& pair : PF_AAX_Pairs())
 	{
 		if (!cPF_Effect || !PF_AAX_HasPair(pair.input, pair.output))
 			return AAX_ERROR_INVALID_INTERNAL_DATA;
-		err = DescribeComponent(effect, static_cast<AAX_EStemFormat>(plugframe_aax_stem(pair.input)),
-		                        static_cast<AAX_EStemFormat>(plugframe_aax_stem(pair.output)), pair.insert, 0, editor);
+		err = DescribeComponent(effect, asked, pair.input, pair.output, pair.insert, 0);
 	}
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_Parameters::Create), kAAX_ProcPtrID_Create_EffectParameters);
-	if (editor)
+	if (asked.HasEditor())
 		err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_GUI::Create), kAAX_ProcPtrID_Create_EffectGUI);
 	// The transport state notifications, which alone say whether Pro Tools records.
 	AAX_IPropertyMap* const properties = effect->NewPropertyMap();
@@ -277,7 +297,7 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 	// and moves the rendered clip ahead and shortens what shows of it in proportion, cutting its start. The algorithm,
 	// which the versions' AudioSuite ids name too, processes as an insert's until the host processor renders a clip,
 	// and lets the audio pass from then on, so that the clip is processed once however the host combines the two. An
-	// AudioSuite instance tells the host no latency, which would have it shift the aligned render again.
+	// AudioSuite instance tells the host a latency of 0, as another would have it shift the aligned render again.
 	err = effect->AddProcPtr(reinterpret_cast<void*>(PF_AAX_HostProcessor::Create), kAAX_ProcPtrID_Create_HostProcessor);
 	err = properties->AddProperty(AAX_eProperty_UsesRandomAccess, true);
 #if PF_AAX_DISABLE_HANDLES
@@ -313,7 +333,7 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 	}
 	err = outCollection->AddEffect(cPF_EffectID, effect);
 #if PF_AAX_HAS_ANALYSIS
-	err = DescribeAnalysis(outCollection);
+	err = DescribeAnalysis(outCollection, asked);
 #endif
 
 	err = outCollection->SetManufacturerName(cPF_Vendor);

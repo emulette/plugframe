@@ -140,6 +140,8 @@ pub(crate) trait Glued {
     fn changes_latency(&self, index: usize) -> bool;
     /// How long the plugin goes on sounding after its input falls silent, for the processing set up.
     fn tail(&self) -> Tail;
+    /// The latency real-time processing set up at `sample_rate` in `buses` would have, before it is.
+    fn latency_before_set_up(&self, sample_rate: f64, buses: Buses) -> u32;
     /// The tail offline processing set up at `sample_rate` in `layout` would have, before it is.
     fn tail_before_set_up(&self, sample_rate: f64, layout: Layout) -> Tail;
     /// The head offline processing set up at `sample_rate` in `layout` would have, at most its latency.
@@ -536,6 +538,10 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn tail(&self) -> Tail {
         self.instance.tail()
+    }
+
+    fn latency_before_set_up(&self, sample_rate: f64, buses: Buses) -> u32 {
+        self.instance.latency_before_set_up(sample_rate, buses)
     }
 
     fn tail_before_set_up(&self, sample_rate: f64, layout: Layout) -> Tail {

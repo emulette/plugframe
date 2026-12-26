@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - plugframe-ui: editors on Windows take touch: a finger drags a control as the mouse does, where only taps reached the editor, held still it opens the host's menu of a parameter's control as a click of the secondary button does, and two fingers give egui's zoom and pan gestures.
+- The glue's C ABI is `plugframe_glue_abi_21`: the glue's C++ and Rust of one version go together, as before.
 
 ### Fixed
 
@@ -17,6 +18,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: on Windows, an editor follows the scale of the monitor the host's window is moved to, its size and text with it, where it kept the scale of the monitor it opened on.
 - plugframe-ui: a popup opened as a mouse button is pressed closes on the next press outside it, as one opened by a click does, where a press in the host's window left it open.
 - AAX: a changed latency reaches the processing while Pro Tools' delay compensation is off too, where the processor kept the earlier one.
+- AAX: an insert whose plugin has a latency at its defaults shows it to Pro Tools from the start, as the descriptions declare it at 48 kHz, where the host learned it only once the instance was made.
 
 ## [0.3.9] - 2026-12-24
 

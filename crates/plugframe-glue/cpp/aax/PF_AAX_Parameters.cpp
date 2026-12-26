@@ -318,7 +318,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	, mTakesMIDI((plugframe_shape() & PF_SHAPE_MIDI_INPUT) != 0)
 	, mSendsMIDI((plugframe_shape() & PF_SHAPE_MIDI_OUTPUT) != 0)
 {
-	plugframe_glue_abi_20();
+	plugframe_glue_abi_21();
 	// A plugin that panicked as it was made, or that is another kind than the bundle, fails in EffectInit, which the
 	// host stops at.
 	if (!mPlugin)
@@ -509,6 +509,10 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	{
 		plugframe_set_role(mPlugin, PF_ROLE_AUDIOSUITE);
 		mTellsLatency = false;
+		// The insert's version, whose latency the descriptions declare, is this one's too: left with it, the host would
+		// shift the render the host processor aligned.
+		if (!HostHas(0))
+			Controller()->SetSignalLatency(0);
 	}
 	// The data model may run ahead of the audio by a whole host buffer. Register only inserts
 	// whose control set fits alongside bypass in the SDK queue. AudioSuite reads its controls directly.

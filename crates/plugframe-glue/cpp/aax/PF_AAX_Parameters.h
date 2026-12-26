@@ -176,7 +176,7 @@ private:
 	/// The analysis plugin's host processor's delegate, from its initialization to its teardown; null otherwise. Pro
 	/// Tools makes the data model first as the AudioSuite window opens.
 	std::atomic<AAX_IHostProcessorDelegate*> mAnalyser{ nullptr };
-	/// The host is told the latency: an insert's. An AudioSuite instance tells it none from the start, as its host
+	/// The host is told the latency: an insert's. An AudioSuite instance tells it 0 from the start, as its host
 	/// processor aligns each clip and the algorithm then delays nothing; a latency told before the first render would
 	/// have the host shift the render a second time.
 	bool mTellsLatency = true;

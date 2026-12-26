@@ -25,7 +25,7 @@ use crate::glued::{Glue, Glued};
 /// The version of these functions and their types, which the C++ glue names when it links: a glue of another version
 /// does not link with this library.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub(super) extern "C" fn plugframe_glue_abi_20() {}
+pub(super) extern "C" fn plugframe_glue_abi_21() {}
 
 /// The kind of plugin a bundle is built as, from its manifest's `kind`, which `plugframe_new` takes: an effect.
 pub const PF_KIND_EFFECT: u32 = 0;
@@ -1152,6 +1152,28 @@ pub(super) unsafe extern "C" fn plugframe_matches_as_preset(
     })
 }
 
+/// The latency in samples processing set up at `sample_rate` for the main input and output in the layouts numbered
+/// `input` and `output`, as `plugframe_prepare` takes them, would have in real time, before it is, as an AAX plugin is
+/// described; 0 for layouts the plugin does not take.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_latency_at(
+    plugin: *const PfPlugin,
+    sample_rate: f64,
+    input: u32,
+    output: u32,
+) -> u32 {
+    panics::caught(0, || {
+        buses_of(input, output).map_or(0, |buses| {
+            // SAFETY: the caller passes a live instance.
+            unsafe { glued(plugin) }.latency_before_set_up(sample_rate, buses)
+        })
+    })
+}
+
 /// The tail in samples processing set up at `sample_rate` in `layout` would have, before it is, as an AudioSuite host
 /// asks; -1 for an infinite one, 0 for no layout.
 ///
@@ -2079,6 +2101,70 @@ pub(crate) mod tests {
                     f64::from(u8::from(bypassed))
                 );
             }
+            plugframe_free(plugin);
+        }
+    }
+
+    /// A plugin that looks 10 ms ahead, and from mono to stereo 1 ms, but not offline.
+    struct Declaring;
+
+    impl Plugin for Declaring {
+        const NAME: &'static str = "Declaring";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[Parameter::new(
+            "look",
+            "Look",
+            plugframe::Range::Steps { min: 0, max: 20 },
+            10.0,
+        )
+        .with_automation(plugframe::Automation::ChangesLatency)];
+        const BUSES: &'static [Buses] = Widening::BUSES;
+        type Processor = Delaying;
+
+        fn new() -> Self {
+            Declaring
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Delaying, PluginError> {
+            Ok(Delaying)
+        }
+
+        fn latency(&self, setup: &Setup, parameters: &Parameters) -> u32 {
+            let ms = match setup.input {
+                _ if setup.mode == plugframe::ProcessMode::Offline => 0.0,
+                Some(plugframe::Layout::Mono) => 1.0,
+                _ => parameters.plain(0_usize),
+            };
+            (ms * setup.sample_rate / 1_000.0) as u32
+        }
+    }
+
+    #[test]
+    fn the_latency_before_processing_is_set_up_is_the_defaults_in_the_layouts_asked_for() {
+        let stereo = layout::number(plugframe::Layout::Stereo);
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
+        unsafe {
+            let plugin = new::<Declaring>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert_eq!(plugframe_latency_at(plugin, 48_000.0, stereo, stereo), 480);
+            assert_eq!(plugframe_latency_at(plugin, 96_000.0, stereo, stereo), 960);
+            assert_eq!(plugframe_latency_at(plugin, 48_000.0, mono(), stereo), 48);
+            for (input, output) in [
+                (mono(), mono()),
+                (PF_LAYOUT_NONE, stereo),
+                (stereo, PF_LAYOUT_NONE),
+            ] {
+                assert_eq!(
+                    plugframe_latency_at(plugin, 48_000.0, input, output),
+                    0,
+                    "layouts the plugin does not take"
+                );
+            }
+            assert_eq!(plugframe_latency(plugin), 0, "the host was told none yet");
             plugframe_free(plugin);
         }
     }

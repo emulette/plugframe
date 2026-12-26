@@ -5,7 +5,7 @@ struct PfImage {
 	unsigned generation;
 	// plugframe's plugframe_hot_reload_notice_1, which takes the library's status.
 	void (*notice)(uint32_t generation, const char* refusal);
-	void (*plugframe_glue_abi_20)();
+	void (*plugframe_glue_abi_21)();
 	uint32_t (*plugframe_layouts)(uint32_t* layouts, uint32_t capacity);
 	uint32_t (*plugframe_buses)(uint32_t* inputs, uint32_t* outputs, uint32_t capacity);
 	uint32_t (*plugframe_shape)();
@@ -72,6 +72,7 @@ struct PfImage {
 	bool (*plugframe_curve_values)(const PfPlugin* plugin, uint32_t kind, const float* inputs, float* values, uint32_t count);
 	uint32_t (*plugframe_latency)(const PfPlugin* plugin);
 	bool (*plugframe_update_latency)(const PfPlugin* plugin);
+	uint32_t (*plugframe_latency_at)(const PfPlugin* plugin, double sample_rate, uint32_t input, uint32_t output);
 	int64_t (*plugframe_tail)(const PfPlugin* plugin);
 	int64_t (*plugframe_tail_at)(const PfPlugin* plugin, double sample_rate, uint32_t layout);
 	uint32_t (*plugframe_head_at)(const PfPlugin* plugin, double sample_rate, uint32_t layout);
@@ -108,7 +109,7 @@ struct PfImage {
 static void PF_ResolveImage(PfImage& image)
 {
 	image.notice = reinterpret_cast<void (*)(uint32_t, const char*)>(PF_Symbol(image.library, "plugframe_hot_reload_notice_1"));
-	image.plugframe_glue_abi_20 = reinterpret_cast<void (*)()>(PF_Symbol(image.library, "plugframe_glue_abi_20"));
+	image.plugframe_glue_abi_21 = reinterpret_cast<void (*)()>(PF_Symbol(image.library, "plugframe_glue_abi_21"));
 	image.plugframe_layouts = reinterpret_cast<uint32_t (*)(uint32_t* layouts, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_layouts"));
 	image.plugframe_buses = reinterpret_cast<uint32_t (*)(uint32_t* inputs, uint32_t* outputs, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_buses"));
 	image.plugframe_shape = reinterpret_cast<uint32_t (*)()>(PF_Symbol(image.library, "plugframe_shape"));
@@ -175,6 +176,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_curve_values = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t kind, const float* inputs, float* values, uint32_t count)>(PF_Symbol(image.library, "plugframe_curve_values"));
 	image.plugframe_latency = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_latency"));
 	image.plugframe_update_latency = reinterpret_cast<bool (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_update_latency"));
+	image.plugframe_latency_at = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, double sample_rate, uint32_t input, uint32_t output)>(PF_Symbol(image.library, "plugframe_latency_at"));
 	image.plugframe_tail = reinterpret_cast<int64_t (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_tail"));
 	image.plugframe_tail_at = reinterpret_cast<int64_t (*)(const PfPlugin* plugin, double sample_rate, uint32_t layout)>(PF_Symbol(image.library, "plugframe_tail_at"));
 	image.plugframe_head_at = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, double sample_rate, uint32_t layout)>(PF_Symbol(image.library, "plugframe_head_at"));
@@ -212,8 +214,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 {
 	if (!image.notice)
 		return "plugframe_hot_reload_notice_1";
-	if (!image.plugframe_glue_abi_20)
-		return "plugframe_glue_abi_20";
+	if (!image.plugframe_glue_abi_21)
+		return "plugframe_glue_abi_21";
 	if (!image.plugframe_layouts)
 		return "plugframe_layouts";
 	if (!image.plugframe_buses)
@@ -346,6 +348,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_latency";
 	if (!image.plugframe_update_latency)
 		return "plugframe_update_latency";
+	if (!image.plugframe_latency_at)
+		return "plugframe_latency_at";
 	if (!image.plugframe_tail)
 		return "plugframe_tail";
 	if (!image.plugframe_tail_at)
@@ -395,12 +399,12 @@ static const char* PF_MissingSymbol(const PfImage& image)
 
 extern "C" {
 
-void plugframe_glue_abi_20()
+void plugframe_glue_abi_21()
 {
 	PfImage* const image = PF_CurrentImage();
 	if (!image)
 		return;
-	image->plugframe_glue_abi_20();
+	image->plugframe_glue_abi_21();
 }
 
 uint32_t plugframe_layouts(uint32_t* layouts, uint32_t capacity)
@@ -735,6 +739,12 @@ uint32_t plugframe_latency(const PfPlugin* plugin)
 {
 	const PF_Guard guard(plugin);
 	return guard.image->plugframe_latency(guard.inner);
+}
+
+uint32_t plugframe_latency_at(const PfPlugin* plugin, double sample_rate, uint32_t input, uint32_t output)
+{
+	const PF_Guard guard(plugin);
+	return guard.image->plugframe_latency_at(guard.inner, sample_rate, input, output);
 }
 
 int64_t plugframe_tail(const PfPlugin* plugin)
