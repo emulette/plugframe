@@ -1,7 +1,8 @@
 //! A value that moves to each new target smoothly, so that a parameter's change does not click: linearly over a fixed
 //! time (`Smoothed::new`), as a one-pole filter does, by a time constant (`Smoothed::one_pole`), or by a fixed ratio
 //! each sample over a fixed time (`Smoothed::multiplicative`), which moves a cutoff, a Q or a gain evenly in octaves or
-//! decibels. Allocates nothing: use it on the audio thread.
+//! decibels. It gives a value for each sample, one by one (`Smoothed::advance`) or a slice of them (`Smoothed::fill`), or
+//! the one after so many samples (`Smoothed::skip`). Allocates nothing: use it on the audio thread.
 
 /// Where a one-pole value settles at its target: within this much of it, relative to the target where the target's
 /// size is above 1. 10^-5 is -100 dB of a gain of 1, and a hundredth of a hertz of a cutoff of 1 kHz.
@@ -113,10 +114,7 @@ impl Smoothed {
         }
         if let Kind::OnePole { kept } = self.kind {
             self.current = self.target + (self.current - self.target) * kept;
-            if (self.current - self.target).abs() <= SETTLED * self.target.abs().max(1.0) {
-                self.current = self.target;
-                self.left = 0;
-            }
+            self.settle();
             return self.current;
         }
         self.left -= 1;
@@ -130,7 +128,53 @@ impl Smoothed {
         self.current
     }
 
-    /// The value `advance` last gave, without advancing.
+    /// Writes the next values, one a sample, as `advance` gives them.
+    pub fn fill(&mut self, values: &mut [f32]) {
+        for (index, value) in values.iter_mut().enumerate() {
+            if self.settled() {
+                values[index..].fill(self.current);
+                return;
+            }
+            *value = self.advance();
+        }
+    }
+
+    /// Moves on by `samples` without giving the values between, and gives the value it comes to, as the last of so many
+    /// calls of `advance` within rounding: for a coefficient worked out once a block. For 0 samples, the current value.
+    pub fn skip(&mut self, samples: usize) -> f32 {
+        if self.left == 0 || samples == 0 {
+            return self.current;
+        }
+        // In f64, so that a power or a product of many samples adds no rounding of its own.
+        let current = f64::from(self.current);
+        if let Kind::OnePole { kept } = self.kind {
+            let target = f64::from(self.target);
+            let kept = f64::from(kept).powf(samples as f64);
+            self.current = (target + (current - target) * kept) as f32;
+            self.settle();
+            return self.current;
+        }
+        let samples = u32::try_from(samples).map_or(self.left, |samples| samples.min(self.left));
+        self.left -= samples;
+        self.current = if self.left == 0 {
+            self.target
+        } else if self.multiplying {
+            (current * f64::from(self.step).powf(f64::from(samples))) as f32
+        } else {
+            (current + f64::from(self.step) * f64::from(samples)) as f32
+        };
+        self.current
+    }
+
+    /// Takes a one-pole value to its target once it is within `SETTLED` of it.
+    fn settle(&mut self) {
+        if (self.current - self.target).abs() <= SETTLED * self.target.abs().max(1.0) {
+            self.current = self.target;
+            self.left = 0;
+        }
+    }
+
+    /// The value `advance` last gave, or `skip` came to, without advancing.
     pub fn current(&self) -> f32 {
         self.current
     }
@@ -227,6 +271,69 @@ mod tests {
         }
         assert_eq!(ramp[3], 1_600.0, "the ramp ends at its target exactly");
         assert!(value.settled());
+    }
+
+    /// A value of each kind on its way from 100 to 1,600 over 100 samples, or with a time constant of as many, and a
+    /// multiplicative one whose ramp to 0 is linear.
+    fn moving() -> [Smoothed; 4] {
+        let mut values = [
+            Smoothed::new(100.0, 0.1, 1_000.0),
+            Smoothed::one_pole(100.0, 0.1, 1_000.0),
+            Smoothed::multiplicative(100.0, 0.1, 1_000.0),
+            Smoothed::multiplicative(100.0, 0.1, 1_000.0),
+        ];
+        for (value, target) in values.iter_mut().zip([1_600.0, 1_600.0, 1_600.0, 0.0]) {
+            value.set_target(target);
+        }
+        values
+    }
+
+    #[test]
+    fn values_filled_are_those_advanced_to_the_bit() {
+        for mut filled in moving() {
+            let mut advanced = filled;
+            // Within a ramp, onto its end, past it, and until the one-pole value settled.
+            for samples in [0, 1, 60, 39, 7, 2_000, 5] {
+                let mut values = vec![f32::NAN; samples];
+                filled.fill(&mut values);
+                for value in values {
+                    assert_eq!(value.to_bits(), advanced.advance().to_bits());
+                }
+                assert_eq!(filled, advanced);
+            }
+            assert!(filled.settled());
+        }
+    }
+
+    #[test]
+    fn a_skip_comes_to_the_value_as_many_samples_advanced_come_to() {
+        for start in moving() {
+            for samples in [0, 1, 37, 99, 100, 101, 5_000, usize::MAX] {
+                // Every kind has settled after thousands, and stays where it is from there.
+                let mut advanced = start;
+                for _ in 0..samples.min(5_000) {
+                    advanced.advance();
+                }
+                let mut skipped = start;
+                let value = skipped.skip(samples);
+                assert_eq!(value, skipped.current());
+                assert_eq!(skipped.settled(), advanced.settled(), "{samples}");
+                if advanced.settled() {
+                    assert_eq!(skipped, advanced, "{samples}: at the target exactly");
+                }
+                let difference = (value - advanced.current()).abs();
+                assert!(difference < 0.02, "{samples}: {difference}");
+            }
+            // In parts, onto a ramp's end exactly.
+            let mut parts = start;
+            for samples in [30, 0, 45, 25] {
+                parts.skip(samples);
+            }
+            let mut whole = start;
+            whole.skip(100);
+            assert!((parts.current() - whole.current()).abs() < 0.02);
+            assert_eq!(parts.settled(), whole.settled());
+        }
     }
 
     #[test]

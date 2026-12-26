@@ -48,6 +48,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - A plugin learns more of its host: `Host::language`, the language Pro Tools 2024.3 and later shows itself in, `Host::middle_c_octave`, the octave a CLAP host with the draft extension `octave-number` writes middle C with, and through `Plugin::set_project` a `Project` with the session's file in Pro Tools and the instance's place in the project in CLAP hosts with the draft extension `project-location`; `TestHost::with_project` tells one in a test.
 - `plugframe::handover` hands the audio thread a value it cannot copy, as a sample or an impulse response loaded while it plays, and takes back what it is done with, so that nothing is allocated or freed there.
 - `Block::editor_open` tells a processor whether an editor of the instance is open, so that it may leave out what only an editor shows, as a spectrum; `TestHost::set_editor_open` and `BlockBuilder::with_editor_open` say so in a test.
+- `Smoothed::fill` writes a slice of the next values, one a sample, and `Smoothed::skip` moves on by so many samples and gives the value it comes to, as for a coefficient worked out once a block.
 
 ### Changed
 
