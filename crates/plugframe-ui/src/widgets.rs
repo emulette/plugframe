@@ -11,10 +11,14 @@
 //! wheel scrolls the area instead. An editor that wants egui's own slider has `egui::Slider` with the edits of
 //! `EditorContext`, and one that draws a knob has `Frame::drag` and `Frame::wheel`.
 //!
+//! `xy_pad` sets two parameters at once, moved as a slider is.
+//!
 //! A toggle's check box shows its name, and a choice's button its name and label.
 //! A read-only parameter's widget shows the value, greyed out, and takes no input.
 //! `presets` is bound to the plugin's factory presets instead. Each parameter's widget is told to the host as the
 //! parameter's control (`Frame::control`).
+
+mod xy_pad;
 
 use egui::{
     Button, Checkbox, Context, Id, PointerButton, PointerState, Rect, Response, Sense, Slider, Ui,
@@ -24,6 +28,8 @@ use plugframe::{EditorContext, Param, Parameter, Preset};
 
 use crate::frame::{self, Frame};
 use crate::menu::Item;
+
+pub use xy_pad::xy_pad;
 
 /// The least share of a slider that a search for the next value goes on by, so that it ends soon.
 const LEAST_KEY_STEP: f64 = 1.0 / 1_024.0;
@@ -130,8 +136,8 @@ struct Grip {
     travelled: f32,
     /// When a click on it was last released, by egui's time.
     clicked_at: f64,
-    /// The parts of a notch the wheel moved by over a parameter with steps.
-    notches: f64,
+    /// The parts of a notch the wheel moved by over a parameter with steps, across and up; a slider has the first.
+    notches: [f64; 2],
 }
 
 impl Grip {
@@ -143,7 +149,7 @@ impl Grip {
             relative: None,
             travelled: 0.0,
             clicked_at: f64::NEG_INFINITY,
-            notches: 0.0,
+            notches: [0.0; 2],
         })
     }
 
@@ -305,10 +311,10 @@ fn along_taper<S: 'static>(ui: &mut Ui, frame: &Frame<'_, S>, index: usize) -> R
             context.normalized(index),
             f64::from(by.x + by.y),
             f64::from(frame::slowed(&egui)),
-            &mut grip.notches,
+            &mut grip.notches[0],
         );
         if !response.hovered() {
-            grip.notches = 0.0;
+            grip.notches = [0.0; 2];
         }
         if edit_if_new(context, index, turned) {
             response.mark_changed();
@@ -536,21 +542,30 @@ mod tests {
         assert!(!egui.egui_wants_keyboard_input());
     }
 
-    /// A slider of the first parameter of `context`, tried frame by frame.
-    struct Tried {
+    /// Draws the widget tried; gives its response.
+    type Draw = fn(&mut Ui, &Frame<'_, ()>) -> Response;
+
+    /// A widget of the parameters of `context`, tried frame by frame.
+    pub(super) struct Tried {
         egui: Context,
-        host: Rc<RecordingHost>,
-        context: EditorContext,
-        /// In a `ScrollArea`.
-        in_area: bool,
-        modifiers: Modifiers,
-        slider: Rect,
-        /// The width of its rail.
+        pub(super) host: Rc<RecordingHost>,
+        pub(super) context: EditorContext,
+        draw: Draw,
+        pub(super) modifiers: Modifiers,
+        pub(super) rect: Rect,
+        /// The width of a slider's rail.
         rail: f32,
+        /// What the last frame told a screen reader of a change.
+        pub(super) told: Vec<String>,
     }
 
     impl Tried {
+        /// A slider of the first of `list`.
         fn new(list: &'static [Parameter]) -> Self {
+            Self::of(list, |ui, frame| along_taper(ui, frame, 0))
+        }
+
+        pub(super) fn of(list: &'static [Parameter], draw: Draw) -> Self {
             let host = Rc::new(RecordingHost::default());
             let mut tried = Self {
                 egui: Context::default(),
@@ -559,17 +574,18 @@ mod tests {
                     Rc::clone(&host) as Rc<dyn HostEdits>,
                 ),
                 host,
-                in_area: false,
+                draw,
                 modifiers: Modifiers::NONE,
-                slider: Rect::NOTHING,
+                rect: Rect::NOTHING,
                 rail: 0.0,
+                told: Vec::new(),
             };
             tried.frame(Vec::new(), Vec2::ZERO);
             tried
         }
 
         /// Runs a frame with `events`, the wheel moved by `notches`; whether it asked to hold the pointer.
-        fn frame(&mut self, mut events: Vec<Event>, notches: Vec2) -> bool {
+        pub(super) fn frame(&mut self, mut events: Vec<Event>, notches: Vec2) -> bool {
             events.insert(0, Event::ModifiersChanged(self.modifiers));
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 100.0))),
@@ -581,14 +597,15 @@ mod tests {
                 let frame =
                     Frame::<()>::detached(&self.context, vec2(400.0, 100.0)).with_wheel(notches);
                 self.rail = ui.spacing().slider_width;
-                self.slider = if self.in_area {
-                    let area = egui::ScrollArea::vertical();
-                    area.show(ui, |ui| along_taper(ui, &frame, 0).rect).inner
-                } else {
-                    along_taper(ui, &frame, 0).rect
-                };
+                self.rect = (self.draw)(ui, &frame).rect;
                 held = frame.asked_pointer_lock();
             });
+            self.told = output
+                .platform_output
+                .events
+                .iter()
+                .filter_map(|event| event.widget_info().label.clone())
+                .collect();
             // No renderer takes the font atlas.
             output.textures_delta.clear();
             held
@@ -596,10 +613,10 @@ mod tests {
 
         /// The place `share` along the rail.
         fn on_rail(&self, share: f32) -> Pos2 {
-            self.slider.left_center() + vec2(self.rail * share, 0.0)
+            self.rect.left_center() + vec2(self.rail * share, 0.0)
         }
 
-        fn button(&mut self, pos: Pos2, pressed: bool) -> bool {
+        pub(super) fn button(&mut self, pos: Pos2, pressed: bool) -> bool {
             let event = Event::PointerButton {
                 pos,
                 button: PointerButton::Primary,
@@ -610,7 +627,7 @@ mod tests {
         }
 
         /// Moves the pointer to `pos`, then presses there.
-        fn press(&mut self, pos: Pos2) -> bool {
+        pub(super) fn press(&mut self, pos: Pos2) -> bool {
             self.frame(vec![Event::PointerMoved(pos)], Vec2::ZERO);
             self.button(pos, true)
         }
@@ -631,7 +648,7 @@ mod tests {
         }
     }
 
-    fn is_near(value: f64, expected: f64) -> bool {
+    pub(super) fn is_near(value: f64, expected: f64) -> bool {
         (value - expected).abs() < 1e-5
     }
 
@@ -783,8 +800,10 @@ mod tests {
         assert_eq!(tried.value(), at);
 
         // In an area that scrolls, the wheel is the area's.
-        let mut tried = Tried::new(&LIST);
-        tried.in_area = true;
+        let mut tried = Tried::of(&LIST, |ui, frame| {
+            let area = egui::ScrollArea::vertical();
+            area.show(ui, |ui| along_taper(ui, frame, 0)).inner
+        });
         tried.frame(Vec::new(), Vec2::ZERO);
         tried.turn(up);
         assert_eq!(tried.host.take(), []);

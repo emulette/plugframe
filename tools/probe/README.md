@@ -110,10 +110,10 @@ Every host:
 - Host's menu: a click of the secondary button on the gain's slider in the probe's editor opens the host's menu of the
   gain, as for its automation, at the pointer, and leaves the gain as it was, in a VST3 host that has one, as Cubase and
   REAPER do. Nothing opens between the controls.
-- Slider: on the gain's slider in the probe's editor, a double-click on the rail sets 0 dB. With Shift held a press leaves
-  the gain as it is, and a drag moves it by a tenth, on past the edge of the screen, the pointer hidden meanwhile and back
-  where it was pressed as the button is released. With an automation write mode on, as Touch, the host records each as one
-  gesture, the double-click's second press ending on 0 dB.
+- Slider: on the gain's slider in the probe's editor, a double-click on the rail sets 0 dB. With Shift held a press
+  leaves the gain as it is, and a drag moves it by a tenth, on past the edge of the screen, the pointer hidden meanwhile
+  and back where it was pressed as the button is released. With an automation write mode on, as Touch, the host records
+  each as one gesture, the double-click's second press ending on 0 dB.
 - Pointer let go: during such a fine drag, switch to another app by the keyboard: the pointer shows and moves again.
   Close the editor by the host's shortcut during another: it shows and moves too.
 - Wheel: over the gain's slider, the wheel and a trackpad's two fingers raise the gain as they go up or to the right,
@@ -238,6 +238,8 @@ Pro Tools (AAX, Pro Tools Developer):
 - Mouse: on the gain's slider in the editor, ⌃⌥⌘-click opens Pro Tools' menu that enables the gain's automation, and
   ⌃⌘-click shows the gain's automation on the track in the Edit window; neither moves the gain, and an Avid plug-in's
   control does the same. Between the controls neither does anything.
+- Pad: on the pad of the gain and Snap, ⌃⌥⌘-click opens Pro Tools' menu for the automation of both, and with both
+  enabled and the track in Touch a drag of the dot writes both.
 - Least window: on a display too small for the editor at 200%, note whether Pro Tools keeps the window at the editor's
   least size or more, which it need not.
 - Pointer (with a control surface): as the pointer comes onto the gain's slider in the editor, the surface shows of the
@@ -457,6 +459,8 @@ Cubase (VST3):
   the fader and Post-fader below it; Move to Post-Fader Slot changes the slot, and a duplicated track has another id.
 - Preset undone: choose Quiet, then Look ahead, in the editor's Presets menu; Edit > History, or the MixConsole's, has
   one step for each, and undoing one brings back both the gain and the lookahead of before.
+- Pad: one drag of the dot on the pad of the gain and Snap is one step of the history for both, and undoing it brings
+  back both.
 - Progress: the editor's Work button has Cubase show a progress named "Probe at work", which goes on for three seconds
   and then goes away, also with the editor closed meanwhile; two clicks show two of them. Removing the probe amid one
   ends it, and nothing fails.

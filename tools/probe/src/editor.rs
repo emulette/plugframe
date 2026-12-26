@@ -1,14 +1,14 @@
-//! The gain's editor: plugframe-ui's widgets bound to the gain (a slider), the lookahead (a button that opens the
-//! system's menu of its choices), the key and Solo (others), the host's bypass (a check box) and the factory presets (a
-//! menu), each of which reaches the host as edits; the peak of the last clip analysed; and what the processor last saw
-//! of the host, the layout and the speaker each channel feeds included, drawn again only when what it shows changed.
-//! Its layout is in points, and its zoom follows its size: dragged larger, it draws larger, and its sizes are presets
-//! of the zoom, fitted to the screen. It opens at the zoom the plugin keeps, an About window beside it, a panel over
-//! itself that takes Esc, and a menu of its own in popups outside itself; it shows whether the host refused the
-//! size it last asked for, gave it another, or the user dragged it, and whether the host took its last request to turn
-//! the key input or Send on or off. While Move Gain is on, it moves the gain itself. Its first row is a Name field,
-//! typed in with the system's input methods, whose text goes to the log; the system's Hangul font shows a Korean name.
-//! A strip drags two files out of it.
+//! The gain's editor: plugframe-ui's widgets bound to the gain (a slider, and a pad with Snap), the lookahead (a button
+//! that opens the system's menu of its choices), the key and Solo (others), the host's bypass (a check box) and the
+//! factory presets (a menu), each of which reaches the host as edits; the peak of the last clip analysed; and what the
+//! processor last saw of the host, the layout and the speaker each channel feeds included, drawn again only when what
+//! it shows changed. Its layout is in points, and its zoom follows its size: dragged larger, it draws larger, and its
+//! sizes are presets of the zoom, fitted to the screen. It opens at the zoom the plugin keeps, an About window beside
+//! it, a panel over itself that takes Esc, and a menu of its own in popups outside itself; it shows whether the host
+//! refused the size it last asked for, gave it another, or the user dragged it, and whether the host took its last
+//! request to turn the key input or Send on or off. While Move Gain is on, it moves the gain itself. Its first row is a
+//! Name field, typed in with the system's input methods, whose text goes to the log; the system's Hangul font shows a
+//! Korean name. A strip drags two files out of it.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -27,7 +27,7 @@ use crate::seen::{Seen, location_text};
 use crate::work::Work;
 use crate::{
     BYPASS, GAIN, KEY, LOOKAHEAD, MARK, MOVE_GAIN, OFFLINE_FAIL, OFFLINE_WAIT, PRESETS, Probe,
-    SEND, SOLO,
+    SEND, SNAP, SOLO,
 };
 
 /// The editor's base size in points, its size at 100%.
@@ -37,6 +37,9 @@ const LEAST: f32 = 1.0;
 const MOST: f32 = 3.0;
 /// The sizes the editor offers, as zooms.
 const ZOOMS: [f32; 3] = [1.0, 1.5, 2.0];
+
+/// The size of the pad of the gain and Snap, in points: as high as the controls beside it.
+const PAD: Vec2 = vec2(120.0, 90.0);
 
 /// The About window's size, in points, and its title, which opens and closes it.
 const ABOUT: Vec2 = vec2(300.0, 120.0);
@@ -292,10 +295,15 @@ fn update(ui: &mut Ui, shown: &mut Shown, frame: &mut Frame<'_, Shown>) {
         });
         ui.label(format!("The size last: {}", shown.sizing));
         widgets::slider(ui, frame, GAIN);
-        widgets::choice(ui, frame, LOOKAHEAD);
-        widgets::choice(ui, frame, KEY);
-        widgets::choice(ui, frame, SOLO);
-        widgets::toggle(ui, frame, BYPASS);
+        ui.horizontal(|ui| {
+            widgets::xy_pad(ui, frame, GAIN, SNAP, PAD);
+            ui.vertical(|ui| {
+                widgets::choice(ui, frame, LOOKAHEAD);
+                widgets::choice(ui, frame, KEY);
+                widgets::choice(ui, frame, SOLO);
+                widgets::toggle(ui, frame, BYPASS);
+            });
+        });
         ui.horizontal(|ui| {
             widgets::toggle(ui, frame, MOVE_GAIN);
             widgets::toggle(ui, frame, MARK);

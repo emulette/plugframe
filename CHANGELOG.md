@@ -80,6 +80,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - plugframe-ui: the pointer takes every shape egui asks for, as a crosshair, a one-way arrow at an edge or none at all (`egui::CursorIcon::None`), where it was the arrow for all but a hand, a text's and four arrows.
 - plugframe-ui: `Frame::lock_pointer` hides the pointer and holds it where it is while a drag goes on, so that a plugin's own knob turns on past the edge of the screen, and `Frame::asked_pointer_lock` tells a test; `Response::drag_motion` is the drag's movement with or without it.
 - plugframe-ui: `Frame::drag` and `Frame::wheel` give a knob a plugin draws itself the movement the slider has: a drag's, a tenth with Shift, ⌘ or Ctrl held, with the pointer held in its place, and the wheel's in notches; `Frame::with_wheel` gives a detached frame a turn of the wheel.
+- plugframe-ui: `widgets::xy_pad` sets two parameters at once by a dot on a pad, with the slider's fine drags, double-click and wheel, told to the host as one control of both.
 
 ### Changed
 

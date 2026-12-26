@@ -18,6 +18,7 @@ fn editor(&self) -> Option<Box<dyn Editor>> {
 
 - widgets bound to parameters, whose changes reach the host as edits: a slider goes to the pointer, moves finely with
   Shift, ⌘ or Ctrl held, sets the default on a double-click and turns with the wheel
+- a pad of two parameters, moved the same way
 - the same fine drags and wheel for a knob the plugin draws itself
 - zoom, and resizing by the edges within limits
 - the system's menus and file dialogs, and windows and popups beside the editor
