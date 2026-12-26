@@ -75,6 +75,7 @@ pub trait HostEdits {
 
 /// What the mouse does on a parameter's control, as `EditorContext::offer_mouse` tells the host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MousePhase {
     /// A button was pressed.
     Press,

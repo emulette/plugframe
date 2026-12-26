@@ -323,6 +323,8 @@ impl HostEdits for GlueHost {
             MousePhase::Press => PF_MOUSE_PRESS,
             MousePhase::Drag => PF_MOUSE_DRAG,
             MousePhase::Release => PF_MOUSE_RELEASE,
+            // One the C ABI has no number for is not offered.
+            _ => return false,
         };
         (editor.mouse)(editor.context, index as u32, phase, secondary)
     }

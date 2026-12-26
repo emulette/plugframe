@@ -14,6 +14,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: a version whose output has fewer channels than its input, as stereo in and mono out, has no bypass, which Pro Tools then does not offer and a session or the editor leaves off, where bypassing it kept the input's first channels alone.
 - plugframe-ui: `dialogs::trash` gives a `dialogs::TrashError`, which tells a user's no from a file the system did not move, where it gave a `String`; its `to_string()` gives that text.
 - `support_folder::path` gives an error of the kind `InvalidInput` for an entry or a name that leads out of the plugin's folder, as an absolute path or one with `..`, where it gave that path: join such a path yourself.
+- `MousePhase` may gain phases: a `match` on it needs a wildcard arm.
 
 ### Fixed
 
