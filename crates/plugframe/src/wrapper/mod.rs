@@ -10,6 +10,7 @@ mod instance;
 mod kept_editor;
 #[cfg(target_os = "linux")]
 mod pinned;
+mod reaper;
 mod setup;
 mod shape;
 mod timer;
@@ -27,6 +28,7 @@ pub use instance::{Active, Instance, Restored, ValueText};
 pub use kept_editor::KeptEditor;
 #[cfg(target_os = "linux")]
 pub use pinned::pin;
+pub use reaper::{GET_CONFIG_VAR, GetConfigVar, restored_kind};
 pub(crate) use setup::Configured;
 pub use setup::{Bus, MAX_AUX, MAX_CHANNELS, Prepared, Processing};
 pub use shape::{Kind, Shape, buses};

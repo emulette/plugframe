@@ -5,7 +5,7 @@
 //! plug-in's header, but the file's path, which the SDK defines as that of the preset a stream comes from: a stream with
 //! a path and no state type is a preset's. What the file is called is not looked at, neither the path's extension nor
 //! the file's name (`kFileName`, `getFileName`), as a name alone does not say what it is of. A stream that says nothing
-//! is a project's.
+//! is a project's, unless REAPER, which gives no attributes, says otherwise as it restores one (`reaper`).
 
 use std::ffi::{CStr, c_void};
 
@@ -18,31 +18,25 @@ use vst3::Steinberg::{IBStream, IBStreamTrait, kResultOk, tresult};
 
 use super::strings;
 
-/// What the host keeps the state in `stream` for: a preset if its attributes say so, otherwise the project.
-pub(super) fn kind(stream: ComRef<'_, IBStream>) -> StateKind {
-    let Some(attributes) = stream.cast::<IStreamAttributes>() else {
-        return StateKind::Project;
-    };
+/// What the host keeps the state in `stream` for, as its attributes say; `None` for a stream that says nothing.
+pub(super) fn kind(stream: ComRef<'_, IBStream>) -> Option<StateKind> {
+    let attributes = stream.cast::<IStreamAttributes>()?;
     // SAFETY: the stream's attributes live while the stream does, which is for the host's call.
-    let Some(list) = (unsafe { ComRef::from_raw(attributes.getAttributes()) }) else {
-        return StateKind::Project;
-    };
+    let list = unsafe { ComRef::from_raw(attributes.getAttributes()) }?;
     let given = |key| strings::text(&list, key).filter(|text| !text.is_empty());
-    let preset = match given(kStateType) {
-        Some(state_type) => {
-            // SAFETY: the SDK's state types are nul-terminated constants.
-            let preset_types = unsafe { [CStr::from_ptr(kDefault), CStr::from_ptr(kTrackPreset)] };
-            preset_types
-                .iter()
-                .any(|preset| preset.to_bytes() == state_type.as_bytes())
-        }
-        None => given(kFilePathStringType).is_some(),
+    let Some(state_type) = given(kStateType) else {
+        return given(kFilePathStringType).map(|_| StateKind::Preset);
     };
-    if preset {
+    // SAFETY: the SDK's state types are nul-terminated constants.
+    let preset_types = unsafe { [CStr::from_ptr(kDefault), CStr::from_ptr(kTrackPreset)] };
+    let preset = preset_types
+        .iter()
+        .any(|preset| preset.to_bytes() == state_type.as_bytes());
+    Some(if preset {
         StateKind::Preset
     } else {
         StateKind::Project
-    }
+    })
 }
 
 /// How much of the host's stream one read asks for: few reads for a state of megabytes, in a buffer small enough to make
@@ -269,14 +263,10 @@ pub(crate) mod tests {
     #[test]
     fn a_stream_s_state_type_says_whether_it_is_a_preset() {
         let kind_of = |state_type| kind(Stream::host(state_type, Vec::new()).as_com_ref());
-        assert_eq!(kind_of(Some("Project")), StateKind::Project);
-        assert_eq!(kind_of(Some("Default")), StateKind::Preset);
-        assert_eq!(kind_of(Some("TrackPreset")), StateKind::Preset);
-        assert_eq!(
-            kind_of(None),
-            StateKind::Project,
-            "a host that does not say"
-        );
+        assert_eq!(kind_of(Some("Project")), Some(StateKind::Project));
+        assert_eq!(kind_of(Some("Default")), Some(StateKind::Preset));
+        assert_eq!(kind_of(Some("TrackPreset")), Some(StateKind::Preset));
+        assert_eq!(kind_of(None), None, "a host that does not say");
     }
 
     #[test]
@@ -285,23 +275,20 @@ pub(crate) mod tests {
         const PATH: &str = "/Presets/Warm.vstpreset";
         assert_eq!(
             kind_of(vec![(kFilePathStringType, PATH)]),
-            StateKind::Preset
+            Some(StateKind::Preset)
         );
         // Longer than the 128 units of the SDK's other strings.
         let long = String::leak(format!("/{}/Warm.vstpreset", "folder/".repeat(40)));
         assert_eq!(
             kind_of(vec![(kFilePathStringType, long)]),
-            StateKind::Preset
+            Some(StateKind::Preset)
         );
         assert_eq!(
             kind_of(vec![(kStateType, "Project"), (kFilePathStringType, PATH)]),
-            StateKind::Project
+            Some(StateKind::Project)
         );
-        assert_eq!(kind_of(vec![(kFilePathStringType, "")]), StateKind::Project);
-        assert_eq!(
-            kind_of(vec![(kFileName, "Warm.vstpreset")]),
-            StateKind::Project
-        );
+        assert_eq!(kind_of(vec![(kFilePathStringType, "")]), None);
+        assert_eq!(kind_of(vec![(kFileName, "Warm.vstpreset")]), None);
     }
 
     #[test]

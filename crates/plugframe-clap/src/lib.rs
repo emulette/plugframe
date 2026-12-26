@@ -37,6 +37,7 @@ mod plugin;
 mod ports;
 mod presets;
 mod processor;
+mod reaper;
 mod remote_controls;
 mod state;
 mod swap_activation;

@@ -249,6 +249,8 @@ Logic Pro (AU):
 - The preset menu lists Quiet and Look ahead, and choosing one sets the parameters.
 - A .pst: save the probe's setting from the plug-in's menu, save the project and open it again, turn the bypass and Low
   Latency on and load the .pst; both stay on, and the panel says the last state was a preset's.
+- Undo: in a project saved and opened again, turn Low Latency on in the editor and undo it; it is off again. So too in
+  REAPER, with the probe as an AU.
 - A channel strip: save a track's channel strip setting and load it onto another track; the probe there has the gain,
   Low Latency and the zoom of the first, and its panel says the last state was a project's.
 - The panel's beats and bar follow the playhead.
@@ -269,6 +271,9 @@ REAPER (VST3 and CLAP):
   editor or automation, it restarts the plugin once, and dragging the lookahead's control without changing its value
   restarts nothing.
 - Factory presets: the VST3 preset menu lists Quiet and Look ahead, and choosing one sets the parameters.
+- Preset: save an .rpl preset at 100% and not bypassed, then load it at 150% and with the probe's own Bypass on, in VST3
+  and CLAP: the gain is the preset's, the panel says the last state was a preset's, and the editor stays at 150% and
+  bypassed. Undo brings back the gain, and the panel says a project's.
 - Reopen a preset: choose Look ahead, change the gain, save the project and open it again; the gain is as changed.
 - The editor's preset: choose Quiet in REAPER's VST3 preset menu, then Look ahead in the editor's Presets menu; REAPER's
   menu shows Look ahead, and choosing Quiet there sets it again.

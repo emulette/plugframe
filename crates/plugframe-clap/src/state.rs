@@ -1,6 +1,7 @@
 //! The state the host keeps: plugframe's, the parameters and the plugin's own. A host that says what it keeps a state
-//! for, through the state-context extension, has a preset and a duplicate saved as one; any other state is the project's.
-//! A state loaded asks the host to read the parameters' values again, even one whose plugin's own part was not taken back. The
+//! for, through the state-context extension, has a preset and a duplicate saved as one; any other state is the
+//! project's, unless REAPER, which does not have the extension, says otherwise as it restores one (`reaper`). A state
+//! loaded asks the host to read the parameters' values again, even one whose plugin's own part was not taken back. The
 //! next activation takes the latency they give: a state loaded while the plugin is active that gives another latency
 //! asks the host to restart it.
 
@@ -16,6 +17,7 @@ use plugframe::wrapper::Restored;
 use crate::ClapPlugin;
 use crate::errors::StateTooLong;
 use crate::plugin::MainThread;
+use crate::reaper;
 
 /// The most bytes a state read takes: a plugin's own part holds 4 GiB less a byte at most, and as much again leaves room
 /// for any parameter list's values. A stream longer than that holds no state plugframe saved, and would only take memory.
@@ -63,7 +65,7 @@ impl<P: ClapPlugin> PluginStateImpl for MainThread<'_, P> {
     }
 
     fn load(&self, input: &mut InputStream) -> Result<(), PluginError> {
-        self.load_as(input, StateKind::Project)
+        self.load_as(input, reaper::restored_kind(&self.host))
     }
 }
 
@@ -86,11 +88,11 @@ impl<P: ClapPlugin> PluginStateContextImpl for MainThread<'_, P> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::ffi::{CStr, c_char, c_void};
     use std::ptr::NonNull;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::{Arc, Mutex};
 
     use clack_extensions::params::ParamRescanFlags;
     use clack_plugin::host::{HostMainThreadHandle, HostSharedHandle};
@@ -147,6 +149,46 @@ mod tests {
 
     impl ClapPlugin for Refusing {
         const ID: &'static str = "dev.plugframe.test.refusing";
+        const DESCRIPTION: &'static str = "";
+        const FEATURES: &'static [&'static CStr] = &[];
+    }
+
+    /// Notes the kind of the last state it took back.
+    pub(crate) struct Kinds(Mutex<Option<StateKind>>);
+
+    impl Kinds {
+        pub(crate) fn restored(&self) -> Option<StateKind> {
+            *self.0.lock().expect("the test panics")
+        }
+    }
+
+    impl Plugin for Kinds {
+        const NAME: &'static str = "Kinds";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &GAIN;
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Kinds(Mutex::default())
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, plugframe::PluginError> {
+            Ok(Passing)
+        }
+
+        fn restore(&self, _bytes: &[u8], kind: StateKind) -> Result<(), plugframe::PluginError> {
+            *self.0.lock().expect("the test panics") = Some(kind);
+            Ok(())
+        }
+    }
+
+    impl ClapPlugin for Kinds {
+        const ID: &'static str = "dev.plugframe.test.kinds";
         const DESCRIPTION: &'static str = "";
         const FEATURES: &'static [&'static CStr] = &[];
     }
@@ -217,8 +259,12 @@ mod tests {
         size as i64
     }
 
-    /// Loads `bytes` as a host loads a state into `main_thread`.
-    fn load(main_thread: &MainThread<'_, Refusing>, bytes: &[u8]) -> Result<(), PluginError> {
+    /// Loads `bytes` as a host loads a state into `main_thread`, with `context` as one with `state-context` does.
+    pub(crate) fn load<P: ClapPlugin>(
+        main_thread: &MainThread<'_, P>,
+        bytes: &[u8],
+        context: Option<StateContextType>,
+    ) -> Result<(), PluginError> {
         let mut left = bytes;
         let mut stream = clap_istream {
             ctx: std::ptr::from_mut(&mut left).cast(),
@@ -226,7 +272,10 @@ mod tests {
         };
         // SAFETY: the stream and its context outlive the load.
         let input = unsafe { InputStream::from_raw_mut(&mut stream) };
-        PluginStateImpl::load(main_thread, input)
+        match context {
+            Some(context) => PluginStateContextImpl::load(main_thread, input, context),
+            None => PluginStateImpl::load(main_thread, input),
+        }
     }
 
     #[test]
@@ -290,14 +339,14 @@ mod tests {
         assert!(PluginStateImpl::save(&main_thread, output).is_ok());
         shared.instance.parameters.set_plain(0usize, 0.0);
 
-        assert!(load(&main_thread, &saved).is_err());
+        assert!(load(&main_thread, &saved, None).is_err());
         assert_eq!(shared.instance.parameters.plain(0usize), 3.0);
         assert_eq!(
             RESCANS.swap(0, Ordering::Relaxed),
             ParamRescanFlags::VALUES.bits()
         );
         // Not a state plugframe saved: nothing changed, and the host is told nothing.
-        assert!(load(&main_thread, b"not a state").is_err());
+        assert!(load(&main_thread, b"not a state", None).is_err());
         assert_eq!(RESCANS.load(Ordering::Relaxed), 0);
     }
 }

@@ -52,6 +52,7 @@ mod parameters;
 mod presonus;
 mod processor;
 mod programs;
+mod reaper;
 mod replaced;
 #[cfg(target_os = "linux")]
 mod run_loop;

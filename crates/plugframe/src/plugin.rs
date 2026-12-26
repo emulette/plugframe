@@ -113,7 +113,7 @@ pub enum Tail {
 /// keeping the parameters' values alone. Keep what makes the sound in parameters, and the state for what a session adds.
 ///
 /// `Preset` is the kind that holds less: a plugin that keeps more in a project than in a preset tests for `Preset`, so
-/// that a duplicate keeps what a project does.
+/// that a duplicate keeps what a project does. A preset's state may hold a project's bytes (`Plugin::restore`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StateKind {
@@ -414,7 +414,8 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     }
 
     /// The state the instance keeps beside its parameters, for `kind`; plugframe saves the parameters itself. Less than 4
-    /// GiB: a longer one is logged and left out of the state.
+    /// GiB: a longer one is logged and left out of the state. A host that does not say that it saves a preset has it
+    /// saved as a project's, which `restore` may then get back as a preset's.
     ///
     /// When a setting it holds changes, the plugin tells the host (`Notice::State` through its `HostNotifier`), so that
     /// the host sees the session or the preset as changed and not saved; it does not for what changes alone beside the
@@ -446,10 +447,14 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// Nothing by default.
     fn host_context(&self, _context: EditorContext) {}
 
-    /// Takes back what `save` gave, after plugframe restored the parameters. A preset's may come in what `save` gave for
-    /// a project: Pro Tools keeps one state for its sessions and its .tfx presets, so an AAX plugin's .tfx preset comes
-    /// back as `StateKind::Preset` in a project's bytes, of which the plugin takes what a preset holds. A factory
-    /// preset's bytes (`preset_state`) come back as `StateKind::Preset` too.
+    /// Takes back what `save` gave, after plugframe restored the parameters. A factory preset's bytes (`preset_state`)
+    /// come back as `StateKind::Preset` too.
+    ///
+    /// A `StateKind::Preset` may bring a project's bytes: from Pro Tools, which keeps one state for its sessions and its
+    /// .tfx presets, from Logic Pro and REAPER, which say that a state is a preset's only as they load it, and from a
+    /// preset saved by a version of the plugin built with an earlier plugframe, which took more hosts' presets for
+    /// projects. A plugin that keeps more in a project than in a preset takes of such bytes what a preset holds and
+    /// leaves the rest aside.
     ///
     /// `check_state` was asked first, before the parameters were set: bytes the plugin cannot take back are refused
     /// there, leaving the instance as it was. An `Err` here comes too late for that: it leaves the parameters restored,

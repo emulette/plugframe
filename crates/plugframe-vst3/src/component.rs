@@ -18,9 +18,10 @@ use plugframe::panics;
 #[cfg(not(target_os = "linux"))]
 use plugframe::wrapper::MainTimer as NoticesTimer;
 use plugframe::wrapper::{
-    Active, AudioSlot, Instance, KeptEditor, MAX_AUX, NOTICE_PERIOD, Restored, Shape,
+    self, Active, AudioSlot, GetConfigVar, Instance, KeptEditor, MAX_AUX, NOTICE_PERIOD, Restored,
+    Shape,
 };
-use plugframe::{AuxBus, Host, HostEdits, Layout, Notice, Plugin, Preset};
+use plugframe::{AuxBus, Host, HostEdits, Layout, Notice, Plugin, Preset, StateKind};
 #[cfg(target_os = "linux")]
 use vst3::Steinberg::Linux::IRunLoop;
 use vst3::Steinberg::Vst::ChannelContext::IInfoListener;
@@ -49,6 +50,7 @@ use crate::gain_reduction::ReductionMeter;
 use crate::midi;
 use crate::presonus::IGainReductionInfo;
 use crate::programs;
+use crate::reaper;
 use crate::replaced;
 #[cfg(target_os = "linux")]
 use crate::run_loop::{self, Timer as NoticesTimer};
@@ -147,6 +149,9 @@ pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) editor: RefCell<Option<Rc<KeptEditor>>>,
     /// What tells the host the plugin's notices, on its UI thread, from `initialize` to `terminate`.
     notices: RefCell<Option<NoticesTimer>>,
+    /// REAPER's function that says what it restores a state for, where REAPER is the host, from `initialize` to
+    /// `terminate`.
+    reaper: Mutex<Option<GetConfigVar>>,
     /// The run loop of the context the host initialized the component with, or of the one it set on the factory where
     /// that one gives none; on its UI thread alone.
     #[cfg(target_os = "linux")]
@@ -242,9 +247,20 @@ impl<P: Vst3Plugin> Component<P> {
             reduction: ReductionMeter::default(),
             editor: RefCell::new(None),
             notices: RefCell::new(None),
+            reaper: Mutex::new(None),
             #[cfg(target_os = "linux")]
             run_loop: RefCell::new(None),
         }
+    }
+
+    /// What REAPER restores a state for, asked within the restore; a project for another host.
+    fn reaper_restored_kind(&self) -> StateKind {
+        let get_config_var = *self.reaper.lock().unwrap_or_else(PoisonError::into_inner);
+        get_config_var.map_or(StateKind::Project, |get_config_var| {
+            // SAFETY: the function is REAPER's, of the context it initialized the component with, and REAPER is
+            // restoring a state on this thread.
+            unsafe { wrapper::restored_kind(get_config_var) }
+        })
     }
 
     /// Takes the run loop of the context the host set on the factory, before the host initializes the component.
@@ -583,6 +599,9 @@ impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
                     self.shared.instance.plugin.set_host(&host);
                 }
             }
+            // SAFETY: as above.
+            let get_config_var = unsafe { reaper::get_config_var(context) };
+            *self.reaper.lock().unwrap_or_else(PoisonError::into_inner) = get_config_var;
             let shared = Arc::clone(&self.shared);
             let tick = Box::new(move || shared.tell_notices());
             #[cfg(not(target_os = "linux"))]
@@ -608,6 +627,7 @@ impl<P: Vst3Plugin> IPluginBaseTrait for Component<P> {
     unsafe fn terminate(&self) -> tresult {
         panics::caught(kInternalError, || {
             self.notices.borrow_mut().take();
+            *self.reaper.lock().unwrap_or_else(PoisonError::into_inner) = None;
             self.shared.set_handler(None);
             kResultOk
         })
@@ -784,7 +804,8 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
                 return kResultFalse;
             };
             // The host learns the values the state set, though the plugin did not take back its own part of it.
-            let plugin = match self.shared.instance.take_back(&bytes, stream::kind(state)) {
+            let kind = stream::kind(state).unwrap_or_else(|| self.reaper_restored_kind());
+            let plugin = match self.shared.instance.take_back(&bytes, kind) {
                 Restored::Nothing(_) => return kResultFalse,
                 Restored::Parameters(plugin) => plugin,
             };
@@ -809,7 +830,8 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
             let Some(state) = (unsafe { ComRef::from_raw(state) }) else {
                 return kInvalidArgument;
             };
-            stream::write_all(state, &self.shared.instance.save(stream::kind(state)))
+            let kind = stream::kind(state).unwrap_or(StateKind::Project);
+            stream::write_all(state, &self.shared.instance.save(kind))
         })
     }
 }

@@ -576,18 +576,17 @@ impl Plugin for Probe {
         bytes
     }
 
-    /// A state without a zoom, or a preset's, even in a project's bytes as an AAX .tfx preset brings them,
-    /// leaves the zoom as it is; a zoom that is not a finite one above 0 is no state the probe saved. What follows the
-    /// zoom, which the processor saw, is not taken back; the Name is, a .tfx's too, and a state without one leaves it
-    /// as it is.
+    /// A state without a zoom, or a preset's, even in a project's bytes, leaves the zoom as it is; a zoom that is not a
+    /// finite one above 0 is no state the probe saved. What follows the zoom, which the processor saw, is not taken
+    /// back; the Name is, a preset's in a project's bytes too, and a state without one leaves it as it is.
     fn restore(&self, bytes: &[u8], kind: StateKind) -> Result<(), PluginError> {
         self.seen.restored(kind);
         if bytes.is_empty() {
             return Ok(());
         }
         let saved = saved_name(bytes);
-        // Only Pro Tools gives bytes as a preset, a .tfx's, which are a project's: its Name is a setting the preset
-        // keeps, and its zoom and what the processor saw are not.
+        // A preset may bring a project's bytes (`Plugin::restore`): its Name is a setting the preset keeps, and its zoom
+        // and what the processor saw are not.
         if kind == StateKind::Preset {
             self.restore_name(saved);
             return Ok(());
@@ -1005,7 +1004,7 @@ mod tests {
         );
         assert!(host.state_matches(&named, StateKind::Project));
         assert!(host.plugin().state_matches(&zoom_alone, StateKind::Project));
-        // A .tfx preset, a project's bytes Pro Tools gives as a preset, brings its Name.
+        // A preset in a project's bytes, as a .tfx is, brings its Name.
         let project = host.plugin().save(StateKind::Project);
         if let Ok(mut name) = host.plugin().name.lock() {
             "other".clone_into(&mut name);

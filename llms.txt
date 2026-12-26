@@ -78,7 +78,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   (bytes of an earlier version), `check_state` (which refuses before anything is set), the parameters, then `restore`.
   Each is for a `StateKind`: a project, a preset, which leaves out the bypass and the parameters excluded from presets,
   or a duplicate, which holds what a project does. Test for `Preset`, not `Project`.
-  Pro Tools keeps one state for a session and a .tfx preset, so `restore` gets a project's bytes as `StateKind::Preset`.
+  Pro Tools, Logic Pro and REAPER save a preset as a project, so `restore` gets a project's bytes as
+  `StateKind::Preset` and leaves aside what a preset does not hold.
 - **Moving a product from another framework.** `Vst3Plugin::REPLACES` lists the older VST3 classes with their parameters'
   places, and `Plugin::adopt_state` reads the states they saved. AU and AAX hosts, and CLAP ones, know a plugin by its
   codes or its id, which the new version keeps.
@@ -131,10 +132,11 @@ Each type's documentation holds the rest:
   plugin runs in surround in REAPER only as its `DEFAULT_BUSES`.
   Logic offers surround versions on surround tracks only, up to 7.1.4. A Pro Tools processing AudioSuite plugin takes
   a surround clip in its layout only in multi-input mode; its default, mono mode, takes each channel in mono.
-- A VST3 host that gives a preset's stream neither a state type nor the file's path does not say what it is: such a
-  preset keeps the whole state, the bypass and the parameters excluded from presets among them. AU presets keep the
-  whole state too: `restore` gets one as `StateKind::Preset`, in a project's bytes, once the host has set the instance's
-  state as a document's, as Logic Pro does as it opens a project, and else as a project's.
+- REAPER marks no preset, but plugframe asks it, in VST3 and CLAP, what it restores a state for. Any other VST3 host that
+  gives a preset's stream neither a state type nor the file's path keeps the whole state in its presets, the bypass and
+  the parameters excluded from presets among them. AU presets keep the whole state too: `restore` gets one as
+  `StateKind::Preset`, in a project's bytes, once the host has set the instance's state as a document's, as Logic Pro
+  does as it opens a project, and else as a project's.
 
 ## Building and checking
 
