@@ -11,6 +11,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - plugframe-ui: on Windows, an editor larger than the host's view it is in goes on drawing and leaves the host's thread free, where Windows asked it to paint without end and its timers stopped.
 - plugframe-ui: on Windows, an editor follows the scale of the monitor the host's window is moved to, its size and text with it, where it kept the scale of the monitor it opened on.
+- plugframe-ui: a popup opened as a mouse button is pressed closes on the next press outside it, as one opened by a click does, where a press in the host's window left it open.
 
 ## [0.3.9] - 2026-12-24
 

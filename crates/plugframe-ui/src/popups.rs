@@ -66,6 +66,18 @@ impl Popups {
     }
 }
 
+/// Whether a mouse button was held as the timer last looked, so that only a new press closes the group.
+#[derive(Default)]
+struct Held(Cell<bool>);
+
+impl Held {
+    /// Whether a press is new since the timer last looked, a button being held now if `pressed`.
+    fn pressed_anew(&self, pressed: bool) -> bool {
+        let held = self.0.replace(pressed);
+        pressed && !held
+    }
+}
+
 /// The base window's place and zoom as the root opened, which the group closes as they change.
 #[derive(Clone, Copy)]
 struct Opened {
@@ -81,8 +93,7 @@ pub(crate) struct Group {
     besides: Besides,
     popups: Popups,
     opened: Cell<Option<Opened>>,
-    /// A mouse button was held as the timer last looked, so that only a new press closes the group.
-    held: Cell<bool>,
+    held: Held,
     /// The keys went to the group's windows or the base's since the root opened, so that only their going elsewhere
     /// closes it.
     had_keys: Cell<bool>,
@@ -97,7 +108,7 @@ impl Group {
             besides,
             popups: Popups::default(),
             opened: Cell::new(None),
-            held: Cell::new(false),
+            held: Held::default(),
             had_keys: Cell::new(false),
             waiting: Cell::new(false),
         }
@@ -174,7 +185,7 @@ impl Group {
             at: view::origin_on_screen(base),
             zoom,
         }));
-        self.held.set(view::mouse_pressed());
+        self.held.0.set(view::mouse_pressed());
         self.had_keys.set(false);
     }
 
@@ -220,8 +231,7 @@ impl Group {
             self.opened.set(None);
             return;
         }
-        let pressed = view::mouse_pressed();
-        let new_press = pressed && !self.held.replace(pressed);
+        let new_press = self.held.pressed_anew(view::mouse_pressed());
         let mut ours = open.clone();
         ours.push(self.base.clone());
         let keys_ours = view::keys_within(&ours);
@@ -239,6 +249,13 @@ impl Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_press_after_the_one_that_opened_the_popup_was_let_go_is_new() {
+        let held = Held(Cell::new(true));
+        let looks = [true, false, true, true, false].map(|pressed| held.pressed_anew(pressed));
+        assert_eq!(looks, [false, false, true, false, false]);
+    }
 
     #[test]
     fn a_popup_that_closes_is_told_to_the_window_that_opened_it_once() {
