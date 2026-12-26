@@ -20,6 +20,7 @@ use clack_plugin::process::{
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::host::clap_host;
 use clap_sys::plugin::clap_plugin;
+use clap_sys::process::{CLAP_PROCESS_ERROR, clap_process};
 use clap_sys::version::CLAP_VERSION;
 use plugframe::{
     Block, Buses, Layout, Message, Param, Parameter, ParameterEdits, Parameters, Plugin,
@@ -453,6 +454,40 @@ pub(crate) fn with_initialized<P: ClapPlugin, R>(
         destroy(plugin);
         result
     }
+}
+
+/// Processes a block of 8 frames of a mono plugin in place, with the host's events `input`.
+///
+/// # Safety
+///
+/// `plugin` is processing, and this its audio thread.
+pub(crate) unsafe fn process_mono(plugin: *const clap_plugin, input: &EventBuffer) {
+    let mut samples = [0.5f32; 8];
+    let mut channels = [samples.as_mut_ptr()];
+    let mut port = clap_audio_buffer {
+        data32: channels.as_mut_ptr(),
+        data64: std::ptr::null_mut(),
+        channel_count: 1,
+        latency: 0,
+        constant_mask: 0,
+    };
+    let taken = port;
+    let mut sent = EventBuffer::new();
+    let (events, mut sent) = (input.as_input(), sent.as_output());
+    let call = clap_process {
+        steady_time: -1,
+        frames_count: 8,
+        transport: std::ptr::null(),
+        audio_inputs: &taken,
+        audio_outputs: &mut port,
+        audio_inputs_count: 1,
+        audio_outputs_count: 1,
+        in_events: events.as_raw(),
+        out_events: sent.as_raw(),
+    };
+    // SAFETY: the plugin is processing, as the caller says; the call's buffers and events outlast it.
+    let status = unsafe { (*plugin).process.expect("the test panics")(plugin, &call) };
+    assert_ne!(status, CLAP_PROCESS_ERROR);
 }
 
 /// Runs `test` with a new `P` activated by the host that offers nothing, in blocks of up to 64 frames.

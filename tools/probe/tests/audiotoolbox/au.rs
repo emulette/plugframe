@@ -51,6 +51,9 @@ const SET_RENDER_CALLBACK: u32 = 23;
 const SEEN: &str = "the AU's class info keeps what the probe saw";
 const ELEMENT_NAME: u32 = 30;
 const LATENCY: u32 = 12;
+const FREQUENCY_RESPONSE: u32 = 52;
+/// `kNumberOfResponseFrequencies`.
+const RESPONSE_BINS: usize = 1_024;
 const TAIL_TIME: u32 = 20;
 const IMMEDIATE: u32 = 1;
 const STREAM_FORMAT: u32 = 8;
@@ -474,6 +477,78 @@ fn turn(unit: AudioUnit, toggle: Param<bool>, on: bool) {
         )
     };
     assert_eq!(status, 0, "the AU takes the parameter");
+}
+
+/// An `AudioUnitFrequencyResponseBin`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ResponseBin {
+    frequency: f64,
+    magnitude: f64,
+}
+
+/// The unit's frequency response at `frequencies`, each magnitude NaN before, the bins after them marked unused.
+fn response(unit: &Unit, frequencies: &[f64]) -> Vec<ResponseBin> {
+    let unused = ResponseBin {
+        frequency: -1.0,
+        magnitude: f64::NAN,
+    };
+    let mut bins = vec![unused; RESPONSE_BINS];
+    for (bin, &frequency) in bins.iter_mut().zip(frequencies) {
+        bin.frequency = frequency;
+    }
+    let mut size = size_of_val(&bins[..]) as u32;
+    let whole = size;
+    // SAFETY: the unit is alive, and the property writes no more than the bins, whose size it is given.
+    let status = unsafe {
+        AudioUnitGetProperty(
+            unit.raw(),
+            FREQUENCY_RESPONSE,
+            GLOBAL_SCOPE,
+            0,
+            bins.as_mut_ptr().cast(),
+            &raw mut size,
+        )
+    };
+    assert_eq!((status, size), (0, whole), "the AU gives its response");
+    bins
+}
+
+/// The equalizer's curve, a bell of the gain at the frequency, as the parameters are as the host asks, with no render
+/// between.
+fn the_frequency_response_is_the_equalizer_s_curve_for_the_parameters_set(component: Component) {
+    let unit = Unit::new(component);
+    let set = |parameter: Param<f64>, value: f32| {
+        let id = Probe::PARAMETERS[parameter.index()].numeric_id();
+        // SAFETY: the unit is alive.
+        let status = unsafe { AudioUnitSetParameter(unit.raw(), id, GLOBAL_SCOPE, 0, value, 0) };
+        assert_eq!(status, 0, "the AU takes the parameter");
+    };
+    let frequencies = [500.0, 1_000.0, 2_000.0, 20_000.0];
+    let flat = response(&unit, &frequencies);
+    assert!(flat[..4].iter().all(|bin| bin.magnitude.abs() < 1e-6));
+    for (gain, frequency, expected) in [
+        (12.0, 1_000.0, [6.0, 12.0, 6.0]),
+        (-6.0, 2_000.0, [-0.375, -3.0, -6.0]),
+    ] {
+        set(GAIN, gain);
+        set(FREQUENCY, frequency);
+        let bins = response(&unit, &frequencies);
+        for ((bin, &asked), expected) in bins.iter().zip(&frequencies).zip(expected) {
+            assert_eq!(bin.frequency, asked, "the host's own");
+            assert!(
+                (bin.magnitude - expected).abs() < 0.01,
+                "{} dB at {asked} Hz, not {expected}",
+                bin.magnitude
+            );
+        }
+        assert!(
+            bins[4..]
+                .iter()
+                .all(|bin| bin.frequency == -1.0 && bin.magnitude.is_nan()),
+            "the bins unused are left"
+        );
+    }
 }
 
 /// The bytes of plugframe's state that the class info `info` holds.
@@ -1290,6 +1365,10 @@ const TESTS: &[Test] = &[
     (
         "a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread",
         a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread,
+    ),
+    (
+        "the_frequency_response_is_the_equalizer_s_curve_for_the_parameters_set",
+        the_frequency_response_is_the_equalizer_s_curve_for_the_parameters_set,
     ),
 ];
 

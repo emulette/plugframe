@@ -173,6 +173,9 @@ Every host:
   knob not snapping back to the envelope while it moves.
 - Hot reload badge: with the probe's bundles built with `--hot-reload`, a click on the badge opens its menu; the corner
   and the size chosen stay as `cargo build -p plugframe-probe --lib` swaps a new build in, and in the next editor opened.
+- CLAP curves, in a host that reads `mini-curve-display`: beside the plugin's name in the mixer, the bell of the gain at
+  the frequency and the compressor's lines at the threshold; each follows its parameters as the editor and the automation
+  move them, playing and stopped.
 
 Pro Tools (AAX, Pro Tools Developer):
 

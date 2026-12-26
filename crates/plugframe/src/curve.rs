@@ -3,9 +3,8 @@
 use crate::parameters::Parameters;
 use crate::plugin::Plugin;
 
-/// A curve the plugin gives the host to draw, one of `Plugin::CURVES`, as Pro Tools draws an equalizer's in its Mix
-/// window and a control surface a compressor's: what it shows and the ends of its axes, and the meters that move a
-/// point along it. Its values are `Plugin::curve_values`'.
+/// A curve the plugin gives the host to draw, one of `Plugin::CURVES`, which says what hosts do: what it shows and the
+/// ends of its axes, and the meters that move a point along it. Its values are `Plugin::curve_values`'.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Curve {
     kind: CurveKind,
@@ -16,7 +15,7 @@ pub struct Curve {
 
 impl Curve {
     /// A curve of `kind`, drawn from the least to the most of `across` and of `up`, each in the unit the kind says. A
-    /// host may ask for values past them, and draw an axis of its own.
+    /// host may ask for values past them, and draw axes of its own, as an AU host always does.
     pub const fn new(kind: CurveKind, across: (f32, f32), up: (f32, f32)) -> Self {
         Self {
             kind,
@@ -26,9 +25,9 @@ impl Curve {
         }
     }
 
-    /// With the meters that say where on the curve the audio is now, which a host that shows it moves a point by: the
-    /// indices in `Plugin::METERS` of the one across, a compressor's input, and of the one up, its output or how far it
-    /// lowers the gain.
+    /// With the meters that say where on the curve the audio is now, which an AAX host that shows it moves a point by:
+    /// the indices in `Plugin::METERS` of the one across, a compressor's input, and of the one up, its output or how
+    /// far it lowers the gain.
     #[must_use]
     pub const fn with_meters(self, across: usize, up: usize) -> Self {
         Self {
@@ -62,12 +61,14 @@ impl Curve {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CurveKind {
-    /// An equalizer's gain in decibels at each frequency in hertz. Pro Tools asks it of a plugin in its EQ category.
+    /// An equalizer's gain in decibels at each frequency in hertz. Pro Tools asks it of a plugin in its EQ category; it
+    /// is a CLAP host's gain response and an AU host's frequency response.
     Equalizer,
     /// The level a compressor, a limiter, an expander or a gate gives for each level of its input, both in decibels.
-    /// Pro Tools asks it of a plugin in its dynamics category, as the next.
+    /// Pro Tools asks it of a plugin in its dynamics category, as the next; it is a CLAP host's transfer curve.
     Dynamics,
-    /// How far such a plugin lowers the gain for each level of its input, both in decibels.
+    /// How far such a plugin lowers the gain for each level of its input, both in decibels. A CLAP host has no kind of
+    /// its own for it.
     Reduction,
 }
 

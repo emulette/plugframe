@@ -97,9 +97,10 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
 - **AudioSuite.** A block neither plays nor has a position, and each clip starts over from a new processor. An analysis
   run is an `Analysis` on the main thread, told of from Pro Tools 12.0 on.
 - **Meters and curves for the host.** `Plugin::GAIN_REDUCTION_METER` shows the processor's `gain_reduction` in AAX,
-  VST3 and CLAP hosts. Only AAX hosts show the rest: `Plugin::METERS` with the processor's values, and `Plugin::CURVES`
-  with `curve_values`, which any thread but the audio one asks. Pro Tools draws an equalizer's curve for a plugin in its
-  EQ category alone.
+  VST3 and CLAP hosts. Only AAX hosts show the rest of the meters: `Plugin::METERS` with the processor's values. The
+  curves, `Plugin::CURVES` with `curve_values`, which any thread but the audio one asks, reach AAX hosts, where Pro Tools
+  draws an equalizer's for a plugin in its EQ category alone, CLAP hosts with the draft `mini-curve-display`, and AU
+  hosts, an equalizer's alone.
 - **Editors.** plugframe keeps the editor of `plugframe_ui::editor(size, state, update)` for the instance's life, so its
   state, size and zoom outlive a window. `update` lays out each frame with egui itself. Edits reach the host through
   `frame.context()` or the `widgets`; what a frame asks for besides (a size, a menu, a window) is done once it is drawn.

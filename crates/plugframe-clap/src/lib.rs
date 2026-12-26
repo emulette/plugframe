@@ -30,6 +30,7 @@ mod gain_reduction;
 mod gui;
 #[doc(hidden)]
 pub mod hot_reload;
+mod mini_curve_display;
 mod notes;
 mod notices;
 mod params;

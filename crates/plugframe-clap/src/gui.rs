@@ -527,6 +527,7 @@ mod tests {
             key: Default::default(),
             aux: Default::default(),
             reduction: Default::default(),
+            drawn: Default::default(),
             edits: Arc::new(crate::edits::Edits::new(0)),
         };
         let main_thread = MainThread {
@@ -538,6 +539,7 @@ mod tests {
             state: None,
             track_info: None,
             voice_info: None,
+            curve_display: None,
             gui: Gui::default(),
         };
         let configuration = GuiConfiguration {

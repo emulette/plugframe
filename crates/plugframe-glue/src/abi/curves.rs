@@ -79,7 +79,7 @@ pub(super) unsafe extern "C" fn plugframe_curve(
     })
 }
 
-/// Notes the normalized `value` an AAX host has for the parameter at `index`, or for the host bypass at the plugin's
+/// Notes the normalized `value` the host has for the parameter at `index`, or for the host bypass at the plugin's
 /// parameter count, which the curves are drawn for from now: `plugframe_restore` has them drawn for the values it sets.
 /// On any thread.
 ///
@@ -132,6 +132,71 @@ pub(super) unsafe extern "C" fn plugframe_curve_values(
         };
         // SAFETY: the caller passes a live instance.
         unsafe { glued(plugin) }.curve_values(kind, inputs, values)
+    })
+}
+
+/// A frequency in hertz a host asks an equalizer's gain at, and the gain in decibels.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct PfResponseBin {
+    frequency: f64,
+    magnitude: f64,
+}
+
+// The layout `plugframe.h` gives it.
+const _: () =
+    assert!(size_of::<PfResponseBin>() == 16 && offset_of!(PfResponseBin, magnitude) == 8);
+
+/// How many bins the plugin is asked for at a time: `Plugin::curve_values` is promised a few hundred.
+const BINS_AT_A_TIME: usize = 256;
+
+/// Writes the gain of the plugin's equalizer's curve at the frequency of each of the `count` bins, up to the first with
+/// a negative one, from which on they are left as they are: a frequency that is not finite has the least of the curve's
+/// axis up. Whether the plugin has the curve. On any thread but the audio one.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `bins` is null or holds `count` bins, which nothing else refers to
+/// during the call.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_frequency_response(
+    plugin: *const PfPlugin,
+    bins: *mut PfResponseBin,
+    count: u32,
+) -> bool {
+    panics::caught(false, || {
+        // SAFETY: the caller passes a live instance.
+        let glued = unsafe { glued(plugin) };
+        let Some(curve) = glued.curve(CurveKind::Equalizer) else {
+            return false;
+        };
+        if bins.is_null() {
+            return false;
+        }
+        // SAFETY: the caller passes `count` bins, not null, which nothing else refers to during the call.
+        let bins = unsafe { slice::from_raw_parts_mut(bins, count as usize) };
+        let asked = bins
+            .iter()
+            .position(|bin| bin.frequency < 0.0)
+            .unwrap_or(bins.len());
+        for bins in bins[..asked].chunks_mut(BINS_AT_A_TIME) {
+            let (mut inputs, mut values) = ([0.0; BINS_AT_A_TIME], [0.0; BINS_AT_A_TIME]);
+            let (inputs, values) = (&mut inputs[..bins.len()], &mut values[..bins.len()]);
+            // One past an `f32`'s range is not finite either. The plugin is asked at a frequency of its axis instead.
+            let finite = |bin: &PfResponseBin| (bin.frequency as f32).is_finite();
+            for (input, bin) in inputs.iter_mut().zip(&*bins) {
+                *input = if finite(bin) {
+                    bin.frequency as f32
+                } else {
+                    curve.across().0
+                };
+            }
+            glued.curve_values(CurveKind::Equalizer, inputs, values);
+            for (bin, &value) in bins.iter_mut().zip(&*values) {
+                bin.magnitude = f64::from(if finite(bin) { value } else { curve.up().0 });
+            }
+        }
+        true
     })
 }
 
@@ -291,5 +356,75 @@ mod tests {
         assert_eq!(curve(PF_CURVE_REDUCTION), None);
         // SAFETY: the instance is live, freed once.
         unsafe { plugframe_free(plugin) };
+    }
+
+    /// An equalizer that gives each frequency's own number of hertz as its gain.
+    struct Response;
+
+    impl Plugin for Response {
+        const NAME: &'static str = "Response";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const CURVES: &'static [Curve] = &[Curve::new(
+            CurveKind::Equalizer,
+            (20.0, 20_000.0),
+            (-24.0, 24.0),
+        )];
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Response
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+
+        fn curve_values(
+            &self,
+            _kind: CurveKind,
+            _parameters: &Parameters,
+            inputs: &[f32],
+            values: &mut [f32],
+        ) {
+            assert!(inputs.len() <= 512 && inputs.iter().all(|input| input.is_finite()));
+            values.copy_from_slice(inputs);
+        }
+    }
+
+    /// The magnitudes `P` gives for `frequencies`, each 7 before; `None` for a plugin without the curve.
+    fn response<P: Plugin>(frequencies: &[f64]) -> Option<Vec<f64>> {
+        let mut bins: Vec<_> = frequencies
+            .iter()
+            .map(|&frequency| PfResponseBin {
+                frequency,
+                magnitude: 7.0,
+            })
+            .collect();
+        // SAFETY: the format is a nul-terminated string; the instance is live, and freed once after; the bins are as
+        // many as given.
+        let has = unsafe {
+            let plugin = new::<P>(c"test".as_ptr(), PF_KIND_EFFECT);
+            let has = plugframe_frequency_response(plugin, bins.as_mut_ptr(), bins.len() as u32);
+            plugframe_free(plugin);
+            has
+        };
+        has.then(|| bins.iter().map(|bin| bin.magnitude).collect())
+    }
+
+    #[test]
+    fn a_frequency_response_is_the_equalizer_s_up_to_the_first_negative_frequency() {
+        assert_eq!(
+            response::<Response>(&[100.0, f64::NAN, f64::INFINITY, 1e300, 0.0, -1.0, 200.0]),
+            Some(vec![100.0, -24.0, -24.0, -24.0, 0.0, 7.0, 7.0])
+        );
+        let all: Vec<_> = (0..1_024).map(f64::from).collect();
+        assert_eq!(response::<Response>(&all), Some(all.clone()));
+        assert_eq!(response::<Limiter>(&[100.0]), None);
     }
 }

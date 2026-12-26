@@ -84,13 +84,14 @@ fn take_changes<P: ClapPlugin>(
 }
 
 impl<P: ClapPlugin> MainThread<'_, P> {
-    /// After a state or a preset set the parameters: the host reads their values again, and an active plugin whose
-    /// latency they changed asks to be restarted.
+    /// After a state or a preset set the parameters: the host reads their values again, an active plugin whose latency
+    /// they changed asks to be restarted, and a host that shows the plugin's curves is told they changed.
     pub(crate) fn values_changed(&self) {
         if let Some(params) = &self.params {
             params.rescan(&self.host, ParamRescanFlags::VALUES);
         }
         self.restart_if_latency_changed();
+        self.tell_curves(true);
     }
 
     /// Asks the host to restart the plugin if it is active and the latency changed, as a CLAP host takes a new latency
@@ -196,6 +197,7 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
             }
         });
         self.shared.edits.send(output, self.shared.host);
+        self.shared.ask_to_tell_curves();
     }
 }
 
@@ -239,6 +241,7 @@ impl<P: ClapPlugin> PluginAudioProcessorParams for AudioProcessor<'_, P> {
     fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
         self.take_changes(input);
         self.shared.edits.send(output, self.shared.host);
+        self.shared.ask_to_tell_curves();
     }
 }
 

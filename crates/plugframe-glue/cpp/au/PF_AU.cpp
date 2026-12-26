@@ -325,6 +325,12 @@ PF_ElementLayout Labelled(const AudioChannelLayout& layout)
 	return found;
 }
 
+/// The bins a host reads a frequency response into.
+using PF_FrequencyResponse = std::array<PfResponseBin, kNumberOfResponseFrequencies>;
+static_assert(sizeof(PfResponseBin) == sizeof(AudioUnitFrequencyResponseBin) &&
+                  offsetof(PfResponseBin, magnitude) == offsetof(AudioUnitFrequencyResponseBin, mMagnitude),
+              "PfResponseBin is AU's bin");
+
 /// How the host set an element: the layout its channels' labels are, where it set a channel layout, and its channels.
 struct PF_Element
 {
@@ -991,6 +997,14 @@ public:
 					outDataSize = sizeof(UInt32);
 					outWritable = false;
 					return noErr;
+				case kAudioUnitProperty_FrequencyResponse:
+					if (!HasFrequencyResponse())
+						return kAudioUnitErr_InvalidProperty;
+					if (inElement != 0)
+						return kAudioUnitErr_InvalidElement;
+					outDataSize = sizeof(PF_FrequencyResponse);
+					outWritable = false;
+					return noErr;
 				default: break;
 			}
 		}
@@ -1187,6 +1201,8 @@ public:
 					std::memcpy(outData, &supported, sizeof(supported));
 					return noErr;
 				}
+				case kAudioUnitProperty_FrequencyResponse:
+					return FrequencyResponse(inElement, outData);
 				default: break;
 			}
 		}
@@ -2226,6 +2242,37 @@ private:
 	uint32_t Dependents(int index, uint32_t* ids, uint32_t capacity) const
 	{
 		return plugframe_parameter_dependents(mPlugin, static_cast<uint32_t>(index), ids, capacity);
+	}
+
+	/// Whether the plugin has an equalizer's curve, which the host reads as the unit's frequency response.
+	bool HasFrequencyResponse() const
+	{
+		PfCurve curve{};
+		return plugframe_curve(mPlugin, PF_CURVE_EQUALIZER, &curve);
+	}
+
+	/// Fills the magnitudes of the host's bins in outData, for the parameters as the element has them, which a block to
+	/// come may take later. As with Apple's filters, no listener is told as the response changes: a view asks for it
+	/// again as a parameter changes.
+	OSStatus FrequencyResponse(AudioUnitElement element, void* outData)
+	{
+		if (!HasFrequencyResponse())
+			return kAudioUnitErr_InvalidProperty;
+		if (element != 0)
+			return kAudioUnitErr_InvalidElement;
+		for (uint32_t index = 0; index < mParameters.size(); index++)
+			if (IsHosts(index))
+				plugframe_set_curve_parameter(
+					mPlugin, index,
+					plugframe_parameter_to_normalized(mPlugin, index, this->Globals()->GetParameter(mParameters[index].first)));
+		plugframe_set_curve_parameter(mPlugin, static_cast<uint32_t>(mParameters.size()),
+		                              mBypassed.load(std::memory_order_relaxed) ? 1.0 : 0.0);
+		PF_FrequencyResponse bins{};
+		std::memcpy(bins.data(), outData, sizeof(bins));
+		if (!plugframe_frequency_response(mPlugin, bins.data(), static_cast<uint32_t>(bins.size())))
+			return kAudioUnitErr_InvalidProperty;
+		std::memcpy(outData, bins.data(), sizeof(bins));
+		return noErr;
 	}
 
 	/// The index of the host's parameter with id, in the global scope; -1 for none, as for a hidden one.

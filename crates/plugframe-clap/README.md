@@ -22,6 +22,7 @@ Hosts get:
 - the factory presets through preset discovery
 - the state, latency, tail, render mode and the editor
 - the gain reduction, for a plugin with `Plugin::GAIN_REDUCTION_METER` (the draft `gain-adjustment-metering`)
+- the curves, for a plugin with `Plugin::CURVES` (the draft `mini-curve-display`)
 
 `cargo plugframe bundle` builds the `.clap`.
 

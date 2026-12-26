@@ -40,6 +40,7 @@ use crate::ClapPlugin;
 use crate::edits::{Edits, Queued};
 use crate::gain_reduction::{LastReduction, PluginGainAdjustmentMetering};
 use crate::gui::Gui;
+use crate::mini_curve_display::{Drawn, HostMiniCurveDisplay, PluginMiniCurveDisplay};
 use crate::notices::Waking;
 use crate::ports;
 use crate::processor::AudioProcessor;
@@ -90,6 +91,9 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
         }
         if P::GAIN_REDUCTION_METER {
             builder.register::<PluginGainAdjustmentMetering>();
+        }
+        if !P::CURVES.is_empty() {
+            builder.register::<PluginMiniCurveDisplay>();
         }
     }
 }
@@ -145,6 +149,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
         let woken = Arc::clone(&waking);
         instance.wake_on_notice(Box::new(move || woken.wake()));
         let edits = Arc::new(Edits::new(instance.parameters.count()));
+        let drawn = Drawn::new(&instance);
         Ok(Shared {
             instance,
             host,
@@ -156,6 +161,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             key: KeyPort::default(),
             aux: AuxPorts::default(),
             reduction: LastReduction::default(),
+            drawn,
             edits,
         })
     }
@@ -169,6 +175,14 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
         let state = host.get_extension::<HostState>();
         let track_info = host.get_extension::<HostTrackInfo>();
         let voice_info = host.get_extension::<HostVoiceInfo>();
+        let curve_display = if P::CURVES.is_empty() {
+            None
+        } else {
+            host.get_extension::<HostMiniCurveDisplay>()
+        };
+        if let Some(display) = &curve_display {
+            display.set_static(&host);
+        }
         let main_thread = MainThread {
             shared,
             host,
@@ -177,6 +191,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             state,
             track_info,
             voice_info,
+            curve_display,
             gui: Gui::default(),
         };
         let info = host.info();
@@ -211,6 +226,8 @@ pub struct Shared<'a, P: ClapPlugin> {
     pub(crate) aux: AuxPorts,
     /// The gain reduction the host reads, for a plugin with `GAIN_REDUCTION_METER`.
     pub(crate) reduction: LastReduction,
+    /// What the host has of the plugin's curves, for a plugin with `CURVES`.
+    pub(crate) drawn: Drawn,
     /// The editor's edits on their way to the host.
     pub(crate) edits: Arc<Edits>,
 }
@@ -277,6 +294,8 @@ pub struct MainThread<'a, P: ClapPlugin> {
     pub(crate) track_info: Option<HostTrackInfo>,
     /// The host's voice-info extension, which is told when the plugin plays more or fewer voices.
     pub(crate) voice_info: Option<HostVoiceInfo>,
+    /// The host's mini-curve-display extension, which is told when the curves change, for a plugin with `CURVES`.
+    pub(crate) curve_display: Option<HostMiniCurveDisplay>,
     /// The editor while the host shows it; it closes when dropped, at the latest with this part.
     pub(crate) gui: Gui,
 }
@@ -286,7 +305,7 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
     /// change of a parameter that changes the latency asked for: the plugin's edits are queued for the host, as the
     /// editor's are, an active plugin whose latency changed asks to be restarted, the host marks a changed state as
     /// not saved, rescans the parameters' info for new names and their values' text for new texts, and reads the voices
-    /// again.
+    /// again. A host that shows the plugin's curves is told as they change, with the parameters or the state.
     /// On Linux the open editor asks for it too, and takes what came to its windows.
     fn on_main_thread(&self) {
         self.gui.take_events();
@@ -300,6 +319,7 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
             });
         }
         self.restart_if_latency_changed();
+        self.tell_curves(notices.contains(Notice::State));
         if notices.contains(Notice::State)
             && let Some(state) = &self.state
         {

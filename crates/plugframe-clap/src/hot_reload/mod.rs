@@ -74,14 +74,19 @@ use plugframe::wrapper::hot_reload::{
 };
 
 use crate::errors::SwapError;
+use crate::mini_curve_display::{
+    CLAP_EXT_MINI_CURVE_DISPLAY, CLAP_MINI_CURVE_DISPLAY_AXIS_NAME_CHANGED,
+    CLAP_MINI_CURVE_DISPLAY_CURVE_CHANGED, clap_host_mini_curve_display,
+    clap_plugin_mini_curve_display,
+};
 use crate::swap_activation::{SWAP_ACTIVATION, SwapActivationTable};
 
 mod extensions;
 
 use extensions::{
     AUDIO_PORTS, AUDIO_PORTS_ACTIVATION, AUDIO_PORTS_CONFIG, CONFIGURABLE_AUDIO_PORTS,
-    EXTENSION_COUNT, GUI, IDS, LATENCY, NOTE_PORTS, PARAMS, REMOTE_CONTROLS, RENDER, STATE, TAIL,
-    VOICE_INFO,
+    EXTENSION_COUNT, GUI, IDS, LATENCY, MINI_CURVE_DISPLAY, NOTE_PORTS, PARAMS, REMOTE_CONTROLS,
+    RENDER, STATE, TAIL, VOICE_INFO,
 };
 
 pub use plugframe::wrapper::hot_reload::Shell;
@@ -662,6 +667,8 @@ struct Told {
     ports: Vec<(bool, u32, bool, u32)>,
     /// The ports' configurations the host applied and selected, the last of each kind, in the order it did.
     configurations: Vec<Configuration>,
+    /// The host shows the plugin's curves.
+    curves_observed: bool,
 }
 
 /// How the host configured the ports.
@@ -1260,6 +1267,10 @@ fn audio_ports_config_select(proxy: &Proxy, id: clap_id, selected: bool) {
     }
 }
 
+fn mini_curve_display_set_observed(proxy: &Proxy, observed: bool) {
+    proxy.told().curves_observed = observed;
+}
+
 fn gui_create(proxy: &Proxy, api: *const c_char, floating: bool, created: bool) {
     if created && !api.is_null() {
         proxy.told().gui = Some(GuiTold {
@@ -1728,6 +1739,13 @@ fn tell(new: &Instance, told: &Told) {
         let select = new
             .extension_ref::<clap_plugin_audio_ports_config>(AUDIO_PORTS_CONFIG)
             .and_then(|configurations| configurations.select);
+        if let (true, Some(set_observed)) = (
+            told.curves_observed,
+            new.extension_ref::<clap_plugin_mini_curve_display>(MINI_CURVE_DISPLAY)
+                .and_then(|display| display.set_observed),
+        ) {
+            set_observed(new.plugin, true);
+        }
         for configuration in &told.configurations {
             match (configuration, apply, select) {
                 (Configuration::Applied(requests), Some(apply), _) => {
@@ -1903,6 +1921,13 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), SwapError> {
         let voices = proxy.host_extension::<clap_host_voice_info>(CLAP_EXT_VOICE_INFO);
         if let (true, Some(voices)) = (voices_changed, voices) {
             call!(voices.changed, proxy.host);
+        }
+        let curves =
+            proxy.host_extension::<clap_host_mini_curve_display>(CLAP_EXT_MINI_CURVE_DISPLAY);
+        if let (true, Some(curves)) = (told.curves_observed, curves) {
+            let flags =
+                CLAP_MINI_CURVE_DISPLAY_CURVE_CHANGED | CLAP_MINI_CURVE_DISPLAY_AXIS_NAME_CHANGED;
+            call!(curves.changed, proxy.host, flags);
         }
         // The host is told the new latency as it activates the plugin again, which it is asked to.
         if latency_changed {

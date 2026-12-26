@@ -315,6 +315,7 @@ pub(crate) mod tests {
             key: Default::default(),
             aux: Default::default(),
             reduction: Default::default(),
+            drawn: Default::default(),
             edits: Arc::new(crate::edits::Edits::new(0)),
         };
         // SAFETY: as above.
@@ -327,6 +328,7 @@ pub(crate) mod tests {
             state: None,
             track_info: None,
             voice_info: None,
+            curve_display: None,
             gui: Gui::default(),
         };
         shared.instance.parameters.set_plain(0usize, 3.0);

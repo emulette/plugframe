@@ -137,6 +137,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         let processed = self.process_audio(process, audio, events);
         // After the call's changes, which a call without audio takes too.
         self.tell_tail();
+        self.shared.ask_to_tell_curves();
         // A call that processed nothing tells nothing of the output.
         if !processed? {
             return Ok(ProcessStatus::Continue);

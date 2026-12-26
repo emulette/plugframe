@@ -81,15 +81,11 @@ unsafe extern "C" fn get<P: ClapPlugin>(plugin: *const clap_plugin) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use std::ptr;
-
     use clack_plugin::events::io::EventBuffer;
-    use clap_sys::audio_buffer::clap_audio_buffer;
-    use clap_sys::process::{CLAP_PROCESS_ERROR, clap_process};
     use plugframe::{Block, Layout, Parameter, Parameters, Plugin, PluginError, Processor, Setup};
 
     use super::*;
-    use crate::testing::{Effect, HOST, offers, with_initialized};
+    use crate::testing::{Effect, HOST, offers, process_mono, with_initialized};
 
     /// Lowers the gain by 6 dB.
     struct Reducing;
@@ -134,40 +130,6 @@ mod tests {
         const FEATURES: &'static [&'static CStr] = &[];
     }
 
-    /// Processes a block of 8 frames in place.
-    ///
-    /// # Safety
-    ///
-    /// `plugin` is processing, and this its audio thread.
-    unsafe fn process(plugin: *const clap_plugin) {
-        let mut samples = [0.5f32; 8];
-        let mut channels = [samples.as_mut_ptr()];
-        let mut port = clap_audio_buffer {
-            data32: channels.as_mut_ptr(),
-            data64: ptr::null_mut(),
-            channel_count: 1,
-            latency: 0,
-            constant_mask: 0,
-        };
-        let input = port;
-        let (taken, mut sent) = (EventBuffer::new(), EventBuffer::new());
-        let (taken, mut sent) = (taken.as_input(), sent.as_output());
-        let call = clap_process {
-            steady_time: -1,
-            frames_count: 8,
-            transport: ptr::null(),
-            audio_inputs: &input,
-            audio_outputs: &mut port,
-            audio_inputs_count: 1,
-            audio_outputs_count: 1,
-            in_events: taken.as_raw(),
-            out_events: sent.as_raw(),
-        };
-        // SAFETY: the plugin is processing, as the caller says; the call's buffers and events outlast it.
-        let status = unsafe { (*plugin).process.expect("the test panics")(plugin, &call) };
-        assert_ne!(status, CLAP_PROCESS_ERROR);
-    }
-
     #[test]
     fn a_host_reads_how_far_the_last_block_lowered_the_gain_and_0_while_not_processing() {
         with_initialized::<Reducing, _>(&HOST, |plugin| {
@@ -189,7 +151,7 @@ mod tests {
                 ));
                 assert!(raw.start_processing.expect("the test panics")(plugin));
                 assert_eq!(get(plugin), 0.0, "before the first block");
-                process(plugin);
+                process_mono(plugin, &EventBuffer::new());
                 assert!((get(plugin) + 6.0).abs() < 0.1);
                 raw.stop_processing.expect("the test panics")(plugin);
                 assert_eq!(get(plugin), 0.0, "stopped");

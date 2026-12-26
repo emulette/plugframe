@@ -41,13 +41,14 @@ EXTENSIONS = [
     ("track_info", ["CLAP_EXT_TRACK_INFO", "CLAP_EXT_TRACK_INFO_COMPAT"]),
     ("remote_controls", ["CLAP_EXT_REMOTE_CONTROLS", "CLAP_EXT_REMOTE_CONTROLS_COMPAT"]),
     ("gain_adjustment_metering", ["CLAP_EXT_GAIN_ADJUSTMENT_METERING"]),
+    ("mini_curve_display", ["CLAP_EXT_MINI_CURVE_DISPLAY"]),
 ]
 
 # The extensions clap-sys declares in another's module, and that module.
 WITHIN = {"audio_ports_config_info": "audio_ports_config"}
 
 # The extensions declared by hand, and the module of plugframe-clap that declares each.
-DECLARED = {"gain_adjustment_metering": "gain_reduction"}
+DECLARED = {"gain_adjustment_metering": "gain_reduction", "mini_curve_display": "mini_curve_display"}
 
 # Functions whose result mod.rs is told, with the host's arguments, after the call.
 HOOKED = {
@@ -55,6 +56,7 @@ HOOKED = {
     ("gui", "set_transient"), ("gui", "suggest_title"), ("gui", "show"), ("gui", "hide"),
     ("render", "set"), ("audio_ports_activation", "set_active"),
     ("configurable_audio_ports", "apply_configuration"), ("audio_ports_config", "select"),
+    ("mini_curve_display", "set_observed"),
 }
 
 # Functions mod.rs implements itself.

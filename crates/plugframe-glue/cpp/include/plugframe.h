@@ -578,13 +578,25 @@ struct PfCurve
 static_assert(sizeof(PfCurve) == 24 && offsetof(PfCurve, across_meter) == 16, "PfCurve is laid out as Rust's");
 /// Writes the axes and the meters of the plugin's curve of kind (PF_CURVE_*) to curve; whether the plugin has one.
 bool plugframe_curve(const PfPlugin* plugin, uint32_t kind, PfCurve* curve);
-/// Notes the normalized value an AAX host has for the parameter at index, or for the host bypass at the plugin's parameter
+/// Notes the normalized value the host has for the parameter at index, or for the host bypass at the plugin's parameter
 /// count, which the curves are drawn for from now; plugframe_restore has them drawn for the values it sets. On any
 /// thread.
 void plugframe_set_curve_parameter(const PfPlugin* plugin, uint32_t index, double value);
 /// Writes the plugin's curve of kind (PF_CURVE_*) at each of inputs to values, count of each, two arrays apart; whether
 /// the plugin has one. On any thread but the audio one, on several at a time.
 bool plugframe_curve_values(const PfPlugin* plugin, uint32_t kind, const float* inputs, float* values, uint32_t count);
+/// A frequency in Hz a host asks an equalizer's gain at, and the gain in dB: AU's AudioUnitFrequencyResponseBin.
+struct PfResponseBin
+{
+	double frequency;
+	double magnitude;
+};
+static_assert(sizeof(PfResponseBin) == 16 && offsetof(PfResponseBin, magnitude) == 8,
+              "PfResponseBin is laid out as Rust's");
+/// Writes the gain of the plugin's equalizer's curve at the frequency of each of the count bins, up to the first with a
+/// negative one, which it and those after it are left past: a frequency that is not finite has the least of the curve's
+/// axis up. Whether the plugin has the curve. On any thread but the audio one.
+bool plugframe_frequency_response(const PfPlugin* plugin, PfResponseBin* bins, uint32_t count);
 uint32_t plugframe_latency(const PfPlugin* plugin);
 /// Notes the latency the parameters give now; whether it changed.
 bool plugframe_update_latency(const PfPlugin* plugin);

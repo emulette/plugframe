@@ -2,6 +2,7 @@
 //! exhaustively: the adapters ask here, so that a new variant must be handled in these matches rather than reaching a
 //! wildcard arm of an adapter's.
 
+use crate::curve::CurveKind;
 use crate::meter::MeterKind;
 use crate::parameter::{DEFAULT_DECIMALS, Parameter, Range};
 use crate::parameters::Parameters;
@@ -63,6 +64,30 @@ pub fn meter_level(kind: MeterKind, value: f32) -> f32 {
         MeterKind::Phase => (value + 1.0) / 2.0,
     };
     level.clamp(0.0, 1.0)
+}
+
+/// How a host draws the axes of a kind of curve.
+pub struct CurveAxes {
+    /// The axis across, with its unit.
+    pub across: &'static str,
+    /// The axis up, with its unit.
+    pub up: &'static str,
+    /// The axis across is of frequencies, spaced logarithmically.
+    pub logarithmic: bool,
+}
+
+/// How a host draws the axes of a curve of `kind`.
+pub fn curve_axes(kind: CurveKind) -> CurveAxes {
+    let (across, up, logarithmic) = match kind {
+        CurveKind::Equalizer => ("Frequency (Hz)", "Gain (dB)", true),
+        CurveKind::Dynamics => ("Input (dB)", "Output (dB)", false),
+        CurveKind::Reduction => ("Input (dB)", "Reduction (dB)", false),
+    };
+    CurveAxes {
+        across,
+        up,
+        logarithmic,
+    }
 }
 
 /// The most a gain reduction shows, in decibels: the range of 24-bit audio, past which nothing is left to lower.

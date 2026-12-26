@@ -211,9 +211,11 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// by default.
     const METERS: &'static [Meter] = &[];
     /// The curves the plugin gives the host to draw, at most one of each `CurveKind`, their values
-    /// `Plugin::curve_values`': Pro Tools' equalizer curves in its Mix window and the curves of its control surfaces, for
-    /// AAX, which it asks of a plugin in the category (`category` of the manifest's `aax`) the kind says; VST3, CLAP
-    /// and AU hosts draw none. None by default.
+    /// `Plugin::curve_values`'. In AAX, Pro Tools draws an equalizer's in its Mix window and has the others for control
+    /// surfaces, and asks each of a plugin in the category (`category` of the manifest's `aax`) the kind says. A CLAP
+    /// host that reads the draft extension `mini-curve-display` gets all of them in their order, painted one over
+    /// another. An AU host reads an equalizer's as the unit's frequency response, and none of the others. VST3 hosts
+    /// draw none. None by default.
     const CURVES: &'static [Curve] = &[];
     /// Whether the plugin takes a key input, a sidechain: another track's audio, which `Block::key` gives the processor
     /// beside the main input, as a ducker's or a keyed gate's. Its layout is the host's choice, mono, stereo or one of
@@ -419,12 +421,12 @@ pub trait Plugin: Send + Sync + Sized + 'static {
 
     /// Writes into `values`, each 0 as given, the value of the plugin's curve of `kind`, one of `CURVES`, at each of
     /// `inputs`, in the units the kind says, for `parameters`, as the host has them now, which the processor may not
-    /// have yet: an equalizer's gain at each frequency, say. A read-only one, which no host with curves has, is at its
-    /// default.
+    /// have yet: an equalizer's gain at each frequency, say. A read-only one, which the processor shows, may be at its
+    /// default, and no host is told to draw a curve again as it changes.
     ///
     /// A host asks it from any thread but the audio one, a few hundred points at a time and more than once at a time,
-    /// and asks again as a parameter changes or the plugin tells of its state (`Notice::State`). Its inputs are the
-    /// host's, past the axes' ends too. By default nothing: the curve stays at 0.
+    /// and asks again as a parameter changes or, but for an AU host, the plugin tells of its state (`Notice::State`).
+    /// Its inputs are the host's, past the axes' ends too. By default nothing: the curve stays at 0.
     fn curve_values(
         &self,
         _kind: CurveKind,

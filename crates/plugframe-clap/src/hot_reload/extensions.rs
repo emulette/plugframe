@@ -25,8 +25,9 @@ use clap_sys::stream::{clap_istream, clap_ostream};
 
 use super::Proxy;
 use crate::gain_reduction::*;
+use crate::mini_curve_display::*;
 
-pub(super) const EXTENSION_COUNT: usize = 20;
+pub(super) const EXTENSION_COUNT: usize = 21;
 
 pub(super) const AUDIO_PORTS: usize = 0;
 pub(super) const PARAMS: usize = 1;
@@ -48,6 +49,7 @@ pub(super) const VOICE_INFO: usize = 16;
 pub(super) const TRACK_INFO: usize = 17;
 pub(super) const REMOTE_CONTROLS: usize = 18;
 pub(super) const GAIN_ADJUSTMENT_METERING: usize = 19;
+pub(super) const MINI_CURVE_DISPLAY: usize = 20;
 
 /// The ids of each extension, by its index in an instance's extensions.
 pub(super) const IDS: [&[&std::ffi::CStr]; EXTENSION_COUNT] = [
@@ -80,6 +82,7 @@ pub(super) const IDS: [&[&std::ffi::CStr]; EXTENSION_COUNT] = [
     &[CLAP_EXT_TRACK_INFO, CLAP_EXT_TRACK_INFO_COMPAT],
     &[CLAP_EXT_REMOTE_CONTROLS, CLAP_EXT_REMOTE_CONTROLS_COMPAT],
     &[CLAP_EXT_GAIN_ADJUSTMENT_METERING],
+    &[CLAP_EXT_MINI_CURVE_DISPLAY],
 ];
 
 unsafe extern "C" fn audio_ports_count(plugin: *const clap_plugin, is_input: bool) -> u32 {
@@ -1173,6 +1176,100 @@ unsafe extern "C" fn gain_adjustment_metering_get(plugin: *const clap_plugin) ->
     result
 }
 
+unsafe extern "C" fn mini_curve_display_get_curve_count(plugin: *const clap_plugin) -> u32 {
+    // SAFETY: the host passes the shell's plugin, alive for the call.
+    let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
+        return 0;
+    };
+    let instance = proxy.hold();
+    let extension = instance
+        .extension(20)
+        .cast::<clap_plugin_mini_curve_display>();
+    // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
+    let Some(call) =
+        (unsafe { extension.as_ref() }).and_then(|extension| extension.get_curve_count)
+    else {
+        return 0;
+    };
+    // SAFETY: the instance's own function, with its plugin and the host's arguments.
+    let result = unsafe { call(instance.plugin) };
+    drop(instance);
+    result
+}
+
+unsafe extern "C" fn mini_curve_display_render(
+    plugin: *const clap_plugin,
+    curves: *mut clap_mini_curve_display_curve_data,
+    curves_size: u32,
+) -> u32 {
+    // SAFETY: the host passes the shell's plugin, alive for the call.
+    let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
+        return 0;
+    };
+    let instance = proxy.hold();
+    let extension = instance
+        .extension(20)
+        .cast::<clap_plugin_mini_curve_display>();
+    // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
+    let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.render) else {
+        return 0;
+    };
+    // SAFETY: the instance's own function, with its plugin and the host's arguments.
+    let result = unsafe { call(instance.plugin, curves, curves_size) };
+    drop(instance);
+    result
+}
+
+unsafe extern "C" fn mini_curve_display_set_observed(
+    plugin: *const clap_plugin,
+    is_observed: bool,
+) {
+    // SAFETY: the host passes the shell's plugin, alive for the call.
+    let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
+        return ();
+    };
+    let instance = proxy.hold();
+    let extension = instance
+        .extension(20)
+        .cast::<clap_plugin_mini_curve_display>();
+    // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
+    let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.set_observed)
+    else {
+        return ();
+    };
+    // SAFETY: the instance's own function, with its plugin and the host's arguments.
+    let result = unsafe { call(instance.plugin, is_observed) };
+    drop(instance);
+    super::mini_curve_display_set_observed(proxy, is_observed);
+    result
+}
+
+unsafe extern "C" fn mini_curve_display_get_axis_name(
+    plugin: *const clap_plugin,
+    curve_index: u32,
+    x_name: *mut c_char,
+    y_name: *mut c_char,
+    name_capacity: u32,
+) -> bool {
+    // SAFETY: the host passes the shell's plugin, alive for the call.
+    let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
+        return false;
+    };
+    let instance = proxy.hold();
+    let extension = instance
+        .extension(20)
+        .cast::<clap_plugin_mini_curve_display>();
+    // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
+    let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.get_axis_name)
+    else {
+        return false;
+    };
+    // SAFETY: the instance's own function, with its plugin and the host's arguments.
+    let result = unsafe { call(instance.plugin, curve_index, x_name, y_name, name_capacity) };
+    drop(instance);
+    result
+}
+
 /// The shell's table of each extension, by its index.
 pub(super) fn table(index: usize) -> *const c_void {
     match index {
@@ -1331,6 +1428,15 @@ pub(super) fn table(index: usize) -> *const c_void {
                 clap_plugin_gain_adjustment_metering {
                     get: Some(gain_adjustment_metering_get),
                 };
+            (&raw const TABLE).cast()
+        }
+        20 => {
+            static TABLE: clap_plugin_mini_curve_display = clap_plugin_mini_curve_display {
+                get_curve_count: Some(mini_curve_display_get_curve_count),
+                render: Some(mini_curve_display_render),
+                set_observed: Some(mini_curve_display_set_observed),
+                get_axis_name: Some(mini_curve_display_get_axis_name),
+            };
             (&raw const TABLE).cast()
         }
         _ => std::ptr::null(),

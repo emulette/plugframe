@@ -85,6 +85,9 @@ What the formats and hosts leave out:
 - Meters: a plugin's gain reduction (`Plugin::GAIN_REDUCTION_METER`) shows in Pro Tools, in the VST3 hosts that read
   PreSonus' `IGainReductionInfo` and in the CLAP hosts that read the draft `gain-adjustment-metering`; no AU host shows
   it, and Pro Tools alone shows the plugin's other meters (`Plugin::METERS`).
+- Curves (`Plugin::CURVES`): Pro Tools draws an equalizer's, for a plugin in its EQ category, and a CLAP host that reads
+  the draft `mini-curve-display` every one; an AU host can read an equalizer's as the unit's frequency response, and
+  VST3 has none.
 - Transport and track: no format tells a plugin whether its track is armed to record or monitors its input (AAX tells of
   the transport's own record button alone), or that the
   host plays at half speed. VST3 and Audio Unit do not tell that the host scrubs. AAX tells the track's name but no
