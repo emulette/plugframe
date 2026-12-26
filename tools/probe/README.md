@@ -245,6 +245,10 @@ Logic Pro (AU):
 
 - Groups: the automation menu lists the gain under Level; the lookahead, which is not automatable, is not in it.
 - The preset menu lists Quiet and Look ahead, and choosing one sets the parameters.
+- A .pst: save the probe's setting from the plug-in's menu, save the project and open it again, turn the bypass and Low
+  Latency on and load the .pst; both stay on, and the panel says the last state was a preset's.
+- A channel strip: save a track's channel strip setting and load it onto another track; the probe there has the gain,
+  Low Latency and the zoom of the first, and its panel says the last state was a project's.
 - The panel's beats and bar follow the playhead.
 - Value text: the generic view shows the gain as "-6.0 dB" and the frequency in Hz, the unit once.
 - No editor: the window of the instrument and MIDI probes, which have none, shows Logic's own controls.

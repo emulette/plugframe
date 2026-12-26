@@ -130,7 +130,8 @@ Each type's documentation holds the rest:
   Logic offers surround versions on surround tracks only, up to 7.1.4. A Pro Tools processing AudioSuite plugin takes
   a surround clip in its layout only in multi-input mode; its default, mono mode, takes each channel in mono.
 - A VST3 host that gives no state type keeps the whole state in its presets, parameters excluded from presets among
-  them. AU presets keep the whole state too, as REAPER restores an AU project as Logic Pro restores a preset.
+  them. AU presets keep the whole state too: `restore` gets one as `StateKind::Preset`, in a project's bytes, once the
+  host has set the instance's state as a document's, as Logic Pro does as it opens a project, and else as a project's.
 
 ## Building and checking
 

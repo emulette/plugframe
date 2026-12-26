@@ -23,6 +23,9 @@ glue's C ABI changes between releases.
   again.
 - Pro Tools keeps one state for a session and a .tfx preset, so `Plugin::restore` gets a project's bytes as
   `StateKind::Preset`.
+- An AU host asks for one state for its projects and its presets too: `Plugin::restore` gets a preset's as
+  `StateKind::Preset` once the host has set the instance's state as a document's, as Logic Pro does as it opens a
+  project, and before that as `StateKind::Project`.
 
 [plugframe](https://github.com/emulette/plugframe/blob/v0.3.9/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.3.9/template/README.md) · [API docs](https://docs.rs/plugframe-glue/0.3.9/plugframe_glue/)
 

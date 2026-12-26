@@ -8,9 +8,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use plugframe::Plugin;
+use plugframe::{Param, Plugin};
 use plugframe_probe::{
-    ECHO, LOOKAHEAD, LOOKAHEAD_SAMPLES, Probe, SEEN_MARK, SeenRecord, echo_samples, seen_in,
+    ECHO, LOOKAHEAD, LOOKAHEAD_SAMPLES, LOW_LATENCY, Probe, SEEN_MARK, SeenRecord, echo_samples,
+    seen_in,
 };
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
@@ -90,6 +91,7 @@ unsafe extern "C" {
     -> *const c_void;
     fn CFEqual(first: *const c_void, second: *const c_void) -> u8;
     fn CFDictionaryGetValue(dictionary: *const c_void, key: *const c_void) -> *const c_void;
+    fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize) -> *const c_void;
     fn CFDataGetLength(data: *const c_void) -> isize;
     fn CFDataGetBytePtr(data: *const c_void) -> *const u8;
     fn CFRelease(object: *const c_void);
@@ -423,52 +425,166 @@ fn class_info(unit: AudioUnit, property: u32) -> Result<*const c_void, OsStatus>
     }
 }
 
-/// The value of the probe's Echo on `unit`.
-fn echo(unit: AudioUnit) -> f32 {
-    let echo = &Probe::PARAMETERS[ECHO.index()];
-    let mut value = f32::NAN;
-    // SAFETY: the unit is alive; the value is written to a live f32.
-    let status =
-        unsafe { AudioUnitGetParameter(unit, echo.numeric_id(), GLOBAL_SCOPE, 0, &raw mut value) };
-    assert_eq!(status, 0, "the AU gives the parameter");
-    value
+/// Sets the class info of `unit` to `info` as `property`; the status AudioToolbox returns.
+fn set_class_info(unit: AudioUnit, property: u32, info: *const c_void) -> OsStatus {
+    // SAFETY: the unit is alive, and the property is a property list reference, of the size given.
+    unsafe {
+        AudioUnitSetProperty(
+            unit,
+            property,
+            GLOBAL_SCOPE,
+            0,
+            (&raw const info).cast(),
+            size_of::<*const c_void>() as u32,
+        )
+    }
 }
 
-fn the_class_info_from_a_document_is_the_class_info_and_is_taken_back(component: Component) {
-    let unit = Unit::new(component);
-    let set_echo = |value: f32| {
-        let echo = &Probe::PARAMETERS[ECHO.index()];
-        // SAFETY: the unit is alive.
-        let status = unsafe {
-            AudioUnitSetParameter(unit.raw(), echo.numeric_id(), GLOBAL_SCOPE, 0, value, 0)
-        };
-        assert_eq!(status, 0, "the AU takes the parameter");
+/// Whether the probe's `toggle` is on, on `unit`.
+fn is_on(unit: AudioUnit, toggle: Param<bool>) -> bool {
+    let parameter = &Probe::PARAMETERS[toggle.index()];
+    let mut value = f32::NAN;
+    // SAFETY: the unit is alive; the value is written to a live f32.
+    let status = unsafe {
+        AudioUnitGetParameter(
+            unit,
+            parameter.numeric_id(),
+            GLOBAL_SCOPE,
+            0,
+            &raw mut value,
+        )
     };
-    set_echo(1.0);
+    assert_eq!(status, 0, "the AU gives the parameter");
+    value == 1.0
+}
+
+fn turn(unit: AudioUnit, toggle: Param<bool>, on: bool) {
+    let parameter = &Probe::PARAMETERS[toggle.index()];
+    // SAFETY: the unit is alive.
+    let status = unsafe {
+        AudioUnitSetParameter(
+            unit,
+            parameter.numeric_id(),
+            GLOBAL_SCOPE,
+            0,
+            f32::from(u8::from(on)),
+            0,
+        )
+    };
+    assert_eq!(status, 0, "the AU takes the parameter");
+}
+
+/// The bytes of plugframe's state that the class info `info` holds.
+fn state_of(info: *const c_void) -> Vec<u8> {
+    // SAFETY: the class info is alive, and holds the data while its bytes are read.
+    unsafe {
+        let key = cf_string(c"PlugframeState");
+        let data = CFDictionaryGetValue(info, key);
+        CFRelease(key);
+        assert!(!data.is_null(), "{SEEN}");
+        let length = usize::try_from(CFDataGetLength(data)).expect(SEEN);
+        std::slice::from_raw_parts(CFDataGetBytePtr(data), length).to_vec()
+    }
+}
+
+/// Where the probe's own bytes start in plugframe's `state`: at the zoom, four bytes before the mark.
+fn zoom_at(state: &[u8]) -> usize {
+    state
+        .windows(SEEN_MARK.len())
+        .position(|window| window == SEEN_MARK)
+        .and_then(|mark| mark.checked_sub(4))
+        .expect(SEEN)
+}
+
+/// The editor's zoom on `unit`, as its class info keeps it.
+fn zoom(unit: AudioUnit) -> f32 {
+    let info = class_info(unit, CLASS_INFO)
+        .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"));
+    let state = state_of(info);
+    // SAFETY: the class info is released once, after its last use.
+    unsafe { CFRelease(info) };
+    let at = zoom_at(&state);
+    f32::from_le_bytes(state[at..at + 4].try_into().expect(SEEN))
+}
+
+/// The class info of `unit` with the editor's zoom at `zoom`, which the caller releases.
+fn class_info_at_zoom(unit: AudioUnit, zoom: f32) -> *const c_void {
+    let info = class_info(unit, CLASS_INFO)
+        .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"));
+    let mut state = state_of(info);
+    let at = zoom_at(&state);
+    state[at..at + 4].copy_from_slice(&zoom.to_le_bytes());
+    // SAFETY: each CF object but the one returned is released once, after its last use; the data copies the bytes.
+    unsafe {
+        let zoomed = CFDictionaryCreateMutableCopy(std::ptr::null(), 0, info);
+        let data = CFDataCreate(std::ptr::null(), state.as_ptr(), state.len() as isize);
+        let key = cf_string(c"PlugframeState");
+        CFDictionarySetValue(zoomed, key, data);
+        for object in [info, data, key] {
+            CFRelease(object);
+        }
+        zoomed.cast_const()
+    }
+}
+
+fn a_class_info_is_a_project_s_until_a_document_s_was_set_and_a_preset_s_after(
+    component: Component,
+) {
+    let unit = Unit::new(component);
+    // Echo, which presets hold, Low Latency, which they leave out, and the zoom, which a project alone keeps.
+    let holds = |unit: &Unit| {
+        (
+            is_on(unit.raw(), ECHO),
+            is_on(unit.raw(), LOW_LATENCY),
+            zoom(unit.raw()),
+        )
+    };
+    turn(unit.raw(), ECHO, true);
+    turn(unit.raw(), LOW_LATENCY, true);
+    let saved = class_info_at_zoom(unit.raw(), 1.5);
+    turn(unit.raw(), ECHO, false);
+    turn(unit.raw(), LOW_LATENCY, false);
+    let changed = class_info_at_zoom(unit.raw(), 2.0);
+
+    // The probe refuses a zoom of 0 in a project, and leaves a preset's unread.
+    let refused = class_info_at_zoom(unit.raw(), 0.0);
+
+    let set = |unit: &Unit, property, info| set_class_info(unit.raw(), property, info);
+    assert_eq!(set(&unit, CLASS_INFO_FROM_DOCUMENT, saved), 0);
+    assert_eq!(holds(&unit), (true, true, 1.5), "a document's");
+    assert_eq!(set(&unit, CLASS_INFO_FROM_DOCUMENT, changed), 0);
+    assert_eq!(holds(&unit), (false, false, 2.0), "a second document's");
+    assert_eq!(set(&unit, CLASS_INFO, saved), 0);
+    assert_eq!(holds(&unit), (true, false, 2.0), "a preset's");
+
+    // As Logic Pro gives a new insert a copy of another's.
+    let copy = Unit::new(component);
+    assert_eq!(set(&copy, CLASS_INFO, saved), 0);
+    assert_eq!(holds(&copy), (true, true, 1.5), "a new instance's");
+
+    // As a host falls back on the class info with a document's the unit refused.
+    assert_ne!(set(&unit, CLASS_INFO_FROM_DOCUMENT, refused), 0);
+    assert_ne!(set(&unit, CLASS_INFO, refused), 0, "a project's still");
+    // SAFETY: each is released once, after its last use.
+    unsafe {
+        for info in [saved, changed, refused] {
+            CFRelease(info);
+        }
+    }
+}
+
+fn the_class_info_from_a_document_reads_as_the_class_info(component: Component) {
+    let unit = Unit::new(component);
     let document = class_info(unit.raw(), CLASS_INFO_FROM_DOCUMENT)
         .unwrap_or_else(|status| panic!("the AU gives its class info from a document: {status}"));
     let info = class_info(unit.raw(), CLASS_INFO)
         .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"));
-    set_echo(0.0);
-    // SAFETY: the unit is alive; each CF object is released once, after its last use.
+    // SAFETY: each CF object is released once, after its last use.
     unsafe {
-        assert_ne!(CFEqual(document, info), 0, "the same as the class info");
-        let status = AudioUnitSetProperty(
-            unit.raw(),
-            CLASS_INFO_FROM_DOCUMENT,
-            GLOBAL_SCOPE,
-            0,
-            (&raw const document).cast(),
-            size_of::<*const c_void>() as u32,
-        );
-        assert_eq!(
-            status, 0,
-            "the AU takes back its class info from a document"
-        );
+        assert_ne!(CFEqual(document, info), 0);
         CFRelease(document);
         CFRelease(info);
     }
-    assert_eq!(echo(unit.raw()), 1.0);
 }
 
 /// An `AUHostIdentifier`: the host's name, and its version as an `AUNumVersion`, whose bytes in memory read as this
@@ -542,25 +658,10 @@ unsafe extern "C" fn feed(
 fn seen(unit: &Unit) -> SeenRecord {
     let info = class_info(unit.raw(), CLASS_INFO)
         .unwrap_or_else(|status| panic!("the AU gives its class info: {status}"));
-    // SAFETY: the class info is released once, after the bytes read from it.
-    let bytes = unsafe {
-        let key = cf_string(c"PlugframeState");
-        let data = CFDictionaryGetValue(info, key);
-        CFRelease(key);
-        assert!(!data.is_null(), "{SEEN}");
-        let length = usize::try_from(CFDataGetLength(data)).expect(SEEN);
-        let bytes = std::slice::from_raw_parts(CFDataGetBytePtr(data), length).to_vec();
-        CFRelease(info);
-        bytes
-    };
-    let mark = bytes
-        .windows(SEEN_MARK.len())
-        .position(|window| window == SEEN_MARK)
-        .expect(SEEN);
-    bytes
-        .get(mark.saturating_sub(4)..)
-        .and_then(seen_in)
-        .expect(SEEN)
+    let state = state_of(info);
+    // SAFETY: the class info is released once, after its last use.
+    unsafe { CFRelease(info) };
+    seen_in(&state[zoom_at(&state)..]).expect(SEEN)
 }
 
 /// A block's input level, its key's, and whether the plugin has a key in it.
@@ -791,8 +892,12 @@ const TESTS: &[Test] = &[
         a_listener_the_timer_tells_of_the_tail_may_wait_for_a_thread_that_reads_it,
     ),
     (
-        "the_class_info_from_a_document_is_the_class_info_and_is_taken_back",
-        the_class_info_from_a_document_is_the_class_info_and_is_taken_back,
+        "the_class_info_from_a_document_reads_as_the_class_info",
+        the_class_info_from_a_document_reads_as_the_class_info,
+    ),
+    (
+        "a_class_info_is_a_project_s_until_a_document_s_was_set_and_a_preset_s_after",
+        a_class_info_is_a_project_s_until_a_document_s_was_set_and_a_preset_s_after,
     ),
     (
         "the_host_s_identifier_reaches_the_plugin_as_its_bundle_identifier_and_dotted_version",

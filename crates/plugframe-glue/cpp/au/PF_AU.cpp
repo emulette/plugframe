@@ -57,7 +57,9 @@
 //   does not hear the class info, once no gesture of the plugin's edits is open.
 // - Continuous parameters have their values as plugframe's text, without the unit, which the host shows beside it.
 // - Offline rendering comes as a property the SDK does not handle.
-// - The class info holds plugframe's state under a key of its own: AU has one state for sessions and presets alike.
+// - The class info holds plugframe's state under a key of its own, a project's whole state, as a host asks for the same
+//   class info for its sessions and its presets. Taken back, it is a preset's where the host sets it outside a document
+//   once it has set a document's.
 // - The editor's view comes from a view factory class the Rust side registers; a private property gives the view the
 //   unit's instance. A plugin without an editor has no Cocoa UI property, so that its host shows its own view.
 // - The Rust side refuses an instance whose plugin's buses and MIDI make it another kind than the bundle's, so that
@@ -714,8 +716,8 @@ public:
 					outWritable = true;
 					return noErr;
 				// The class info as a document holds it, which Logic and REAPER set first as they open a project, falling
-				// back on the class info where a unit refuses it; the same as the class info, both ways, as Apple's
-				// header has it read and written.
+				// back on the class info where a unit refuses it. It reads the same as the class info, and set, it is a
+				// project's.
 				case kAudioUnitProperty_ClassInfoFromDocument:
 					outDataSize = sizeof(CFPropertyListRef);
 					outWritable = true;
@@ -939,7 +941,9 @@ public:
 				return kAudioUnitErr_InvalidPropertyValue;
 			CFPropertyListRef classInfo = nullptr;
 			std::memcpy(&classInfo, inData, sizeof(classInfo));
-			return RestoreState(classInfo);
+			const OSStatus result = TakeBack(classInfo, false);
+			mTookDocument = result == noErr;
+			return result;
 		}
 		if (inScope == kAudioUnitScope_Global && inID == kAudioUnitProperty_AUHostIdentifier)
 		{
@@ -1039,10 +1043,14 @@ public:
 		return noErr;
 	}
 
-	/// A class info that is not this unit's, or that holds no state plugframe takes back, as one the plugin's check_state
-	/// refuses, is an error that changes nothing: plugframe takes its state back before the base restores the rest of the
-	/// class info, the preset's name, the element names and the render quality.
-	OSStatus RestoreState(CFPropertyListRef plist) override
+	/// The base's call for the class info set outside a document.
+	OSStatus RestoreState(CFPropertyListRef plist) override { return TakeBack(plist, mTookDocument); }
+
+	/// Takes back a class info, a preset's or a project's. One that is not this unit's, or that holds no state plugframe
+	/// takes back, as one the plugin's check_state refuses, is an error that changes nothing: plugframe takes its state
+	/// back before the base restores the rest of the class info, the preset's name, the element names and the render
+	/// quality.
+	OSStatus TakeBack(CFPropertyListRef plist, bool preset)
 	{
 		if (!plist || CFGetTypeID(plist) != CFDictionaryGetTypeID() || !IsOwn(static_cast<CFDictionaryRef>(plist)))
 			return kAudioUnitErr_InvalidPropertyValue;
@@ -1058,7 +1066,7 @@ public:
 			static_cast<CFDataRef>(CFDictionaryGetValue(static_cast<CFDictionaryRef>(plist), StateKey()));
 		const uint32_t restored =
 			state && CFGetTypeID(state) == CFDataGetTypeID()
-				? plugframe_restore(mPlugin, CFDataGetBytePtr(state), static_cast<size_t>(CFDataGetLength(state)), false)
+				? plugframe_restore(mPlugin, CFDataGetBytePtr(state), static_cast<size_t>(CFDataGetLength(state)), preset)
 				: PF_RESTORED_NOTHING;
 		if (restored == PF_RESTORED_NOTHING)
 			return kAudioUnitErr_InvalidPropertyValue;
@@ -1936,6 +1944,13 @@ private:
 	std::vector<AUPreset> mPresets;
 	/// The host renders offline.
 	bool mOffline{ false };
+	/// The unit took back the class info of a document the host last set, so that one set outside a document is a
+	/// preset's: Logic Pro sets a project's as a document's, and a .pst's outside one. Before that it is a project's, as
+	/// Logic sets a new insert's outside a document alone where it pastes a channel strip or opens one saved as the
+	/// default, a copy that is to keep everything; a preset taken as a project's only brings more than it should. Hence
+	/// by instance, not by process. After a document's the unit refused it is a project's too, as the host may give the
+	/// same one again so.
+	bool mTookDocument{ false };
 	/// The host bypasses the unit.
 	std::atomic<bool> mBypassed{ false };
 	/// The host is Logic Pro.

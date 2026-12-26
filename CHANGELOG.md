@@ -24,6 +24,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3: a plugin with `Plugin::GAIN_REDUCTION_METER` shows its gain reduction in the hosts that read PreSonus' `IGainReductionInfo`, as REAPER, where only Pro Tools showed it.
 - CLAP: a plugin with `Plugin::GAIN_REDUCTION_METER` shows its gain reduction in the hosts that read the draft extension `gain-adjustment-metering`, as REAPER, where they showed none.
 - AU: a note a host starts through an instrument's music device calls at a pitch between two keys reaches the plugin with the fraction as the note's `Expression::Tuning`, where the pitch was rounded to the key.
+- AU: a preset a host loads into an instance it opened from a project, as a .pst in Logic Pro, comes as `StateKind::Preset`, in a project's bytes, and leaves the parameters excluded from presets as they are, where it came as `StateKind::Project`: a plugin that keeps more in a project than in a preset leaves the rest of such bytes aside.
 
 ### Fixed
 
