@@ -358,6 +358,25 @@ pub fn each_parameter_is_listed_in_its_group(format: Format) {
             .and_then(|groups| groups.last().map(|group| group.name.clone()));
         assert_eq!(innermost.as_deref(), Some(group), "{}", parameter.id());
     }
+    let details = plugin
+        .chain
+        .parameter_details(0, u64::from(parameter(SNAP).numeric_id()))
+        .expect("plughost loads the plugin");
+    let names: Vec<String> = details
+        .groups
+        .unwrap_or_default()
+        .into_iter()
+        .map(|group| group.name)
+        .collect();
+    // From the root or not, the group's path is what the names end in.
+    let path: &[&str] = match format {
+        Format::Vst3 => &["Checks", "Range"],
+        Format::Clap => &["Checks", "Range"],
+        #[cfg(target_os = "macos")]
+        Format::Au => &["Checks/Range"],
+    };
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert!(names.ends_with(path), "{names:?}");
 }
 
 pub fn the_factory_presets_are_listed_and_set_their_values(format: Format) {

@@ -56,6 +56,7 @@ use crate::replaced;
 use crate::run_loop::{self, Timer as NoticesTimer};
 use crate::stream;
 use crate::strings;
+use crate::units::{self, Unit};
 
 /// The host's component handler.
 pub(crate) struct Handler(pub(crate) ComPtr<IComponentHandler>);
@@ -124,6 +125,8 @@ impl Default for EventBuses {
 
 pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) shared: Arc<Shared<P>>,
+    /// The units below the root.
+    pub(crate) units: Box<[Unit]>,
     /// The key input's bus, for a plugin with one.
     pub(crate) key: KeyBus,
     /// The auxiliary buses, for a plugin with them.
@@ -227,9 +230,11 @@ impl<P: Vst3Plugin> Component<P> {
             .filter_map(midi::id_at)
             .map(|id| AtomicU64::new(midi::default_normalized(id).to_bits()))
             .collect();
+        let instance = Instance::<P>::new();
         Self {
+            units: units::below_root(&instance.parameters),
             shared: Arc::new(Shared {
-                instance: Instance::new(),
+                instance,
                 audio: AudioSlot::default(),
                 active: Mutex::new(false),
                 handler: Mutex::new(None),

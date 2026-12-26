@@ -587,6 +587,10 @@ impl Parameter {
 
     /// Lists the parameter in the group named `group` in hosts that group parameters: a VST3 unit, a CLAP module, an
     /// Audio Unit clump. Parameters of one group need not be next to each other.
+    ///
+    /// `group` may be a path, its steps apart by `/`: a parameter of `EQ/Low` is in Low, within EQ, in VST3 and CLAP
+    /// hosts, whether another parameter is in EQ itself or not. AU's clumps are not within each other: a host has one
+    /// named `EQ/Low`. An empty step, as in `EQ//Low` or `/Low`, fails the build.
     pub const fn with_group(self, group: &'static str) -> Self {
         Self { group, ..self }
     }
@@ -764,9 +768,9 @@ impl Parameter {
     }
 
     /// How many steps a control surface's knob takes over the whole range, at most 2,048: a stepped parameter's steps,
-    /// one with an interval's intervals (`with_interval`), and another continuous one's range counted in its text's last
-    /// decimal, no finer than the fourth, from 1 (a gain from -24 to 12 dB at one decimal takes 360). A stepped parameter of more steps keeps its whole values; the knob moves
-    /// over more than one a step.
+    /// one with an interval's intervals (`with_interval`), and another continuous one's range counted in its text's
+    /// last decimal, no finer than the fourth, from 1 (a gain from -24 to 12 dB at one decimal takes 360). A stepped
+    /// parameter of more steps keeps its whole values; the knob moves over more than one a step.
     pub fn surface_steps(&self) -> u32 {
         match self.range {
             Range::Linear { min, max }

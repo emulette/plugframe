@@ -20,11 +20,12 @@ const DECIMAL_ROUNDING: f64 = 1e-6;
 /// Panics if two of the parameters `list` describes and the bypass have one numeric id (the same id, or ids whose
 /// hashes are the same), which hosts could not tell apart, or if a range cannot map its values: a logarithmic one not
 /// above 0, a skewed one's factor not finite or not above 0, a continuous or stepped one whose least is not below its
-/// most, a continuous one or a taper whose least or most is not finite, one of segments not in order, not rising or not ending at 1, or a slotted choice
-/// without labels or with more labels than slots; or if a parameter's id is longer than 65,535 bytes, its function
-/// does not fit it, two parameters have one function, a read-only one can be automated or modulated, an interval
-/// cannot space its range's values or misses its default, or a toggle or a choice is reversed. Evaluated as a constant,
-/// it stops the plugin's build. `ids` are `Hashes::ids(list)`.
+/// most, a continuous one or a taper whose least or most is not finite, one of segments not in order, not rising or not
+/// ending at 1, or a slotted choice without labels or with more labels than slots; or if a parameter's id is longer
+/// than 65,535 bytes, its function does not fit it, two parameters have one function, a read-only one can be automated
+/// or modulated, a group's path has an empty step, an interval cannot space its range's values or misses its default,
+/// or a toggle or a choice is reversed. Evaluated as a constant, it stops the plugin's build. `ids` are
+/// `Hashes::ids(list)`.
 pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
     let shared = if list.len() <= hashes::CAPACITY {
         first_shared(ids)
@@ -61,6 +62,11 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
         if index == shared {
             panic!(
                 "two parameters, the host bypass among them, share a numeric id: their ids are the same, or hash the same; give one another id"
+            );
+        }
+        if !is_path(list[index].group) {
+            panic!(
+                "a parameter's group is a path with an empty step: name each step between the slashes, with none before the first or after the last"
             );
         }
         // A saved state gives each id's length in 16 bits.
@@ -125,6 +131,22 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
         }
         index += 1;
     }
+}
+
+/// Whether `group` is empty, for no group, or each of its steps, apart by `/`, is named.
+const fn is_path(group: &str) -> bool {
+    let bytes = group.as_bytes();
+    let mut named = bytes.is_empty();
+    let mut index = 0;
+    while index < bytes.len() {
+        let slash = bytes[index] == b'/';
+        if slash && !named {
+            return false;
+        }
+        named = !slash;
+        index += 1;
+    }
+    named
 }
 
 /// The least and the most of a continuous `range`; `None` for another.
@@ -429,7 +451,8 @@ impl Parameters {
         by_index
     }
 
-    /// The groups the parameters are in, each once, in the order of the first parameter in each.
+    /// The groups the parameters are in, each once, in the order of the first parameter in each: the whole path of one
+    /// within another (`Parameter::with_group`), whose steps no parameter is directly in are not among them.
     pub fn groups(&self) -> &[&'static str] {
         &self.groups
     }
@@ -743,6 +766,16 @@ mod tests {
             assert!(refused(
                 Parameter::new("p", "P", range, 0.0).with_interval(1.0)
             ));
+        }
+    }
+
+    #[test]
+    fn a_group_with_an_empty_step_fails_the_check() {
+        for group in ["", "EQ", "EQ/Low", "EQ/Low/Shelf"] {
+            checked(&[LIST[0].with_group(group)]);
+        }
+        for group in ["/", "/EQ", "EQ/", "EQ//Low"] {
+            assert!(refused(LIST[0].with_group(group)), "{group}");
         }
     }
 

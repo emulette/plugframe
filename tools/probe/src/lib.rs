@@ -3,27 +3,28 @@
 //! gain, ramped over 10 ms as it changes, delayed by the lookahead, which is the plugin's latency. A CLAP host may
 //! modulate the gain. The lookahead is not automatable, and changing it tells the host the new latency. Each parameter
 //! is in a group of its own, but the checks, Move Gain, Measure, Fine Steps and Threshold, share one, and Lookahead and
-//! Low Latency share Timing. It has factory presets, one AudioSuite plugin that both processes the clips and notes the
-//! peak of each, and an editor that shows what the processor last saw of the host, to check a host against. It takes a
-//! key input: its Key parameter set to Listen, the output is the key, a mono key on every channel, in place of the
-//! input, and no key is silence. It takes every layout plugframe has, and its Solo parameter silences every channel but
-//! the one that feeds the speaker chosen. A project's state keeps the editor's zoom, which the editor opens at; what
-//! the instance last saw, for a host's test to read (`seen_in`): the process mode and whether processing is an offline
-//! edit, the transport, how many blocks started over, the track and the kind of the last state taken back; and the Name
-//! typed in the editor, a setting, which the plugin tells the host of as it changes. Its Echo repeats the output once,
-//! at half its level, which is its tail. Its Measure stands for a measurement made on the audio thread: turned on, the
-//! processor adds to the latency and tells the host so, as a plugin whose own state sets its latency does. Fine Steps
-//! has 4,096 steps over 4,097 values, more than a control surface takes. Threshold, which changes nothing of the sound
-//! either, is a level along a taper of segments, −∞ at its least and Auto at its most. Drive, which changes nothing of
-//! the sound, reads as decibels of gain or of reduction as Drive Kind says, a text that reads another parameter, and is
-//! named Reduction for reduction, a name that follows another parameter, which the processor tells the host of. Peak and
-//! Gain Reduction are read-only: the processor shows in them the output's peak and how far the gain lowers it. Phase,
-//! whose ends lie next to each other, Mark, hidden, which the editor alone sets, Snap, on every 1.5 dB, and Depth, whose
-//! control runs from its most to its least, change nothing of the sound. Its
-//! stereo Send, an auxiliary output, carries its stereo Return, an auxiliary input, where the host gives one, and the
-//! main input otherwise, a mono input on both channels, each delayed by the lookahead and not changed by the gain. An
-//! AAX instance keeps its context outside the editor on the main thread, through which its analysis, as a run of clips
-//! ends, sets the gain that would bring the last clip's peak to -6 dBFS; the log says on which threads.
+//! Low Latency share Timing. Snap and Depth are in Range, a group within the checks'. It has factory presets, one
+//! AudioSuite plugin that both processes the clips and notes the peak of each, and an editor that shows what the
+//! processor last saw of the host, to check a host against. It takes a key input: its Key parameter set to Listen, the
+//! output is the key, a mono key on every channel, in place of the input, and no key is silence. It takes every layout
+//! plugframe has, and its Solo parameter silences every channel but the one that feeds the speaker chosen. A project's
+//! state keeps the editor's zoom, which the editor opens at; what the instance last saw, for a host's test to read
+//! (`seen_in`): the process mode and whether processing is an offline edit, the transport, how many blocks started
+//! over, the track and the kind of the last state taken back; and the Name typed in the editor, a setting, which the
+//! plugin tells the host of as it changes. Its Echo repeats the output once, at half its level, which is its tail. Its
+//! Measure stands for a measurement made on the audio thread: turned on, the processor adds to the latency and tells
+//! the host so, as a plugin whose own state sets its latency does. Fine Steps has 4,096 steps over 4,097 values, more
+//! than a control surface takes. Threshold, which changes nothing of the sound either, is a level along a taper of
+//! segments, −∞ at its least and Auto at its most. Drive, which changes nothing of the sound, reads as decibels of gain
+//! or of reduction as Drive Kind says, a text that reads another parameter, and is named Reduction for reduction, a
+//! name that follows another parameter, which the processor tells the host of. Peak and Gain Reduction are read-only:
+//! the processor shows in them the output's peak and how far the gain lowers it. Phase, whose ends lie next to each
+//! other, Mark, hidden, which the editor alone sets, Snap, on every 1.5 dB, and Depth, whose control runs from its most
+//! to its least, change nothing of the sound. Its stereo Send, an auxiliary output, carries its stereo Return, an
+//! auxiliary input, where the host gives one, and the main input otherwise, a mono input on both channels, each delayed
+//! by the lookahead and not changed by the gain. An AAX instance keeps its context outside the editor on the main
+//! thread, through which its analysis, as a run of clips ends, sets the gain that would bring the last clip's peak to
+//! -6 dBFS; the log says on which threads.
 mod analysis;
 mod editor;
 mod errors;
@@ -286,7 +287,7 @@ const PARAMETERS: [Parameter; 21] = [
     )
     .with_unit("dB")
     .with_interval(1.5)
-    .with_group("Checks"),
+    .with_group("Checks/Range"),
     Parameter::new(
         "depth",
         "Depth",
@@ -298,7 +299,7 @@ const PARAMETERS: [Parameter; 21] = [
     )
     .with_unit("dB")
     .reversed()
-    .with_group("Checks"),
+    .with_group("Checks/Range"),
 ];
 /// Peak's least value, which silence reads as.
 const PEAK_FLOOR: f64 = -60.0;

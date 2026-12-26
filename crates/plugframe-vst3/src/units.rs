@@ -1,6 +1,7 @@
 //! The plugin's units as VST3 hosts see them: the root, with the factory presets' program list, and below it one unit
 //! for each group of parameters, numbered as `Parameters::group` numbers them, so that a parameter's unit id is its
-//! group's number.
+//! group's number. A group whose name is a path is a unit within the ones before it on the path, and a step of a path
+//! that is no group itself is a unit numbered after the groups.
 
 use plugframe::{Parameters, Preset, panics};
 use vst3::Steinberg::Vst::{
@@ -19,19 +20,44 @@ use crate::strings;
 
 const ROOT_NAME: &str = "Root";
 
-/// How many units there are: the root and the groups.
-fn unit_count(parameters: &Parameters) -> usize {
-    parameters.groups().len() + 1
+/// A unit below the root: the group or the step of a group's path at `path`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Unit {
+    path: &'static str,
+    parent: UnitID,
+}
+
+/// The units below the root, each at one less than its id.
+pub(crate) fn below_root(parameters: &Parameters) -> Box<[Unit]> {
+    let mut paths = parameters.groups().to_vec();
+    for group in parameters.groups() {
+        for (slash, _) in group.match_indices('/') {
+            let step = &group[..slash];
+            if !paths.contains(&step) {
+                paths.push(step);
+            }
+        }
+    }
+    let id_of = |path: &str| {
+        paths
+            .iter()
+            .position(|&each| each == path)
+            .map_or(kRootUnitId, |index| index as UnitID + 1)
+    };
+    paths
+        .iter()
+        .map(|&path| Unit {
+            path,
+            parent: path
+                .rsplit_once('/')
+                .map_or(kRootUnitId, |(above, _)| id_of(above)),
+        })
+        .collect()
 }
 
 /// Fills `info` with the unit at `index`, the root first, which has the factory presets' program list if there are
-/// any of `presets`; whether there is one.
-pub(crate) fn unit_info(
-    parameters: &Parameters,
-    presets: &[Preset],
-    index: usize,
-    info: &mut UnitInfo,
-) -> bool {
+/// any of `presets`, then `units`, those below it; whether there is one.
+fn unit_info(units: &[Unit], presets: &[Preset], index: usize, info: &mut UnitInfo) -> bool {
     info.programListId = kNoProgramListId;
     if index == 0 {
         info.id = kRootUnitId;
@@ -41,19 +67,23 @@ pub(crate) fn unit_info(
             info.programListId = programs::LIST_ID;
         }
     } else {
-        let Some(group) = parameters.groups().get(index - 1) else {
+        let Some(unit) = units.get(index - 1) else {
             return false;
         };
         info.id = index as UnitID;
-        info.parentUnitId = kRootUnitId;
-        strings::copy_utf16(group, &mut info.name);
+        info.parentUnitId = unit.parent;
+        let name = unit
+            .path
+            .rsplit_once('/')
+            .map_or(unit.path, |(_, last)| last);
+        strings::copy_utf16(name, &mut info.name);
     }
     true
 }
 
 impl<P: Vst3Plugin> IUnitInfoTrait for Component<P> {
     unsafe fn getUnitCount(&self) -> int32 {
-        panics::caught(0, || unit_count(&self.shared.instance.parameters) as int32)
+        panics::caught(0, || self.units.len() as int32 + 1)
     }
 
     unsafe fn getUnitInfo(&self, unit_index: int32, info: *mut UnitInfo) -> tresult {
@@ -63,11 +93,7 @@ impl<P: Vst3Plugin> IUnitInfoTrait for Component<P> {
                 return kInvalidArgument;
             };
             match usize::try_from(unit_index) {
-                Ok(index)
-                    if unit_info(&self.shared.instance.parameters, P::PRESETS, index, info) =>
-                {
-                    kResultOk
-                }
+                Ok(index) if unit_info(&self.units, P::PRESETS, index, info) => kResultOk,
                 _ => kInvalidArgument,
             }
         })
@@ -181,21 +207,24 @@ mod tests {
     use super::*;
     use crate::parameters;
 
-    const GROUPED: [Parameter; 3] = [
+    const GROUPED: [Parameter; 5] = [
         Parameter::new("low", "Low", Range::Toggle, 0.0).with_group("EQ"),
         Parameter::new("mix", "Mix", Range::Toggle, 0.0),
         Parameter::new("ratio", "Ratio", Range::Toggle, 0.0).with_group("Dynamics"),
+        Parameter::new("gain", "Gain", Range::Toggle, 0.0).with_group("EQ/Low"),
+        Parameter::new("knee", "Knee", Range::Toggle, 0.0).with_group("Side/Key/Filter"),
     ];
 
     #[test]
-    fn each_group_is_a_unit_below_the_root_and_its_parameters_are_in_it() {
+    fn each_group_is_a_unit_within_its_path_s_and_its_parameters_are_in_it() {
         let parameters = Parameters::new(&GROUPED);
-        assert_eq!(unit_count(&parameters), 3);
+        let below_root = below_root(&parameters);
+        assert_eq!(below_root.len(), 6);
         // SAFETY: `UnitInfo` is plain data, valid zeroed.
         let mut info: UnitInfo = unsafe { std::mem::zeroed() };
-        let units: Vec<(UnitID, UnitID, String)> = (0..3)
+        let units: Vec<(UnitID, UnitID, String)> = (0..7)
             .map(|index| {
-                assert!(unit_info(&parameters, &[], index, &mut info));
+                assert!(unit_info(&below_root, &[], index, &mut info));
                 (info.id, info.parentUnitId, strings::read_utf16(&info.name))
             })
             .collect();
@@ -205,9 +234,13 @@ mod tests {
                 (kRootUnitId, kNoParentUnitId, "Root".to_owned()),
                 (1, kRootUnitId, "EQ".to_owned()),
                 (2, kRootUnitId, "Dynamics".to_owned()),
+                (3, 1, "Low".to_owned()),
+                (4, 6, "Filter".to_owned()),
+                (5, kRootUnitId, "Side".to_owned()),
+                (6, 5, "Key".to_owned()),
             ]
         );
-        assert!(!unit_info(&parameters, &[], 3, &mut info));
+        assert!(!unit_info(&below_root, &[], 7, &mut info));
         // SAFETY: as above.
         let mut info: ParameterInfo = unsafe { std::mem::zeroed() };
         let parameter_units: Vec<UnitID> = (0..parameters.count())
@@ -220,7 +253,7 @@ mod tests {
             .collect();
         assert_eq!(
             parameter_units,
-            [1, kRootUnitId, 2, kRootUnitId],
+            [1, kRootUnitId, 2, 3, 4, kRootUnitId],
             "the bypass at the root"
         );
     }

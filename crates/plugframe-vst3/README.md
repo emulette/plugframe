@@ -23,7 +23,7 @@ Hosts get:
   parameters (`IMidiMapping`), and its note expressions, with MPE's pitch bend, CC74 and pressure mapped to the tuning,
   the brightness and the pressure (`INoteExpressionPhysicalUIMapping`); the
   [crate's documentation](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/) says how a controller reaches the plugin
-- the parameters, in a unit for each group, and the host bypass
+- the parameters, in a unit for each group, one within another where its name is a path, and the host bypass
 - the factory presets as a program list
 - the state, latency, tail, transport and the editor
 - the gain reduction, for a plugin with `Plugin::GAIN_REDUCTION_METER` (PreSonus' `IGainReductionInfo`)
