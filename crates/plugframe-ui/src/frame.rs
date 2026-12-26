@@ -677,11 +677,12 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// Tells the host that `response` is the control of the parameter at `index`, an index or a `Param`: for a widget the
     /// editor draws itself, in each frame it draws it. The `widgets` do so on their own.
     ///
-    /// A click on it with the secondary button then opens the host's menu of the parameter, as for its automation, in the
-    /// VST3 hosts that have one, unless the click opened a menu or a popup of the editor's own. Pro Tools takes the clicks on it
-    /// that are its own before egui sees them, as ⌃⌥⌘-click for the parameter's automation menu. A VST3 host also
-    /// learns which parameter is under the pointer, as Cubase does for its AI Knob. Only the controls in the editor's own
-    /// view in a host count, not those in a popup or a window it opened.
+    /// A click on it with the secondary button, or a finger held on it on a touchscreen, then opens the host's menu of
+    /// the parameter, as for its automation, in the VST3 hosts that have one, unless the click opened a menu or a popup
+    /// of the editor's own. Pro Tools takes the clicks on it that are its own before egui sees them, as ⌃⌥⌘-click for
+    /// the parameter's automation menu. A VST3 host also learns which parameter is under the pointer, as Cubase does
+    /// for its AI Knob. Only the controls in the editor's own view in a host count, not those in a popup or a window it
+    /// opened.
     pub fn control(&self, response: &Response, index: impl Into<usize>) {
         self.controls.borrow_mut().push(Control {
             rect: response.interact_rect,

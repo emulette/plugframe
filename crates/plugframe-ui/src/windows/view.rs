@@ -25,7 +25,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
-    GetDpiForWindow, GetSystemMetricsForDpi, GetWindowDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, GetSystemMetricsForDpi,
+    GetWindowDpiAwarenessContext, PhysicalToLogicalPointForPerMonitorDPI,
     SetThreadDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -41,6 +42,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
+use super::touch::{self, Finger};
 use crate::{frame, placing};
 
 /// The host's window, as the window library takes a parent.
@@ -158,16 +160,33 @@ pub(crate) fn fit_size(window: &WindowContext) -> Option<Vec2> {
     })
 }
 
-/// Where the pointer is on the screen, in the logical pixels of the editor in `window`; `None` when Windows does not say.
+/// Where the pointer is on the screen, in the logical pixels of the editor in `window`: where the finger down on a
+/// window of the editor's is, or else the mouse; `None` when Windows does not say.
 pub(crate) fn pointer_on_screen(window: &WindowContext) -> Option<Pos2> {
     let hwnd = hwnd(window)?;
     let scale = window.size().scale_factor as f32;
     in_dpi_of(hwnd, || {
-        let mut at = POINT::default();
-        // SAFETY: the point is written for the call alone.
-        unsafe { GetCursorPos(&mut at) }.ok()?;
+        let at = match touch::finger() {
+            Some(Finger::Down(at)) => in_pixels_of(hwnd, at),
+            Some(Finger::Lifted(_)) | None => cursor()?,
+        };
         Some(pos2(at.x as f32, at.y as f32) / scale)
     })
+}
+
+/// Where the mouse is on the screen, in the pixels of the thread's DPI awareness; `None` when Windows does not say.
+fn cursor() -> Option<POINT> {
+    let mut at = POINT::default();
+    // SAFETY: the point is written for the call alone.
+    unsafe { GetCursorPos(&mut at) }.ok()?;
+    Some(at)
+}
+
+/// `at`, on the screen in physical pixels, in those the window `hwnd` has the screen in.
+fn in_pixels_of(hwnd: HWND, mut at: POINT) -> POINT {
+    // SAFETY: the window is alive while its handle is; the point is written for the call alone.
+    let _ = unsafe { PhysicalToLogicalPointForPerMonitorDPI(Some(hwnd), &mut at) };
+    at
 }
 
 /// Makes the window of `window` `size` logical pixels around its view, as a window of the editor's own takes the size
@@ -405,23 +424,39 @@ pub(crate) fn keys_within(windows: &[impl HasWindowHandle]) -> bool {
     }
 }
 
-/// Whether a mouse button is held.
+/// Whether a mouse button is held, or was pressed since this was last asked, as a tap on another app's window that
+/// Windows makes a click of is pressed and released at once; or a finger is down on a window of the editor's.
 pub(crate) fn mouse_pressed() -> bool {
-    // SAFETY: reads the buttons' state alone.
-    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+    // Each button is read, whichever is pressed: reading one forgets that it was.
+    let pressed = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
         .iter()
-        .any(|button| unsafe { GetAsyncKeyState(i32::from(button.0)) } < 0)
+        // SAFETY: reads the buttons' state alone.
+        .map(|button| unsafe { GetAsyncKeyState(i32::from(button.0)) } != 0)
+        .fold(false, |any, pressed| any | pressed);
+    pressed || matches!(touch::finger(), Some(Finger::Down(_)))
 }
 
-/// Whether the pointer is over the top-level window of one of `windows`.
+/// Whether the pointer, a finger down on a window of the editor's or else the mouse, is over the top-level window of
+/// one of `windows`.
 pub(crate) fn pointer_over(windows: &[impl HasWindowHandle]) -> bool {
-    let mut at = POINT::default();
-    // SAFETY: the point is written for the call alone; the windows are alive while their handles are.
+    // SAFETY: the context is Windows' own, and the thread's is set back before returning. In it the screen's pixels are
+    // physical, as a finger's are.
+    let previous =
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let at = match touch::finger() {
+        Some(Finger::Down(at)) => Some(at),
+        Some(Finger::Lifted(_)) | None => cursor(),
+    };
+    // SAFETY: only looks up the window at the place.
+    let under = at.map(|at| unsafe { WindowFromPoint(at) });
+    // SAFETY: as above.
+    unsafe { SetThreadDpiAwarenessContext(previous) };
+    let Some(under) = under else {
+        return false;
+    };
+    // SAFETY: the windows are alive while their handles are.
     unsafe {
-        if GetCursorPos(&mut at).is_err() {
-            return false;
-        }
-        let under = GetAncestor(WindowFromPoint(at), GA_ROOT);
+        let under = GetAncestor(under, GA_ROOT);
         windows
             .iter()
             .filter_map(hwnd)
@@ -429,15 +464,38 @@ pub(crate) fn pointer_over(windows: &[impl HasWindowHandle]) -> bool {
     }
 }
 
-/// Where the pointer is in the window of `window`, in logical pixels from its top left; `None` outside it.
+/// Where the pointer is in the window of `window`, in logical pixels from its top left: the finger down on a window of
+/// the editor's, or else the mouse; `None` outside it, and where a finger lifted until the mouse moves.
 pub(crate) fn pointer_in_view(window: &WindowContext) -> Option<Pos2> {
+    match touch::finger() {
+        Some(Finger::Down(at)) => in_view(window, Some(at)),
+        Some(Finger::Lifted(_)) => None,
+        None => in_view(window, None),
+    }
+}
+
+/// Where the pointer pressed in a window of the editor's was let go in the window of `window`, as `pointer_in_view`
+/// gives it: where the finger lifted, or else where the mouse is.
+pub(crate) fn released_in_view(window: &WindowContext) -> Option<Pos2> {
+    match touch::finger() {
+        Some(Finger::Down(at) | Finger::Lifted(at)) => in_view(window, Some(at)),
+        None => in_view(window, None),
+    }
+}
+
+/// Where `finger`, on the screen in physical pixels, or else the mouse, is in the window of `window`, in logical pixels
+/// from its top left; `None` outside it.
+fn in_view(window: &WindowContext, finger: Option<POINT>) -> Option<Pos2> {
     let hwnd = hwnd(window)?;
     let scale = window.size().scale_factor as f32;
     in_dpi_of(hwnd, || {
-        let (mut at, mut client) = (POINT::default(), RECT::default());
+        let mut at = match finger {
+            Some(at) => in_pixels_of(hwnd, at),
+            None => cursor()?,
+        };
+        let mut client = RECT::default();
         // SAFETY: the window is alive while its handle is; the point and the rectangle are written for the calls alone.
         unsafe {
-            GetCursorPos(&mut at).ok()?;
             if !ScreenToClient(hwnd, &mut at).as_bool() {
                 return None;
             }

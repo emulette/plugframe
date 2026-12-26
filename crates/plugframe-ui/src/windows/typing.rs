@@ -46,9 +46,9 @@ thread_local! {
     static HOOK: Cell<Option<HHOOK>> = const { Cell::new(None) };
 }
 
-/// Has the window of `window`, which `subclass` took the procedure of, give the composition of its input method to egui,
-/// as events in `input`, and sets the hook if this thread has none; `None` when it has no window or no procedure of the
-/// editor's, or Windows refuses.
+/// Has the window of `window`, which `subclass` took the procedure of, give the composition of its input method to
+/// egui, as events in `input`, and sets the hook if this thread has none; `None` when it has no window or no procedure
+/// of the editor's, or Windows refuses.
 pub(crate) fn take_text_input(
     window: &impl HasWindowHandle,
     input: Rc<RefCell<RawInput>>,
@@ -419,7 +419,7 @@ mod tests {
         let host = window(WS_POPUP, None);
         let editor = window(WS_CHILD, Some(host));
         let handle = ParentView(NonNull::new(editor.0).expect("a window's handle is not null"));
-        subclass::subclass(&handle);
+        subclass::subclass(&handle, Rc::default(), || 1.0);
         take_text_input(&handle, Rc::default()).expect("the window is subclassed");
 
         let reaches_the_host = |key: VIRTUAL_KEY| {

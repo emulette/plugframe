@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- plugframe-ui: editors on Windows take touch: a finger drags a control as the mouse does, where only taps reached the editor, held still it opens the host's menu of a parameter's control as a click of the secondary button does, and two fingers give egui's zoom and pan gestures.
+
 ### Fixed
 
 - plugframe-ui: on Windows, an editor larger than the host's view it is in goes on drawing and leaves the host's thread free, where Windows asked it to paint without end and its timers stopped.

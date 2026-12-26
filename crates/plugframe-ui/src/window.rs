@@ -20,8 +20,9 @@
 //! `Frame::take_keys` and `Frame::take_shortcut` say which keys go to the host and which to egui. On Windows the window
 //! takes the keyboard from the host as a widget's focus, or the asking, starts and gives it back as it ends, or as it
 //! has it without either, and the focus ends when the host takes the keyboard back. A field takes the edit shortcuts
-//! with ⌘ on macOS, before the host's menus do, and with Ctrl on Windows; a slider leaves them to the host. Files
-//! dragged over a window of the editor's own reach egui as `RawInput::hovered_files` and `dropped_files`.
+//! with ⌘ on macOS, before the host's menus do, and with Ctrl on Windows; a slider leaves them to the host. On Windows
+//! a window takes touch: the first finger moves the pointer, and egui has every finger as `Event::Touch`. Files dragged
+//! over a window of the editor's own reach egui as `RawInput::hovered_files` and `dropped_files`.
 //!
 //! What the editor asks for besides drawing (a new size, a menu, something to run after the frame, a link, a window
 //! beside it, a popup) is done once the frame is drawn, outside egui and the editor's own state: a menu or a dialog waits for the user, and
@@ -543,7 +544,10 @@ impl<S: 'static> EditorWindow<S> {
         let renderer = Renderer::new(&window)?;
         let input = Rc::new(RefCell::new(RawInput::default()));
         #[cfg(windows)]
-        subclass::subclass(&window);
+        subclass::subclass(&window, Rc::clone(&input), {
+            let (window, egui) = (window.clone(), egui.clone());
+            move || window.size().scale_factor as f32 * egui.zoom_factor()
+        });
         let composer = typing::take_text_input(&window, Rc::clone(&input));
         let accessibility = Accessibility::new(&window);
         #[cfg(target_os = "macos")]
@@ -1110,8 +1114,12 @@ impl<S: 'static> EditorWindow<S> {
     /// Gives this popup the pointer as it moves over it and leaves it, as baseview does not on macOS while another window
     /// is the key window, as a child popup is, nor while a press in the window that opened the group holds it.
     fn follow_pointer(&self) {
-        let at = view::pointer_in_view(&self.window)
-            .map(|at| (at.to_vec2() / self.egui.zoom_factor()).to_pos2());
+        self.point_at(view::pointer_in_view(&self.window));
+    }
+
+    /// Gives this popup the pointer at `at`, in logical pixels from its top left; `None` outside it.
+    fn point_at(&self, at: Option<Pos2>) {
+        let at = at.map(|at| (at.to_vec2() / self.egui.zoom_factor()).to_pos2());
         if at == self.pointer.get() {
             return;
         }
@@ -1123,6 +1131,10 @@ impl<S: 'static> EditorWindow<S> {
     /// Gives this popup the release of the pointer pressed in the window that opened its group, if it is over it, which
     /// the popup's update takes as it will.
     fn released_over(&self) {
+        // A finger that lifted is no pointer, yet lets go of what it is over.
+        #[cfg(windows)]
+        self.point_at(view::released_in_view(&self.window));
+        #[cfg(not(windows))]
         self.follow_pointer();
         if let Some(pos) = self.pointer.get() {
             self.push(egui::Event::PointerButton {

@@ -7,5 +7,6 @@ mod errors;
 pub(crate) mod menu;
 pub(crate) mod renderer;
 pub(crate) mod subclass;
+mod touch;
 pub(crate) mod typing;
 pub(crate) mod view;

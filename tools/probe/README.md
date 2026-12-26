@@ -85,6 +85,10 @@ Every host:
 - Host's menu: a click of the secondary button on the gain's slider in the probe's editor opens the host's menu of the
   gain, as for its automation, at the pointer, and leaves the gain as it was, in a VST3 host that has one, as Cubase and
   REAPER do. Nothing opens between the controls.
+- Touch (Windows, on a touchscreen): the sliders of the probe's editor follow a finger, also past the editor's edge, and
+  so does its bottom right grip; a tap on a button clicks it once; a finger held on the gain's slider opens the host's
+  menu of the gain, where Host's menu has one. A tap on Menu opens the menu, a tap on an item chooses it, and a tap
+  elsewhere in the editor or in the host's window closes it. The mouse works as before afterwards.
 - Key: route a track to the probe's sidechain (REAPER: the key's pins, after as many as the track has channels, 3 and 4
   on a stereo track; Logic: the Side Chain menu; Pro Tools: the key input, mono) and set Key to Listen: the output is
   that track, delayed by the lookahead, and the panel shows "Key: mono" or "Key: stereo"; with no key routed Listen is

@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use egui::{Context, LayerId, PointerButton, Popup, Pos2, Rect};
+use egui::{Context, Id, LayerId, PointerButton, Popup, Pos2, Rect};
 use plugframe::{EditorContext, MousePhase};
 
 /// A parameter's control as a frame drew it.
@@ -16,15 +16,46 @@ pub(crate) struct Control {
     pub(crate) index: usize,
 }
 
-/// Where the pass of `egui` that ends has a click of the secondary button, in points.
+/// Where the pass of `egui` that ends has a click of the secondary button, or what stands for it on a touchscreen, a
+/// finger held still, in points.
 pub(crate) fn secondary_click(egui: &Context) -> Option<Pos2> {
+    let held = finger_held(egui);
     egui.input(|input| {
-        input
-            .pointer
-            .secondary_clicked()
+        (held || input.pointer.secondary_clicked())
             .then(|| input.pointer.interact_pos())
             .flatten()
     })
+}
+
+/// Whether the pass of `egui` that ends is the one in which a finger has been held still for as long as egui takes one
+/// for a secondary click. egui says so itself only of the widgets that take clicks, and a slider takes drags alone.
+fn finger_held(egui: &Context) -> bool {
+    let options = egui.options(|options| options.input_options);
+    let ended = egui.input(|input| {
+        let pointer = &input.pointer;
+        // The press can become a click no more, as the finger moved or as long as it is held.
+        if !(input.any_touches() && pointer.primary_down() && pointer.is_decidedly_dragging()) {
+            return None;
+        }
+        let press = pointer.press_start_time()?;
+        let moved = pointer.press_origin()?.distance(pointer.interact_pos()?);
+        let still = moved <= options.max_click_dist;
+        Some((
+            press,
+            still && input.time - press > options.max_click_duration,
+        ))
+    });
+    let Some((press, held)) = ended else {
+        return false;
+    };
+    // Judged once for each press: a finger that moved away and came back was not held.
+    let id = Id::unique("plugframe.finger_held");
+    let judged = egui.data_mut(|data| {
+        let judged = data.get_temp::<f64>(id);
+        data.insert_temp(id, press);
+        judged
+    });
+    held && judged != Some(press)
 }
 
 /// A press on a parameter's control that the host took, until its release: the parameter's index and the button.
@@ -136,7 +167,9 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use egui::{Area, Event, Id, Modifiers, Order, RawInput, pos2, vec2};
+    use egui::{
+        Area, Event, Modifiers, Order, RawInput, TouchDeviceId, TouchId, TouchPhase, pos2, vec2,
+    };
     use plugframe::{HostEdits, NoHost, Param, Parameter, Parameters, Range};
 
     use super::*;
@@ -245,6 +278,69 @@ mod tests {
             Some((0, (gain.to_vec2() * 2.0).to_pos2()))
         );
         assert_eq!(click(places[1].center(), PointerButton::Secondary), None);
+    }
+
+    #[test]
+    fn a_finger_held_still_on_a_control_opens_the_host_s_menu_once() {
+        let context = EditorContext::new(Arc::new(Parameters::new(&LIST)), Rc::new(NoHost));
+        let egui = Context::default();
+        let mut place = Rect::NOTHING;
+        // A frame at `time` of the gain's control; where it has a secondary click.
+        let mut run = |time: f64, events: Vec<Event>| {
+            let input = RawInput {
+                time: Some(time),
+                events,
+                ..RawInput::default()
+            };
+            let mut clicked = None;
+            let mut output = egui.run_ui(input, |ui| {
+                let frame = Frame::<()>::detached(&context, vec2(800.0, 400.0));
+                place = widgets::slider(ui, &frame, GAIN).rect;
+                clicked = secondary_click(ui.ctx()).or(clicked);
+            });
+            // No renderer takes the font atlas.
+            output.textures_delta.clear();
+            (place.center(), clicked)
+        };
+        let (gain, _) = run(0.0, Vec::new());
+        let finger = |phase, pos| Event::Touch {
+            device_id: TouchDeviceId(0),
+            id: TouchId(1),
+            phase,
+            pos,
+            force: None,
+        };
+        let pointer = |pressed| Event::PointerButton {
+            pos: gain,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let land = || {
+            vec![
+                finger(TouchPhase::Start, gain),
+                Event::PointerMoved(gain),
+                pointer(true),
+            ]
+        };
+        let lift = || vec![finger(TouchPhase::End, gain), pointer(false)];
+
+        let held = [10.0, 10.5, 12.0, 12.1].map(|time| {
+            let events = if time == 10.0 { land() } else { Vec::new() };
+            run(time, events).1
+        });
+        assert_eq!(held, [None, None, Some(gain), None]);
+        assert_eq!(run(12.2, lift()).1, None);
+
+        let away = gain + vec2(40.0, 0.0);
+        let moved = [
+            (20.0, land()),
+            (20.1, vec![Event::PointerMoved(away)]),
+            (20.2, vec![Event::PointerMoved(gain)]),
+            (22.0, Vec::new()),
+        ]
+        .map(|(time, events)| run(time, events).1);
+        assert_eq!(moved, [None; 4], "a drag that came back");
     }
 
     /// A host that takes the presses of the secondary button, keeping what it was offered.

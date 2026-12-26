@@ -1,14 +1,14 @@
-//! The messages of the editor's windows that baseview does not take as an editor needs them: the window procedure of each
-//! window plugframe-ui opens is replaced by one that handles those, and passes every other on to baseview's.
+//! The messages of the editor's windows that baseview does not take as an editor needs them: the window procedure of
+//! each window plugframe-ui opens is replaced by one that handles those, and passes every other on to baseview's.
 //!
-//! - baseview answers a `WM_PAINT` whose update rectangle is empty without validating the window, which Windows then asks
-//!   to paint for ever, its timers, which come after painting, never firing. A window larger than its parent is enough:
-//!   the rectangle is clipped to the parent, and what baseview validates leaves the rest of the region. The procedure
-//!   validates the window then.
-//!
-//! - A window in another gets no `WM_DPICHANGED`, the one message baseview takes a new DPI from, as the host's window goes
-//!   to a monitor of another scale, but a `WM_DPICHANGED_AFTERPARENT`. The procedure gives baseview the first in place of
-//!   the second: the window keeps its logical size, which baseview asks the host for in the new pixels.
+//! - baseview answers a `WM_PAINT` whose update rectangle is empty without validating the window, which Windows then
+//!   asks to paint for ever, its timers, which come after painting, never firing. A window larger than its parent is
+//!   enough: the rectangle is clipped to the parent, and what baseview validates leaves the rest of the region. The
+//!   procedure validates the window then.
+//! - A window in another gets no `WM_DPICHANGED`, the one message baseview takes a new DPI from, as the host's window
+//!   goes to a monitor of another scale, but a `WM_DPICHANGED_AFTERPARENT`. The procedure gives baseview the first as
+//!   the second comes: the window keeps its logical size, which baseview asks the host for in the new pixels.
+//! - Touch comes as pointer messages, which `touch` takes.
 //!
 //! The procedure runs within calls of Windows' and of baseview's, and what it calls may send the window messages of
 //! their own: nothing is borrowed while it calls the procedure before it.
@@ -16,6 +16,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use egui::RawInput;
 use raw_window_handle::HasWindowHandle;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{GetUpdateRect, InvalidateRect, ValidateRect};
@@ -25,6 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_DPICHANGED_AFTERPARENT, WM_NCDESTROY, WM_PAINT, WNDPROC,
 };
 
+use super::touch::Fingers;
 use super::typing::{self, Composer};
 use super::view::{hwnd, rect_in_parent};
 use crate::placing;
@@ -38,6 +40,7 @@ struct Subclassed {
     composer: RefCell<Option<Rc<Composer>>>,
     /// The DPI it draws at.
     dpi: Cell<u32>,
+    fingers: Fingers,
 }
 
 thread_local! {
@@ -46,8 +49,13 @@ thread_local! {
 }
 
 /// Puts the editor's procedure before the one the window of `window` has, until the window is destroyed; a window
-/// Windows refuses it for, which is logged, goes on with its own.
-pub(crate) fn subclass(window: &impl HasWindowHandle) {
+/// Windows refuses it for, which is logged, goes on with its own. Touches go to egui as events in `input`, at
+/// `pixels_per_point`, the window's pixels in a point as it is asked.
+pub(crate) fn subclass(
+    window: &impl HasWindowHandle,
+    input: Rc<RefCell<RawInput>>,
+    pixels_per_point: impl Fn() -> f32 + 'static,
+) {
     let Some(hwnd) = hwnd(window) else {
         return;
     };
@@ -71,6 +79,7 @@ pub(crate) fn subclass(window: &impl HasWindowHandle) {
         composer: RefCell::new(None),
         // SAFETY: the window is the editor's, alive while `window` is.
         dpi: Cell::new(unsafe { GetDpiForWindow(hwnd) }),
+        fingers: Fingers::new(hwnd, input, pixels_per_point),
     });
     WINDOWS.with_borrow_mut(|windows| windows.push(ours));
 }
@@ -123,6 +132,13 @@ unsafe extern "system" fn subclassed(
         },
         None => lparam,
     };
+    // SAFETY: the window's own procedure, with a mouse message as the system sends it, which carries no pointer.
+    let mouse = |message, wparam, lparam| unsafe {
+        CallWindowProcW(ours.previous, hwnd, message, wparam, lparam);
+    };
+    if ours.fingers.take(message, wparam, lparam, mouse) {
+        return LRESULT(0);
+    }
     match message {
         WM_PAINT if nothing_to_paint(hwnd) => {
             // SAFETY: the window is the one the message is for; no rectangle validates the whole of it.
@@ -174,8 +190,8 @@ impl Subclassed {
                 WPARAM(dpi | dpi << 16),
                 LPARAM(&raw const suggested as isize),
             );
-            // baseview does not tell the editor of the size it goes back to where the host refuses the new one: the next
-            // frame finds it.
+            // baseview does not tell the editor of the size it goes back to where the host refuses the new one: the
+            // next frame finds it.
             let _ = InvalidateRect(Some(self.hwnd), None, false);
         }
     }
@@ -192,6 +208,7 @@ impl Subclassed {
             )
         };
         WINDOWS.with_borrow_mut(|windows| windows.retain(|ours| ours.hwnd != self.hwnd));
+        self.fingers.forget();
         typing::unhook_if_unused();
     }
 }

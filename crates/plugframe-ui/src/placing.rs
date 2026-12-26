@@ -64,9 +64,9 @@ fn within(room: Rect, corner: Pos2, size: Vec2) -> Rect {
 #[cfg(any(windows, test))]
 const DPIS: std::ops::RangeInclusive<u32> = 48..=960;
 
-/// The place of a window at `rect`, in pixels, as it goes from a DPI of `old` to one of `new`: its top left corner stays,
-/// and its size is as many logical pixels, to the nearest pixel; `None` where the DPI stays, or either is none a monitor
-/// has.
+/// The place of a window at `rect`, in pixels, as it goes from a DPI of `old` to one of `new`: its top left corner
+/// stays, and its size is as many logical pixels, to the nearest pixel; `None` where the DPI stays, or either is none a
+/// monitor has.
 #[cfg(any(windows, test))]
 pub(crate) fn scaled(rect: Rect, old: u32, new: u32) -> Option<Rect> {
     if old == new || !DPIS.contains(&old) || !DPIS.contains(&new) {

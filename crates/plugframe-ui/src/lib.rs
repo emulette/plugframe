@@ -49,6 +49,8 @@ mod scaling;
 mod standalone;
 #[cfg(not(target_os = "linux"))]
 mod textures;
+#[cfg(any(windows, test))]
+mod touch;
 mod waker;
 pub mod widgets;
 mod window;
