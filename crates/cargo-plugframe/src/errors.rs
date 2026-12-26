@@ -305,7 +305,7 @@ impl fmt::Display for AaxManifestError {
             ),
             Self::LayoutUnknown(name) => write!(
                 f,
-                "[package.metadata.plugframe.aax.layouts] names a layout other than mono, stereo, lcr, quad, \"5.0\", \"5.1\", \"7.0\", \"7.1\", \"5.1.2\", \"5.1.4\", \"7.1.2\", \"7.1.4\", \"9.1.6\", \"7.0.2\", \"7.1.6\", ambisonics1, ambisonics2, ambisonics3, ambisonics4, ambisonics5, ambisonics6 and ambisonics7, or a pair of two of them, input first, as \"mono-stereo\", the numbered ones and the pairs quoted, as TOML reads 5.1 unquoted as a table 5 with a key 1: {name:?}"
+                "[package.metadata.plugframe.aax.layouts] names a layout other than mono, stereo, lcr, quad, \"5.0\", \"5.1\", \"7.0\", \"7.1\", \"5.1.2\", \"5.1.4\", \"7.1.2\", \"7.1.4\", \"9.1.6\", \"7.0.2\", \"7.1.6\", lcrs, \"6.0\", \"6.1\", \"7.0_sdds\", \"7.1_sdds\", \"5.0.2\", \"5.0.4\", \"7.0.4\", \"7.0.6\", \"9.0.4\", \"9.1.4\", \"9.0.6\", ambisonics1, ambisonics2, ambisonics3, ambisonics4, ambisonics5, ambisonics6 and ambisonics7, or a pair of two of them, input first, as \"mono-stereo\", the numbered ones and the pairs quoted, as TOML reads 5.1 unquoted as a table 5 with a key 1: {name:?}"
             ),
             Self::NoInsert(name) => write!(
                 f,

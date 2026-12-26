@@ -33,8 +33,8 @@ have issues; a plugin may not load where glibc is older than on the machine that
 plugframe makes four kinds of plugin:
 
 - **Effects:** one main input and output in the same speaker layout, from mono to 9.1.6 or ambisonics of the first to
-  the seventh order (mono and stereo unless the plugin lists others), or in pairs of layouts the plugin lists, as mono in
-  and stereo out, and an optional key (sidechain) input.
+  the seventh order (mono and stereo unless the plugin lists others), or in pairs of layouts the plugin lists, as mono
+  in and stereo out, and an optional key (sidechain) input.
 - **MIDI-controlled effects:** effects that also take notes and MIDI, as a gate the notes open.
 - **Instruments:** an output and no input, playing the notes and MIDI the host gives them.
 - **MIDI effects:** no audio, taking notes and MIDI and sending their own, as an arpeggiator.
@@ -43,10 +43,10 @@ Every kind but a MIDI effect may have up to 8 auxiliary inputs and 8 auxiliary o
 fixed layout, as an instrument's separate outputs or the bands a splitter sends out apart.
 
 Any plugin may send notes and MIDI too. A block gives the processor the host's notes, controllers, channel and poly
-pressure, pitch bend, program changes, system exclusive data and each note's expressions at their frames, and takes
-what it sends, without allocating. MIDI 2.0 comes and goes as the same messages with finer values, in CLAP and AU. CLAP takes
-every layout but 9.1.6. Intel Macs, AU v3 and MIDI's system messages (clock, start, stop and song position; the
-transport stands for them) are not supported.
+pressure, pitch bend, program changes, system exclusive data and each note's expressions at their frames, and takes what
+it sends, without allocating. MIDI 2.0 comes and goes as the same messages with finer values, in CLAP and AU. VST3, AU
+and AAX take every layout, and CLAP every one but those with wide speakers, 9.0.4 to 9.1.6. Intel Macs, AU v3 and MIDI's
+system messages (clock, start, stop and song position; the transport stands for them) are not supported.
 plugframe is young, and its API still changes between releases; the
 [changelog](https://github.com/emulette/plugframe/blob/v0.3.9/CHANGELOG.md) lists every change.
 

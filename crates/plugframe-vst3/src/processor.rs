@@ -310,9 +310,9 @@ unsafe fn silence(bus: &mut AudioBusBuffers, first: usize, frames: usize) {
 
 /// Each layout's arrangement: the arrangement whose speakers are the layout's. VST3 orders a bus's channels by speaker
 /// bit, which is plugframe's order, the ambisonic components' bits rising in ACN order; from the fifth order on, whose
-/// components have no bits of their own, an arrangement is as many bits from the lowest on. 5.1.2's top speakers are the
-/// top side ones (`k51_2_TS`); `k51_2`'s are top front.
-const ARRANGEMENTS: [(Layout, SpeakerArrangement); 22] = [
+/// components have no bits of their own, an arrangement is as many bits from the lowest on. 5.1.2's and 5.0.2's top
+/// speakers are the top side ones (`k51_2_TS`, `k50_2_TS`); those of `k51_2` and `k50_2` are top front.
+const ARRANGEMENTS: [(Layout, SpeakerArrangement); 34] = [
     (Layout::Mono, SpeakerArr::kMono),
     (Layout::Stereo, SpeakerArr::kStereo),
     (Layout::Lcr, SpeakerArr::k30Cine),
@@ -328,6 +328,18 @@ const ARRANGEMENTS: [(Layout, SpeakerArrangement); 22] = [
     (Layout::Surround916, SpeakerArr::k91_6_W),
     (Layout::Surround702, SpeakerArr::k70_2),
     (Layout::Surround716, SpeakerArr::k71_6),
+    (Layout::Lcrs, SpeakerArr::k40Cine),
+    (Layout::Surround60, SpeakerArr::k60Cine),
+    (Layout::Surround61, SpeakerArr::k61Cine),
+    (Layout::Surround70Sdds, SpeakerArr::k70Cine),
+    (Layout::Surround71Sdds, SpeakerArr::k71Cine),
+    (Layout::Surround502, SpeakerArr::k50_2_TS),
+    (Layout::Surround504, SpeakerArr::k50_4),
+    (Layout::Surround704, SpeakerArr::k70_4),
+    (Layout::Surround706, SpeakerArr::k70_6),
+    (Layout::Surround904, SpeakerArr::k90_4_W),
+    (Layout::Surround914, SpeakerArr::k91_4_W),
+    (Layout::Surround906, SpeakerArr::k90_6_W),
     (Layout::Ambisonics1, SpeakerArr::kAmbi1stOrderACN),
     (Layout::Ambisonics2, SpeakerArr::kAmbi2cdOrderACN),
     (Layout::Ambisonics3, SpeakerArr::kAmbi3rdOrderACN),
@@ -691,7 +703,7 @@ mod tests {
     use crate::stream::tests::{Kinds, Passing};
 
     /// Each speaker of plugframe's layouts as a VST3 speaker bit.
-    const SPEAKER_BITS: [(vst3::Steinberg::Vst::Speaker, plugframe::Speaker); 42] = {
+    const SPEAKER_BITS: [(vst3::Steinberg::Vst::Speaker, plugframe::Speaker); 45] = {
         use plugframe::Speaker::*;
         use vst3::Steinberg::Vst::*;
         [
@@ -702,6 +714,9 @@ mod tests {
             (kSpeakerLfe, Lfe),
             (kSpeakerLs, SurroundLeft),
             (kSpeakerRs, SurroundRight),
+            (kSpeakerLc, LeftCenter),
+            (kSpeakerRc, RightCenter),
+            (kSpeakerCs, SurroundCenter),
             (kSpeakerSl, SideLeft),
             (kSpeakerSr, SideRight),
             (kSpeakerTfl, TopFrontLeft),

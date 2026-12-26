@@ -184,13 +184,17 @@ const uint32_t PF_SHAPE_OUTPUT = 2;
 const uint32_t PF_SHAPE_MIDI_INPUT = 4;
 const uint32_t PF_SHAPE_MIDI_OUTPUT = 8;
 
-/// Each speaker layout, by its number, its channels in plugframe's order: mono (M), stereo (L R), LCR (L R C), quad (L R
-/// Ls Rs), 5.0 (L R C Ls Rs), 5.1 (L R C LFE Ls Rs), 7.0 (L R C Ls Rs Lss Rss), 7.1 (L R C LFE Ls Rs Lss Rss), 5.1.2 (L
-/// R C LFE Ls Rs Ltm Rtm), 5.1.4 (L R C LFE Ls Rs Ltf Rtf Ltr Rtr), 7.1.2 (L R C LFE Ls Rs Lss Rss Ltm Rtm), 7.1.4 (L R
-/// C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr), 9.1.6 (L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm Lw Rw), 7.0.2 (L R C Ls
-/// Rs Lss Rss Ltm Rtm), 7.1.6 (L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm), and ambisonics of the first to the
-/// seventh order (4, 9, 16, 25, 36, 49 and 64 channels, in ACN order, SN3D normalized). A layout with sides (Lss Rss)
-/// has its Ls Rs at the rear.
+/// Each speaker layout, by its number, its channels in plugframe's order: mono (M), stereo (L R), LCR (L R C), quad (L
+/// R Ls Rs), 5.0 (L R C Ls Rs), 5.1 (L R C LFE Ls Rs), 7.0 (L R C Ls Rs Lss Rss), 7.1 (L R C LFE Ls Rs Lss Rss), 5.1.2
+/// (L R C LFE Ls Rs Ltm Rtm), 5.1.4 (L R C LFE Ls Rs Ltf Rtf Ltr Rtr), 7.1.2 (L R C LFE Ls Rs Lss Rss Ltm Rtm), 7.1.4
+/// (L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr), 9.1.6 (L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm Lw Rw), 7.0.2 (L R
+/// C Ls Rs Lss Rss Ltm Rtm), 7.1.6 (L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm), ambisonics of the first to the
+/// seventh order (4, 9, 16, 25, 36, 49 and 64 channels, in ACN order, SN3D normalized), LCRS (L R C Cs), 6.0 (L R C Ls
+/// Rs Cs), 6.1 (L R C LFE Ls Rs Cs), 7.0 SDDS (L R C Ls Rs Lc Rc), 7.1 SDDS (L R C LFE Ls Rs Lc Rc), 5.0.2 (L R C Ls Rs
+/// Ltm Rtm), 5.0.4 (L R C Ls Rs Ltf Rtf Ltr Rtr), 7.0.4 (L R C Ls Rs Lss Rss Ltf Rtf Ltr Rtr), 7.0.6 (L R C Ls Rs Lss
+/// Rss Ltf Rtf Ltr Rtr Ltm Rtm), 9.0.4 (L R C Ls Rs Lss Rss Ltf Rtf Ltr Rtr Lw Rw), 9.1.4 (L R C LFE Ls Rs Lss Rss Ltf
+/// Rtf Ltr Rtr Lw Rw), and 9.0.6 (L R C Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm Lw Rw). A layout with sides (Lss Rss) has
+/// its Ls Rs at the rear.
 const uint32_t PF_LAYOUT_MONO = 0;
 const uint32_t PF_LAYOUT_STEREO = 1;
 const uint32_t PF_LAYOUT_LCR = 2;
@@ -213,6 +217,18 @@ const uint32_t PF_LAYOUT_AMBISONICS_4 = 18;
 const uint32_t PF_LAYOUT_AMBISONICS_5 = 19;
 const uint32_t PF_LAYOUT_AMBISONICS_6 = 20;
 const uint32_t PF_LAYOUT_AMBISONICS_7 = 21;
+const uint32_t PF_LAYOUT_LCRS = 22;
+const uint32_t PF_LAYOUT_6_0 = 23;
+const uint32_t PF_LAYOUT_6_1 = 24;
+const uint32_t PF_LAYOUT_7_0_SDDS = 25;
+const uint32_t PF_LAYOUT_7_1_SDDS = 26;
+const uint32_t PF_LAYOUT_5_0_2 = 27;
+const uint32_t PF_LAYOUT_5_0_4 = 28;
+const uint32_t PF_LAYOUT_7_0_4 = 29;
+const uint32_t PF_LAYOUT_7_0_6 = 30;
+const uint32_t PF_LAYOUT_9_0_4 = 31;
+const uint32_t PF_LAYOUT_9_1_4 = 32;
+const uint32_t PF_LAYOUT_9_0_6 = 33;
 /// No layout.
 const uint32_t PF_LAYOUT_NONE = UINT32_MAX;
 /// The most channels a layout has.

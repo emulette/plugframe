@@ -282,8 +282,8 @@ mod tests {
     #[test]
     fn a_stem_of_no_layout_is_none() {
         let mut order = [7; MAX_CHANNELS];
-        // LCRS, and the SDK's Any.
-        for stem in [stem_format(3, 4), 0xFFFF_0000] {
+        // An index past the SDK's, and the SDK's Any.
+        for stem in [stem_format(37, 4), 0xFFFF_0000] {
             // SAFETY: `order` holds `MAX_CHANNELS` indices.
             let number = unsafe { plugframe_aax_layout(stem, order.as_mut_ptr()) };
             assert_eq!(number, PF_LAYOUT_NONE);

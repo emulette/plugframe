@@ -137,6 +137,8 @@ Each type's documentation holds the rest:
 - Logic Pro shows an AU editor in a window of another process: `Frame::fit_size` cannot see around the editor, and the
   window shows empty for a moment as the editor opens.
 - REAPER tells a CLAP plugin it is not recording while it records, and lists no CLAP factory presets.
+- Layouts: VST3, AU and AAX have every one plugframe has, and CLAP every one but those with wides, 9.0.4 to 9.1.6. AU has
+  no tags for 5.0.2, 5.0.4, 7.0.2, 7.0.4, 7.0.6, 9.0.4, 9.0.6 and 9.1.4.
 - Surround: REAPER asks a VST3 plugin for layouts up to its track's channels, keeping the last it takes, and keeps a
   CLAP plugin in the layout it starts in (`Plugin::DEFAULT_BUSES`, or else stereo where the plugin takes it), so a CLAP
   plugin runs in surround in REAPER only as its `DEFAULT_BUSES`.

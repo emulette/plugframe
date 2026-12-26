@@ -8,7 +8,8 @@
 /// order's, each a component of the sound field.
 ///
 /// Ls and Rs are the surrounds of a layout without side surrounds, and the rear surrounds of one with them, Lss and
-/// Rss. The heights are top front (Ltf, Rtf), top middle (Ltm, Rtm) and top rear (Ltr, Rtr); Lw and Rw are the wides.
+/// Rss. The heights are top front (Ltf, Rtf), top middle (Ltm, Rtm) and top rear (Ltr, Rtr); Lw and Rw are the wides,
+/// Lc and Rc left and right of centre, behind the screen, and Cs the centre surround.
 /// The ambisonic layouts are of the first to the seventh order, their components in ACN order and SN3D normalized
 /// (AmbiX), as `Speaker::Acn0` and on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -44,6 +45,30 @@ pub enum Layout {
     Surround702,
     /// 7.1.6: L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm
     Surround716,
+    /// L R C Cs
+    Lcrs,
+    /// 6.0: L R C Ls Rs Cs
+    Surround60,
+    /// 6.1: L R C LFE Ls Rs Cs
+    Surround61,
+    /// 7.0 SDDS: L R C Ls Rs Lc Rc
+    Surround70Sdds,
+    /// 7.1 SDDS: L R C LFE Ls Rs Lc Rc
+    Surround71Sdds,
+    /// 5.0.2: L R C Ls Rs Ltm Rtm
+    Surround502,
+    /// 5.0.4: L R C Ls Rs Ltf Rtf Ltr Rtr
+    Surround504,
+    /// 7.0.4: L R C Ls Rs Lss Rss Ltf Rtf Ltr Rtr
+    Surround704,
+    /// 7.0.6: L R C Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm
+    Surround706,
+    /// 9.0.4: L R C Ls Rs Lss Rss Ltf Rtf Ltr Rtr Lw Rw
+    Surround904,
+    /// 9.1.4: L R C LFE Ls Rs Lss Rss Ltf Rtf Ltr Rtr Lw Rw
+    Surround914,
+    /// 9.0.6: L R C Ls Rs Lss Rss Ltf Rtf Ltr Rtr Ltm Rtm Lw Rw
+    Surround906,
     /// First-order ambisonics: ACN 0 to 3, four channels.
     Ambisonics1,
     /// Second-order ambisonics: ACN 0 to 8, nine channels.
@@ -98,6 +123,12 @@ pub enum Speaker {
     WideLeft,
     /// Wide right (Rw).
     WideRight,
+    /// Left of centre (Lc), between L and C.
+    LeftCenter,
+    /// Right of centre (Rc), between C and R.
+    RightCenter,
+    /// Centre surround (Cs), behind the listener.
+    SurroundCenter,
     /// Ambisonic component 0, by its Ambisonic Channel Number (W, the omnidirectional one).
     Acn0,
     /// Ambisonic component 1, by its Ambisonic Channel Number.
@@ -229,8 +260,9 @@ pub enum Speaker {
 }
 
 use Speaker::{
-    Center, Left, Lfe, Right, SideLeft, SideRight, SurroundLeft, SurroundRight, TopFrontLeft,
-    TopFrontRight, TopMiddleLeft, TopMiddleRight, TopRearLeft, TopRearRight, WideLeft, WideRight,
+    Center, Left, LeftCenter, Lfe, Right, RightCenter, SideLeft, SideRight, SurroundCenter,
+    SurroundLeft, SurroundRight, TopFrontLeft, TopFrontRight, TopMiddleLeft, TopMiddleRight,
+    TopRearLeft, TopRearRight, WideLeft, WideRight,
 };
 
 /// The ambisonic components of the seventh order, in ACN order; a lower order's are the first of them.
@@ -371,6 +403,139 @@ impl Layout {
                 TopRearRight,
                 TopMiddleLeft,
                 TopMiddleRight,
+            ],
+            Self::Lcrs => &[Left, Right, Center, SurroundCenter],
+            Self::Surround60 => &[
+                Left,
+                Right,
+                Center,
+                SurroundLeft,
+                SurroundRight,
+                SurroundCenter,
+            ],
+            Self::Surround61 => &[
+                Left,
+                Right,
+                Center,
+                Lfe,
+                SurroundLeft,
+                SurroundRight,
+                SurroundCenter,
+            ],
+            Self::Surround70Sdds => &[
+                Left,
+                Right,
+                Center,
+                SurroundLeft,
+                SurroundRight,
+                LeftCenter,
+                RightCenter,
+            ],
+            Self::Surround71Sdds => &[
+                Left,
+                Right,
+                Center,
+                Lfe,
+                SurroundLeft,
+                SurroundRight,
+                LeftCenter,
+                RightCenter,
+            ],
+            Self::Surround502 => &[
+                Left,
+                Right,
+                Center,
+                SurroundLeft,
+                SurroundRight,
+                TopMiddleLeft,
+                TopMiddleRight,
+            ],
+            Self::Surround504 => &[
+                Left,
+                Right,
+                Center,
+                SurroundLeft,
+                SurroundRight,
+                TopFrontLeft,
+                TopFrontRight,
+                TopRearLeft,
+                TopRearRight,
+            ],
+            Self::Surround704 => &[
+                Left,
+                Right,
+                Center,
+                SurroundLeft,
+                SurroundRight,
+                SideLeft,
+                SideRight,
+                TopFrontLeft,
+                TopFrontRight,
+                TopRearLeft,
+                TopRearRight,
+            ],
+            Self::Surround706 => &[
+                Left,
+                Right,
+                Center,
+                SurroundLeft,
+                SurroundRight,
+                SideLeft,
+                SideRight,
+                TopFrontLeft,
+                TopFrontRight,
+                TopRearLeft,
+                TopRearRight,
+                TopMiddleLeft,
+                TopMiddleRight,
+            ],
+            Self::Surround904 => &[
+                Left,
+                Right,
+                Center,
+                SurroundLeft,
+                SurroundRight,
+                SideLeft,
+                SideRight,
+                TopFrontLeft,
+                TopFrontRight,
+                TopRearLeft,
+                TopRearRight,
+                WideLeft,
+                WideRight,
+            ],
+            Self::Surround914 => &[
+                Left,
+                Right,
+                Center,
+                Lfe,
+                SurroundLeft,
+                SurroundRight,
+                SideLeft,
+                SideRight,
+                TopFrontLeft,
+                TopFrontRight,
+                TopRearLeft,
+                TopRearRight,
+                WideLeft,
+                WideRight,
+            ],
+            Self::Surround906 => &[
+                Left,
+                Right,
+                Center,
+                SurroundLeft,
+                SurroundRight,
+                SideLeft,
+                SideRight,
+                TopFrontLeft,
+                TopFrontRight,
+                TopRearLeft,
+                TopRearRight,
+                TopMiddleLeft,
+                TopMiddleRight,
+                WideLeft,
+                WideRight,
             ],
             Self::Ambisonics1 => ACN.split_at(4).0,
             Self::Ambisonics2 => ACN.split_at(9).0,
@@ -661,7 +826,7 @@ pub(crate) fn takes_key(layouts: &[Layout], key: Layout) -> bool {
 mod tests {
     use super::*;
 
-    const ALL: [Layout; 22] = [
+    const ALL: [Layout; 34] = [
         Layout::Mono,
         Layout::Stereo,
         Layout::Lcr,
@@ -684,6 +849,18 @@ mod tests {
         Layout::Ambisonics5,
         Layout::Ambisonics6,
         Layout::Ambisonics7,
+        Layout::Lcrs,
+        Layout::Surround60,
+        Layout::Surround61,
+        Layout::Surround70Sdds,
+        Layout::Surround71Sdds,
+        Layout::Surround502,
+        Layout::Surround504,
+        Layout::Surround704,
+        Layout::Surround706,
+        Layout::Surround904,
+        Layout::Surround914,
+        Layout::Surround906,
     ];
 
     #[test]
@@ -692,7 +869,8 @@ mod tests {
         assert_eq!(
             channels,
             [
-                1, 2, 3, 4, 5, 6, 7, 8, 8, 10, 10, 12, 16, 9, 14, 4, 9, 16, 25, 36, 49, 64
+                1, 2, 3, 4, 5, 6, 7, 8, 8, 10, 10, 12, 16, 9, 14, 4, 9, 16, 25, 36, 49, 64, 4, 6,
+                7, 7, 8, 7, 9, 11, 13, 13, 14, 15
             ]
         );
         for layout in ALL {

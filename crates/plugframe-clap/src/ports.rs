@@ -2,8 +2,8 @@
 //! host likes where the pair's input is its output, and for a plugin with a key input another input, Sidechain, mono,
 //! stereo or one of the layouts of the plugin's pairs. An instrument has no main input, its key's port coming first,
 //! and a MIDI effect no audio port at all. Each speaker layout but mono and stereo is a surround port, whose channel
-//! map, given through the surround extension, is the layout's speakers in plugframe's order; 9.1.6, whose wide speakers
-//! CLAP lacks, is none. An ambisonic layout is an ambisonic port, in ACN order and SN3D normalized, as the ambisonic
+//! map, given through the surround extension, is the layout's speakers in plugframe's order; the 9.x ones, whose wide
+//! speakers CLAP lacks, are none. An ambisonic layout is an ambisonic port, in ACN order and SN3D normalized, as the ambisonic
 //! extension says. The host configures the ports while the plugin is inactive, a MIDI effect's not at all; until it
 //! does, they are of the pair plugframe gives a host that chooses none. The host may turn the key's port off while the plugin is inactive, as it
 //! does when no key is routed: the processor then gets none. The plugin's auxiliary inputs are inputs after the key's,
@@ -361,7 +361,7 @@ struct Sides {
 }
 
 /// Every layout plugframe has, which a port request may name.
-const LAYOUTS: [Layout; 22] = [
+const LAYOUTS: [Layout; 34] = [
     Layout::Mono,
     Layout::Stereo,
     Layout::Lcr,
@@ -377,6 +377,18 @@ const LAYOUTS: [Layout; 22] = [
     Layout::Surround916,
     Layout::Surround702,
     Layout::Surround716,
+    Layout::Lcrs,
+    Layout::Surround60,
+    Layout::Surround61,
+    Layout::Surround70Sdds,
+    Layout::Surround71Sdds,
+    Layout::Surround502,
+    Layout::Surround504,
+    Layout::Surround704,
+    Layout::Surround706,
+    Layout::Surround904,
+    Layout::Surround914,
+    Layout::Surround906,
     Layout::Ambisonics1,
     Layout::Ambisonics2,
     Layout::Ambisonics3,
@@ -415,6 +427,9 @@ fn channel(speaker: Speaker) -> Option<SurroundChannel> {
         Speaker::Lfe => SurroundChannel::LowFrequency,
         Speaker::SurroundLeft => SurroundChannel::BackLeft,
         Speaker::SurroundRight => SurroundChannel::BackRight,
+        Speaker::LeftCenter => SurroundChannel::FrontLeftCenter,
+        Speaker::RightCenter => SurroundChannel::FrontRightCenter,
+        Speaker::SurroundCenter => SurroundChannel::BackCenter,
         Speaker::SideLeft => SurroundChannel::SideLeft,
         Speaker::SideRight => SurroundChannel::SideRight,
         Speaker::TopFrontLeft => SurroundChannel::TopFrontLeft,
@@ -638,7 +653,7 @@ mod tests {
             requested(&request(&[FrontLeft, FrontRight, BackLeft]), effect(false)),
             None
         );
-        // Nor 16 channels untyped, as 9.1.6 would be: no request names 9.1.6.
+        // Nor 16 channels untyped, as 9.1.6 would be: no request names a layout with wides.
         assert_eq!(
             requested(
                 &[input(0, AudioPortRequestDetails::untyped(16))],
@@ -646,9 +661,10 @@ mod tests {
             ),
             None
         );
-        // Every speaker layout but mono, stereo and 9.1.6 is a surround port whose map names it again.
+        // Every speaker layout but mono, stereo and those with wides is a surround port whose map names it again.
         for layout in LAYOUTS {
-            let expected = !matches!(layout, Layout::Mono | Layout::Stereo | Layout::Surround916)
+            let expected = !matches!(layout, Layout::Mono | Layout::Stereo)
+                && !layout.speakers().contains(&Speaker::WideLeft)
                 && !is_ambisonic(layout);
             assert_eq!(is_surround(layout), expected, "{layout:?}");
             if let Some(channels) = surround(layout) {

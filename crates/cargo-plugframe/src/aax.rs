@@ -60,7 +60,7 @@ fn c_strings(names: &[String]) -> String {
 }
 
 /// Each layout's name in `[package.metadata.plugframe.aax.layouts]`, and its constant in the glue's C header.
-const LAYOUTS: [(&str, &str); 22] = [
+const LAYOUTS: [(&str, &str); 34] = [
     ("mono", "PF_LAYOUT_MONO"),
     ("stereo", "PF_LAYOUT_STEREO"),
     ("lcr", "PF_LAYOUT_LCR"),
@@ -83,6 +83,18 @@ const LAYOUTS: [(&str, &str); 22] = [
     ("ambisonics5", "PF_LAYOUT_AMBISONICS_5"),
     ("ambisonics6", "PF_LAYOUT_AMBISONICS_6"),
     ("ambisonics7", "PF_LAYOUT_AMBISONICS_7"),
+    ("lcrs", "PF_LAYOUT_LCRS"),
+    ("6.0", "PF_LAYOUT_6_0"),
+    ("6.1", "PF_LAYOUT_6_1"),
+    ("7.0_sdds", "PF_LAYOUT_7_0_SDDS"),
+    ("7.1_sdds", "PF_LAYOUT_7_1_SDDS"),
+    ("5.0.2", "PF_LAYOUT_5_0_2"),
+    ("5.0.4", "PF_LAYOUT_5_0_4"),
+    ("7.0.4", "PF_LAYOUT_7_0_4"),
+    ("7.0.6", "PF_LAYOUT_7_0_6"),
+    ("9.0.4", "PF_LAYOUT_9_0_4"),
+    ("9.1.4", "PF_LAYOUT_9_1_4"),
+    ("9.0.6", "PF_LAYOUT_9_0_6"),
 ];
 
 /// The constants of the input and output layouts a name in `[package.metadata.plugframe.aax.layouts]` gives: a layout's
@@ -464,10 +476,10 @@ mod tests {
         half.layouts.push(layout("5.1", "PfT6", Some("PfT7")));
         assert_eq!(check_layouts(&half), Err(AaxManifestError::AudioSuiteHalf));
         let mut unknown = aax(false, false, false);
-        unknown.layouts.push(layout("6.1", "PfT6", None));
+        unknown.layouts.push(layout("3.1", "PfT6", None));
         assert_eq!(
             check_layouts(&unknown),
-            Err(AaxManifestError::LayoutUnknown("6.1".to_owned()))
+            Err(AaxManifestError::LayoutUnknown("3.1".to_owned()))
         );
         let mut without = aax(false, false, false);
         without.layouts[0].insert = None;
@@ -526,7 +538,7 @@ mod tests {
             check_layouts(&audiosuite),
             Err(AaxManifestError::PairAudioSuite("mono-stereo".to_owned()))
         );
-        for name in ["mono-mono", "mono-6.1", "mono-stereo-quad"] {
+        for name in ["mono-mono", "mono-3.1", "mono-stereo-quad"] {
             let mut unknown = aax(false, false, false);
             unknown.layouts.push(layout(name, "PfT6", None));
             assert_eq!(

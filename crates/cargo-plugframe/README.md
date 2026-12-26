@@ -101,11 +101,13 @@ In `[package.metadata.plugframe.aax]`:
   `reverb`, `delay`, `modulation`, `harmonic`, `noise-reduction`, `dither`, `sound-field`, `sw-generators`,
   `hw-generators` and `midi-effect`, whatever the plugin's kind; a MIDI effect is listed among the MIDI effects too
 - required: `layouts`, a table of the ids of each of the plugin's `LAYOUTS` (`mono`, `stereo`, `lcr`, `quad`, `"5.0"`,
-  `"5.1"`, `"7.0"`, `"7.1"`, `"5.1.2"`, `"5.1.4"`, `"7.1.2"`, `"7.1.4"`, `"9.1.6"`, `"7.0.2"`, `"7.1.6"`, `ambisonics1`
-  to `ambisonics7`): its `insert` id, and its `audiosuite` id, in each layout or none, for a processing AudioSuite
-  plugin. An instrument's layouts are those of its outputs, and a MIDI effect's, which has none, those its audio passes
-  through in; neither has an AudioSuite plugin. A plugin whose layouts are not the table's fails to load in Pro Tools
-  and the AAX Validator. Sessions find an instance by its id, so a layout keeps its ids from release to release
+  `"5.1"`, `"7.0"`, `"7.1"`, `"5.1.2"`, `"5.1.4"`, `"7.1.2"`, `"7.1.4"`, `"9.1.6"`, `"7.0.2"`, `"7.1.6"`, `lcrs`,
+  `"6.0"`, `"6.1"`, `"7.0_sdds"`, `"7.1_sdds"`, `"5.0.2"`, `"5.0.4"`, `"7.0.4"`, `"7.0.6"`, `"9.0.4"`, `"9.1.4"`,
+  `"9.0.6"`, `ambisonics1` to `ambisonics7`): its `insert` id, and its `audiosuite` id, in each layout or none, for a
+  processing AudioSuite plugin. An instrument's layouts are those of its outputs, and a MIDI effect's, which has none,
+  those its audio passes through in; neither has an AudioSuite plugin. A plugin whose layouts are not the table's fails
+  to load in Pro Tools and the AAX Validator. Sessions find an instance by its id, so a layout keeps its ids from
+  release to release
 - in `layouts`, an effect's pairs of its `BUSES` whose input is another layout than its output, each by the input's
   name and the output's, input first and quoted, as `"mono-stereo" = { insert = "<id>" }`: an insert id alone, as a
   pair has no AudioSuite plugin and runs in no multi-mono. A pair is optional, and a pair the plugin does not have stops

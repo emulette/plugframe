@@ -102,6 +102,9 @@ const LEFT_TOP_REAR: u32 = 52;
 const RIGHT_TOP_REAR: u32 = 54;
 const LEFT_WIDE: u32 = 35;
 const RIGHT_WIDE: u32 = 36;
+const LEFT_CENTER: u32 = 7;
+const RIGHT_CENTER: u32 = 8;
+const CENTER_SURROUND: u32 = 9;
 /// The first of the labels of the ambisonic components in ACN order, SN3D normalized: each next one's is one more.
 const HOA_SN3D: u32 = 2 << 16;
 
@@ -127,10 +130,11 @@ pub(super) const fn stem_format(index: u32, channels: u32) -> u32 {
 }
 
 use Speaker::{
-    Center as C, Left as L, Lfe, Mono as M, Right as R, SideLeft as Lss, SideRight as Rss,
-    SurroundLeft as Ls, SurroundRight as Rs, TopFrontLeft as Ltf, TopFrontRight as Rtf,
-    TopMiddleLeft as Ltm, TopMiddleRight as Rtm, TopRearLeft as Ltr, TopRearRight as Rtr,
-    WideLeft as Lw, WideRight as Rw,
+    Center as C, Left as L, LeftCenter as Lc, Lfe, Mono as M, Right as R, RightCenter as Rc,
+    SideLeft as Lss, SideRight as Rss, SurroundCenter as Cs, SurroundLeft as Ls,
+    SurroundRight as Rs, TopFrontLeft as Ltf, TopFrontRight as Rtf, TopMiddleLeft as Ltm,
+    TopMiddleRight as Rtm, TopRearLeft as Ltr, TopRearRight as Rtr, WideLeft as Lw,
+    WideRight as Rw,
 };
 
 /// The ambisonic components of the seventh order, in ACN order, a stem's order; a lower order's are the first of them.
@@ -142,17 +146,18 @@ pub(super) struct Named {
     /// AU's label of each of its channels, in plugframe's order. A layout with side surrounds has plugframe's Ls Rs, the
     /// rears, as AU's rear surrounds, and its Lss Rss, the sides, as AU's left and right surrounds.
     au_labels: &'static [u32],
-    /// The tags an AU offers for it: those Logic and plughost set.
+    /// The tags an AU offers for it: those Logic and plughost set. None where AU has none for it.
     au_tags: &'static [u32],
     /// Its AAX stem format, the SDK's `AAX_EStemFormat`.
     pub(super) stem: u32,
     /// Its speakers in the stem's order, which the format's comment in the SDK gives. The 7.x stems' Lsr and Rsr are
-    /// plugframe's Ls and Rs, and their Lss and Rss its sides; 7.1.2's and 7.0.2's Lts and Rts are its Ltm and Rtm.
+    /// plugframe's Ls and Rs, and their Lss and Rss its sides; 7.1.2's and 7.0.2's Lts and Rts are its Ltm and Rtm, and
+    /// LCRS's S its Cs.
     pub(super) stem_speakers: &'static [Speaker],
 }
 
 /// Each layout, by its number across the C ABI, as an AU and as AAX name it.
-const LAYOUTS: [Named; 22] = [
+const LAYOUTS: [Named; 34] = [
     Named {
         layout: Layout::Mono,
         au_labels: &[MONO],
@@ -359,7 +364,6 @@ const LAYOUTS: [Named; 22] = [
             LEFT_TOP_MIDDLE,
             RIGHT_TOP_MIDDLE,
         ],
-        // AU has no tag for 7.0.2: a host gives it as nine channels without one.
         au_tags: &[],
         // 7_0_2
         stem: stem_format(20, 9),
@@ -451,6 +455,230 @@ const LAYOUTS: [Named; 22] = [
         // Ambi_7_ACN
         stem: stem_format(34, 64),
         stem_speakers: ACN,
+    },
+    Named {
+        layout: Layout::Lcrs,
+        au_labels: &[LEFT, RIGHT, CENTER, CENTER_SURROUND],
+        // MPEG_4_0_A
+        au_tags: &[tag(115, 4)],
+        // LCRS
+        stem: stem_format(3, 4),
+        stem_speakers: &[L, C, R, Cs],
+    },
+    Named {
+        layout: Layout::Surround60,
+        au_labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            CENTER_SURROUND,
+        ],
+        // AudioUnit_6_0
+        au_tags: &[tag(139, 6)],
+        // 6_0
+        stem: stem_format(7, 6),
+        stem_speakers: &[L, C, R, Ls, Cs, Rs],
+    },
+    Named {
+        layout: Layout::Surround61,
+        au_labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            LFE,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            CENTER_SURROUND,
+        ],
+        // MPEG_6_1_A
+        au_tags: &[tag(125, 7)],
+        // 6_1
+        stem: stem_format(8, 7),
+        stem_speakers: &[L, C, R, Ls, Cs, Rs, Lfe],
+    },
+    Named {
+        layout: Layout::Surround70Sdds,
+        au_labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            LEFT_CENTER,
+            RIGHT_CENTER,
+        ],
+        // AudioUnit_7_0_Front
+        au_tags: &[tag(148, 7)],
+        // 7_0_SDDS
+        stem: stem_format(9, 7),
+        stem_speakers: &[L, Lc, C, Rc, R, Ls, Rs],
+    },
+    Named {
+        layout: Layout::Surround71Sdds,
+        au_labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            LFE,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            LEFT_CENTER,
+            RIGHT_CENTER,
+        ],
+        // MPEG_7_1_A
+        au_tags: &[tag(126, 8)],
+        // 7_1_SDDS
+        stem: stem_format(10, 8),
+        stem_speakers: &[L, Lc, C, Rc, R, Ls, Rs, Lfe],
+    },
+    Named {
+        layout: Layout::Surround502,
+        au_labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            LEFT_TOP_MIDDLE,
+            RIGHT_TOP_MIDDLE,
+        ],
+        au_tags: &[],
+        // 5_0_2
+        stem: stem_format(21, 7),
+        stem_speakers: &[L, C, R, Ls, Rs, Ltm, Rtm],
+    },
+    Named {
+        layout: Layout::Surround504,
+        au_labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            VERTICAL_HEIGHT_LEFT,
+            VERTICAL_HEIGHT_RIGHT,
+            LEFT_TOP_REAR,
+            RIGHT_TOP_REAR,
+        ],
+        au_tags: &[],
+        // 5_0_4
+        stem: stem_format(23, 9),
+        stem_speakers: &[L, C, R, Ls, Rs, Ltf, Rtf, Ltr, Rtr],
+    },
+    Named {
+        layout: Layout::Surround704,
+        au_labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            REAR_LEFT,
+            REAR_RIGHT,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            VERTICAL_HEIGHT_LEFT,
+            VERTICAL_HEIGHT_RIGHT,
+            LEFT_TOP_REAR,
+            RIGHT_TOP_REAR,
+        ],
+        au_tags: &[],
+        // 7_0_4
+        stem: stem_format(25, 11),
+        stem_speakers: &[L, C, R, Lss, Rss, Ls, Rs, Ltf, Rtf, Ltr, Rtr],
+    },
+    Named {
+        layout: Layout::Surround706,
+        au_labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            REAR_LEFT,
+            REAR_RIGHT,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            VERTICAL_HEIGHT_LEFT,
+            VERTICAL_HEIGHT_RIGHT,
+            LEFT_TOP_REAR,
+            RIGHT_TOP_REAR,
+            LEFT_TOP_MIDDLE,
+            RIGHT_TOP_MIDDLE,
+        ],
+        au_tags: &[],
+        // 7_0_6
+        stem: stem_format(35, 13),
+        stem_speakers: &[L, C, R, Lss, Rss, Ls, Rs, Ltf, Rtf, Ltm, Rtm, Ltr, Rtr],
+    },
+    Named {
+        layout: Layout::Surround904,
+        au_labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            REAR_LEFT,
+            REAR_RIGHT,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            VERTICAL_HEIGHT_LEFT,
+            VERTICAL_HEIGHT_RIGHT,
+            LEFT_TOP_REAR,
+            RIGHT_TOP_REAR,
+            LEFT_WIDE,
+            RIGHT_WIDE,
+        ],
+        au_tags: &[],
+        // 9_0_4
+        stem: stem_format(27, 13),
+        stem_speakers: &[L, C, R, Lw, Rw, Lss, Rss, Ls, Rs, Ltf, Rtf, Ltr, Rtr],
+    },
+    Named {
+        layout: Layout::Surround914,
+        au_labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            LFE,
+            REAR_LEFT,
+            REAR_RIGHT,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            VERTICAL_HEIGHT_LEFT,
+            VERTICAL_HEIGHT_RIGHT,
+            LEFT_TOP_REAR,
+            RIGHT_TOP_REAR,
+            LEFT_WIDE,
+            RIGHT_WIDE,
+        ],
+        au_tags: &[],
+        // 9_1_4
+        stem: stem_format(28, 14),
+        stem_speakers: &[L, C, R, Lw, Rw, Lss, Rss, Ls, Rs, Lfe, Ltf, Rtf, Ltr, Rtr],
+    },
+    Named {
+        layout: Layout::Surround906,
+        au_labels: &[
+            LEFT,
+            RIGHT,
+            CENTER,
+            REAR_LEFT,
+            REAR_RIGHT,
+            LEFT_SURROUND,
+            RIGHT_SURROUND,
+            VERTICAL_HEIGHT_LEFT,
+            VERTICAL_HEIGHT_RIGHT,
+            LEFT_TOP_REAR,
+            RIGHT_TOP_REAR,
+            LEFT_TOP_MIDDLE,
+            RIGHT_TOP_MIDDLE,
+            LEFT_WIDE,
+            RIGHT_WIDE,
+        ],
+        au_tags: &[],
+        // 9_0_6
+        stem: stem_format(29, 15),
+        stem_speakers: &[
+            L, C, R, Lw, Rw, Lss, Rss, Ls, Rs, Ltf, Rtf, Ltm, Rtm, Ltr, Rtr,
+        ],
     },
 ];
 
@@ -573,6 +801,9 @@ mod tests {
             Speaker::TopRearRight => RIGHT_TOP_REAR,
             Speaker::WideLeft => LEFT_WIDE,
             Speaker::WideRight => RIGHT_WIDE,
+            Speaker::LeftCenter => LEFT_CENTER,
+            Speaker::RightCenter => RIGHT_CENTER,
+            Speaker::SurroundCenter => CENTER_SURROUND,
             speaker => match Layout::Ambisonics7.index(speaker) {
                 Some(component) => HOA_SN3D | component as u32,
                 None => unreachable!("{speaker:?} is in no layout"),
@@ -597,9 +828,13 @@ mod tests {
     #[test]
     fn the_tags_whose_order_is_not_plugframe_s_are_taken_in_it() {
         // For each channel of the tag, in its order, the channel of plugframe's it is.
-        let tags: [(Layout, &[usize]); 5] = [
+        let tags: [(Layout, &[usize]); 7] = [
             // L R Ls Rs C Rls Rrs
             (Layout::Surround70, &[0, 1, 5, 6, 2, 3, 4]),
+            // L R Ls Rs C Cs
+            (Layout::Surround60, &[0, 1, 3, 4, 2, 5]),
+            // L R Ls Rs C Lc Rc
+            (Layout::Surround70Sdds, &[0, 1, 3, 4, 2, 5, 6]),
             // L R C LFE Ls Rs Rls Rrs Ltm Rtm
             (Layout::Surround712, &[0, 1, 2, 3, 6, 7, 4, 5, 8, 9]),
             // L R C LFE Ls Rs Rls Rrs Vhl Vhr Ltr Rtr
@@ -658,15 +893,15 @@ mod tests {
                 number(Layout::Surround51)
             );
             assert_eq!(order[..6], [0, 1, 2, 3, 4, 5]);
-            // A label twice, and labels of a layout that is not plugframe's (L R C Cs, Logic's LCRS).
+            // A label twice, and labels of a layout that is not plugframe's, 3.1.
             let twice = [LEFT, LEFT];
-            let lcrs = [LEFT, RIGHT, CENTER, 9];
+            let three_one = [LEFT, RIGHT, CENTER, LFE];
             assert_eq!(
                 plugframe_au_layout(twice.as_ptr(), 2, order.as_mut_ptr()),
                 PF_LAYOUT_NONE
             );
             assert_eq!(
-                plugframe_au_layout(lcrs.as_ptr(), 4, order.as_mut_ptr()),
+                plugframe_au_layout(three_one.as_ptr(), 4, order.as_mut_ptr()),
                 PF_LAYOUT_NONE
             );
         }
