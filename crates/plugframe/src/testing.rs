@@ -42,7 +42,6 @@
 //! ```
 
 use std::cell::RefCell;
-use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -59,8 +58,8 @@ use crate::preset::Preset;
 mod measure;
 
 use crate::wrapper::{
-    Active, HostBuffers, Instance, MAX_AUX, MAX_CHANNELS, Processing, Restored, process_host,
-    set_by_host,
+    Active, AuxPointers, HostBuffers, Instance, MAX_CHANNELS, OnStack, Processing, Restored,
+    process_host, set_by_host,
 };
 pub use measure::{
     BLOCK_LENGTHS, Change, Difference, Latency, SAMPLE_RATES, Settling, compare, measured_latency,
@@ -79,26 +78,26 @@ struct Given<'a, 'o, 'c> {
     aux_outputs: &'a mut [Option<&'o mut [&'c mut [f32]]>],
 }
 
-/// The pointers to a bus's channels, as a host gives them, and null past them.
-type Pointers<T> = [T; MAX_CHANNELS];
+/// The pointers to a bus's channels, as a host gives them.
+type Pointers<T> = OnStack<T, MAX_CHANNELS>;
 
-/// The pointers to the channels of an input `bus`, all null for one with a channel shorter than `frames`.
+/// The pointers to the channels of an input `bus`, none for one with a channel shorter than `frames`.
 fn input_pointers(bus: &[&[f32]], frames: usize) -> Pointers<*const f32> {
-    let mut pointers = [ptr::null(); MAX_CHANNELS];
+    let mut pointers = Pointers::new();
     if bus.iter().all(|channel| channel.len() >= frames) {
-        for (pointer, channel) in pointers.iter_mut().zip(bus) {
-            *pointer = channel.as_ptr();
+        for channel in bus {
+            pointers.push(channel.as_ptr());
         }
     }
     pointers
 }
 
-/// The pointers to the channels of an output `bus`, all null for one with a channel shorter than `frames`.
+/// The pointers to the channels of an output `bus`, none for one with a channel shorter than `frames`.
 fn output_pointers(bus: &mut [&mut [f32]], frames: usize) -> Pointers<*mut f32> {
-    let mut pointers = [ptr::null_mut(); MAX_CHANNELS];
+    let mut pointers = Pointers::new();
     if bus.iter().all(|channel| channel.len() >= frames) {
-        for (pointer, channel) in pointers.iter_mut().zip(bus) {
-            *pointer = channel.as_mut_ptr();
+        for channel in bus {
+            pointers.push(channel.as_mut_ptr());
         }
     }
     pointers
@@ -124,28 +123,33 @@ fn process_block<T: Processor>(
     let inputs = if apart && !given.in_channels {
         input_pointers(given.input.unwrap_or_default(), frames)
     } else {
-        let mut inputs = outputs.map(<*mut f32>::cast_const);
-        let long = rest.iter().take_while(|channel| channel.len() >= frames);
-        for (pointer, channel) in inputs.iter_mut().skip(count).zip(long) {
-            *pointer = channel.as_ptr();
+        // As many as `count`: none of them is shorter than `frames`.
+        let mut inputs = Pointers::new();
+        for &output in outputs.iter() {
+            inputs.push(output.cast_const());
+        }
+        for channel in rest.iter().take_while(|channel| channel.len() >= frames) {
+            inputs.push(channel.as_ptr());
         }
         inputs
     };
     let key = given.key.map(|key| input_pointers(key, frames));
-    let mut aux_inputs = [[ptr::null(); MAX_CHANNELS]; MAX_AUX];
-    for (pointers, bus) in aux_inputs.iter_mut().zip(given.aux_inputs) {
-        *pointers = input_pointers(bus.unwrap_or_default(), frames);
+    let mut aux_inputs = AuxPointers::new();
+    for bus in given.aux_inputs {
+        let pointers = input_pointers(bus.unwrap_or_default(), frames);
+        aux_inputs.push(pointers.len(), pointers.iter().copied());
     }
-    let mut aux_outputs = [[ptr::null_mut(); MAX_CHANNELS]; MAX_AUX];
-    for (pointers, bus) in aux_outputs.iter_mut().zip(given.aux_outputs.iter_mut()) {
-        *pointers = output_pointers(bus.as_deref_mut().unwrap_or_default(), frames);
+    let mut aux_outputs = AuxPointers::new();
+    for bus in given.aux_outputs.iter_mut() {
+        let pointers = output_pointers(bus.as_deref_mut().unwrap_or_default(), frames);
+        aux_outputs.push(pointers.len(), pointers.iter().copied());
     }
     let buffers = HostBuffers {
         inputs: &inputs,
         outputs: &outputs,
-        key: key.as_ref().map_or(&[], |key| key),
-        aux_inputs: &aux_inputs.each_ref().map(|bus| bus.as_slice()),
-        aux_outputs: &aux_outputs.each_ref().map(|bus| bus.as_slice()),
+        key: key.as_deref().unwrap_or_default(),
+        aux_inputs: &aux_inputs.buses(),
+        aux_outputs: &aux_outputs.buses(),
         apart,
     };
     // SAFETY: each pointer that is not null is a channel's of at least `frames` samples, borrowed for this call, the

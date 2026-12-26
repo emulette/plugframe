@@ -40,6 +40,7 @@ use crate::block::{Block, Transport};
 use crate::denormals::Flushed;
 use crate::event::{Event, EventBuffer, Events, Message, Note};
 use crate::layout::{AuxBus, MAX_AUX, MAX_CHANNELS};
+use crate::on_stack::{AUX_CHANNELS, OnStack};
 use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 use crate::plugin::{ProcessMode, Processor};
@@ -774,18 +775,17 @@ impl<T: Processor> Bypassable<T> {
             .map_or(span.end, |shortest| span.end.min(shortest))
             .min(frames);
         // How many channels of each auxiliary output the span has: its layout's, where the host takes it.
-        let mut aux_taken = [0; MAX_AUX];
-        for ((taken, &layout), given) in aux_taken
-            .iter_mut()
-            .zip(&self.aux_outputs)
-            .zip(aux_outputs.iter())
-        {
-            let long = given[..layout.min(given.len())]
-                .iter()
-                .all(|channel| span.start + channel.len() >= stop);
-            if given.len() >= layout && long {
-                *taken = layout;
-            }
+        let mut aux_taken = OnStack::<usize, MAX_AUX>::new();
+        for (index, &layout) in self.aux_outputs.iter().enumerate() {
+            let taken = aux_outputs
+                .get(index)
+                .and_then(|given| given.get(..layout))
+                .is_some_and(|channels| {
+                    channels
+                        .iter()
+                        .all(|channel| span.start + channel.len() >= stop)
+                });
+            aux_taken.push(if taken { layout } else { 0 });
         }
         let events = self.events.as_ref().map_or(0, EventBuffer::len);
         let mut start = span.start.min(stop);
@@ -881,16 +881,15 @@ impl<T: Processor> Bypassable<T> {
             }
             // The part's frames within the span, which the channels and what was held for it start at.
             let (from, to) = (start - span.start, end - span.start);
-            let mut input: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-            for (index, slot) in input.iter_mut().enumerate().take(self.input.len()) {
-                *slot = match self.held_input {
+            let mut input = OnStack::<&[f32], MAX_CHANNELS>::new();
+            for (index, line) in self.input.iter().enumerate() {
+                input.push(match self.held_input {
                     Some((held, held_frames)) if index < held && to <= held_frames => {
-                        &self.input[index][from..to]
+                        &line[from..to]
                     }
                     _ => &self.silence[..length],
-                };
+                });
             }
-            let input = &input[..self.input.len()];
             let inputs = if self.apart { input.len() } else { count };
             if self.apart {
                 delay(
@@ -907,13 +906,12 @@ impl<T: Processor> Bypassable<T> {
                     channels[..count].iter().map(|channel| &channel[from..to]),
                 );
             }
-            let mut slices: [&mut [f32]; MAX_CHANNELS] =
-                std::array::from_fn(|_| <&mut [f32]>::default());
-            for (slot, channel) in slices.iter_mut().zip(channels.iter_mut().take(count)) {
-                *slot = &mut channel[from..to];
+            let mut slices = OnStack::<&mut [f32], MAX_CHANNELS>::new();
+            for channel in channels.iter_mut().take(count) {
+                slices.push(&mut channel[from..to]);
             }
             if self.apart {
-                for channel in &mut slices[..count] {
+                for channel in slices.iter_mut() {
                     channel.fill(0.0);
                 }
             }
@@ -924,63 +922,61 @@ impl<T: Processor> Bypassable<T> {
                     .position
                     .map(|position| position as f64 / self.sample_rate)
             });
-            let mut delayed: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-            for (slot, line) in delayed.iter_mut().zip(&self.delayed) {
-                *slot = &line[..length];
+            let mut delayed = OnStack::<&[f32], MAX_CHANNELS>::new();
+            for line in self.delayed.iter().take(inputs) {
+                delayed.push(&line[..length]);
             }
             // The key's frames of the part, where the key held reaches them.
-            let mut key: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
+            let mut key = OnStack::<&[f32], MAX_CHANNELS>::new();
             let held = self.held.filter(|&(_, held_frames)| to <= held_frames);
             if let Some((channels, _)) = held {
-                for (slot, line) in key.iter_mut().zip(&self.key).take(channels) {
-                    *slot = &line[from..to];
+                for line in self.key.iter().take(channels) {
+                    key.push(&line[from..to]);
                 }
             }
             let part_events = self.events.as_ref().map_or_else(Events::empty, |held| {
                 held.window(first_event..last_event, start, length.saturating_sub(1))
             });
-            // The auxiliary inputs' frames of the part, where what was held reaches them.
-            let mut aux_frames: [[&[f32]; MAX_CHANNELS]; MAX_AUX] = [[&[]; MAX_CHANNELS]; MAX_AUX];
-            let mut aux_inputs: [Option<&[&[f32]]>; MAX_AUX] = [None; MAX_AUX];
-            for (((slot, frames), held), buffers) in aux_inputs
-                .iter_mut()
-                .zip(aux_frames.iter_mut())
-                .zip(&self.aux_held)
-                .zip(&self.aux_inputs)
-            {
-                if let Some((channels, held_frames)) = *held
-                    && to <= held_frames
-                {
-                    for (each, line) in frames.iter_mut().zip(buffers).take(channels) {
-                        *each = &line[from..to];
-                    }
-                    *slot = Some(&frames[..channels]);
+            // The auxiliary inputs' frames of the part, where what was held reaches them: one input's channels after the
+            // other's.
+            let mut aux_frames = OnStack::<&[f32], AUX_CHANNELS>::new();
+            let reaching = |held: &Option<(usize, usize)>| {
+                held.filter(|&(_, held_frames)| to <= held_frames)
+                    .map(|(channels, _)| channels)
+            };
+            for (held, buffers) in self.aux_held.iter().zip(&self.aux_inputs) {
+                for line in buffers.iter().take(reaching(held).unwrap_or(0)) {
+                    aux_frames.push(&line[from..to]);
                 }
             }
-            // The auxiliary outputs' frames of the part, silent as it starts.
-            let mut aux_parts: [[&mut [f32]; MAX_CHANNELS]; MAX_AUX] =
-                std::array::from_fn(|_| std::array::from_fn(|_| <&mut [f32]>::default()));
-            let mut aux: [Option<&mut [&mut [f32]]>; MAX_AUX] = Default::default();
-            for (((slot, parts), given), &taken) in aux
-                .iter_mut()
-                .zip(aux_parts.iter_mut())
-                .zip(aux_outputs.iter_mut())
-                .zip(&aux_taken)
-            {
-                if taken == 0 {
-                    continue;
-                }
-                for (part, channel) in parts.iter_mut().zip(given.iter_mut()).take(taken) {
+            let mut aux_inputs = OnStack::<Option<&[&[f32]]>, MAX_AUX>::new();
+            let mut rest = &aux_frames[..];
+            for held in &self.aux_held {
+                aux_inputs.push(reaching(held).map(|channels| {
+                    let (input, after) = rest.split_at(channels);
+                    rest = after;
+                    input
+                }));
+            }
+            // The auxiliary outputs' frames of the part, silent as it starts, laid out so too.
+            let mut aux_parts = OnStack::<&mut [f32], AUX_CHANNELS>::new();
+            for (given, &taken) in aux_outputs.iter_mut().zip(aux_taken.iter()) {
+                for channel in given.iter_mut().take(taken) {
                     let channel = &mut channel[from..to];
                     channel.fill(0.0);
-                    *part = channel;
+                    aux_parts.push(channel);
                 }
-                *slot = Some(&mut parts[..taken]);
             }
-            let aux_count = self.aux_outputs.len();
+            let mut aux = OnStack::<Option<&mut [&mut [f32]]>, MAX_AUX>::new();
+            let mut rest = &mut aux_parts[..];
+            for &taken in aux_taken.iter() {
+                let (output, after) = rest.split_at_mut(taken);
+                aux.push((taken > 0).then_some(output));
+                rest = after;
+            }
             let mut block = Block::new(
-                &mut slices[..count],
-                &delayed[..inputs],
+                &mut slices,
+                &delayed,
                 self.values.as_ref().unwrap_or(parameters),
                 transport,
                 mode,
@@ -989,10 +985,10 @@ impl<T: Processor> Bypassable<T> {
             )
             .with_shared(parameters)
             .with_modulation(&self.modulation)
-            .with_key(held.map(|(channels, _)| &key[..channels]))
-            .with_aux(&aux_inputs[..self.aux_inputs.len()], &mut aux[..aux_count])
+            .with_key(held.map(|_| &key[..]))
+            .with_aux(&aux_inputs, &mut aux)
             .with_frames(length)
-            .with_input(input)
+            .with_input(&input)
             .with_events(part_events);
             if let Some(output) = &mut self.output {
                 block = if bypassed {
@@ -1019,7 +1015,7 @@ impl<T: Processor> Bypassable<T> {
             if let Some(output) = &mut self.output {
                 output.sort_from(part_first);
             }
-            self.mix(&mut slices[..count], length, bypassed);
+            self.mix(&mut slices, length, bypassed);
             first_event = last_event;
             parts += 1;
             start = end;

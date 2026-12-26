@@ -5,7 +5,7 @@
 use std::slice;
 
 use plugframe::panics;
-use plugframe::wrapper::MAX_CHANNELS;
+use plugframe::wrapper::{MAX_CHANNELS, OnStack};
 
 use super::layout;
 use super::plugin::{PfPlugin, glued};
@@ -68,14 +68,14 @@ pub(super) unsafe extern "C" fn plugframe_analysis_add(
         if inputs.is_null() || frames == 0 {
             return;
         }
-        let mut slices: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-        for (channel, samples) in slices.iter_mut().enumerate().take(channels) {
+        let mut slices = OnStack::<&[f32], MAX_CHANNELS>::new();
+        for channel in 0..channels {
             // SAFETY: the caller passes `channels` pointers, each to `frames` readable samples.
-            *samples = unsafe { slice::from_raw_parts(*inputs.add(channel), frames as usize) };
+            slices.push(unsafe { slice::from_raw_parts(*inputs.add(channel), frames as usize) });
         }
         // SAFETY: the caller passes a live instance.
         if let Some(analysis) = unsafe { glued(plugin) }.analysis().as_mut() {
-            analysis.add(&slices[..channels]);
+            analysis.add(&slices);
         }
     });
 }

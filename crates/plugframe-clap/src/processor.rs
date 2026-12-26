@@ -12,12 +12,13 @@ use clack_plugin::events::event_types::{TransportEvent, TransportFlags};
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::host::HostAudioProcessorHandle;
 use clack_plugin::plugin::{PluginAudioProcessor, PluginError};
-use clack_plugin::process::audio::ChannelPair;
+use clack_plugin::process::audio::{ChannelPair, InputChannels};
 use clack_plugin::process::{
     Audio as ProcessAudio, Events, PluginAudioConfiguration, Process, ProcessStatus,
 };
 use plugframe::wrapper::{
-    self, Active, HostBuffers, MAX_AUX, MAX_CHANNELS, PacketWriter, Processing,
+    self, Active, AuxPointers, HostBuffers, MAX_AUX, MAX_CHANNELS, OnStack, PacketWriter,
+    Processing,
 };
 use plugframe::{Setup, Tail, TimeSignature, Transport};
 
@@ -163,23 +164,13 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
         self.take_changes(events.input);
         // The editor's edits at the block's start, before the processor's events.
         self.shared.edits.send(events.output, self.shared.host);
-        let mut key = [ptr::null(); MAX_CHANNELS];
-        let keys = self.key_channels(&audio, &mut key);
-        let key = &key[..keys];
-        let (mut aux_inputs, mut aux_input_counts) =
-            ([[ptr::null(); MAX_CHANNELS]; MAX_AUX], [0; MAX_AUX]);
-        let (mut aux_outputs, mut aux_output_counts) =
-            ([[ptr::null_mut(); MAX_CHANNELS]; MAX_AUX], [0; MAX_AUX]);
-        self.aux_input_channels(&audio, &mut aux_inputs, &mut aux_input_counts);
-        self.aux_output_channels(&mut audio, &mut aux_outputs, &mut aux_output_counts);
-        let aux_inputs: [&[*const f32]; MAX_AUX] =
-            std::array::from_fn(|aux| &aux_inputs[aux][..aux_input_counts[aux]]);
-        let aux_outputs: [&[*mut f32]; MAX_AUX] =
-            std::array::from_fn(|aux| &aux_outputs[aux][..aux_output_counts[aux]]);
-        let (aux_inputs, aux_outputs) = (
-            &aux_inputs[..P::AUX_INPUTS.len().min(MAX_AUX)],
-            &aux_outputs[..P::AUX_OUTPUTS.len().min(MAX_AUX)],
-        );
+        let mut key = Pointers::new();
+        self.key_channels(&audio, &mut key);
+        let key = &key[..];
+        let (mut aux_inputs, mut aux_outputs) = (AuxPointers::new(), AuxPointers::new());
+        self.aux_input_channels(&audio, &mut aux_inputs);
+        self.aux_output_channels(&mut audio, &mut aux_outputs);
+        let (aux_inputs, aux_outputs) = (&aux_inputs.buses()[..], &aux_outputs.buses()[..]);
         let frames = audio.frames_count() as usize;
         let apart = self.setup.input != Some(self.setup.layout);
         if !self.ports.output {
@@ -191,10 +182,9 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             };
             return self.run(frames, buffers, process, events);
         }
-        let mut inputs = [ptr::null(); MAX_CHANNELS];
-        let mut outputs = [ptr::null_mut(); MAX_CHANNELS];
+        let (mut inputs, mut outputs) = (Pointers::new(), Pointers::new());
         if apart {
-            let input_channels = self.input_channels(&audio, &mut inputs);
+            self.input_channels(&audio, &mut inputs);
             let Some(mut port) = audio.output_port(0) else {
                 return self.skip(Ok(false), frames, key, process, events);
             };
@@ -206,15 +196,12 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
                 return self.skip(Err(SamplesNotF32.into()), frames, key, process, events);
             };
             // A channel past the layout's has nothing of the processor's.
-            let count = self.setup.layout.channels().min(MAX_CHANNELS);
-            let mut taken = 0;
-            for (slot, output) in outputs.iter_mut().zip(channels.iter_mut()).take(count) {
-                *slot = output.as_mut_ptr();
-                taken += 1;
+            for output in channels.iter_mut().take(self.setup.layout.channels()) {
+                outputs.push(output.as_mut_ptr());
             }
             let buffers = HostBuffers {
-                inputs: &inputs[..input_channels],
-                outputs: &outputs[..taken],
+                inputs: &inputs,
+                outputs: &outputs,
                 key,
                 aux_inputs,
                 aux_outputs,
@@ -225,7 +212,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
                 && let Ok(channels) = port.channels()
                 && let Some(mut channels) = channels.into_f32()
             {
-                for output in channels.iter_mut().skip(taken) {
+                for output in channels.iter_mut().skip(outputs.len()) {
                     output.fill(0.0);
                 }
             }
@@ -241,7 +228,6 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
         let Some(channels) = channels else {
             return self.skip(Err(SamplesNotF32.into()), frames, key, process, events);
         };
-        let mut taken = 0;
         let mut length = frames;
         for pair in channels {
             let (input, output): (*const f32, &mut [f32]) = match pair {
@@ -252,20 +238,16 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
                 // An output without its input starts silent.
                 ChannelPair::OutputOnly(output) => (ptr::null(), output),
             };
-            if taken == 0 {
+            if outputs.is_empty() {
                 length = output.len();
             }
-            if let (Some(input_slot), Some(output_slot)) =
-                (inputs.get_mut(taken), outputs.get_mut(taken))
-            {
-                *input_slot = input;
-                *output_slot = output.as_mut_ptr();
-                taken += 1;
-            }
+            // Those past the most a layout has are left out, of both.
+            inputs.push(input);
+            outputs.push(output.as_mut_ptr());
         }
         let buffers = HostBuffers {
-            inputs: &inputs[..taken],
-            outputs: &outputs[..taken],
+            inputs: &inputs,
+            outputs: &outputs,
             key,
             aux_inputs,
             aux_outputs,
@@ -388,9 +370,9 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
         }
     }
 
-    /// Puts the pointers to the key's channels of the call in `key`; how many: none while its port is off, or holds no
-    /// 32-bit channels.
-    fn key_channels(&self, audio: &ProcessAudio, key: &mut [*const f32; MAX_CHANNELS]) -> usize {
+    /// Puts the pointers to the key's channels of the call in `key`: none while its port is off, or holds no 32-bit
+    /// channels.
+    fn key_channels(&self, audio: &ProcessAudio, key: &mut Pointers) {
         let channels = self
             .ports
             .key
@@ -398,18 +380,12 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             .and_then(|index| audio.input_port(index as usize))
             .and_then(|port| port.channels().ok())
             .and_then(|channels| channels.into_f32());
-        channels.map_or(0, |channels| pointers(channels.iter(), key))
+        put(channels, key);
     }
 
     /// Puts the pointers to the channels of each auxiliary input of the call in `inputs`, by its index among the
-    /// plugin's, and how many in `counts`: none for one whose port the host has off, or that holds no 32-bit channels
-    /// or fewer than its layout's.
-    fn aux_input_channels(
-        &self,
-        audio: &ProcessAudio,
-        inputs: &mut [[*const f32; MAX_CHANNELS]; MAX_AUX],
-        counts: &mut [usize; MAX_AUX],
-    ) {
+    /// plugin's: none for one whose port the host has off, or that holds no 32-bit channels or fewer than its layout's.
+    fn aux_input_channels(&self, audio: &ProcessAudio, inputs: &mut AuxPointers<*const f32>) {
         let first = self.ports.first_aux(true) as usize;
         for (aux, bus) in P::AUX_INPUTS.iter().enumerate().take(MAX_AUX) {
             let channels = Some(aux)
@@ -417,58 +393,44 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
                 .and_then(|aux| audio.input_port(first + aux))
                 .and_then(|port| port.channels().ok())
                 .and_then(|channels| channels.into_f32());
-            let given = channels.map_or(0, |channels| pointers(channels.iter(), &mut inputs[aux]));
-            counts[aux] = if given >= bus.layout().channels() {
-                bus.layout().channels()
-            } else {
-                0
-            };
+            inputs.push(
+                bus.layout().channels(),
+                channels
+                    .iter()
+                    .flat_map(|channels| channels.iter())
+                    .map(<[f32]>::as_ptr),
+            );
         }
     }
 
     /// Silences each auxiliary output of the call, which the processor writes over where it takes it, and puts the
-    /// pointers to the channels of each in `outputs`, by its index among the plugin's, and how many in `counts`: none
-    /// for one whose port the host has off, or that holds no 32-bit channels or fewer than its layout's.
-    fn aux_output_channels(
-        &self,
-        audio: &mut ProcessAudio,
-        outputs: &mut [[*mut f32; MAX_CHANNELS]; MAX_AUX],
-        counts: &mut [usize; MAX_AUX],
-    ) {
+    /// pointers to the channels of each in `outputs`, by its index among the plugin's: none for one whose port the host
+    /// has off, or that holds no 32-bit channels or fewer than its layout's.
+    fn aux_output_channels(&self, audio: &mut ProcessAudio, outputs: &mut AuxPointers<*mut f32>) {
         let first = self.ports.first_aux(false) as usize;
         for (aux, bus) in P::AUX_OUTPUTS.iter().enumerate().take(MAX_AUX) {
-            counts[aux] = 0;
-            let Some(mut port) = audio.output_port(first + aux) else {
+            let layout = bus.layout().channels();
+            let mut port = audio.output_port(first + aux);
+            let channels = port
+                .as_mut()
+                .and_then(|port| port.channels().ok())
+                .and_then(|channels| channels.into_f32());
+            let Some(mut channels) = channels else {
+                outputs.push(layout, []);
                 continue;
             };
-            let Some(mut channels) = port
-                .channels()
-                .ok()
-                .and_then(|channels| channels.into_f32())
-            else {
-                continue;
-            };
-            let mut given = 0;
-            for (slot, channel) in outputs[aux].iter_mut().zip(channels.iter_mut()) {
+            for channel in channels.iter_mut() {
                 channel.fill(0.0);
-                *slot = channel.as_mut_ptr();
-                given += 1;
             }
-            if self.shared.aux.outputs[aux].load(Ordering::Relaxed)
-                && given >= bus.layout().channels()
-            {
-                counts[aux] = bus.layout().channels();
-            }
+            let on = self.shared.aux.outputs[aux].load(Ordering::Relaxed);
+            let taken = channels.iter_mut().filter(|_| on);
+            outputs.push(layout, taken.map(|channel| channel.as_mut_ptr()));
         }
     }
 
-    /// Puts the pointers to the main input's channels of the call in `input`, where its layout is not the output's; how
-    /// many: none where the plugin has no input, or the host gives no 32-bit channels.
-    fn input_channels(
-        &self,
-        audio: &ProcessAudio,
-        input: &mut [*const f32; MAX_CHANNELS],
-    ) -> usize {
+    /// Puts the pointers to the main input's channels of the call in `input`, where its layout is not the output's:
+    /// none where the plugin has no input, or the host gives no 32-bit channels.
+    fn input_channels(&self, audio: &ProcessAudio, input: &mut Pointers) {
         let channels = self
             .ports
             .input
@@ -476,7 +438,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             .flatten()
             .and_then(|port| port.channels().ok())
             .and_then(|channels| channels.into_f32());
-        channels.map_or(0, |channels| pointers(channels.iter(), input))
+        put(channels, input);
     }
 
     /// What the host's transport event says. The timeline position is in seconds, at 2^31 steps a second, which the
@@ -530,17 +492,14 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
     }
 }
 
-/// Puts the pointer to each of `channels` in `pointers`, no more than a layout's; how many.
-fn pointers<'s>(
-    channels: impl Iterator<Item = &'s [f32]>,
-    pointers: &mut [*const f32; MAX_CHANNELS],
-) -> usize {
-    let mut count = 0;
-    for (slot, samples) in pointers.iter_mut().zip(channels) {
-        *slot = samples.as_ptr();
-        count += 1;
+/// The pointers to the channels of a bus that is read.
+type Pointers<T = *const f32> = OnStack<T, MAX_CHANNELS>;
+
+/// Puts the pointer to each of an input's `channels`, if any, in `pointers`, no more than a layout's.
+fn put(channels: Option<InputChannels<'_, f32>>, pointers: &mut Pointers) {
+    for channel in channels.iter().flat_map(|channels| channels.iter()) {
+        pointers.push(channel.as_ptr());
     }
-    count
 }
 
 /// What the host is told of a processed call, for a plugin with an audio output or not, taking notes or not, of

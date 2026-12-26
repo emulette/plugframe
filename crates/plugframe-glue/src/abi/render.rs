@@ -8,7 +8,7 @@ use std::ptr;
 use std::slice;
 use std::sync::atomic::Ordering;
 
-use plugframe::wrapper::{MAX_CHANNELS, Outcome};
+use plugframe::wrapper::{MAX_CHANNELS, OnStack, Outcome};
 use plugframe::{Buses, Layout, Transport, panics};
 
 use super::layout;
@@ -125,12 +125,12 @@ pub(super) unsafe extern "C" fn plugframe_render(
         }
         let latency = i64::from(glued.latency());
         let ahead = i64::from(instance.ahead.load(Ordering::Relaxed));
-        let mut pointers = [ptr::null_mut(); MAX_CHANNELS];
-        for (channel, pointer) in pointers.iter_mut().enumerate().take(channels) {
+        let mut pointers = OnStack::<*mut f32, MAX_CHANNELS>::new();
+        for channel in 0..channels {
             // SAFETY: the caller passes `channels` pointers.
-            *pointer = unsafe { *outputs.add(channel) };
+            pointers.push(unsafe { *outputs.add(channel) });
         }
-        let pointers = &pointers[..channels];
+        let pointers = &pointers[..];
         if instance.unscanned.swap(false, Ordering::Relaxed) {
             // SAFETY: each output holds `frames` writable samples.
             unsafe { scan(glued, reader, pointers, keyed, frames as usize) };
@@ -207,14 +207,14 @@ unsafe fn scan(
         if read == 0 {
             break;
         }
-        let mut channels: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-        for (channel, &output) in channels.iter_mut().zip(outputs) {
+        let mut channels = OnStack::<&[f32], MAX_CHANNELS>::new();
+        for &output in outputs {
             // SAFETY: the caller passes `frames` samples, of which the reader wrote `read`, which nothing writes while
             // the slice lives.
-            *channel = unsafe { slice::from_raw_parts(output, read) };
+            channels.push(unsafe { slice::from_raw_parts(output, read) });
         }
         let keys = [&key[..read.min(key.len())]];
-        glued.scan_clip(&channels[..outputs.len()], keyed.then_some(&keys[..]));
+        glued.scan_clip(&channels, keyed.then_some(&keys[..]));
         // Fewer than asked: the clip's end.
         if read < frames {
             break;
@@ -255,17 +255,18 @@ unsafe fn window(
     if let Some(past) = key.get_mut(read..) {
         past.fill(0.0);
     }
-    let mut buffers: [&mut [f32]; MAX_CHANNELS] = std::array::from_fn(|_| <&mut [f32]>::default());
-    for (buffer, &output) in buffers.iter_mut().zip(outputs) {
+    let mut buffers = OnStack::<&mut [f32], MAX_CHANNELS>::new();
+    for &output in outputs {
         // SAFETY: the caller passes `frames` writable samples, which nothing else refers to while the slice lives.
-        *buffer = unsafe { slice::from_raw_parts_mut(output, frames) };
+        let buffer = unsafe { slice::from_raw_parts_mut(output, frames) };
         buffer[read..].fill(0.0);
+        buffers.push(buffer);
     }
     if keyed {
         glued.hold_key(Some(&[&key[..]]));
     }
     // A clip has no playback: its transport says nothing.
-    glued.process(frames, &mut buffers[..outputs.len()], Transport::default()) == Outcome::Failed
+    glued.process(frames, &mut buffers, Transport::default()) == Outcome::Failed
 }
 
 #[cfg(test)]

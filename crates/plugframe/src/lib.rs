@@ -38,6 +38,7 @@ pub mod logging;
 mod meter;
 mod midi2;
 mod notifier;
+mod on_stack;
 pub mod panics;
 mod param;
 mod parameter;

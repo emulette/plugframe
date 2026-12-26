@@ -21,6 +21,7 @@ pub use crate::event::{from_midi, to_midi};
 pub use crate::meter::MAX_METERS;
 pub use crate::midi2::{PacketReader, PacketWriter, packet_words, tuned, write_midi_1_0};
 pub use crate::notifier::Notices;
+pub use crate::on_stack::{AuxPointers, OnStack};
 pub use audio_slot::{AudioSlot, HostBuffers, Outcome, process_host};
 pub use formats::{
     RangeShape, aax_meter_type, gain_adjustment, host_plain, meter_level, range_shape,

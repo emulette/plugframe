@@ -3,12 +3,14 @@
 //! key input's and the auxiliary inputs' audio and an input of another layout than the output's held first where there
 //! is one, writes the auxiliary outputs the host turned on, and gives the host the events the plugin sent.
 
-use std::ptr;
+use std::convert;
 use std::slice;
 use std::sync::TryLockError;
 use std::sync::atomic::Ordering;
 
-use plugframe::wrapper::{self, HostBuffers, MAX_AUX, MAX_CHANNELS, Outcome, Processing, Shape};
+use plugframe::wrapper::{
+    self, AuxPointers, HostBuffers, MAX_CHANNELS, OnStack, Outcome, Processing, Shape,
+};
 use plugframe::{
     Buses, Chord, FrameRate, Layout, ProcessMode, TimeSignature, Timecode, Transport, panics,
 };
@@ -113,43 +115,45 @@ fn transport(context: Option<&ProcessContext>) -> Transport {
 }
 
 impl<P: Vst3Plugin> Component<P> {
-    /// Puts the pointers to the key input's channels of the process call `data` in `key`; how many: none while its
-    /// bus is off or holds no channels.
+    /// Puts the pointers to the key input's channels of the process call `data` in `key`: none while its bus is off or
+    /// holds no channels.
     ///
     /// # Safety
     ///
     /// `data` is the host's process data of the call under way, its bus array holding `numInputs` buses, each valid
     /// as `channels` asks.
-    unsafe fn key_channels(&self, data: &ProcessData, key: &mut [*mut f32; MAX_CHANNELS]) -> usize {
+    unsafe fn key_channels(&self, data: &ProcessData, key: &mut Pointers<*const f32>) {
         let index = Self::key_bus();
         if !P::SIDECHAIN
             || !self.key.active.load(Ordering::Relaxed)
             || data.numInputs <= index
             || data.inputs.is_null()
         {
-            return 0;
+            return;
         }
         // SAFETY: the host passes `numInputs` buses, more than the key's index as checked above, in an array checked
         // not null.
         let bus = unsafe { &*data.inputs.add(index as usize) };
         // SAFETY: the caller passes valid buses.
-        unsafe { channels(bus, key) }
+        for channel in unsafe { channels(bus) } {
+            key.push(channel.cast_const());
+        }
     }
 
-    /// Puts the pointers to the channels of each auxiliary bus of `dir` of the process call `data` in `pointers`, by
-    /// its index among the plugin's, and how many in `counts`: none for a bus the host has off, gives no buffers for,
-    /// or gives fewer channels than its layout's.
+    /// Puts the pointers to the channels of each auxiliary bus of `dir` of the process call `data`, as `cast` gives
+    /// them, in `pointers`, by its index among the plugin's: none for a bus the host has off, gives no buffers for, or
+    /// gives fewer channels than its layout's.
     ///
     /// # Safety
     ///
     /// `data` is the host's process data of the call under way, its bus arrays holding `numInputs` and `numOutputs`
     /// buses, each valid as `channels` asks.
-    unsafe fn aux_channels(
+    unsafe fn aux_channels<T>(
         &self,
         data: &ProcessData,
         dir: BusDirection,
-        pointers: &mut [[*mut f32; MAX_CHANNELS]; MAX_AUX],
-        counts: &mut [usize; MAX_AUX],
+        pointers: &mut AuxPointers<T>,
+        cast: fn(*mut f32) -> T,
     ) {
         let input = dir == BusDirections_::kInput as BusDirection;
         let (count, buses, active) = if input {
@@ -160,28 +164,27 @@ impl<P: Vst3Plugin> Component<P> {
         let first = Self::first_aux(dir);
         for (aux, bus) in Self::aux_buses(dir).iter().enumerate() {
             let index = first + aux as i32;
-            counts[aux] = 0;
+            let layout = bus.layout().channels();
             if !active[aux].load(Ordering::Relaxed) || count <= index || buses.is_null() {
+                pointers.push(layout, []);
                 continue;
             }
             // SAFETY: the host passes `count` buses, more than the bus's index as checked above, in an array checked
             // not null, each valid as the caller passes them.
-            let given = unsafe { channels(&*buses.add(index as usize), &mut pointers[aux]) };
-            if given >= bus.layout().channels() {
-                counts[aux] = bus.layout().channels();
-            }
+            let given = unsafe { channels(&*buses.add(index as usize)) };
+            pointers.push(layout, given.map(cast));
         }
     }
 
     /// Fills the auxiliary output buses of the process call `data` with `frames` of silence, but the channels the
-    /// processor wrote, by the bus's index among the plugin's, as `written` counts them: what the host left in the
-    /// others is not heard.
+    /// processor wrote, by the bus's index among the plugin's, which `written` are: what the host left in the others is
+    /// not heard.
     ///
     /// # Safety
     ///
     /// `data` is the host's process data of the call under way, its output bus array holding `numOutputs` buses, each
     /// valid as `silence` asks for `frames`.
-    unsafe fn silence_aux(data: &mut ProcessData, frames: usize, written: &[usize; MAX_AUX]) {
+    unsafe fn silence_aux(data: &mut ProcessData, frames: usize, written: &[&[*mut f32]]) {
         let first = Self::first_aux(BusDirections_::kOutput as BusDirection);
         if data.outputs.is_null() {
             return;
@@ -191,8 +194,7 @@ impl<P: Vst3Plugin> Component<P> {
             let bus = unsafe { &mut *data.outputs.add(index as usize) };
             let count = written
                 .get((index - first) as usize)
-                .copied()
-                .unwrap_or_default();
+                .map_or(0, |channels| channels.len());
             // SAFETY: the caller passes valid buses of `frames` samples.
             unsafe { silence(bus, count, frames) };
             bus.silenceFlags = 0;
@@ -259,34 +261,28 @@ impl<P: Vst3Plugin> Component<P> {
     }
 }
 
-/// Puts the pointers to the channels of the host's bus `bus` in `pointers`, no more than a layout's, up to the first
-/// the host gives no buffer for; how many.
+/// The pointers to a bus's channels.
+type Pointers<T> = OnStack<T, MAX_CHANNELS>;
+
+/// The pointers to the channels of the host's bus `bus`, no more than a layout's, up to the first the host gives no
+/// buffer for.
 ///
 /// # Safety
 ///
 /// `bus` is a host's bus of 32-bit samples for the call under way: its channel array, unless null, holds `numChannels`
-/// channel pointers.
-unsafe fn channels(bus: &AudioBusBuffers, pointers: &mut [*mut f32; MAX_CHANNELS]) -> usize {
+/// channel pointers, for as long as they are read from what this gives.
+unsafe fn channels(bus: &AudioBusBuffers) -> impl Iterator<Item = *mut f32> {
     // SAFETY: processing is set up in 32-bit samples only, so the bus holds `channelBuffers32`.
     let buffers = unsafe { bus.__field0.channelBuffers32 };
-    if buffers.is_null() {
-        return 0;
-    }
-    let mut count = 0;
-    for (channel, slot) in pointers
-        .iter_mut()
-        .enumerate()
-        .take(bus.numChannels.max(0) as usize)
-    {
+    let count = if buffers.is_null() {
+        0
+    } else {
+        (bus.numChannels.max(0) as usize).min(MAX_CHANNELS)
+    };
+    (0..count)
         // SAFETY: the caller passes a 32-bit bus holding `numChannels` channel pointers.
-        let pointer = unsafe { *buffers.add(channel) };
-        if pointer.is_null() {
-            break;
-        }
-        *slot = pointer;
-        count += 1;
-    }
-    count
+        .map(move |channel| unsafe { *buffers.add(channel) })
+        .take_while(|channel| !channel.is_null())
 }
 
 /// Fills the output channels of `bus` from `first` on with `frames` of silence.
@@ -552,7 +548,7 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                     // checked not null.
                     unsafe {
                         silence(&mut *data.outputs, 0, frames);
-                        Self::silence_aux(data, frames, &[0; MAX_AUX]);
+                        Self::silence_aux(data, frames, &[]);
                     }
                 }
                 return kResultOk;
@@ -560,14 +556,10 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             parameters::take_changes(changes, parameters, |index, frame, value| {
                 self.shared.audio.change_at(parameters, index, frame, value);
             });
-            let mut key = [ptr::null_mut(); MAX_CHANNELS];
+            let mut key = Pointers::new();
             // SAFETY: the host passes valid process data for the call.
-            let keys = unsafe { self.key_channels(data, &mut key) };
-            let (mut aux_inputs, mut aux_outputs) = (
-                [[ptr::null_mut(); MAX_CHANNELS]; MAX_AUX],
-                [[ptr::null_mut(); MAX_CHANNELS]; MAX_AUX],
-            );
-            let (mut aux_input_counts, mut aux_output_counts) = ([0; MAX_AUX], [0; MAX_AUX]);
+            unsafe { self.key_channels(data, &mut key) };
+            let (mut aux_inputs, mut aux_outputs) = (AuxPointers::new(), AuxPointers::new());
             if frames > 0 && audio {
                 let dirs = (
                     BusDirections_::kInput as BusDirection,
@@ -575,59 +567,51 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                 );
                 // SAFETY: the host passes valid process data for the call.
                 unsafe {
-                    self.aux_channels(data, dirs.0, &mut aux_inputs, &mut aux_input_counts);
-                    self.aux_channels(data, dirs.1, &mut aux_outputs, &mut aux_output_counts);
+                    self.aux_channels(data, dirs.0, &mut aux_inputs, <*mut f32>::cast_const);
+                    self.aux_channels(data, dirs.1, &mut aux_outputs, convert::identity);
                 }
             }
-            let mut inputs = [ptr::null_mut(); MAX_CHANNELS];
-            let mut outputs = [ptr::null_mut(); MAX_CHANNELS];
+            let (mut inputs, mut outputs) = (Pointers::new(), Pointers::new());
             // A call of no frames has no audio, and its buses may hold no buffers: none of them is read or written. A
             // call without the audio a block needs processes the processor's events in a block without channels.
-            let (input_channels, channels) = if frames == 0 || !audio || !shape.output {
-                (0, 0)
-            } else if apart {
-                let input_channels = if shape.input && inputs_given {
+            if frames > 0 && audio && shape.output {
+                if shape.input && inputs_given {
                     // SAFETY: the host passes `numInputs` valid buses, at least one, in an array checked not null.
-                    unsafe { channels(&*data.inputs, &mut inputs) }
-                } else {
-                    0
-                };
-                // SAFETY: the host passes `numOutputs` buses, at least one, in an array checked not null: `audio`
+                    for channel in unsafe { channels(&*data.inputs) } {
+                        inputs.push(channel.cast_const());
+                    }
+                }
+                // SAFETY: the host passes `numOutputs` valid buses, at least one, in an array checked not null: `audio`
                 // says so for a plugin with an output.
-                let output = unsafe { &*data.outputs };
-                // SAFETY: as above, the bus is valid.
-                (input_channels, unsafe { channels(output, &mut outputs) })
-            } else {
-                // SAFETY: the host passes `numInputs` and `numOutputs` buses, at least one each, in arrays checked not
-                // null: `audio` says so for a plugin with an input in its output's channels.
-                let (input, output) = unsafe { (&*data.inputs, &*data.outputs) };
-                // The channels end at the first either bus gives no buffer for.
-                // SAFETY: as above, the buses are valid.
-                let paired =
-                    unsafe { channels(input, &mut inputs).min(channels(output, &mut outputs)) };
-                (paired, paired)
-            };
+                for channel in unsafe { channels(&*data.outputs) } {
+                    outputs.push(channel);
+                }
+                if !apart {
+                    // The channels end at the first either bus gives no buffer for.
+                    let paired = inputs.len().min(outputs.len());
+                    inputs.truncate(paired);
+                    outputs.truncate(paired);
+                }
+            }
             let mode = process_mode(data.processMode);
             // An effect whose channels hold its input processes as many frames as they hold.
             let plain = !(P::MIDI_INPUT || P::MIDI_OUTPUT || apart || !shape.output);
-            let block = if plain && channels == 0 { 0 } else { frames };
-            let inputs = inputs.map(<*mut f32>::cast_const);
-            let key = key.map(<*mut f32>::cast_const);
+            let block = if plain && outputs.is_empty() {
+                0
+            } else {
+                frames
+            };
             // A block of no frames writes no auxiliary output.
             if block == 0 {
-                aux_output_counts = [0; MAX_AUX];
+                aux_outputs = AuxPointers::new();
             }
-            let aux_inputs = aux_inputs.map(|channels| channels.map(<*mut f32>::cast_const));
-            let aux_input_slices: [&[*const f32]; MAX_AUX] =
-                std::array::from_fn(|aux| &aux_inputs[aux][..aux_input_counts[aux]]);
-            let aux_output_slices: [&[*mut f32]; MAX_AUX] =
-                std::array::from_fn(|aux| &aux_outputs[aux][..aux_output_counts[aux]]);
+            let aux_outputs = aux_outputs.buses();
             let buffers = HostBuffers {
-                inputs: &inputs[..input_channels],
-                outputs: &outputs[..channels],
-                key: &key[..keys],
-                aux_inputs: &aux_input_slices[..P::AUX_INPUTS.len()],
-                aux_outputs: &aux_output_slices[..P::AUX_OUTPUTS.len()],
+                inputs: &inputs,
+                outputs: &outputs,
+                key: &key,
+                aux_inputs: &aux_inputs.buses(),
+                aux_outputs: &aux_outputs,
                 apart,
             };
             // SAFETY: each buffer the host gives holds the call's `frames` samples, the outputs' writable; an output,
@@ -647,9 +631,9 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                 // checked not null.
                 unsafe {
                     let output = &mut *data.outputs;
-                    silence(output, channels, frames);
+                    silence(output, outputs.len(), frames);
                     output.silenceFlags = 0;
-                    Self::silence_aux(data, frames, &aux_output_counts);
+                    Self::silence_aux(data, frames, &aux_outputs);
                 }
             }
             // SAFETY: the host passes valid parameter changes for the call, or null.

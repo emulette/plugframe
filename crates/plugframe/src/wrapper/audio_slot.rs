@@ -10,6 +10,7 @@ use atomic_refcell::AtomicRefCell;
 use crate::block::Transport;
 use crate::event::{Event, Events};
 use crate::layout::{MAX_AUX, MAX_CHANNELS};
+use crate::on_stack::{AUX_CHANNELS, OnStack};
 use crate::parameters::Parameters;
 use crate::plugin::{ProcessMode, Processor};
 
@@ -58,8 +59,8 @@ impl Outcome {
     }
 }
 
-/// The channels of `pointers` up to the first null one, and no more than a layout's: each `range` of its samples, in
-/// `slices`; how many.
+/// Puts the channels of `pointers` up to the first null one, and no more than a layout's, in `slices`, which hold none:
+/// each `range` of its samples.
 ///
 /// # Safety
 ///
@@ -68,23 +69,20 @@ impl Outcome {
 unsafe fn read_channels(
     pointers: &[*const f32],
     range: Range<usize>,
-    slices: &mut [&[f32]; MAX_CHANNELS],
-) -> usize {
-    let mut count = 0;
-    for (slot, &pointer) in slices.iter_mut().zip(pointers) {
+    slices: &mut OnStack<&[f32], MAX_CHANNELS>,
+) {
+    for &pointer in pointers.iter().take(MAX_CHANNELS) {
         if pointer.is_null() {
             break;
         }
         // SAFETY: the caller passes `range.end` readable samples, which nothing writes while the slice lives.
-        *slot = unsafe { slice::from_raw_parts(pointer.add(range.start), range.len()) };
-        count += 1;
+        slices.push(unsafe { slice::from_raw_parts(pointer.add(range.start), range.len()) });
     }
-    count
 }
 
 /// Writes the `range` of each output of `buffers` as it starts, before it is processed: silence where the input is
 /// apart, and otherwise the input of its index copied, unless it is the output, or silence where there is none; each
-/// output's `range` in `slices`. How many outputs there are.
+/// output's `range` put in `slices`, which hold none, no more than a layout's.
 ///
 /// # Safety
 ///
@@ -92,10 +90,9 @@ unsafe fn read_channels(
 unsafe fn start_outputs(
     buffers: &HostBuffers<'_>,
     range: Range<usize>,
-    slices: &mut [&mut [f32]; MAX_CHANNELS],
-) -> usize {
-    let mut count = 0;
-    for (index, (slot, &to)) in slices.iter_mut().zip(buffers.outputs).enumerate() {
+    slices: &mut OnStack<&mut [f32], MAX_CHANNELS>,
+) {
+    for (index, &to) in buffers.outputs.iter().enumerate().take(MAX_CHANNELS) {
         if to.is_null() {
             break;
         }
@@ -106,8 +103,7 @@ unsafe fn start_outputs(
         };
         if range.is_empty() {
             // A call of no frames may give buffers that are none.
-            *slot = &mut [];
-            count += 1;
+            slices.push(&mut []);
             continue;
         }
         // SAFETY: the caller passes `range.end` writable samples, which nothing else refers to while the slice lives.
@@ -121,10 +117,8 @@ unsafe fn start_outputs(
                 ptr::copy_nonoverlapping(from.add(range.start), output.as_mut_ptr(), range.len())
             };
         }
-        *slot = output;
-        count += 1;
+        slices.push(output);
     }
-    count
 }
 
 /// Fills `outputs`, up to the first null one, with `frames` of silence.
@@ -199,59 +193,54 @@ pub unsafe fn process_host<T: Processor>(
         buffers
     };
     for span in spans(frames, active.max_frames()) {
-        let mut held: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
+        let mut held = OnStack::new();
         // SAFETY: the caller passes the key's `frames` readable samples; the slices end before the outputs are
         // written.
-        let count = unsafe { read_channels(buffers.key, span.clone(), &mut held) };
-        active.hold_key(Some(&held[..count]));
+        unsafe { read_channels(buffers.key, span.clone(), &mut held) };
+        active.hold_key(Some(&held));
         for (index, inputs) in buffers.aux_inputs.iter().enumerate().take(MAX_AUX) {
+            held.truncate(0);
             // SAFETY: as the key's.
-            let count = unsafe { read_channels(inputs, span.clone(), &mut held) };
-            active.hold_aux_input(index, Some(&held[..count]));
+            unsafe { read_channels(inputs, span.clone(), &mut held) };
+            active.hold_aux_input(index, Some(&held));
         }
         if buffers.apart {
+            held.truncate(0);
             // SAFETY: as the key's.
-            let count = unsafe { read_channels(buffers.inputs, span.clone(), &mut held) };
-            active.hold_input(Some(&held[..count]));
+            unsafe { read_channels(buffers.inputs, span.clone(), &mut held) };
+            active.hold_input(Some(&held));
         }
-        let mut outputs: [&mut [f32]; MAX_CHANNELS] =
-            std::array::from_fn(|_| <&mut [f32]>::default());
+        let mut outputs = OnStack::new();
         // SAFETY: the caller passes the outputs' `frames` writable samples, which no slice of the key's or the input's
         // refers to any longer.
-        let count = unsafe { start_outputs(&buffers, span.clone(), &mut outputs) };
-        let mut aux_channels: [[&mut [f32]; MAX_CHANNELS]; MAX_AUX] =
-            std::array::from_fn(|_| std::array::from_fn(|_| <&mut [f32]>::default()));
-        // The channels, then each auxiliary output's.
-        let mut buses: [&mut [&mut [f32]]; MAX_AUX + 1] = Default::default();
-        let (main, aux) = buses.split_at_mut(1);
-        main[0] = &mut outputs[..count];
-        for ((slot, channels), pointers) in aux
-            .iter_mut()
-            .zip(aux_channels.iter_mut())
-            .zip(buffers.aux_outputs)
-        {
-            let mut count = 0;
-            for (channel, &pointer) in channels.iter_mut().zip(pointers.iter()) {
+        unsafe { start_outputs(&buffers, span.clone(), &mut outputs) };
+        // Each auxiliary output's channels after the last's, and how many each has.
+        let mut aux_channels = OnStack::<&mut [f32], AUX_CHANNELS>::new();
+        let mut aux_counts = OnStack::<usize, MAX_AUX>::new();
+        for pointers in buffers.aux_outputs.iter().take(MAX_AUX) {
+            let before = aux_channels.len();
+            for &pointer in pointers.iter().take(MAX_CHANNELS) {
                 if pointer.is_null() {
                     break;
                 }
                 // SAFETY: the caller passes the auxiliary outputs' `frames` writable samples, which no other slice
                 // refers to.
-                *channel =
-                    unsafe { slice::from_raw_parts_mut(pointer.add(span.start), span.len()) };
-                count += 1;
+                aux_channels.push(unsafe {
+                    slice::from_raw_parts_mut(pointer.add(span.start), span.len())
+                });
             }
-            *slot = &mut channels[..count];
+            aux_counts.push(aux_channels.len() - before);
         }
-        let given = 1 + buffers.aux_outputs.len().min(MAX_AUX);
-        active.process_span(
-            frames,
-            span,
-            &mut buses[..given],
-            parameters,
-            transport,
-            mode,
-        );
+        // The channels, then each auxiliary output's.
+        let mut buses = OnStack::<&mut [&mut [f32]], { MAX_AUX + 1 }>::new();
+        buses.push(&mut outputs);
+        let mut rest = &mut aux_channels[..];
+        for &count in aux_counts.iter() {
+            let (bus, after) = rest.split_at_mut(count);
+            buses.push(bus);
+            rest = after;
+        }
+        active.process_span(frames, span, &mut buses, parameters, transport, mode);
     }
 }
 
@@ -555,8 +544,7 @@ impl<T: Processor> AudioSlot<T> {
                 }
                 None => {
                     if frames > 0 {
-                        let mut outputs: [&mut [f32]; MAX_CHANNELS] =
-                            std::array::from_fn(|_| <&mut [f32]>::default());
+                        let mut outputs = OnStack::new();
                         // SAFETY: as above.
                         unsafe {
                             start_outputs(&buffers, 0..frames, &mut outputs);

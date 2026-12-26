@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Mutex, PoisonError};
 
 use plugframe::wrapper::{
-    self, HostBuffers, Kind, MAX_AUX, MAX_CHANNELS, MainTimer, NOTICE_PERIOD, Outcome, Restored,
-    Shape, from_midi,
+    self, AuxPointers, HostBuffers, Kind, MAX_CHANNELS, MainTimer, NOTICE_PERIOD, OnStack, Outcome,
+    Restored, Shape, from_midi,
 };
 use plugframe::{
     AuxBus, Buses, Editor, Event, FeetFrames, FrameRate, Host, Layout, Message, Note, Notice, Role,
@@ -813,30 +813,29 @@ pub(super) unsafe extern "C" fn plugframe_process(
         let outputs_missing = outputs.is_null() && (output_channels > 0 || glued.has_output());
         let input_missing = !apart && output_channels > 0 && input_channels == 0;
         // Each auxiliary bus's channels, by its index, none for one not given.
-        let mut aux_inputs_given = [[ptr::null_mut(); MAX_CHANNELS]; MAX_AUX];
-        let mut aux_outputs_given = [[ptr::null_mut(); MAX_CHANNELS]; MAX_AUX];
-        // SAFETY: the caller passes `aux_input_count` pointers or null, each null or to its bus's channels, which are
-        // only read.
-        let aux_input_counts = unsafe {
+        let mut aux_inputs_given = AuxPointers::new();
+        let mut aux_outputs_given = AuxPointers::new();
+        // SAFETY: the caller passes `aux_input_count` pointers or null, each null or to its bus's channels.
+        unsafe {
             aux_channels(
                 glued.aux_buses(true),
-                aux_inputs.cast(),
+                aux_inputs,
                 aux_input_count,
                 &mut aux_inputs_given,
-            )
-        };
+            );
+        }
         // SAFETY: as above, the auxiliary outputs'.
-        let aux_output_counts = unsafe {
+        unsafe {
             aux_channels(
                 glued.aux_buses(false),
                 aux_outputs,
                 aux_output_count,
                 &mut aux_outputs_given,
-            )
-        };
+            );
+        }
         if frames == 0 || outputs_missing || input_missing {
-            for (channels, &count) in aux_outputs_given.iter().zip(&aux_output_counts) {
-                for &channel in channels.iter().take(count).filter(|_| frames > 0) {
+            for channels in aux_outputs_given.buses().iter() {
+                for &channel in channels.iter().filter(|_| frames > 0) {
                     // SAFETY: the caller passes `frames` writable samples in each auxiliary output channel.
                     unsafe { slice::from_raw_parts_mut(channel, frames) }.fill(0.0);
                 }
@@ -853,33 +852,27 @@ pub(super) unsafe extern "C" fn plugframe_process(
         } else {
             (key_channels as usize).min(MAX_CHANNELS)
         };
-        let mut inputs_given = [ptr::null(); MAX_CHANNELS];
-        let mut key_given = [ptr::null(); MAX_CHANNELS];
-        let mut outputs_given = [ptr::null_mut(); MAX_CHANNELS];
-        for (channel, slot) in inputs_given.iter_mut().enumerate().take(input_channels) {
+        let mut inputs_given = OnStack::<_, MAX_CHANNELS>::new();
+        let mut key_given = OnStack::<_, MAX_CHANNELS>::new();
+        let mut outputs_given = OnStack::<_, MAX_CHANNELS>::new();
+        for channel in 0..input_channels {
             // SAFETY: the caller passes `input_channels` pointers.
-            *slot = unsafe { *inputs.add(channel) };
+            inputs_given.push(unsafe { *inputs.add(channel) });
         }
-        for (channel, slot) in key_given.iter_mut().enumerate().take(key_channels) {
+        for channel in 0..key_channels {
             // SAFETY: the caller passes `key_channels` pointers.
-            *slot = unsafe { *key.add(channel) };
+            key_given.push(unsafe { *key.add(channel) });
         }
-        for (channel, slot) in outputs_given.iter_mut().enumerate().take(output_channels) {
+        for channel in 0..output_channels {
             // SAFETY: the caller passes `output_channels` pointers.
-            *slot = unsafe { *outputs.add(channel) };
+            outputs_given.push(unsafe { *outputs.add(channel) });
         }
-        let aux_inputs_given =
-            aux_inputs_given.map(|channels| channels.map(<*mut f32>::cast_const));
-        let aux_inputs: [&[*const f32]; MAX_AUX] =
-            std::array::from_fn(|aux| &aux_inputs_given[aux][..aux_input_counts[aux]]);
-        let aux_outputs: [&[*mut f32]; MAX_AUX] =
-            std::array::from_fn(|aux| &aux_outputs_given[aux][..aux_output_counts[aux]]);
         let buffers = HostBuffers {
-            inputs: &inputs_given[..input_channels],
-            outputs: &outputs_given[..output_channels],
-            key: &key_given[..key_channels],
-            aux_inputs: &aux_inputs[..glued.aux_buses(true).len().min(MAX_AUX)],
-            aux_outputs: &aux_outputs[..glued.aux_buses(false).len().min(MAX_AUX)],
+            inputs: &inputs_given,
+            outputs: &outputs_given,
+            key: &key_given,
+            aux_inputs: &aux_inputs_given.buses(),
+            aux_outputs: &aux_outputs_given.buses(),
             apart,
         };
         // SAFETY: the caller passes `frames` samples in each channel, the outputs' writable, an output overlapping no
@@ -889,36 +882,34 @@ pub(super) unsafe extern "C" fn plugframe_process(
     })
 }
 
-/// Reads the channel pointers of the first `count` of `buses`, as `buses_given` holds them, null or each to as many
-/// pointers as its bus's layout has channels, into `channels`, by its index; how many each has: none for one not given.
+/// Puts the channel pointers of each of `buses` in `channels`, by its index, read from `buses_given`, which holds those
+/// of the first `count`, null or each to as many pointers as its bus's layout has channels: none for one not given.
 ///
 /// # Safety
 ///
 /// `buses_given` is null or holds `count` pointers, each null or to as many pointers as its bus's layout has channels.
-unsafe fn aux_channels(
+unsafe fn aux_channels<T: Copy>(
     buses: &[AuxBus],
-    buses_given: *const *const *mut f32,
+    buses_given: *const *const T,
     count: u32,
-    channels: &mut [[*mut f32; MAX_CHANNELS]; MAX_AUX],
-) -> [usize; MAX_AUX] {
-    let mut counts = [0; MAX_AUX];
-    if buses_given.is_null() {
-        return counts;
+    channels: &mut AuxPointers<T>,
+) {
+    let count = if buses_given.is_null() { 0 } else { count };
+    for (aux, bus) in buses.iter().enumerate() {
+        let given = if aux < count as usize {
+            // SAFETY: the caller passes `count` pointers, and `aux` is below it.
+            unsafe { *buses_given.add(aux) }
+        } else {
+            ptr::null()
+        };
+        let layout = bus.layout().channels();
+        let taken = if given.is_null() { 0 } else { layout };
+        // SAFETY: the caller passes as many pointers as the bus's layout has channels.
+        channels.push(
+            layout,
+            (0..taken).map(|channel| unsafe { *given.add(channel) }),
+        );
     }
-    for (aux, bus) in buses.iter().enumerate().take((count as usize).min(MAX_AUX)) {
-        // SAFETY: the caller passes `count` pointers, and `aux` is below it.
-        let given = unsafe { *buses_given.add(aux) };
-        if given.is_null() {
-            continue;
-        }
-        let layout = bus.layout().channels().min(MAX_CHANNELS);
-        for (channel, slot) in channels[aux].iter_mut().enumerate().take(layout) {
-            // SAFETY: the caller passes as many pointers as the bus's layout has channels.
-            *slot = unsafe { *given.add(channel) };
-        }
-        counts[aux] = layout;
-    }
-    counts
 }
 
 /// Gives the next block the MIDI message of `len` bytes at `data`, at `offset` frames from the block's first: a channel
