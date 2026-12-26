@@ -7,6 +7,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- plugframe-ui: on Windows, an editor larger than the host's view it is in goes on drawing and leaves the host's thread free, where Windows asked it to paint without end and its timers stopped.
+
 ## [0.3.9] - 2026-12-24
 
 ### Added

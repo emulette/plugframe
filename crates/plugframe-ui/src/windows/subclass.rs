@@ -1,6 +1,11 @@
 //! The messages of the editor's windows that baseview does not take as an editor needs them: the window procedure of each
 //! window plugframe-ui opens is replaced by one that handles those, and passes every other on to baseview's.
 //!
+//! - baseview answers a `WM_PAINT` whose update rectangle is empty without validating the window, which Windows then asks
+//!   to paint for ever, its timers, which come after painting, never firing. A window larger than its parent is enough:
+//!   the rectangle is clipped to the parent, and what baseview validates leaves the rest of the region. The procedure
+//!   validates the window then.
+//!
 //! The procedure runs within calls of Windows' and of baseview's, and what it calls may send the window messages of
 //! their own: nothing is borrowed while it calls the procedure before it.
 
@@ -8,9 +13,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use raw_window_handle::HasWindowHandle;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{GetUpdateRect, ValidateRect};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, SetWindowLongPtrW, WM_NCDESTROY, WNDPROC,
+    CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, SetWindowLongPtrW, WM_NCDESTROY, WM_PAINT,
+    WNDPROC,
 };
 
 use super::typing::{self, Composer};
@@ -106,11 +113,25 @@ unsafe extern "system" fn subclassed(
         },
         None => lparam,
     };
-    if message == WM_NCDESTROY {
-        ours.forget();
+    match message {
+        WM_PAINT if nothing_to_paint(hwnd) => {
+            // SAFETY: the window is the one the message is for; no rectangle validates the whole of it.
+            let _ = unsafe { ValidateRect(Some(hwnd), None) };
+            return LRESULT(0);
+        }
+        WM_NCDESTROY => ours.forget(),
+        _ => {}
     }
     // SAFETY: the window's own procedure, with the message it was sent.
     unsafe { CallWindowProcW(ours.previous, hwnd, message, wparam, lparam) }
+}
+
+/// Whether the window `hwnd` has no rectangle to paint, as baseview judges it.
+fn nothing_to_paint(hwnd: HWND) -> bool {
+    let mut rect = RECT::default();
+    // SAFETY: the window is alive for the message it is sent; the rectangle is written for the call alone.
+    let updates = unsafe { GetUpdateRect(hwnd, Some(&mut rect), false) }.as_bool();
+    !updates || (rect.left == rect.right && rect.top == rect.bottom)
 }
 
 impl Subclassed {
