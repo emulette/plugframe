@@ -14,7 +14,7 @@ use std::process::Command;
 use crate::bundle;
 use crate::cargo;
 use crate::command;
-use crate::errors;
+use crate::errors::{AaxError, AaxManifestError, BuildError, Error, ManifestError};
 use crate::glue;
 use crate::package::{Aax, AaxLayout, Kind, Package};
 
@@ -107,27 +107,19 @@ fn is_pair(layout: &AaxLayout) -> bool {
 /// An error for layouts the manifest cannot have: no layout but pairs, keys the layouts replaced, a name of no layout or
 /// pair, an entry without an insert id, a pair with an AudioSuite plugin's id, or a processing AudioSuite plugin's id
 /// for some layouts only.
-fn check_layouts(aax: &Aax) -> Result<(), String> {
+fn check_layouts(aax: &Aax) -> Result<(), AaxManifestError> {
     if !aax.replaced.is_empty() {
-        return Err(format!(
-            "{}: {}",
-            errors::AAX_KEYS_REPLACED,
-            aax.replaced.join(", ")
-        ));
+        return Err(AaxManifestError::KeysReplaced(aax.replaced.clone()));
     }
     for layout in &aax.layouts {
         if stems(&layout.name).is_none() {
-            return Err(format!("{}: {:?}", errors::AAX_LAYOUT_UNKNOWN, layout.name));
+            return Err(AaxManifestError::LayoutUnknown(layout.name.clone()));
         }
         if layout.insert.is_none() {
-            return Err(format!("{}: {:?}", errors::AAX_INSERT_MISSING, layout.name));
+            return Err(AaxManifestError::NoInsert(layout.name.clone()));
         }
         if is_pair(layout) && layout.audiosuite.is_some() {
-            return Err(format!(
-                "{}: {:?}",
-                errors::AAX_PAIR_AUDIOSUITE,
-                layout.name
-            ));
+            return Err(AaxManifestError::PairAudioSuite(layout.name.clone()));
         }
     }
     let layouts: Vec<&AaxLayout> = aax
@@ -136,14 +128,14 @@ fn check_layouts(aax: &Aax) -> Result<(), String> {
         .filter(|layout| !is_pair(layout))
         .collect();
     if layouts.is_empty() {
-        return Err(errors::AAX_LAYOUTS_MISSING.to_owned());
+        return Err(AaxManifestError::NoLayouts);
     }
     let audiosuite = layouts
         .iter()
         .filter(|layout| layout.audiosuite.is_some())
         .count();
     if audiosuite != 0 && audiosuite != layouts.len() {
-        return Err(errors::AAX_AUDIOSUITE_HALF.to_owned());
+        return Err(AaxManifestError::AudioSuiteHalf);
     }
     Ok(())
 }
@@ -151,18 +143,18 @@ fn check_layouts(aax: &Aax) -> Result<(), String> {
 /// An error for AudioSuite plugins the manifest cannot have: an analysis one beside a processing one, which it replaces,
 /// the `analysis-renders` key, `disable-handles` without a processing one, the one plugin it turns handles off for, or
 /// `analysis-required` without an analysis one.
-fn check_audiosuite(aax: &Aax) -> Result<(), &'static str> {
+fn check_audiosuite(aax: &Aax) -> Result<(), AaxManifestError> {
     if aax.analysis_renders {
-        return Err(errors::AAX_ANALYSIS_RENDERS_REMOVED);
+        return Err(AaxManifestError::AnalysisRendersRemoved);
     }
     if aax.analysis_required && aax.analysis.is_none() {
-        return Err(errors::AAX_REQUIRED_WITHOUT_ANALYSIS);
+        return Err(AaxManifestError::RequiredWithoutAnalysis);
     }
     if aax.analysis.is_some() && has_audiosuite(aax) {
-        return Err(errors::AAX_ANALYSIS_WITH_AUDIOSUITE);
+        return Err(AaxManifestError::AnalysisWithAudioSuite);
     }
     if aax.disable_handles && !has_audiosuite(aax) {
-        return Err(errors::AAX_HANDLES_WITHOUT_AUDIOSUITE);
+        return Err(AaxManifestError::HandlesWithoutAudioSuite);
     }
     Ok(())
 }
@@ -170,15 +162,15 @@ fn check_audiosuite(aax: &Aax) -> Result<(), &'static str> {
 /// An error for what a plugin of `kind` cannot have: an instrument and a MIDI effect have no audio in, so no processing
 /// or analysis AudioSuite plugin, and no pair. Their layouts name the layouts of their audio out, or for a MIDI effect
 /// the layouts its audio passes through in.
-fn check_kind(aax: &Aax, kind: Kind) -> Result<(), &'static str> {
+fn check_kind(aax: &Aax, kind: Kind) -> Result<(), AaxManifestError> {
     if kind.is_effect() {
         return Ok(());
     }
     if has_audiosuite(aax) || aax.analysis.is_some() {
-        return Err(errors::AAX_AUDIOSUITE_NOT_EFFECT);
+        return Err(AaxManifestError::AudioSuiteNotEffect);
     }
     if aax.layouts.iter().any(is_pair) {
-        return Err(errors::AAX_PAIR_NOT_EFFECT);
+        return Err(AaxManifestError::PairNotEffect);
     }
     Ok(())
 }
@@ -227,30 +219,30 @@ pub(crate) fn build(
     package: &Package,
     build: &cargo::Build,
     sdk: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<(), Error> {
     // Before the build, which a version CMake does not take would fail after.
     let version = package.glue_version()?;
-    let aax = package.aax.as_ref().ok_or("the package's [package.metadata.plugframe.aax] names no manufacturer, product, vendor and category")?;
-    let category = category(&aax.category)
-        .ok_or_else(|| format!("aax.category is none of effect, eq, dynamics, pitch-shift, reverb, delay, modulation, harmonic, noise-reduction, dither, sound-field, sw-generators, hw-generators and midi-effect: {:?}", aax.category))?;
+    let aax = package.aax.as_ref().ok_or(ManifestError::NoAax)?;
+    let category =
+        category(&aax.category).ok_or_else(|| ManifestError::AaxCategory(aax.category.clone()))?;
     check_layouts(aax)?;
     // An instrument's or a MIDI effect's AudioSuite keys are refused as such before what the effect's would need.
     check_kind(aax, package.kind)?;
     check_audiosuite(aax)?;
     // Pro Tools, the one AAX host, runs on macOS and Windows; the manifest is checked all the same.
     if cfg!(target_os = "linux") {
-        return Err(errors::AAX_ON_LINUX.to_owned());
+        return Err(AaxError::OnLinux.into());
     }
     let sdk = match sdk {
         Some(sdk) => sdk.to_path_buf(),
-        None => PathBuf::from(env::var_os(SDK_VARIABLE).ok_or(errors::AAX_SDK_MISSING)?),
+        None => PathBuf::from(env::var_os(SDK_VARIABLE).ok_or(AaxError::NoSdk)?),
     };
     // CMake runs in its build folder: the SDK's path is made absolute first, without the `\\?\` prefix Windows'
     // canonical paths carry, which MSVC cannot open the SDK's sources through.
     let sdk = std::path::absolute(&sdk)
         .ok()
         .filter(|sdk| sdk.join("cmake/AAX_SDKFunctions.cmake").exists())
-        .ok_or_else(|| format!("{}: {}", errors::AAX_SDK_MISSING, sdk.display()))?;
+        .ok_or(AaxError::NotSdk(sdk))?;
     let glue = glue::folder(package, build)?;
     let library = cargo::build_static_library(package, build)?;
     let reload = glue::reload_library(&library, build)?;
@@ -322,53 +314,49 @@ pub(crate) fn build(
             ))
             .args(ARCHITECTURE)
             .arg(define("CMAKE_BUILD_TYPE", "Release")),
-        errors::AAX_NOT_BUILT,
-    )?;
+    )
+    .map_err(AaxError::CMake)?;
     // CMake builds into the bundle a build before left, so the resources are put back from nothing: the page table by
     // the build, which writes it every time, the SDK's notice and the manifest's resources after it, and no file the
     // manifest no longer names.
     let bundle = bundles.join(format!("{}.aaxplugin", package.bundle_name));
     let resources = bundle.join("Contents/Resources");
     if resources.exists() {
-        fs::remove_dir_all(&resources)
-            .map_err(|error| format!("{}: {error}", errors::BUNDLE_NOT_WRITTEN))?;
+        fs::remove_dir_all(&resources).map_err(BuildError::OldBundleNotRemoved)?;
     }
     command::run(
         Command::new("cmake")
             .arg("--build")
             .arg(&cmake_build)
             .args(["--config", "Release", "--parallel"]),
-        errors::AAX_NOT_BUILT,
-    )?;
+    )
+    .map_err(AaxError::CMake)?;
     #[cfg(target_os = "macos")]
     {
         let binary = bundle::binary(package, &bundle);
         bundle::strip_locals(&binary, build)?;
         set_minimum_macos(&binary, &bundle.join("Contents/Info.plist"))?;
     }
-    let notice = fs::read_to_string(sdk.join("LICENSE.txt"))
-        .map_err(|error| format!("{}: {error}", errors::AAX_NOTICE_NOT_COPIED))?;
+    let notice = fs::read_to_string(sdk.join("LICENSE.txt")).map_err(AaxError::NoticeNotCopied)?;
     fs::create_dir_all(&resources)
         .and_then(|()| fs::write(resources.join(NOTICE), notice))
-        .map_err(|error| format!("{}: {error}", errors::AAX_NOTICE_NOT_COPIED))?;
-    bundle::copy_resources(package, &resources)
+        .map_err(AaxError::NoticeNotCopied)?;
+    bundle::copy_resources(package, &resources)?;
+    Ok(())
 }
 
 /// The SDK's property list gives a fixed minimum macOS. Use the deployment target of the linked arm64 binary,
 /// including on an incremental build that recreated the property list without relinking.
 #[cfg(target_os = "macos")]
-fn set_minimum_macos(binary: &Path, plist: &Path) -> Result<(), String> {
+fn set_minimum_macos(binary: &Path, plist: &Path) -> Result<(), AaxError> {
     let output = Command::new("vtool")
         .arg("-show-build")
         .arg(binary)
         .output()
-        .map_err(|error| format!("{}: {error}", errors::AAX_MINIMUM_UNKNOWN))?;
+        .map_err(AaxError::VtoolNotRun)?;
     if !output.status.success() {
-        return Err(format!(
-            "{}: {}",
-            errors::AAX_MINIMUM_UNKNOWN,
-            String::from_utf8_lossy(&output.stderr)
-        ));
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        return Err(AaxError::Vtool(said));
     }
     let build = String::from_utf8_lossy(&output.stdout);
     let minimum = build
@@ -376,13 +364,13 @@ fn set_minimum_macos(binary: &Path, plist: &Path) -> Result<(), String> {
         .find_map(|line| line.trim_start().strip_prefix("minos "))
         .map(str::trim)
         .filter(|version| !version.is_empty())
-        .ok_or_else(|| format!("{}: {}", errors::AAX_MINIMUM_UNKNOWN, binary.display()))?;
+        .ok_or_else(|| AaxError::NoMinimum(binary.to_path_buf()))?;
     command::run(
         Command::new("plutil")
             .args(["-replace", "LSMinimumSystemVersion", "-string", minimum])
             .arg(plist),
-        "plutil did not set the AAX bundle's minimum macOS version",
     )
+    .map_err(AaxError::MinimumNotSet)
 }
 
 #[cfg(test)]
@@ -428,11 +416,11 @@ mod tests {
         assert_eq!(check_audiosuite(&aax(true, false, false)), Ok(()));
         assert_eq!(
             check_audiosuite(&aax(true, true, false)),
-            Err(errors::AAX_ANALYSIS_WITH_AUDIOSUITE)
+            Err(AaxManifestError::AnalysisWithAudioSuite)
         );
         assert_eq!(
             check_audiosuite(&aax(false, true, true)),
-            Err(errors::AAX_ANALYSIS_RENDERS_REMOVED)
+            Err(AaxManifestError::AnalysisRendersRemoved)
         );
     }
 
@@ -446,7 +434,7 @@ mod tests {
         for analysis in [false, true] {
             assert_eq!(
                 check_audiosuite(&without_handles(false, analysis)),
-                Err(errors::AAX_HANDLES_WITHOUT_AUDIOSUITE)
+                Err(AaxManifestError::HandlesWithoutAudioSuite)
             );
         }
     }
@@ -461,7 +449,7 @@ mod tests {
         for audiosuite in [false, true] {
             assert_eq!(
                 check_audiosuite(&required(audiosuite, false)),
-                Err(errors::AAX_REQUIRED_WITHOUT_ANALYSIS)
+                Err(AaxManifestError::RequiredWithoutAnalysis)
             );
         }
     }
@@ -471,28 +459,22 @@ mod tests {
         assert_eq!(check_layouts(&aax(true, false, false)), Ok(()));
         let mut half = aax(false, false, false);
         half.layouts.push(layout("5.1", "PfT6", Some("PfT7")));
-        assert_eq!(
-            check_layouts(&half),
-            Err(errors::AAX_AUDIOSUITE_HALF.to_owned())
-        );
+        assert_eq!(check_layouts(&half), Err(AaxManifestError::AudioSuiteHalf));
         let mut unknown = aax(false, false, false);
         unknown.layouts.push(layout("6.1", "PfT6", None));
         assert_eq!(
             check_layouts(&unknown),
-            Err(format!("{}: \"6.1\"", errors::AAX_LAYOUT_UNKNOWN))
+            Err(AaxManifestError::LayoutUnknown("6.1".to_owned()))
         );
         let mut without = aax(false, false, false);
         without.layouts[0].insert = None;
         assert_eq!(
             check_layouts(&without),
-            Err(format!("{}: \"mono\"", errors::AAX_INSERT_MISSING))
+            Err(AaxManifestError::NoInsert("mono".to_owned()))
         );
         let mut none = aax(false, false, false);
         none.layouts.clear();
-        assert_eq!(
-            check_layouts(&none),
-            Err(errors::AAX_LAYOUTS_MISSING.to_owned())
-        );
+        assert_eq!(check_layouts(&none), Err(AaxManifestError::NoLayouts));
     }
 
     #[test]
@@ -501,7 +483,7 @@ mod tests {
         old.replaced = vec!["mono", "stereo"];
         assert_eq!(
             check_layouts(&old),
-            Err(format!("{}: mono, stereo", errors::AAX_KEYS_REPLACED))
+            Err(AaxManifestError::KeysReplaced(vec!["mono", "stereo"]))
         );
     }
 
@@ -518,11 +500,11 @@ mod tests {
             assert_eq!(check_kind(&insert_only, kind), Ok(()));
             assert_eq!(
                 check_kind(&aax(true, false, false), kind),
-                Err(errors::AAX_AUDIOSUITE_NOT_EFFECT)
+                Err(AaxManifestError::AudioSuiteNotEffect)
             );
             assert_eq!(
                 check_kind(&aax(false, true, false), kind),
-                Err(errors::AAX_AUDIOSUITE_NOT_EFFECT)
+                Err(AaxManifestError::AudioSuiteNotEffect)
             );
         }
     }
@@ -539,28 +521,25 @@ mod tests {
             .push(layout("mono-stereo", "PfT6", Some("PfT7")));
         assert_eq!(
             check_layouts(&audiosuite),
-            Err(format!("{}: \"mono-stereo\"", errors::AAX_PAIR_AUDIOSUITE))
+            Err(AaxManifestError::PairAudioSuite("mono-stereo".to_owned()))
         );
         for name in ["mono-mono", "mono-6.1", "mono-stereo-quad"] {
             let mut unknown = aax(false, false, false);
             unknown.layouts.push(layout(name, "PfT6", None));
             assert_eq!(
                 check_layouts(&unknown),
-                Err(format!("{}: {name:?}", errors::AAX_LAYOUT_UNKNOWN))
+                Err(AaxManifestError::LayoutUnknown(name.to_owned()))
             );
         }
         let mut only = aax(false, false, false);
         only.layouts = vec![layout("mono-stereo", "PfT6", None)];
-        assert_eq!(
-            check_layouts(&only),
-            Err(errors::AAX_LAYOUTS_MISSING.to_owned())
-        );
+        assert_eq!(check_layouts(&only), Err(AaxManifestError::NoLayouts));
         let mut instrument = aax(false, false, false);
         instrument.layouts.push(layout("mono-stereo", "PfT6", None));
         for kind in [Kind::Instrument, Kind::MidiEffect] {
             assert_eq!(
                 check_kind(&instrument, kind),
-                Err(errors::AAX_PAIR_NOT_EFFECT)
+                Err(AaxManifestError::PairNotEffect)
             );
         }
     }

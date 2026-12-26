@@ -11,19 +11,18 @@ use std::process::Command;
 use serde_json::Value;
 
 use crate::bundle::Format;
+use crate::cargo;
+use crate::errors::{BuildError, Error, MetadataError, StepError, ValidationError};
 use crate::package::Package;
-use crate::{cargo, errors};
 
 /// What every hot reload shell's binary carries: the Rust shells' exported symbol, plugframe-glue's C++ a string of it.
 pub(crate) const MARKER: &str = "plugframe_hot_reload_shell";
 
 /// Whether the binary at `path` is a hot reload shell's: whether it carries `MARKER`.
-pub(crate) fn is_shell(path: &Path) -> Result<bool, String> {
-    let bytes = fs::read(path).map_err(|error| {
-        format!(
-            "the bundle's binary could not be read: {}: {error}",
-            path.display()
-        )
+pub(crate) fn is_shell(path: &Path) -> Result<bool, ValidationError> {
+    let bytes = fs::read(path).map_err(|error| ValidationError::BinaryUnread {
+        binary: path.to_path_buf(),
+        error,
     })?;
     Ok(bytes
         .windows(MARKER.len())
@@ -32,12 +31,9 @@ pub(crate) fn is_shell(path: &Path) -> Result<bool, String> {
 
 /// Refuses the bundle whose binary is at `binary` where it is a hot reload shell, which validates nothing of the build
 /// a user is given.
-pub(crate) fn refuse_shell(binary: &Path) -> Result<(), String> {
+pub(crate) fn refuse_shell(binary: &Path) -> Result<(), ValidationError> {
     if is_shell(binary)? {
-        return Err(format!(
-            "the bundle is a hot reload shell, a development build that loads the package's library: build it without --hot-reload to validate it: {}",
-            binary.display()
-        ));
+        return Err(ValidationError::HotReloadShell(binary.to_path_buf()));
     }
     Ok(())
 }
@@ -56,7 +52,7 @@ pub(crate) fn build_shell(
     package: &Package,
     formats: &[Format],
     library: &Path,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Error> {
     let adapters = adapters(package, formats)?;
     let folder = package
         .target_directory
@@ -77,38 +73,36 @@ pub(crate) fn build_shell(
         }
         Ok(())
     };
-    written().map_err(|error| {
-        format!(
-            "the hot reload shell's crate could not be written in the target folder: {}: {error}",
-            folder.display()
-        )
+    written().map_err(|error| BuildError::ShellNotWritten {
+        folder: folder.clone(),
+        error,
     })?;
-    cargo::build_shell(
+    let shell = cargo::build_shell(
         &folder.join("Cargo.toml"),
         &package.target_directory,
         &shell_library,
-    )
+    )?;
+    Ok(shell)
 }
 
 /// The folder of each adapter crate of `formats` the package depends on, as cargo resolves it.
-fn adapters(package: &Package, formats: &[Format]) -> Result<Vec<(&'static str, PathBuf)>, String> {
+fn adapters(package: &Package, formats: &[Format]) -> Result<Vec<(&'static str, PathBuf)>, Error> {
     let output = Command::new(cargo::program())
         .args(["metadata", "--format-version", "1"])
         .current_dir(&package.workspace_root)
         .output()
-        .map_err(|error| format!("{}: {error}", errors::METADATA_RUNS))?;
+        .map_err(|error| MetadataError::NotRun(error.into()))?;
     if !output.status.success() {
-        return Err(format!("{}: {}", errors::METADATA_RUNS, output.status));
+        return Err(MetadataError::NotRun(StepError::Status(output.status)).into());
     }
-    let metadata: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|error| format!("{}: {error}", errors::METADATA_READS))?;
+    let metadata: Value = serde_json::from_slice(&output.stdout).map_err(MetadataError::NotJson)?;
     formats
         .iter()
         .map(|&format| {
             let name = adapter(format);
             dependency(&metadata, &package.name, name)
                 .map(|folder| (name, folder))
-                .ok_or_else(|| format!("the package does not depend on the adapter crate a hot reload shell of its formats builds against: {name}"))
+                .ok_or_else(|| BuildError::NoAdapter(name).into())
         })
         .collect()
 }
@@ -242,7 +236,10 @@ mod tests {
             .expect("the test's temporary folder can be written");
         fs::write(&plugin, "\0plugframe_hot_reload\0")
             .expect("the test's temporary folder can be written");
-        assert!(refuse_shell(&shell).is_err());
+        assert!(matches!(
+            refuse_shell(&shell),
+            Err(ValidationError::HotReloadShell(binary)) if binary == shell
+        ));
         assert!(refuse_shell(&plugin).is_ok());
     }
 }

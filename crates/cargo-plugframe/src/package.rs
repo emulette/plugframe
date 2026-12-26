@@ -6,7 +6,7 @@ use std::process::Command;
 use serde_json::Value;
 
 use crate::cargo;
-use crate::errors;
+use crate::errors::{Error, ManifestError, MetadataError};
 
 /// A package whose library is a plugin.
 pub(crate) struct Package {
@@ -66,14 +66,14 @@ impl Kind {
     }
 
     /// The kind the manifest's `kind` names, an effect where it has none; an error for a value that names no kind.
-    fn from_manifest(value: &Value) -> Result<Kind, String> {
+    fn from_manifest(value: &Value) -> Result<Kind, ManifestError> {
         if value.is_null() {
             return Ok(Kind::Effect);
         }
         Kind::ALL
             .into_iter()
             .find(|kind| value.as_str() == Some(kind.name()))
-            .ok_or_else(|| format!("{}: {value}", errors::KIND_UNKNOWN))
+            .ok_or_else(|| ManifestError::Kind(value.clone()))
     }
 
     /// Whether the plugin has an audio input: an effect, with MIDI or without.
@@ -148,37 +148,38 @@ pub(crate) struct Au {
 
 /// The manifest's `[package.metadata.plugframe.aax]` `key`, whose value is `value`: `default` where it has none; an error
 /// for a value other than `true` and `false`.
-fn flag(value: &Value, key: &str, default: bool) -> Result<bool, String> {
+fn flag(value: &Value, key: &'static str, default: bool) -> Result<bool, ManifestError> {
     if value.is_null() {
         return Ok(default);
     }
-    value.as_bool().ok_or_else(|| {
-        format!("[package.metadata.plugframe.aax] {key} is neither true nor false: {value}")
+    value.as_bool().ok_or_else(|| ManifestError::AaxFlag {
+        key,
+        value: value.clone(),
     })
 }
 
 /// The workspace's plugin package named `name`, or its one plugin package.
-pub(crate) fn find(name: Option<&str>) -> Result<Package, String> {
+pub(crate) fn find(name: Option<&str>) -> Result<Package, Error> {
     let output = Command::new(cargo::program())
         .args(["metadata", "--format-version", "1", "--no-deps"])
         .output()
-        .map_err(|error| format!("{}: {error}", errors::METADATA_RUNS))?;
+        .map_err(|error| MetadataError::NotRun(error.into()))?;
     if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        return Err(MetadataError::Workspace(said).into());
     }
-    let metadata: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|error| format!("{}: {error}", errors::METADATA_READS))?;
+    let metadata: Value = serde_json::from_slice(&output.stdout).map_err(MetadataError::NotJson)?;
     read(&metadata, name)
 }
 
 /// The plugin package named `name` in `metadata`, as `cargo metadata` gives it, or its one plugin package.
-fn read(metadata: &Value, name: Option<&str>) -> Result<Package, String> {
+fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
     let text = |value: &Value| value.as_str().map(str::to_owned);
-    let workspace_root = text(&metadata["workspace_root"]).ok_or(errors::METADATA_READS)?;
-    let target_directory = text(&metadata["target_directory"]).ok_or(errors::METADATA_READS)?;
+    let workspace_root = text(&metadata["workspace_root"]).ok_or(MetadataError::OtherFormat)?;
+    let target_directory = text(&metadata["target_directory"]).ok_or(MetadataError::OtherFormat)?;
     let packages = metadata["packages"]
         .as_array()
-        .ok_or(errors::METADATA_READS)?;
+        .ok_or(MetadataError::OtherFormat)?;
     let mut found = Vec::new();
     for package in packages {
         let Some(package_name) = text(&package["name"]) else {
@@ -295,11 +296,10 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, String> {
     }
     let [package] = <[Package; 1]>::try_from(found).map_err(|found| {
         if found.is_empty() {
-            "no plugin package: name one with -p, whose library is a cdylib and whose manifest has [package.metadata.plugframe] with name and bundle-id"
+            ManifestError::NoPlugin
         } else {
-            "the workspace has more than one plugin package: name one with -p"
+            ManifestError::SeveralPlugins
         }
-        .to_owned()
     })?;
     package.check_name()?;
     package.check_codes()?;
@@ -314,7 +314,7 @@ impl Package {
     ///
     /// An error for a version past what AU's and AAX's version numbers hold, a byte for the minor version and for the
     /// patch and two for the major version, which would run into the number beside it.
-    pub(crate) fn glue_version(&self) -> Result<String, String> {
+    pub(crate) fn glue_version(&self) -> Result<String, ManifestError> {
         let core = self.version.split(['-', '+']).next().unwrap_or_default();
         let numbers: Vec<Option<u64>> = core.split('.').map(|number| number.parse().ok()).collect();
         match numbers[..] {
@@ -325,10 +325,7 @@ impl Package {
             {
                 Ok(format!("{major}.{minor}.{patch}"))
             }
-            _ => Err(format!(
-                "the package's version is past what an AU's and an AAX plugin's version holds: a major version up to 65535, and a minor version and a patch up to 255 each: {}",
-                self.version
-            )),
+            _ => Err(ManifestError::Version(self.version.clone())),
         }
     }
 
@@ -336,7 +333,7 @@ impl Package {
     /// join it, so a separator or `..` would put a bundle, and the build's removal of an old one, outside
     /// `target/bundles`. A name Windows keeps for a device, with an extension or not, names the device, and one that
     /// starts with a dot hides the bundle on macOS, where hosts scanning for plugins pass it by.
-    fn check_name(&self) -> Result<(), String> {
+    fn check_name(&self) -> Result<(), ManifestError> {
         let name = &self.bundle_name;
         let stem = name.split('.').next().unwrap_or_default().trim_end();
         let device = ["CON", "PRN", "AUX", "NUL"]
@@ -360,9 +357,7 @@ impl Package {
                     || ['/', '\\', '<', '>', ':', '"', '|', '?', '*'].contains(&character)
             });
         if unfit {
-            return Err(format!(
-                "[package.metadata.plugframe] name is not a file name the bundles can have: give one without / \\ < > : \" | ? * or control characters, not starting with a dot or ending in a dot or a space, and not a name Windows keeps for a device, as CON, NUL or COM1: name = {name:?}"
-            ));
+            return Err(ManifestError::Name(name.clone()));
         }
         Ok(())
     }
@@ -371,7 +366,7 @@ impl Package {
     /// Pro Tools take a code: a longer or shorter one would build into another code, or none; or that has a character
     /// the AAX build's C character literal or the AU's property list would take for another; or the first AAX plugin id,
     /// an insert's, an AudioSuite plugin's or the analysis plugin's, that another has too.
-    fn check_codes(&self) -> Result<(), String> {
+    fn check_codes(&self) -> Result<(), ManifestError> {
         let au = self.au.iter().flat_map(|au| {
             [
                 ("au.subtype".to_owned(), &au.subtype),
@@ -410,16 +405,19 @@ impl Package {
                     .bytes()
                     .all(|byte| byte.is_ascii_graphic() || byte == b' ')
         }) {
-            return Err(format!(
-                "{}: {field} = {code:?}",
-                errors::CODE_NOT_FOUR_CHARACTERS
-            ));
+            return Err(ManifestError::CodeNotFourCharacters {
+                field: field.clone(),
+                code: (*code).clone(),
+            });
         }
         if let Some((field, code)) = codes
             .iter()
             .find(|(_, code)| code.contains(['\'', '\\', '&', '<', '>']))
         {
-            return Err(format!("{}: {field} = {code:?}", errors::CODE_UNQUOTABLE));
+            return Err(ManifestError::CodeUnquotable {
+                field: field.clone(),
+                code: (*code).clone(),
+            });
         }
         let plugins: Vec<&(String, &String)> = codes
             .iter()
@@ -431,10 +429,11 @@ impl Package {
             .collect();
         for (index, (field, code)) in plugins.iter().enumerate() {
             if let Some((other, _)) = plugins[index + 1..].iter().find(|(_, other)| other == code) {
-                return Err(format!(
-                    "{}: {field} and {other} = {code:?}",
-                    errors::PLUGIN_ID_SHARED
-                ));
+                return Err(ManifestError::PluginIdShared {
+                    field: field.clone(),
+                    other: other.clone(),
+                    id: (*code).clone(),
+                });
             }
         }
         Ok(())
@@ -508,7 +507,13 @@ pub(crate) mod tests {
             "COM1",
             "lpt9",
         ] {
-            assert!(read_named(name).is_err(), "{name:?}");
+            assert!(
+                matches!(
+                    read_named(name),
+                    Err(Error::Manifest(ManifestError::Name(refused))) if refused == name
+                ),
+                "{name:?}"
+            );
         }
     }
 
@@ -537,9 +542,10 @@ pub(crate) mod tests {
         assert_eq!(version("1.0.0-beta.1").as_deref(), Ok("1.0.0"));
         assert_eq!(version("2.5.0+build.7").as_deref(), Ok("2.5.0"));
         assert_eq!(version("65535.255.255").as_deref(), Ok("65535.255.255"));
-        assert!(version("1.256.0").is_err(), "a minor version past a byte");
-        assert!(version("1.0.256").is_err());
-        assert!(version("65536.0.0").is_err());
+        // A minor version past a byte, a patch past one, and a major version past two.
+        for past in ["1.256.0", "1.0.256", "65536.0.0"] {
+            assert_eq!(version(past), Err(ManifestError::Version(past.to_owned())));
+        }
     }
 
     fn au(subtype: &str) -> Au {
@@ -593,11 +599,11 @@ pub(crate) mod tests {
         }
         assert_eq!(
             Kind::from_manifest(&Value::from("synth")),
-            Err(format!("{}: \"synth\"", errors::KIND_UNKNOWN))
+            Err(ManifestError::Kind(Value::from("synth")))
         );
         assert_eq!(
             Kind::from_manifest(&Value::from(2)),
-            Err(format!("{}: 2", errors::KIND_UNKNOWN))
+            Err(ManifestError::Kind(Value::from(2)))
         );
     }
 
@@ -607,12 +613,14 @@ pub(crate) mod tests {
             assert_eq!(flag(&Value::Null, "multi-mono", default), Ok(default));
             assert_eq!(flag(&Value::from(true), "multi-mono", default), Ok(true));
             assert_eq!(flag(&Value::from(false), "multi-mono", default), Ok(false));
-            assert!(flag(&Value::from("no"), "multi-mono", default).is_err());
+            assert_eq!(
+                flag(&Value::from("no"), "multi-mono", default),
+                Err(ManifestError::AaxFlag {
+                    key: "multi-mono",
+                    value: Value::from("no"),
+                })
+            );
         }
-    }
-
-    fn refused(package: &Package) -> String {
-        package.check_codes().expect_err("the codes are refused")
     }
 
     #[test]
@@ -627,40 +635,63 @@ pub(crate) mod tests {
     #[test]
     fn a_code_another_build_would_quote_as_another_is_refused() {
         for code in ["Pl'g", "Pl\\g", "P&lg", "<Plg", "Plg>"] {
-            let error = refused(&package(Some(au(code)), None));
-            assert!(error.starts_with(errors::CODE_UNQUOTABLE), "{error}");
-            let error = refused(&package(None, Some(aax(&[(code, "Pl1a")], None))));
-            assert!(error.contains("aax.layouts.\"layout 0\".insert"), "{error}");
+            let unquotable = |field: &str| {
+                Err(ManifestError::CodeUnquotable {
+                    field: field.to_owned(),
+                    code: code.to_owned(),
+                })
+            };
+            assert_eq!(
+                package(Some(au(code)), None).check_codes(),
+                unquotable("au.subtype")
+            );
+            assert_eq!(
+                package(None, Some(aax(&[(code, "Pl1a")], None))).check_codes(),
+                unquotable("aax.layouts.\"layout 0\".insert")
+            );
         }
-        let error = refused(&package(Some(au("Plg")), None));
-        assert!(
-            error.starts_with(errors::CODE_NOT_FOUR_CHARACTERS),
-            "{error}"
+        assert_eq!(
+            package(Some(au("Plg")), None).check_codes(),
+            Err(ManifestError::CodeNotFourCharacters {
+                field: "au.subtype".to_owned(),
+                code: "Plg".to_owned(),
+            })
         );
     }
 
     #[test]
     fn an_aax_plugin_id_another_has_too_is_refused() {
-        for (layouts, analysis, fields) in [
+        for (layouts, analysis, field, other, id) in [
             (
                 &[("Pl1i", "Pl1a"), ("Pl1i", "Pl2a")][..],
                 None,
-                "aax.layouts.\"layout 0\".insert and aax.layouts.\"layout 1\".insert",
+                "aax.layouts.\"layout 0\".insert",
+                "aax.layouts.\"layout 1\".insert",
+                "Pl1i",
             ),
             (
                 &[("Pl1i", "Pl1i")][..],
                 None,
-                "aax.layouts.\"layout 0\".insert and aax.layouts.\"layout 0\".audiosuite",
+                "aax.layouts.\"layout 0\".insert",
+                "aax.layouts.\"layout 0\".audiosuite",
+                "Pl1i",
             ),
             (
                 &[("Pl1i", "Pl1a")][..],
                 Some("Pl1a"),
-                "aax.analysis and aax.layouts.\"layout 0\".audiosuite",
+                "aax.analysis",
+                "aax.layouts.\"layout 0\".audiosuite",
+                "Pl1a",
             ),
         ] {
-            let error = refused(&package(None, Some(aax(layouts, analysis))));
-            assert!(error.starts_with(errors::PLUGIN_ID_SHARED), "{error}");
-            assert!(error.contains(fields), "{error}");
+            assert_eq!(
+                package(None, Some(aax(layouts, analysis))).check_codes(),
+                Err(ManifestError::PluginIdShared {
+                    field: field.to_owned(),
+                    other: other.to_owned(),
+                    id: id.to_owned(),
+                })
+            );
         }
         // The manufacturer's and the product's codes are no plugin's ids.
         assert_eq!(

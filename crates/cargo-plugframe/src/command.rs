@@ -2,14 +2,14 @@
 
 use std::process::Command;
 
-/// Runs `command`; an error naming `failure` unless it runs and succeeds.
-pub(crate) fn run(command: &mut Command, failure: &str) -> Result<(), String> {
-    let status = command
-        .status()
-        .map_err(|error| format!("{failure}: {error}"))?;
+use crate::errors::StepError;
+
+/// Runs `command`; an error unless it runs and succeeds.
+pub(crate) fn run(command: &mut Command) -> Result<(), StepError> {
+    let status = command.status()?;
     if status.success() {
         Ok(())
     } else {
-        Err(format!("{failure}: {status}"))
+        Err(StepError::Status(status))
     }
 }

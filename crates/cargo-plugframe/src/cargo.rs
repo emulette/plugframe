@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use crate::errors;
+use crate::errors::{BuildError, StepError};
 use crate::package::Package;
 
 /// What the build of a VST3 or CLAP bundle sets, which plugframe-glue's build script reads to leave its C ABI out.
@@ -41,7 +41,7 @@ pub(crate) struct Build {
 
 /// Builds the package's library as `build` says, for a VST3 or CLAP bundle: without plugframe-glue's C ABI, which
 /// the bundle takes nothing of, unless for a hot reload shell. Returns the path of its dynamic library.
-pub(crate) fn build_library(package: &Package, build: &Build) -> Result<PathBuf, String> {
+pub(crate) fn build_library(package: &Package, build: &Build) -> Result<PathBuf, BuildError> {
     built(
         package,
         build,
@@ -51,7 +51,10 @@ pub(crate) fn build_library(package: &Package, build: &Build) -> Result<PathBuf,
 }
 
 /// Builds the package's library as `build` says; returns the path of its static library, which the C++ glue links.
-pub(crate) fn build_static_library(package: &Package, build: &Build) -> Result<PathBuf, String> {
+pub(crate) fn build_static_library(
+    package: &Package,
+    build: &Build,
+) -> Result<PathBuf, BuildError> {
     #[cfg(unix)]
     let name = format!("lib{}.a", package.library);
     #[cfg(windows)]
@@ -65,7 +68,12 @@ pub(crate) fn build_static_library(package: &Package, build: &Build) -> Result<P
 /// development build those its code names, as a panic's location, its debug information left for a debugger to find
 /// the sources by; for a hot reload shell, which is never given out, as `cargo build` writes them. Cargo's diagnostics
 /// go to the terminal as they come.
-fn built(package: &Package, build: &Build, name: &str, bundle: bool) -> Result<PathBuf, String> {
+fn built(
+    package: &Package,
+    build: &Build,
+    name: &str,
+    bundle: bool,
+) -> Result<PathBuf, BuildError> {
     let mut command = Command::new(program());
     if bundle {
         command.env(BUNDLE, "1");
@@ -102,7 +110,7 @@ pub(crate) fn build_shell(
     manifest: &Path,
     target_directory: &Path,
     library: &str,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, BuildError> {
     let mut command = Command::new(program());
     command.env_remove(BUNDLE);
     command
@@ -120,13 +128,13 @@ pub(crate) fn build_shell(
 
 /// Runs the build `command`, which writes cargo's messages as JSON, its diagnostics going to the terminal as they
 /// come; returns the file named `name` cargo says it built of the target `target`.
-fn artifact(command: &mut Command, target: &str, name: &str) -> Result<PathBuf, String> {
+fn artifact(command: &mut Command, target: &str, name: &str) -> Result<PathBuf, BuildError> {
     command.stderr(Stdio::inherit());
     let output = command
         .output()
-        .map_err(|error| format!("{}: {error}", errors::CARGO_FAILED))?;
+        .map_err(|error| BuildError::Cargo(error.into()))?;
     if !output.status.success() {
-        return Err(format!("{}: {}", errors::CARGO_FAILED, output.status));
+        return Err(BuildError::Cargo(StepError::Status(output.status)));
     }
     String::from_utf8_lossy(&output.stdout)
         .lines()
@@ -138,7 +146,7 @@ fn artifact(command: &mut Command, target: &str, name: &str) -> Result<PathBuf, 
         .flatten()
         .filter_map(|file| file.as_str().map(PathBuf::from))
         .find(|file| file.file_name().is_some_and(|file_name| file_name == name))
-        .ok_or_else(|| format!("cargo built the package without the library its crate types name: make it a cdylib and a staticlib: {name}"))
+        .ok_or_else(|| BuildError::NoLibrary(name.to_owned()))
 }
 
 /// Gives the build `command` the flags that write the paths of the sources as `built` says.

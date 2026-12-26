@@ -13,7 +13,7 @@ use std::process::Command;
 use serde_json::Value;
 
 use crate::cargo;
-use crate::errors;
+use crate::errors::{BuildError, Error, MetadataError};
 use crate::package::Package;
 
 const GLUE_PACKAGE: &str = "plugframe-glue";
@@ -28,7 +28,7 @@ const CACHED_SOURCE: &str = "CMAKE_HOME_DIRECTORY:INTERNAL=";
 /// longer there; a folder configured from `source` is kept, so that only what changed is built again. The two are
 /// compared as the file system resolves them, since CMake writes its own spelling of a path (`C:/` on Windows, without
 /// macOS's `/private`).
-pub(crate) fn clear_stale_build(build: &Path, source: &Path) -> Result<(), String> {
+pub(crate) fn clear_stale_build(build: &Path, source: &Path) -> Result<(), BuildError> {
     let Ok(cache) = fs::read_to_string(build.join(CMAKE_CACHE)) else {
         return Ok(());
     };
@@ -39,13 +39,12 @@ pub(crate) fn clear_stale_build(build: &Path, source: &Path) -> Result<(), Strin
     if configured.is_some() && configured == fs::canonicalize(source).ok() {
         return Ok(());
     }
-    fs::remove_dir_all(build)
-        .map_err(|error| format!("the CMake build folder, configured from another plugframe-glue, could not be removed: {error}"))
+    fs::remove_dir_all(build).map_err(BuildError::StaleBuildNotRemoved)
 }
 
 /// The folder of the plugframe-glue the package depends on, as `cargo metadata` resolves it with the features `build`
 /// gives, which may bring the glue in, and with the lockfile as it is when `build` asks for that.
-pub(crate) fn folder(package: &Package, build: &cargo::Build) -> Result<PathBuf, String> {
+pub(crate) fn folder(package: &Package, build: &cargo::Build) -> Result<PathBuf, Error> {
     let mut command = Command::new(cargo::program());
     command
         .args(["metadata", "--format-version", "1"])
@@ -58,19 +57,16 @@ pub(crate) fn folder(package: &Package, build: &cargo::Build) -> Result<PathBuf,
     }
     let output = command
         .output()
-        .map_err(|error| format!("{}: {error}", errors::METADATA_RUNS))?;
+        .map_err(|error| MetadataError::NotRun(error.into()))?;
     if !output.status.success() {
-        return Err(format!(
-            "cargo metadata failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        return Err(MetadataError::Dependencies(said).into());
     }
-    let metadata: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|error| format!("{}: {error}", errors::METADATA_READS))?;
+    let metadata: Value = serde_json::from_slice(&output.stdout).map_err(MetadataError::NotJson)?;
     glue_manifest(&metadata, &package.name)
         .and_then(|manifest| Path::new(manifest).parent())
         .map(Path::to_path_buf)
-        .ok_or_else(|| errors::GLUE_NOT_FOUND.to_owned())
+        .ok_or_else(|| BuildError::NoGlue.into())
 }
 
 /// `features`, as `--features` takes them for the package `name` alone, as `cargo metadata` takes them from the workspace
@@ -137,7 +133,7 @@ fn glue_manifest<'a>(metadata: &'a Value, name: &str) -> Option<&'a str> {
 pub(crate) fn reload_library(
     library: &Path,
     build: &crate::cargo::Build,
-) -> Result<String, String> {
+) -> Result<String, BuildError> {
     if !build.hot_reload {
         return Ok(String::new());
     }
@@ -148,10 +144,7 @@ pub(crate) fn reload_library(
     #[cfg(target_os = "linux")]
     let dynamic = library.with_extension("so");
     if !dynamic.exists() {
-        return Err(format!(
-            "cargo built the package without the dynamic library a hot reload shell loads: make it a cdylib besides: {}",
-            dynamic.display()
-        ));
+        return Err(BuildError::NoDynamicLibrary(dynamic));
     }
     Ok(dynamic.to_string_lossy().into_owned())
 }
@@ -288,9 +281,11 @@ mod tests {
             features: features.map(str::to_owned),
             ..cargo::Build::default()
         };
-        assert_eq!(
-            folder(&package, &build(None)),
-            Err(errors::GLUE_NOT_FOUND.to_owned()),
+        assert!(
+            matches!(
+                folder(&package, &build(None)),
+                Err(Error::Build(BuildError::NoGlue))
+            ),
             "the package depends on no glue without the feature"
         );
         let found = folder(&package, &build(Some("au")));

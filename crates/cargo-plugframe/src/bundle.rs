@@ -12,7 +12,7 @@ use std::process::Command;
 
 #[cfg(target_os = "macos")]
 use crate::command;
-use crate::errors;
+use crate::errors::{BuildError, ManifestError};
 use crate::package::Package;
 
 /// A plugin format the library is bundled as.
@@ -23,7 +23,7 @@ pub(crate) enum Format {
 }
 
 /// The formats the manifest's `formats` names; both when it names none.
-pub(crate) fn formats(package: &Package) -> Result<Vec<Format>, String> {
+pub(crate) fn formats(package: &Package) -> Result<Vec<Format>, ManifestError> {
     let Some(names) = &package.formats else {
         return Ok(vec![Format::Vst3, Format::Clap]);
     };
@@ -32,23 +32,21 @@ pub(crate) fn formats(package: &Package) -> Result<Vec<Format>, String> {
         .map(|name| match name.as_str() {
             "vst3" => Ok(Format::Vst3),
             "clap" => Ok(Format::Clap),
-            _ => Err(format!("[package.metadata.plugframe] formats names a format other than vst3 and clap: {name:?}")),
+            _ => Err(ManifestError::Format(name.clone())),
         })
         .collect()
 }
 
 /// Copies the files the manifest's `resources` names into `folder`, a bundle's resources.
-pub(crate) fn copy_resources(package: &Package, folder: &Path) -> Result<(), String> {
+pub(crate) fn copy_resources(package: &Package, folder: &Path) -> Result<(), BuildError> {
     for resource in &package.resources {
         let copied = fs::create_dir_all(folder).and_then(|()| {
             let name = resource.file_name().unwrap_or(resource.as_os_str());
             fs::copy(resource, folder.join(name)).map(drop)
         });
-        copied.map_err(|error| {
-            format!(
-                "a file [package.metadata.plugframe] resources names could not be copied into the bundle: {}: {error}",
-                resource.display()
-            )
+        copied.map_err(|error| BuildError::ResourceNotCopied {
+            resource: resource.clone(),
+            error,
         })?;
     }
     Ok(())
@@ -73,15 +71,12 @@ pub(crate) fn path(package: &Package, format: Format) -> PathBuf {
 }
 
 /// Wraps `library` as the package's bundle of `format`, replacing the one built before.
-pub(crate) fn write(package: &Package, format: Format, library: &Path) -> Result<(), String> {
+pub(crate) fn write(package: &Package, format: Format, library: &Path) -> Result<(), BuildError> {
     let bundle = path(package, format);
     let written = |result: std::io::Result<()>| {
-        result.map_err(|error| {
-            format!(
-                "{}: {}: {error}",
-                errors::BUNDLE_NOT_WRITTEN,
-                bundle.display()
-            )
+        result.map_err(|error| BuildError::BundleNotWritten {
+            bundle: bundle.clone(),
+            error,
         })
     };
     if bundle.is_dir() {
@@ -211,43 +206,40 @@ pub(crate) fn binary(package: &Package, bundle: &Path) -> PathBuf {
 /// Names the dynamic library `binary` `name`, in place of the path rustc linked it at, which a host has no use for:
 /// before the bundle is signed, which renaming after undoes.
 #[cfg(target_os = "macos")]
-fn name_library(binary: &Path, name: &str) -> Result<(), String> {
+fn name_library(binary: &Path, name: &str) -> Result<(), BuildError> {
     command::run(
         Command::new("install_name_tool")
             .arg("-id")
             .arg(name)
             .arg(binary),
-        "install_name_tool did not name the bundle's dynamic library",
     )
+    .map_err(BuildError::LibraryNotNamed)
 }
 
 /// Takes the local symbols out of `binary`, which CMake linked of the package's static library and the C++ glue and
 /// cargo's `strip` does not reach, in a release build: a development build keeps them, and the debug map with them,
 /// for a debugger. Before the bundle is signed, which stripping after undoes.
 #[cfg(target_os = "macos")]
-pub(crate) fn strip_locals(binary: &Path, build: &crate::cargo::Build) -> Result<(), String> {
+pub(crate) fn strip_locals(binary: &Path, build: &crate::cargo::Build) -> Result<(), BuildError> {
     if !build.release {
         return Ok(());
     }
-    command::run(
-        Command::new("strip").arg("-x").arg(binary),
-        "strip did not take the local symbols out of the bundle's binary",
-    )
+    command::run(Command::new("strip").arg("-x").arg(binary)).map_err(BuildError::NotStripped)
 }
 
 /// Signs the bundle ad hoc, as macOS loads only signed code on Apple Silicon.
 #[cfg(target_os = "macos")]
-pub(crate) fn sign(bundle: &Path) -> Result<(), String> {
+pub(crate) fn sign(bundle: &Path) -> Result<(), BuildError> {
     command::run(
         Command::new("codesign")
             .args(["--force", "--sign", "-"])
             .arg(bundle),
-        "codesign did not sign the bundle",
     )
+    .map_err(BuildError::NotSigned)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn sign(_bundle: &Path) -> Result<(), String> {
+fn sign(_bundle: &Path) -> Result<(), BuildError> {
     Ok(())
 }
 

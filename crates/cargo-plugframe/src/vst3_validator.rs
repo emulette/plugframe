@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::command;
-use crate::errors;
+use crate::errors::ValidationError;
 use crate::package::Package;
 
 const SDK_REPOSITORY: &str = "https://github.com/steinbergmedia/vst3sdk.git";
@@ -35,16 +35,13 @@ const PLATFORM: &[&str] = &[];
 const PLATFORM: &[&str] = &["-DCMAKE_BUILD_TYPE=Release"];
 
 /// Runs the validator on `bundle`; an error unless every test passes.
-pub(crate) fn validate(package: &Package, bundle: &Path) -> Result<(), String> {
+pub(crate) fn validate(package: &Package, bundle: &Path) -> Result<(), ValidationError> {
     let validator = build(package)?;
-    command::run(
-        Command::new(validator).arg(bundle),
-        "the VST3 bundle failed the VST3 validator",
-    )
+    command::run(Command::new(validator).arg(bundle)).map_err(ValidationError::Vst3Validator)
 }
 
 /// The validator, built if it is not yet.
-fn build(package: &Package) -> Result<PathBuf, String> {
+fn build(package: &Package) -> Result<PathBuf, ValidationError> {
     let sdk = package.target_directory.join("vst3sdk").join(SDK_COMMIT);
     let validator = sdk
         .join("build/bin/Release")
@@ -56,31 +53,26 @@ fn build(package: &Package) -> Result<PathBuf, String> {
     if !checked_out(&source) {
         // A checkout stopped part-way, as by a failed fetch, starts over.
         if source.exists() {
-            fs::remove_dir_all(&source)
-                .map_err(|error| format!("the VST3 SDK's unfinished checkout in the target folder could not be removed: {error}"))?;
+            fs::remove_dir_all(&source).map_err(ValidationError::CheckoutNotRemoved)?;
         }
-        command::run(
-            Command::new("git").args(["init", "--quiet"]).arg(&source),
-            errors::COMMAND_FAILED,
-        )?;
+        command::run(Command::new("git").args(["init", "--quiet"]).arg(&source))
+            .map_err(ValidationError::ValidatorNotBuilt)?;
         // The SDK's submodules are named relative to its own remote, so the remote is the repository's origin.
         for arguments in [
             &["remote", "add", "origin", SDK_REPOSITORY][..],
             &["fetch", "--quiet", "--depth", "1", "origin", SDK_COMMIT],
             &["checkout", "--quiet", "FETCH_HEAD"],
         ] {
-            command::run(
-                Command::new("git").current_dir(&source).args(arguments),
-                errors::COMMAND_FAILED,
-            )?;
+            command::run(Command::new("git").current_dir(&source).args(arguments))
+                .map_err(ValidationError::ValidatorNotBuilt)?;
         }
         command::run(
             Command::new("git")
                 .current_dir(&source)
                 .args(["submodule", "update", "--init", "--depth", "1"])
                 .args(SDK_PARTS),
-            errors::COMMAND_FAILED,
-        )?;
+        )
+        .map_err(ValidationError::ValidatorNotBuilt)?;
     }
     command::run(
         Command::new("cmake")
@@ -95,15 +87,15 @@ fn build(package: &Package) -> Result<PathBuf, String> {
                 "-DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF",
                 "-DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=OFF",
             ]),
-        errors::COMMAND_FAILED,
-    )?;
+    )
+    .map_err(ValidationError::ValidatorNotBuilt)?;
     command::run(
         Command::new("cmake")
             .arg("--build")
             .arg(sdk.join("build"))
             .args(["--config", "Release", "--target", "validator"]),
-        errors::COMMAND_FAILED,
-    )?;
+    )
+    .map_err(ValidationError::ValidatorNotBuilt)?;
     Ok(validator)
 }
 

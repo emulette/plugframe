@@ -20,7 +20,7 @@ use std::time::Duration;
 use crate::bundle;
 use crate::cargo;
 use crate::command;
-use crate::errors;
+use crate::errors::{AuError, BuildError, Error, ManifestError};
 use crate::glue;
 use crate::package::{Au, Kind, Package};
 use crate::pluginval;
@@ -39,15 +39,12 @@ const VALIDATION_MANUFACTURER: &str = "PfVd";
 const VALIDATION_NAME: &str = " (validation)";
 const VALIDATION_ID: &str = ".validation";
 
-fn au(package: &Package) -> Result<&Au, String> {
-    package
-        .au
-        .as_ref()
-        .ok_or_else(|| "the package's [package.metadata.plugframe.au] names no subtype, manufacturer and vendor".to_owned())
+fn au(package: &Package) -> Result<&Au, ManifestError> {
+    package.au.as_ref().ok_or(ManifestError::NoAu)
 }
 
 /// Builds the static library and the bundle, and signs it.
-pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), String> {
+pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Error> {
     let au = au(package)?;
     // Before the build, which a version CMake does not take would fail after.
     let version = package.glue_version()?;
@@ -61,8 +58,7 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Strin
     let bundles = package.target_directory.join("bundles");
     let bundle = path(package);
     if bundle.exists() {
-        fs::remove_dir_all(&bundle)
-            .map_err(|error| format!("{}: {error}", errors::BUNDLE_NOT_WRITTEN))?;
+        fs::remove_dir_all(&bundle).map_err(BuildError::OldBundleNotRemoved)?;
     }
     let source = glue.join("cpp/au");
     glue::clear_stale_build(&cmake_build, &source)?;
@@ -94,18 +90,19 @@ pub(crate) fn build(package: &Package, build: &cargo::Build) -> Result<(), Strin
             .arg(define("PF_BUNDLE_DIRECTORY", &bundles.to_string_lossy()))
             .arg(define("CMAKE_OSX_ARCHITECTURES", ARCHITECTURES))
             .arg(define("CMAKE_BUILD_TYPE", "Release")),
-        errors::AU_NOT_BUILT,
-    )?;
+    )
+    .map_err(AuError::CMake)?;
     command::run(
         Command::new("cmake")
             .arg("--build")
             .arg(&cmake_build)
             .args(["--config", "Release", "--parallel"]),
-        errors::AU_NOT_BUILT,
-    )?;
+    )
+    .map_err(AuError::CMake)?;
     bundle::strip_locals(&bundle::binary(package, &bundle), build)?;
     bundle::copy_resources(package, &bundle.join("Contents").join("Resources"))?;
-    bundle::sign(&bundle)
+    bundle::sign(&bundle)?;
+    Ok(())
 }
 
 /// Where the bundle is built.
@@ -137,26 +134,27 @@ fn codes(au: &Au, kind: Kind) -> [&str; 3] {
 
 /// Installs a copy of the bundle for validating in the user's AU folder, runs `auval` and pluginval on it and removes
 /// it again; an error unless both pass.
-pub(crate) fn validate(package: &Package) -> Result<(), String> {
+pub(crate) fn validate(package: &Package) -> Result<(), Error> {
     let au = au(package)?;
     let bundle = path(package);
     if !bundle.exists() {
-        return Err(errors::AU_BUNDLE_NOT_BUILT.to_owned());
+        return Err(AuError::NotBuilt.into());
     }
     crate::hot_reload::refuse_shell(&bundle::binary(package, &bundle))?;
     let installed = install(package, &bundle)?;
     // pluginval reads the copy's codes and loads the AU the registry has of them, which is the copy.
-    let result =
-        run_auval(au, package.kind).and_then(|()| pluginval::validate(package, &installed));
-    let removed = fs::remove_dir_all(&installed)
-        .map_err(|error| format!("{}: {error}", errors::AU_NOT_INSTALLED));
+    let result = run_auval(au, package.kind)
+        .map_err(Error::from)
+        .and_then(|()| pluginval::validate(package, &installed).map_err(Error::from));
+    let removed =
+        fs::remove_dir_all(&installed).map_err(|error| AuError::NotInstalled(error.into()).into());
     result.and(removed)
 }
 
 /// Installs a copy of `bundle` with the validation codes in the user's AU folder, in place of one an earlier
 /// validation left; where it is.
-fn install(package: &Package, bundle: &Path) -> Result<PathBuf, String> {
-    let home = std::env::var_os("HOME").ok_or(errors::AU_NOT_INSTALLED)?;
+fn install(package: &Package, bundle: &Path) -> Result<PathBuf, Error> {
+    let home = std::env::var_os("HOME").ok_or(AuError::NoHome)?;
     let components = PathBuf::from(home).join(USER_COMPONENTS);
     let installed = components.join(format!(
         "{}{VALIDATION_NAME}.component",
@@ -169,38 +167,38 @@ fn install(package: &Package, bundle: &Path) -> Result<PathBuf, String> {
 /// Copies `bundle` to `installed`, in place of a copy there, with the validation's codes and `bundle_id` with the
 /// validation's suffix, signed. A copy that fails is removed: one left with the release's codes, as before it is
 /// recoded, is a unit hosts would find in place of the release.
-fn copy_validated(bundle: &Path, installed: &Path, bundle_id: &str) -> Result<(), String> {
-    let installing = |result: std::io::Result<()>| {
-        result.map_err(|error| format!("{}: {error}", errors::AU_NOT_INSTALLED))
-    };
+fn copy_validated(bundle: &Path, installed: &Path, bundle_id: &str) -> Result<(), Error> {
+    let installing =
+        |result: std::io::Result<()>| result.map_err(|error| AuError::NotInstalled(error.into()));
     if installed.exists() {
         installing(fs::remove_dir_all(installed))?;
     }
     if let Some(components) = installed.parent() {
         installing(fs::create_dir_all(components))?;
     }
-    let copied = command::run(
-        Command::new("ditto").arg(bundle).arg(installed),
-        errors::AU_NOT_INSTALLED,
-    )
-    .and_then(|()| recode(installed, bundle_id))
-    .and_then(|()| bundle::sign(installed));
+    let copied = command::run(Command::new("ditto").arg(bundle).arg(installed))
+        .map_err(AuError::NotInstalled)
+        .and_then(|()| recode(installed, bundle_id))
+        .map_err(Error::from)
+        .and_then(|()| bundle::sign(installed).map_err(Error::from));
     let Err(error) = copied else {
         return Ok(());
     };
     match fs::remove_dir_all(installed) {
         Ok(()) => Err(error),
         Err(removal) if removal.kind() == std::io::ErrorKind::NotFound => Err(error),
-        Err(removal) => Err(format!(
-            "{error}; the copy validated could not be removed, and hosts may find it in place of the release: remove it: {}: {removal}",
-            installed.display()
-        )),
+        Err(removal) => Err(AuError::CopyLeft {
+            error: Box::new(error),
+            copy: installed.to_path_buf(),
+            removal,
+        }
+        .into()),
     }
 }
 
 /// Gives the unit `bundle` declares the validation manufacturer, and the bundle the identifier `bundle_id` with the
 /// validation's suffix, so that no installed bundle declares the same.
-fn recode(bundle: &Path, bundle_id: &str) -> Result<(), String> {
+fn recode(bundle: &Path, bundle_id: &str) -> Result<(), AuError> {
     let plist = bundle.join("Contents/Info.plist");
     command::run(
         Command::new("plutil")
@@ -211,19 +209,19 @@ fn recode(bundle: &Path, bundle_id: &str) -> Result<(), String> {
                 VALIDATION_MANUFACTURER,
             ])
             .arg(&plist),
-        errors::AU_NOT_RECODED,
-    )?;
+    )
+    .map_err(AuError::NotRecoded)?;
     command::run(
         Command::new("plutil")
             .args(["-replace", "CFBundleIdentifier", "-string"])
             .arg(format!("{bundle_id}{VALIDATION_ID}"))
             .arg(&plist),
-        errors::AU_NOT_RECODED,
     )
+    .map_err(AuError::NotRecoded)
 }
 
 /// Runs `auval` on the copy validated once the registry has it, and prints what it says.
-fn run_auval(au: &Au, kind: Kind) -> Result<(), String> {
+fn run_auval(au: &Au, kind: Kind) -> Result<(), AuError> {
     let unit = codes(au, kind);
     // The registry takes a moment to see the bundle installed; until then auval does not find the unit.
     for _ in 1..REGISTRY_ATTEMPTS {
@@ -231,7 +229,7 @@ fn run_auval(au: &Au, kind: Kind) -> Result<(), String> {
             .arg("-v")
             .args(unit)
             .output()
-            .map_err(|error| format!("{}: {error}", errors::AUVAL_FAILED))?;
+            .map_err(|error| AuError::AuvalNotRun(error.into()))?;
         if !String::from_utf8_lossy(&output.stdout).contains(NOT_REGISTERED) {
             #[expect(
                 clippy::disallowed_methods,
@@ -239,11 +237,11 @@ fn run_auval(au: &Au, kind: Kind) -> Result<(), String> {
             )]
             std::io::stdout()
                 .write_all(&output.stdout)
-                .map_err(|error| error.to_string())?;
+                .map_err(AuError::NotPrinted)?;
             return if output.status.success() {
                 Ok(())
             } else {
-                Err(errors::AUVAL_FAILED.to_owned())
+                Err(AuError::Auval)
             };
         }
         #[expect(
@@ -252,10 +250,7 @@ fn run_auval(au: &Au, kind: Kind) -> Result<(), String> {
         )]
         thread::sleep(REGISTRY_WAIT);
     }
-    command::run(
-        Command::new("auval").arg("-v").args(unit),
-        errors::AUVAL_FAILED,
-    )
+    command::run(Command::new("auval").arg("-v").args(unit)).map_err(AuError::AuvalNotRun)
 }
 
 #[cfg(test)]
@@ -332,7 +327,10 @@ mod tests {
         let installed = folder
             .path()
             .join("Components/Probe (validation).component");
-        assert!(copy_validated(&bundle, &installed, "org.plugframe.probe").is_err());
+        assert!(matches!(
+            copy_validated(&bundle, &installed, "org.plugframe.probe"),
+            Err(Error::Au(AuError::NotRecoded(_)))
+        ));
         assert!(!installed.exists());
     }
 

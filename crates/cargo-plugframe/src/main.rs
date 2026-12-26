@@ -24,6 +24,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use bundle::Format;
+use errors::{Error, ValidationError};
+
+const USAGE: &str = "usage: cargo plugframe <bundle | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload], or cargo plugframe <validate | validate-au> [-p <package>]";
 
 /// What the arguments ask for.
 struct Arguments {
@@ -48,14 +51,14 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), String> {
+fn run() -> Result<(), Error> {
     let Some(arguments) = parse(env::args().skip(1).collect())? else {
         // A failure to write the usage leaves nothing else to report it.
         #[expect(
             clippy::disallowed_methods,
             reason = "the usage is the command's output"
         )]
-        let _ = writeln!(io::stdout(), "{}", errors::USAGE);
+        let _ = writeln!(io::stdout(), "{USAGE}");
         return Ok(());
     };
     let package = package::find(arguments.package.as_deref())?;
@@ -79,7 +82,7 @@ fn run() -> Result<(), String> {
             for format in bundle::formats(&package)? {
                 let path = bundle::path(&package, format);
                 if !path.exists() {
-                    return Err(errors::BUNDLE_NOT_BUILT.to_owned());
+                    return Err(ValidationError::BundleNotBuilt.into());
                 }
                 hot_reload::refuse_shell(&bundle::binary_file(&package, format))?;
                 match format {
@@ -91,7 +94,7 @@ fn run() -> Result<(), String> {
                 }
             }
         }
-        _ => return Err(errors::USAGE.to_owned()),
+        _ => return Err(Error::Arguments),
     }
     Ok(())
 }
@@ -108,17 +111,17 @@ const VALIDATIONS: [&str; 2] = ["validate", "validate-au"];
 /// `--help` or `-h`, which asks for the usage. A command not known, any argument not known, `--aax-sdk` for a command
 /// other than `aax`, or a build's flag for a command that builds nothing, is refused, not ignored: `--relase` would
 /// build for debug. The command is checked before the package is looked for, so that its error is the usage.
-fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, String> {
+fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, Error> {
     let mut rest = arguments.into_iter().peekable();
     if rest.peek().is_some_and(|first| first == "plugframe") {
         rest.next();
     }
-    let command = rest.next().ok_or(errors::USAGE)?;
+    let command = rest.next().ok_or(Error::Arguments)?;
     if command == "--help" || command == "-h" {
         return Ok(None);
     }
     if !COMMANDS.contains(&command.as_str()) {
-        return Err(errors::USAGE.to_owned());
+        return Err(Error::Arguments);
     }
     let mut parsed = Arguments {
         command,
@@ -131,10 +134,14 @@ fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, String> {
             "--release" => parsed.build.release = true,
             "--locked" => parsed.build.locked = true,
             "--hot-reload" => parsed.build.hot_reload = true,
-            "-F" | "--features" => parsed.build.features = Some(rest.next().ok_or(errors::USAGE)?),
-            "-p" | "--package" => parsed.package = Some(rest.next().ok_or(errors::USAGE)?),
-            "--aax-sdk" => parsed.aax_sdk = Some(PathBuf::from(rest.next().ok_or(errors::USAGE)?)),
-            _ => return Err(errors::USAGE.to_owned()),
+            "-F" | "--features" => {
+                parsed.build.features = Some(rest.next().ok_or(Error::Arguments)?)
+            }
+            "-p" | "--package" => parsed.package = Some(rest.next().ok_or(Error::Arguments)?),
+            "--aax-sdk" => {
+                parsed.aax_sdk = Some(PathBuf::from(rest.next().ok_or(Error::Arguments)?))
+            }
+            _ => return Err(Error::Arguments),
         }
     }
     let builds = !VALIDATIONS.contains(&parsed.command.as_str());
@@ -143,10 +150,10 @@ fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, String> {
         || (!builds
             && (build.release || build.locked || build.features.is_some() || build.hot_reload))
     {
-        return Err(errors::USAGE.to_owned());
+        return Err(Error::Arguments);
     }
     if build.hot_reload && cfg!(target_os = "linux") {
-        return Err(errors::HOT_RELOAD_ON_LINUX.to_owned());
+        return Err(Error::HotReloadOnLinux);
     }
     Ok(Some(parsed))
 }
@@ -155,7 +162,7 @@ fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, String> {
 mod tests {
     use super::*;
 
-    fn parsed(arguments: &[&str]) -> Result<Option<Arguments>, String> {
+    fn parsed(arguments: &[&str]) -> Result<Option<Arguments>, Error> {
         parse(
             arguments
                 .iter()
@@ -169,10 +176,10 @@ mod tests {
     {
         assert!(matches!(parsed(&["plugframe", "--help"]), Ok(None)));
         assert!(matches!(parsed(&["-h"]), Ok(None)));
-        assert_eq!(
-            parsed(&["plugframe", "bundel"]).err(),
-            Some(errors::USAGE.to_owned())
-        );
+        assert!(matches!(
+            parsed(&["plugframe", "bundel"]),
+            Err(Error::Arguments)
+        ));
     }
 
     #[test]
@@ -185,9 +192,8 @@ mod tests {
             &["-F", "x"],
         ] {
             let arguments: Vec<&str> = ["validate"].iter().chain(flags).copied().collect();
-            assert_eq!(
-                parsed(&arguments).err(),
-                Some(errors::USAGE.to_owned()),
+            assert!(
+                matches!(parsed(&arguments), Err(Error::Arguments)),
                 "{flags:?}"
             );
         }
@@ -203,18 +209,18 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_refuses_a_hot_reload_shell() {
-        assert_eq!(
-            parsed(&["bundle", "--hot-reload"]).err(),
-            Some(errors::HOT_RELOAD_ON_LINUX.to_owned())
-        );
+        assert!(matches!(
+            parsed(&["bundle", "--hot-reload"]),
+            Err(Error::HotReloadOnLinux)
+        ));
     }
 
     #[test]
     fn only_aax_takes_the_sdk_s_folder() {
         assert!(matches!(parsed(&["aax", "--aax-sdk", "sdk"]), Ok(Some(_))));
-        assert_eq!(
-            parsed(&["bundle", "--aax-sdk", "sdk"]).err(),
-            Some(errors::USAGE.to_owned())
-        );
+        assert!(matches!(
+            parsed(&["bundle", "--aax-sdk", "sdk"]),
+            Err(Error::Arguments)
+        ));
     }
 }

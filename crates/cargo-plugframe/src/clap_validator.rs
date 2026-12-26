@@ -11,7 +11,7 @@ use std::process::Command;
 
 use crate::cargo;
 use crate::command;
-use crate::errors;
+use crate::errors::ValidationError;
 use crate::package::Package;
 
 const REPOSITORY: &str = "https://github.com/free-audio/clap-validator.git";
@@ -19,16 +19,14 @@ const REPOSITORY: &str = "https://github.com/free-audio/clap-validator.git";
 const COMMIT: &str = "e11b52b57d44f6304108fd0bfa269ea4a804d7c2";
 
 /// Runs the validator on `bundle`; an error unless every test passes or is skipped.
-pub(crate) fn validate(package: &Package, bundle: &Path) -> Result<(), String> {
+pub(crate) fn validate(package: &Package, bundle: &Path) -> Result<(), ValidationError> {
     let validator = build(package)?;
-    command::run(
-        Command::new(validator).arg("validate").arg(bundle),
-        "the CLAP bundle failed clap-validator",
-    )
+    command::run(Command::new(validator).arg("validate").arg(bundle))
+        .map_err(ValidationError::ClapValidator)
 }
 
 /// The validator, built if it is not yet.
-fn build(package: &Package) -> Result<PathBuf, String> {
+fn build(package: &Package) -> Result<PathBuf, ValidationError> {
     let folder = package.target_directory.join("clap-validator").join(COMMIT);
     let target = folder.join("build");
     let validator = target
@@ -39,22 +37,20 @@ fn build(package: &Package) -> Result<PathBuf, String> {
     }
     let source = folder.join("src");
     if !source.join("Cargo.toml").exists() {
-        command::run(
-            Command::new("git").args(["init", "--quiet"]).arg(&source),
-            errors::COMMAND_FAILED,
-        )?;
+        command::run(Command::new("git").args(["init", "--quiet"]).arg(&source))
+            .map_err(ValidationError::ValidatorNotBuilt)?;
         command::run(
             Command::new("git")
                 .current_dir(&source)
                 .args(["fetch", "--quiet", "--depth", "1", REPOSITORY, COMMIT]),
-            errors::COMMAND_FAILED,
-        )?;
-        command::run(
-            Command::new("git")
-                .current_dir(&source)
-                .args(["checkout", "--quiet", "FETCH_HEAD"]),
-            errors::COMMAND_FAILED,
-        )?;
+        )
+        .map_err(ValidationError::ValidatorNotBuilt)?;
+        command::run(Command::new("git").current_dir(&source).args([
+            "checkout",
+            "--quiet",
+            "FETCH_HEAD",
+        ]))
+        .map_err(ValidationError::ValidatorNotBuilt)?;
     }
     command::run(
         Command::new(cargo::program())
@@ -70,7 +66,7 @@ fn build(package: &Package) -> Result<PathBuf, String> {
             .arg("--target-dir")
             .arg(&target)
             .current_dir(&source),
-        errors::COMMAND_FAILED,
-    )?;
+    )
+    .map_err(ValidationError::ValidatorNotBuilt)?;
     Ok(validator)
 }

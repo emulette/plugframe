@@ -1,54 +1,676 @@
-//! The error messages cargo-plugframe ends with, and the usage.
+//! The errors cargo-plugframe ends with: `Error`, of an error type for each part of the work.
 
-pub(crate) const USAGE: &str = "usage: cargo plugframe <bundle | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload], or cargo plugframe <validate | validate-au> [-p <package>]";
-pub(crate) const AAX_ON_LINUX: &str =
-    "AAX plugins are built on macOS and Windows, where Pro Tools runs";
-pub(crate) const HOT_RELOAD_ON_LINUX: &str =
-    "hot reload shells are built on macOS and Windows: build the bundle without --hot-reload";
-pub(crate) const METADATA_RUNS: &str = "cargo metadata runs";
-pub(crate) const METADATA_READS: &str = "cargo metadata gives JSON of its format version 1";
-pub(crate) const KIND_UNKNOWN: &str = "[package.metadata.plugframe] kind is none of effect, midi-controlled-effect, instrument and midi-effect";
-pub(crate) const CARGO_FAILED: &str = "cargo build failed";
-pub(crate) const CODE_NOT_FOUR_CHARACTERS: &str =
-    "a code in [package.metadata.plugframe] is not four ASCII characters";
-pub(crate) const CODE_UNQUOTABLE: &str = "a code in [package.metadata.plugframe] has ', \\, &, < or >, which the AAX build would take for another code and which breaks the AU's property list";
-pub(crate) const PLUGIN_ID_SHARED: &str = "two of the insert, audiosuite and analysis ids in [package.metadata.plugframe.aax] are the same: Pro Tools takes each for a plugin of its own";
-pub(crate) const BUNDLE_NOT_WRITTEN: &str = "the bundle could not be written";
-pub(crate) const BUNDLE_NOT_BUILT: &str =
-    "the bundle is not built; run cargo plugframe bundle first";
-pub(crate) const COMMAND_FAILED: &str = "a command failed";
-pub(crate) const PLUGINVAL_NOT_FETCHED: &str =
-    "pluginval could not be downloaded from its GitHub release and unpacked into the target folder";
-pub(crate) const GLUE_NOT_FOUND: &str = "the package does not depend on plugframe-glue, whose C++ the AU and the AAX plugin are built from";
+use std::error::Error as StdError;
+use std::fmt;
+use std::io;
+use std::path::PathBuf;
+use std::process::ExitStatus;
+
+use serde_json::Value;
+
+/// Why cargo-plugframe did not do what its arguments ask for.
+#[derive(Debug)]
+pub(crate) enum Error {
+    /// The arguments are none the usage names.
+    Arguments,
+    HotReloadOnLinux,
+    Metadata(MetadataError),
+    Manifest(ManifestError),
+    AaxManifest(AaxManifestError),
+    Build(BuildError),
+    #[cfg(target_os = "macos")]
+    Au(AuError),
+    Aax(AaxError),
+    Validation(ValidationError),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Arguments => f.write_str(crate::USAGE),
+            Self::HotReloadOnLinux => f.write_str(
+                "hot reload shells are built on macOS and Windows: build the bundle without --hot-reload",
+            ),
+            Self::Metadata(error) => error.fmt(f),
+            Self::Manifest(error) => error.fmt(f),
+            Self::AaxManifest(error) => error.fmt(f),
+            Self::Build(error) => error.fmt(f),
+            #[cfg(target_os = "macos")]
+            Self::Au(error) => error.fmt(f),
+            Self::Aax(error) => error.fmt(f),
+            Self::Validation(error) => error.fmt(f),
+        }
+    }
+}
+
+impl StdError for Error {
+    /// The source of the part's error, whose message is this one's.
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::Arguments | Self::HotReloadOnLinux => None,
+            Self::Metadata(error) => error.source(),
+            Self::Manifest(error) => error.source(),
+            Self::AaxManifest(error) => error.source(),
+            Self::Build(error) => error.source(),
+            #[cfg(target_os = "macos")]
+            Self::Au(error) => error.source(),
+            Self::Aax(error) => error.source(),
+            Self::Validation(error) => error.source(),
+        }
+    }
+}
+
+impl From<MetadataError> for Error {
+    fn from(error: MetadataError) -> Self {
+        Self::Metadata(error)
+    }
+}
+
+impl From<ManifestError> for Error {
+    fn from(error: ManifestError) -> Self {
+        Self::Manifest(error)
+    }
+}
+
+impl From<AaxManifestError> for Error {
+    fn from(error: AaxManifestError) -> Self {
+        Self::AaxManifest(error)
+    }
+}
+
+impl From<BuildError> for Error {
+    fn from(error: BuildError) -> Self {
+        Self::Build(error)
+    }
+}
+
 #[cfg(target_os = "macos")]
-pub(crate) const AU_NOT_BUILT: &str = "CMake did not build the AU";
+impl From<AuError> for Error {
+    fn from(error: AuError) -> Self {
+        Self::Au(error)
+    }
+}
+
+impl From<AaxError> for Error {
+    fn from(error: AaxError) -> Self {
+        Self::Aax(error)
+    }
+}
+
+impl From<ValidationError> for Error {
+    fn from(error: ValidationError) -> Self {
+        Self::Validation(error)
+    }
+}
+
+/// Why a step that runs a command or writes files failed.
+#[derive(Debug)]
+pub(crate) enum StepError {
+    /// The command did not start, or the system refused a file.
+    System(io::Error),
+    /// The command ran and did not succeed.
+    Status(ExitStatus),
+}
+
+impl fmt::Display for StepError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::System(error) => error.fmt(f),
+            Self::Status(status) => status.fmt(f),
+        }
+    }
+}
+
+impl StdError for StepError {
+    /// The source of the system's error, whose message is this one's.
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::System(error) => error.source(),
+            Self::Status(_) => None,
+        }
+    }
+}
+
+impl From<io::Error> for StepError {
+    fn from(error: io::Error) -> Self {
+        Self::System(error)
+    }
+}
+
+/// Why `cargo metadata` did not describe the workspace.
+#[derive(Debug)]
+pub(crate) enum MetadataError {
+    NotRun(StepError),
+    /// What cargo says of the workspace, which it does not read.
+    Workspace(String),
+    /// What cargo says of the workspace's dependencies, which it does not resolve.
+    Dependencies(String),
+    NotJson(serde_json::Error),
+    /// JSON without what format version 1 has.
+    OtherFormat,
+}
+
+impl fmt::Display for MetadataError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotRun(error) => write!(f, "cargo metadata runs: {error}"),
+            Self::Workspace(said) => f.write_str(said),
+            Self::Dependencies(said) => write!(f, "cargo metadata failed: {said}"),
+            Self::NotJson(error) => {
+                write!(
+                    f,
+                    "cargo metadata gives JSON of its format version 1: {error}"
+                )
+            }
+            Self::OtherFormat => f.write_str("cargo metadata gives JSON of its format version 1"),
+        }
+    }
+}
+
+impl StdError for MetadataError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::NotRun(error) => Some(error),
+            Self::NotJson(error) => Some(error),
+            Self::Workspace(_) | Self::Dependencies(_) | Self::OtherFormat => None,
+        }
+    }
+}
+
+/// What the manifests' `[package.metadata.plugframe]` cannot have, but for the layouts and plugins of its `aax` table.
+#[derive(Debug, PartialEq)]
+pub(crate) enum ManifestError {
+    NoPlugin,
+    SeveralPlugins,
+    /// `name`, which is no file name on every system.
+    Name(String),
+    Kind(Value),
+    Format(String),
+    /// The package's version, past what an AU's and an AAX plugin's holds.
+    Version(String),
+    CodeNotFourCharacters {
+        field: String,
+        code: String,
+    },
+    CodeUnquotable {
+        field: String,
+        code: String,
+    },
+    PluginIdShared {
+        field: String,
+        other: String,
+        id: String,
+    },
+    #[cfg(target_os = "macos")]
+    NoAu,
+    NoAax,
+    /// The value of the `aax` table's `key`, which is a flag.
+    AaxFlag {
+        key: &'static str,
+        value: Value,
+    },
+    AaxCategory(String),
+}
+
+impl fmt::Display for ManifestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoPlugin => f.write_str(
+                "no plugin package: name one with -p, whose library is a cdylib and whose manifest has [package.metadata.plugframe] with name and bundle-id",
+            ),
+            Self::SeveralPlugins => {
+                f.write_str("the workspace has more than one plugin package: name one with -p")
+            }
+            Self::Name(name) => write!(
+                f,
+                "[package.metadata.plugframe] name is not a file name the bundles can have: give one without / \\ < > : \" | ? * or control characters, not starting with a dot or ending in a dot or a space, and not a name Windows keeps for a device, as CON, NUL or COM1: name = {name:?}"
+            ),
+            Self::Kind(value) => write!(
+                f,
+                "[package.metadata.plugframe] kind is none of effect, midi-controlled-effect, instrument and midi-effect: {value}"
+            ),
+            Self::Format(name) => write!(
+                f,
+                "[package.metadata.plugframe] formats names a format other than vst3 and clap: {name:?}"
+            ),
+            Self::Version(version) => write!(
+                f,
+                "the package's version is past what an AU's and an AAX plugin's version holds: a major version up to 65535, and a minor version and a patch up to 255 each: {version}"
+            ),
+            Self::CodeNotFourCharacters { field, code } => write!(
+                f,
+                "a code in [package.metadata.plugframe] is not four ASCII characters: {field} = {code:?}"
+            ),
+            Self::CodeUnquotable { field, code } => write!(
+                f,
+                "a code in [package.metadata.plugframe] has ', \\, &, < or >, which the AAX build would take for another code and which breaks the AU's property list: {field} = {code:?}"
+            ),
+            Self::PluginIdShared { field, other, id } => write!(
+                f,
+                "two of the insert, audiosuite and analysis ids in [package.metadata.plugframe.aax] are the same: Pro Tools takes each for a plugin of its own: {field} and {other} = {id:?}"
+            ),
+            #[cfg(target_os = "macos")]
+            Self::NoAu => f.write_str(
+                "the package's [package.metadata.plugframe.au] names no subtype, manufacturer and vendor",
+            ),
+            Self::NoAax => f.write_str(
+                "the package's [package.metadata.plugframe.aax] names no manufacturer, product, vendor and category",
+            ),
+            Self::AaxFlag { key, value } => write!(
+                f,
+                "[package.metadata.plugframe.aax] {key} is neither true nor false: {value}"
+            ),
+            Self::AaxCategory(name) => write!(
+                f,
+                "aax.category is none of effect, eq, dynamics, pitch-shift, reverb, delay, modulation, harmonic, noise-reduction, dither, sound-field, sw-generators, hw-generators and midi-effect: {name:?}"
+            ),
+        }
+    }
+}
+
+impl StdError for ManifestError {}
+
+/// What the layouts and the AudioSuite plugins of the manifest's `[package.metadata.plugframe.aax]` cannot be.
+#[derive(Debug, PartialEq)]
+pub(crate) enum AaxManifestError {
+    /// The keys the layouts replaced that the manifest still has.
+    KeysReplaced(Vec<&'static str>),
+    NoLayouts,
+    /// A name of no layout and no pair.
+    LayoutUnknown(String),
+    /// The layout without an insert's id.
+    NoInsert(String),
+    /// Some layouts have a processing AudioSuite plugin's id, and some none.
+    AudioSuiteHalf,
+    /// The pair with an AudioSuite plugin's id.
+    PairAudioSuite(String),
+    PairNotEffect,
+    AudioSuiteNotEffect,
+    AnalysisRendersRemoved,
+    AnalysisWithAudioSuite,
+    HandlesWithoutAudioSuite,
+    RequiredWithoutAnalysis,
+}
+
+impl fmt::Display for AaxManifestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::KeysReplaced(keys) => write!(
+                f,
+                "[package.metadata.plugframe.aax.layouts] replaced these keys of [package.metadata.plugframe.aax]: give each layout's ids there, as mono = {{ insert = \"<mono id>\", audiosuite = \"<audiosuite-mono id>\" }}, and remove the keys: {}",
+                keys.join(", ")
+            ),
+            Self::NoLayouts => f.write_str(
+                "[package.metadata.plugframe.aax.layouts] gives no layout's ids: give the ids of each of the plugin's LAYOUTS, as stereo = { insert = \"<id>\" }",
+            ),
+            Self::LayoutUnknown(name) => write!(
+                f,
+                "[package.metadata.plugframe.aax.layouts] names a layout other than mono, stereo, lcr, quad, \"5.0\", \"5.1\", \"7.0\", \"7.1\", \"5.1.2\", \"5.1.4\", \"7.1.2\", \"7.1.4\", \"9.1.6\", \"7.0.2\", \"7.1.6\", ambisonics1, ambisonics2, ambisonics3 and ambisonics4, or a pair of two of them, input first, as \"mono-stereo\", the numbered ones and the pairs quoted, as TOML reads 5.1 unquoted as a table 5 with a key 1: {name:?}"
+            ),
+            Self::NoInsert(name) => write!(
+                f,
+                "[package.metadata.plugframe.aax.layouts] gives a layout no insert id: {name:?}"
+            ),
+            Self::AudioSuiteHalf => f.write_str(
+                "give each layout in [package.metadata.plugframe.aax.layouts] but the pairs an audiosuite id for a processing AudioSuite plugin, or none",
+            ),
+            Self::PairAudioSuite(name) => write!(
+                f,
+                "a pair in [package.metadata.plugframe.aax.layouts] is an insert only, with no AudioSuite plugin: give it no audiosuite id: {name:?}"
+            ),
+            Self::PairNotEffect => f.write_str(
+                "an instrument or a MIDI effect has no pair of another input than its output: give [package.metadata.plugframe.aax.layouts] only layouts",
+            ),
+            Self::AudioSuiteNotEffect => f.write_str(
+                "an instrument or a MIDI effect has no AudioSuite plugin, which processes clips of audio: give the layouts in [package.metadata.plugframe.aax.layouts] no audiosuite ids, and the plugin no aax.analysis",
+            ),
+            Self::AnalysisRendersRemoved => f.write_str(
+                "aax.analysis-renders is gone: an analysis AudioSuite plugin always renders through the processing, as the plugin's one AudioSuite plugin; remove the key",
+            ),
+            Self::AnalysisWithAudioSuite => f.write_str(
+                "the analysis AudioSuite plugin (aax.analysis) is the plugin's one AudioSuite plugin, which renders through the processing too: give no layout an audiosuite id",
+            ),
+            Self::HandlesWithoutAudioSuite => f.write_str(
+                "disable-handles turns off the processing AudioSuite plugin's handles, and the plugin has none: give its layouts audiosuite ids, or leave the key out (the analysis AudioSuite plugin renders without handles already)",
+            ),
+            Self::RequiredWithoutAnalysis => f.write_str(
+                "analysis-required has Pro Tools run the analysis AudioSuite plugin's analysis before each render, and the plugin has none: give it an analysis id, or leave the key out",
+            ),
+        }
+    }
+}
+
+impl StdError for AaxManifestError {}
+
+/// Why the package's library or a bundle of it was not built, in what the formats share.
+#[derive(Debug)]
+pub(crate) enum BuildError {
+    Cargo(StepError),
+    /// The file cargo did not build, for a crate type the library does not name.
+    NoLibrary(String),
+    /// The dynamic library cargo did not build beside the static one.
+    NoDynamicLibrary(PathBuf),
+    NoGlue,
+    /// The adapter crate the package does not depend on.
+    NoAdapter(&'static str),
+    ShellNotWritten {
+        folder: PathBuf,
+        error: io::Error,
+    },
+    StaleBuildNotRemoved(io::Error),
+    BundleNotWritten {
+        bundle: PathBuf,
+        error: io::Error,
+    },
+    /// What an earlier build left of the bundle stayed.
+    OldBundleNotRemoved(io::Error),
+    ResourceNotCopied {
+        resource: PathBuf,
+        error: io::Error,
+    },
+    #[cfg(target_os = "macos")]
+    LibraryNotNamed(StepError),
+    #[cfg(target_os = "macos")]
+    NotStripped(StepError),
+    #[cfg(target_os = "macos")]
+    NotSigned(StepError),
+}
+
+impl fmt::Display for BuildError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cargo(error) => write!(f, "cargo build failed: {error}"),
+            Self::NoLibrary(name) => write!(
+                f,
+                "cargo built the package without the library its crate types name: make it a cdylib and a staticlib: {name}"
+            ),
+            Self::NoDynamicLibrary(library) => write!(
+                f,
+                "cargo built the package without the dynamic library a hot reload shell loads: make it a cdylib besides: {}",
+                library.display()
+            ),
+            Self::NoGlue => f.write_str(
+                "the package does not depend on plugframe-glue, whose C++ the AU and the AAX plugin are built from",
+            ),
+            Self::NoAdapter(name) => write!(
+                f,
+                "the package does not depend on the adapter crate a hot reload shell of its formats builds against: {name}"
+            ),
+            Self::ShellNotWritten { folder, error } => write!(
+                f,
+                "the hot reload shell's crate could not be written in the target folder: {}: {error}",
+                folder.display()
+            ),
+            Self::StaleBuildNotRemoved(error) => write!(
+                f,
+                "the CMake build folder, configured from another plugframe-glue, could not be removed: {error}"
+            ),
+            Self::BundleNotWritten { bundle, error } => write!(
+                f,
+                "the bundle could not be written: {}: {error}",
+                bundle.display()
+            ),
+            Self::OldBundleNotRemoved(error) => {
+                write!(f, "the bundle could not be written: {error}")
+            }
+            Self::ResourceNotCopied { resource, error } => write!(
+                f,
+                "a file [package.metadata.plugframe] resources names could not be copied into the bundle: {}: {error}",
+                resource.display()
+            ),
+            #[cfg(target_os = "macos")]
+            Self::LibraryNotNamed(error) => write!(
+                f,
+                "install_name_tool did not name the bundle's dynamic library: {error}"
+            ),
+            #[cfg(target_os = "macos")]
+            Self::NotStripped(error) => write!(
+                f,
+                "strip did not take the local symbols out of the bundle's binary: {error}"
+            ),
+            #[cfg(target_os = "macos")]
+            Self::NotSigned(error) => write!(f, "codesign did not sign the bundle: {error}"),
+        }
+    }
+}
+
+impl StdError for BuildError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::Cargo(error) => Some(error),
+            #[cfg(target_os = "macos")]
+            Self::LibraryNotNamed(error) | Self::NotStripped(error) | Self::NotSigned(error) => {
+                Some(error)
+            }
+            Self::ShellNotWritten { error, .. }
+            | Self::StaleBuildNotRemoved(error)
+            | Self::BundleNotWritten { error, .. }
+            | Self::OldBundleNotRemoved(error)
+            | Self::ResourceNotCopied { error, .. } => Some(error),
+            Self::NoLibrary(_) | Self::NoDynamicLibrary(_) | Self::NoGlue | Self::NoAdapter(_) => {
+                None
+            }
+        }
+    }
+}
+
+/// Why the AU was not built, or the copy of it to validate not installed or not taken by auval.
 #[cfg(target_os = "macos")]
-pub(crate) const AU_BUNDLE_NOT_BUILT: &str = "the AU is not built; run cargo plugframe au first";
+#[derive(Debug)]
+pub(crate) enum AuError {
+    CMake(StepError),
+    NotBuilt,
+    /// `HOME` names no home folder to install the copy in.
+    NoHome,
+    NotInstalled(StepError),
+    NotRecoded(StepError),
+    /// The copy whose making failed with `error` stayed, as `removal` says.
+    CopyLeft {
+        error: Box<Error>,
+        copy: PathBuf,
+        removal: io::Error,
+    },
+    AuvalNotRun(StepError),
+    /// auval ran to its end and did not pass the AU.
+    Auval,
+    /// What auval says could not be printed.
+    NotPrinted(io::Error),
+}
+
 #[cfg(target_os = "macos")]
-pub(crate) const AU_NOT_INSTALLED: &str =
-    "the AU could not be installed in ~/Library/Audio/Plug-Ins/Components";
+impl fmt::Display for AuError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CMake(error) => write!(f, "CMake did not build the AU: {error}"),
+            Self::NotBuilt => f.write_str("the AU is not built; run cargo plugframe au first"),
+            Self::NoHome => {
+                f.write_str("the AU could not be installed in ~/Library/Audio/Plug-Ins/Components")
+            }
+            Self::NotInstalled(error) => write!(
+                f,
+                "the AU could not be installed in ~/Library/Audio/Plug-Ins/Components: {error}"
+            ),
+            Self::NotRecoded(error) => write!(
+                f,
+                "the copy of the AU to validate could not be given the validation's codes: {error}"
+            ),
+            Self::CopyLeft {
+                error,
+                copy,
+                removal,
+            } => write!(
+                f,
+                "{error}; the copy validated could not be removed, and hosts may find it in place of the release: remove it: {}: {removal}",
+                copy.display()
+            ),
+            Self::AuvalNotRun(error) => write!(f, "the AU failed auval: {error}"),
+            Self::Auval => f.write_str("the AU failed auval"),
+            Self::NotPrinted(error) => error.fmt(f),
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
-pub(crate) const AU_NOT_RECODED: &str =
-    "the copy of the AU to validate could not be given the validation's codes";
-#[cfg(target_os = "macos")]
-pub(crate) const AUVAL_FAILED: &str = "the AU failed auval";
-pub(crate) const AAX_KEYS_REPLACED: &str = "[package.metadata.plugframe.aax.layouts] replaced these keys of [package.metadata.plugframe.aax]: give each layout's ids there, as mono = { insert = \"<mono id>\", audiosuite = \"<audiosuite-mono id>\" }, and remove the keys";
-pub(crate) const AAX_LAYOUTS_MISSING: &str = "[package.metadata.plugframe.aax.layouts] gives no layout's ids: give the ids of each of the plugin's LAYOUTS, as stereo = { insert = \"<id>\" }";
-pub(crate) const AAX_LAYOUT_UNKNOWN: &str = "[package.metadata.plugframe.aax.layouts] names a layout other than mono, stereo, lcr, quad, \"5.0\", \"5.1\", \"7.0\", \"7.1\", \"5.1.2\", \"5.1.4\", \"7.1.2\", \"7.1.4\", \"9.1.6\", \"7.0.2\", \"7.1.6\", ambisonics1, ambisonics2, ambisonics3 and ambisonics4, or a pair of two of them, input first, as \"mono-stereo\", the numbered ones and the pairs quoted, as TOML reads 5.1 unquoted as a table 5 with a key 1";
-pub(crate) const AAX_INSERT_MISSING: &str =
-    "[package.metadata.plugframe.aax.layouts] gives a layout no insert id";
-pub(crate) const AAX_AUDIOSUITE_HALF: &str = "give each layout in [package.metadata.plugframe.aax.layouts] but the pairs an audiosuite id for a processing AudioSuite plugin, or none";
-pub(crate) const AAX_PAIR_AUDIOSUITE: &str = "a pair in [package.metadata.plugframe.aax.layouts] is an insert only, with no AudioSuite plugin: give it no audiosuite id";
-pub(crate) const AAX_PAIR_NOT_EFFECT: &str = "an instrument or a MIDI effect has no pair of another input than its output: give [package.metadata.plugframe.aax.layouts] only layouts";
-pub(crate) const AAX_ANALYSIS_RENDERS_REMOVED: &str = "aax.analysis-renders is gone: an analysis AudioSuite plugin always renders through the processing, as the plugin's one AudioSuite plugin; remove the key";
-pub(crate) const AAX_ANALYSIS_WITH_AUDIOSUITE: &str = "the analysis AudioSuite plugin (aax.analysis) is the plugin's one AudioSuite plugin, which renders through the processing too: give no layout an audiosuite id";
-pub(crate) const AAX_AUDIOSUITE_NOT_EFFECT: &str = "an instrument or a MIDI effect has no AudioSuite plugin, which processes clips of audio: give the layouts in [package.metadata.plugframe.aax.layouts] no audiosuite ids, and the plugin no aax.analysis";
-pub(crate) const AAX_HANDLES_WITHOUT_AUDIOSUITE: &str = "disable-handles turns off the processing AudioSuite plugin's handles, and the plugin has none: give its layouts audiosuite ids, or leave the key out (the analysis AudioSuite plugin renders without handles already)";
-pub(crate) const AAX_REQUIRED_WITHOUT_ANALYSIS: &str = "analysis-required has Pro Tools run the analysis AudioSuite plugin's analysis before each render, and the plugin has none: give it an analysis id, or leave the key out";
-pub(crate) const AAX_SDK_MISSING: &str = "no AAX SDK: download it from Avid's developer site, and pass its folder with --aax-sdk or AAX_SDK_DIR";
-pub(crate) const AAX_NOT_BUILT: &str = "CMake did not build the AAX plugin";
-#[cfg(target_os = "macos")]
-pub(crate) const AAX_MINIMUM_UNKNOWN: &str =
-    "vtool did not give the AAX binary's minimum macOS version";
-pub(crate) const AAX_NOTICE_NOT_COPIED: &str =
-    "the AAX SDK's notice could not be copied into the bundle";
+impl StdError for AuError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::CMake(error)
+            | Self::NotInstalled(error)
+            | Self::NotRecoded(error)
+            | Self::AuvalNotRun(error) => Some(error),
+            Self::CopyLeft { error, .. } => Some(error),
+            Self::NotPrinted(error) => error.source(),
+            Self::NotBuilt | Self::NoHome | Self::Auval => None,
+        }
+    }
+}
+
+/// Why the AAX plugin was not built.
+#[derive(Debug)]
+pub(crate) enum AaxError {
+    OnLinux,
+    /// Neither the arguments nor the environment name the SDK's folder.
+    NoSdk,
+    /// The folder named, which does not hold the SDK.
+    NotSdk(PathBuf),
+    CMake(StepError),
+    #[cfg(target_os = "macos")]
+    VtoolNotRun(io::Error),
+    /// What vtool says of the binary it does not read.
+    #[cfg(target_os = "macos")]
+    Vtool(String),
+    /// The binary vtool gives no minimum macOS version of.
+    #[cfg(target_os = "macos")]
+    NoMinimum(PathBuf),
+    #[cfg(target_os = "macos")]
+    MinimumNotSet(StepError),
+    NoticeNotCopied(io::Error),
+}
+
+impl fmt::Display for AaxError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        /// The one message of an SDK not named and of one not found, which adds the folder.
+        const NO_SDK: &str = "no AAX SDK: download it from Avid's developer site, and pass its folder with --aax-sdk or AAX_SDK_DIR";
+        #[cfg(target_os = "macos")]
+        let minimum_unknown = |f: &mut fmt::Formatter<'_>, why: &dyn fmt::Display| {
+            write!(
+                f,
+                "vtool did not give the AAX binary's minimum macOS version: {why}"
+            )
+        };
+        match self {
+            Self::OnLinux => {
+                f.write_str("AAX plugins are built on macOS and Windows, where Pro Tools runs")
+            }
+            Self::NoSdk => f.write_str(NO_SDK),
+            Self::NotSdk(folder) => write!(f, "{NO_SDK}: {}", folder.display()),
+            Self::CMake(error) => write!(f, "CMake did not build the AAX plugin: {error}"),
+            #[cfg(target_os = "macos")]
+            Self::VtoolNotRun(error) => minimum_unknown(f, error),
+            #[cfg(target_os = "macos")]
+            Self::Vtool(said) => minimum_unknown(f, said),
+            #[cfg(target_os = "macos")]
+            Self::NoMinimum(binary) => minimum_unknown(f, &binary.display()),
+            #[cfg(target_os = "macos")]
+            Self::MinimumNotSet(error) => write!(
+                f,
+                "plutil did not set the AAX bundle's minimum macOS version: {error}"
+            ),
+            Self::NoticeNotCopied(error) => write!(
+                f,
+                "the AAX SDK's notice could not be copied into the bundle: {error}"
+            ),
+        }
+    }
+}
+
+impl StdError for AaxError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::CMake(error) => Some(error),
+            #[cfg(target_os = "macos")]
+            Self::MinimumNotSet(error) => Some(error),
+            #[cfg(target_os = "macos")]
+            Self::VtoolNotRun(error) => Some(error),
+            Self::NoticeNotCopied(error) => Some(error),
+            #[cfg(target_os = "macos")]
+            Self::Vtool(_) | Self::NoMinimum(_) => None,
+            Self::OnLinux | Self::NoSdk | Self::NotSdk(_) => None,
+        }
+    }
+}
+
+/// Why a bundle was not validated, or did not pass.
+#[derive(Debug)]
+pub(crate) enum ValidationError {
+    BundleNotBuilt,
+    BinaryUnread {
+        binary: PathBuf,
+        error: io::Error,
+    },
+    /// The binary of a hot reload shell, which validates nothing of the build a user is given.
+    HotReloadShell(PathBuf),
+    /// A command that builds a validator failed.
+    ValidatorNotBuilt(StepError),
+    CheckoutNotRemoved(io::Error),
+    PluginvalNotFetched(StepError),
+    /// The SHA-256 of the archive downloaded, which is not the one plugframe checked.
+    PluginvalChanged(String),
+    ClapValidator(StepError),
+    Vst3Validator(StepError),
+    Pluginval(StepError),
+}
+
+impl fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BundleNotBuilt => {
+                f.write_str("the bundle is not built; run cargo plugframe bundle first")
+            }
+            Self::BinaryUnread { binary, error } => write!(
+                f,
+                "the bundle's binary could not be read: {}: {error}",
+                binary.display()
+            ),
+            Self::HotReloadShell(binary) => write!(
+                f,
+                "the bundle is a hot reload shell, a development build that loads the package's library: build it without --hot-reload to validate it: {}",
+                binary.display()
+            ),
+            Self::ValidatorNotBuilt(error) => write!(f, "a command failed: {error}"),
+            Self::CheckoutNotRemoved(error) => write!(
+                f,
+                "the VST3 SDK's unfinished checkout in the target folder could not be removed: {error}"
+            ),
+            Self::PluginvalNotFetched(error) => write!(
+                f,
+                "pluginval could not be downloaded from its GitHub release and unpacked into the target folder: {error}"
+            ),
+            Self::PluginvalChanged(digest) => write!(
+                f,
+                "the pluginval archive downloaded is not the one plugframe checked; its SHA-256 is: {digest}"
+            ),
+            Self::ClapValidator(error) => {
+                write!(f, "the CLAP bundle failed clap-validator: {error}")
+            }
+            Self::Vst3Validator(error) => {
+                write!(f, "the VST3 bundle failed the VST3 validator: {error}")
+            }
+            Self::Pluginval(error) => write!(f, "the plugin failed pluginval: {error}"),
+        }
+    }
+}
+
+impl StdError for ValidationError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::BinaryUnread { error, .. } | Self::CheckoutNotRemoved(error) => Some(error),
+            Self::ValidatorNotBuilt(error)
+            | Self::PluginvalNotFetched(error)
+            | Self::ClapValidator(error)
+            | Self::Vst3Validator(error)
+            | Self::Pluginval(error) => Some(error),
+            Self::BundleNotBuilt | Self::HotReloadShell(_) | Self::PluginvalChanged(_) => None,
+        }
+    }
+}

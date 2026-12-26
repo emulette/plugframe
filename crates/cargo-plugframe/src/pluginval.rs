@@ -12,7 +12,7 @@ use std::process::Command;
 use sha2::{Digest, Sha256};
 
 use crate::command;
-use crate::errors;
+use crate::errors::ValidationError;
 use crate::package::Package;
 
 const VERSION: &str = "1.0.4";
@@ -37,7 +37,7 @@ const ARCHIVE_SHA256: &str = "c01c49d8063965c4c2dea8324468336768f5c9139e0b1caebd
 const EXECUTABLE: &str = "pluginval";
 
 /// Runs pluginval on the plugin at `plugin`; an error unless every test passes.
-pub(crate) fn validate(package: &Package, plugin: &Path) -> Result<(), String> {
+pub(crate) fn validate(package: &Package, plugin: &Path) -> Result<(), ValidationError> {
     let mut pluginval = Command::new(fetch(package)?);
     // macOS's App Nap throttles pluginval while none of its windows is in front, as in CI or behind a terminal, and its
     // editor tests then take several times as long. These arguments turn App Nap off for this process alone.
@@ -47,19 +47,19 @@ pub(crate) fn validate(package: &Package, plugin: &Path) -> Result<(), String> {
         pluginval
             .args(["--strictness-level", STRICTNESS, "--validate"])
             .arg(plugin),
-        "the plugin failed pluginval",
     )
+    .map_err(ValidationError::Pluginval)
 }
 
 /// pluginval, downloaded and checked if it is not yet.
-fn fetch(package: &Package) -> Result<PathBuf, String> {
+fn fetch(package: &Package) -> Result<PathBuf, ValidationError> {
     let folder = package.target_directory.join("pluginval").join(VERSION);
     let pluginval = folder.join(EXECUTABLE);
     if pluginval.exists() {
         return Ok(pluginval);
     }
     let written = |result: std::io::Result<()>| {
-        result.map_err(|error| format!("{}: {error}", errors::PLUGINVAL_NOT_FETCHED))
+        result.map_err(|error| ValidationError::PluginvalNotFetched(error.into()))
     };
     written(fs::create_dir_all(&folder))?;
     let archive = folder.join(ARCHIVE);
@@ -76,21 +76,19 @@ fn fetch(package: &Package) -> Result<PathBuf, String> {
             .arg(format!(
                 "https://github.com/Tracktion/pluginval/releases/download/v{VERSION}/{ARCHIVE}"
             )),
-        errors::PLUGINVAL_NOT_FETCHED,
-    )?;
-    let bytes = fs::read(&archive)
-        .map_err(|error| format!("{}: {error}", errors::PLUGINVAL_NOT_FETCHED))?;
+    )
+    .map_err(ValidationError::PluginvalNotFetched)?;
+    let bytes =
+        fs::read(&archive).map_err(|error| ValidationError::PluginvalNotFetched(error.into()))?;
     let digest: String = Sha256::digest(&bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
     if digest != ARCHIVE_SHA256 {
         written(fs::remove_file(&archive))?;
-        return Err(format!(
-            "the pluginval archive downloaded is not the one plugframe checked; its SHA-256 is: {digest}"
-        ));
+        return Err(ValidationError::PluginvalChanged(digest));
     }
-    command::run(&mut unzip(&archive, &folder), errors::PLUGINVAL_NOT_FETCHED)?;
+    command::run(&mut unzip(&archive, &folder)).map_err(ValidationError::PluginvalNotFetched)?;
     written(fs::remove_file(&archive))?;
     Ok(pluginval)
 }
