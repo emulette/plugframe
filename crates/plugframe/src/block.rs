@@ -136,8 +136,7 @@ impl TimeSignature {
 
 /// What the host's transport is doing, as it says. A host that says nothing leaves it stopped, with no position, as
 /// `new` and `default` make it, and what a host leaves out is `None`: the getters say which formats give what not all
-/// do. Musical positions are in quarter notes, as hosts count them, whatever the time
-/// signature.
+/// do. Musical positions are in quarter notes, as hosts count them, whatever the time signature.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Transport {
     pub(crate) playing: bool,
@@ -353,9 +352,9 @@ impl Transport {
     }
 
     /// The timeline position of the block's first frame, in samples. Pro Tools gives it only while it plays, and a CLAP
-    /// host only where it has a timeline in seconds. In Pro Tools' half-speed playback it moves on by
-    /// each block's frames, twice as fast as the timeline; while Pro Tools scrubs or shuttles, playing, there is none.
-    /// A host may play without moving it, as Audacity does, which gives every block as at 0.
+    /// host only where it has a timeline in seconds. In Pro Tools' half-speed playback it moves on by each block's
+    /// frames, twice as fast as the timeline; while Pro Tools scrubs or shuttles, playing, there is none. A host may
+    /// play without moving it, as Audacity does, which gives every block as at 0.
     pub const fn position(&self) -> Option<i64> {
         self.position
     }

@@ -377,11 +377,12 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     ) -> Result<Self::Processor, PluginError>;
 
     /// How many samples the processor made with these arguments lags its input. It may depend on the plugin's own state
-    /// beside `parameters`, as a setting `save` keeps or a delay a network measured: a plugin that changes that state so
-    /// that the latency changes tells the host after (`Notice::Latency` through its `HostNotifier`). A CLAP host
+    /// beside `parameters`, as a setting `save` keeps or a delay a network measured: a plugin that changes that state
+    /// so that the latency changes tells the host after (`Notice::Latency` through its `HostNotifier`). A CLAP host
     /// processes with the new latency once it sets processing up again, which it does as it is told; for VST3 and AU,
     /// whose hosts may read the new latency and go on processing, plugframe makes the next processor as the host is
-    /// told. Until then the processor keeps the latency it was made with. A parameter that changes the latency (`Automation::ChangesLatency`) needs no notice.
+    /// told. Until then the processor keeps the latency it was made with. A parameter that changes the latency
+    /// (`Automation::ChangesLatency`) needs no notice.
     ///
     /// It is the latency of the set-up's mode (`Setup::mode`): a block in another mode (`Block::mode`), as a host
     /// bouncing while it plays in real time gives, does not change it.

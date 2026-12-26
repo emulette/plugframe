@@ -1289,8 +1289,8 @@ mod curve_tests {
             flags_mask: 0,
         };
         let mut unit: Unit = ptr::null_mut();
-        // SAFETY: the description and the name live for the calls, the factory gives a unit's interface, and the instance is
-        // written to a local.
+        // SAFETY: the description and the name live for the calls, the factory gives a unit's interface, and the
+        // instance is written to a local.
         let status = unsafe {
             const UTF8: u32 = 0x0800_0100;
             let name = CFStringCreateWithCString(ptr::null(), c"plugframe: Curves".as_ptr(), UTF8);
