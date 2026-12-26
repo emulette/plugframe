@@ -1722,9 +1722,8 @@ mod tests {
         );
     }
 
-    /// Lowers the gain by as many decibels as its level reads, in each part.
-    /// Its meters are the reduction, one it leaves, how far the level is above 30, and a correlation, which falls from 1
-    /// at 0 to -1 at 100.
+    /// Lowers the gain by as many decibels as its level reads, in each part. Its meters are the reduction, one it
+    /// leaves, how far the level is above 30, and a correlation, which falls from 1 at 0 to -1 at 100.
     struct Reducing(f32);
 
     impl Processor for Reducing {

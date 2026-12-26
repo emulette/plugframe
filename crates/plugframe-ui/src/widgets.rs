@@ -13,10 +13,9 @@
 //!
 //! `xy_pad` sets two parameters at once, moved as a slider is.
 //!
-//! A toggle's check box shows its name, and a choice's button its name and label.
-//! A read-only parameter's widget shows the value, greyed out, and takes no input.
-//! `presets` is bound to the plugin's factory presets instead. Each parameter's widget is told to the host as the
-//! parameter's control (`Frame::control`).
+//! A toggle's check box shows its name, and a choice's button its name and label. A read-only parameter's widget shows
+//! the value, greyed out, and takes no input. `presets` is bound to the plugin's factory presets instead. Each
+//! parameter's widget is told to the host as the parameter's control (`Frame::control`).
 //!
 //! Bound to no parameter, `LevelMeter` shows a level it is given, and `Keyboard` gives the notes played on it.
 

@@ -31,7 +31,7 @@ cargo plugframe aax -p plugframe-probe-instrument        # with AAX_SDK_DIR: plu
 ```
 
 Its bundle tests play it after the MIDI probe too, whose bundles must be built: `cargo plugframe bundle -p
-plugframe-probe-midi`.
+plugframe-probe-midi` and, on macOS, `cargo plugframe au -p plugframe-probe-midi`.
 
 ## Checks in a DAW
 

@@ -45,7 +45,8 @@ the browser, its Play and Stop buttons ask the host to play and stop, its Panel 
 takes Esc and leaves the host the other keys, its Key and Send buttons ask the host to turn the key input and Send on,
 and off again, showing whether it took the request, its Work button works for three seconds with a progress a VST3 host
 shows, its Menu button a menu of its own in popups outside the editor, with a submenu, and its strip drags a short WAV
-and a small MIDI file out of it, which it writes to the probe's folder among the user's application data.
+and a small MIDI file out of it, which it writes to the probe's folder among the user's application data. A pad beside
+its controls sets the gain and Snap at once.
 
 ## Building
 
@@ -393,7 +394,7 @@ Logic Pro (AU):
   the gain, which is automatable, in the automation lane too.
 - Overview: where Logic shows a few of the plug-in's parameters alone, they are the gain and the lookahead.
 - Macro: moving Macro in the Controls view moves Fine Steps there too, from 0 at 0% to 4096 at 100%.
-- No editor: the window of the instrument and MIDI probes, which have none, shows Logic's own controls.
+- No editor: the windows of the MIDI and tone probes, which have none, show Logic's own controls.
 - Icon: if Logic shows an Audio Unit's icon anywhere, the probe's is a yellow wave on a dark square.
 - Instance name: if Logic lets the user name a plug-in in its slot, the probe's panel shows "Instance name" with the
   name given, and the line goes once the name is taken back.

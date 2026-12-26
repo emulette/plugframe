@@ -120,8 +120,7 @@ Hosts ask for surround layouts their own way:
 - Pro Tools lists the version for its track's format. A processing AudioSuite plugin processes a surround clip in its
   layout in multi-input mode; the default, mono mode, processes each channel in mono. An analysis AudioSuite plugin
   knows only how many channels a clip has, and takes it in the first of the plugin's layouts with as many; it skips
-  analysing a clip none has as many channels as, and fails to render it. Pro Tools
-  gives the key in mono.
+  analysing a clip none has as many channels as, and fails to render it. Pro Tools gives the key in mono.
 
 ## Quick start
 

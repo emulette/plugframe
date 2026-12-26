@@ -93,12 +93,12 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   `HostNotifier::call_on_main_thread`, which has `Plugin::on_main_thread` called. The context it gets edits and asks as
   the editor's does, as with `EditorContext::request_open_editor` while the editor is closed. A VST3 host shows the
   progress of what takes long with `HostNotifier::start_progress`, for which the other formats leave the editor.
-- **State.** The parameters by id, plus `Plugin::save`'s bytes and their `STATE_VERSION`. A restore goes through `migrate`
-  (bytes of an earlier version), `check_state` (which refuses before anything is set), the parameters, then `restore`.
-  Each is for a `StateKind`: a project, a preset, which leaves out the bypass and the parameters excluded from presets,
-  or a duplicate, which holds what a project does. Test for `Preset`, not `Project`.
-  Pro Tools, Logic Pro and REAPER save a preset as a project, so `restore` gets a project's bytes as
-  `StateKind::Preset` and leaves aside what a preset does not hold.
+- **State.** The parameters by id, plus `Plugin::save`'s bytes and their `STATE_VERSION`. A restore goes through
+  `migrate` (bytes of an earlier version), `check_state` (which refuses before anything is set), the parameters, then
+  `restore`. Each is for a `StateKind`: a project, a preset, which leaves out the bypass and the parameters excluded
+  from presets, or a duplicate, which holds what a project does. Test for `Preset`, not `Project`. Pro Tools, Logic Pro
+  and REAPER save a preset as a project, so `restore` gets a project's bytes as `StateKind::Preset` and leaves aside
+  what a preset does not hold.
 - **Moving a product from another framework.** `Vst3Plugin::REPLACES` lists the older VST3 classes with their parameters'
   places, and `Plugin::adopt_state` reads the states they saved. An AAX layout's `replaces` in the manifest lists the
   older inserts whose instances become the plugin's, and the AU's `replaces` the older units and VST2 plugins, with
@@ -115,19 +115,18 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   hosts, an equalizer's alone. For AAX control surfaces, `Plugin::equalizer_band` gives a band's kind and state, and
   `Function::EqualizerBypass` and `DynamicsBypass` the switches of the two sections.
 - **Editors.** plugframe keeps the editor of `plugframe_ui::editor(size, state, update)` for the instance's life, so its
-  state, size and zoom outlive a window. `update` lays out each frame with egui itself. `Block::editor_open`
-  tells the processor whether one is open, for work only an editor shows. Edits reach the host through
-  `frame.context()` or the `widgets`; what a frame asks for besides (a size, a menu, a window) is done once it is drawn.
-  Sizes are logical pixels, the layout points at the editor's zoom. egui's own `Ui::hyperlink` and `Context::open_url`
-  open `http` and `https` addresses in the user's browser. What one gesture sets of several parameters at once goes in
-  `EditorContext::together`.
-  An instrument's `widgets::Keyboard` gives the keys played on it, which go to the processor through a `ring::queue`.
-  A knob the editor draws itself takes its movement from `Frame::drag` and `Frame::wheel`, as the `widgets` do.
-  A widget the editor draws itself is told to the host as its parameter's control with `Frame::control`, for the host's
-  menu of the parameter and for what it does with the one under the pointer; one of several parameters, as an XY pad,
-  with `Frame::control_of_several`.
-  Files go out of the editor with `Frame::drag_files`, as onto a host's track; files dropped on an app's window come in
-  as egui's `dropped_files`, and a host keeps those dropped on its own.
+  state, size and zoom outlive a window. `update` lays out each frame with egui itself. `Block::editor_open` tells the
+  processor whether one is open, for work only an editor shows. Edits reach the host through `frame.context()` or the
+  `widgets`; what a frame asks for besides (a size, a menu, a window) is done once it is drawn. Sizes are logical
+  pixels, the layout points at the editor's zoom. egui's own `Ui::hyperlink` and `Context::open_url` open `http` and
+  `https` addresses in the user's browser. What one gesture sets of several parameters at once goes in
+  `EditorContext::together`. An instrument's `widgets::Keyboard` gives the keys played on it, which go to the processor
+  through a `ring::queue`. A knob the editor draws itself takes its movement from `Frame::drag` and `Frame::wheel`, as
+  the `widgets` do. A widget the editor draws itself is told to the host as its parameter's control with
+  `Frame::control`, for the host's menu of the parameter and for what it does with the one under the pointer; one of
+  several parameters, as an XY pad, with `Frame::control_of_several`. Files go out of the editor with
+  `Frame::drag_files`, as onto a host's track; files dropped on an app's window come in as egui's `dropped_files`, and a
+  host keeps those dropped on its own.
 - **Tests.** `testing::TestHost` holds an instance as a host does, without a format; `testing::RecordingHost` and
   `Frame::detached` run an editor's update without a window.
 

@@ -129,9 +129,8 @@ pub fn a_host_that_asks_for_the_input_alone_keeps_the_output(format: Format) {
             "a VST3 host sets the input's and the output's arrangements in one call (setBusArrangements), so it cannot ask for one side alone",
         );
     }
-    // plughost asks a CLAP plugin only for the ports whose layout is not the one wanted: the output, stereo before
-    // and after, never, and the input alone, from stereo to mono. An AU host sets each
-    // element's stream format on its own.
+    // plughost asks a CLAP plugin only for the ports whose layout is not the one wanted: the output, stereo before and
+    // after, never, and the input alone, from stereo to mono. An AU host sets each element's stream format on its own.
     let mut plugin = Hosted::with_buses(&BUNDLE, format, Layout::Stereo, Layout::Stereo);
     assert_eq!(
         main_layout(&mut plugin, AudioDirection::Input),

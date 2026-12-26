@@ -86,9 +86,8 @@ let bar = LevelMeter::new("level", level).with_fall(f32::INFINITY);
 ui.add(bar.horizontal().with_size(BAR));
 ```
 
-Nothing in it asks egui to draw at a fixed rate. `redraw_when` is asked about sixty times a second
-whether the editor shows something new, and the editor says yes when the worker's values differ from what it drew
-last:
+Nothing in it asks egui to draw at a fixed rate. `redraw_when` is asked about sixty times a second whether the editor
+shows something new, and the editor says yes when the worker's values differ from what it drew last:
 
 ```rust
 plugframe_ui::editor(SIZE, Shown { levels, drawn }, update)

@@ -1,8 +1,7 @@
 //! The parameters as CLAP hosts see them: plain values, from each parameter's least to its most, each in the module of
 //! its group, the changes hosts send as events, each at its frame, and the values of the read-only ones, which the
-//! plugin sends. After a change to a parameter that changes the
-//! latency, the main thread asks the host once to restart an active plugin whose latency changed, which activates it
-//! again with the new latency.
+//! plugin sends. After a change to a parameter that changes the latency, the main thread asks the host once to restart
+//! an active plugin whose latency changed, which activates it again with the new latency.
 
 use std::ffi::CStr;
 use std::fmt;
