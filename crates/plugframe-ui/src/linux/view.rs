@@ -10,7 +10,7 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 
 use baseview::dpi::LogicalSize;
-use egui::{Pos2, Rect, Vec2};
+use egui::{MouseWheelSource, Pos2, Rect, TouchPhase, Vec2};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
 };
@@ -18,6 +18,7 @@ use raw_window_handle::{
 use super::window::WindowContext;
 use super::x11::{self, id};
 use crate::frame;
+use crate::input::Scrolled;
 use crate::placing;
 
 /// The host's X11 window, its ID given as a pointer, as baseview takes a parent.
@@ -197,6 +198,16 @@ pub(crate) fn mouse_pressed() -> bool {
         .is_some_and(|pointer| pointer.pressed)
 }
 
+/// What the system says of the scroll being handled: X11 says neither what scrolled nor whether it goes against the
+/// device's movement.
+pub(crate) fn scrolled() -> Scrolled {
+    Scrolled {
+        source: MouseWheelSource::Unknown,
+        phase: TouchPhase::Move,
+        inverted: false,
+    }
+}
+
 /// Whether the press being handled is of a mouse's button: X11 gives a pen's and a finger's as a mouse's.
 pub(crate) fn pressed_by_mouse() -> bool {
     true
@@ -229,8 +240,8 @@ impl PointerLock {
     }
 
     /// How far the mouse moved the pointer since it was last asked, in logical pixels, and puts it back. The move that
-    /// putting it back makes finds it in its place, and is none; where the display does not put it back, the next move is
-    /// from where it then is.
+    /// putting it back makes finds it in its place, and is none; where the display does not put it back, the next move
+    /// is from where it then is.
     pub(crate) fn moved(&self, window: &WindowContext) -> Vec2 {
         let place = || self.display.pointer(None).map(|pointer| pointer.on_screen);
         let Some(to) = place() else {

@@ -110,6 +110,15 @@ Every host:
 - Host's menu: a click of the secondary button on the gain's slider in the probe's editor opens the host's menu of the
   gain, as for its automation, at the pointer, and leaves the gain as it was, in a VST3 host that has one, as Cubase and
   REAPER do. Nothing opens between the controls.
+- Slider: on the gain's slider in the probe's editor, a double-click on the rail sets 0 dB. With Shift held a press leaves
+  the gain as it is, and a drag moves it by a tenth, on past the edge of the screen, the pointer hidden meanwhile and back
+  where it was pressed as the button is released. With an automation write mode on, as Touch, the host records each as one
+  gesture, the double-click's second press ending on 0 dB.
+- Pointer let go: during such a fine drag, switch to another app by the keyboard: the pointer shows and moves again.
+  Close the editor by the host's shortcut during another: it shows and moves too.
+- Wheel: over the gain's slider, the wheel and a trackpad's two fingers raise the gain as they go up or to the right,
+  with natural scrolling on or off on macOS, and the gain stays where it is once the fingers left the trackpad. The host
+  records each as an edit, and the automation written in Touch follows it.
 - Touch (Windows, on a touchscreen): the sliders of the probe's editor follow a finger, also past the editor's edge, and
   so does its bottom right grip; a tap on a button clicks it once; a finger held on the gain's slider opens the host's
   menu of the gain, where Host's menu has one. A tap on Menu opens the menu, a tap on an item chooses it, and a tap

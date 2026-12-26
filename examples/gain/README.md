@@ -121,6 +121,9 @@ fn update(ui: &mut Ui, _state: &mut (), frame: &mut Frame<'_, ()>) {
 }
 ```
 
+The slider goes to the pointer, moves finely with Shift held, or ⌘, on Windows and Linux Ctrl, and sets the default on a
+double-click; the wheel turns it too. The documentation of `widgets` says how far.
+
 ## 5. The formats
 
 Each format needs the ids it knows the plugin by, and an export:

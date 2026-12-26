@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
-use egui::{KeyboardShortcut, Rect, Response, Ui, Vec2, vec2};
+use egui::{Context, KeyboardShortcut, PointerButton, Rect, Response, Ui, UiKind, Vec2, vec2};
 use plugframe::{EditorContext, ResizeLimits};
 
 use crate::controls::{Control, Sets};
@@ -19,6 +19,9 @@ use crate::window::Content;
 use crate::window::Update;
 #[cfg(not(target_os = "linux"))]
 use crate::windowing::WindowContext;
+
+/// What a fine drag or a fine turn of the wheel moves a control by, of a plain one's movement.
+pub(crate) const FINE: f32 = 0.1;
 
 /// What waits for the user, as a dialog, giving what applies its result to the editor's state.
 type Run<S> = Box<dyn FnOnce(&EditorContext) -> Box<dyn FnOnce(&mut S)>>;
@@ -246,6 +249,8 @@ pub struct Frame<'a, S> {
     dragged_files: Vec<PathBuf>,
     /// In a cell too, as a widget asks with the frame shared.
     pointer_lock: Cell<bool>,
+    /// How far the wheel moved since the frame before, in notches to the right and up.
+    wheel: Vec2,
 }
 
 /// The largest size an editor in the view `view` can have within a screen's work area `work`, its window being `outer`
@@ -295,6 +300,26 @@ pub(crate) fn unplaced_fit_size(work: Rect, outer: Rect, content: Rect, view: Re
     )
 }
 
+/// The pointer's movement in this pass of `egui`, in points.
+pub(crate) fn motion(egui: &Context) -> Vec2 {
+    egui.input(|input| {
+        input
+            .pointer
+            .motion()
+            .unwrap_or_else(|| input.pointer.delta())
+    })
+}
+
+/// How much of a movement counts: `FINE` while a key for it is held, Shift, or the one for commands, as Pro Tools' own
+/// controls have it.
+pub(crate) fn slowed(egui: &Context) -> f32 {
+    if egui.input(|input| input.modifiers.shift || input.modifiers.command) {
+        FINE
+    } else {
+        1.0
+    }
+}
+
 impl<'a, S: 'static> Frame<'a, S> {
     pub(crate) fn new(
         context: &'a EditorContext,
@@ -329,6 +354,7 @@ impl<'a, S: 'static> Frame<'a, S> {
             raw_keys: &[],
             dragged_files: Vec::new(),
             pointer_lock: Cell::new(false),
+            wheel: Vec2::ZERO,
         }
     }
 
@@ -396,6 +422,13 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// The frame, its window having taken `keys` since the frame before, as `raw_keys` gives them.
     pub fn with_raw_keys(mut self, keys: &'a [RawKey]) -> Self {
         self.raw_keys = keys;
+        self
+    }
+
+    /// The frame, the wheel having moved by `notches` since the frame before, to the right and up above 0, as `wheel`
+    /// reads them where the pointer of the test's egui context is.
+    pub fn with_wheel(mut self, notches: Vec2) -> Self {
+        self.wheel = notches;
         self
     }
 
@@ -802,15 +835,15 @@ impl<'a, S: 'static> Frame<'a, S> {
         &self.shortcuts
     }
 
-    /// Hides the pointer and holds it where it is while the drag under way goes on, so that a knob turns on past the edge
-    /// of the screen: egui tells the movement as `Response::drag_motion`, and the pointer shows again where it was as the
-    /// button is released. Asked in each frame of the drag, as `take_keys` is; a frame that does not ask lets the pointer
-    /// go. Nothing without a button of a mouse held, the primary, the secondary or the middle one, as for a finger or a
-    /// pen, which on Linux X11 gives as a mouse.
+    /// Hides the pointer and holds it where it is while the drag under way goes on, so that a knob turns on past the
+    /// edge of the screen: egui tells the movement as `Response::drag_motion`, and the pointer shows again where it was
+    /// as the button is released. Asked in each frame of the drag, as `take_keys` is; a frame that does not ask lets
+    /// the pointer go. Nothing without a button of a mouse held, the primary, the secondary or the middle one, as for a
+    /// finger or a pen, which on Linux X11 gives as a mouse.
     ///
-    /// The pointer is let go of too as the window closes or hides, or another app comes to the front; the drag then goes
-    /// on by the pointer's own movements until the button is released. `Response::drag_motion` is the movement either
-    /// way, where `Response::drag_delta` is none while the pointer is held.
+    /// The pointer is let go of too as the window closes or hides, or another app comes to the front; the drag then
+    /// goes on by the pointer's own movements until the button is released. `Response::drag_motion` is the movement
+    /// either way, where `Response::drag_delta` is none while the pointer is held.
     ///
     /// ```
     /// use plugframe_ui::Frame;
@@ -832,6 +865,73 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// Whether the frame asked to hold the pointer with `lock_pointer`.
     pub fn asked_pointer_lock(&self) -> bool {
         self.pointer_lock.get()
+    }
+
+    /// The movement of a drag of `response` by the primary button in this frame, in points, a tenth of the pointer's
+    /// while Shift is held, or ⌘, on Windows and Linux Ctrl, for a fine drag, as the `widgets` have it; none while it
+    /// is not dragged. The pointer is held where it is for it (`lock_pointer`), so that a knob turns on past the edge
+    /// of the screen. The frame that releases it has the movement up to the release.
+    ///
+    /// ```
+    /// use plugframe::Param;
+    /// use plugframe_ui::Frame;
+    /// use plugframe_ui::egui::{PointerButton, Sense, Ui, vec2};
+    ///
+    /// /// How many points a drag up goes from the least value to the most.
+    /// const TRAVEL: f64 = 200.0;
+    ///
+    /// /// A knob of `param`; `at` is where a drag of it is, from 0 to 1, as the parameter may round its value.
+    /// fn knob(ui: &mut Ui, frame: &Frame<'_, f64>, param: Param<f64>, at: &mut f64) {
+    ///     let context = frame.context();
+    ///     let knob = ui.allocate_response(vec2(40.0, 40.0), Sense::drag());
+    ///     if knob.drag_started_by(PointerButton::Primary) {
+    ///         *at = context.normalized(param);
+    ///         context.begin(param);
+    ///     }
+    ///     let up = -f64::from(frame.drag(&knob).y);
+    ///     if up != 0.0 {
+    ///         *at = (*at + up / TRAVEL).clamp(0.0, 1.0);
+    ///         context.set_normalized(param, *at);
+    ///     }
+    ///     if knob.drag_stopped_by(PointerButton::Primary) {
+    ///         context.end(param);
+    ///     }
+    ///     let notches = frame.wheel(ui, &knob);
+    ///     if notches != 0.0 {
+    ///         context.begin(param);
+    ///         context.set_normalized(param, context.normalized(param) + notches / 100.0);
+    ///         context.end(param);
+    ///     }
+    ///     frame.control(&knob, param);
+    /// }
+    /// ```
+    pub fn drag(&self, response: &Response) -> Vec2 {
+        if response.dragged_by(PointerButton::Primary) {
+            self.lock_pointer();
+        } else if !response.drag_stopped_by(PointerButton::Primary) {
+            return Vec2::ZERO;
+        }
+        motion(&response.ctx) * slowed(&response.ctx)
+    }
+
+    /// How far the wheel moved over `response`, a widget of `ui`, in this frame, in notches, more above 0: up or to the
+    /// right, whichever way the system scrolls, a tenth of it while Shift is held, or ⌘, on Windows and Linux Ctrl, as
+    /// for `drag`. A trackpad's fingers or a smooth wheel move by parts of a notch. The movement that goes on after the
+    /// fingers left a trackpad on macOS does not count.
+    ///
+    /// None while a button is held, nor in a `ScrollArea`, whose the wheel is.
+    pub fn wheel(&self, ui: &Ui, response: &Response) -> f64 {
+        let by = self.notches(ui, response);
+        f64::from(by.x + by.y) * f64::from(slowed(ui.ctx()))
+    }
+
+    /// The notches `wheel` counts, to the right and up, whatever keys are held.
+    pub(crate) fn notches(&self, ui: &Ui, response: &Response) -> Vec2 {
+        let taken = self.wheel == Vec2::ZERO
+            || !response.hovered()
+            || ui.input(|input| input.pointer.any_down())
+            || ui.stack().contained_in(UiKind::ScrollArea);
+        if taken { Vec2::ZERO } else { self.wheel }
     }
 
     /// The zoom the frame asked for with `set_zoom`, the last if it asked more than once.

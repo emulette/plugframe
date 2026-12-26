@@ -79,6 +79,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - A plugin may play the orchestral articulations of MIDI 2.0's profile M2-123-UM: `Note::articulation` says how a note is to be played, or a note off how it ends, as VST3 hosts give it a plugin with `Plugin::ARTICULATIONS` and CLAP and AU hosts in MIDI 2.0's notes, `Plugin::articulations` tells VST3 hosts which the plugin has, `Notice::Articulations` that they changed, and `plugframe::articulation` finds the nearest to one it has not; what a plugin sends carries them to VST3 and AU hosts.
 - plugframe-ui: the pointer takes every shape egui asks for, as a crosshair, a one-way arrow at an edge or none at all (`egui::CursorIcon::None`), where it was the arrow for all but a hand, a text's and four arrows.
 - plugframe-ui: `Frame::lock_pointer` hides the pointer and holds it where it is while a drag goes on, so that a plugin's own knob turns on past the edge of the screen, and `Frame::asked_pointer_lock` tells a test; `Response::drag_motion` is the drag's movement with or without it.
+- plugframe-ui: `Frame::drag` and `Frame::wheel` give a knob a plugin draws itself the movement the slider has: a drag's, a tenth with Shift, ⌘ or Ctrl held, with the pointer held in its place, and the wheel's in notches; `Frame::with_wheel` gives a detached frame a turn of the wheel.
 
 ### Changed
 
@@ -113,6 +114,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: a MIDI effect says its audio passes unchanged, so that Pro Tools routes the audio past it, where it went through the plugin.
 - VST3: a host takes the changes a factory preset or settings make in the editor (`EditorContext::apply_preset`, `apply_settings`) as made at one time, and may undo them as one, where each was an edit of its own; `testing::RecordingHost` records them between a `HostEdit::StartGroup` and a `FinishGroup`, which a test that compares all it recorded of an applied preset sees.
 - plugframe-ui: Pro Tools, and a CLAP host with the draft extension `param-hovered`, as REAPER 7.80, are told which parameter's control the pointer is on, of the widgets and of a control told of with `Frame::control`.
+- plugframe-ui: a slider sets the parameter's default on a double-click, moves by a tenth with Shift held, or ⌘, on Windows and Linux Ctrl, the pointer hidden and held in its place, and turns with the wheel, where a double-click left it at the pointer and the key and the wheel did nothing; an editor that wants the old one adds an `egui::Slider` and makes the edits with `EditorContext`.
+- plugframe-ui: on macOS egui hears whether a mouse wheel, a trackpad's fingers or the momentum after them scroll, and where the gesture starts and ends, so that a `ScrollArea` stretches past its end under the fingers and springs back, where it stopped there.
 
 ### Fixed
 
@@ -130,6 +133,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3, CLAP, AU and AAX: a host reads the parameters' names again as a state or a preset it sets changes one (`Plugin::parameter_name`), before any block is processed too, where it did only once the plugin told it.
 - `Plugin::tail`'s default is `Tail::Infinite` for a plugin without an audio input, a key input, an auxiliary input, notes and MIDI, as a tone generator, where it was `Tail::None`, by which a host may stop processing the plugin, which then fell silent.
 - AU: in a hot reload build, a host may dispose of the unit as it hears an edit of the plugin's, where the shell went on using what that freed.
+- plugframe-ui: the host's gesture of a slider ends as Esc or another mouse button ends the drag, where it stayed open.
 
 ## [0.3.9] - 2026-12-24
 

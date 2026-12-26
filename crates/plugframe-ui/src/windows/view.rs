@@ -15,7 +15,7 @@ use std::ptr::NonNull;
 
 use baseview::WindowContext;
 use baseview::dpi::LogicalSize;
-use egui::{Pos2, Rect, Vec2, pos2, vec2};
+use egui::{MouseWheelSource, Pos2, Rect, TouchPhase, Vec2, pos2, vec2};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
@@ -45,6 +45,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PCWSTR;
 
 use super::touch::{self, Finger};
+use crate::input::Scrolled;
 use crate::{frame, placing};
 
 /// The host's window, as the window library takes a parent.
@@ -436,6 +437,16 @@ pub(crate) fn mouse_pressed() -> bool {
         .map(|button| unsafe { GetAsyncKeyState(i32::from(button.0)) } != 0)
         .fold(false, |any, pressed| any | pressed);
     pressed || matches!(touch::finger(), Some(Finger::Down(_)))
+}
+
+/// What the system says of the scroll being handled: Windows says neither what scrolled nor whether it goes against the
+/// device's movement.
+pub(crate) fn scrolled() -> Scrolled {
+    Scrolled {
+        source: MouseWheelSource::Unknown,
+        phase: TouchPhase::Move,
+        inverted: false,
+    }
 }
 
 /// Whether the press being handled is of a mouse's button, rather than of a finger or a pen.

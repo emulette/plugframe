@@ -45,8 +45,8 @@ use baseview::{
     PlatformHandle, ScrollDelta, WindowEvent, WindowSettings, WindowSize,
 };
 use egui::{
-    Context, HoveredFile, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2,
-    RawInput, Rect, TouchPhase, Ui, Vec2, ViewportId, pos2, vec2,
+    Context, HoveredFile, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect,
+    TouchPhase, Ui, Vec2, ViewportId, pos2, vec2,
 };
 use keyboard_types::{Key, KeyState, KeyboardEvent, NamedKey};
 use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits, panics};
@@ -481,9 +481,11 @@ struct EditorWindow<S> {
     movement: Movement,
     /// The buttons held of those pressed in the window.
     held: Held,
-    /// Holds the pointer where it is, hidden, while a drag's frames ask for it (`Frame::lock_pointer`): dropped, it lets
-    /// the pointer go. It is not borrowed over a call to the system, which may send the window messages in one.
+    /// Holds the pointer where it is, hidden, while a drag's frames ask for it (`Frame::lock_pointer`): dropped, it
+    /// lets the pointer go. It is not borrowed over a call to the system, which may send the window messages in one.
     lock: RefCell<Option<Rc<PointerLock>>>,
+    /// How far the wheel moved since the last frame, in notches to the right and up.
+    wheel: Cell<Vec2>,
     modifiers: Cell<Modifiers>,
     /// The cursor shown over the view.
     cursor: Cell<MouseCursor>,
@@ -618,6 +620,7 @@ impl<S: 'static> EditorWindow<S> {
             movement: Movement::default(),
             held: Held::default(),
             lock: RefCell::new(None),
+            wheel: Cell::new(Vec2::ZERO),
             modifiers: Cell::new(Modifiers::default()),
             cursor: Cell::new(MouseCursor::Default),
             typing: Cell::new(false),
@@ -763,7 +766,8 @@ impl<S: 'static> EditorWindow<S> {
         let in_view = vec2(size.logical.width as f32, size.logical.height as f32);
         let mut input = self.input.take();
         let raw_keys = self.raw_keys.take();
-        // egui gives its input to the first pass of a frame alone, and so does the frame its keys.
+        let wheel = self.wheel.take();
+        // egui gives its input to the first pass of a frame alone, and so does the frame its keys and its wheel.
         let first_pass = Cell::new(true);
         input.time = Some(self.start.elapsed().as_secs_f64());
         // egui grows its font atlas, and checks the images an editor loads, up to the side the GPU takes rather than its
@@ -840,13 +844,11 @@ impl<S: 'static> EditorWindow<S> {
             let limits = content.resize_limits.filter(|_| self.is_editor());
             let on_screen = view::pointer_on_screen(&self.window);
             self.egui.run_ui(input, |ui| {
+                let first_pass = first_pass.replace(false);
                 let mut frame = Frame::new(&self.context, in_view, fit, zoom)
                     .with_waker(content.waker.clone())
-                    .with_raw_keys(if first_pass.replace(false) {
-                        &raw_keys
-                    } else {
-                        &[]
-                    })
+                    .with_raw_keys(if first_pass { &raw_keys } else { &[] })
+                    .with_wheel(if first_pass { wheel } else { Vec2::ZERO })
                     .with_scaling_of(scaling)
                     .with_resize_refused(learnt.refused)
                     .with_dragged(learnt.dragged)
@@ -1048,8 +1050,8 @@ impl<S: 'static> EditorWindow<S> {
         Some(Drawn { asked, rendered })
     }
 
-    /// Holds the pointer on as the frame before did with `lock`, or from now on, if the frame `asked` for it and a button
-    /// of a mouse is held, and lets it go otherwise; whether it is held.
+    /// Holds the pointer on as the frame before did with `lock`, or from now on, if the frame `asked` for it and a
+    /// button of a mouse is held, and lets it go otherwise; whether it is held.
     fn hold_pointer(&self, asked: bool, lock: Option<Rc<PointerLock>>) -> bool {
         let asked = asked && self.held.may_hold();
         let lock = lock
@@ -1415,6 +1417,9 @@ impl<S: 'static> EditorWindow<S> {
             }
             MouseEvent::WheelScrolled { delta, modifiers } => {
                 self.set_modifiers(&modifiers);
+                let scrolled = view::scrolled();
+                let notches = input::notches(delta, &scrolled, self.modifiers.get().shift);
+                self.wheel.set(self.wheel.get() + notches);
                 let (unit, delta) = match delta {
                     ScrollDelta::Lines { x, y } => {
                         // Windows and X11 count a tilt of the wheel to the right as positive, a scroll to the right;
@@ -1428,13 +1433,25 @@ impl<S: 'static> EditorWindow<S> {
                         (MouseWheelUnit::Point, vec2(x, y) / self.egui.zoom_factor())
                     }
                 };
-                self.push(egui::Event::MouseWheel {
+                let modifiers = self.modifiers.get();
+                let event = |phase, delta| egui::Event::MouseWheel {
                     unit,
                     delta,
-                    phase: TouchPhase::Move,
-                    source: MouseWheelSource::Unknown,
-                    modifiers: self.modifiers.get(),
-                });
+                    phase,
+                    source: scrolled.source,
+                    modifiers,
+                };
+                // egui takes a movement from the events between a gesture's start and end alone.
+                let moved = event(TouchPhase::Move, delta);
+                match scrolled.phase {
+                    TouchPhase::Start => {
+                        self.push_all([event(TouchPhase::Start, Vec2::ZERO), moved])
+                    }
+                    TouchPhase::Move => self.push(moved),
+                    TouchPhase::End | TouchPhase::Cancel => {
+                        self.push_all([moved, event(TouchPhase::End, Vec2::ZERO)]);
+                    }
+                }
             }
             // The pointer held is where it was as it started to be.
             MouseEvent::CursorLeft if self.lock.borrow().is_some() => {}

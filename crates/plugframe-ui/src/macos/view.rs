@@ -13,7 +13,7 @@ use std::ptr;
 use std::ptr::NonNull;
 
 use baseview::WindowContext;
-use egui::{Pos2, Rect, Vec2, pos2, vec2};
+use egui::{MouseWheelSource, Pos2, Rect, TouchPhase, Vec2, pos2, vec2};
 use objc2::ffi::{
     OBJC_ASSOCIATION_ASSIGN, class_addMethod, objc_getAssociatedObject, objc_setAssociatedObject,
 };
@@ -21,9 +21,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::{
-    NSApplication, NSCursor, NSEvent, NSEventModifierFlags, NSEventSubtype, NSEventType, NSView,
-    NSWindow, NSWindowButton, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask,
-    NSWindowTitleVisibility,
+    NSApplication, NSCursor, NSEvent, NSEventModifierFlags, NSEventPhase, NSEventSubtype,
+    NSEventType, NSView, NSWindow, NSWindowButton, NSWindowOcclusionState, NSWindowOrderingMode,
+    NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_core_graphics::{CGAssociateMouseAndMouseCursorPosition, CGError};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
@@ -33,6 +33,7 @@ use raw_window_handle::{
 };
 
 use super::errors::PointerNotHeld;
+use crate::input::Scrolled;
 use crate::{frame, placing};
 
 /// An `NSView` of the host's or the plug-in's own, as the window library takes a parent.
@@ -447,6 +448,37 @@ pub(crate) fn mouse_pressed() -> bool {
     NSEvent::pressedMouseButtons() != 0
 }
 
+/// What AppKit says of the scroll it is handing out: a trackpad's fingers go through phases, as does the momentum after
+/// them, and a wheel has none.
+pub(crate) fn scrolled() -> Scrolled {
+    let event = MainThreadMarker::new()
+        .and_then(|mtm| NSApplication::sharedApplication(mtm).currentEvent())
+        // An event of another type has no phases.
+        .filter(|event| event.r#type() == NSEventType::ScrollWheel);
+    let Some(event) = event else {
+        return Scrolled {
+            source: MouseWheelSource::Unknown,
+            phase: TouchPhase::Move,
+            inverted: false,
+        };
+    };
+    let (source, phase) = match (event.momentumPhase(), event.phase()) {
+        (NSEventPhase::None, NSEventPhase::None) => (MouseWheelSource::Wheel, NSEventPhase::None),
+        (NSEventPhase::None, phase) => (MouseWheelSource::Trackpad, phase),
+        (momentum, _) => (MouseWheelSource::Momentum, momentum),
+    };
+    let phase = match phase {
+        NSEventPhase::MayBegin | NSEventPhase::Began => TouchPhase::Start,
+        NSEventPhase::Ended | NSEventPhase::Cancelled => TouchPhase::End,
+        _ => TouchPhase::Move,
+    };
+    Scrolled {
+        source,
+        phase,
+        inverted: event.isDirectionInvertedFromDevice(),
+    }
+}
+
 /// Whether the press AppKit is handing out is of a mouse's or a trackpad's button, rather than of a pen's tip.
 pub(crate) fn pressed_by_mouse() -> bool {
     let event = MainThreadMarker::new()
@@ -460,8 +492,8 @@ pub(crate) fn pressed_by_mouse() -> bool {
     })
 }
 
-/// Holds the pointer where it is, hidden, until it is dropped: the mouse moves on without it, and its events tell by how
-/// much.
+/// Holds the pointer where it is, hidden, until it is dropped: the mouse moves on without it, and its events tell by
+/// how much.
 pub(crate) struct PointerLock {
     /// The app was in front as the pointer was held.
     active: bool,

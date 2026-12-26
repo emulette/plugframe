@@ -231,9 +231,10 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   and Compare. The manifest names the AudioSuite window's buttons and turns what it offers on and off, the editor asks
   for a render or an analysis, and the plugin knows a preview from a render that stays.
 - **egui editors.** The editor is [egui](https://github.com/emilk/egui) itself, drawn with Metal on macOS, Direct3D 11
-  on Windows and OpenGL on Linux: widgets bound to parameters, resizing, zoom, menus and the system's file dialogs. Text
-  fields take input methods such as Korean, and links open in the browser. The same editor also opens in an app window
-  of its own. Pro Tools takes its own clicks on a control, a widget of the plugin's own and one of several parameters
+  on Windows and OpenGL on Linux: widgets bound to parameters, resizing, zoom, menus and the system's file dialogs. A
+  slider has fine drags past the edge of the screen, its default on a double-click and the wheel, and a knob of the
+  plugin's own can have them too. Text fields take input methods such as Korean, and links open in the browser. The same
+  editor also opens in an app window of its own. Pro Tools takes its own clicks on a control, a widget of the plugin's own and one of several parameters
   among them, and learns which one the pointer is on, as VST3 and CLAP hosts may. A plugin may ask a VST3 or CLAP host
   to show its editor, and a VST3 host to turn on its key input or another bus. The user drags files the plugin made out
   of the editor, onto a track or into a folder.

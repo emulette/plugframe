@@ -4,8 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use baseview::{DropData, MouseCursor};
-use egui::{DroppedFile, DroppedFileHandle, HoveredFile, Modifiers};
+use baseview::{DropData, MouseCursor, ScrollDelta};
+use egui::{
+    DroppedFile, DroppedFileHandle, HoveredFile, Modifiers, MouseWheelSource, TouchPhase, Vec2,
+    vec2,
+};
 use keyboard_types::{Code, Key, KeyState, KeyboardEvent, NamedKey};
 
 /// A key pressed or released, as the system gave it to the editor's window, before egui reads it: a frame gives the
@@ -140,6 +143,44 @@ pub(crate) fn key_event(event: &KeyboardEvent, modifiers: Modifiers) -> Option<e
 /// The egui key at `code`'s place on the keyboard, the key there on a US keyboard, whatever the layout.
 pub(crate) fn physical_key(code: Code) -> Option<egui::Key> {
     egui::Key::from_name(&code.to_string())
+}
+
+/// How far a precise scroll, as of a trackpad, goes for a notch of a wheel, in logical pixels: as far as egui scrolls
+/// for a line by default (`InputOptions::line_scroll_speed`).
+const NOTCH: f32 = 40.0;
+
+/// What the system says of a scroll beside how far it goes.
+pub(crate) struct Scrolled {
+    pub(crate) source: MouseWheelSource,
+    /// Where in the gesture of a trackpad's fingers, or the momentum after it, it is: `TouchPhase::Move` for one that
+    /// has no start or end.
+    pub(crate) phase: TouchPhase,
+    /// It goes against the device's movement, as macOS' natural scrolling does.
+    pub(crate) inverted: bool,
+}
+
+/// How far the wheel moved in a scroll by `delta`, in notches, above 0 to the right and up, `shift` being held: a
+/// wheel's line is a notch. None for the momentum of a trackpad's scroll, which nobody turns.
+pub(crate) fn notches(delta: ScrollDelta, scrolled: &Scrolled, shift: bool) -> Vec2 {
+    if scrolled.source == MouseWheelSource::Momentum {
+        return Vec2::ZERO;
+    }
+    let by = match delta {
+        ScrollDelta::Lines { x, y } => vec2(x, y),
+        ScrollDelta::Pixels { x, y } => vec2(x, y) / NOTCH,
+    };
+    // AppKit counts what is moved to the right, a scroll to the left, as above 0; Windows and X11 the scroll.
+    let by = if cfg!(target_os = "macos") {
+        // It takes a wheel turned with Shift held as one turned sideways.
+        if shift && scrolled.source == MouseWheelSource::Wheel && by.y == 0.0 {
+            vec2(0.0, by.x)
+        } else {
+            vec2(-by.x, by.y)
+        }
+    } else {
+        by
+    };
+    if scrolled.inverted { -by } else { by }
 }
 
 /// The cursor for what egui asks: the arrow for the one of a context menu, which baseview has none of, and the pointing
@@ -376,6 +417,33 @@ mod tests {
             );
         }
         assert_eq!(mouse_cursor(egui::CursorIcon::None), MouseCursor::Hidden);
+    }
+
+    #[test]
+    fn a_scroll_up_or_to_the_right_is_notches_above_0_whichever_way_the_system_scrolls() {
+        let scrolled = |source, inverted| Scrolled {
+            source,
+            phase: TouchPhase::Move,
+            inverted,
+        };
+        let wheel = || scrolled(MouseWheelSource::Wheel, false);
+        let up = ScrollDelta::Lines { x: 0.0, y: 2.0 };
+        assert_eq!(notches(up, &wheel(), false), vec2(0.0, 2.0));
+        assert_eq!(notches(up, &wheel(), true), vec2(0.0, 2.0));
+        // A trackpad's fingers, as many points as egui scrolls for a line.
+        let line = egui::InputOptions::default().line_scroll_speed;
+        let fingers = ScrollDelta::Pixels { x: 0.0, y: line };
+        let trackpad = |inverted| scrolled(MouseWheelSource::Trackpad, inverted);
+        assert_eq!(notches(fingers, &trackpad(false), false), vec2(0.0, 1.0));
+        assert_eq!(notches(fingers, &trackpad(true), false), vec2(0.0, -1.0));
+        let left_over = scrolled(MouseWheelSource::Momentum, false);
+        assert_eq!(notches(fingers, &left_over, false), Vec2::ZERO);
+
+        let sideways = ScrollDelta::Lines { x: 1.0, y: 0.0 };
+        let right = if cfg!(target_os = "macos") { -1.0 } else { 1.0 };
+        assert_eq!(notches(sideways, &wheel(), false), vec2(right, 0.0));
+        #[cfg(target_os = "macos")]
+        assert_eq!(notches(sideways, &wheel(), true), vec2(0.0, 1.0));
     }
 
     #[test]
