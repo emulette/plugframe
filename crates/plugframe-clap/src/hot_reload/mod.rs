@@ -29,6 +29,7 @@ use clap_sys::ext::audio_ports::{
     clap_host_audio_ports, clap_plugin_audio_ports,
 };
 use clap_sys::ext::audio_ports_activation::clap_plugin_audio_ports_activation;
+use clap_sys::ext::audio_ports_config::clap_plugin_audio_ports_config;
 use clap_sys::ext::configurable_audio_ports::{
     clap_audio_port_configuration_request, clap_plugin_configurable_audio_ports,
 };
@@ -78,8 +79,9 @@ use crate::swap_activation::{SWAP_ACTIVATION, SwapActivationTable};
 mod extensions;
 
 use extensions::{
-    AUDIO_PORTS, AUDIO_PORTS_ACTIVATION, CONFIGURABLE_AUDIO_PORTS, EXTENSION_COUNT, GUI, IDS,
-    LATENCY, NOTE_PORTS, PARAMS, REMOTE_CONTROLS, RENDER, STATE, TAIL, VOICE_INFO,
+    AUDIO_PORTS, AUDIO_PORTS_ACTIVATION, AUDIO_PORTS_CONFIG, CONFIGURABLE_AUDIO_PORTS,
+    EXTENSION_COUNT, GUI, IDS, LATENCY, NOTE_PORTS, PARAMS, REMOTE_CONTROLS, RENDER, STATE, TAIL,
+    VOICE_INFO,
 };
 
 pub use plugframe::wrapper::hot_reload::Shell;
@@ -658,7 +660,27 @@ struct Told {
     render: Option<clap_plugin_render_mode>,
     /// The ports activated or deactivated, by direction and index: whether active, and the sample size.
     ports: Vec<(bool, u32, bool, u32)>,
-    configuration: Option<Vec<PortRequest>>,
+    /// The ports' configurations the host applied and selected, the last of each kind, in the order it did.
+    configurations: Vec<Configuration>,
+}
+
+/// How the host configured the ports.
+#[derive(Clone)]
+enum Configuration {
+    /// By what it asked of each port.
+    Applied(Vec<PortRequest>),
+    /// By a configuration of the plugin's list, its id: that leaves what it does not name, as the key's layout.
+    Selected(clap_id),
+}
+
+impl Told {
+    /// Notes `configuration` as the last, in place of the one of its kind before.
+    fn configured(&mut self, configuration: Configuration) {
+        let kind = std::mem::discriminant(&configuration);
+        self.configurations
+            .retain(|each| std::mem::discriminant(each) != kind);
+        self.configurations.push(configuration);
+    }
 }
 
 #[derive(Clone)]
@@ -1228,7 +1250,14 @@ fn configurable_audio_ports_apply_configuration(
     let copied = requests
         .iter()
         .map(|request| unsafe { PortRequest::copy(request) });
-    proxy.told().configuration = Some(copied.collect());
+    let copied = copied.collect();
+    proxy.told().configured(Configuration::Applied(copied));
+}
+
+fn audio_ports_config_select(proxy: &Proxy, id: clap_id, selected: bool) {
+    if selected {
+        proxy.told().configured(Configuration::Selected(id));
+    }
 }
 
 fn gui_create(proxy: &Proxy, api: *const c_char, floating: bool, created: bool) {
@@ -1693,13 +1722,23 @@ fn tell(new: &Instance, told: &Told) {
         ) {
             set(new.plugin, mode);
         }
-        if let (Some(configuration), Some(apply)) = (
-            &told.configuration,
-            new.extension_ref::<clap_plugin_configurable_audio_ports>(CONFIGURABLE_AUDIO_PORTS)
-                .and_then(|ports| ports.apply_configuration),
-        ) {
-            let requests: Vec<_> = configuration.iter().map(PortRequest::request).collect();
-            apply(new.plugin, requests.as_ptr(), requests.len() as u32);
+        let apply = new
+            .extension_ref::<clap_plugin_configurable_audio_ports>(CONFIGURABLE_AUDIO_PORTS)
+            .and_then(|ports| ports.apply_configuration);
+        let select = new
+            .extension_ref::<clap_plugin_audio_ports_config>(AUDIO_PORTS_CONFIG)
+            .and_then(|configurations| configurations.select);
+        for configuration in &told.configurations {
+            match (configuration, apply, select) {
+                (Configuration::Applied(requests), Some(apply), _) => {
+                    let requests: Vec<_> = requests.iter().map(PortRequest::request).collect();
+                    apply(new.plugin, requests.as_ptr(), requests.len() as u32);
+                }
+                (&Configuration::Selected(id), _, Some(select)) => {
+                    select(new.plugin, id);
+                }
+                _ => {}
+            }
         }
         if let Some(set_active) = new
             .extension_ref::<clap_plugin_audio_ports_activation>(AUDIO_PORTS_ACTIVATION)

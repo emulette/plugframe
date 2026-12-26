@@ -20,7 +20,7 @@ pub struct Bus {
 
 impl Bus {
     /// The main buses `buses` and the key input `key`.
-    pub(crate) fn new(buses: Buses, key: Option<Layout>) -> Self {
+    pub fn new(buses: Buses, key: Option<Layout>) -> Self {
         Self {
             layout: buses.output().unwrap_or(Layout::Mono),
             buses,

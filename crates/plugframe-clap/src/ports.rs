@@ -3,13 +3,17 @@
 //! stereo or one of the layouts of the plugin's pairs. An instrument has no main input, its key's port coming first,
 //! and a MIDI effect no audio port at all. Each speaker layout but mono and stereo is a surround port, whose channel
 //! map, given through the surround extension, is the layout's speakers in plugframe's order; the 9.x ones, whose wide
-//! speakers CLAP lacks, are none. An ambisonic layout is an ambisonic port, in ACN order and SN3D normalized, as the ambisonic
-//! extension says. The host configures the ports while the plugin is inactive, a MIDI effect's not at all; until it
-//! does, they are of the pair plugframe gives a host that chooses none. The host may turn the key's port off while the plugin is inactive, as it
+//! speakers CLAP lacks, are none. An ambisonic layout is an ambisonic port, in ACN order and SN3D normalized, as the
+//! ambisonic extension says.
+//!
+//! The host configures the ports while the plugin is inactive, a MIDI effect's not at all: it asks for the layout of
+//! each port, or selects one of the plugin's pairs from their list, by its name. Until it does, they are of the pair
+//! plugframe gives a host that chooses none. The host may turn the key's port off while the plugin is inactive, as it
 //! does when no key is routed: the processor then gets none. The plugin's auxiliary inputs are inputs after the key's,
 //! and its auxiliary outputs outputs after the main one, each of its own layout in every configuration, which the
 //! host may turn off as it may the key's: the processor then gets none of it.
 
+use std::borrow::Cow;
 use std::sync::atomic::Ordering;
 
 use clack_extensions::ambisonic::{
@@ -22,12 +26,17 @@ use clack_extensions::audio_ports::{
 use clack_extensions::audio_ports_activation::{
     PluginAudioPortsActivationImpl, PluginAudioPortsActivationSetImpl, SampleSize,
 };
+use clack_extensions::audio_ports_config::{
+    AudioPortConfigSelectError, AudioPortConfigWriter, AudioPortsConfiguration, MainPortInfo,
+    PluginAudioPortsConfigImpl, PluginAudioPortsConfigInfoImpl,
+};
 use clack_extensions::configurable_audio_ports::{
     AudioPortRequest, PluginConfigurableAudioPortsImpl,
 };
 use clack_extensions::surround::{
     PluginSurroundImpl, SurroundChannel, SurroundChannels, SurroundConfig, SurroundMapWriter,
 };
+use clack_plugin::plugin::PluginError;
 use clack_plugin::utils::ClapId;
 use plugframe::wrapper::{self, Bus, MAX_AUX, Shape};
 use plugframe::{AuxBus, Buses, Layout, Speaker, SpeakerKind};
@@ -207,6 +216,57 @@ impl<P: ClapPlugin> PluginConfigurableAudioPortsImpl for MainThread<'_, P> {
     }
 }
 
+/// The plugin's pairs of layouts as a list the user picks from by name.
+impl<P: ClapPlugin> PluginAudioPortsConfigImpl for MainThread<'_, P> {
+    fn count(&self) -> u32 {
+        wrapper::buses::<P>().len() as u32
+    }
+
+    fn get(&self, index: u32, writer: &mut AudioPortConfigWriter) {
+        let Some(&buses) = wrapper::buses::<P>().get(index as usize) else {
+            return;
+        };
+        let ports = Ports::of::<P>();
+        let main = |layout: Layout| MainPortInfo {
+            channel_count: layout.channels() as u32,
+            port_type: port_type(layout),
+        };
+        writer.write(&AudioPortsConfiguration {
+            id: configuration_id(buses),
+            name: configuration_name(buses).as_bytes(),
+            input_port_count: ports.count(true),
+            output_port_count: ports.count(false),
+            main_input: buses.input().map(main),
+            main_output: buses.output().map(main),
+        });
+    }
+
+    /// Sets the pair, and leaves the key's layout. clack refuses it while the plugin is active.
+    fn select(&self, id: ClapId) -> Result<(), PluginError> {
+        configuration::<P>(id)
+            .filter(|&buses| self.shared.instance.set_buses(buses))
+            .map(|_| ())
+            .ok_or_else(|| AudioPortConfigSelectError.into())
+    }
+}
+
+impl<P: ClapPlugin> PluginAudioPortsConfigInfoImpl for MainThread<'_, P> {
+    /// The pair the ports are of, however the host set it.
+    fn current_config(&self) -> Option<ClapId> {
+        Some(configuration_id(self.shared.instance.prepared().bus.buses))
+    }
+
+    /// What the audio ports extension would say of the port once the host selected `id`, the key's layout as it is.
+    fn get(&self, id: ClapId, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
+        let key = self.shared.instance.prepared().bus.key;
+        let info = configuration::<P>(id)
+            .and_then(|buses| Ports::of::<P>().info(Bus::new(buses, key), is_input, index));
+        if let Some(info) = info {
+            writer.set(&info);
+        }
+    }
+}
+
 impl<P: ClapPlugin> PluginAudioPortsActivationImpl for MainThread<'_, P> {
     fn can_activate_while_processing(&self) -> bool {
         false
@@ -260,6 +320,30 @@ impl<P: ClapPlugin> PluginAmbisonicImpl for MainThread<'_, P> {
             .is_some_and(is_ambisonic)
             .then_some(ACN_SN3D)
     }
+}
+
+/// The name of the configuration of `buses`: its layout's, "Mono to Stereo" where the input's is another than the
+/// output's, or an instrument's output's.
+fn configuration_name(buses: Buses) -> Cow<'static, str> {
+    match (buses.input(), buses.output()) {
+        (Some(input), Some(output)) if input != output => {
+            format!("{} to {}", input.name(), output.name()).into()
+        }
+        (_, layout) => layout.map_or("", Layout::name).into(),
+    }
+}
+
+/// The id of the configuration of `buses`: its name's hash, so that a host's project finds it again in a version of the
+/// plugin that lists more.
+fn configuration_id(buses: Buses) -> ClapId {
+    ClapId::new(wrapper::numeric_id(&configuration_name(buses)))
+}
+
+/// The pair of `P`'s whose configuration's id is `id`.
+fn configuration<P: ClapPlugin>(id: ClapId) -> Option<Buses> {
+    wrapper::buses::<P>()
+        .into_iter()
+        .find(|&buses| configuration_id(buses) == id)
 }
 
 /// The layouts of `P`'s pairs, inputs and outputs: its `LAYOUTS` for a plugin that lists no pairs.
@@ -411,8 +495,7 @@ pub(crate) fn is_ambisonic(layout: Layout) -> bool {
 }
 
 /// The CLAP surround channel of `speaker`; `None` for mono's, the wides and the ambisonic components, which a surround
-/// port lacks. CLAP's back
-/// speakers are plugframe's surrounds, and its top side speakers the top middle ones.
+/// port lacks. CLAP's back speakers are plugframe's surrounds, and its top side speakers the top middle ones.
 fn channel(speaker: Speaker) -> Option<SurroundChannel> {
     Some(match speaker {
         Speaker::Left => SurroundChannel::FrontLeft,
@@ -536,7 +619,11 @@ fn requested(list: &[AudioPortRequest<'_>], ports: Ports) -> Option<Requested> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::{CStr, CString};
+
     use clack_extensions::configurable_audio_ports::AudioPortRequestDetails;
+    use clap_sys::ext::audio_ports::clap_audio_port_info;
+    use clap_sys::ext::audio_ports_config::clap_audio_ports_config;
 
     use super::*;
 
@@ -864,15 +951,21 @@ mod tests {
     #[test]
     fn only_a_plugin_with_audio_ports_offers_their_configuration() {
         use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
-        use clap_sys::ext::audio_ports_config::CLAP_EXT_AUDIO_PORTS_CONFIG;
+        use clap_sys::ext::audio_ports_config::{
+            CLAP_EXT_AUDIO_PORTS_CONFIG, CLAP_EXT_AUDIO_PORTS_CONFIG_INFO,
+        };
         use clap_sys::ext::configurable_audio_ports::{
             CLAP_EXT_CONFIGURABLE_AUDIO_PORTS, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT,
         };
 
         use crate::testing::{Arpeggiator, Effect, Synth, Vocoder, Widening, offers};
+        // Both ways, as each serves another host: one that shows the user a menu of layouts reads the list, and one
+        // that sets the ports itself, as after a track's channels, asks for each port's layout.
         let configurable = [
             CLAP_EXT_CONFIGURABLE_AUDIO_PORTS,
             CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT,
+            CLAP_EXT_AUDIO_PORTS_CONFIG,
+            CLAP_EXT_AUDIO_PORTS_CONFIG_INFO,
         ];
         for id in configurable {
             assert!(offers::<Effect>(id));
@@ -885,8 +978,170 @@ mod tests {
             offers::<Arpeggiator>(CLAP_EXT_AUDIO_PORTS),
             "none, as it says"
         );
-        assert!(!offers::<Effect>(CLAP_EXT_AUDIO_PORTS_CONFIG));
-        assert!(!offers::<Arpeggiator>(CLAP_EXT_AUDIO_PORTS_CONFIG));
+    }
+
+    /// The configurations `P` lists, and for each, once selected, what the configuration's info said of every port
+    /// before and what the audio ports say after, as a host reads them through the extensions' tables.
+    fn configurations<P: ClapPlugin>() -> Vec<Listed> {
+        use clap_sys::ext::audio_ports::{CLAP_EXT_AUDIO_PORTS, clap_plugin_audio_ports};
+        use clap_sys::ext::audio_ports_config::{
+            CLAP_EXT_AUDIO_PORTS_CONFIG, CLAP_EXT_AUDIO_PORTS_CONFIG_INFO,
+            clap_plugin_audio_ports_config, clap_plugin_audio_ports_config_info,
+        };
+        crate::testing::with_initialized::<P, _>(&crate::testing::HOST, |plugin| {
+            // SAFETY: clack's functions of the plugin it made, on the test's thread, its main thread, while it is not
+            // active; each table is its extension's, and each info and configuration, zeroed, is all numbers, pointers
+            // and arrays of them, its name and types nul-terminated strings.
+            unsafe {
+                let table = |id: &CStr| {
+                    (*plugin).get_extension.expect("the test panics")(plugin, id.as_ptr())
+                };
+                let ports = &*table(CLAP_EXT_AUDIO_PORTS).cast::<clap_plugin_audio_ports>();
+                let list =
+                    &*table(CLAP_EXT_AUDIO_PORTS_CONFIG).cast::<clap_plugin_audio_ports_config>();
+                let infos = &*table(CLAP_EXT_AUDIO_PORTS_CONFIG_INFO)
+                    .cast::<clap_plugin_audio_ports_config_info>();
+                let (count, get, select) = (
+                    list.count.expect("the test panics"),
+                    list.get.expect("the test panics"),
+                    list.select.expect("the test panics"),
+                );
+                let current = infos.current_config.expect("the test panics");
+                let n = count(plugin);
+                let mut configuration = std::mem::zeroed();
+                assert!(!get(plugin, n, &mut configuration));
+                let before = current(plugin);
+                assert!(!select(plugin, 0), "no configuration's id");
+                assert_eq!(current(plugin), before);
+                (0..n)
+                    .map(|index| {
+                        let mut each = std::mem::zeroed::<clap_audio_ports_config>();
+                        assert!(get(plugin, index, &mut each));
+                        let mut said = Vec::new();
+                        for (is_input, count) in [
+                            (true, each.input_port_count),
+                            (false, each.output_port_count),
+                        ] {
+                            // One past the last is no port.
+                            for port in 0..=count {
+                                let mut info = std::mem::zeroed();
+                                let get = infos.get.expect("the test panics");
+                                let got = get(plugin, each.id, port, is_input, &mut info);
+                                said.push(got.then(|| port_said(&info)));
+                            }
+                        }
+                        assert!(select(plugin, each.id));
+                        assert_eq!(current(plugin), each.id);
+                        let mut now = Vec::new();
+                        for is_input in [true, false] {
+                            let count = ports.count.expect("the test panics")(plugin, is_input);
+                            for port in 0..=count {
+                                let mut info = std::mem::zeroed();
+                                let get = ports.get.expect("the test panics");
+                                let got = get(plugin, port, is_input, &mut info);
+                                now.push(got.then(|| port_said(&info)));
+                            }
+                        }
+                        assert_eq!(said, now);
+                        Listed {
+                            name: CStr::from_ptr(each.name.as_ptr())
+                                .to_string_lossy()
+                                .into_owned(),
+                            input: each.has_main_input.then_some(each.main_input_channel_count),
+                            output: each
+                                .has_main_output
+                                .then_some(each.main_output_channel_count),
+                            ports: (each.input_port_count, each.output_port_count),
+                        }
+                    })
+                    .collect()
+            }
+        })
+    }
+
+    /// A configuration as a host reads it: its name, its main ports' channels and how many ports it has.
+    #[derive(Debug, PartialEq)]
+    struct Listed {
+        name: String,
+        input: Option<u32>,
+        output: Option<u32>,
+        ports: (u32, u32),
+    }
+
+    /// What a port's info says that a configuration may change: its id, channels, pair and type.
+    ///
+    /// # Safety
+    ///
+    /// The info's type is null or a nul-terminated string.
+    unsafe fn port_said(info: &clap_audio_port_info) -> (u32, u32, u32, Option<CString>) {
+        // SAFETY: as the caller says.
+        let kind = unsafe { info.port_type.as_ref().map(|kind| CStr::from_ptr(kind)) };
+        (
+            info.id,
+            info.channel_count,
+            info.in_place_pair,
+            kind.map(CStr::to_owned),
+        )
+    }
+
+    #[test]
+    fn each_pair_is_a_configuration_by_name_that_a_host_selects() {
+        use crate::testing::{Splitter, Synth, Widening};
+        let listed = |name: &str, input, output, ports| Listed {
+            name: name.to_owned(),
+            input,
+            output,
+            ports,
+        };
+        // The key's port is an input of each.
+        assert_eq!(
+            configurations::<Widening>(),
+            [
+                listed("Mono", Some(1), Some(1), (2, 1)),
+                listed("Mono to Stereo", Some(1), Some(2), (2, 1)),
+                listed("Stereo", Some(2), Some(2), (2, 1)),
+            ]
+        );
+        // An instrument's are its outputs', without a main input.
+        assert_eq!(
+            configurations::<Synth>(),
+            [
+                listed("5.1", None, Some(6), (1, 1)),
+                listed("Stereo", None, Some(2), (1, 1)),
+            ]
+        );
+        // The auxiliary ports count.
+        assert!(
+            configurations::<Splitter>()
+                .iter()
+                .all(|each| each.ports == (3, 3))
+        );
+    }
+
+    #[test]
+    fn a_selected_configuration_leaves_the_key_s_layout() {
+        use crate::testing::{Widening, with_main_thread};
+        with_main_thread::<Widening, _>(|main_thread| {
+            let mono = AudioPortRequestDetails::mono();
+            assert!(main_thread.apply_configuration(&[input(KEY_PORT, mono)]));
+            let stereo = Buses::effect(Layout::Stereo);
+            assert!(main_thread.select(configuration_id(stereo)).is_ok());
+            let bus = main_thread.shared.instance.prepared().bus;
+            assert_eq!((bus.buses, bus.key), (stereo, Some(Layout::Mono)));
+        });
+    }
+
+    #[test]
+    fn no_two_pairs_of_layouts_share_a_configuration_s_id() {
+        let mut ids: Vec<u32> = LAYOUTS
+            .into_iter()
+            .flat_map(|input| {
+                LAYOUTS.map(|output| configuration_id(Buses::new(input, output)).get())
+            })
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), LAYOUTS.len() * LAYOUTS.len());
     }
 
     #[test]

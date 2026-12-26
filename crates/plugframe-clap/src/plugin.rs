@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use clack_extensions::ambisonic::PluginAmbisonic;
 use clack_extensions::audio_ports::PluginAudioPorts;
 use clack_extensions::audio_ports_activation::PluginAudioPortsActivation;
+use clack_extensions::audio_ports_config::{PluginAudioPortsConfig, PluginAudioPortsConfigInfo};
 use clack_extensions::configurable_audio_ports::PluginConfigurableAudioPorts;
 use clack_extensions::gui::PluginGui;
 use clack_extensions::latency::{HostLatency, PluginLatency, PluginLatencyImpl};
@@ -67,7 +68,10 @@ impl<P: ClapPlugin> Plugin for Clap<P> {
             .register::<PluginSurround>()
             .register::<PluginAmbisonic>();
         if ports::Ports::of::<P>().configurable() {
-            builder.register::<PluginConfigurableAudioPorts>();
+            builder
+                .register::<PluginConfigurableAudioPorts>()
+                .register::<PluginAudioPortsConfig>()
+                .register::<PluginAudioPortsConfigInfo>();
         }
         if P::SIDECHAIN || !(P::AUX_INPUTS.is_empty() && P::AUX_OUTPUTS.is_empty()) {
             builder.register::<PluginAudioPortsActivation>();

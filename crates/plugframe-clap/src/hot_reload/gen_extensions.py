@@ -16,7 +16,7 @@ import pathlib
 import re
 import sys
 
-# (the extension's name, which is its clap-sys module's, and the ids it is known by)
+# (the extension's name, which is its clap-sys module's but for those in WITHIN, and the ids it is known by)
 EXTENSIONS = [
     ("audio_ports", ["CLAP_EXT_AUDIO_PORTS"]),
     ("params", ["CLAP_EXT_PARAMS"]),
@@ -31,6 +31,9 @@ EXTENSIONS = [
     ("ambisonic", ["CLAP_EXT_AMBISONIC", "CLAP_EXT_AMBISONIC_COMPAT"]),
     ("configurable_audio_ports",
      ["CLAP_EXT_CONFIGURABLE_AUDIO_PORTS", "CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT"]),
+    ("audio_ports_config", ["CLAP_EXT_AUDIO_PORTS_CONFIG"]),
+    ("audio_ports_config_info",
+     ["CLAP_EXT_AUDIO_PORTS_CONFIG_INFO", "CLAP_EXT_AUDIO_PORTS_CONFIG_INFO_COMPAT"]),
     ("audio_ports_activation",
      ["CLAP_EXT_AUDIO_PORTS_ACTIVATION", "CLAP_EXT_AUDIO_PORTS_ACTIVATION_COMPAT"]),
     ("note_ports", ["CLAP_EXT_NOTE_PORTS"]),
@@ -40,6 +43,9 @@ EXTENSIONS = [
     ("gain_adjustment_metering", ["CLAP_EXT_GAIN_ADJUSTMENT_METERING"]),
 ]
 
+# The extensions clap-sys declares in another's module, and that module.
+WITHIN = {"audio_ports_config_info": "audio_ports_config"}
+
 # The extensions declared by hand, and the module of plugframe-clap that declares each.
 DECLARED = {"gain_adjustment_metering": "gain_reduction"}
 
@@ -48,13 +54,13 @@ HOOKED = {
     ("gui", "create"), ("gui", "destroy"), ("gui", "set_scale"), ("gui", "set_size"), ("gui", "set_parent"),
     ("gui", "set_transient"), ("gui", "suggest_title"), ("gui", "show"), ("gui", "hide"),
     ("render", "set"), ("audio_ports_activation", "set_active"),
-    ("configurable_audio_ports", "apply_configuration"),
+    ("configurable_audio_ports", "apply_configuration"), ("audio_ports_config", "select"),
 }
 
 # Functions mod.rs implements itself.
 OWN = {("params", "flush")}
 
-DEFAULTS = {"bool": "false", "u32": "0", "f64": "0.0", "()": "()"}
+DEFAULTS = {"bool": "false", "u32": "0", "f64": "0.0", "clap_id": "CLAP_INVALID_ID", "()": "()"}
 
 
 def fields(source, struct):
@@ -81,9 +87,9 @@ def main():
         "use std::ffi::{c_char, c_void};",
         "",
         "use clap_sys::events::{clap_input_events, clap_output_events};",
-        "use clap_sys::ext::{" + ", ".join(m + "::*" for m, _ in EXTENSIONS if m not in DECLARED) + "};",
+        "use clap_sys::ext::{" + ", ".join(m + "::*" for m, _ in EXTENSIONS if m not in DECLARED and m not in WITHIN) + "};",
         "use clap_sys::factory::preset_discovery::clap_preset_discovery_location_kind;",
-        "use clap_sys::id::clap_id;",
+        "use clap_sys::id::{CLAP_INVALID_ID, clap_id};",
         "use clap_sys::plugin::clap_plugin;",
         "use clap_sys::stream::{clap_istream, clap_ostream};",
         "",
@@ -107,7 +113,7 @@ def main():
     for index, (module, _) in enumerate(EXTENSIONS):
         struct = f"clap_plugin_{module}"
         declared = DECLARED.get(module)
-        path = here.parent / f"{declared}.rs" if declared else src / "ext" / f"{module}.rs"
+        path = here.parent / f"{declared}.rs" if declared else src / "ext" / f"{WITHIN.get(module, module)}.rs"
         source = path.read_text()
         entries = []
         for name, params, ret in fields(source, struct):

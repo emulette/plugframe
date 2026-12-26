@@ -114,7 +114,11 @@ Every host:
   plays that track instead. Bypassed, Send is silent.
 - Layouts: on a track of each surround layout the host offers, the panel shows the layout and its speakers, and Solo set
   to each of them leaves only that speaker sounding, on the host's meter for it. On a track of each ambisonic order the
-  host offers, the panel shows its components from 0 on, and Solo set to ACN 0 leaves only the omnidirectional component, W.
+  host offers, the panel shows its components from 0 on, and Solo set to ACN 0 leaves only the omnidirectional
+  component, W.
+- Layouts' menu (CLAP: REAPER, Bitwig): the probe's ports follow the track's channels, as the panel's Layout shows,
+  though it lists its layouts too; where the host has a menu of them, it shows their names, and choosing one sets the
+  panel's Layout to it.
 - Input method: in the Name field, an input method's text shows in the field as it is composed, its candidates under the
   field: the Korean input method's 한글, Backspace in a syllable, Enter or an arrow key after one, and Hanja's candidates;
   the Japanese input method's にほん converted to 日本; Microsoft Pinyin's ceshi chosen as 测试. A click outside the field

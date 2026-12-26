@@ -13,19 +13,20 @@ use std::ffi::{c_char, c_void};
 
 use clap_sys::events::{clap_input_events, clap_output_events};
 use clap_sys::ext::{
-    ambisonic::*, audio_ports::*, audio_ports_activation::*, configurable_audio_ports::*, gui::*,
-    latency::*, note_ports::*, params::*, preset_load::*, remote_controls::*, render::*, state::*,
-    state_context::*, surround::*, tail::*, track_info::*, voice_info::*,
+    ambisonic::*, audio_ports::*, audio_ports_activation::*, audio_ports_config::*,
+    configurable_audio_ports::*, gui::*, latency::*, note_ports::*, params::*, preset_load::*,
+    remote_controls::*, render::*, state::*, state_context::*, surround::*, tail::*, track_info::*,
+    voice_info::*,
 };
 use clap_sys::factory::preset_discovery::clap_preset_discovery_location_kind;
-use clap_sys::id::clap_id;
+use clap_sys::id::{CLAP_INVALID_ID, clap_id};
 use clap_sys::plugin::clap_plugin;
 use clap_sys::stream::{clap_istream, clap_ostream};
 
 use super::Proxy;
 use crate::gain_reduction::*;
 
-pub(super) const EXTENSION_COUNT: usize = 18;
+pub(super) const EXTENSION_COUNT: usize = 20;
 
 pub(super) const AUDIO_PORTS: usize = 0;
 pub(super) const PARAMS: usize = 1;
@@ -39,12 +40,14 @@ pub(super) const PRESET_LOAD: usize = 8;
 pub(super) const SURROUND: usize = 9;
 pub(super) const AMBISONIC: usize = 10;
 pub(super) const CONFIGURABLE_AUDIO_PORTS: usize = 11;
-pub(super) const AUDIO_PORTS_ACTIVATION: usize = 12;
-pub(super) const NOTE_PORTS: usize = 13;
-pub(super) const VOICE_INFO: usize = 14;
-pub(super) const TRACK_INFO: usize = 15;
-pub(super) const REMOTE_CONTROLS: usize = 16;
-pub(super) const GAIN_ADJUSTMENT_METERING: usize = 17;
+pub(super) const AUDIO_PORTS_CONFIG: usize = 12;
+pub(super) const AUDIO_PORTS_CONFIG_INFO: usize = 13;
+pub(super) const AUDIO_PORTS_ACTIVATION: usize = 14;
+pub(super) const NOTE_PORTS: usize = 15;
+pub(super) const VOICE_INFO: usize = 16;
+pub(super) const TRACK_INFO: usize = 17;
+pub(super) const REMOTE_CONTROLS: usize = 18;
+pub(super) const GAIN_ADJUSTMENT_METERING: usize = 19;
 
 /// The ids of each extension, by its index in an instance's extensions.
 pub(super) const IDS: [&[&std::ffi::CStr]; EXTENSION_COUNT] = [
@@ -62,6 +65,11 @@ pub(super) const IDS: [&[&std::ffi::CStr]; EXTENSION_COUNT] = [
     &[
         CLAP_EXT_CONFIGURABLE_AUDIO_PORTS,
         CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT,
+    ],
+    &[CLAP_EXT_AUDIO_PORTS_CONFIG],
+    &[
+        CLAP_EXT_AUDIO_PORTS_CONFIG_INFO,
+        CLAP_EXT_AUDIO_PORTS_CONFIG_INFO_COMPAT,
     ],
     &[
         CLAP_EXT_AUDIO_PORTS_ACTIVATION,
@@ -857,6 +865,116 @@ unsafe extern "C" fn configurable_audio_ports_apply_configuration(
     result
 }
 
+unsafe extern "C" fn audio_ports_config_count(plugin: *const clap_plugin) -> u32 {
+    // SAFETY: the host passes the shell's plugin, alive for the call.
+    let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
+        return 0;
+    };
+    let instance = proxy.hold();
+    let extension = instance
+        .extension(12)
+        .cast::<clap_plugin_audio_ports_config>();
+    // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
+    let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.count) else {
+        return 0;
+    };
+    // SAFETY: the instance's own function, with its plugin and the host's arguments.
+    let result = unsafe { call(instance.plugin) };
+    drop(instance);
+    result
+}
+
+unsafe extern "C" fn audio_ports_config_get(
+    plugin: *const clap_plugin,
+    index: u32,
+    config: *mut clap_audio_ports_config,
+) -> bool {
+    // SAFETY: the host passes the shell's plugin, alive for the call.
+    let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
+        return false;
+    };
+    let instance = proxy.hold();
+    let extension = instance
+        .extension(12)
+        .cast::<clap_plugin_audio_ports_config>();
+    // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
+    let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.get) else {
+        return false;
+    };
+    // SAFETY: the instance's own function, with its plugin and the host's arguments.
+    let result = unsafe { call(instance.plugin, index, config) };
+    drop(instance);
+    result
+}
+
+unsafe extern "C" fn audio_ports_config_select(
+    plugin: *const clap_plugin,
+    config_id: clap_id,
+) -> bool {
+    // SAFETY: the host passes the shell's plugin, alive for the call.
+    let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
+        return false;
+    };
+    let instance = proxy.hold();
+    let extension = instance
+        .extension(12)
+        .cast::<clap_plugin_audio_ports_config>();
+    // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
+    let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.select) else {
+        return false;
+    };
+    // SAFETY: the instance's own function, with its plugin and the host's arguments.
+    let result = unsafe { call(instance.plugin, config_id) };
+    drop(instance);
+    super::audio_ports_config_select(proxy, config_id, result);
+    result
+}
+
+unsafe extern "C" fn audio_ports_config_info_current_config(plugin: *const clap_plugin) -> clap_id {
+    // SAFETY: the host passes the shell's plugin, alive for the call.
+    let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
+        return CLAP_INVALID_ID;
+    };
+    let instance = proxy.hold();
+    let extension = instance
+        .extension(13)
+        .cast::<clap_plugin_audio_ports_config_info>();
+    // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
+    let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.current_config)
+    else {
+        return CLAP_INVALID_ID;
+    };
+    // SAFETY: the instance's own function, with its plugin and the host's arguments.
+    let result = unsafe { call(instance.plugin) };
+    drop(instance);
+    result
+}
+
+unsafe extern "C" fn audio_ports_config_info_get(
+    plugin: *const clap_plugin,
+    config_id: clap_id,
+    port_index: u32,
+    is_input: bool,
+    config: *mut clap_audio_port_info,
+) -> bool {
+    // SAFETY: the host passes the shell's plugin, alive for the call.
+    let Some(proxy) = (unsafe { Proxy::of(plugin) }) else {
+        return false;
+    };
+    let instance = proxy.hold();
+    let extension = instance
+        .extension(13)
+        .cast::<clap_plugin_audio_ports_config_info>();
+    // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
+    let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.get) else {
+        return false;
+    };
+    // SAFETY: the instance's own function, with its plugin and the host's arguments.
+    let result = unsafe { call(instance.plugin, config_id, port_index, is_input, config) };
+    drop(instance);
+    result
+}
+
 unsafe extern "C" fn audio_ports_activation_can_activate_while_processing(
     plugin: *const clap_plugin,
 ) -> bool {
@@ -866,7 +984,7 @@ unsafe extern "C" fn audio_ports_activation_can_activate_while_processing(
     };
     let instance = proxy.hold();
     let extension = instance
-        .extension(12)
+        .extension(14)
         .cast::<clap_plugin_audio_ports_activation>();
     // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
     let Some(call) = (unsafe { extension.as_ref() })
@@ -893,7 +1011,7 @@ unsafe extern "C" fn audio_ports_activation_set_active(
     };
     let instance = proxy.hold();
     let extension = instance
-        .extension(12)
+        .extension(14)
         .cast::<clap_plugin_audio_ports_activation>();
     // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
     let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.set_active)
@@ -928,7 +1046,7 @@ unsafe extern "C" fn note_ports_count(plugin: *const clap_plugin, is_input: bool
         return 0;
     };
     let instance = proxy.hold();
-    let extension = instance.extension(13).cast::<clap_plugin_note_ports>();
+    let extension = instance.extension(15).cast::<clap_plugin_note_ports>();
     // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
     let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.count) else {
         return 0;
@@ -950,7 +1068,7 @@ unsafe extern "C" fn note_ports_get(
         return false;
     };
     let instance = proxy.hold();
-    let extension = instance.extension(13).cast::<clap_plugin_note_ports>();
+    let extension = instance.extension(15).cast::<clap_plugin_note_ports>();
     // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
     let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.get) else {
         return false;
@@ -970,7 +1088,7 @@ unsafe extern "C" fn voice_info_get(
         return false;
     };
     let instance = proxy.hold();
-    let extension = instance.extension(14).cast::<clap_plugin_voice_info>();
+    let extension = instance.extension(16).cast::<clap_plugin_voice_info>();
     // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
     let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.get) else {
         return false;
@@ -987,7 +1105,7 @@ unsafe extern "C" fn track_info_changed(plugin: *const clap_plugin) {
         return ();
     };
     let instance = proxy.hold();
-    let extension = instance.extension(15).cast::<clap_plugin_track_info>();
+    let extension = instance.extension(17).cast::<clap_plugin_track_info>();
     // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
     let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.changed) else {
         return ();
@@ -1004,7 +1122,7 @@ unsafe extern "C" fn remote_controls_count(plugin: *const clap_plugin) -> u32 {
         return 0;
     };
     let instance = proxy.hold();
-    let extension = instance.extension(16).cast::<clap_plugin_remote_controls>();
+    let extension = instance.extension(18).cast::<clap_plugin_remote_controls>();
     // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
     let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.count) else {
         return 0;
@@ -1025,7 +1143,7 @@ unsafe extern "C" fn remote_controls_get(
         return false;
     };
     let instance = proxy.hold();
-    let extension = instance.extension(16).cast::<clap_plugin_remote_controls>();
+    let extension = instance.extension(18).cast::<clap_plugin_remote_controls>();
     // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
     let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.get) else {
         return false;
@@ -1043,7 +1161,7 @@ unsafe extern "C" fn gain_adjustment_metering_get(plugin: *const clap_plugin) ->
     };
     let instance = proxy.hold();
     let extension = instance
-        .extension(17)
+        .extension(19)
         .cast::<clap_plugin_gain_adjustment_metering>();
     // SAFETY: the instance's extension, which its library keeps while it is loaded: always.
     let Some(call) = (unsafe { extension.as_ref() }).and_then(|extension| extension.get) else {
@@ -1158,6 +1276,22 @@ pub(super) fn table(index: usize) -> *const c_void {
             (&raw const TABLE).cast()
         }
         12 => {
+            static TABLE: clap_plugin_audio_ports_config = clap_plugin_audio_ports_config {
+                count: Some(audio_ports_config_count),
+                get: Some(audio_ports_config_get),
+                select: Some(audio_ports_config_select),
+            };
+            (&raw const TABLE).cast()
+        }
+        13 => {
+            static TABLE: clap_plugin_audio_ports_config_info =
+                clap_plugin_audio_ports_config_info {
+                    current_config: Some(audio_ports_config_info_current_config),
+                    get: Some(audio_ports_config_info_get),
+                };
+            (&raw const TABLE).cast()
+        }
+        14 => {
             static TABLE: clap_plugin_audio_ports_activation = clap_plugin_audio_ports_activation {
                 can_activate_while_processing: Some(
                     audio_ports_activation_can_activate_while_processing,
@@ -1166,33 +1300,33 @@ pub(super) fn table(index: usize) -> *const c_void {
             };
             (&raw const TABLE).cast()
         }
-        13 => {
+        15 => {
             static TABLE: clap_plugin_note_ports = clap_plugin_note_ports {
                 count: Some(note_ports_count),
                 get: Some(note_ports_get),
             };
             (&raw const TABLE).cast()
         }
-        14 => {
+        16 => {
             static TABLE: clap_plugin_voice_info = clap_plugin_voice_info {
                 get: Some(voice_info_get),
             };
             (&raw const TABLE).cast()
         }
-        15 => {
+        17 => {
             static TABLE: clap_plugin_track_info = clap_plugin_track_info {
                 changed: Some(track_info_changed),
             };
             (&raw const TABLE).cast()
         }
-        16 => {
+        18 => {
             static TABLE: clap_plugin_remote_controls = clap_plugin_remote_controls {
                 count: Some(remote_controls_count),
                 get: Some(remote_controls_get),
             };
             (&raw const TABLE).cast()
         }
-        17 => {
+        19 => {
             static TABLE: clap_plugin_gain_adjustment_metering =
                 clap_plugin_gain_adjustment_metering {
                     get: Some(gain_adjustment_metering_get),

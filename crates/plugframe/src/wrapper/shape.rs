@@ -2,12 +2,19 @@
 //! lists it as.
 
 use crate::layout::{self, Buses};
+use crate::parameter::numeric_id_of;
 use crate::plugin::Plugin;
 
 /// The pairs of main input and output layouts `P` takes, in its order: its `BUSES`, or where it lists none, each of its
 /// `LAYOUTS` the same in and out.
 pub fn buses<P: Plugin>() -> Vec<Buses> {
     listed::<P>().collect()
+}
+
+/// The id a format takes for what the plugin names `name` rather than numbers: the hash a parameter's numeric id is of
+/// its id, below 2^31.
+pub fn numeric_id(name: &str) -> u32 {
+    numeric_id_of(name)
 }
 
 /// `buses`, without allocating.

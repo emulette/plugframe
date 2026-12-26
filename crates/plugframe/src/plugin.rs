@@ -235,6 +235,8 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// mix having an input or an output with not, that lists one twice, that lists `Buses::NONE` otherwise, or that has
     /// a key input (`SIDECHAIN`) without audio, does not build.
     ///
+    /// A CLAP host may show the user the pairs as a list, each by its layout's name, or "Mono to Stereo".
+    ///
     /// Of the pairs of as many channels in and out, an AU host that tells its channels and not their layout gets the
     /// first listed, as with `LAYOUTS`.
     ///

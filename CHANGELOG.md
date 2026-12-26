@@ -27,6 +27,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Layout::Surround502`, `Surround504`, `Surround704`, `Surround706`, `Surround904`, `Surround906` and `Surround914`, and with the new speakers `Speaker::LeftCenter`, `Speaker::RightCenter` and `Speaker::SurroundCenter`, `Layout::Lcrs`, `Surround60`, `Surround61`, `Surround70Sdds` and `Surround71Sdds`: every format has them but CLAP those of 9.x, whose wide speakers it lacks; AAX manifests name them `"5.0.2"` to `"9.1.4"`, `lcrs`, `"6.0"`, `"6.1"`, `"7.0_sdds"` and `"7.1_sdds"`.
 - AU: a host may give a layout AU has no tag for, as 7.0.2 and 5.0.4, by its channels' descriptions, which tell it from another of as many channels; without them, it gets the first of as many the plugin lists.
 - `Layout::name`, `Speaker::name` and `Speaker::short_name` name a layout and a speaker as hosts do ("5.1", "Left Side Surround", "Lss"), and `Speaker::kind` tells the speakers at the listener's height, above it, the low-frequency effects and ambisonic components apart, a `SpeakerKind`.
+- CLAP: a plugin with audio ports lists its layouts, or its pairs of them, by name ("5.1", "Mono to Stereo") for hosts that let the user choose one, through `clap.audio-ports-config` and `clap.audio-ports-config-info/1`.
 
 ### Changed
 
