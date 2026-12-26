@@ -102,8 +102,6 @@ pub struct RangeShape {
     pub list: bool,
     /// Off or on: an AU boolean parameter.
     pub toggle: bool,
-    /// Along a logarithmic taper: an AU logarithmic parameter.
-    pub logarithmic: bool,
 }
 
 /// How the formats list a parameter of `range`.
@@ -117,13 +115,10 @@ pub fn range_shape(range: &Range) -> RangeShape {
             toggle: true,
             ..RangeShape::default()
         },
-        Range::Logarithmic { .. } => RangeShape {
-            logarithmic: true,
-            ..RangeShape::default()
-        },
         // Steps, not a list, so that a host that lists only a list's values lists no slot left for later choices. AU
         // glue lists a slotted choice's choices alone, from the parameter's own range.
         Range::Linear { .. }
+        | Range::Logarithmic { .. }
         | Range::Skewed { .. }
         | Range::Steps { .. }
         | Range::SlottedChoice { .. }

@@ -74,10 +74,6 @@ pub struct PfParameterInfo {
     pub automatable: bool,
     /// Off (0) or on (1).
     pub toggle: bool,
-    /// Continuous, evenly in ratio from `min` to `max`, as a frequency is: a host that draws the control's taper draws it
-    /// logarithmic. This taper too converts through `plugframe_parameter_to_normalized` and `plugframe_parameter_to_plain`,
-    /// as it may be reversed or have an interval.
-    pub logarithmic: bool,
     /// How many steps a control surface's knob takes over the whole range.
     pub surface_steps: u32,
     /// A preset holds it: it is not excluded from presets.
@@ -91,6 +87,8 @@ pub struct PfParameterInfo {
     pub ring: u32,
     /// The unit hosts may know by themselves: one of `PF_UNIT_*`.
     pub unit: u32,
+    /// The curve an AU host draws it along, one of AudioToolbox's `kAudioUnitParameterFlag_Display*`; 0 for a line.
+    pub au_display: u32,
 }
 
 // The C header asserts the same layout, so that a field changed on one side only stops the build.
@@ -102,13 +100,13 @@ const _: () = assert!(
         && offset_of!(PfParameterInfo, default_value) == 24
         && offset_of!(PfParameterInfo, automatable) == 32
         && offset_of!(PfParameterInfo, toggle) == 33
-        && offset_of!(PfParameterInfo, logarithmic) == 34
         && offset_of!(PfParameterInfo, surface_steps) == 36
         && offset_of!(PfParameterInfo, in_presets) == 40
         && offset_of!(PfParameterInfo, choices) == 44
         && offset_of!(PfParameterInfo, flags) == 48
         && offset_of!(PfParameterInfo, ring) == 52
         && offset_of!(PfParameterInfo, unit) == 56
+        && offset_of!(PfParameterInfo, au_display) == 60
 );
 
 /// How many parameters the plugin has, without the bypass.
@@ -151,7 +149,6 @@ pub(super) unsafe extern "C" fn plugframe_parameter_info(
             default_value: wrapper::host_plain(parameter, parameter.default()),
             automatable: parameter.automatable(),
             toggle: shape.toggle,
-            logarithmic: shape.logarithmic,
             surface_steps: parameter.surface_steps(),
             in_presets: parameter.in_presets(),
             choices: match parameter.range() {
@@ -161,6 +158,7 @@ pub(super) unsafe extern "C" fn plugframe_parameter_info(
             flags: flags(parameter),
             ring: ring(parameter),
             unit: unit(parameter),
+            au_display: au_display(parameter),
         }
     })
 }
@@ -209,6 +207,32 @@ fn unit(parameter: &Parameter) -> u32 {
     }
 }
 
+/// `PfParameterInfo::au_display` of `parameter`: the curve of AudioToolbox's that is its range's. A reversed parameter
+/// has none, as an AU host always draws from the least value.
+fn au_display(parameter: &Parameter) -> u32 {
+    /// `kAudioUnitParameterFlag_DisplaySquareRoot` and its like, by the power each takes the value's place between the
+    /// least and the most to.
+    const POWERS: [(f64, u32); 4] = [
+        (1.0 / 2.0, 1 << 16),
+        (2.0, 2 << 16),
+        (3.0, 3 << 16),
+        (1.0 / 3.0, 4 << 16),
+    ];
+    /// `kAudioUnitParameterFlag_DisplayLogarithmic`.
+    const LOGARITHMIC: u32 = 1 << 22;
+    /// How far a factor may be from a power, as a third written in a few digits is: too little to see in a curve.
+    const TOLERANCE: f64 = 0.005;
+    match parameter.range() {
+        _ if parameter.is_reversed() => 0,
+        Range::Logarithmic { .. } => LOGARITHMIC,
+        Range::Skewed { factor, .. } => POWERS
+            .iter()
+            .find(|(power, _)| (factor - power).abs() < TOLERANCE)
+            .map_or(0, |&(_, flag)| flag),
+        _ => 0,
+    }
+}
+
 /// What `plugframe_parameter_info` gives past the last parameter.
 fn missing() -> PfParameterInfo {
     PfParameterInfo {
@@ -219,13 +243,13 @@ fn missing() -> PfParameterInfo {
         default_value: 0.0,
         automatable: false,
         toggle: true,
-        logarithmic: false,
         surface_steps: 1,
         in_presets: false,
         choices: 0,
         flags: 0,
         ring: PF_RING_DOT,
         unit: PF_UNIT_CUSTOM,
+        au_display: 0,
     }
 }
 
@@ -998,6 +1022,281 @@ mod tests {
                 0.0
             );
             plugframe_free(plugin);
+        }
+    }
+}
+
+/// The curves AudioToolbox draws by the flags `au_display` gives, asked of a unit of this process alone.
+#[cfg(all(test, target_os = "macos"))]
+mod curve_tests {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    use plugframe::{Parameter, Range};
+
+    use super::au_display;
+
+    type OsStatus = i32;
+    type Unit = *mut c_void;
+
+    const INVALID_PROPERTY: OsStatus = -10879;
+    const INVALID_PARAMETER: OsStatus = -10878;
+    /// `kAudioUnitGetPropertyInfoSelect` and `kAudioUnitGetPropertySelect`.
+    const GET_PROPERTY_INFO: i16 = 3;
+    const GET_PROPERTY: i16 = 4;
+    /// `kAudioUnitProperty_ParameterList`, `_ParameterInfo` and `_ElementCount`.
+    const PARAMETER_LIST: u32 = 3;
+    const PARAMETER_INFO: u32 = 4;
+    const ELEMENT_COUNT: u32 = 11;
+    /// `kAudioUnitParameterFlag_IsReadable` and `_IsWritable`.
+    const READ_AND_WRITTEN: u32 = (1 << 30) | (1 << 31);
+
+    #[repr(C)]
+    struct Description {
+        kind: u32,
+        subtype: u32,
+        manufacturer: u32,
+        flags: u32,
+        flags_mask: u32,
+    }
+
+    #[repr(C)]
+    struct Interface {
+        open: extern "C" fn(*mut c_void, Unit) -> OsStatus,
+        close: extern "C" fn(*mut c_void) -> OsStatus,
+        lookup: extern "C" fn(i16) -> *const c_void,
+        reserved: *const c_void,
+    }
+
+    /// An `AudioUnitParameterInfo`.
+    #[repr(C)]
+    struct Info {
+        name: [u8; 52],
+        unit_name: *const c_void,
+        clump: u32,
+        cf_name: *const c_void,
+        unit: u32,
+        min: f32,
+        max: f32,
+        default: f32,
+        flags: u32,
+    }
+
+    /// An `AudioUnitParameter`.
+    #[repr(C)]
+    struct UnitParameter {
+        unit: Unit,
+        id: u32,
+        scope: u32,
+        element: u32,
+    }
+
+    #[link(name = "AudioToolbox", kind = "framework")]
+    unsafe extern "C" {
+        fn AudioComponentRegister(
+            description: *const Description,
+            name: *const c_void,
+            version: u32,
+            factory: extern "C" fn(*const Description) -> *mut Interface,
+        ) -> *mut c_void;
+        fn AudioComponentInstanceNew(component: *mut c_void, unit: *mut Unit) -> OsStatus;
+        fn AudioComponentInstanceDispose(unit: Unit) -> OsStatus;
+        fn AUParameterValueToLinear(value: f32, parameter: *const UnitParameter) -> f32;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFStringCreateWithCString(
+            allocator: *const c_void,
+            text: *const std::ffi::c_char,
+            encoding: u32,
+        ) -> *const c_void;
+        fn CFRelease(object: *const c_void);
+    }
+
+    const MIN: f64 = 20.0;
+    const MAX: f64 = 2_000.0;
+
+    const fn skewed(factor: f64) -> Parameter {
+        let range = Range::Skewed {
+            min: MIN,
+            max: MAX,
+            factor,
+        };
+        Parameter::new("skewed", "Skewed", range, MIN)
+    }
+
+    const LOGARITHMIC: Parameter = Parameter::new(
+        "logarithmic",
+        "Logarithmic",
+        Range::Logarithmic { min: MIN, max: MAX },
+        MIN,
+    );
+
+    /// The unit's parameters, by id.
+    const DRAWN: [Parameter; 6] = [
+        LOGARITHMIC,
+        skewed(0.5),
+        skewed(2.0),
+        skewed(0.333),
+        skewed(3.0),
+        Parameter::new(
+            "linear",
+            "Linear",
+            Range::Linear { min: MIN, max: MAX },
+            MIN,
+        ),
+    ];
+
+    extern "C" fn open(_unit: *mut c_void, _instance: Unit) -> OsStatus {
+        0
+    }
+
+    extern "C" fn close(_unit: *mut c_void) -> OsStatus {
+        0
+    }
+
+    extern "C" fn factory(_description: *const Description) -> *mut Interface {
+        // AudioToolbox may write to it, so each instance has one of its own, never freed.
+        Box::into_raw(Box::new(Interface {
+            open,
+            close,
+            lookup,
+            reserved: ptr::null(),
+        }))
+    }
+
+    extern "C" fn lookup(selector: i16) -> *const c_void {
+        match selector {
+            GET_PROPERTY_INFO => property_info as *const c_void,
+            GET_PROPERTY => property as *const c_void,
+            _ => ptr::null(),
+        }
+    }
+
+    /// The size of `property` in `scope`; `None` for one the unit has not.
+    fn size(property: u32, scope: u32) -> Option<u32> {
+        match (property, scope) {
+            (PARAMETER_LIST, 0) => Some(size_of::<[u32; DRAWN.len()]>() as u32),
+            (PARAMETER_LIST, _) => Some(0),
+            (PARAMETER_INFO, 0) => Some(size_of::<Info>() as u32),
+            (ELEMENT_COUNT, _) => Some(size_of::<u32>() as u32),
+            _ => None,
+        }
+    }
+
+    unsafe extern "C" fn property_info(
+        _unit: *mut c_void,
+        property: u32,
+        scope: u32,
+        _element: u32,
+        out_size: *mut u32,
+        out_writable: *mut u8,
+    ) -> OsStatus {
+        let Some(size) = size(property, scope) else {
+            return INVALID_PROPERTY;
+        };
+        // SAFETY: each pointer is null or AudioToolbox's to be written.
+        unsafe {
+            if !out_size.is_null() {
+                out_size.write(size);
+            }
+            if !out_writable.is_null() {
+                out_writable.write(0);
+            }
+        }
+        0
+    }
+
+    unsafe extern "C" fn property(
+        _unit: *mut c_void,
+        property: u32,
+        scope: u32,
+        element: u32,
+        out: *mut c_void,
+        out_size: *mut u32,
+    ) -> OsStatus {
+        let Some(size) = size(property, scope) else {
+            return INVALID_PROPERTY;
+        };
+        // SAFETY: AudioToolbox asks with the size it was told, of the property's type.
+        unsafe {
+            out_size.write(size);
+            match property {
+                PARAMETER_LIST if scope == 0 => out
+                    .cast::<[u32; DRAWN.len()]>()
+                    .write(std::array::from_fn(|id| id as u32)),
+                PARAMETER_INFO => {
+                    let Some(parameter) = DRAWN.get(element as usize) else {
+                        return INVALID_PARAMETER;
+                    };
+                    out.cast::<Info>().write(Info {
+                        name: [0; 52],
+                        unit_name: ptr::null(),
+                        clump: 0,
+                        cf_name: ptr::null(),
+                        unit: 0,
+                        min: MIN as f32,
+                        max: MAX as f32,
+                        default: MIN as f32,
+                        flags: READ_AND_WRITTEN | au_display(parameter),
+                    });
+                }
+                ELEMENT_COUNT => out.cast::<u32>().write(u32::from(scope == 0)),
+                _ => {}
+            }
+        }
+        0
+    }
+
+    #[test]
+    fn a_host_s_curve_is_the_range_s() {
+        const CODE: u32 = u32::from_be_bytes(*b"PfCv");
+        let description = Description {
+            kind: u32::from_be_bytes(*b"aufx"),
+            subtype: CODE,
+            manufacturer: CODE,
+            flags: 0,
+            flags_mask: 0,
+        };
+        let mut unit: Unit = ptr::null_mut();
+        // SAFETY: the description and the name live for the calls, the factory gives a unit's interface, and the instance is
+        // written to a local.
+        let status = unsafe {
+            const UTF8: u32 = 0x0800_0100;
+            let name = CFStringCreateWithCString(ptr::null(), c"plugframe: Curves".as_ptr(), UTF8);
+            let component = AudioComponentRegister(&raw const description, name, 1, factory);
+            CFRelease(name);
+            AudioComponentInstanceNew(component, &raw mut unit)
+        };
+        assert_eq!(status, 0, "AudioToolbox makes the unit");
+        for (id, parameter) in (0..).zip(&DRAWN) {
+            let asked = UnitParameter {
+                unit,
+                id,
+                scope: 0,
+                element: 0,
+            };
+            for part in [0.0, 0.1, 0.25, 0.5, 0.8, 1.0] {
+                let plain = MIN + (MAX - MIN) * part;
+                // SAFETY: the unit is alive, and the parameter asked for a local.
+                let drawn = unsafe { AUParameterValueToLinear(plain as f32, &raw const asked) };
+                let normalized = parameter.normalized(plain);
+                assert!(
+                    (f64::from(drawn) - normalized).abs() < 1e-3,
+                    "{} {plain}: {drawn}, not {normalized}",
+                    parameter.id()
+                );
+            }
+        }
+        // SAFETY: the unit is alive and disposed of once, here.
+        unsafe { AudioComponentInstanceDispose(unit) };
+    }
+
+    #[test]
+    fn a_reversed_range_and_a_factor_of_no_curve_are_drawn_as_a_line() {
+        for parameter in [LOGARITHMIC.reversed(), skewed(2.0).reversed(), skewed(1.5)] {
+            assert_eq!(au_display(&parameter), 0, "{parameter:?}");
         }
     }
 }

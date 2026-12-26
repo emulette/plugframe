@@ -121,10 +121,6 @@ struct PfParameterInfo {
 	double default_value;
 	bool automatable;
 	bool toggle;
-	/// Continuous, evenly in ratio from min to max, as a frequency is: drawn logarithmic. This taper too converts
-	/// through plugframe_parameter_to_normalized and plugframe_parameter_to_plain, as it may be reversed or have an
-	/// interval.
-	bool logarithmic;
 	/// How many steps a control surface's knob takes over the whole range.
 	uint32_t surface_steps;
 	/// A preset holds it: it is not excluded from presets.
@@ -138,6 +134,8 @@ struct PfParameterInfo {
 	uint32_t ring;
 	/// The unit hosts may know by themselves: one of PF_UNIT_*.
 	uint32_t unit;
+	/// The curve an AU host draws it along, one of AudioToolbox's kAudioUnitParameterFlag_Display*; 0 for a line.
+	uint32_t au_display;
 };
 
 /// How the editor's edits reach the glue's host: each is called with context and the parameter's index, the host
@@ -708,8 +706,8 @@ static_assert(sizeof(PfParameterInfo) == 64 && offsetof(PfParameterInfo, steps) 
                   offsetof(PfParameterInfo, min) == 8 && offsetof(PfParameterInfo, max) == 16 &&
                   offsetof(PfParameterInfo, default_value) == 24 && offsetof(PfParameterInfo, automatable) == 32 &&
                   offsetof(PfParameterInfo, toggle) == 33 &&
-                  offsetof(PfParameterInfo, logarithmic) == 34 && offsetof(PfParameterInfo, surface_steps) == 36 &&
+                  offsetof(PfParameterInfo, surface_steps) == 36 &&
                   offsetof(PfParameterInfo, in_presets) == 40 && offsetof(PfParameterInfo, choices) == 44 &&
                   offsetof(PfParameterInfo, flags) == 48 && offsetof(PfParameterInfo, ring) == 52 &&
-                  offsetof(PfParameterInfo, unit) == 56,
+                  offsetof(PfParameterInfo, unit) == 56 && offsetof(PfParameterInfo, au_display) == 60,
               "PfParameterInfo as the Rust side lays it out");

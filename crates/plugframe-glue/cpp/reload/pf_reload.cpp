@@ -416,7 +416,7 @@ const char* ParameterChange(PfImage* a, PfPlugin* x, PfImage* b, PfPlugin* y, bo
 		const PfParameterInfo q = b->plugframe_parameter_info(y, index);
 		if (p.id != q.id || p.steps != q.steps || p.min != q.min || p.max != q.max ||
 		    p.default_value != q.default_value || p.automatable != q.automatable || p.toggle != q.toggle ||
-		    p.logarithmic != q.logarithmic || p.surface_steps != q.surface_steps || p.in_presets != q.in_presets ||
+		    p.au_display != q.au_display || p.surface_steps != q.surface_steps || p.in_presets != q.in_presets ||
 		    p.choices != q.choices || p.flags != q.flags || p.ring != q.ring || p.unit != q.unit ||
 		    label(a, x, index, PF_LABEL_ID) != label(b, y, index, PF_LABEL_ID))
 			return "a parameter's id, range, steps, default, flags, ring or unit changed";

@@ -713,8 +713,7 @@ public:
 			outParameterInfo.flags |= kAudioUnitParameterFlag_ExpertMode;
 		if (info.flags & PF_PARAMETER_HAS_DEPENDENTS)
 			outParameterInfo.flags |= kAudioUnitParameterFlag_IsGlobalMeta;
-		if (info.logarithmic)
-			outParameterInfo.flags |= kAudioUnitParameterFlag_DisplayLogarithmic;
+		outParameterInfo.flags |= info.au_display;
 		if (info.choices > 0)
 			outParameterInfo.unit = kAudioUnitParameterUnit_Indexed;
 		else if (info.toggle)
