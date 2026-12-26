@@ -209,6 +209,36 @@ pub(super) unsafe extern "C" fn plugframe_take_edits(plugin: *const PfPlugin) {
     });
 }
 
+/// On the host's main thread, after the notices and the edits: calls the plugin's `on_main_thread` where it asked for
+/// that since the last call, its context's edits reaching the host through the callbacks `plugframe_set_edits` gave.
+/// Until those are given, the call waits. The instance is not reached once the plugin is called, which may have the
+/// host free it, as a modal dialog does.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new` as the call begins.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_call_main_thread(plugin: *const PfPlugin) {
+    panics::caught((), || {
+        let call = {
+            // SAFETY: the caller passes a live instance, which nothing frees before the call runs.
+            let plugin = unsafe { &*plugin };
+            if plugin.edits.get().is_none() {
+                return;
+            }
+            plugin.glued().main_thread_call(&|| {
+                Rc::new(GlueHost {
+                    edits: Rc::clone(&plugin.edits),
+                    editor: None,
+                })
+            })
+        };
+        if let Some(call) = call {
+            call();
+        }
+    });
+}
+
 /// Takes the edits the plugin made through its `ParameterEdits` from `plugin`, then tells each to the host `host`
 /// makes, of the instance's parameters, while `alive` says the instance lives: the instance is not reached after the
 /// edits are taken, so that a call of the host's that frees it, as an AU listener disposing of the unit, frees nothing
@@ -349,8 +379,8 @@ mod tests {
     use std::cell::RefCell;
 
     use plugframe::{
-        Editor, EditorContext, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
-        Range, Setup,
+        Editor, EditorContext, HostNotifier, Param, Parameter, ParameterEdits, Parameters, Plugin,
+        PluginError, Range, Setup,
     };
 
     use super::*;
@@ -368,11 +398,17 @@ mod tests {
     )];
     const GAIN: Param<f64> = Param::new(&PARAMETERS, 0);
 
+    type Errand = Box<dyn FnOnce(&EditorContext)>;
+
     thread_local! {
         /// The context the test plugin was given outside its editor.
         static CONTEXT: RefCell<Option<EditorContext>> = const { RefCell::new(None) };
         /// The handle the test plugin was given for its edits outside the editor.
         static HANDLE: RefCell<Option<ParameterEdits>> = const { RefCell::new(None) };
+        /// The notifier the test plugin was given.
+        static NOTIFIER: RefCell<Option<HostNotifier>> = const { RefCell::new(None) };
+        /// What the test plugin does in its call on the main thread, with the context it gets.
+        static ERRAND: RefCell<Option<Errand>> = const { RefCell::new(None) };
         /// What reached the glue's callbacks: each edit's kind and parameter.
         static EDITS: RefCell<Vec<(&'static str, u32)>> = const { RefCell::new(Vec::new()) };
         /// The size the editor asked the glue's host for; none before it does.
@@ -635,6 +671,16 @@ mod tests {
             HANDLE.with(|kept| *kept.borrow_mut() = Some(edits));
         }
 
+        fn set_host_notifier(&self, notifier: HostNotifier) {
+            NOTIFIER.replace(Some(notifier));
+        }
+
+        fn on_main_thread(&self, context: &EditorContext) {
+            if let Some(errand) = ERRAND.take() {
+                errand(context);
+            }
+        }
+
         fn processor(
             &self,
             _setup: &Setup,
@@ -673,6 +719,78 @@ mod tests {
         EDITS.with(|edits| {
             assert_eq!(*edits.borrow(), [("begin", 0), ("perform", 0), ("end", 0)]);
         });
+    }
+
+    #[test]
+    fn a_call_on_the_main_thread_waits_for_the_callbacks_and_may_free_the_instance() {
+        // SAFETY: the format is a nul-terminated string; the instance is freed within the plugin's call, which nothing
+        // uses after.
+        unsafe {
+            let plugin = new::<Remote>(c"test".as_ptr(), PF_KIND_EFFECT);
+            ERRAND.replace(Some(Box::new(move |context| {
+                context.edit(GAIN, 0.5);
+                plugframe_free(plugin);
+                context.edit(GAIN, 1.0);
+                CONTEXT.replace(Some(context.clone()));
+            })));
+            let notifier = NOTIFIER.take();
+            notifier
+                .expect("the instance gave the plugin its notifier")
+                .call_on_main_thread();
+            plugframe_call_main_thread(plugin);
+            assert!(
+                CONTEXT.with_borrow(Option::is_none),
+                "not before the callbacks"
+            );
+            plugframe_set_edits(
+                plugin,
+                PfEdits {
+                    context: ptr::null_mut(),
+                    begin,
+                    perform,
+                    end,
+                    request_analysis: None,
+                    request_transport: None,
+                },
+            );
+            plugframe_call_main_thread(plugin);
+        }
+        let context = CONTEXT.take().expect("the plugin was called");
+        context.edit(GAIN, 0.0);
+        assert_eq!(EDITS.take(), [("begin", 0), ("perform", 0), ("end", 0)]);
+    }
+
+    /// The bypass's gestures are told by the unit's property, not as events, so that none reaches the unit here.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_context_kept_from_an_au_s_call_on_the_main_thread_reaches_no_unit_that_is_gone() {
+        use crate::au_view::{
+            plugframe_au_call_main_thread, plugframe_au_gesture_open, plugframe_au_unit_gone,
+        };
+
+        const BYPASS: usize = PARAMETERS.len();
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before, and no call
+        // reaches the unit, null.
+        unsafe {
+            let plugin = new::<Remote>(c"test".as_ptr(), PF_KIND_EFFECT);
+            ERRAND.replace(Some(Box::new(|context| {
+                CONTEXT.replace(Some(context.clone()));
+            })));
+            let notifier = NOTIFIER.take();
+            notifier
+                .expect("the instance gave the plugin its notifier")
+                .call_on_main_thread();
+            plugframe_au_call_main_thread(plugin, ptr::null_mut());
+            let context = CONTEXT.take().expect("the plugin was called");
+            context.begin(BYPASS);
+            assert!(plugframe_au_gesture_open(plugin));
+            context.end(BYPASS);
+            assert!(!plugframe_au_gesture_open(plugin));
+            plugframe_au_unit_gone(plugin);
+            context.begin(BYPASS);
+            assert!(!plugframe_au_gesture_open(plugin));
+            plugframe_free(plugin);
+        }
     }
 
     /// A host that frees the instance as it is told a begin, as an AU listener may dispose of the unit.

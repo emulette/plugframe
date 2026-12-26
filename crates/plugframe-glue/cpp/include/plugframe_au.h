@@ -26,6 +26,13 @@ struct PfPlugin;
 /// of each gesture's begin and end. plugin is the live instance of unit as the call begins; a listener may dispose of
 /// the unit, so each edit is told only while alive, called with context, says the unit lives.
 void plugframe_au_take_edits(const PfPlugin* plugin, void* unit, void* context, bool (*alive)(void* context));
+/// On the main thread, after the notices and the edits: calls the plugin's on_main_thread where it asked for that since
+/// the last call, its context's edits reaching the unit's host as plugframe_au_take_edits tells the plugin's others.
+/// The plugin may have the host dispose of the unit within it, as a modal dialog does.
+void plugframe_au_call_main_thread(const PfPlugin* plugin, void* unit);
+/// On any thread, as the unit's destructor starts: the contexts the plugin kept from those calls reach the unit no
+/// more.
+void plugframe_au_unit_gone(const PfPlugin* plugin);
 /// On the main thread: whether a gesture of the plugin's edits, its editor's or one outside it, is open, begun and told
 /// the unit's host but not ended.
 bool plugframe_au_gesture_open(const PfPlugin* plugin);

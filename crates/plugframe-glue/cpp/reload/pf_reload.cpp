@@ -943,6 +943,14 @@ void plugframe_take_edits(const PfPlugin* plugin)
 	guard.image->plugframe_take_edits(guard.inner);
 }
 
+// Neither call on the main thread is held by a guard: the host may free the handle within it, and the instance, which
+// only this thread frees, is not reached once the plugin is called.
+void plugframe_call_main_thread(const PfPlugin* plugin)
+{
+	const PF_Bound* const bound = HandleOf(plugin)->bound.load(std::memory_order_acquire);
+	bound->image->plugframe_call_main_thread(bound->inner);
+}
+
 #if defined(__APPLE__)
 void plugframe_au_take_edits(const PfPlugin* plugin, void* unit, void* context, bool (*alive)(void* context))
 {
@@ -955,6 +963,12 @@ void plugframe_au_take_edits(const PfPlugin* plugin, void* unit, void* context, 
 	EndRetired(handle, false, &take);
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_au_take_edits(guard.inner, unit, context, alive);
+}
+
+void plugframe_au_call_main_thread(const PfPlugin* plugin, void* unit)
+{
+	const PF_Bound* const bound = HandleOf(plugin)->bound.load(std::memory_order_acquire);
+	bound->image->plugframe_au_call_main_thread(bound->inner, unit);
 }
 #endif
 

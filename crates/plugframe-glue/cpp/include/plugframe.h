@@ -390,6 +390,11 @@ void plugframe_host_connected(const PfPlugin* plugin);
 /// through the callbacks plugframe_set_edits gave, as the editor's are, with or without an editor open; until those are
 /// given, the edits wait. The callbacks do not free the instance.
 void plugframe_take_edits(const PfPlugin* plugin);
+/// On the host's main thread, after the notices and the edits: calls the plugin's on_main_thread where it asked for
+/// that since the last call, its context's edits reaching the host through the callbacks plugframe_set_edits gave;
+/// until those are given, the call waits. The plugin may have the host free the instance within it, as a modal dialog
+/// does: the caller reaches nothing of it after.
+void plugframe_call_main_thread(const PfPlugin* plugin);
 
 /// Sets up processing for the main input in input and the output in output, PF_LAYOUT_NONE for none, as an instrument
 /// has no input and a MIDI effect no audio, and the key in key, PF_LAYOUT_NONE keeping the key's; whether the plugin

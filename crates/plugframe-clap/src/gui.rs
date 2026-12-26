@@ -541,6 +541,7 @@ mod tests {
             voice_info: None,
             curve_display: None,
             gui: Gui::default(),
+            lives: Rc::default(),
         };
         let configuration = GuiConfiguration {
             api_type: API,

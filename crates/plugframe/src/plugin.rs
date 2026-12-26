@@ -530,9 +530,17 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// as the editor's do (`begin`, `set_value`, `end`, or `edit`), for what sets the parameters without the editor, as
     /// an analysis that hands its results to an insert. The context is the main thread's: keep it there, as in a
     /// `thread_local`, with what knows which instance it is. AAX gives it as the instance is set up; VST3, CLAP and AU
-    /// instances get no such context: `ParameterEdits` (`set_parameter_edits`) edits from any thread, in every format.
-    /// Nothing by default.
+    /// instances get no such context: they ask for a call with one (`on_main_thread`), and `ParameterEdits`
+    /// (`set_parameter_edits`) edits from any thread, in every format. Nothing by default.
     fn host_context(&self, _context: EditorContext) {}
+
+    /// Called on the host's main thread after `HostNotifier::call_on_main_thread`, for what only that thread may do,
+    /// with an editor open or not: opening a window, asking the host for something through `context`, which is the
+    /// instance's own outside its editor. What to do is the plugin's to keep, in an atomic or a queue of its own. It
+    /// must return soon: the host waits for it. Never called at once from within `call_on_main_thread`, and not again
+    /// while it runs. A VST3 host on Linux that gives no run loop has no way to call it: nothing asked for this way
+    /// happens there, as no notice is told. Nothing by default.
+    fn on_main_thread(&self, _context: &EditorContext) {}
 
     /// Takes back what `save` gave, after plugframe restored the parameters. A factory preset's bytes (`preset_state`)
     /// come back as `StateKind::Preset` too.

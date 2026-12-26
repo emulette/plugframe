@@ -4,8 +4,9 @@
 //! comes next sends them, never waiting for the queue. The host is asked for a flush after each edit, so that an
 //! inactive plugin's edits arrive too.
 
-use std::sync::Mutex;
+use std::rc::Weak;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use clack_extensions::params::HostParams;
 use clack_plugin::events::Pckn;
@@ -15,8 +16,10 @@ use clack_plugin::events::event_types::{
 use clack_plugin::events::io::OutputEvents;
 use clack_plugin::host::HostSharedHandle;
 use clack_plugin::utils::ClapId;
-use plugframe::{HostEdits, Parameters, wrapper};
+use plugframe::{HostEdits, Parameters, TransportRequest, wrapper};
 use rtrb::{Consumer, Producer, RingBuffer};
+
+use crate::transport_control::HostTransportControl;
 
 /// The room for the editor's edits between two calls that send them, beside one telling of the plugin's. Chosen past
 /// what an editor makes between two of the host's calls, which come at each block or flush: a drag's value in each
@@ -86,6 +89,62 @@ impl HostEdits for Queued<'_> {
 
     fn resize(&self, _width: f64, _height: f64) -> bool {
         false
+    }
+}
+
+/// The host for a context the plugin gets outside its editor (`Plugin::on_main_thread`), which it may keep past the
+/// instance: its edits are queued as the editor's are, while the instance's main-thread part lives.
+pub(crate) struct Outside {
+    /// The main-thread part's: gone with it, before the host it names is released.
+    pub(crate) lives: Weak<()>,
+    pub(crate) parameters: Arc<Parameters>,
+    pub(crate) edits: Arc<Edits>,
+    pub(crate) params: Option<HostParams>,
+    pub(crate) transport: Option<HostTransportControl>,
+    /// Reached only while `lives` does.
+    pub(crate) host: HostSharedHandle<'static>,
+}
+
+impl Outside {
+    /// What queues the edits, while the instance lives.
+    fn queued(&self) -> Option<Queued<'_>> {
+        (self.lives.strong_count() > 0).then_some(Queued {
+            parameters: &self.parameters,
+            edits: &self.edits,
+            params: self.params,
+            host: self.host,
+        })
+    }
+}
+
+impl HostEdits for Outside {
+    fn begin(&self, index: usize) {
+        if let Some(queued) = self.queued() {
+            queued.begin(index);
+        }
+    }
+
+    fn perform(&self, index: usize, normalized: f64) {
+        if let Some(queued) = self.queued() {
+            queued.perform(index, normalized);
+        }
+    }
+
+    fn end(&self, index: usize) {
+        if let Some(queued) = self.queued() {
+            queued.end(index);
+        }
+    }
+
+    fn resize(&self, _width: f64, _height: f64) -> bool {
+        false
+    }
+
+    fn request_transport(&self, request: TransportRequest) -> bool {
+        self.lives.strong_count() > 0
+            && self
+                .transport
+                .is_some_and(|transport| transport.request(&self.host, request))
     }
 }
 
@@ -171,8 +230,9 @@ mod tests {
     use clack_plugin::events::io::EventBuffer;
     use clack_plugin::events::spaces::CoreEventSpace;
     use clack_plugin::plugin::PluginMainThread;
+    use plugframe::Param;
 
-    use crate::testing::{GAIN, Remote, with_main_thread};
+    use crate::testing::{CONTEXT, GAIN, Remote, with_main_thread};
 
     /// The edits sent, as their kind, their parameter's id and a value.
     fn sent(buffer: &EventBuffer) -> Vec<(&'static str, u32, f64)> {
@@ -221,6 +281,40 @@ mod tests {
                 [("begin", id, 0.0), ("value", id, 0.5), ("end", id, 0.0)]
             );
         });
+    }
+
+    #[test]
+    fn a_context_of_the_plugin_s_call_on_the_main_thread_edits_while_the_instance_lives() {
+        let edits = with_main_thread::<Remote, _>(|main_thread| {
+            let shared = main_thread.shared;
+            main_thread.on_main_thread();
+            assert!(CONTEXT.take().is_none(), "none was asked for");
+            let notifier = shared.instance.plugin.notifier.get();
+            notifier.expect("the test panics").call_on_main_thread();
+            main_thread.on_main_thread();
+            let context = CONTEXT.take().expect("the test panics");
+            context.edit(Param::new(&GAIN, 0), 0.5);
+            assert!(!context.request_resize(100.0, 100.0));
+            let mut buffer = EventBuffer::new();
+            shared.edits.send(&mut buffer.as_output(), shared.host);
+            let id = GAIN[0].numeric_id();
+            assert_eq!(
+                sent(&buffer),
+                [("begin", id, 0.0), ("value", id, 0.5), ("end", id, 0.0)]
+            );
+            main_thread.on_main_thread();
+            assert!(CONTEXT.take().is_none(), "called once");
+            CONTEXT.replace(Some(context));
+            std::sync::Arc::clone(&shared.edits)
+        });
+        let context = CONTEXT.take().expect("the test panics");
+        context.edit(Param::new(&GAIN, 0), 0.25);
+        let host = std::ptr::NonNull::from(&crate::testing::HOST);
+        let mut buffer = EventBuffer::new();
+        // SAFETY: the host is a static, valid for the test.
+        let host = unsafe { clack_plugin::host::HostSharedHandle::from_raw(host) };
+        edits.send(&mut buffer.as_output(), host);
+        assert!(sent(&buffer).is_empty(), "the instance is gone");
     }
 
     #[test]

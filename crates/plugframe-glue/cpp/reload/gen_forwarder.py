@@ -27,6 +27,8 @@ SPECIAL = {
     "plugframe_take_notices",
     "plugframe_take_edits",
     "plugframe_au_take_edits",
+    "plugframe_call_main_thread",
+    "plugframe_au_call_main_thread",
     "plugframe_au_cocoa_view",
     "plugframe_set_bypass",
     "plugframe_refuse_bypass",
@@ -49,7 +51,13 @@ SPECIAL = {
 LAYOUT_RESULTS = {"plugframe_au_layout", "plugframe_aax_layout"}
 
 # Functions only the macOS AU glue has.
-APPLE_ONLY = {"plugframe_au_cocoa_view", "plugframe_au_take_edits", "plugframe_au_gesture_open"}
+APPLE_ONLY = {
+    "plugframe_au_cocoa_view",
+    "plugframe_au_take_edits",
+    "plugframe_au_call_main_thread",
+    "plugframe_au_unit_gone",
+    "plugframe_au_gesture_open",
+}
 
 
 def prototypes(path):

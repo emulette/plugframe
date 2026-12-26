@@ -45,7 +45,6 @@ use crate::Vst3Plugin;
 use crate::component::Shared;
 #[cfg(target_os = "linux")]
 use crate::run_loop::Calls;
-use crate::transport_control;
 
 /// The kind of view the editor opens in.
 #[cfg(target_os = "macos")]
@@ -475,9 +474,7 @@ impl<P: Vst3Plugin> HostEdits for ViewHost<P> {
     }
 
     fn request_transport(&self, request: TransportRequest) -> bool {
-        self.shared
-            .handler()
-            .is_some_and(|handler| transport_control::request(&handler, request))
+        self.shared.request_transport(request)
     }
 
     #[cfg(target_os = "linux")]

@@ -1,6 +1,7 @@
 //! What the adapter's tests share: plugins of each kind, whose processor notes what each block holds and sends the
 //! host's events back, a host that offers nothing, and the plugin's parts and process calls as such a host makes them.
 
+use std::cell::RefCell;
 use std::ffi::CStr;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
@@ -23,8 +24,8 @@ use clap_sys::plugin::clap_plugin;
 use clap_sys::process::{CLAP_PROCESS_ERROR, clap_process};
 use clap_sys::version::CLAP_VERSION;
 use plugframe::{
-    Block, Buses, Layout, Message, Param, Parameter, ParameterEdits, Parameters, Plugin,
-    PluginError, Preset, Processor, Range, Setup, StateKind, Transport,
+    Block, Buses, EditorContext, HostNotifier, Layout, Message, Param, Parameter, ParameterEdits,
+    Parameters, Plugin, PluginError, Preset, Processor, Range, Setup, StateKind, Transport,
 };
 
 use crate::ClapPlugin;
@@ -118,9 +119,16 @@ impl Processor for Recording {
     fn reset(&mut self) {}
 }
 
-/// A gain that keeps its `ParameterEdits`, with two factory presets, the second's bytes refused, as a newer version's.
+thread_local! {
+    /// The context `Remote` got in its last call on the main thread, on the test's thread.
+    pub(crate) static CONTEXT: RefCell<Option<EditorContext>> = const { RefCell::new(None) };
+}
+
+/// A gain that keeps its `ParameterEdits` and its notifier, with two factory presets, the second's bytes refused, as a
+/// newer version's. Its call on the main thread keeps the context.
 pub(crate) struct Remote {
     pub(crate) edits: OnceLock<ParameterEdits>,
+    pub(crate) notifier: OnceLock<HostNotifier>,
 }
 
 impl Plugin for Remote {
@@ -137,7 +145,16 @@ impl Plugin for Remote {
     fn new() -> Self {
         Remote {
             edits: OnceLock::new(),
+            notifier: OnceLock::new(),
         }
+    }
+
+    fn set_host_notifier(&self, notifier: HostNotifier) {
+        let _ = self.notifier.set(notifier);
+    }
+
+    fn on_main_thread(&self, context: &EditorContext) {
+        CONTEXT.replace(Some(context.clone()));
     }
 
     fn set_parameter_edits(&self, edits: ParameterEdits) {

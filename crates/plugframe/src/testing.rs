@@ -534,6 +534,18 @@ impl<P: Plugin> TestHost<P> {
         self.instance.take_edits(&*self.host);
     }
 
+    /// Calls the plugin's `on_main_thread` where it asked for that since the last time
+    /// (`HostNotifier::call_on_main_thread`), as a format's adapter does on the host's main thread, its context's edits
+    /// reaching the host `with_host` gave; whether it did. A call asked for within it comes with the next.
+    pub fn call_main_thread(&self) -> bool {
+        let call = self.instance.main_thread_call(|| Rc::clone(&self.host));
+        let asked = call.is_some();
+        if let Some(call) = call {
+            call();
+        }
+        asked
+    }
+
     /// The state a host saves for `kind`.
     pub fn save(&self, kind: StateKind) -> Vec<u8> {
         self.instance.save(kind)
@@ -2048,6 +2060,101 @@ mod tests {
             .with_key(Layout::Surround51);
         assert!(host.activate(48_000.0, 64, ProcessMode::Realtime).is_err());
         assert!(!host.is_active());
+    }
+
+    /// Sets its gain to 0.75 each time the host's main thread calls it, and asks for another call from within one while
+    /// `again` is set.
+    struct Errand {
+        notifier: OnceLock<HostNotifier>,
+        again: AtomicBool,
+        runs: Arc<AtomicU32>,
+    }
+
+    impl Plugin for Errand {
+        const NAME: &'static str = "Errand";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &PARAMETERS;
+        type Processor = Keyed;
+
+        fn new() -> Self {
+            Errand {
+                notifier: OnceLock::new(),
+                again: AtomicBool::new(false),
+                runs: Arc::default(),
+            }
+        }
+
+        fn set_host_notifier(&self, notifier: HostNotifier) {
+            let _ = self.notifier.set(notifier);
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Keyed, PluginError> {
+            Ok(Keyed { reduction: 0.0 })
+        }
+
+        fn on_main_thread(&self, context: &EditorContext) {
+            self.runs.fetch_add(1, Ordering::Relaxed);
+            context.edit(GAIN, 0.75);
+            if self.again.load(Ordering::Relaxed)
+                && let Some(notifier) = self.notifier.get()
+            {
+                notifier.call_on_main_thread();
+            }
+        }
+    }
+
+    #[test]
+    fn a_call_on_the_main_thread_comes_once_with_a_context_that_edits_and_not_within_itself() {
+        let recording = Rc::new(RecordingHost::default());
+        let host = TestHost::<Errand>::new().with_host(Rc::clone(&recording) as Rc<dyn HostEdits>);
+        assert!(!host.call_main_thread(), "none was asked for");
+        let runs = Arc::clone(&host.plugin().runs);
+        let notifier = host
+            .plugin()
+            .notifier
+            .get()
+            .cloned()
+            .expect("the test panics");
+        let asking = notifier.clone();
+        std::thread::spawn(move || {
+            asking.call_on_main_thread();
+            asking.call_on_main_thread();
+        })
+        .join()
+        .expect("the test panics");
+        assert_eq!(runs.load(Ordering::Relaxed), 0, "not from another thread");
+        assert!(host.call_main_thread());
+        assert_eq!(runs.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            recording.take(),
+            [
+                HostEdit::Begin(0),
+                HostEdit::Perform(0, 0.75),
+                HostEdit::End(0)
+            ]
+        );
+        assert!(!host.call_main_thread());
+
+        host.plugin().again.store(true, Ordering::Relaxed);
+        notifier.call_on_main_thread();
+        assert!(host.call_main_thread());
+        assert_eq!(runs.load(Ordering::Relaxed), 2, "not within itself");
+        host.plugin().again.store(false, Ordering::Relaxed);
+        assert!(host.call_main_thread());
+        assert_eq!(runs.load(Ordering::Relaxed), 3);
+
+        drop(host);
+        notifier.call_on_main_thread();
+        assert_eq!(
+            runs.load(Ordering::Relaxed),
+            3,
+            "none once the instance is gone"
+        );
     }
 
     /// A delay the user sets beside its parameters, and a command, a parameter, that the audio thread takes to set it.

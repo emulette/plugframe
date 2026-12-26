@@ -330,6 +330,7 @@ pub(crate) mod tests {
             voice_info: None,
             curve_display: None,
             gui: Gui::default(),
+            lives: std::rc::Rc::default(),
         };
         shared.instance.parameters.set_plain(0usize, 3.0);
         let mut saved = Vec::new();

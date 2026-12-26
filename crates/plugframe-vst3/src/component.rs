@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use plugframe::panics;
 #[cfg(not(target_os = "linux"))]
@@ -21,7 +21,9 @@ use plugframe::wrapper::{
     self, Active, AudioSlot, GetConfigVar, Instance, KeptEditor, MAX_AUX, NOTICE_PERIOD, Restored,
     Shape,
 };
-use plugframe::{AuxBus, Host, HostEdits, Layout, Notice, Plugin, Preset, StateKind};
+use plugframe::{
+    AuxBus, Host, HostEdits, Layout, Notice, Plugin, Preset, StateKind, TransportRequest,
+};
 #[cfg(target_os = "linux")]
 use vst3::Steinberg::Linux::IRunLoop;
 use vst3::Steinberg::Vst::ChannelContext::IInfoListener;
@@ -56,6 +58,7 @@ use crate::replaced;
 use crate::run_loop::{self, Timer as NoticesTimer};
 use crate::stream;
 use crate::strings;
+use crate::transport_control;
 use crate::units::{self, Unit};
 
 /// The host's component handler.
@@ -391,9 +394,10 @@ impl<P: Vst3Plugin> Shared<P> {
 
     /// On the host's UI thread: drops the processor the audio thread took a new one's place of, and tells the host
     /// the plugin's notices, and the edits it made through its `ParameterEdits`, once it gave its handler, which takes
-    /// them; before, they wait. A new latency reaches the processing as `update_latency` says; a tail the host reads
-    /// again itself, new names as it is told the titles changed, and new texts as it is told the values did.
-    pub(crate) fn tell_notices(&self) {
+    /// them; before, they wait. Then it calls the plugin's `on_main_thread` where it asked for that. A new latency
+    /// reaches the processing as `update_latency` says; a tail the host reads again itself, new names as it is told the
+    /// titles changed, and new texts as it is told the values did.
+    pub(crate) fn tell_notices(self: &Arc<Self>) {
         self.audio.drop_retired();
         let Some(handler) = self.handler() else {
             return;
@@ -417,7 +421,11 @@ impl<P: Vst3Plugin> Shared<P> {
             // SAFETY: as above.
             unsafe { handler.setDirty(1) };
         }
-        self.instance.take_edits(&HandlerEdits(self));
+        let edits = || HandlerEdits(Arc::downgrade(self));
+        self.instance.take_edits(&edits());
+        if let Some(call) = self.instance.main_thread_call(|| Rc::new(edits())) {
+            call();
+        }
     }
 
     /// On the host's UI thread, after a parameter that changes the latency changed: tells the host if it did.
@@ -493,6 +501,12 @@ impl<P: Vst3Plugin> Shared<P> {
             .map(|parameter| parameter.numeric_id())
     }
 
+    /// On the host's UI thread: asks the host's handler to start or stop playing; whether it took the request.
+    pub(crate) fn request_transport(&self, request: TransportRequest) -> bool {
+        self.handler()
+            .is_some_and(|handler| transport_control::request(&handler, request))
+    }
+
     /// On the host's UI thread: tells the host's handler, if it gave one, that a change of the parameter at `index`
     /// begins.
     pub(crate) fn begin_edit(&self, index: usize) {
@@ -524,25 +538,44 @@ impl<P: Vst3Plugin> Shared<P> {
     }
 }
 
-/// What the host does for the plugin's edits outside its editor, on its UI thread: its handler takes them, as it takes
-/// the editor's.
-struct HandlerEdits<'a, P: Vst3Plugin>(&'a Shared<P>);
+/// What the host does for the plugin outside its editor, on its UI thread: its handler takes the edits, the presets
+/// applied and the transport's requests, as it takes the editor's. A context the plugin keeps past the component, or
+/// past `terminate`, which lets the handler go, reaches nothing.
+struct HandlerEdits<P: Vst3Plugin>(Weak<Shared<P>>);
 
-impl<P: Vst3Plugin> HostEdits for HandlerEdits<'_, P> {
+impl<P: Vst3Plugin> HostEdits for HandlerEdits<P> {
     fn begin(&self, index: usize) {
-        self.0.begin_edit(index);
+        if let Some(shared) = self.0.upgrade() {
+            shared.begin_edit(index);
+        }
     }
 
     fn perform(&self, index: usize, normalized: f64) {
-        self.0.perform_edit(index, normalized);
+        if let Some(shared) = self.0.upgrade() {
+            shared.perform_edit(index, normalized);
+        }
     }
 
     fn end(&self, index: usize) {
-        self.0.end_edit(index);
+        if let Some(shared) = self.0.upgrade() {
+            shared.end_edit(index);
+        }
     }
 
     fn resize(&self, _width: f64, _height: f64) -> bool {
         false
+    }
+
+    fn preset_applied(&self, preset: &Preset) {
+        if let Some(shared) = self.0.upgrade() {
+            shared.preset_applied(preset);
+        }
+    }
+
+    fn request_transport(&self, request: TransportRequest) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|shared| shared.request_transport(request))
     }
 }
 
@@ -885,7 +918,8 @@ mod tests {
     use std::sync::{Mutex, OnceLock};
 
     use plugframe::{
-        HostNotifier, Parameter, ParameterEdits, Parameters, PluginError, Range, Setup, StateKind,
+        EditorContext, HostNotifier, Param, Parameter, ParameterEdits, Parameters, PluginError,
+        Range, Setup, StateKind,
     };
     use vst3::ComWrapper;
     use vst3::Steinberg::Vst::{IEditControllerTrait, ParamID, ParamValue};
@@ -1217,9 +1251,16 @@ mod tests {
         );
     }
 
-    /// A gain that keeps its `ParameterEdits`, with a factory preset whose bytes it refuses, as a newer version's.
+    thread_local! {
+        /// The context `Remote` got in its last call on the main thread.
+        static CONTEXT: RefCell<Option<EditorContext>> = const { RefCell::new(None) };
+    }
+
+    /// A gain that keeps its `ParameterEdits` and its notifier, with a factory preset whose bytes it refuses, as a
+    /// newer version's. Its call on the main thread keeps the context.
     struct Remote {
         edits: OnceLock<ParameterEdits>,
+        notifier: OnceLock<HostNotifier>,
     }
 
     impl Plugin for Remote {
@@ -1236,7 +1277,16 @@ mod tests {
         fn new() -> Self {
             Remote {
                 edits: OnceLock::new(),
+                notifier: OnceLock::new(),
             }
+        }
+
+        fn set_host_notifier(&self, notifier: HostNotifier) {
+            let _ = self.notifier.set(notifier);
+        }
+
+        fn on_main_thread(&self, context: &EditorContext) {
+            CONTEXT.replace(Some(context.clone()));
         }
 
         fn set_parameter_edits(&self, edits: ParameterEdits) {
@@ -1367,6 +1417,44 @@ mod tests {
             ),
             [Edit::Begin(id), Edit::Perform(id, 0.5), Edit::End(id)]
         );
+    }
+
+    #[test]
+    fn a_context_of_the_plugin_s_call_on_the_main_thread_edits_until_the_component_ends() {
+        let (component, edits, _) = remote();
+        let shared = &component.shared;
+        shared.tell_notices();
+        assert!(CONTEXT.take().is_none(), "none was asked for");
+        let notifier = shared.instance.plugin.notifier.get();
+        notifier
+            .expect("the plugin is given its notifier as it is made")
+            .call_on_main_thread();
+        shared.tell_notices();
+        let context = CONTEXT.take().expect("the plugin is called with a context");
+        context.edit(Param::new(&GAIN, 0), 6.0);
+        let taken = || {
+            std::mem::take(&mut *edits.lock().expect(
+                "no test thread panicked while holding the edits the host's handler recorded",
+            ))
+        };
+        let id = GAIN[0].numeric_id();
+        let normalized = GAIN[0].normalized(6.0);
+        assert_eq!(
+            taken(),
+            [
+                Edit::Begin(id),
+                Edit::Perform(id, normalized),
+                Edit::End(id)
+            ]
+        );
+        shared.tell_notices();
+        assert!(CONTEXT.take().is_none(), "called once");
+        // SAFETY: the component is alive for the call.
+        assert_eq!(unsafe { component.terminate() }, kResultOk);
+        context.edit(Param::new(&GAIN, 0), 0.0);
+        drop(component);
+        context.edit(Param::new(&GAIN, 0), 3.0);
+        assert_eq!(taken(), []);
     }
 
     #[test]

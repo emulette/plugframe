@@ -7,6 +7,7 @@
 
 use std::ffi::CStr;
 use std::marker::PhantomData;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -37,7 +38,7 @@ use plugframe::wrapper::{Instance, Kind, MAX_AUX, Shape};
 use plugframe::{Host, Layout, Notice, ProcessMode, logging, panics};
 
 use crate::ClapPlugin;
-use crate::edits::{Edits, Queued};
+use crate::edits::{Edits, Outside, Queued};
 use crate::gain_reduction::{LastReduction, PluginGainAdjustmentMetering};
 use crate::gui::Gui;
 use crate::mini_curve_display::{Drawn, HostMiniCurveDisplay, PluginMiniCurveDisplay};
@@ -193,6 +194,7 @@ impl<P: ClapPlugin> DefaultPluginFactory for Clap<P> {
             voice_info,
             curve_display,
             gui: Gui::default(),
+            lives: Rc::new(()),
         };
         let info = host.info();
         let mut told = Host::default();
@@ -298,6 +300,8 @@ pub struct MainThread<'a, P: ClapPlugin> {
     pub(crate) curve_display: Option<HostMiniCurveDisplay>,
     /// The editor while the host shows it; it closes when dropped, at the latest with this part.
     pub(crate) gui: Gui,
+    /// What a context the plugin got outside its editor holds weakly, to reach the host no more once this part is gone.
+    pub(crate) lives: Rc<()>,
 }
 
 impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P> {
@@ -305,8 +309,9 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
     /// change of a parameter that changes the latency asked for: the plugin's edits are queued for the host, as the
     /// editor's are, an active plugin whose latency changed asks to be restarted, the host marks a changed state as
     /// not saved, rescans the parameters' info for new names and their values' text for new texts, and reads the voices
-    /// again. A host that shows the plugin's curves is told as they change, with the parameters or the state.
-    /// On Linux the open editor asks for it too, and takes what came to its windows.
+    /// again. A host that shows the plugin's curves is told as they change, with the parameters or the state. Last, the
+    /// plugin's `on_main_thread` where it asked for that. On Linux the open editor asks for it too, and takes what came
+    /// to its windows.
     fn on_main_thread(&self) {
         self.gui.take_events();
         let notices = self.shared.instance.take_notices();
@@ -339,6 +344,21 @@ impl<'a, P: ClapPlugin> PluginMainThread<'a, Shared<'a, P>> for MainThread<'a, P
             && let Some(voices) = &self.voice_info
         {
             voices.changed(&self.host);
+        }
+        let call = self.shared.instance.main_thread_call(|| {
+            Rc::new(Outside {
+                lives: Rc::downgrade(&self.lives),
+                parameters: Arc::clone(&self.shared.instance.parameters),
+                edits: Arc::clone(&self.shared.edits),
+                params: self.params,
+                transport: self.host.get_extension(),
+                // SAFETY: the host outlives this main-thread part, which `lives` goes with, and `Outside` reaches it
+                // only while `lives` does.
+                host: unsafe { self.host.shared().with_arbitrary_lifetime() },
+            })
+        });
+        if let Some(call) = call {
+            call();
         }
     }
 }

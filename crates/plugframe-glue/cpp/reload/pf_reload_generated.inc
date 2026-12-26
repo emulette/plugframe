@@ -51,6 +51,7 @@ struct PfImage {
 	void (*plugframe_set_edits)(const PfPlugin* plugin, PfEdits edits);
 	void (*plugframe_host_connected)(const PfPlugin* plugin);
 	void (*plugframe_take_edits)(const PfPlugin* plugin);
+	void (*plugframe_call_main_thread)(const PfPlugin* plugin);
 	bool (*plugframe_prepare)(const PfPlugin* plugin, double sample_rate, uint32_t input, uint32_t output, uint32_t key, uint32_t max_frames);
 	bool (*plugframe_prepare_per_channel)(const PfPlugin* plugin, double sample_rate, uint32_t channels, uint32_t key, uint32_t max_frames);
 	uint32_t (*plugframe_layout)(const PfPlugin* plugin);
@@ -118,6 +119,12 @@ struct PfImage {
 	void (*plugframe_au_take_edits)(const PfPlugin* plugin, void* unit, void* context, bool (*alive)(void* context));
 #endif
 #if defined(__APPLE__)
+	void (*plugframe_au_call_main_thread)(const PfPlugin* plugin, void* unit);
+#endif
+#if defined(__APPLE__)
+	void (*plugframe_au_unit_gone)(const PfPlugin* plugin);
+#endif
+#if defined(__APPLE__)
 	bool (*plugframe_au_gesture_open)(const PfPlugin* plugin);
 #endif
 };
@@ -171,6 +178,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_set_edits = reinterpret_cast<void (*)(const PfPlugin* plugin, PfEdits edits)>(PF_Symbol(image.library, "plugframe_set_edits"));
 	image.plugframe_host_connected = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_host_connected"));
 	image.plugframe_take_edits = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_take_edits"));
+	image.plugframe_call_main_thread = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_call_main_thread"));
 	image.plugframe_prepare = reinterpret_cast<bool (*)(const PfPlugin* plugin, double sample_rate, uint32_t input, uint32_t output, uint32_t key, uint32_t max_frames)>(PF_Symbol(image.library, "plugframe_prepare"));
 	image.plugframe_prepare_per_channel = reinterpret_cast<bool (*)(const PfPlugin* plugin, double sample_rate, uint32_t channels, uint32_t key, uint32_t max_frames)>(PF_Symbol(image.library, "plugframe_prepare_per_channel"));
 	image.plugframe_layout = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_layout"));
@@ -236,6 +244,12 @@ static void PF_ResolveImage(PfImage& image)
 #endif
 #if defined(__APPLE__)
 	image.plugframe_au_take_edits = reinterpret_cast<void (*)(const PfPlugin* plugin, void* unit, void* context, bool (*alive)(void* context))>(PF_Symbol(image.library, "plugframe_au_take_edits"));
+#endif
+#if defined(__APPLE__)
+	image.plugframe_au_call_main_thread = reinterpret_cast<void (*)(const PfPlugin* plugin, void* unit)>(PF_Symbol(image.library, "plugframe_au_call_main_thread"));
+#endif
+#if defined(__APPLE__)
+	image.plugframe_au_unit_gone = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_au_unit_gone"));
 #endif
 #if defined(__APPLE__)
 	image.plugframe_au_gesture_open = reinterpret_cast<bool (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_au_gesture_open"));
@@ -338,6 +352,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_host_connected";
 	if (!image.plugframe_take_edits)
 		return "plugframe_take_edits";
+	if (!image.plugframe_call_main_thread)
+		return "plugframe_call_main_thread";
 	if (!image.plugframe_prepare)
 		return "plugframe_prepare";
 	if (!image.plugframe_prepare_per_channel)
@@ -976,6 +992,14 @@ PfSize plugframe_editor_size(const PfPlugin* plugin)
 	const PF_Guard guard(plugin);
 	return guard.image->plugframe_editor_size(guard.inner);
 }
+
+#if defined(__APPLE__)
+void plugframe_au_unit_gone(const PfPlugin* plugin)
+{
+	const PF_Guard guard(plugin);
+	guard.image->plugframe_au_unit_gone(guard.inner);
+}
+#endif
 
 #if defined(__APPLE__)
 bool plugframe_au_gesture_open(const PfPlugin* plugin)

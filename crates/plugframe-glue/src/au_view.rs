@@ -17,6 +17,7 @@ use std::ffi::{CStr, CString, c_uint, c_void};
 use std::mem::offset_of;
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use objc2::rc::{Allocated, Retained, Weak};
@@ -339,6 +340,59 @@ pub(crate) unsafe extern "C" fn plugframe_au_take_edits(
     });
 }
 
+/// On the host's main thread, as the unit's timer ticks, after the edits: calls the plugin's `on_main_thread` where it
+/// asked for that since the last call, its context's edits reaching the unit's host as the plugin's others do. The
+/// instance is not reached once the plugin is called, which may have the host dispose of the unit, as a modal dialog
+/// does.
+///
+/// # Safety
+///
+/// `plugin` is the live instance of `unit`, the unit the host made, as the call begins; `plugframe_au_unit_gone` is
+/// called before the unit is gone.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(crate) unsafe extern "C" fn plugframe_au_call_main_thread(
+    plugin: *const PfPlugin,
+    unit: *mut c_void,
+) {
+    panics::caught((), || {
+        let call = {
+            // SAFETY: the caller passes a live instance, which nothing frees before the call runs.
+            let plugin = unsafe { &*plugin };
+            let glued = plugin.glued();
+            glued.main_thread_call(&|| {
+                Rc::new(LivingUnit {
+                    lives: Arc::downgrade(&plugin.unit_lives),
+                    host: UnitHost {
+                        unit,
+                        parameters: Arc::clone(glued.parameters()),
+                        view: None,
+                        gestures: Rc::clone(&plugin.gestures),
+                    },
+                })
+            })
+        };
+        if let Some(call) = call {
+            call();
+        }
+    });
+}
+
+/// On any thread, as the unit's destructor starts: the contexts the plugin kept from its calls on the main thread reach
+/// the unit no more.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(crate) unsafe extern "C" fn plugframe_au_unit_gone(plugin: *const PfPlugin) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { &*plugin }
+            .unit_lives
+            .store(false, Ordering::Release);
+    });
+}
+
 /// On the host's main thread: whether a gesture of the plugin's edits, its editor's or one outside it, is open, begun
 /// and told the unit's host but not ended.
 ///
@@ -382,10 +436,50 @@ impl UnitHost {
     fn gesture(&self, index: usize, kind: u32) {
         if let Some(parameter) = self.parameter(index) {
             let event = AudioUnitEvent { kind, parameter };
-            // SAFETY: the unit outlives its view, and lives at each edit `plugframe_au_take_edits` tells; the event is
-            // valid for the call.
+            // SAFETY: the unit outlives its view, and lives at each edit told outside it; the event is valid for the
+            // call.
             unsafe { AUEventListenerNotify(ptr::null_mut(), ptr::null_mut(), &event) };
         }
+    }
+}
+
+/// The unit's host for a context outside the editor, which the plugin may keep past the unit: it reaches the unit while
+/// that lives.
+struct LivingUnit {
+    lives: std::sync::Weak<AtomicBool>,
+    host: UnitHost,
+}
+
+impl LivingUnit {
+    fn living(&self) -> Option<&UnitHost> {
+        self.lives
+            .upgrade()
+            .is_some_and(|lives| lives.load(Ordering::Acquire))
+            .then_some(&self.host)
+    }
+}
+
+impl HostEdits for LivingUnit {
+    fn begin(&self, index: usize) {
+        if let Some(host) = self.living() {
+            host.begin(index);
+        }
+    }
+
+    fn perform(&self, index: usize, normalized: f64) {
+        if let Some(host) = self.living() {
+            host.perform(index, normalized);
+        }
+    }
+
+    fn end(&self, index: usize) {
+        if let Some(host) = self.living() {
+            host.end(index);
+        }
+    }
+
+    fn resize(&self, _width: f64, _height: f64) -> bool {
+        false
     }
 }
 
@@ -400,8 +494,8 @@ impl HostEdits for UnitHost {
             // The value told, not the parameter's: a render sets the parameter to the unit's bypass property until
             // this sets it.
             let bypassed = u32::from(normalized >= 0.5);
-            // SAFETY: the unit outlives its view, and lives at each edit `plugframe_au_take_edits` tells; the property
-            // takes the `UInt32` given, of its size.
+            // SAFETY: the unit outlives its view, and lives at each edit told outside it; the property takes the
+            // `UInt32` given, of its size.
             unsafe {
                 AudioUnitSetProperty(
                     self.unit,
@@ -419,8 +513,8 @@ impl HostEdits for UnitHost {
             return;
         };
         let plain = wrapper::host_plain(info, info.plain(normalized)) as f32;
-        // SAFETY: the unit outlives its view, and lives at each edit `plugframe_au_take_edits` tells; the parameter is
-        // valid for the calls.
+        // SAFETY: the unit outlives its view, and lives at each edit told outside it; the parameter is valid for the
+        // calls.
         unsafe {
             AudioUnitSetParameter(
                 parameter.unit,

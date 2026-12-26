@@ -2,7 +2,7 @@
 //! its musical time, its timecode and film count, whether it bypasses the plugin, the key's channels, how many blocks
 //! started over, and the set-up, layouts and latency the processor was made with. The processor writes it each block,
 //! field by field, without allocating; the editor reads what is there. Beside it, what the instance was told on the
-//! main thread: the track and the kind of the last state taken back.
+//! main thread: the track, the kind of the last state taken back and how often the processor had that thread call it.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -109,6 +109,8 @@ pub struct Seen {
     offline_edit: AtomicBool,
     /// How many blocks started over (`Block::starts_over`), counted over the instance's processors.
     starts_over: AtomicU32,
+    /// How many calls on the main thread the processor asked for came (`Plugin::on_main_thread`).
+    main_thread_calls: AtomicU32,
     /// The kind of the last state taken back, as `kind_byte` gives it.
     restored: AtomicU8,
     /// The track the host last told; `None` before it told one.
@@ -142,6 +144,8 @@ pub struct SeenRecord {
     pub layout: Option<Layout>,
     /// The key's layout the processor was made with; `None` before one was.
     pub key: Option<Layout>,
+    /// How many calls on the main thread the processor asked for came.
+    pub main_thread_calls: u32,
     /// The kind of the last state taken back; `None` before one was, and for a project's, which the record leaves out.
     pub restored: Option<StateKind>,
 }
@@ -276,6 +280,7 @@ impl SeenRecord {
         let key_channels = u32::from_le_bytes(reader.array()?);
         let steady_position = i64::from_le_bytes(reader.array()?);
         let (layout, key) = (reader.byte()?, reader.byte()?);
+        let main_thread_calls = u32::from_le_bytes(reader.array()?);
         let restored = reader.byte().and_then(kind_of);
         Some(Self {
             mode,
@@ -289,6 +294,7 @@ impl SeenRecord {
             steady_position: (steady_position != NO_POSITION).then_some(steady_position),
             layout: loaded(layout),
             key: loaded(key),
+            main_thread_calls,
             restored,
         })
     }
@@ -337,6 +343,7 @@ impl Default for Seen {
             mode: AtomicU8::new(0),
             offline_edit: AtomicBool::new(false),
             starts_over: AtomicU32::new(0),
+            main_thread_calls: AtomicU32::new(0),
             restored: AtomicU8::new(0),
             track: Mutex::new(None),
             host: Mutex::new(None),
@@ -546,6 +553,16 @@ impl Seen {
         self.host.lock().ok().and_then(|host| host.clone())
     }
 
+    /// Notes a call on the main thread the processor asked for.
+    pub fn called_on_main_thread(&self) {
+        self.main_thread_calls.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How many calls on the main thread the processor asked for came.
+    pub fn main_thread_calls(&self) -> u32 {
+        self.main_thread_calls.load(Ordering::Relaxed)
+    }
+
     /// Notes, on the main thread, the kind of a state taken back.
     pub fn restored(&self, kind: StateKind) {
         self.restored.store(kind_byte(kind), Ordering::Relaxed);
@@ -611,6 +628,7 @@ impl Seen {
         let steady_position = self.steady_position.load().unwrap_or(NO_POSITION);
         bytes.extend_from_slice(&steady_position.to_le_bytes());
         bytes.extend([&self.layout, &self.key].map(|layout| layout.load(Ordering::Relaxed)));
+        bytes.extend_from_slice(&self.main_thread_calls().to_le_bytes());
         if let Some(kind) = self
             .last_restored()
             .filter(|&kind| kind != StateKind::Project)

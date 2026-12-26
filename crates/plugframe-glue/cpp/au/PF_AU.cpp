@@ -511,6 +511,7 @@ public:
 		{
 			const std::lock_guard<std::recursive_mutex> held(mNotices->lock);
 			mNotices->owner = nullptr;
+			plugframe_au_unit_gone(mPlugin);
 		}
 		OnMain(mNotices, &Notices::Stop);
 		for (const AUPreset& preset : mPresets)
@@ -2200,6 +2201,10 @@ private:
 			std::unique_lock<std::recursive_mutex> held(notices.lock);
 			if (notices.owner)
 				notices.owner->TellNotices(notices, held);
+			// The plugin's own call on this thread, whatever came of the notices; its host may dispose of the unit in
+			// it.
+			if (notices.owner)
+				plugframe_au_call_main_thread(notices.owner->mPlugin, notices.owner->GetComponentInstance());
 		}
 	};
 

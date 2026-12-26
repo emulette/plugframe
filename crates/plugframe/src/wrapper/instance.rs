@@ -266,6 +266,25 @@ impl<P: Plugin> Instance<P> {
         self.edits.tell(host);
     }
 
+    /// On the host's main thread, after the adapter told the notices and the edits: the plugin's `on_main_thread`,
+    /// where it asked for the call since the last time (`HostNotifier::call_on_main_thread`), for the adapter to run at
+    /// once; `None` where it did not, and within that call, as in a modal dialog the plugin opens in it. `host` makes
+    /// the `HostEdits` of the context it gives: it reaches the host without an open editor, refuses a resize, and does
+    /// nothing once the instance is gone, as the plugin may keep the context. The call borrows nothing of the instance,
+    /// which the host may free from within it.
+    pub fn main_thread_call(
+        &self,
+        host: impl FnOnce() -> Rc<dyn HostEdits>,
+    ) -> Option<Box<dyn FnOnce()>> {
+        let calling = self.notifier.take_main_thread_call()?;
+        let plugin = Arc::clone(&self.plugin);
+        let context = self.editor_context(host());
+        Some(Box::new(move || {
+            let _calling = calling;
+            plugin.on_main_thread(&context);
+        }))
+    }
+
     /// The buses, the role, and the processing once the host set it up.
     pub fn prepared(&self) -> Prepared {
         self.configured.prepared()

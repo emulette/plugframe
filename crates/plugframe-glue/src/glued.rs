@@ -181,6 +181,9 @@ pub(crate) trait Glued {
     /// On the host's main thread: tells `host` the edits the plugin made through its `ParameterEdits` since the last
     /// time.
     fn take_edits(&self, host: &dyn HostEdits);
+    /// On the host's main thread: the plugin's call there it asked for since the last time, its context's host made by
+    /// `host` (`Instance::main_thread_call`).
+    fn main_thread_call(&self, host: &dyn Fn() -> Rc<dyn HostEdits>) -> Option<Box<dyn FnOnce()>>;
     /// The instance's state for `kind`.
     fn save(&self, kind: StateKind) -> Vec<u8>;
     /// Takes back a saved state: what it changed.
@@ -860,6 +863,10 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn take_edits(&self, host: &dyn HostEdits) {
         self.instance.take_edits(host);
+    }
+
+    fn main_thread_call(&self, host: &dyn Fn() -> Rc<dyn HostEdits>) -> Option<Box<dyn FnOnce()>> {
+        self.instance.main_thread_call(host)
     }
 
     fn save(&self, kind: StateKind) -> Vec<u8> {

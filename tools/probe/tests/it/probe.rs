@@ -722,6 +722,22 @@ pub fn a_latency_the_processor_measures_is_told_to_the_host(format: Format) {
     measured(format);
 }
 
+/// The processor has the main thread call the plugin as Measure turns on, with no editor open.
+pub fn a_call_the_processor_asks_for_comes_on_the_main_thread(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    plugin.play(&ramp()[..BLOCK]);
+    let calls = |plugin: &mut Hosted| {
+        seen(&saved(plugin, plughost::StatePurpose::Project)).main_thread_calls
+    };
+    assert_eq!(calls(&mut plugin), 0);
+    plugin.set(parameter(MEASURE).numeric_id(), 1.0);
+    plugin.play(&ramp()[..BLOCK]);
+    let came = eventually("the main thread calls the plugin", || {
+        Some(calls(&mut plugin)).filter(|&calls| calls > 0)
+    });
+    assert_eq!(came, 1);
+}
+
 /// A VST3 host takes a latency it is told of by activating the plugin again, and an AU host by reading it, both of
 /// which plughost's reset does on the instance that measured it. plughost prepares a CLAP plugin again only as a new
 /// instance, which has measured nothing, where a CLAP host activates the one that asked again.

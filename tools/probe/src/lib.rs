@@ -13,7 +13,8 @@
 //! over, the track and the kind of the last state taken back; and the Name typed in the editor, a setting, which the
 //! plugin tells the host of as it changes. Its Echo repeats the output once, at half its level, which is its tail. Its
 //! Measure stands for a measurement made on the audio thread: turned on, the processor adds to the latency and tells
-//! the host so, as a plugin whose own state sets its latency does. Fine Steps has 4,096 steps over 4,097 values, more
+//! the host so, as a plugin whose own state sets its latency does, and has the main thread call the probe, which counts
+//! the call and logs it. Fine Steps has 4,096 steps over 4,097 values, more
 //! than a control surface takes. Threshold, which changes nothing of the sound either, is a level along a taper of
 //! segments, −∞ at its least and Auto at its most. Drive, which changes nothing of the sound, reads as decibels of gain
 //! or of reduction as Drive Kind says, a text that reads another parameter, and is named Reduction for reduction, a
@@ -821,6 +822,16 @@ impl Plugin for Probe {
         );
         analysis::keep_context(self.id, context);
     }
+
+    /// The measurement changed: counted, which the editor shows and a project's state keeps, and logged.
+    fn on_main_thread(&self, _context: &EditorContext) {
+        self.seen.called_on_main_thread();
+        log::info!(
+            "called on thread {:?}, {} samples measured",
+            std::thread::current().id(),
+            self.measured.load(Ordering::Relaxed)
+        );
+    }
 }
 
 impl Vst3Plugin for Probe {
@@ -931,6 +942,7 @@ impl Processor for GainProcessor {
         {
             notifier.notify(Notice::Latency);
             notifier.notify(Notice::ParameterTexts);
+            notifier.call_on_main_thread();
         }
         let drive_kind = block.value(DRIVE_KIND);
         if drive_kind != self.drive_kind {

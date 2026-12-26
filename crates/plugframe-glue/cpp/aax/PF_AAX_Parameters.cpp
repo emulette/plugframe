@@ -444,6 +444,8 @@ void PF_AAX_Parameters::TellNotices()
 		for (const std::string& id : mIds)
 			if (const AAX_IParameter* parameter = id.empty() ? nullptr : mParameterManager.GetParameterByID(id.c_str()))
 				AutomationDelegate()->PostCurrentValue(id.c_str(), parameter->GetNormalizedValue());
+	// Last: the host may free this within the plugin's call.
+	plugframe_call_main_thread(mPlugin);
 }
 
 AAX_Result PF_AAX_Parameters::GetParameterName(AAX_CParamID iParameterID, AAX_IString* oName) const

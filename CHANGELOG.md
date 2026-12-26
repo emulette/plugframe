@@ -43,6 +43,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Plugin::OVERLAPPING_NOTES` tells CLAP hosts that a plugin plays a key again while an earlier note of it sounds, telling the two apart by `Note::id`; an event of the host's for several notes, as a choke of a channel, then reaches each of them.
 - AAX: `MeterKind::GainChange` meters a gain that goes up or down, from the middle of the host's meter, `MeterKind::Phase` the correlation of two channels, and `Meter::without_decay` makes a meter that shows each value as it comes, without the fall a host gives its meters.
 - AAX: `Track::instance_group` tells which instances are one multi-mono insert's, by a number they share and no other instance has while they live.
+- `HostNotifier::call_on_main_thread` has the host's main thread call the plugin's `Plugin::on_main_thread`, from any thread, the audio thread too, and with no editor open, with a context that edits the parameters and asks the host as an editor's does; `TestHost::call_main_thread` makes the call in a test.
 
 ### Changed
 

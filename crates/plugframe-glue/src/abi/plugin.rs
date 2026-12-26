@@ -6,6 +6,8 @@ use std::mem::offset_of;
 use std::ptr;
 use std::rc::Rc;
 use std::slice;
+#[cfg(target_os = "macos")]
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Mutex, PoisonError};
 
@@ -87,6 +89,10 @@ pub struct PfPlugin {
     /// those outside it; on the host's main thread alone.
     #[cfg(target_os = "macos")]
     pub(crate) gestures: Rc<Cell<u32>>,
+    /// Whether the AU glue's unit lives, which the contexts outside the editor hold weakly: one the plugin kept reaches
+    /// no unit that is gone, nor any once the instance is.
+    #[cfg(target_os = "macos")]
+    pub(crate) unit_lives: Arc<AtomicBool>,
     /// The frames of the clip an AudioSuite render is yet to give the processor ahead of its first window: as many as
     /// its latency, less how far ahead of the clip the render starts. On the render's thread alone.
     pub(crate) unprimed: AtomicU32,
@@ -362,6 +368,8 @@ pub unsafe fn new<P: plugframe::Plugin>(format: *const c_char, kind: u32) -> *mu
             editor: RefCell::new(None),
             #[cfg(target_os = "macos")]
             gestures: Rc::default(),
+            #[cfg(target_os = "macos")]
+            unit_lives: Arc::new(AtomicBool::new(true)),
             unprimed: AtomicU32::new(0),
             ahead: AtomicU32::new(0),
             unscanned: AtomicBool::new(false),

@@ -434,8 +434,7 @@ impl EditorContext {
     /// request, which it may carry out later or not at all: `Transport::playing` tells. VST3 hosts from the SDK 3.8.1
     /// on, CLAP hosts with the draft extension `transport-control` and Pro Tools take one; AU hosts take none. For a
     /// plugin with `Plugin::REQUESTS_TRANSPORT` alone; false for another, and for a context made with `new`. On the
-    /// main thread, as every call here; outside the editor, through the context `Plugin::host_context` gives, which AAX
-    /// alone does.
+    /// main thread, as every call here; outside the editor, through the context `Plugin::on_main_thread` gets.
     pub fn request_transport(&self, request: TransportRequest) -> bool {
         self.requests_transport && self.host.request_transport(request)
     }

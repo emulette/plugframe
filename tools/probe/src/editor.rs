@@ -476,6 +476,10 @@ fn report(shown: &Shown) -> Vec<String> {
         Some(kind) => format!("Last state taken back: {kind:?}"),
         None => "No state taken back".to_owned(),
     });
+    lines.push(format!(
+        "Calls on the main thread: {}",
+        seen.main_thread_calls()
+    ));
     let (Some((sample_rate, latency)), Some(layout)) = (seen.made_with(), seen.layout()) else {
         lines.push("Not processing yet".to_owned());
         return lines;
