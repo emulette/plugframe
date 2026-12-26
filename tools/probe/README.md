@@ -83,7 +83,8 @@ Every host:
 - Drive: with Drive Kind at Gain the host shows Drive as "+6.0 dB" and at Reduction as "6.0 dB less", typing either
   sets it; after Drive Kind changes the host may keep the old text until Drive itself changes, as plugframe tells it
   nothing. With Drive Kind at Reduction, once the probe has processed a block, the host's automation lanes and
-  parameter lists name Drive Reduction, and Drive again at Gain.
+  parameter lists name Drive Reduction, and Drive again at Gain. A project saved with Drive Kind at Reduction names
+  Drive Reduction as soon as it is opened, before anything plays.
 - Fine Steps: with Measure turned on, once the probe has processed a block, the host shows Fine Steps as "12 measured",
   and as "12" again with Measure off, without Fine Steps being moved; typing either sets it. REAPER's and Logic's
   own views of the parameters show the new text only once they are opened again.

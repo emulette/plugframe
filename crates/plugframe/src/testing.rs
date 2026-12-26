@@ -518,8 +518,9 @@ impl<P: Plugin> TestHost<P> {
         self.instance.latency_changes()
     }
 
-    /// The notices the plugin gave through its `HostNotifier` since the last call, from any thread, each once however
-    /// many times it gave it, as a host is told them: in the order of `Notice`'s variants.
+    /// The notices the plugin gave through its `HostNotifier` since the last call, from any thread, and plugframe's own,
+    /// as of names a state changed (`Plugin::parameter_name`), each once however many times it was given, as a host is
+    /// told them: in the order of `Notice`'s variants.
     pub fn take_notices(&self) -> Vec<Notice> {
         self.instance.take_notices().iter().collect()
     }

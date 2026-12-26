@@ -17,7 +17,7 @@ use crate::hashes::Hashes;
 use crate::layout::{self, Buses, Layout};
 use crate::meter;
 use crate::note_expressions;
-use crate::notifier::{HostNotifier, Notices};
+use crate::notifier::{HostNotifier, Notice, Notices};
 use crate::parameters::{self, Parameters};
 use crate::plugin::{self, Plugin, PluginError, ProcessMode, Role, Setup, StateKind, Tail};
 use crate::preset::{self, FactoryPresets};
@@ -157,9 +157,9 @@ impl<P: Plugin> Instance<P> {
         self.notifier.wake_with(wake);
     }
 
-    /// The notices the plugin gave through its `HostNotifier` since the last time, each once; none are left. On the
-    /// host's main thread, the format adapter tells the host of them, the latency through `update_latency` or
-    /// `latency_changes`. A format that cannot tell the host yet leaves them be.
+    /// The notices the plugin gave through its `HostNotifier` since the last time, and plugframe's own, as of names a
+    /// state changed, each once; none are left. On the host's main thread, the format adapter tells the host of them,
+    /// the latency through `update_latency` or `latency_changes`. A format that cannot tell the host yet leaves them be.
     pub fn take_notices(&self) -> Notices {
         self.notifier.take()
     }
@@ -181,6 +181,23 @@ impl<P: Plugin> Instance<P> {
                 Cow::Borrowed(parameter.short_name()),
             ),
         })
+    }
+
+    /// The names the plugin gives its parameters now (`Plugin::parameter_name`), each with its parameter's index, none
+    /// for a parameter that keeps its own: collecting those of a plugin that gives none allocates nothing.
+    fn given_names(&self) -> impl Iterator<Item = (usize, String)> {
+        (0..P::PARAMETERS.len()).filter_map(|index| {
+            let name = self.plugin.parameter_name(index, &self.parameters)?;
+            Some((index, name))
+        })
+    }
+
+    /// Has the host read the parameters' names again if the plugin gives others than `before`, as `given_names` gave
+    /// them before a state or a preset was taken: the plugin has no call as one sets its parameters.
+    fn tell_names_changed_since(&self, before: Vec<(usize, String)>) {
+        if self.given_names().ne(before) {
+            self.notifier.notify(Notice::ParameterNames);
+        }
     }
 
     /// The text hosts show for the value `plain` of the parameter at `index`, with the unit after it if `with_unit`: the
@@ -610,6 +627,7 @@ impl<P: Plugin> Instance<P> {
     /// Takes back a saved state: asks the plugin's `check_state` of its own part, then sets the parameters' values,
     /// then has the plugin take its own part back, which may fail after the parameters took theirs. Bytes that are not
     /// a state plugframe saved nor one the plugin adopts (`adopt_state`), or that `check_state` refuses, change nothing.
+    /// Names of the parameters it changed are among the notices then (`Notice::ParameterNames`).
     pub fn take_back(&self, bytes: &[u8], kind: StateKind) -> Restored {
         let nothing = |error: StateNotRestored| {
             log::warn!("{error}");
@@ -638,23 +656,29 @@ impl<P: Plugin> Instance<P> {
         if let Err(error) = self.plugin.check_state(&plugin, kind) {
             return nothing(StateNotRestored::Refused(error));
         }
+        let names = self.given_names().collect();
         for (index, _) in state::kept(&self.parameters, kind) {
             self.edits.supersede(index);
         }
         state::apply(&saved, &self.parameters, kind);
         self.parameters.note_taken_back();
-        Restored::Parameters(self.plugin.restore(&plugin, kind))
+        let restored = self.plugin.restore(&plugin, kind);
+        // After `restore`, whose own state may name parameters too, and though it failed: the values are set.
+        self.tell_names_changed_since(names);
+        Restored::Parameters(restored)
     }
 
     /// Sets the parameters to the factory preset at `index`, with the bytes the plugin's `preset_state` gives it beside
     /// them: `check_state` is asked of the bytes first, then the values are set, then the plugin's `restore` takes the
     /// bytes back (`StateKind::Preset`). Whether the values were set: false for no preset at `index`, or bytes
     /// `check_state` refuses, which change nothing; true though `restore` fails after the values were set, which is
-    /// logged. The format adapter tells the host the new values and checks the latency.
+    /// logged. The format adapter tells the host the new values and checks the latency; names of the parameters it
+    /// changed are among the notices then (`Notice::ParameterNames`).
     pub fn apply_preset(&self, index: usize) -> bool {
         let Some(preset) = P::PRESETS.get(index) else {
             return false;
         };
+        let names = self.given_names().collect();
         let applied = preset::apply(&*self.plugin, self.plugin.preset_state(index), || {
             let values = self.parameters.values_by_index(preset.values);
             for (index, parameter) in self.parameters.in_presets() {
@@ -664,6 +688,7 @@ impl<P: Plugin> Instance<P> {
             }
         });
         if applied {
+            self.tell_names_changed_since(names);
             log::info!("factory preset {:?} applied", preset.name);
         }
         applied
@@ -815,8 +840,10 @@ mod tests {
                 .with_short_name("Look"),
         ];
 
-    /// Its lookahead named for how late it is while it is on, and its values' texts the plugin's while `texts` is on.
+    /// Its lookahead named for how late it is while it is on, or as its state says while `assigned` is, and its values'
+    /// texts the plugin's while `texts` is on.
     struct Named {
+        assigned: std::sync::atomic::AtomicBool,
         texts: std::sync::atomic::AtomicBool,
     }
 
@@ -825,10 +852,12 @@ mod tests {
         const VENDOR: &'static str = "plugframe";
         const VERSION: &'static str = "0";
         const PARAMETERS: &'static [Parameter] = &SHORTENED;
+        const PRESETS: &'static [Preset] = &[Preset::new("late", "Late", &[("lookahead", 1.0)])];
         type Processor = Passing;
 
         fn new() -> Self {
             Named {
+                assigned: std::sync::atomic::AtomicBool::new(false),
                 texts: std::sync::atomic::AtomicBool::new(false),
             }
         }
@@ -843,7 +872,19 @@ mod tests {
 
         fn parameter_name(&self, index: usize, parameters: &Parameters) -> Option<String> {
             assert!(index < SHORTENED.len(), "the test panics");
+            if self.assigned.load(Ordering::Relaxed) {
+                return Some("Assigned".to_owned());
+            }
             (parameters.plain(index) > 0.0).then(|| "64 Late".to_owned())
+        }
+
+        fn save(&self, _kind: StateKind) -> Vec<u8> {
+            vec![u8::from(self.assigned.load(Ordering::Relaxed))]
+        }
+
+        fn restore(&self, bytes: &[u8], _kind: StateKind) -> Result<(), PluginError> {
+            self.assigned.store(bytes == [1], Ordering::Relaxed);
+            Ok(())
         }
 
         fn parameter_text(&self, index: usize, plain: f64, _: &Parameters) -> Option<String> {
@@ -905,6 +946,31 @@ mod tests {
             .to_owned();
         assert_eq!(names(bypass).map(|(name, _)| name), Some(own));
         assert_eq!(names(bypass + 1), None);
+    }
+
+    #[test]
+    fn a_state_or_a_preset_that_changes_a_name_has_the_host_read_the_names_again() {
+        let told = |instance: &Instance<Named>| instance.take_notices().iter().collect::<Vec<_>>();
+        let saved = Instance::<Named>::new();
+        saved.parameters.set_plain(0usize, 1.0);
+        let state = saved.save(StateKind::Project);
+
+        let instance = Instance::<Named>::new();
+        assert!(instance.restore(&state, StateKind::Project).is_ok());
+        assert_eq!(told(&instance), [Notice::ParameterNames]);
+        assert!(instance.restore(&state, StateKind::Project).is_ok());
+        assert_eq!(told(&instance), []);
+        // A name the plugin's own state brings, the values staying.
+        saved.plugin.assigned.store(true, Ordering::Relaxed);
+        let assigned = saved.save(StateKind::Project);
+        assert!(instance.restore(&assigned, StateKind::Project).is_ok());
+        assert_eq!(told(&instance), [Notice::ParameterNames]);
+
+        let instance = Instance::<Named>::new();
+        assert!(instance.apply_preset(0));
+        assert_eq!(told(&instance), [Notice::ParameterNames]);
+        assert!(instance.apply_preset(0));
+        assert_eq!(told(&instance), []);
     }
 
     /// A lookahead that takes back no state of its own.

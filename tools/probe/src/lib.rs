@@ -885,8 +885,7 @@ pub struct GainProcessor {
     /// Macro and Fine Steps as the processor last saw or set them.
     moved: (f64, i32),
     /// Drive Kind as the processor last saw it, which names Drive: from its default, which hosts read the names at as
-    /// they load the probe, so that a first block at another, as a state or a preset set before processing started,
-    /// tells the host.
+    /// they load the probe, so that a first block at another, as a host set before processing started, tells the host.
     drive_kind: usize,
     /// The frames of the clip an AudioSuite render scanned and its peak, until the render's first block logs them.
     scanned: Option<(usize, f32)>,

@@ -22,7 +22,8 @@ pub enum Notice {
     State,
     /// The names `Plugin::parameter_name` gives changed: the host reads the parameters' names again. A VST3 host is
     /// told that the titles changed (`kParamTitlesChanged`), a CLAP host to rescan the parameters' info, an AU host
-    /// that the parameter list changed, and an AAX plugin names its parameters again, which tells Pro Tools.
+    /// that the parameter list changed, and an AAX plugin names its parameters again, which tells Pro Tools. plugframe
+    /// gives it itself where a state or a preset the host sets changed them.
     ParameterNames,
     /// The texts `Plugin::parameter_text` gives changed: the host reads the values' texts again. A VST3 host is told that
     /// the values changed (`kParamValuesChanged`), a CLAP host to rescan the values' text, an AU host that each
