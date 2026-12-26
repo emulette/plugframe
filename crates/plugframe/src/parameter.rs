@@ -542,7 +542,8 @@ impl Parameter {
     ///
     /// VST3 and CLAP hosts are given the value after each block that changed it, and AU hosts read it as they ask. AAX
     /// has no parameter a host only reads, and Pro Tools would automate and save one: it is not among the parameters
-    /// there, where `Plugin::METERS` shows levels.
+    /// there, where `Plugin::METERS` shows levels. cargo-plugframe's README says which of clap-validator's tests fail a
+    /// plugin whose value follows the sound.
     pub const fn read_only(self) -> Self {
         Self {
             read_only: true,

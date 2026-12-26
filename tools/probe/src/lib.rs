@@ -18,13 +18,13 @@
 //! segments, −∞ at its least and Auto at its most. Drive, which changes nothing of the sound, reads as decibels of gain
 //! or of reduction as Drive Kind says, a text that reads another parameter, and is named Reduction for reduction, a
 //! name that follows another parameter, which the processor tells the host of. Peak and Gain Reduction are read-only:
-//! the processor shows in them the output's peak and how far the gain lowers it. Phase, whose ends lie next to each
-//! other, Mark, hidden, which the editor alone sets, Snap, on every 1.5 dB, and Depth, whose control runs from its most
-//! to its least, change nothing of the sound. Its stereo Send, an auxiliary output, carries its stereo Return, an
-//! auxiliary input, where the host gives one, and the main input otherwise, a mono input on both channels, each delayed
-//! by the lookahead and not changed by the gain. An AAX instance keeps its context outside the editor on the main
-//! thread, through which its analysis, as a run of clips ends, sets the gain that would bring the last clip's peak to
-//! -6 dBFS; the log says on which threads.
+//! the processor shows in them the output's peak and how far the gain lowers it, while Show Levels is on. Phase, whose
+//! ends lie next to each other, Mark, hidden, which the editor alone sets, Snap, on every 1.5 dB, and Depth, whose
+//! control runs from its most to its least, change nothing of the sound. Its stereo Send, an auxiliary output, carries
+//! its stereo Return, an auxiliary input, where the host gives one, and the main input otherwise, a mono input on both
+//! channels, each delayed by the lookahead and not changed by the gain. An AAX instance keeps its context outside the
+//! editor on the main thread, through which its analysis, as a run of clips ends, sets the gain that would bring the
+//! last clip's peak to -6 dBFS; the log says on which threads.
 mod analysis;
 mod editor;
 mod errors;
@@ -198,7 +198,7 @@ const SOLO_CHOICES: [&str; SPEAKERS.len() + 1] = {
     choices
 };
 
-const PARAMETERS: [Parameter; 22] = [
+const PARAMETERS: [Parameter; 23] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -371,6 +371,8 @@ const PARAMETERS: [Parameter; 22] = [
     .with_unit("%")
     .with_dependents(&["fine_steps"])
     .with_group("Checks"),
+    // Off by default: clap-validator takes a value that changes as the plugin plays for one that an event changed.
+    Parameter::new("show_levels", "Show Levels", Range::Toggle, 0.0).with_group("Checks"),
 ];
 /// Peak's least value, which silence reads as.
 const PEAK_FLOOR: f64 = -60.0;
@@ -448,10 +450,10 @@ pub const OFFLINE_WAIT: Param<bool> = Param::new(&PARAMETERS, 13);
 /// a host's render does with a plugin that fails. A real-time block does not fail, as the validators, which try every
 /// parameter's values, take a block that fails for a fault.
 pub const OFFLINE_FAIL: Param<bool> = Param::new(&PARAMETERS, 14);
-/// The output's peak in the last block, in dB: read-only.
+/// The output's peak in the last block with Show Levels on, in dB: read-only.
 pub const PEAK: Param<f64> = Param::new(&PARAMETERS, 15);
-/// How far the gain lowered the last block's output, in dB at most 0: read-only, by the function VST3 hosts find a
-/// plugin's gain reduction by.
+/// How far the gain lowered the last block with Show Levels on, in dB at most 0, and 0 for one whose input is silent, as
+/// a compressor's is: read-only, by the function VST3 hosts find a plugin's gain reduction by.
 pub const GAIN_REDUCTION: Param<f64> = Param::new(&PARAMETERS, 16);
 /// An angle that changes nothing of the sound: its most lies next to its least, for a host's control to turn past them.
 pub const PHASE: Param<f64> = Param::new(&PARAMETERS, 17);
@@ -464,6 +466,8 @@ pub const SNAP: Param<f64> = Param::new(&PARAMETERS, 19);
 pub const DEPTH: Param<f64> = Param::new(&PARAMETERS, 20);
 /// A macro in percent, which moves Fine Steps along with it, from its first step to its last.
 pub const MACRO: Param<f64> = Param::new(&PARAMETERS, 21);
+/// While on, Peak and Gain Reduction follow the sound; off, they stay as they are.
+pub const SHOW_LEVELS: Param<bool> = Param::new(&PARAMETERS, 22);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
@@ -1018,10 +1022,17 @@ impl Processor for GainProcessor {
             _ => 1.0,
         };
         (self.input_peak, self.output_peak) = (input_peak, output_peak);
-        // Silence's decibels are none; its peak is the least.
-        let peak = f64::from(output_peak.max(f32::MIN_POSITIVE));
-        block.show(PEAK, units::gain_to_db(peak));
-        block.show(GAIN_REDUCTION, -f64::from(self.reduction));
+        if block.value(SHOW_LEVELS) {
+            // Silence's decibels are none; its peak is the least.
+            let peak = f64::from(output_peak.max(f32::MIN_POSITIVE));
+            block.show(PEAK, units::gain_to_db(peak));
+            let reduction = if input_peak > 0.0 {
+                self.reduction
+            } else {
+                0.0
+            };
+            block.show(GAIN_REDUCTION, -f64::from(reduction));
+        }
     }
 
     fn gain_reduction(&self) -> f32 {

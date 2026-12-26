@@ -4,8 +4,8 @@ use plugframe::{Parameter, Parameters, Plugin, StateKind};
 use plugframe_probe::{
     DEPTH, DRIVE, DRIVE_KIND, DRIVE_REDUCTION, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN,
     GAIN_REDUCTION, KEY, KEY_LISTEN, LOOKAHEAD, LOW_LATENCY, MARK, MEASURE, MEASURED_SAMPLES,
-    MEASURED_TEXT, OFFLINE_FAIL, OLD_CLASS, PEAK, Probe, RAMP_SECONDS, SEEN_MARK, SNAP, SOLO,
-    SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
+    MEASURED_TEXT, OFFLINE_FAIL, OLD_CLASS, PEAK, Probe, RAMP_SECONDS, SEEN_MARK, SHOW_LEVELS,
+    SNAP, SOLO, SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
 };
 
 use plugframe_test_host::plughost::{self, FailureKind, Layout, ParameterEvent};
@@ -983,6 +983,7 @@ pub fn a_read_only_parameter_shows_the_host_what_the_processor_measured(format: 
     let mut plugin = Hosted::new(&BUNDLE, format, None);
     let gain = parameter(GAIN);
     plugin.set(gain.numeric_id(), gain.normalized(-6.0));
+    plugin.set(parameter(SHOW_LEVELS).numeric_id(), 1.0);
     plugin.play(&vec![0.5; LENGTH]);
     let half = 20.0 * 0.5f64.log10();
     for (shown, expected) in [(PEAK, half - 6.0), (GAIN_REDUCTION, -6.0)] {

@@ -138,6 +138,11 @@ In `[package.metadata.plugframe.aax]`:
   which dragging the clip's end shows
 - `short-names`, `effect-id` and `analysis-effect-id`
 
+clap-validator's `param-set-wrong-namespace` fails a plugin whose read-only parameter (`Parameter::read_only`) follows
+the sound, as it plays noise and takes any value that changed, a read-only one's too, for one that its events set.
+`param-set-events` and `param-set-no-cookies` fail one too whose value after a block of silence is not its default, as
+they compare it with the value where nothing was played.
+
 `validate-au` installs a copy of the AU in `~/Library/Audio/Plug-Ins/Components` while it runs, named
 `<name> (validation).component` with the manufacturer `PfVd`, so that an installed release of the plugin is not
 checked in its place.
