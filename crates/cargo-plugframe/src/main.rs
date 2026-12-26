@@ -5,6 +5,8 @@
 #![warn(clippy::unwrap_used)]
 
 mod aax;
+#[cfg(not(target_os = "linux"))]
+mod aax_validator;
 #[cfg(target_os = "macos")]
 mod au;
 mod bundle;
@@ -12,6 +14,7 @@ mod cargo;
 mod clap_validator;
 mod command;
 mod describe;
+mod doctor;
 mod errors;
 mod glue;
 mod hot_reload;
@@ -30,7 +33,7 @@ use std::process::ExitCode;
 use bundle::Format;
 use errors::{Error, ValidationError};
 
-const USAGE: &str = "usage: cargo plugframe <bundle | presets | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload], or cargo plugframe <validate | validate-au> [-p <package>]";
+const USAGE: &str = "usage: cargo plugframe <bundle | presets | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload], or cargo plugframe <validate | validate-au | validate-aax [--aax-validator <program>] | doctor> [-p <package>]";
 
 /// What the arguments ask for.
 struct Arguments {
@@ -38,6 +41,7 @@ struct Arguments {
     build: cargo::Build,
     package: Option<String>,
     aax_sdk: Option<PathBuf>,
+    aax_validator: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -113,6 +117,13 @@ fn run() -> Result<(), Error> {
                 }
             }
         }
+        #[cfg(not(target_os = "linux"))]
+        "validate-aax" => aax_validator::validate(
+            &package,
+            arguments.aax_validator.as_deref(),
+            env::var_os(doctor::AAX_VALIDATOR_VARIABLE),
+        )?,
+        "doctor" => doctor::run(&package)?,
         _ => return Err(Error::Arguments),
     }
     Ok(())
@@ -120,16 +131,35 @@ fn run() -> Result<(), Error> {
 
 /// The commands this system runs.
 #[cfg(target_os = "macos")]
-const COMMANDS: [&str; 6] = ["bundle", "presets", "au", "aax", "validate", "validate-au"];
-#[cfg(not(target_os = "macos"))]
-const COMMANDS: [&str; 4] = ["bundle", "presets", "aax", "validate"];
+const COMMANDS: &[&str] = &[
+    "bundle",
+    "presets",
+    "au",
+    "aax",
+    "validate",
+    "validate-au",
+    "validate-aax",
+    "doctor",
+];
+#[cfg(windows)]
+const COMMANDS: &[&str] = &[
+    "bundle",
+    "presets",
+    "aax",
+    "validate",
+    "validate-aax",
+    "doctor",
+];
+#[cfg(target_os = "linux")]
+const COMMANDS: &[&str] = &["bundle", "presets", "aax", "validate", "doctor"];
 /// The commands that build nothing, which the build's flags would not reach.
-const VALIDATIONS: [&str; 2] = ["validate", "validate-au"];
+const BUILD_NOTHING: [&str; 4] = ["validate", "validate-au", "validate-aax", "doctor"];
 
 /// The arguments after the program's name; cargo passes `plugframe` first when run as `cargo plugframe`. `None` for
 /// `--help` or `-h`, which asks for the usage. A command not known, any argument not known, `--aax-sdk` for a command
-/// other than `aax`, or a build's flag for a command that builds nothing, is refused, not ignored: `--relase` would
-/// build for debug. The command is checked before the package is looked for, so that its error is the usage.
+/// other than `aax`, `--aax-validator` for one other than `validate-aax`, or a build's flag for a command that builds
+/// nothing, is refused, not ignored: `--relase` would build for debug. The command is checked before the package is
+/// looked for, so that its error is the usage.
 fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, Error> {
     let mut rest = arguments.into_iter().peekable();
     if rest.peek().is_some_and(|first| first == "plugframe") {
@@ -147,6 +177,7 @@ fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, Error> {
         build: cargo::Build::default(),
         package: None,
         aax_sdk: None,
+        aax_validator: None,
     };
     while let Some(argument) = rest.next() {
         match argument.as_str() {
@@ -160,12 +191,16 @@ fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, Error> {
             "--aax-sdk" => {
                 parsed.aax_sdk = Some(PathBuf::from(rest.next().ok_or(Error::Arguments)?))
             }
+            "--aax-validator" => {
+                parsed.aax_validator = Some(PathBuf::from(rest.next().ok_or(Error::Arguments)?))
+            }
             _ => return Err(Error::Arguments),
         }
     }
-    let builds = !VALIDATIONS.contains(&parsed.command.as_str());
+    let builds = !BUILD_NOTHING.contains(&parsed.command.as_str());
     let build = &parsed.build;
     if (parsed.aax_sdk.is_some() && parsed.command != "aax")
+        || (parsed.aax_validator.is_some() && parsed.command != "validate-aax")
         || (!builds
             && (build.release || build.locked || build.features.is_some() || build.hot_reload))
         // No shell is made, whose library would change under the presets.
@@ -212,11 +247,13 @@ mod tests {
             &["--hot-reload"],
             &["-F", "x"],
         ] {
-            let arguments: Vec<&str> = ["validate"].iter().chain(flags).copied().collect();
-            assert!(
-                matches!(parsed(&arguments), Err(Error::Arguments)),
-                "{flags:?}"
-            );
+            for command in ["validate", "doctor"] {
+                let arguments: Vec<&str> = [command].iter().chain(flags).copied().collect();
+                assert!(
+                    matches!(parsed(&arguments), Err(Error::Arguments)),
+                    "{command} {flags:?}"
+                );
+            }
         }
         let arguments = ["bundle", "--release", "--locked", "-F", "x", "-p", "y"];
         let Ok(Some(bundle)) = parsed(&arguments) else {
@@ -255,5 +292,27 @@ mod tests {
             parsed(&["bundle", "--aax-sdk", "sdk"]),
             Err(Error::Arguments)
         ));
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn only_validate_aax_takes_the_validator_s_program() {
+        let Ok(Some(named)) = parsed(&["validate-aax", "--aax-validator", "check", "-p", "x"])
+        else {
+            panic!("validate-aax takes the program");
+        };
+        assert_eq!(named.aax_validator, Some(PathBuf::from("check")));
+        assert!(matches!(
+            parsed(&["validate", "--aax-validator", "check"]),
+            Err(Error::Arguments)
+        ));
+    }
+
+    #[test]
+    fn doctor_takes_the_package() {
+        let Ok(Some(doctor)) = parsed(&["doctor", "-p", "x"]) else {
+            panic!("doctor takes the package");
+        };
+        assert_eq!(doctor.package.as_deref(), Some("x"));
     }
 }

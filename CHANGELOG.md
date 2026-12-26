@@ -71,6 +71,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - cargo-plugframe: `presets` writes the factory presets as `.vstpreset` files, and on macOS as `.aupreset` files, for the plugin's installer to copy to where hosts look.
 - cargo-plugframe: `replaces` on a layout of `[package.metadata.plugframe.aax.layouts]` lists older plugins' inserts, whose instances Pro Tools gives to the plugin, and `Plugin::adopt_state` gets the chunks they saved.
 - AU: `[[package.metadata.plugframe.au.replaces]]` lists the older units and VST2 plugins whose place a unit takes, with their parameters, for hosts that move their users' sessions, and `Plugin::adopt_state` gets the data of a class info that holds no state of plugframe's.
+- cargo-plugframe: `doctor` names the tools the commands need for a package's formats, whether each is there and how to get it, and fails where one is missing.
+- cargo-plugframe: `validate-aax` runs a program of yours, named by `--aax-validator` or `AAX_VALIDATOR`, on the AAX bundle, and fails where it does.
 
 ### Changed
 

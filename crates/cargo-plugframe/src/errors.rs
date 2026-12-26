@@ -25,6 +25,10 @@ pub(crate) enum Error {
     Snapshot(SnapshotError),
     Description(DescriptionError),
     Presets(PresetsError),
+    /// The tools `doctor` did not find.
+    ToolsMissing(Vec<&'static str>),
+    /// What a command found could not be printed.
+    NotPrinted(io::Error),
 }
 
 impl fmt::Display for Error {
@@ -45,6 +49,12 @@ impl fmt::Display for Error {
             Self::Snapshot(error) => error.fmt(f),
             Self::Description(error) => error.fmt(f),
             Self::Presets(error) => error.fmt(f),
+            Self::ToolsMissing(tools) => write!(
+                f,
+                "tools the package's formats need are missing: {}",
+                tools.join(", ")
+            ),
+            Self::NotPrinted(error) => error.fmt(f),
         }
     }
 }
@@ -65,6 +75,8 @@ impl StdError for Error {
             Self::Snapshot(error) => error.source(),
             Self::Description(error) => error.source(),
             Self::Presets(error) => error.source(),
+            Self::ToolsMissing(_) => None,
+            Self::NotPrinted(error) => error.source(),
         }
     }
 }
@@ -898,6 +910,14 @@ pub(crate) enum AaxError {
     #[cfg(target_os = "macos")]
     MinimumNotSet(StepError),
     NoticeNotCopied(io::Error),
+    /// Neither the arguments nor the environment name a program for `validate-aax`.
+    #[cfg(not(target_os = "linux"))]
+    NoValidator,
+    #[cfg(not(target_os = "linux"))]
+    NotBuilt,
+    /// The program named did not run, or did not pass the bundle.
+    #[cfg(not(target_os = "linux"))]
+    Validator(StepError),
 }
 
 impl fmt::Display for AaxError {
@@ -933,6 +953,18 @@ impl fmt::Display for AaxError {
                 f,
                 "the AAX SDK's notice could not be copied into the bundle: {error}"
             ),
+            #[cfg(not(target_os = "linux"))]
+            Self::NoValidator => f.write_str(
+                "no AAX validator: name the program that runs yours on a bundle with --aax-validator or AAX_VALIDATOR",
+            ),
+            #[cfg(not(target_os = "linux"))]
+            Self::NotBuilt => {
+                f.write_str("the AAX plugin is not built; run cargo plugframe aax first")
+            }
+            #[cfg(not(target_os = "linux"))]
+            Self::Validator(error) => {
+                write!(f, "the AAX plugin failed the validator named: {error}")
+            }
         }
     }
 }
@@ -946,6 +978,10 @@ impl StdError for AaxError {
             #[cfg(target_os = "macos")]
             Self::VtoolNotRun(error) => Some(error),
             Self::NoticeNotCopied(error) => Some(error),
+            #[cfg(not(target_os = "linux"))]
+            Self::Validator(error) => Some(error),
+            #[cfg(not(target_os = "linux"))]
+            Self::NoValidator | Self::NotBuilt => None,
             #[cfg(target_os = "macos")]
             Self::Vtool(_) | Self::NoMinimum(_) => None,
             Self::OnLinux | Self::NoSdk | Self::NotSdk(_) => None,

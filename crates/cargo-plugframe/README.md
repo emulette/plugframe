@@ -8,7 +8,7 @@ cargo install --locked cargo-plugframe --version 0.3.9
 
 ```text
 cargo plugframe <bundle | presets | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload]
-cargo plugframe <validate | validate-au> [-p <package>]
+cargo plugframe <validate | validate-au | validate-aax [--aax-validator <program>] | doctor> [-p <package>]
 ```
 
 | Command | Platform | Makes |
@@ -19,11 +19,14 @@ cargo plugframe <validate | validate-au> [-p <package>]
 | `aax` | macOS, Windows | `<name>.aaxplugin`; needs `--aax-sdk <folder>` or `AAX_SDK_DIR`. Linux, where Pro Tools does not run, checks the manifest and builds nothing |
 | `validate` | macOS, Windows, Linux | Runs Steinberg's VST3 validator and pluginval on the VST3, and clap-validator on the CLAP |
 | `validate-au` | macOS | Runs auval and pluginval on the AU |
+| `validate-aax` | macOS, Windows | Runs a program of yours on the AAX, which `--aax-validator <program>` or `AAX_VALIDATOR` names |
+| `doctor` | macOS, Windows, Linux | Names the tools the commands above need for the package's formats, and how to get those missing |
 
 Flags go after the command. `-p`/`--package` names the plugin package and is needed when the workspace has more than
-one. `--release`, `-F`/`--features` and `--locked` apply to `bundle`, `presets`, `au` and `aax`, which pass them to the package's
-build, as does `--hot-reload` (see [Hot reload](#hot-reload)), which `presets` refuses; `validate` and `validate-au`, which build nothing, refuse
-them, and every command but `aax` refuses `--aax-sdk`. `cargo plugframe --help` prints the usage.
+one. `--release`, `-F`/`--features` and `--locked` apply to `bundle`, `presets`, `au` and `aax`, which pass them to the
+package's build, as does `--hot-reload` (see [Hot reload](#hot-reload)), which `presets` refuses; the validating
+commands and `doctor`, which build nothing, refuse them. Every command but `aax` refuses `--aax-sdk`, and every one but
+`validate-aax` `--aax-validator`. `cargo plugframe --help` prints the usage.
 
 What the bundles hold of the build:
 
@@ -108,7 +111,7 @@ in; every plugin's editor keeps the choice. A build the host loads without a she
   with PACE's tools loads the library in commercial Pro Tools, which needs no signing as it changes.
 
 A shell has the plugin's names and codes, so that a session saved with it opens with the plugin. Its binary carries the
-symbol `plugframe_hot_reload_shell`, by which `validate` and `validate-au` refuse it: a shell is not the build a user is
+symbol `plugframe_hot_reload_shell`, by which the validating commands refuse it: a shell is not the build a user is
 given. Its library's source paths are as `cargo build` writes them.
 
 Linux refuses `--hot-reload`: a VST3 shell exports no module entry there, so its hosts load none.
@@ -225,9 +228,16 @@ they compare it with the value where nothing was played.
 `<name> (validation).component` with the manufacturer `PfVd`, so that an installed release of the plugin is not
 checked in its place.
 
-`au`, `aax` and the validators need CMake, plus Xcode on macOS or Visual Studio's C++ tools on Windows and a C++ compiler, Make and unzip on
-Linux, and the validators Git too. The first `validate` fetches and builds the validators, so it needs a network connection. Signing
-is ad hoc only; Developer ID, Authenticode, PACE signing and notarization are up to you.
+`validate-aax` gives the program named the path of `target/bundles/<name>.aaxplugin` as its one argument, and fails
+where the program does. Avid gives its validator to its developers, and plugframe has nothing of it: the program is your
+own command around it.
+
+`cargo plugframe doctor` lists what the package's commands need on the machine, as CMake, Xcode, Visual Studio's C++
+tools or the AAX SDK, whether each is there and how to get it, and fails where one is missing. An AAX validator is
+listed too, and its absence is no failure.
+
+The first `validate` fetches and builds the validators, so it needs a network connection. Signing is ad hoc only;
+Developer ID, Authenticode, PACE signing and notarization are up to you.
 
 [plugframe](https://github.com/emulette/plugframe/blob/v0.3.9/README.md) · [start guide](https://github.com/emulette/plugframe/blob/v0.3.9/template/README.md)
 

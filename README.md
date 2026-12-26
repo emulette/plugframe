@@ -285,6 +285,7 @@ cargo plugframe aax --release --aax-sdk <folder> # .aaxplugin (or set AAX_SDK_DI
 cargo plugframe presets --release                # the factory presets as files
 cargo plugframe validate                         # Steinberg's VST3 validator, clap-validator, pluginval
 cargo plugframe validate-au                      # macOS: auval and pluginval
+cargo plugframe doctor                           # the tools these commands need, and which are missing
 ```
 
 In a workspace with more than one plugin, name it with `-p <package>` after the command. While you work on a plugin,
@@ -298,7 +299,8 @@ lists every flag and manifest key.
 AAX builds need the AAX SDK from [Avid's developer site](https://developer.avid.com/aax/), passed with `--aax-sdk` or
 `AAX_SDK_DIR`; the SDK comes under Avid's own terms. An unsigned `.aaxplugin` loads in Pro Tools Developer, which Avid
 gives to AAX developers. Commercial Pro Tools loads it only once it is signed with PACE's tools, which Avid provides on
-request. Check AAX builds with Avid's AAX Validator; `cargo plugframe validate` does not cover AAX.
+request. Check AAX builds with the validator Avid gives its developers: `cargo plugframe validate-aax` runs your own
+command around it.
 
 ## Examples
 

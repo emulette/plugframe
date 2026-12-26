@@ -18,7 +18,7 @@ use crate::errors::{AaxError, AaxManifestError, BuildError, Error, ManifestError
 use crate::glue;
 use crate::package::{Aax, AaxLayout, AaxReplaced, Kind, Package};
 
-const SDK_VARIABLE: &str = "AAX_SDK_DIR";
+pub(crate) const SDK_VARIABLE: &str = "AAX_SDK_DIR";
 const NOTICE: &str = "AAX_SDK_NOTICE.txt";
 #[cfg(target_os = "macos")]
 const ARCHITECTURE: [&str; 1] = ["-DCMAKE_OSX_ARCHITECTURES=arm64"];
@@ -409,7 +409,7 @@ pub(crate) fn build(
     // canonical paths carry, which MSVC cannot open the SDK's sources through.
     let sdk = std::path::absolute(&sdk)
         .ok()
-        .filter(|sdk| sdk.join("cmake/AAX_SDKFunctions.cmake").exists())
+        .filter(|sdk| is_sdk(sdk))
         .ok_or(AaxError::NotSdk(sdk))?;
     let glue = glue::folder(package, build)?;
     let library = cargo::build_static_library(package, build)?;
@@ -527,7 +527,7 @@ pub(crate) fn build(
     // CMake builds into the bundle a build before left, so the resources are put back from nothing: the page table by
     // the build, which writes it every time, the SDK's notice and the manifest's resources after it, and no file the
     // manifest no longer names.
-    let bundle = bundles.join(format!("{}.aaxplugin", package.bundle_name));
+    let bundle = path(package);
     let resources = bundle.join("Contents/Resources");
     if resources.exists() {
         fs::remove_dir_all(&resources).map_err(BuildError::OldBundleNotRemoved)?;
@@ -551,6 +551,19 @@ pub(crate) fn build(
         .map_err(AaxError::NoticeNotCopied)?;
     bundle::copy_resources(package, &resources)?;
     Ok(())
+}
+
+/// Where the bundle is built.
+pub(crate) fn path(package: &Package) -> PathBuf {
+    package
+        .target_directory
+        .join("bundles")
+        .join(format!("{}.aaxplugin", package.bundle_name))
+}
+
+/// Whether `folder` holds the SDK, by the file the glue's CMake build reads of it.
+pub(crate) fn is_sdk(folder: &Path) -> bool {
+    folder.join("cmake/AAX_SDKFunctions.cmake").exists()
 }
 
 /// The SDK's property list gives a fixed minimum macOS. Use the deployment target of the linked arm64 binary,

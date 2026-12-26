@@ -189,8 +189,9 @@ Each type's documentation holds the rest:
 ## Building and checking
 
 The [`cargo plugframe` README](https://raw.githubusercontent.com/emulette/plugframe/v0.3.9/crates/cargo-plugframe/README.md)
-has the commands, their options and the manifest's keys. Avid's AAX Validator and Pro Tools Developer check the AAX;
-neither `validate` nor plughost takes it.
+has the commands, their options and the manifest's keys; `cargo plugframe doctor` names the tools they need that are
+missing. The validator Avid gives its developers, which `validate-aax` runs through a command of the developer's own, and
+Pro Tools Developer check the AAX; neither `validate` nor plughost takes it.
 
 ## Optional
 

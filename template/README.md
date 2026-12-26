@@ -111,7 +111,8 @@ plughost check "target/bundles/My Effect.vst3"    # also .clap and, on macOS, .c
 The validators are built or downloaded the first time they run; the
 [cargo-plugframe README](../crates/cargo-plugframe/README.md) says what each does.
 `plughost check` loads each class of the bundle as a host does: it plays it, brings its state back, and opens and closes
-its editor. None of these commands checks the AAX plugin.
+its editor. For the AAX plugin, `cargo plugframe validate-aax` runs a command of yours around the validator Avid gives
+its developers. `cargo plugframe doctor` says which tools the commands of these two steps need and are missing.
 
 Before you hand the bundles to anyone, give them your dependencies' notices, as plugframe's README describes under
 [Third-party notices](../README.md#third-party-notices). An installer copies the bundles to the folders below, and a

@@ -2,7 +2,7 @@
 //! loads it again as it changes, swapping the plugin's instances for ones of the new build. The shell of the VST3 and
 //! CLAP bundles is a crate cargo-plugframe writes in the target folder and builds against the plugframe-vst3 and
 //! plugframe-clap the package depends on; the AU's and the AAX's is plugframe-glue's C++, built to load the library.
-//! Every shell's binary carries `MARKER`, by which `validate` and `validate-au` refuse it.
+//! Every shell's binary carries `MARKER`, by which the validating commands refuse it.
 
 use std::fs;
 use std::path::{Path, PathBuf};

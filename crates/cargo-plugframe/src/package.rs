@@ -935,7 +935,7 @@ pub(crate) mod tests {
     }
 
     /// Pro Tools' ids: an insert and an AudioSuite plugin for each of `layouts`' ids, and `analysis`.
-    fn aax(layouts: &[(&str, &str)], analysis: Option<&str>) -> Aax {
+    pub(crate) fn aax(layouts: &[(&str, &str)], analysis: Option<&str>) -> Aax {
         Aax {
             manufacturer: "Exmp".to_owned(),
             product: "Plug".to_owned(),
