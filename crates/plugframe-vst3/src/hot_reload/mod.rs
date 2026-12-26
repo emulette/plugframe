@@ -32,6 +32,8 @@ use vst3::Steinberg::*;
 use vst3::com_scrape_types::{Guid, InterfaceList, MakeHeader, Wrapper};
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Interface};
 
+use crate::errors::SwapError;
+
 mod forwarding;
 
 pub use plugframe::wrapper::hot_reload::Shell;
@@ -493,7 +495,7 @@ impl Instance {
             )
         };
         if result != kResultOk {
-            log::warn!("hot reload: the library made no instance");
+            log::warn!("hot reload: {}", SwapError::NoInstance);
             return None;
         }
         // SAFETY: the reference the factory took for us.
@@ -1358,7 +1360,10 @@ fn tick() {
                 log::warn!("hot reload: an instance keeps the library it has: {why}");
                 // The library the instance runs, whose editor shows it: instances may run different generations, as
                 // one that did not take the old one's set-up kept an older one.
-                proxy.hold().image.tell(image.generation, Some(why));
+                proxy
+                    .hold()
+                    .image
+                    .tell(image.generation, Some(&why.to_string()));
                 kept += 1;
             }
         }
@@ -1381,19 +1386,19 @@ fn tick() {
 ///
 /// On the main thread, both instances initialized, `new` told the buses and arrangements `old` was, which its buses'
 /// channels follow.
-unsafe fn compare(old: &Instance, new: &Instance) -> Result<int32, &'static str> {
+unsafe fn compare(old: &Instance, new: &Instance) -> Result<int32, SwapError> {
     if old.offered() != new.offered() {
-        return Err("the interfaces changed");
+        return Err(SwapError::Interfaces);
     }
     let mut flags = 0;
     let (Some(a), Some(b)) = (old.controller.as_ref(), new.controller.as_ref()) else {
-        return Err("the instance has no controller");
+        return Err(SwapError::NoController);
     };
     // SAFETY: each instance's own functions, as the caller says.
     unsafe {
         let n = a.getParameterCount();
         if n != b.getParameterCount() {
-            return Err("the number of parameters changed");
+            return Err(SwapError::ParameterCount);
         }
         for index in 0..n {
             // SAFETY: zeroed, a parameter's info is all numbers and arrays of them.
@@ -1406,7 +1411,7 @@ unsafe fn compare(old: &Instance, new: &Instance) -> Result<int32, &'static str>
                 || p.defaultNormalizedValue != q.defaultNormalizedValue
                 || p.unitId != q.unitId
             {
-                return Err("a parameter's id, steps, default, unit or flags changed");
+                return Err(SwapError::Parameter);
             }
             if p.title != q.title || p.shortTitle != q.shortTitle || p.units != q.units {
                 flags |= RestartFlags_::kParamTitlesChanged;
@@ -1417,7 +1422,7 @@ unsafe fn compare(old: &Instance, new: &Instance) -> Result<int32, &'static str>
                 let (kind, direction) = (kind as MediaType, direction as BusDirection);
                 let count = old.component().getBusCount(kind, direction);
                 if count != new.component().getBusCount(kind, direction) {
-                    return Err("the number of buses changed");
+                    return Err(SwapError::BusCount);
                 }
                 for index in 0..count {
                     let mut p: BusInfo = std::mem::zeroed();
@@ -1428,7 +1433,7 @@ unsafe fn compare(old: &Instance, new: &Instance) -> Result<int32, &'static str>
                         || p.busType != q.busType
                         || p.flags != q.flags
                     {
-                        return Err("a bus changed");
+                        return Err(SwapError::Bus);
                     }
                     if p.name != q.name {
                         flags |= RestartFlags_::kIoTitlesChanged;
@@ -1445,10 +1450,9 @@ unsafe fn compare(old: &Instance, new: &Instance) -> Result<int32, &'static str>
 /// # Safety
 ///
 /// On the main thread, `proxy` initialized and not terminated.
-unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str> {
+unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), SwapError> {
     // SAFETY: the library's factory, with the component's class.
-    let new =
-        unsafe { Instance::create(image, &proxy.class) }.ok_or("the library made no instance")?;
+    let new = unsafe { Instance::create(image, &proxy.class) }.ok_or(SwapError::NoInstance)?;
     let told = proxy.told().clone();
     let context = told
         .context
@@ -1458,7 +1462,7 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
     // SAFETY: the new instance's own functions, told what the host told the old one, in the order VST3 has.
     let flags = unsafe {
         if new.component().initialize(context) != kResultOk {
-            return Err("the new instance did not initialize");
+            return Err(SwapError::NotInitialized);
         }
         if let (Some(controller), Some(_)) = (new.controller.as_ref(), told.handler.as_ref())
             && let Some(handler) = proxy.handler().to_com_ptr::<IComponentHandler>()
@@ -1513,7 +1517,7 @@ unsafe fn swap(proxy: &Proxy, image: &'static Image) -> Result<(), &'static str>
         }
         if told.active && new.component().setActive(1) != kResultOk {
             new.end(&Told::default());
-            return Err("the new instance did not activate as the old one is");
+            return Err(SwapError::NotActivated);
         }
         if told.processing
             && let Some(processor) = new.processor.as_ref()

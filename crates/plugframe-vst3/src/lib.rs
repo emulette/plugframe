@@ -29,6 +29,7 @@ mod component;
 mod controller;
 mod entry;
 mod enums;
+mod errors;
 mod events;
 mod expressions;
 mod factory;
