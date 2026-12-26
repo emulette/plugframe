@@ -14,7 +14,7 @@ use plugframe::wrapper::{
 use plugframe::{
     Analysis, AuxBus, AuxDirection, Buses, Curve, CurveKind, Editor, EditorContext, EqualizerBand,
     Event, Host, HostEdits, Layout, Message, MeterKind, Parameters, Plugin, Preset, ProcessMode,
-    Processor, Project, Role, StateKind, Tail, Track, Transport,
+    Processor, Project, Role, StateKind, Tail, Track, Transport, units,
 };
 
 use crate::midi_maps::MidiMaps;
@@ -169,6 +169,8 @@ pub(crate) trait Glued {
     fn changes_latency(&self, index: usize) -> bool;
     /// How long the plugin goes on sounding after its input falls silent, for the processing set up.
     fn tail(&self) -> Tail;
+    /// On the host's main thread: the level of the noise the plugin makes by itself, as an amplitude from 0 to 1.
+    fn noise_floor(&self) -> f64;
     /// The latency real-time processing set up at `sample_rate` in `buses` would have, before it is.
     fn latency_before_set_up(&self, sample_rate: f64, buses: Buses) -> u32;
     /// The tail offline processing set up at `sample_rate` in `layout` would have, before it is.
@@ -857,6 +859,18 @@ impl<P: Plugin> Glued for Glue<P> {
 
     fn tail(&self) -> Tail {
         self.instance.tail()
+    }
+
+    fn noise_floor(&self) -> f64 {
+        let level = self.instance.plugin.noise_floor(self.parameters());
+        debug_assert!(
+            level <= 0.0,
+            "Plugin::noise_floor gave a level that is not one of at most 0 dBFS: {level}"
+        );
+        if level.is_nan() {
+            return 0.0;
+        }
+        units::db_to_gain(f64::from(level.min(0.0)))
     }
 
     fn latency_before_set_up(&self, sample_rate: f64, buses: Buses) -> u32 {

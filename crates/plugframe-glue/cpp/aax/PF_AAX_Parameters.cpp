@@ -425,6 +425,8 @@ void PF_AAX_Parameters::TellNotices()
 		mStateChanges.fetch_add(1, std::memory_order_relaxed);
 	if ((notices & PF_NOTICE_LATENCY) != 0 && mTellsLatency && plugframe_update_latency(mPlugin))
 		RequestLatency();
+	if ((notices & PF_NOTICE_NOISE_FLOOR) != 0 && mTellsLatency)
+		TellNoiseFloor();
 	// Only the parameters whose names changed, each of which Pro Tools is told of.
 	if ((notices & PF_NOTICE_PARAMETER_NAMES) != 0)
 		for (size_t index = 0; index < mNames.size(); index++)
@@ -670,7 +672,10 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	}
 	PushValues();
 	if (mTellsLatency)
+	{
 		TellLatency();
+		TellNoiseFloor();
+	}
 	return AAX_SUCCESS;
 }
 
@@ -707,6 +712,16 @@ void PF_AAX_Parameters::TellLatency()
 	const auto latency = static_cast<int32_t>(plugframe_latency(mPlugin));
 	if (!HostHas(latency))
 		Controller()->SetSignalLatency(latency);
+}
+
+void PF_AAX_Parameters::TellNoiseFloor()
+{
+	const double floor = plugframe_noise_floor(mPlugin);
+	if (floor == mNoiseFloor)
+		return;
+	mNoiseFloor = floor;
+	// A host without the notice keeps the plugin running, as it does without one.
+	Controller()->SendNotification(AAX_eNotificationEvent_NoiseFloorChanged, &floor, sizeof(floor));
 }
 
 AAX_Result PF_AAX_Parameters::UpdateParameterNormalizedValue(AAX_CParamID iParameterID, double iValue,

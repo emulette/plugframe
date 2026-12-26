@@ -647,14 +647,20 @@ uint32_t plugframe_head_at(const PfPlugin* plugin, double sample_rate, uint32_t 
 /// tells its host.
 bool plugframe_update_tail(const PfPlugin* plugin);
 
+/// On the host's main thread: the level of the noise the plugin makes by itself, as an amplitude, 0 for none and at most
+/// 1, which the glue tells its host as the instance is made and at each PF_NOTICE_NOISE_FLOOR.
+double plugframe_noise_floor(const PfPlugin* plugin);
+
 /// What plugframe_take_notices gives: the plugin's latency, its tail, its state beside its parameters, the names it
-/// gives its parameters, the texts it gives their values, or the names it gives its auxiliary buses changed.
+/// gives its parameters, the texts it gives their values, the names it gives its auxiliary buses, or its noise floor
+/// changed.
 const uint32_t PF_NOTICE_LATENCY = 1;
 const uint32_t PF_NOTICE_TAIL = 2;
 const uint32_t PF_NOTICE_STATE = 4;
 const uint32_t PF_NOTICE_PARAMETER_NAMES = 8;
 const uint32_t PF_NOTICE_PARAMETER_TEXTS = 16;
 const uint32_t PF_NOTICE_AUX_NAMES = 64;
+const uint32_t PF_NOTICE_NOISE_FLOOR = 128;
 /// On the host's main thread: the notices the plugin gave since the last call, each once, as PF_NOTICE_* bits. The glue
 /// tells its host of those its format has a call for, the latency through plugframe_update_latency; AAX has none for
 /// the tail, which it reads at each AudioSuite render without handles, and none for the auxiliary buses' names.

@@ -239,6 +239,8 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   one is the editor's alone. Values may fall on an interval, as every 0.5 dB, and a control may run from the most to
   the least. An AU follows a host's ramp in small steps, and its host has the common units as its own, reads what a macro
   moves again as it moves, and hears which few parameters say most of the plugin.
+- **Noise floor.** A plugin that hisses by itself says how loud (`Plugin::noise_floor`), so that Pro Tools' Dynamic
+  Plug-In Processing rests it on a silent track all the same.
 - **Gain reduction.** A compressor or a limiter shows how far it lowers the gain in the host's own meter, in Pro Tools
   and in the VST3 and CLAP hosts that read it, as REAPER.
 - **Bypass, latency and tail.** Every plugin gets a host bypass that stays in time with its latency, its automation too,

@@ -1544,6 +1544,20 @@ pub(super) unsafe extern "C" fn plugframe_update_tail(plugin: *const PfPlugin) -
     })
 }
 
+/// On the host's main thread: the level of the noise the plugin makes by itself, as an amplitude, 0 for none and at most
+/// 1, which the glue tells its host as the instance is made and at each `PF_NOTICE_NOISE_FLOOR`.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_noise_floor(plugin: *const PfPlugin) -> f64 {
+    panics::caught(0.0, || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.noise_floor()
+    })
+}
+
 /// `plugframe_take_notices`' bit for the plugin's latency changed.
 pub(super) const PF_NOTICE_LATENCY: u32 = 1;
 /// `plugframe_take_notices`' bit for the plugin's tail changed.
@@ -1556,6 +1570,8 @@ pub(super) const PF_NOTICE_PARAMETER_NAMES: u32 = 8;
 pub(super) const PF_NOTICE_PARAMETER_TEXTS: u32 = 16;
 /// `plugframe_take_notices`' bit for the names the plugin gives its auxiliary buses changed.
 pub(super) const PF_NOTICE_AUX_NAMES: u32 = 64;
+/// `plugframe_take_notices`' bit for the plugin's noise floor changed.
+pub(super) const PF_NOTICE_NOISE_FLOOR: u32 = 128;
 
 /// On the host's main thread: the notices the plugin gave since the last call, each once, as `PF_NOTICE_*` bits; none
 /// are left. The glue tells its host of those its format has a call for, the latency through
@@ -1578,6 +1594,7 @@ pub(super) unsafe extern "C" fn plugframe_take_notices(plugin: *const PfPlugin) 
                 Notice::ParameterNames => PF_NOTICE_PARAMETER_NAMES,
                 Notice::ParameterTexts => PF_NOTICE_PARAMETER_TEXTS,
                 Notice::AuxNames => PF_NOTICE_AUX_NAMES,
+                Notice::NoiseFloor => PF_NOTICE_NOISE_FLOOR,
                 _ => 0,
             }
         })
@@ -2663,6 +2680,10 @@ pub(crate) mod tests {
             Ok(Delaying)
         }
 
+        fn noise_floor(&self, _parameters: &Parameters) -> f32 {
+            -80.0
+        }
+
         /// A second offline, and half one in real time.
         fn tail(&self, setup: &Setup, _parameters: &Parameters) -> plugframe::Tail {
             let second = setup.sample_rate as u32;
@@ -3120,7 +3141,13 @@ pub(crate) mod tests {
             assert_eq!(plugframe_take_notices(plugin), PF_NOTICE_PARAMETER_TEXTS);
             notifier.notify(Notice::AuxNames);
             assert_eq!(plugframe_take_notices(plugin), PF_NOTICE_AUX_NAMES);
+            notifier.notify(Notice::NoiseFloor);
+            assert_eq!(plugframe_take_notices(plugin), PF_NOTICE_NOISE_FLOOR);
+            assert!((plugframe_noise_floor(plugin) - 0.0001).abs() < 1e-9);
             plugframe_free(plugin);
+            let silent = new::<Delayed>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert_eq!(plugframe_noise_floor(silent), 0.0);
+            plugframe_free(silent);
         }
     }
 

@@ -21,13 +21,14 @@
 //! reduction, a name that follows another parameter, which the processor tells the host of. Peak and Gain Reduction are
 //! read-only: the processor shows in them the output's peak and how far the gain lowers it, while Show Levels is on.
 //! Curve Off, the switch of the equalizer the curve stands for, makes the curve flat and changes nothing of the sound.
-//! Phase, whose ends lie next to each other, Mark, hidden, which the editor alone sets, Snap, on every 1.5 dB, and
-//! Depth, whose control runs from its most to its least, change nothing of the sound. Its stereo Send, an auxiliary
-//! output, carries its stereo Return, an auxiliary input, where the host gives one, and the main input otherwise, a
-//! mono input on both channels, each delayed by the lookahead and not changed by the gain. Its mono Gain CV, another,
-//! carries the gain as a control voltage, or how far it lowers the level under the name Reduction CV, as Drive Kind
-//! says. An AAX instance keeps its context outside the editor on the main thread, through which its analysis, as a run
-//! of clips ends, sets the gain that would bring the last clip's peak to -6 dBFS; the log says on which threads.
+//! Hiss adds a noise of the probe's own, whose floor it tells the host. Phase, whose ends lie next to each other, Mark,
+//! hidden, which the editor alone sets, Snap, on every 1.5 dB, and Depth, whose control runs from its most to its
+//! least, change nothing of the sound. Its stereo Send, an auxiliary output, carries its stereo Return, an auxiliary
+//! input, where the host gives one, and the main input otherwise, a mono input on both channels, each delayed by the
+//! lookahead and not changed by the gain. Its mono Gain CV, another, carries the gain as a control voltage, or how far
+//! it lowers the level under the name Reduction CV, as Drive Kind says. An AAX instance keeps its context outside the
+//! editor on the main thread, through which its analysis, as a run of clips ends, sets the gain that would bring the
+//! last clip's peak to -6 dBFS; the log says on which threads.
 mod analysis;
 mod editor;
 mod errors;
@@ -202,7 +203,7 @@ const SOLO_CHOICES: [&str; SPEAKERS.len() + 1] = {
     choices
 };
 
-const PARAMETERS: [Parameter; 24] = [
+const PARAMETERS: [Parameter; 25] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -380,6 +381,7 @@ const PARAMETERS: [Parameter; 24] = [
     Parameter::new("curve_off", "Curve Off", Range::Toggle, 0.0)
         .with_function(Function::EqualizerBypass)
         .with_group("Checks"),
+    Parameter::new("hiss", "Hiss", Range::Toggle, 0.0).with_group("Checks"),
 ];
 /// Peak's least value, which silence reads as.
 const PEAK_FLOOR: f64 = -60.0;
@@ -483,6 +485,12 @@ pub const SHOW_LEVELS: Param<bool> = Param::new(&PARAMETERS, 22);
 /// While on, the equalizer's curve is flat, as with its one band taken out: it changes nothing of the sound. A control
 /// surface's button for a plugin's equalizer turns it, by its function.
 pub const CURVE_OFF: Param<bool> = Param::new(&PARAMETERS, 23);
+/// While on, the output has a noise of the probe's own, below `HISS_FLOOR_DB`, which it tells the host as its floor.
+pub const HISS: Param<bool> = Param::new(&PARAMETERS, 24);
+/// The noise floor with Hiss on, in dBFS.
+const HISS_FLOOR_DB: f32 = -60.0;
+/// Hiss's amplitude, 6 dB below its floor.
+const HISS_LEVEL: f32 = 0.0005;
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
@@ -693,6 +701,7 @@ impl Plugin for Probe {
             edits: self.edits.get().cloned().unwrap_or_default(),
             moved: (parameters.value(MACRO), parameters.value(FINE)),
             drive_kind: DRIVE_KIND_DEFAULT,
+            hisses: false,
             scanned: None,
             waited: false,
         })
@@ -721,6 +730,14 @@ impl Plugin for Probe {
                 CurveKind::Reduction => reduction,
                 _ => 0.0,
             } as f32;
+        }
+    }
+
+    fn noise_floor(&self, parameters: &Parameters) -> f32 {
+        if parameters.value(HISS) {
+            HISS_FLOOR_DB
+        } else {
+            f32::NEG_INFINITY
         }
     }
 
@@ -967,6 +984,8 @@ pub struct GainProcessor {
     /// Drive Kind as the processor last saw it, which names Drive: from its default, which hosts read the names at as
     /// they load the probe, so that a first block at another, as a host set before processing started, tells the host.
     drive_kind: usize,
+    /// Hiss as the processor last saw it: from off, at which hosts are told no noise floor.
+    hisses: bool,
     /// The frames of the clip an AudioSuite render scanned and its peak, until the render's first block logs them.
     scanned: Option<(usize, f32)>,
     /// Offline Wait had an offline block of this processor wait.
@@ -1015,6 +1034,13 @@ impl Processor for GainProcessor {
             if let Some(notifier) = &self.notifier {
                 notifier.notify(Notice::ParameterNames);
                 notifier.notify(Notice::AuxNames);
+            }
+        }
+        let hisses = block.value(HISS);
+        if hisses != self.hisses {
+            self.hisses = hisses;
+            if let Some(notifier) = &self.notifier {
+                notifier.notify(Notice::NoiseFloor);
             }
         }
         // Where Fine Steps changed too, as where a state or a preset set both, it stays as it was set.
@@ -1093,6 +1119,13 @@ impl Processor for GainProcessor {
                 let wet = if echo { dry + *repeat * 0.5 } else { dry };
                 *repeat = dry;
                 channel[frame] = if soloed { wet } else { 0.0 };
+                if hisses {
+                    channel[frame] += if frame % 2 == 0 {
+                        HISS_LEVEL
+                    } else {
+                        -HISS_LEVEL
+                    };
+                }
                 output_peak = output_peak.max(channel[frame].abs());
             }
             self.position = next;

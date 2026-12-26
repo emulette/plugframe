@@ -18,30 +18,31 @@ segments, −∞ at its least and Auto at its most; a Drive that changes nothing
 "+6.0 dB" of gain or "6.0 dB less", and whose name follows it, Reduction for reduction, which the processor tells the
 host of; a read-only Peak and Gain Reduction, in which the processor shows the output's peak and how far the gain lowers
 it while Show Levels is on; a Curve Off, the switch of the equalizer its curve draws, which makes the curve flat and
-changes nothing of the sound; a Phase that changes nothing of the sound, whose 360° lies next to 0°; a Snap and a Depth
-that change nothing of it either, one on every 1.5 dB, the other with a control that runs from its most to its least; a
-Macro that moves Fine Steps along with it; a hidden Mark, which the editor alone sets; an Echo that repeats the output
-50 ms later at half its level, which is its tail; a Measure that stands for a measurement the processor makes, adding 32
-samples to the latency and telling the host so from the audio thread, from which it also has the main thread call the
-probe, which counts the calls; an Offline Wait that has each processor's first offline block wait 3 seconds before it is
-processed, as a plugin waiting for its worker would; an Offline Fail that has the processor say it could not process
-each offline block; each parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps, Threshold,
-Drive Kind, Drive, Offline Wait, Offline Fail, Macro, Show Levels and Curve Off, which share one, Snap and Depth, which
-are in Range within it, and Lookahead and Low Latency, which share Timing; factory presets, one AudioSuite plugin that
-both processes the clips and notes each clip's peak, an editor with zoom, resize limits and presets, and a panel of what
-the instance last saw: the track, the host and the project it was told, the kind of the last state taken back, how many
-of those calls on the main thread came, the sample rate, the latency, whether the host processes it as an offline edit,
-the bypass, how many blocks started over, the layout and the speaker each channel feeds, the key, the transport, the
-musical position, the time signature, the loop, the timecode and the rest a host may say of its timeline, a line each,
-the panel scrolling where it has no room for them. A project keeps the editor's zoom, which it opens at; the process
-mode, the offline edit, the transport, its steady position, the blocks that started over, the track, the host, the
-project, the calls on the main thread and the last state's kind unless a project's, which the bundle tests read; and the
-Name field's text, a setting, which the plugin tells the host of as it changes; the editor shows the size that fits the
-screen and asks for no more, and whether the host last refused its size or the user dragged it; its Name field takes
-typing, an input method's included, and logs its text as it changes; its About button opens a window beside the host's,
-its Website button plugframe's web page in the browser, its Play and Stop buttons ask the host to play and stop, its
-Panel button a panel over the editor that takes Esc and leaves the host the other keys, and its Menu button a menu of
-its own in popups outside the editor, with a submenu.
+changes nothing of the sound; a Hiss that adds a noise of the probe's own and has it tell the host its floor, -60 dBFS;
+a Phase that changes nothing of the sound, whose 360° lies next to 0°; a Snap and a Depth that change nothing of it
+either, one on every 1.5 dB, the other with a control that runs from its most to its least; a Macro that moves Fine
+Steps along with it; a hidden Mark, which the editor alone sets; an Echo that repeats the output 50 ms later at half its
+level, which is its tail; a Measure that stands for a measurement the processor makes, adding 32 samples to the latency
+and telling the host so from the audio thread, from which it also has the main thread call the probe, which counts the
+calls; an Offline Wait that has each processor's first offline block wait 3 seconds before it is processed, as a plugin
+waiting for its worker would; an Offline Fail that has the processor say it could not process each offline block; each
+parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps, Threshold, Drive Kind, Drive, Offline
+Wait, Offline Fail, Macro, Show Levels, Curve Off and Hiss, which share one, Snap and Depth, which are in Range within
+it, and Lookahead and Low Latency, which share Timing; factory presets, one AudioSuite plugin that both processes the
+clips and notes each clip's peak, an editor with zoom, resize limits and presets, and a panel of what the instance last
+saw: the track, the host and the project it was told, the kind of the last state taken back, how many of those calls on
+the main thread came, the sample rate, the latency, whether the host processes it as an offline edit, the bypass, how
+many blocks started over, the layout and the speaker each channel feeds, the key, the transport, the musical position,
+the time signature, the loop, the timecode and the rest a host may say of its timeline, a line each, the panel scrolling
+where it has no room for them. A project keeps the editor's zoom, which it opens at; the process mode, the offline edit,
+the transport, its steady position, the blocks that started over, the track, the host, the project, the calls on the
+main thread and the last state's kind unless a project's, which the bundle tests read; and the Name field's text, a
+setting, which the plugin tells the host of as it changes; the editor shows the size that fits the screen and asks for
+no more, and whether the host last refused its size or the user dragged it; its Name field takes typing, an input
+method's included, and logs its text as it changes; its About button opens a window beside the host's, its Website
+button plugframe's web page in the browser, its Play and Stop buttons ask the host to play and stop, its Panel button a
+panel over the editor that takes Esc and leaves the host the other keys, and its Menu button a menu of its own in popups
+outside the editor, with a submenu.
 
 ## Building
 
@@ -209,6 +210,9 @@ Pro Tools (AAX, Pro Tools Developer):
   stopped as well as playing, and is flat at 0 dB.
 - Equalizer of a control surface, with one that has an EQ section: its EQ in/out button turns Curve Off, which flattens
   the curve, and the lamps of the band show a bell that is in, and with Curve Off on one that is not.
+- Noise floor: with Dynamic Plug-In Processing on (Setup > Playback Engine), Hiss on and an empty track, Pro Tools rests
+  the probe while it plays, as with Hiss off: the open editor's transport stands still. Automate Hiss on and off: the
+  same.
 - Bypass: automate the master bypass and an Avid plug-in's at the same place; the lane draws steps, and the switch
   lands where the Avid plug-in's does, on the first buffer starting at or after the step, not a buffer or more later.
 - Compare: change the gain after saving a setting; Compare lights, and goes dark when the gain is back.

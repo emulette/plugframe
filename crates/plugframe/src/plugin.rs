@@ -416,6 +416,15 @@ pub trait Plugin: Send + Sync + Sized + 'static {
         }
     }
 
+    /// The level in dBFS of the noise the plugin makes by itself, as a tape's hiss, which a host may take as silence: Pro
+    /// Tools' Dynamic Plug-In Processing then rests the tracks that have nothing more. Negative infinity, the default,
+    /// for none, and at most 0, never a NaN. As `latency`, it may depend on the plugin's own state beside
+    /// `parameters`; a plugin whose level changes, by either, tells the host with `Notice::NoiseFloor`. Asked on the
+    /// host's main thread, by AAX alone, for an insert, as the instance is made and at each such notice.
+    fn noise_floor(&self, _parameters: &Parameters) -> f32 {
+        f32::NEG_INFINITY
+    }
+
     /// How many voices the plugin plays at most now, as a polyphony setting leaves it, no more than `VOICES`, which it
     /// is by default; it tells the host of a change with `Notice::Voices`. A CLAP host reads it, on its main thread,
     /// and gets at least 1. Not asked of a plugin whose `VOICES` is 0.

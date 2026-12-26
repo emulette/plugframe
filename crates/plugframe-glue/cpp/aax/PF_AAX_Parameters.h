@@ -118,6 +118,9 @@ private:
 	void RequestLatency();
 	/// Tells the host the latency of the processing just set up, if it is not the one it has.
 	void TellLatency();
+	/// Tells the host the level of the noise the plugin makes by itself, if it is not the one told last: an insert's,
+	/// as an AudioSuite instance is no track's.
+	void TellNoiseFloor();
 	/// Whether the latency the host was given last is latency.
 	bool HostHas(int32_t latency) const;
 	/// On the main thread, at each tick of the timer: tells the host the plugin's edits outside its editor, and what
@@ -194,6 +197,8 @@ private:
 	bool mTellsLatency = true;
 	/// When the processor takes a latency the host was asked for.
 	PF_AAX_LatencyWait mLatencyWait;
+	/// The noise floor the host was told last, as an amplitude; 0, for none, is not told of at the start.
+	double mNoiseFloor = 0;
 	/// The timer on the main thread that takes the plugin's notices; null where the system made none.
 	PfTimer* mNotices = nullptr;
 	/// How many times the plugin said its state changed beside its parameters.

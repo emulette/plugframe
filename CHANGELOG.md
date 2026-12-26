@@ -55,6 +55,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Setup::preview` and `Analysis::set_preview`: whether the host renders and analyses for the user to listen, as Pro Tools' Preview of an AudioSuite plugin does, and not for a clip that stays; `TestHost::with_preview` sets an instance up so.
 - `Function::EqualizerBypass` and `Function::DynamicsBypass`: the switches that take the plugin's equalizer or its dynamics out, which control surfaces have a button for in AAX and which list the plugin in that category too.
 - `Plugin::equalizer_band`, with `EqualizerBand`, `BandKind` and `BandState`: the kind of an equalizer's band and whether it is in, which AAX control surfaces show by their lamps.
+- `Plugin::noise_floor` and `Notice::NoiseFloor`: the level of the noise the plugin makes by itself, below which Pro Tools' Dynamic Plug-In Processing takes a track as silent and rests its plugins.
 
 ### Changed
 
