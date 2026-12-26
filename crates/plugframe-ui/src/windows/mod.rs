@@ -6,5 +6,6 @@ pub(crate) mod dialogs;
 mod errors;
 pub(crate) mod menu;
 pub(crate) mod renderer;
+pub(crate) mod subclass;
 pub(crate) mod typing;
 pub(crate) mod view;

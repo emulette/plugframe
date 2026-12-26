@@ -1,0 +1,131 @@
+//! The messages of the editor's windows that baseview does not take as an editor needs them: the window procedure of each
+//! window plugframe-ui opens is replaced by one that handles those, and passes every other on to baseview's.
+//!
+//! The procedure runs within calls of Windows' and of baseview's, and what it calls may send the window messages of
+//! their own: nothing is borrowed while it calls the procedure before it.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use raw_window_handle::HasWindowHandle;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, SetWindowLongPtrW, WM_NCDESTROY, WNDPROC,
+};
+
+use super::typing::{self, Composer};
+use super::view::hwnd;
+
+/// An editor's window, subclassed.
+struct Subclassed {
+    hwnd: HWND,
+    /// The procedure it had.
+    previous: WNDPROC,
+    /// What it does with its input method; none if the system refused it one.
+    composer: RefCell<Option<Rc<Composer>>>,
+}
+
+thread_local! {
+    /// The editor's windows on this thread.
+    static WINDOWS: RefCell<Vec<Rc<Subclassed>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Puts the editor's procedure before the one the window of `window` has, until the window is destroyed; a window
+/// Windows refuses it for, which is logged, goes on with its own.
+pub(crate) fn subclass(window: &impl HasWindowHandle) {
+    let Some(hwnd) = hwnd(window) else {
+        return;
+    };
+    // SAFETY: `hwnd` is the editor's window, alive while `window` is; its procedure is replaced by one with a window
+    // procedure's signature, which calls the one it had, and puts it back as the window is destroyed.
+    let previous =
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, subclassed as *const () as isize) };
+    // A window always has a procedure: none back is the call failing.
+    if previous == 0 {
+        log::error!(
+            "the editor's window could not take the messages baseview leaves: {}",
+            windows::core::Error::from_thread()
+        );
+        return;
+    }
+    // SAFETY: a window's procedure, as `GWLP_WNDPROC` gives it, is a window procedure.
+    let previous: WNDPROC = unsafe { std::mem::transmute::<isize, WNDPROC>(previous) };
+    let ours = Rc::new(Subclassed {
+        hwnd,
+        previous,
+        composer: RefCell::new(None),
+    });
+    WINDOWS.with_borrow_mut(|windows| windows.push(ours));
+}
+
+/// The editor's window `hwnd` on this thread; `None` for any other window.
+fn find(hwnd: HWND) -> Option<Rc<Subclassed>> {
+    WINDOWS.with_borrow(|windows| windows.iter().find(|ours| ours.hwnd == hwnd).cloned())
+}
+
+/// Has the editor's window `hwnd` give its composition to `composer`; whether the window is subclassed.
+pub(super) fn attach(hwnd: HWND, composer: Rc<Composer>) -> bool {
+    let Some(ours) = find(hwnd) else {
+        return false;
+    };
+    ours.composer.replace(Some(composer));
+    true
+}
+
+/// What the editor's window `hwnd` on this thread does with its input method, if it has one.
+pub(super) fn composer(hwnd: HWND) -> Option<Rc<Composer>> {
+    find(hwnd)?.composer.borrow().clone()
+}
+
+/// Whether an editor's window on this thread has an input method.
+pub(super) fn any_composes() -> bool {
+    WINDOWS.with_borrow(|windows| windows.iter().any(|ours| ours.composer.borrow().is_some()))
+}
+
+/// An editor's window's procedure: handles the messages the editor takes itself, and passes everything else on.
+///
+/// # Safety
+///
+/// Called only by the system, as the procedure of a window of this thread, with the arguments of a message to it: those
+/// of a message that carries pointers point where the message says, alive for the call.
+unsafe extern "system" fn subclassed(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let Some(ours) = find(hwnd) else {
+        // SAFETY: the window's default handling, for a window this procedure no longer knows.
+        return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+    };
+    let composer = ours.composer.borrow().clone();
+    let lparam = match composer {
+        Some(composer) => match composer.take(message, lparam) {
+            Some(lparam) => lparam,
+            None => return LRESULT(0),
+        },
+        None => lparam,
+    };
+    if message == WM_NCDESTROY {
+        ours.forget();
+    }
+    // SAFETY: the window's own procedure, with the message it was sent.
+    unsafe { CallWindowProcW(ours.previous, hwnd, message, wparam, lparam) }
+}
+
+impl Subclassed {
+    /// Puts back the procedure the window had, as it is destroyed, and removes the thread's input method hook with the
+    /// last window that needs it.
+    fn forget(&self) {
+        // SAFETY: the window is being destroyed, and takes back the procedure it had.
+        unsafe {
+            SetWindowLongPtrW(
+                self.hwnd,
+                GWLP_WNDPROC,
+                self.previous.map_or(0, |proc| proc as usize as isize),
+            )
+        };
+        WINDOWS.with_borrow_mut(|windows| windows.retain(|ours| ours.hwnd != self.hwnd));
+        typing::unhook_if_unused();
+    }
+}

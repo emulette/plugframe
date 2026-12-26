@@ -6,7 +6,7 @@
 //! comes only as the character message translating it makes. A hook of the editor's own, set after baseview's and so
 //! run before it, translates such a key sent to an editor's window. A character beyond UTF-16's first plane comes so in
 //! two halves, which the hook joins. A key the editor leaves to the host, which baseview would keep, becomes the host's
-//! window's own. The window, subclassed, gives egui the composition as `Event::Ime`: the text being
+//! window's own. The window's procedure (`subclass`) gives egui the composition as `Event::Ime`: the text being
 //! composed shows in the field, as egui draws it, rather than in the system's window, and the text committed goes into
 //! it.
 //!
@@ -32,32 +32,23 @@ use windows::Win32::UI::Input::Ime::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_PACKET, VK_PROCESSKEY};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, GetParent, HC_ACTION, HHOOK,
-    MSG, PM_REMOVE, SetWindowLongPtrW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
-    WH_GETMESSAGE, WM_CHAR, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
-    WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_NCDESTROY, WM_USER, WNDPROC,
+    CallNextHookEx, GetParent, HC_ACTION, HHOOK, MSG, PM_REMOVE, SetWindowsHookExW,
+    TranslateMessage, UnhookWindowsHookEx, WH_GETMESSAGE, WM_CHAR, WM_IME_CHAR, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_USER,
 };
 
-use super::errors;
+use super::subclass;
 use super::view::hwnd;
 use crate::composition::{Composition, interrupts};
 
-/// An editor's window, subclassed, with the procedure it had.
-struct Subclassed {
-    hwnd: HWND,
-    previous: WNDPROC,
-    composer: Rc<Composer>,
-}
-
 thread_local! {
-    /// The editor's windows on this thread, which the hook translates the keys of.
-    static WINDOWS: RefCell<Vec<Subclassed>> = const { RefCell::new(Vec::new()) };
-    /// The hook, set while this thread has an editor's window.
+    /// The hook, set while this thread has an editor's window with an input method.
     static HOOK: Cell<Option<HHOOK>> = const { Cell::new(None) };
 }
 
-/// Has the window of `window` give the composition of its input method to egui, as events in `input`: subclasses it,
-/// and sets the hook if this thread has none; `None` when it has no window, or Windows refuses.
+/// Has the window of `window`, which `subclass` took the procedure of, give the composition of its input method to egui,
+/// as events in `input`, and sets the hook if this thread has none; `None` when it has no window or no procedure of the
+/// editor's, or Windows refuses.
 pub(crate) fn take_text_input(
     window: &impl HasWindowHandle,
     input: Rc<RefCell<RawInput>>,
@@ -70,27 +61,13 @@ pub(crate) fn take_text_input(
         } {
             Ok(hook) => HOOK.set(Some(hook)),
             Err(error) => {
-                log::error!("{}: {error}", errors::NO_INPUT_METHOD);
+                log::error!(
+                    "the editor's window could not take the text an input method composes: {error}"
+                );
                 return None;
             }
         }
     }
-    // SAFETY: `hwnd` is the editor's window, alive while `window` is; its procedure is replaced by one with a window
-    // procedure's signature, which calls the one it had, and puts it back as the window is destroyed.
-    let previous =
-        unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, subclassed as *const () as isize) };
-    // A window always has a procedure: none back is the call failing.
-    if previous == 0 {
-        log::error!(
-            "{}: {}",
-            errors::NO_INPUT_METHOD,
-            windows::core::Error::from_thread()
-        );
-        unhook_if_unused();
-        return None;
-    }
-    // SAFETY: a window's procedure, as `GWLP_WNDPROC` gives it, is a window procedure.
-    let previous: WNDPROC = unsafe { std::mem::transmute::<isize, WNDPROC>(previous) };
     let composer = Rc::new(Composer {
         hwnd,
         input,
@@ -100,13 +77,10 @@ pub(crate) fn take_text_input(
         allowed: Cell::new(true),
         passed_on: Cell::new(false),
     });
-    WINDOWS.with_borrow_mut(|windows| {
-        windows.push(Subclassed {
-            hwnd,
-            previous,
-            composer: Rc::clone(&composer),
-        });
-    });
+    if !subclass::attach(hwnd, Rc::clone(&composer)) {
+        unhook_if_unused();
+        return None;
+    }
     Some(composer)
 }
 
@@ -125,13 +99,7 @@ unsafe extern "system" fn translate(code: i32, wparam: WPARAM, lparam: LPARAM) -
         // SAFETY: with `HC_ACTION`, `lparam` points to the message being taken from the queue, which the hook may
         // change.
         let message = unsafe { &mut *(lparam.0 as *mut MSG) };
-        let composer = WINDOWS.with_borrow(|windows| {
-            windows
-                .iter()
-                .find(|ours| ours.hwnd == message.hwnd)
-                .map(|ours| Rc::clone(&ours.composer))
-        });
-        if let Some(composer) = composer {
+        if let Some(composer) = subclass::composer(message.hwnd) {
             let mut translated = false;
             if message.message == WM_KEYDOWN
                 && [VK_PROCESSKEY, VK_PACKET]
@@ -171,73 +139,9 @@ unsafe extern "system" fn translate(code: i32, wparam: WPARAM, lparam: LPARAM) -
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-/// An editor's window's procedure: takes the input method's composition, and passes everything else on.
-///
-/// # Safety
-///
-/// Called only by the system, as the procedure of a window of this thread, with the arguments of a message to it: those
-/// of a message that carries pointers point where the message says, alive for the call.
-unsafe extern "system" fn subclassed(
-    hwnd: HWND,
-    message: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    let Some((previous, composer)) = WINDOWS.with_borrow(|windows| {
-        windows
-            .iter()
-            .find(|ours| ours.hwnd == hwnd)
-            .map(|ours| (ours.previous, Rc::clone(&ours.composer)))
-    }) else {
-        // SAFETY: the window's default handling, for a window this procedure no longer knows.
-        return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
-    };
-    let lparam = match message {
-        // The composition shows in the field, as egui draws it, not in the system's window.
-        WM_IME_SETCONTEXT => LPARAM(lparam.0 & !(ISC_SHOWUICOMPOSITIONWINDOW as isize)),
-        WM_IME_STARTCOMPOSITION => {
-            composer.composition.borrow_mut().started();
-            return LRESULT(0);
-        }
-        WM_IME_COMPOSITION => {
-            composer.composed(lparam);
-            return LRESULT(0);
-        }
-        WM_IME_ENDCOMPOSITION => {
-            let ended = composer.composition.borrow_mut().ended();
-            composer.give(ended);
-            return LRESULT(0);
-        }
-        // Committed text goes to egui with the composition, not again as characters.
-        WM_IME_CHAR => return LRESULT(0),
-        WM_NCDESTROY => {
-            forget(hwnd, previous);
-            lparam
-        }
-        _ => lparam,
-    };
-    // SAFETY: the window's own procedure, with the message it was sent.
-    unsafe { CallWindowProcW(previous, hwnd, message, wparam, lparam) }
-}
-
-/// Puts back the procedure the window of `hwnd` had, as it is destroyed, and removes the hook with the thread's last
-/// editor's window.
-fn forget(hwnd: HWND, previous: WNDPROC) {
-    // SAFETY: the window is being destroyed, and takes back the procedure it had.
-    unsafe {
-        SetWindowLongPtrW(
-            hwnd,
-            GWLP_WNDPROC,
-            previous.map_or(0, |proc| proc as usize as isize),
-        )
-    };
-    WINDOWS.with_borrow_mut(|windows| windows.retain(|ours| ours.hwnd != hwnd));
-    unhook_if_unused();
-}
-
-/// Removes the hook while this thread has no editor's window.
-fn unhook_if_unused() {
-    if WINDOWS.with_borrow(Vec::is_empty)
+/// Removes the hook while this thread has no editor's window with an input method.
+pub(super) fn unhook_if_unused() {
+    if !subclass::any_composes()
         && let Some(hook) = HOOK.take()
     {
         // SAFETY: the hook is this thread's own.
@@ -264,6 +168,27 @@ impl Composer {
     /// Passes the key baseview gives the window now on to the host's window.
     pub(crate) fn pass_key_on(&self) {
         self.passed_on.set(true);
+    }
+
+    /// Takes the input method's messages to the window: the `lparam` to pass `message` on with, or `None` for one the
+    /// editor handled.
+    pub(super) fn take(&self, message: u32, lparam: LPARAM) -> Option<LPARAM> {
+        match message {
+            // The composition shows in the field, as egui draws it, not in the system's window.
+            WM_IME_SETCONTEXT => {
+                return Some(LPARAM(lparam.0 & !(ISC_SHOWUICOMPOSITIONWINDOW as isize)));
+            }
+            WM_IME_STARTCOMPOSITION => self.composition.borrow_mut().started(),
+            WM_IME_COMPOSITION => self.composed(lparam),
+            WM_IME_ENDCOMPOSITION => {
+                let ended = self.composition.borrow_mut().ended();
+                self.give(ended);
+            }
+            // Committed text goes to egui with the composition, not again as characters.
+            WM_IME_CHAR => {}
+            _ => return Some(lparam),
+        }
+        None
     }
 
     /// Takes a `WM_CHAR` of the UTF-16 unit `unit` that is half of a character, and gives egui the character as its
@@ -447,13 +372,7 @@ mod tests {
     unsafe extern "system" fn as_baseview(_: i32, _: WPARAM, lparam: LPARAM) -> LRESULT {
         // SAFETY: `lparam` points to the message being taken from the queue, which the hook may change.
         let message = unsafe { &mut *(lparam.0 as *mut MSG) };
-        let composer = WINDOWS.with_borrow(|windows| {
-            windows
-                .iter()
-                .find(|ours| ours.hwnd == message.hwnd)
-                .map(|ours| Rc::clone(&ours.composer))
-        });
-        if let Some(composer) = composer
+        if let Some(composer) = subclass::composer(message.hwnd)
             && message.message == WM_KEYDOWN
         {
             if message.wParam.0 != usize::from(VK_ESCAPE.0) {
@@ -500,6 +419,7 @@ mod tests {
         let host = window(WS_POPUP, None);
         let editor = window(WS_CHILD, Some(host));
         let handle = ParentView(NonNull::new(editor.0).expect("a window's handle is not null"));
+        subclass::subclass(&handle);
         take_text_input(&handle, Rc::default()).expect("the window is subclassed");
 
         let reaches_the_host = |key: VIRTUAL_KEY| {

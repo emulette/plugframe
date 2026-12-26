@@ -58,6 +58,8 @@ use crate::input::{self, RawKey, Typed};
 use crate::links;
 use crate::platform::clipboard;
 use crate::platform::renderer::Renderer;
+#[cfg(windows)]
+use crate::platform::subclass;
 use crate::platform::typing;
 use crate::platform::view;
 use crate::platform::view::ParentView;
@@ -474,8 +476,8 @@ struct EditorWindow<S> {
     /// The executable's icons an app's window shows, kept while it lives.
     #[cfg(windows)]
     _icons: Option<view::Icons>,
-    /// What screen readers see of the window; none where the platform's adapter could not take it. Before the input
-    /// method, as on Windows its procedure goes before the input method's, and is put back before.
+    /// What screen readers see of the window; none where the platform's adapter could not take it. On Windows its
+    /// procedure goes before the editor's own, and is put back before.
     accessibility: RefCell<Option<Accessibility>>,
     /// What the window does with its input method; none if the system refused it one.
     composer: Option<Rc<typing::Composer>>,
@@ -540,6 +542,8 @@ impl<S: 'static> EditorWindow<S> {
         let icons = matches!(kind, Kind::Standalone).then(|| view::dress_app_window(&window));
         let renderer = Renderer::new(&window)?;
         let input = Rc::new(RefCell::new(RawInput::default()));
+        #[cfg(windows)]
+        subclass::subclass(&window);
         let composer = typing::take_text_input(&window, Rc::clone(&input));
         let accessibility = Accessibility::new(&window);
         #[cfg(target_os = "macos")]
