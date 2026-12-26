@@ -28,6 +28,7 @@ use crate::edits::{Edits, Queued};
 use crate::errors::GuiError;
 #[cfg(target_os = "linux")]
 use crate::notices::Waking;
+use crate::param_hovered::HostParamHovered;
 use crate::plugin::MainThread;
 use crate::transport_control::HostTransportControl;
 
@@ -235,6 +236,7 @@ impl<P: ClapPlugin> PluginGuiImpl for MainThread<'_, P> {
             gui: self.host.get_extension::<HostGui>(),
             params: self.params,
             transport: self.host.get_extension(),
+            hovered: self.host.get_extension(),
             // SAFETY: the editor and what it holds close when the host destroys the editor or, at the latest, when this
             // main-thread part is dropped: before the host it names is released.
             host: unsafe { self.host.shared().with_arbitrary_lifetime() },
@@ -280,6 +282,7 @@ struct GuiHost {
     gui: Option<HostGui>,
     params: Option<HostParams>,
     transport: Option<HostTransportControl>,
+    hovered: Option<HostParamHovered>,
     host: HostSharedHandle<'static>,
     sizing: Rc<Sizing>,
     #[cfg(target_os = "linux")]
@@ -342,6 +345,16 @@ impl HostEdits for GuiHost {
             .is_some_and(|gui| gui.request_show(&self.host).is_ok())
     }
 
+    fn hovered(&self, index: Option<usize>) {
+        if let Some(hovered) = &self.hovered {
+            let parameter = index.and_then(|index| self.parameters.info(index));
+            hovered.update(
+                &self.host,
+                parameter.map(|parameter| parameter.numeric_id()),
+            );
+        }
+    }
+
     #[cfg(target_os = "linux")]
     fn event_wake(&self) -> Option<Box<dyn Fn() + Send + Sync>> {
         let waking = Arc::clone(&self.waking);
@@ -369,6 +382,7 @@ mod tests {
     use clack_plugin::plugin::PluginMainThread;
 
     use super::*;
+    use crate::param_hovered::tests::{HOVERED, TABLE};
     use crate::plugin::Shared;
     use crate::testing::{BARE_HOST, Passing, Remote};
     use crate::transport_control::tests::{ASKED, TRANSPORT};
@@ -542,7 +556,7 @@ mod tests {
         closed: None,
     };
 
-    /// The host's gui and transport control extensions, and no other.
+    /// The host's gui, transport control and hovered parameter extensions, and no other.
     ///
     /// # Safety
     ///
@@ -554,6 +568,8 @@ mod tests {
             std::ptr::from_ref(&HOST_GUI).cast()
         } else if id == HostTransportControl::IDENTIFIERS[0] {
             std::ptr::from_ref(TRANSPORT).cast()
+        } else if id == HostParamHovered::IDENTIFIERS[0] {
+            std::ptr::from_ref(&TABLE).cast()
         } else {
             std::ptr::null()
         }
@@ -576,7 +592,7 @@ mod tests {
     }
 
     #[test]
-    fn the_host_is_told_the_limits_changed_and_gets_the_new_ones_and_is_asked_to_play() {
+    fn the_host_is_told_the_limits_and_the_control_under_the_pointer_and_is_asked_to_play() {
         let raw = NonNull::from(&HOST);
         let shared = Shared {
             instance: wrapper::Instance::<Resizable>::new(),
@@ -635,7 +651,11 @@ mod tests {
                 .as_ref()
                 .expect("the editor opened with its context");
             assert!(context.request_transport(TransportRequest::Start));
+            context.hover(Some(0));
+            context.hover(None);
         });
+        let lookahead = LOOKAHEAD[0].numeric_id();
+        assert_eq!(HOVERED.take(), [lookahead, clap_sys::id::CLAP_INVALID_ID]);
         assert_eq!(ASKED.take(), ["continue"]);
         assert_eq!(
             hints_and_least_size(&main_thread),

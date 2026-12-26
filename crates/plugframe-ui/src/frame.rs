@@ -676,8 +676,9 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// the parameter, as for its automation, in the VST3 hosts that have one, unless the click opened a menu or a popup
     /// of the editor's own. Pro Tools takes the clicks on it that are its own before egui sees them, as ⌃⌥⌘-click for
     /// the parameter's automation menu. A VST3 host also learns which parameter is under the pointer, as Cubase does
-    /// for its AI Knob. Only the controls in the editor's own view in a host count, not those in a popup or a window it
-    /// opened. The host is told of no control of a read-only or a hidden parameter, which it does not set.
+    /// for its AI Knob, and so do Pro Tools and a CLAP host with the draft extension `param-hovered`, as REAPER has.
+    /// Only the controls in the editor's own view in a host count, not those in a popup or a window it opened. The host
+    /// is told of no control of a read-only or a hidden parameter, which it does not set.
     pub fn control(&self, response: &Response, index: impl Into<usize>) {
         let index = index.into();
         if self

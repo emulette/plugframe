@@ -92,6 +92,8 @@ pub trait HostEdits {
     fn mouse(&self, _index: usize, _phase: MousePhase, _secondary: bool) -> bool {
         false
     }
+    /// The pointer is on the control of the parameter at `index`, or on none, which changed. Nothing by default.
+    fn hovered(&self, _index: Option<usize>) {}
     /// What an editor whose window takes its input on a thread of its own, as on Linux, calls from there to have
     /// `OpenEditor::take_events` called on the main thread. None by default, as on macOS and Windows, where the system
     /// calls the editor's window on the main thread itself.
@@ -592,6 +594,16 @@ impl EditorContext {
     pub fn offer_mouse(&self, index: impl Into<usize>, phase: MousePhase, secondary: bool) -> bool {
         let index = index.into();
         self.shows_control(index) && self.host.mouse(index, phase, secondary)
+    }
+
+    /// Tells the host which parameter's control the pointer is on, by its index, or that it is on none, as that
+    /// changes: a CLAP host with the draft extension `param-hovered` may act on that parameter, and Pro Tools may show
+    /// it on a control surface. A VST3 host asks the editor instead (`OpenEditor::parameter_at`), and AU hosts have no
+    /// such call. plugframe-ui does so for the controls of its widgets and those told of with `Frame::control`. A
+    /// read-only or a hidden parameter is told as none.
+    pub fn hover(&self, index: Option<usize>) {
+        self.host
+            .hovered(index.filter(|&index| self.shows_control(index)));
     }
 
     /// What has the host's main thread call `OpenEditor::take_events` soon, from any thread, on Linux; none where the

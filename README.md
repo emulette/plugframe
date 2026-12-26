@@ -224,15 +224,15 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
 
 ## Features
 
-- **Pro Tools.** An insert, and a processing AudioSuite plugin or one that analyses too, from one crate, with Pro
-  Tools' gain-reduction meter and its other meters (input, output, compressor and gate reduction, analysis, other), a
-  key input and Compare. The manifest names the AudioSuite window's buttons and turns what it offers on and off, the
-  editor asks for a render or an analysis, and the plugin knows a preview from a render that stays.
-- **egui editors.** The editor is [egui](https://github.com/emilk/egui) itself, drawn with Metal on macOS,
-  Direct3D 11 on Windows and OpenGL on Linux: widgets bound to parameters, resizing, zoom, menus and the system's file
-  dialogs. Text fields take input methods such as Korean, and links open in the browser. The same editor also opens in
-  an app window of its own. A plugin may ask a VST3 or CLAP host to show its editor, and a VST3 host to turn on its key
-  input or another bus.
+- **Pro Tools.** An insert, and a processing AudioSuite plugin or one that analyses too, from one crate, with Pro Tools'
+  gain-reduction meter and its other meters (input, output, compressor and gate reduction, analysis, other), a key input
+  and Compare. The manifest names the AudioSuite window's buttons and turns what it offers on and off, the editor asks
+  for a render or an analysis, and the plugin knows a preview from a render that stays.
+- **egui editors.** The editor is [egui](https://github.com/emilk/egui) itself, drawn with Metal on macOS, Direct3D 11
+  on Windows and OpenGL on Linux: widgets bound to parameters, resizing, zoom, menus and the system's file dialogs. Text
+  fields take input methods such as Korean, and links open in the browser. The same editor also opens in an app window
+  of its own. Pro Tools and the VST3 and CLAP hosts that use it learn which parameter's control the pointer is on. A
+  plugin may ask a VST3 or CLAP host to show its editor, and a VST3 host to turn on its key input or another bus.
 - **Parameters.** Typed handles (`Param<f64>`, `Param<bool>`, …) with linear, logarithmic and stepped ranges, tapers
   of the plugin's own with −∞ and a named end, choices, units and groups, one within another as `EQ/Low`. In VST3,
   CLAP and AU an automation change inside a block takes effect where it happens. A low-latency switch that VST3 hosts

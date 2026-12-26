@@ -62,6 +62,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `EditorContext::together` makes edits of several parameters at one time, as an XY pad's two values, which a VST3 host may undo as one; `HostEdits::start_group` and `finish_group` tell a host.
 - `EditorContext::request_open_editor` asks the host to show the plugin's editor, as from `Plugin::on_main_thread` while it is closed, which VST3 and CLAP hosts may do, and `EditorContext::request_sidechain` and `request_aux` ask it to turn the key input or an auxiliary bus on or off, which VST3 hosts may do.
 - `HostNotifier::start_progress` has a VST3 host show the progress of a task that takes long, as of samples a plugin reads after a project opened, from any thread but the audio one, with or without an editor: a `Progress` of a `ProgressKind`, finished as it is dropped; `TestHost::progresses` gives a test those that run.
+- `EditorContext::hover` tells the host which parameter's control the pointer is on, for an editor of another toolkit than plugframe-ui, over `HostEdits::hovered`; a test's `RecordingHost` records it as `HostEdit::Hovered`.
 
 ### Changed
 
@@ -95,6 +96,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3 and CLAP: a silent output is marked as silent, so that a host may leave out what follows it.
 - AAX: a MIDI effect says its audio passes unchanged, so that Pro Tools routes the audio past it, where it went through the plugin.
 - VST3: a host takes the changes a factory preset or settings make in the editor (`EditorContext::apply_preset`, `apply_settings`) as made at one time, and may undo them as one, where each was an edit of its own; `testing::RecordingHost` records them between a `HostEdit::StartGroup` and a `FinishGroup`, which a test that compares all it recorded of an applied preset sees.
+- plugframe-ui: Pro Tools, and a CLAP host with the draft extension `param-hovered`, as REAPER 7.80, are told which parameter's control the pointer is on, of the widgets and of a control told of with `Frame::control`.
 
 ### Fixed
 

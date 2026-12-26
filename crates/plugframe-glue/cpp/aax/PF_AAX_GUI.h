@@ -40,6 +40,9 @@ private:
 	/// Offers the host the mouse on a parameter's control, as PfEditorHost says; returns whether the host took it.
 	static bool Mouse(void* context, uint32_t index, uint32_t phase, bool secondary);
 
+	/// Tells the host which parameter's control the pointer came onto, as PfEditorHost says, and which it left.
+	static void Hover(void* context, uint32_t index);
+
 	/// The Rust instance, from the data model; null if it does not give it.
 	const PfPlugin* Plugin() const;
 
@@ -53,4 +56,6 @@ private:
 	std::optional<PfSize> mSize;
 	/// The editor's least size as it began to open, while it opens; none otherwise.
 	std::optional<PfSize> mLeastSize;
+	/// The parameter whose control the host was last told the pointer is on; PF_NO_PARAMETER for none.
+	uint32_t mHovered;
 };

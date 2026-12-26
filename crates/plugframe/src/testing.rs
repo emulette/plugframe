@@ -649,6 +649,8 @@ pub enum HostEdit {
     /// The editor asked for the host's menu of the parameter at this index, this far right and down of its top left
     /// corner, in logical pixels.
     Menu(usize, f64, f64),
+    /// The pointer came onto the control of the parameter at this index, or onto none.
+    Hovered(Option<usize>),
     /// The editor asked the host to start or stop playing, of a plugin with `Plugin::REQUESTS_TRANSPORT`.
     Transport(TransportRequest),
     /// The editor asked the host to render the clips selected.
@@ -920,6 +922,10 @@ impl HostEdits for RecordingHost {
     fn activate_aux(&self, direction: AuxDirection, index: usize, on: bool) -> bool {
         self.record(HostEdit::Aux(direction, index, on));
         false
+    }
+
+    fn hovered(&self, index: Option<usize>) {
+        self.record(HostEdit::Hovered(index));
     }
 }
 

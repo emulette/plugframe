@@ -49,7 +49,7 @@ use keyboard_types::{Key, KeyState, KeyboardEvent, NamedKey};
 use plugframe::{EditorContext, OpenEditor, ParentWindow, PluginError, ResizeLimits, panics};
 
 use crate::accessibility::Accessibility;
-use crate::controls::{self, Controls, HostPress};
+use crate::controls::{self, Controls, HostPress, Hover};
 use crate::drawing::{Drawing, Drawn, Framed, Pass};
 use crate::edges;
 use crate::errors::{CursorNotShown, PopupNotPlaced, ResizeRefused};
@@ -143,11 +143,12 @@ pub(crate) type Changed<S> = dyn FnMut(&mut S) -> bool;
 
 /// What a window is.
 pub(crate) enum Kind<S> {
-    /// The editor in the host's view, which the open editor is told takes the keys while each frame says so, and where
-    /// each frame drew the parameters' controls.
+    /// The editor in the host's view, which the open editor is told takes the keys while each frame says so, where each
+    /// frame drew the parameters' controls, and which of them the host was told the pointer is on.
     Hosted {
         keys: Rc<HostKeys>,
         controls: Rc<Controls>,
+        hover: Rc<Hover>,
     },
     /// The editor in a window of its own.
     Standalone,
@@ -218,15 +219,17 @@ pub(crate) fn open<S: 'static>(
     let beside = Besides::default();
     let keys = Rc::new(HostKeys::default());
     let controls = Rc::new(Controls::default());
+    let hover = Rc::new(Hover::default());
     // The window library makes the window hidden: on Windows it shows only when asked.
     let window = create(
         settings,
         host,
         content,
-        context,
+        context.clone(),
         Kind::Hosted {
             keys: Rc::clone(&keys),
             controls: Rc::clone(&controls),
+            hover: Rc::clone(&hover),
         },
         Rc::clone(&beside),
         sizing,
@@ -239,6 +242,8 @@ pub(crate) fn open<S: 'static>(
         beside,
         keys,
         controls,
+        hover,
+        context,
     }))
 }
 
@@ -310,6 +315,16 @@ struct Opened {
     keys: Rc<HostKeys>,
     /// Where its last frame drew the parameters' controls.
     controls: Rc<Controls>,
+    /// Which of them the host was told the pointer is on.
+    hover: Rc<Hover>,
+    context: EditorContext,
+}
+
+impl Drop for Opened {
+    /// The host is told the pointer is on no control while it may be called: the window may outlive this for a moment.
+    fn drop(&mut self) {
+        self.hover.close(&self.context);
+    }
 }
 
 impl OpenEditor for Opened {
@@ -888,7 +903,7 @@ impl<S: 'static> EditorWindow<S> {
                 _ => {}
             }
         }
-        if let Kind::Hosted { keys, controls } = &self.kind {
+        if let Kind::Hosted { keys, controls, .. } = &self.kind {
             keys.follow(
                 asked.keys,
                 std::mem::take(&mut asked.shortcuts),
@@ -997,6 +1012,8 @@ impl<S: 'static> EditorWindow<S> {
     /// Does what a frame drawn asked for besides its size and zoom: runs what it runs after the frame, notes new limits
     /// for the host, and closes and opens the windows beside it.
     fn follow(&self, asked: Asked<S>) {
+        // The frame may have moved the controls under the pointer.
+        self.tell_hover();
         // The popups stay open while a menu or a dialog opened from one of them, or from the window that opened them,
         // waits for the user: on Windows the timer runs meanwhile, and the menu's window is not theirs.
         let group = self.popup_group().map(|(group, _)| group);
@@ -1263,6 +1280,7 @@ impl<S: 'static> EditorWindow<S> {
                 self.set_modifiers(&modifiers);
                 self.pointer_to(position);
                 self.host_press.moved(&self.context);
+                self.tell_hover();
             }
             // A press in a window whose popups are open closes them, and goes no further.
             MouseEvent::ButtonPressed { .. } if self.popups_open().is_some() => {
@@ -1283,6 +1301,7 @@ impl<S: 'static> EditorWindow<S> {
                     group.released();
                 }
                 self.button(button, false, &modifiers);
+                self.tell_hover();
             }
             MouseEvent::WheelScrolled { delta, modifiers } => {
                 self.set_modifiers(&modifiers);
@@ -1310,6 +1329,13 @@ impl<S: 'static> EditorWindow<S> {
             MouseEvent::CursorLeft => {
                 self.pointer.set(None);
                 self.push(egui::Event::PointerGone);
+                // The release of a press the host took may never come, as its menu may keep it.
+                if let Kind::Hosted { hover, .. } = &self.kind
+                    && self.host_press.is_held()
+                {
+                    hover.release_all();
+                }
+                self.tell_hover();
             }
             MouseEvent::DragEntered {
                 position,
@@ -1352,6 +1378,17 @@ impl<S: 'static> EditorWindow<S> {
             _ => {}
         }
         EventStatus::Captured
+    }
+
+    /// Tells the host which parameter's control the pointer is on in its view, if that changed.
+    fn tell_hover(&self) {
+        if let Kind::Hosted {
+            controls, hover, ..
+        } = &self.kind
+        {
+            let index = self.pointer.get().and_then(|at| controls.at(at));
+            hover.follow(&self.context, index);
+        }
     }
 
     /// Moves the pointer to `position`.
@@ -1475,6 +1512,12 @@ impl<S: 'static> EditorWindow<S> {
             MouseButton::Forward => PointerButton::Extra2,
             _ => return,
         };
+        // Whether or not the pointer is in the window.
+        if let Kind::Hosted { hover, .. } = &self.kind
+            && !pressed
+        {
+            hover.release(button);
+        }
         // baseview gives a press no position. On macOS it gives moves only while the window is key, and the event says
         // where it is; Windows gives the window every move over it, the last one where the pointer is.
         #[cfg(target_os = "macos")]
@@ -1502,8 +1545,13 @@ impl<S: 'static> EditorWindow<S> {
         if pressed && moves_pending {
             self.logged_frame(Presenting::WhenSeen);
         }
-        if let Kind::Hosted { controls, .. } = &self.kind {
+        if let Kind::Hosted {
+            controls, hover, ..
+        } = &self.kind
+        {
             let the_host_s = if pressed {
+                self.tell_hover();
+                hover.press(button);
                 self.host_press
                     .press(&self.context, controls.at(pos), button)
             } else {
@@ -1660,6 +1708,9 @@ impl<S: 'static> WindowHandler for EditorWindow<S> {
                 group.check(&self.window, self.egui.zoom_factor());
             }
             if !view::window_shows(&self.window) {
+                if let Kind::Hosted { hover, .. } = &self.kind {
+                    hover.follow(&self.context, None);
+                }
                 return;
             }
             // Windows tells the window when the mouse leaves it.

@@ -216,6 +216,10 @@ Pro Tools (AAX, Pro Tools Developer):
   control does the same. Between the controls neither does anything.
 - Least window: on a display too small for the editor at 200%, note whether Pro Tools keeps the window at the editor's
   least size or more, which it need not.
+- Pointer (with a control surface): as the pointer comes onto the gain's slider in the editor, the surface shows of the
+  gain what it shows of a control of an Avid plug-in's under the pointer, and shows it no more once the pointer is
+  between the controls, outside the editor, or the editor is closed over it. While the slider is dragged past its edge
+  it stays the gain.
 - Curve: the probe is listed under EQ. With the Mix window's EQ Curve view shown, the gain at +12 dB draws a bell at the
   Frequency parameter's place, which follows the two as the editor, the automation and a control surface move them,
   stopped as well as playing, and is flat at 0 dB.
@@ -387,6 +391,10 @@ REAPER (VST3 and CLAP):
 - Gain reduction: with the gain at -6 dB, the track's meter shows 6 dB of gain reduction in VST3 and CLAP, and
   none bypassed.
 - CLAP: the processing restarts cleanly after REAPER lets a quiet plugin sleep.
+- Pointer (CLAP, REAPER 7.80 or later): a script that prints the probe's `param_hovered`, which
+  `TrackFX_GetNamedConfigParm` gives, over and over names the parameter whose control the pointer is on in the editor,
+  and none between the controls, outside the editor, and once the editor is closed. While the gain is dragged past its
+  slider's edge it stays the gain.
 
 Bitwig Studio (CLAP) and REAPER (VST3 and CLAP):
 

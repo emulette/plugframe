@@ -82,6 +82,11 @@ impl HostPress {
         took
     }
 
+    /// Whether the host took a press whose release did not come yet.
+    pub(crate) fn is_held(&self) -> bool {
+        self.0.get().is_some()
+    }
+
     /// Tells the host the mouse moved during a press it took.
     pub(crate) fn moved(&self, context: &EditorContext) {
         if let Some((index, button)) = self.0.get() {
@@ -101,6 +106,47 @@ impl HostPress {
             button == PointerButton::Secondary,
         );
         true
+    }
+}
+
+/// Which parameter's control the host was last told the pointer is on, which the window and the open editor the host
+/// holds share.
+#[derive(Default)]
+pub(crate) struct Hover {
+    told: Cell<Option<usize>>,
+    /// The buttons held, a bit each: the pointer is the control's it was pressed on until their release.
+    held: Cell<u8>,
+    /// The editor closes: the host is told nothing more.
+    closed: Cell<bool>,
+}
+
+impl Hover {
+    /// The pointer is on the control of the parameter at `index`, or on none: the host of `context` is told if that
+    /// changed, unless a button is held.
+    pub(crate) fn follow(&self, context: &EditorContext, index: Option<usize>) {
+        if self.held.get() == 0 && !self.closed.get() && self.told.replace(index) != index {
+            context.hover(index);
+        }
+    }
+
+    pub(crate) fn press(&self, button: PointerButton) {
+        self.held.set(self.held.get() | 1 << button as u8);
+    }
+
+    pub(crate) fn release(&self, button: PointerButton) {
+        self.held.set(self.held.get() & !(1 << button as u8));
+    }
+
+    /// No button is held, as where the host kept the release of a press it took.
+    pub(crate) fn release_all(&self) {
+        self.held.set(0);
+    }
+
+    /// The editor closes, with the pointer on none of its controls.
+    pub(crate) fn close(&self, context: &EditorContext) {
+        self.release_all();
+        self.follow(context, None);
+        self.closed.set(true);
     }
 }
 
@@ -170,6 +216,7 @@ mod tests {
     use egui::{
         Area, Event, Modifiers, Order, RawInput, TouchDeviceId, TouchId, TouchPhase, pos2, vec2,
     };
+    use plugframe::testing::{HostEdit, RecordingHost};
     use plugframe::{HostEdits, NoHost, Param, Parameter, Parameters, Range};
 
     use super::*;
@@ -341,6 +388,38 @@ mod tests {
         ]
         .map(|(time, events)| run(time, events).1);
         assert_eq!(moved, [None; 4], "a drag that came back");
+    }
+
+    #[test]
+    fn the_host_is_told_the_control_under_the_pointer_as_it_changes_and_not_while_a_button_is_held()
+    {
+        let host = Rc::new(RecordingHost::default());
+        let context = EditorContext::new(
+            Arc::new(Parameters::new(&LIST)),
+            Rc::clone(&host) as Rc<dyn HostEdits>,
+        );
+        let hover = Hover::default();
+        for index in [None, Some(0), Some(0), Some(1)] {
+            hover.follow(&context, index);
+        }
+        assert_eq!(
+            host.take(),
+            [HostEdit::Hovered(Some(0)), HostEdit::Hovered(Some(1))]
+        );
+        hover.press(PointerButton::Primary);
+        hover.press(PointerButton::Secondary);
+        hover.follow(&context, None);
+        hover.release(PointerButton::Primary);
+        hover.follow(&context, Some(0));
+        assert_eq!(host.take(), []);
+        hover.release(PointerButton::Secondary);
+        hover.follow(&context, Some(0));
+        assert_eq!(host.take(), [HostEdit::Hovered(Some(0))]);
+
+        hover.press(PointerButton::Primary);
+        hover.close(&context);
+        hover.follow(&context, Some(1));
+        assert_eq!(host.take(), [HostEdit::Hovered(None)]);
     }
 
     /// A host that takes the presses of the secondary button, keeping what it was offered.

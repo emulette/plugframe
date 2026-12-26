@@ -25,6 +25,22 @@ bool IsScale(float scale)
 	return std::isfinite(scale) && scale > 0.0f;
 }
 
+/// The host's id of the parameter at index, the host's own bypass coming after the plugin's parameters; id holds it.
+AAX_CParamID IdOf(const PfPlugin* plugin, uint32_t index, std::array<char, cPF_TextBytes>& id)
+{
+	id[0] = 0;
+	if (index < plugframe_parameter_count(plugin))
+		plugframe_parameter_label(plugin, index, PF_LABEL_ID, id.data(), id.size());
+	return id[0] ? id.data() : cDefaultMasterBypassID;
+}
+
+/// The keys held, without the buttons, which the host does not say.
+uint32_t KeysHeld(AAX_IViewContainer& container)
+{
+	uint32_t modifiers = 0;
+	return container.GetModifiers(&modifiers) == AAX_SUCCESS ? modifiers : 0;
+}
+
 } // namespace
 
 AAX_IEffectGUI* AAX_CALLBACK PF_AAX_GUI::Create()
@@ -35,6 +51,7 @@ AAX_IEffectGUI* AAX_CALLBACK PF_AAX_GUI::Create()
 PF_AAX_GUI::PF_AAX_GUI()
 	: mEditor(nullptr)
 	, mScale(1.0)
+	, mHovered(PF_NO_PARAMETER)
 {
 }
 
@@ -108,7 +125,8 @@ void PF_AAX_GUI::CreateViewContainer()
 	mScale = scaled ? scale : 1.0;
 	mSize = plugframe_editor_size(plugin);
 	mLeastSize = plugframe_editor_least_size(plugin);
-	mEditor = plugframe_editor_open(plugin, parent, PfEditorHost{ this, &PF_AAX_GUI::Resize, &PF_AAX_GUI::Mouse });
+	const PfEditorHost host{ this, &PF_AAX_GUI::Resize, &PF_AAX_GUI::Mouse, &PF_AAX_GUI::Hover };
+	mEditor = plugframe_editor_open(plugin, parent, host);
 	mLeastSize.reset();
 	if (!mEditor)
 	{
@@ -191,15 +209,9 @@ bool PF_AAX_GUI::Mouse(void* context, uint32_t index, uint32_t phase, bool secon
 	const PfPlugin* const plugin = gui->Plugin();
 	if (!container || !plugin)
 		return false;
-	// The host's own bypass, after the plugin's parameters.
 	std::array<char, cPF_TextBytes> id{};
-	if (index < plugframe_parameter_count(plugin))
-		plugframe_parameter_label(plugin, index, PF_LABEL_ID, id.data(), id.size());
-	const AAX_CParamID parameter = id[0] ? id.data() : cDefaultMasterBypassID;
-	// The keys held, without the button, which the host does not say.
-	uint32_t modifiers = 0;
-	if (container->GetModifiers(&modifiers) != AAX_SUCCESS)
-		modifiers = 0;
+	const AAX_CParamID parameter = IdOf(plugin, index, id);
+	uint32_t modifiers = KeysHeld(*container);
 	if (secondary)
 		modifiers |= AAX_eModifiers_SecondaryButton;
 	switch (phase)
@@ -213,4 +225,21 @@ bool PF_AAX_GUI::Mouse(void* context, uint32_t index, uint32_t phase, bool secon
 	default:
 		return false;
 	}
+}
+
+void PF_AAX_GUI::Hover(void* context, uint32_t index)
+{
+	auto* const gui = static_cast<PF_AAX_GUI*>(context);
+	const uint32_t left = gui->mHovered;
+	gui->mHovered = index;
+	AAX_IViewContainer* const container = gui->GetViewContainer();
+	const PfPlugin* const plugin = gui->Plugin();
+	if (!container || !plugin || index == left)
+		return;
+	const uint32_t modifiers = KeysHeld(*container);
+	std::array<char, cPF_TextBytes> id{};
+	if (left != PF_NO_PARAMETER)
+		container->HandleParameterMouseExit(IdOf(plugin, left, id), modifiers);
+	if (index != PF_NO_PARAMETER)
+		container->HandleParameterMouseEnter(IdOf(plugin, index, id), modifiers);
 }

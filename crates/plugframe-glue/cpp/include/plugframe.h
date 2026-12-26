@@ -169,12 +169,17 @@ struct PfSize {
 /// What the glue does for an open editor, each called with context: resize asks the host for the size and returns whether
 /// it took it; mouse offers the host the mouse on the control of the parameter at index, the host bypass's being
 /// plugframe_parameter_count, phase being one of PF_MOUSE_*, secondary with the secondary button, and returns whether the
-/// host took it.
+/// host took it; hover tells that the pointer came onto the control of the parameter at index, as for mouse, or onto
+/// none, PF_NO_PARAMETER.
 struct PfEditorHost {
 	void* context;
 	bool (*resize)(void* context, PfSize size);
 	bool (*mouse)(void* context, uint32_t index, uint32_t phase, bool secondary);
+	void (*hover)(void* context, uint32_t index);
 };
+
+/// No parameter, where one's index is told.
+const uint32_t PF_NO_PARAMETER = UINT32_MAX;
 
 /// A press, and the move and the release of one the host took.
 const uint32_t PF_MOUSE_PRESS = 0;
@@ -759,7 +764,8 @@ static_assert(sizeof(PfEdits) == 56 && offsetof(PfEdits, begin) == 8 && offsetof
                   offsetof(PfEdits, request_transport) == 40 && offsetof(PfEdits, request_render) == 48,
               "PfEdits as the Rust side lays it out");
 static_assert(sizeof(PfSize) == 16 && offsetof(PfSize, height) == 8, "PfSize as the Rust side lays it out");
-static_assert(sizeof(PfEditorHost) == 24 && offsetof(PfEditorHost, resize) == 8 && offsetof(PfEditorHost, mouse) == 16,
+static_assert(sizeof(PfEditorHost) == 32 && offsetof(PfEditorHost, resize) == 8 &&
+                  offsetof(PfEditorHost, mouse) == 16 && offsetof(PfEditorHost, hover) == 24,
               "PfEditorHost as the Rust side lays it out");
 static_assert(sizeof(PfBytes) == 16 && offsetof(PfBytes, len) == 8, "PfBytes as the Rust side lays it out");
 static_assert(sizeof(PfMidiSender) == 16 && offsetof(PfMidiSender, send) == 8,

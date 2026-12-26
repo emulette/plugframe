@@ -36,6 +36,7 @@ mod mini_curve_display;
 mod notes;
 mod notices;
 mod octave_number;
+mod param_hovered;
 mod params;
 mod plugin;
 mod ports;

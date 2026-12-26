@@ -39,7 +39,12 @@ pub struct PfEditorHost {
     /// Offers the host the mouse on the control of the parameter at `index`, the host bypass's being the plugin's
     /// parameter count: `phase` is one of `PF_MOUSE_*`, `secondary` with the secondary button; whether the host took it.
     pub mouse: extern "C" fn(context: *mut c_void, index: u32, phase: u32, secondary: bool) -> bool,
+    /// The pointer came onto the control of the parameter at `index`, as for `mouse`, or onto none, `PF_NO_PARAMETER`.
+    pub hover: extern "C" fn(context: *mut c_void, index: u32),
 }
+
+/// No parameter, where one's index is told.
+const PF_NO_PARAMETER: u32 = u32::MAX;
 
 /// A press.
 const PF_MOUSE_PRESS: u32 = 0;
@@ -51,9 +56,10 @@ const PF_MOUSE_RELEASE: u32 = 2;
 // The C header asserts the same layouts, so that a field changed on one side only stops the build.
 const _: () = assert!(size_of::<PfSize>() == 16 && offset_of!(PfSize, height) == 8);
 const _: () = assert!(
-    size_of::<PfEditorHost>() == 24
+    size_of::<PfEditorHost>() == 32
         && offset_of!(PfEditorHost, resize) == 8
         && offset_of!(PfEditorHost, mouse) == 16
+        && offset_of!(PfEditorHost, hover) == 24
 );
 
 /// An open editor's window, as the glue holds it; the editor stays with the instance.
@@ -407,6 +413,13 @@ impl HostEdits for GlueHost {
         };
         (editor.mouse)(editor.context, index as u32, phase, secondary)
     }
+
+    fn hovered(&self, index: Option<usize>) {
+        if let Some(editor) = self.editor {
+            let index = index.map_or(PF_NO_PARAMETER, |index| index as u32);
+            (editor.hover)(editor.context, index);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -448,6 +461,8 @@ mod tests {
         static EDITS: RefCell<Vec<(&'static str, u32)>> = const { RefCell::new(Vec::new()) };
         /// The size the editor asked the glue's host for; none before it does.
         static ASKED: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
+        /// The parameters the glue's host was told the pointer is on.
+        static HOVERED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
         /// The scales the open editor was given.
         static SCALES: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
     }
@@ -652,6 +667,11 @@ mod tests {
         index == 0 && phase == PF_MOUSE_PRESS && secondary
     }
 
+    /// Keeps the parameter the pointer is on in `HOVERED`.
+    extern "C" fn hover(_context: *mut c_void, index: u32) {
+        HOVERED.with_borrow_mut(|told| told.push(index));
+    }
+
     #[test]
     fn an_editor_reaches_the_glue_s_host_as_it_opens_and_once_open() {
         // SAFETY: the format is a nul-terminated string; the instance is freed below, after its editor is closed, and
@@ -662,6 +682,7 @@ mod tests {
                 context: ptr::null_mut(),
                 resize: take_size,
                 mouse: take_secondary_presses,
+                hover,
             };
             let parent = NonNull::<c_void>::dangling().as_ptr();
             let editor = plugframe_editor_open(plugin, parent, host);
@@ -670,11 +691,14 @@ mod tests {
             assert!(!context.offer_mouse(GAIN, MousePhase::Press, false));
             assert!(context.offer_mouse(GAIN, MousePhase::Press, true));
             assert!(!context.offer_mouse(GAIN, MousePhase::Release, true));
+            context.hover(Some(0));
+            context.hover(None);
             drop(context);
             plugframe_editor_close(editor);
             plugframe_free(plugin);
         }
         assert_eq!(ASKED.get(), Some((600.0, 400.0)));
+        assert_eq!(HOVERED.take(), [0, PF_NO_PARAMETER]);
     }
 
     #[test]
@@ -702,6 +726,7 @@ mod tests {
                 context: ptr::null_mut(),
                 resize: take_size,
                 mouse: take_secondary_presses,
+                hover,
             };
             let parent = NonNull::<c_void>::dangling().as_ptr();
             let editor = plugframe_editor_open(plugin, parent, host);
