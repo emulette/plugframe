@@ -36,9 +36,16 @@ pub struct PfEditorHost {
     pub context: *mut c_void,
     /// Asks the host for the size; whether it took it.
     pub resize: extern "C" fn(context: *mut c_void, size: PfSize) -> bool,
-    /// Offers the host the mouse on the control of the parameter at `index`, the host bypass's being the plugin's
-    /// parameter count: `phase` is one of `PF_MOUSE_*`, `secondary` with the secondary button; whether the host took it.
-    pub mouse: extern "C" fn(context: *mut c_void, index: u32, phase: u32, secondary: bool) -> bool,
+    /// Offers the host the mouse on the control of the parameters at the `count` indices at `indices`, one or more, the
+    /// host bypass's being the plugin's parameter count: `phase` is one of `PF_MOUSE_*`, `secondary` with the secondary
+    /// button; whether the host took it.
+    pub mouse: extern "C" fn(
+        context: *mut c_void,
+        indices: *const u32,
+        count: u32,
+        phase: u32,
+        secondary: bool,
+    ) -> bool,
     /// The pointer came onto the control of the parameter at `index`, as for `mouse`, or onto none, `PF_NO_PARAMETER`.
     pub hover: extern "C" fn(context: *mut c_void, index: u32),
 }
@@ -401,6 +408,10 @@ impl HostEdits for GlueHost {
     }
 
     fn mouse(&self, index: usize, phase: MousePhase, secondary: bool) -> bool {
+        self.mouse_on_several(&[index], phase, secondary)
+    }
+
+    fn mouse_on_several(&self, indices: &[usize], phase: MousePhase, secondary: bool) -> bool {
         let Some(editor) = self.editor else {
             return false;
         };
@@ -411,7 +422,14 @@ impl HostEdits for GlueHost {
             // One the C ABI has no number for is not offered.
             _ => return false,
         };
-        (editor.mouse)(editor.context, index as u32, phase, secondary)
+        let indices: Vec<u32> = indices.iter().map(|&index| index as u32).collect();
+        (editor.mouse)(
+            editor.context,
+            indices.as_ptr(),
+            indices.len() as u32,
+            phase,
+            secondary,
+        )
     }
 
     fn hovered(&self, index: Option<usize>) {
@@ -461,6 +479,8 @@ mod tests {
         static EDITS: RefCell<Vec<(&'static str, u32)>> = const { RefCell::new(Vec::new()) };
         /// The size the editor asked the glue's host for; none before it does.
         static ASKED: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
+        /// The parameters of the control the mouse was last offered on.
+        static PRESSED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
         /// The parameters the glue's host was told the pointer is on.
         static HOVERED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
         /// The scales the open editor was given.
@@ -656,15 +676,19 @@ mod tests {
         true
     }
 
-    /// Takes a press of the secondary button on the first parameter's control, as the AAX glue's host may, and nothing
-    /// else.
+    /// Takes a press of the secondary button on a control of the first parameter's, alone or with others, as the AAX
+    /// glue's host may, and nothing else; keeps the parameters in `PRESSED`.
     extern "C" fn take_secondary_presses(
         _context: *mut c_void,
-        index: u32,
+        indices: *const u32,
+        count: u32,
         phase: u32,
         secondary: bool,
     ) -> bool {
-        index == 0 && phase == PF_MOUSE_PRESS && secondary
+        // SAFETY: the editor's host passes as many indices.
+        let indices = unsafe { std::slice::from_raw_parts(indices, count as usize) };
+        PRESSED.set(indices.to_vec());
+        indices[0] == 0 && phase == PF_MOUSE_PRESS && secondary
     }
 
     /// Keeps the parameter the pointer is on in `HOVERED`.
@@ -691,6 +715,10 @@ mod tests {
             assert!(!context.offer_mouse(GAIN, MousePhase::Press, false));
             assert!(context.offer_mouse(GAIN, MousePhase::Press, true));
             assert!(!context.offer_mouse(GAIN, MousePhase::Release, true));
+            assert_eq!(PRESSED.take(), [0]);
+            let bypass = PARAMETERS.len();
+            assert!(context.offer_mouse_on_several(&[0, bypass], MousePhase::Press, true));
+            assert_eq!(PRESSED.take(), [0, bypass as u32]);
             context.hover(Some(0));
             context.hover(None);
             drop(context);

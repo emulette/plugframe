@@ -5,6 +5,10 @@
 //! open in the user's browser. Screen readers see the editor's widgets as egui describes them, and work them, once one
 //! asks for them (VoiceOver on macOS, Narrator on Windows, Orca on Linux).
 //!
+//! The host learns which parameter a control in its view sets, for its own menu of it, its own clicks on it and what it
+//! does with the one under the pointer: of the `widgets` on its own, and of a widget an editor draws itself with
+//! `Frame::control`, or `Frame::control_of_several` for one that sets several.
+//!
 //! On Linux the windows are X11's, which a Wayland desktop shows through XWayland. The dialogs and the trash are those
 //! of `xdg-desktop-portal`, and input methods those of IBus or Fcitx.
 //!

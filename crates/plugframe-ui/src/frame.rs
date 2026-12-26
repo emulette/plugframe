@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use egui::{KeyboardShortcut, Rect, Response, Ui, Vec2, vec2};
 use plugframe::{EditorContext, ResizeLimits};
 
-use crate::controls::Control;
+use crate::controls::{Control, Sets};
 use crate::input::RawKey;
 use crate::menu::Item;
 use crate::platform::menu;
@@ -680,18 +680,43 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// Only the controls in the editor's own view in a host count, not those in a popup or a window it opened. The host
     /// is told of no control of a read-only or a hidden parameter, which it does not set.
     pub fn control(&self, response: &Response, index: impl Into<usize>) {
-        let index = index.into();
-        if self
-            .context()
-            .parameter(index)
-            .is_some_and(|parameter| parameter.is_read_only() || parameter.is_hidden())
-        {
+        self.control_of_several(response, &[index.into()]);
+    }
+
+    /// As `control`, for one that sets several parameters at once, as an XY pad, given by their indices: Pro Tools
+    /// takes its own clicks on it for all of them. A host that asks for one, as for its menu or what is under the
+    /// pointer, gets the first. Those the host does not set are left out.
+    ///
+    /// ```
+    /// use plugframe_ui::Frame;
+    /// use plugframe_ui::egui::{Sense, Ui, vec2};
+    ///
+    /// /// The places of the filter's frequency and resonance among the plugin's parameters.
+    /// const FREQUENCY: usize = 0;
+    /// const RESONANCE: usize = 1;
+    ///
+    /// fn pad(ui: &mut Ui, frame: &Frame<'_, ()>) {
+    ///     let pad = ui.allocate_response(vec2(120.0, 120.0), Sense::drag());
+    ///     frame.control_of_several(&pad, &[FREQUENCY, RESONANCE]);
+    /// }
+    /// ```
+    pub fn control_of_several(&self, response: &Response, indices: &[usize]) {
+        let context = self.context();
+        let mut set = indices.iter().copied().filter(|&index| {
+            !context
+                .parameter(index)
+                .is_some_and(|parameter| parameter.is_read_only() || parameter.is_hidden())
+        });
+        let Some(first) = set.next() else {
             return;
-        }
+        };
         self.controls.borrow_mut().push(Control {
             rect: response.interact_rect,
             layer: response.layer_id,
-            index,
+            sets: Sets {
+                first,
+                others: set.collect(),
+            },
         });
     }
 

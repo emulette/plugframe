@@ -92,6 +92,10 @@ pub trait HostEdits {
     fn mouse(&self, _index: usize, _phase: MousePhase, _secondary: bool) -> bool {
         false
     }
+    /// As `mouse`, on a control that sets the parameters at `indices`, two or more. No host takes one by default.
+    fn mouse_on_several(&self, _indices: &[usize], _phase: MousePhase, _secondary: bool) -> bool {
+        false
+    }
     /// The pointer is on the control of the parameter at `index`, or on none, which changed. Nothing by default.
     fn hovered(&self, _index: Option<usize>) {}
     /// What an editor whose window takes its input on a thread of its own, as on Linux, calls from there to have
@@ -594,6 +598,28 @@ impl EditorContext {
     pub fn offer_mouse(&self, index: impl Into<usize>, phase: MousePhase, secondary: bool) -> bool {
         let index = index.into();
         self.shows_control(index) && self.host.mouse(index, phase, secondary)
+    }
+
+    /// As `offer_mouse`, for a control that sets the parameters at `indices` at once, as an XY pad: Pro Tools takes its
+    /// clicks for all of them. Read-only and hidden parameters are left out, one left alone is offered as `offer_mouse`
+    /// does, and with none left the host is offered nothing. plugframe-ui does so for the controls told of with
+    /// `Frame::control_of_several`.
+    pub fn offer_mouse_on_several(
+        &self,
+        indices: &[usize],
+        phase: MousePhase,
+        secondary: bool,
+    ) -> bool {
+        let shown: Vec<usize> = indices
+            .iter()
+            .copied()
+            .filter(|&index| self.shows_control(index))
+            .collect();
+        match shown[..] {
+            [] => false,
+            [index] => self.host.mouse(index, phase, secondary),
+            _ => self.host.mouse_on_several(&shown, phase, secondary),
+        }
     }
 
     /// Tells the host which parameter's control the pointer is on, by its index, or that it is on none, as that

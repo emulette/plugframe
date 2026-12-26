@@ -119,7 +119,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   open `http` and `https` addresses in the user's browser. What one gesture sets of several parameters at once goes in
   `EditorContext::together`.
   A widget the editor draws itself is told to the host as its parameter's control with `Frame::control`, for the host's
-  menu of the parameter and for what it does with the one under the pointer.
+  menu of the parameter and for what it does with the one under the pointer; one of several parameters, as an XY pad,
+  with `Frame::control_of_several`.
 - **Tests.** `testing::TestHost` holds an instance as a host does, without a format; `testing::RecordingHost` and
   `Frame::detached` run an editor's update without a window.
 

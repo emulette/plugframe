@@ -1553,7 +1553,7 @@ impl<S: 'static> EditorWindow<S> {
                 self.tell_hover();
                 hover.press(button);
                 self.host_press
-                    .press(&self.context, controls.at(pos), button)
+                    .press(&self.context, controls.sets_at(pos), button)
             } else {
                 self.host_press.release(&self.context, button)
             };

@@ -37,8 +37,9 @@ protected:
 private:
 	/// Asks the view container for the size the editor asks for; returns whether the host took it.
 	static bool Resize(void* context, PfSize size);
-	/// Offers the host the mouse on a parameter's control, as PfEditorHost says; returns whether the host took it.
-	static bool Mouse(void* context, uint32_t index, uint32_t phase, bool secondary);
+	/// Offers the host the mouse on the control of one parameter or several, as PfEditorHost says; returns whether the
+	/// host took it.
+	static bool Mouse(void* context, const uint32_t* indices, uint32_t count, uint32_t phase, bool secondary);
 
 	/// Tells the host which parameter's control the pointer came onto, as PfEditorHost says, and which it left.
 	static void Hover(void* context, uint32_t index);

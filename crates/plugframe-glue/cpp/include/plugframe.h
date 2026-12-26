@@ -167,14 +167,14 @@ struct PfSize {
 };
 
 /// What the glue does for an open editor, each called with context: resize asks the host for the size and returns whether
-/// it took it; mouse offers the host the mouse on the control of the parameter at index, the host bypass's being
-/// plugframe_parameter_count, phase being one of PF_MOUSE_*, secondary with the secondary button, and returns whether the
-/// host took it; hover tells that the pointer came onto the control of the parameter at index, as for mouse, or onto
-/// none, PF_NO_PARAMETER.
+/// it took it; mouse offers the host the mouse on the control of the parameters at the count indices, one or more, the
+/// host bypass's being plugframe_parameter_count, phase being one of PF_MOUSE_*, secondary with the secondary button,
+/// and returns whether the host took it; hover tells that the pointer came onto the control of the parameter at index,
+/// as for mouse, or onto none, PF_NO_PARAMETER.
 struct PfEditorHost {
 	void* context;
 	bool (*resize)(void* context, PfSize size);
-	bool (*mouse)(void* context, uint32_t index, uint32_t phase, bool secondary);
+	bool (*mouse)(void* context, const uint32_t* indices, uint32_t count, uint32_t phase, bool secondary);
 	void (*hover)(void* context, uint32_t index);
 };
 

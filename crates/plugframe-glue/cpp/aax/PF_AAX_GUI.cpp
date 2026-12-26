@@ -1,7 +1,9 @@
 #include "PF_AAX_GUI.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 #include "AAX_CEffectParameters.h"
 #include "AAX_IEffectParameters.h"
@@ -39,6 +41,24 @@ uint32_t KeysHeld(AAX_IViewContainer& container)
 {
 	uint32_t modifiers = 0;
 	return container.GetModifiers(&modifiers) == AAX_SUCCESS ? modifiers : 0;
+}
+
+/// Offers the host the mouse on the control of parameters, as PF_AAX_GUI::Mouse does; returns whether it took it.
+bool MouseOnSeveral(AAX_IViewContainer& container, const std::vector<AAX_CParamID>& parameters, uint32_t phase,
+                    uint32_t modifiers)
+{
+	const auto count = static_cast<uint32_t>(parameters.size());
+	switch (phase)
+	{
+	case PF_MOUSE_PRESS:
+		return container.HandleMultipleParametersMouseDown(parameters.data(), count, modifiers) == AAX_SUCCESS;
+	case PF_MOUSE_DRAG:
+		return container.HandleMultipleParametersMouseDrag(parameters.data(), count, modifiers) == AAX_SUCCESS;
+	case PF_MOUSE_RELEASE:
+		return container.HandleMultipleParametersMouseUp(parameters.data(), count, modifiers) == AAX_SUCCESS;
+	default:
+		return false;
+	}
 }
 
 } // namespace
@@ -202,18 +222,28 @@ bool PF_AAX_GUI::Resize(void* context, PfSize size)
 	return false;
 }
 
-bool PF_AAX_GUI::Mouse(void* context, uint32_t index, uint32_t phase, bool secondary)
+bool PF_AAX_GUI::Mouse(void* context, const uint32_t* indices, uint32_t count, uint32_t phase, bool secondary)
 {
 	auto* const gui = static_cast<PF_AAX_GUI*>(context);
 	AAX_IViewContainer* const container = gui->GetViewContainer();
 	const PfPlugin* const plugin = gui->Plugin();
-	if (!container || !plugin)
+	if (!container || !plugin || count == 0)
 		return false;
-	std::array<char, cPF_TextBytes> id{};
-	const AAX_CParamID parameter = IdOf(plugin, index, id);
 	uint32_t modifiers = KeysHeld(*container);
 	if (secondary)
 		modifiers |= AAX_eModifiers_SecondaryButton;
+	if (count > 1)
+	{
+		// No more than there are, the host's own bypass among them.
+		const size_t several = std::min<size_t>(count, size_t{ plugframe_parameter_count(plugin) } + 1);
+		std::vector<std::array<char, cPF_TextBytes>> ids(several);
+		std::vector<AAX_CParamID> parameters(several);
+		for (size_t each = 0; each < several; ++each)
+			parameters[each] = IdOf(plugin, indices[each], ids[each]);
+		return MouseOnSeveral(*container, parameters, phase, modifiers);
+	}
+	std::array<char, cPF_TextBytes> id{};
+	const AAX_CParamID parameter = IdOf(plugin, indices[0], id);
 	switch (phase)
 	{
 	case PF_MOUSE_PRESS:

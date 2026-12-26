@@ -63,6 +63,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `EditorContext::request_open_editor` asks the host to show the plugin's editor, as from `Plugin::on_main_thread` while it is closed, which VST3 and CLAP hosts may do, and `EditorContext::request_sidechain` and `request_aux` ask it to turn the key input or an auxiliary bus on or off, which VST3 hosts may do.
 - `HostNotifier::start_progress` has a VST3 host show the progress of a task that takes long, as of samples a plugin reads after a project opened, from any thread but the audio one, with or without an editor: a `Progress` of a `ProgressKind`, finished as it is dropped; `TestHost::progresses` gives a test those that run.
 - `EditorContext::hover` tells the host which parameter's control the pointer is on, for an editor of another toolkit than plugframe-ui, over `HostEdits::hovered`; a test's `RecordingHost` records it as `HostEdit::Hovered`.
+- plugframe-ui: `Frame::control_of_several` tells the host of a control that sets several parameters at once, as an XY pad: Pro Tools takes its own clicks on it for all of them. An editor of another toolkit offers it the mouse with `EditorContext::offer_mouse_on_several`, over `HostEdits::mouse_on_several`.
 
 ### Changed
 
