@@ -1,5 +1,5 @@
 //! What a plugin's library says of the plugin: its VST3 factory, asked through an interface of plugframe's own that no
-//! host asks for (`describe.rs` of plugframe-vst3), gives it in JSON. No instance of the plugin is made.
+//! host asks for (`describe.rs` of plugframe-vst3), gives it in JSON, and the glue's C ABI gives an AU's presets.
 
 use std::ffi::c_void;
 use std::path::Path;
@@ -15,6 +15,8 @@ use crate::library::Library;
 pub(crate) enum What {
     /// The module as its `moduleinfo.json` lists it, but for the bundle's name, its version and its pictures.
     Module = 0,
+    /// The plugin and its factory presets, each with the state of an instance it is applied to.
+    Presets = 1,
 }
 
 /// The interface's id, the same bytes on every system.
@@ -83,6 +85,33 @@ pub(crate) fn vst3(library: &Path, what: What) -> Result<Value, DescriptionError
         library: library.to_path_buf(),
         by: "plugframe-vst3",
     })?;
+    serde_json::from_slice(&json).map_err(DescriptionError::NotJson)
+}
+
+/// The factory presets of the plugin in `library`, which the glue's C ABI gives (`plugframe_describe_presets`, which
+/// `plugframe_glue::export!` exports).
+///
+/// # Errors
+///
+/// A library that does not open here, or one of an older plugframe-glue, without the function.
+#[cfg(target_os = "macos")]
+pub(crate) fn au_presets(library: &Path) -> Result<Value, DescriptionError> {
+    type DescribePresets = unsafe extern "C" fn(sink: Sink, context: *mut c_void);
+    let not_described = || DescriptionError::NotDescribed {
+        library: library.to_path_buf(),
+        by: "plugframe-glue",
+    };
+    let describe = Library::open(library)?
+        .symbol(c"plugframe_describe_presets")
+        .ok_or_else(not_described)?;
+    let mut json: Option<Vec<u8>> = None;
+    // SAFETY: plugframe-glue exports the function under this name, of this type; on macOS a system function is a C one.
+    // The sink's context outlives the call.
+    unsafe {
+        let describe = std::mem::transmute::<NonNull<c_void>, DescribePresets>(describe);
+        describe(keep, (&raw mut json).cast());
+    }
+    let json = json.ok_or_else(not_described)?;
     serde_json::from_slice(&json).map_err(DescriptionError::NotJson)
 }
 

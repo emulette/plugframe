@@ -114,7 +114,9 @@ The validators are built or downloaded the first time they run; the
 its editor. None of these commands checks the AAX plugin.
 
 Before you hand the bundles to anyone, give them your dependencies' notices, as plugframe's README describes under
-[Third-party notices](../README.md#third-party-notices).
+[Third-party notices](../README.md#third-party-notices). An installer copies the bundles to the folders below, and a
+plugin with factory presets can bring them as files, which
+[`cargo plugframe presets`](../crates/cargo-plugframe/README.md#factory-presets-as-files) writes.
 
 ## 7. Load it in a DAW
 

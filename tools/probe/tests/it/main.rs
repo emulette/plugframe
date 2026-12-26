@@ -201,6 +201,10 @@ const TESTS: &[Test] = &[
         "the_module_info_is_what_the_factory_gives_and_lists_the_pictures",
         probe::the_module_info_is_what_the_factory_gives_and_lists_the_pictures,
     ),
+    (
+        "a_factory_preset_s_file_brings_its_values_as_a_host_opens_it",
+        probe::a_factory_preset_s_file_brings_its_values_as_a_host_opens_it,
+    ),
 ];
 
 fn main() -> ExitCode {

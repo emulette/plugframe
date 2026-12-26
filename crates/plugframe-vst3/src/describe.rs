@@ -1,5 +1,6 @@
 //! What the factory says of the plugin to cargo-plugframe, which opens the library it built and asks for it, through an
-//! interface of plugframe's own that no host asks for: the module as its `moduleinfo.json` lists it, in JSON.
+//! interface of plugframe's own that no host asks for: the module as its `moduleinfo.json` lists it, and the factory
+//! presets with the plugin they are of, in JSON.
 //!
 //! cargo-plugframe's `describe.rs` declares the interface again, as the two do not build together: a change of its
 //! contract takes another id on both sides.
@@ -7,7 +8,7 @@
 use std::ffi::{c_char, c_void};
 
 use plugframe::panics;
-use plugframe::wrapper::json_string;
+use plugframe::wrapper::{json_string, presets_json};
 use vst3::Steinberg::{
     FUnknown, FUnknownVtbl, IPluginFactory3Trait, IPluginFactoryTrait, PClassInfoW, PFactoryInfo,
     PFactoryInfo_, TUID, kInternalError, kInvalidArgument, kResultOk, tresult,
@@ -21,6 +22,9 @@ use crate::{Vst3Plugin, enums, replaced, strings};
 
 /// What `describe` is asked for: the module, as its `moduleinfo.json` lists it.
 const MODULE: u32 = 0;
+/// The plugin and its factory presets, each with its state, for the files hosts keep presets in: an instance is made for
+/// each.
+const PRESETS: u32 = 1;
 
 /// Takes the `length` bytes at `data`, JSON in UTF-8, which are there for the call alone; `context` is the one given
 /// beside it.
@@ -140,6 +144,7 @@ impl<P: Vst3Plugin> IDescribeTrait for Factory<P> {
             };
             let json = match what {
                 MODULE => module(self),
+                PRESETS => presets(self),
                 _ => return kInvalidArgument,
             };
             // SAFETY: the bytes are there for the call, and the caller gave the context for the sink.
@@ -182,6 +187,25 @@ fn module<P: Vst3Plugin>(factory: &Factory<P>) -> String {
         flag(PFactoryInfo_::FactoryFlags_::kClassesDiscardable),
         flag(PFactoryInfo_::FactoryFlags_::kComponentNonDiscardable),
         classes.join(","),
+    )
+}
+
+/// The plugin's class and factory presets, in JSON. The class's texts are read back as a host gets them, which looks for
+/// the presets' files in folders of its vendor's and its name.
+fn presets<P: Vst3Plugin>(factory: &Factory<P>) -> String {
+    // SAFETY: the structure is of integers alone, valid zeroed, and writable for the call.
+    let info = unsafe {
+        let mut info: PClassInfoW = std::mem::zeroed();
+        factory.getClassInfoUnicode(0, &mut info);
+        info
+    };
+    format!(
+        "{{\"CID\":\"{}\",\"Name\":{},\"Vendor\":{},\"Sub Categories\":{},\"Presets\":{}}}",
+        class_id_text(&info.cid),
+        json_string(&strings::read_utf16(&info.name)),
+        json_string(&strings::read_utf16(&info.vendor)),
+        utf8(&info.subCategories),
+        presets_json::<P>(),
     )
 }
 
@@ -348,6 +372,17 @@ mod tests {
                 .all(|json| !json.contains("Compatibility") && !json.contains("Sub Categories")),
             "{given:?}"
         );
+    }
+
+    #[test]
+    fn the_presets_come_with_the_class_a_host_finds_their_files_by() {
+        let (result, given) = described::<Cut>(PRESETS);
+        assert_eq!(result, kResultOk);
+        let expected = format!(
+            r#"{{"CID":"0123456789ABCDEF0011223344556677","Name":"{}","Vendor":"C:\\Audio","Sub Categories":"","Presets":[]}}"#,
+            &LONG[..63]
+        );
+        assert_eq!(given, [expected]);
     }
 
     #[test]

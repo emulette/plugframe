@@ -31,7 +31,7 @@ pub use formats::{
     host_plain, meter_level, range_shape, renders_offline, set_by_host, tail_samples,
 };
 pub use instance::{Active, ActiveChannels, Instance, Restored, ValueText};
-pub use json::json_string;
+pub use json::{json_string, presets_json};
 pub use kept_editor::KeptEditor;
 #[cfg(target_os = "linux")]
 pub use pinned::pin;

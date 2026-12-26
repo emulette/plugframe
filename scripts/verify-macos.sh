@@ -106,6 +106,10 @@ aax() {
     has "$3" aax || return 0
     run cargo run --locked --package cargo-plugframe -- aax --package "$1"
 }
+presets() {
+    has "$3" presets || return 0
+    run cargo run --locked --package cargo-plugframe -- presets --package "$1"
+}
 # The examples' VST3 and CLAP bundles, which their own tests load, and those no test loads checked with their AUs.
 example() {
     has "$3" example || return 0
@@ -129,6 +133,7 @@ else
 fi
 hygienic "plugframe Probe" no_paths
 each_package example
+each_package presets
 # A release build of an example's bundles, AAX among them given the SDK, as a plugin ships them.
 run cargo run --locked --package cargo-plugframe -- bundle --release --package plugframe-example-gain
 run cargo run --locked --package cargo-plugframe -- au --release --package plugframe-example-gain

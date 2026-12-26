@@ -7,8 +7,9 @@
 #   example   its bundles, which take the same paths, are built, and on macOS and Linux checked with plughost check
 #   template  built and checked by the packaged crates' check alone
 #   aax       its AAX is built, given the AAX SDK
+#   presets   its factory presets are written as files, which its own tests load
 #   tested    its own tests load its VST3 and CLAP bundles, so plughost check leaves them out and its AU is not built
-plugframe-probe:plugframe Probe:probe aax
+plugframe-probe:plugframe Probe:probe aax presets
 plugframe-probe-midi:plugframe Probe MIDI:probe aax
 plugframe-probe-instrument:plugframe Probe Instrument:probe aax
 plugframe-probe-wide:plugframe Probe Wide:probe aax

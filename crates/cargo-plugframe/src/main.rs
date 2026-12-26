@@ -19,6 +19,7 @@ mod library;
 mod module_info;
 mod package;
 mod pluginval;
+mod presets;
 mod vst3_validator;
 
 use std::env;
@@ -29,7 +30,7 @@ use std::process::ExitCode;
 use bundle::Format;
 use errors::{Error, ValidationError};
 
-const USAGE: &str = "usage: cargo plugframe <bundle | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload], or cargo plugframe <validate | validate-au> [-p <package>]";
+const USAGE: &str = "usage: cargo plugframe <bundle | presets | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload], or cargo plugframe <validate | validate-au> [-p <package>]";
 
 /// What the arguments ask for.
 struct Arguments {
@@ -90,6 +91,7 @@ fn run() -> Result<(), Error> {
                 bundle::write(&package, format, &library, module.as_ref())?;
             }
         }
+        "presets" => presets::write(&package, &arguments.build)?,
         #[cfg(target_os = "macos")]
         "au" => au::build(&package, &arguments.build)?,
         #[cfg(target_os = "macos")]
@@ -118,9 +120,9 @@ fn run() -> Result<(), Error> {
 
 /// The commands this system runs.
 #[cfg(target_os = "macos")]
-const COMMANDS: [&str; 5] = ["bundle", "au", "aax", "validate", "validate-au"];
+const COMMANDS: [&str; 6] = ["bundle", "presets", "au", "aax", "validate", "validate-au"];
 #[cfg(not(target_os = "macos"))]
-const COMMANDS: [&str; 3] = ["bundle", "aax", "validate"];
+const COMMANDS: [&str; 4] = ["bundle", "presets", "aax", "validate"];
 /// The commands that build nothing, which the build's flags would not reach.
 const VALIDATIONS: [&str; 2] = ["validate", "validate-au"];
 
@@ -166,6 +168,8 @@ fn parse(arguments: Vec<String>) -> Result<Option<Arguments>, Error> {
     if (parsed.aax_sdk.is_some() && parsed.command != "aax")
         || (!builds
             && (build.release || build.locked || build.features.is_some() || build.hot_reload))
+        // No shell is made, whose library would change under the presets.
+        || (build.hot_reload && parsed.command == "presets")
     {
         return Err(Error::Arguments);
     }
@@ -221,6 +225,18 @@ mod tests {
         assert!(bundle.build.release && bundle.build.locked);
         assert_eq!(bundle.build.features.as_deref(), Some("x"));
         assert_eq!(bundle.package.as_deref(), Some("y"));
+    }
+
+    #[test]
+    fn the_presets_are_of_a_build_that_is_no_shell() {
+        assert!(matches!(
+            parsed(&["presets", "--release", "-p", "x"]),
+            Ok(Some(_))
+        ));
+        assert!(matches!(
+            parsed(&["presets", "--hot-reload"]),
+            Err(Error::Arguments)
+        ));
     }
 
     #[cfg(target_os = "linux")]

@@ -137,6 +137,11 @@ pub(crate) fn reload_library(
     if !build.hot_reload {
         return Ok(String::new());
     }
+    Ok(dynamic_library(library)?.to_string_lossy().into_owned())
+}
+
+/// The package's dynamic library, which cargo built beside its static `library`.
+pub(crate) fn dynamic_library(library: &Path) -> Result<PathBuf, BuildError> {
     #[cfg(target_os = "macos")]
     let dynamic = library.with_extension("dylib");
     #[cfg(windows)]
@@ -146,7 +151,7 @@ pub(crate) fn reload_library(
     if !dynamic.exists() {
         return Err(BuildError::NoDynamicLibrary(dynamic));
     }
-    Ok(dynamic.to_string_lossy().into_owned())
+    Ok(dynamic)
 }
 
 #[cfg(test)]

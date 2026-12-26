@@ -53,6 +53,7 @@ and a small MIDI file out of it, which it writes to the probe's folder among the
 cargo plugframe bundle -p plugframe-probe     # plugframe Probe.vst3 and .clap
 cargo plugframe au -p plugframe-probe         # macOS: plugframe Probe.component
 cargo plugframe aax -p plugframe-probe        # with AAX_SDK_DIR: plugframe Probe.aaxplugin
+cargo plugframe presets -p plugframe-probe    # plugframe Probe.presets, which its tests load
 ```
 
 Its log is `~/Library/Logs/plugframe Probe/plugframe Probe.log` on macOS, `%LOCALAPPDATA%\plugframe
@@ -361,6 +362,8 @@ Logic Pro (AU):
 
 - Groups: the automation menu lists the gain under Level; the lookahead, which is not automatable, is not in it.
 - The preset menu lists Quiet and Look ahead, and choosing one sets the parameters.
+- Preset files: with the `plugframe` folder of `target/bundles/plugframe Probe.presets` in `/Library/Audio/Presets`, the
+  preset menu lists Quiet and Look ahead a second time, as files, and choosing one sets the parameters.
 - A .pst: save the probe's setting from the plug-in's menu, save the project and open it again, turn the bypass and Low
   Latency on and load the .pst; both stay on, and the panel says the last state was a preset's.
 - Undo: in a project saved and opened again, turn Low Latency on in the editor and undo it; it is off again. So too in
@@ -455,6 +458,9 @@ Cubase (VST3):
   bypassed. A project opened again says a project's.
 - Preset details: the preset browser shows plugframe as the author of Quiet and its comment, and finds it by the
   instrument, the style and the characters it is given.
+- Preset files: with the `plugframe` folder of `target/bundles/plugframe Probe.presets` in the presets' folder of the
+  system, the Media Bay lists Quiet and Look ahead with the author and the comment of Quiet, and loading one sets the
+  parameters.
 - Older class: save a project with a build of the probe whose `CLASS_ID` is `OLD_CLASS`, without `REPLACES`, and whose
   gain has the id 7, its gain set and automated, then open it with the probe alone installed: Cubase says that the probe
   replaced it, the gain is as saved, and the automation moves it.

@@ -71,6 +71,10 @@ probe() {
     run cargo run --locked --package cargo-plugframe -- bundle --package "$1"
     run cargo run --locked --package cargo-plugframe -- validate --package "$1"
 }
+presets() {
+    has "$3" presets || return 0
+    run cargo run --locked --package cargo-plugframe -- presets --package "$1"
+}
 # The examples' bundles, which their own tests load, and those no test loads checked.
 example() {
     has "$3" example || return 0
@@ -86,6 +90,7 @@ run cargo install --locked --quiet plughost-cli --version "$plughost_version" --
 each_package probe
 hygienic "plugframe Probe" any_paths
 each_package example
+each_package presets
 # A release build of an example's bundles, as a plugin ships them.
 run cargo run --locked --package cargo-plugframe -- bundle --release --package plugframe-example-gain
 check "target/bundles/plugframe Gain.vst3"

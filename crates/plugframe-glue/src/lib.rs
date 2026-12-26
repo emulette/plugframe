@@ -199,6 +199,32 @@ pub unsafe fn aux_name<P: plugframe::Plugin>(
     unsafe { abi::write_text(bus.name(), buffer, capacity) }
 }
 
+/// Takes the `length` bytes at `data`, JSON in UTF-8, which are there for the call alone; `context` is the one given
+/// beside it.
+#[doc(hidden)]
+pub type PfSink =
+    unsafe extern "C" fn(context: *mut std::ffi::c_void, data: *const u8, length: usize);
+
+/// Gives `sink`, once, `P`'s factory presets in JSON (`plugframe::wrapper::presets_json`), with `context`; not where the
+/// plugin panics or there is no sink. For `export!`.
+///
+/// # Safety
+///
+/// `sink` takes `context` and the bytes of its call.
+#[doc(hidden)]
+pub unsafe fn describe_presets<P: plugframe::Plugin>(
+    sink: Option<PfSink>,
+    context: *mut std::ffi::c_void,
+) {
+    plugframe::panics::caught((), || {
+        if let Some(sink) = sink {
+            let json = plugframe::wrapper::presets_json::<P>();
+            // SAFETY: the bytes are there for the call, and the caller gave the context for the sink.
+            unsafe { sink(context, json.as_ptr(), json.len()) };
+        }
+    });
+}
+
 /// `P`'s buses and MIDI as `PF_SHAPE_*` bits: whether it has a main input, an audio output, takes notes and MIDI,
 /// sends them, and reads MPE, for `export!`.
 #[doc(hidden)]
@@ -210,8 +236,9 @@ pub fn shape<P: plugframe::Plugin>() -> u32 {
 /// `plugframe_gain_reduction_meter`, `plugframe_meter_count`, `plugframe_meter`, `plugframe_sidechain`,
 /// `plugframe_processor_per_channel`, `plugframe_requests_transport`, `plugframe_layouts`, `plugframe_buses`,
 /// `plugframe_shape`, `plugframe_aux_buses` and `plugframe_aux_name`, which say what the plugin shows the host and
-/// takes before there is one. Where `cargo plugframe bundle` builds the crate's VST3 and CLAP bundles, it exports
-/// nothing, as the glue exports none of its C ABI: the bundles export their formats' entry points alone.
+/// takes before there is one; and `plugframe_describe_presets`, for `cargo plugframe presets`. Where `cargo plugframe
+/// bundle` builds the crate's VST3 and CLAP bundles, it exports nothing, as the glue exports none of its C ABI: the
+/// bundles export their formats' entry points alone.
 #[macro_export]
 macro_rules! export {
     ($plugin:ty) => {
@@ -332,6 +359,22 @@ macro_rules! __export_glue {
         ) -> bool {
             // SAFETY: the caller passes `capacity` writable bytes or null.
             unsafe { $crate::aux_name::<$plugin>(input, index, buffer, capacity) }
+        }
+
+        /// Gives `sink`, once, the plugin's factory presets in JSON, each with its state, with `context`. The C++ glue
+        /// calls it nowhere, nor does its header declare it: `cargo plugframe presets` alone does, in the dynamic
+        /// library cargo builds.
+        ///
+        /// # Safety
+        ///
+        /// `sink` takes `context` and the bytes of its call.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn plugframe_describe_presets(
+            sink: ::std::option::Option<$crate::PfSink>,
+            context: *mut ::std::ffi::c_void,
+        ) {
+            // SAFETY: the caller passes a sink that takes its context.
+            unsafe { $crate::describe_presets::<$plugin>(sink, context) }
         }
 
         /// How many meters the plugin shows the host besides the gain reduction's, as the AAX plugin is described.

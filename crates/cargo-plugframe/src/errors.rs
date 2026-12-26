@@ -24,6 +24,7 @@ pub(crate) enum Error {
     Validation(ValidationError),
     Snapshot(SnapshotError),
     Description(DescriptionError),
+    Presets(PresetsError),
 }
 
 impl fmt::Display for Error {
@@ -43,6 +44,7 @@ impl fmt::Display for Error {
             Self::Validation(error) => error.fmt(f),
             Self::Snapshot(error) => error.fmt(f),
             Self::Description(error) => error.fmt(f),
+            Self::Presets(error) => error.fmt(f),
         }
     }
 }
@@ -62,6 +64,7 @@ impl StdError for Error {
             Self::Validation(error) => error.source(),
             Self::Snapshot(error) => error.source(),
             Self::Description(error) => error.source(),
+            Self::Presets(error) => error.source(),
         }
     }
 }
@@ -493,6 +496,70 @@ impl StdError for SnapshotError {
     }
 }
 
+impl From<PresetsError> for Error {
+    fn from(error: PresetsError) -> Self {
+        Self::Presets(error)
+    }
+}
+
+/// Why the factory presets were not written as files.
+#[derive(Debug)]
+pub(crate) enum PresetsError {
+    /// The package makes no plugin whose hosts keep presets in files.
+    NoFormat,
+    NoPresets,
+    /// The preset of the name, which the plugin does not take.
+    NotApplied(String),
+    /// Two presets whose names make one `file`'s.
+    SameFile {
+        one: String,
+        other: String,
+        file: String,
+    },
+    NotWritten {
+        path: PathBuf,
+        error: io::Error,
+    },
+}
+
+impl fmt::Display for PresetsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoFormat if cfg!(target_os = "macos") => f.write_str(
+                "the package makes no VST3 and no AU, the formats whose presets are files: name vst3 in [package.metadata.plugframe] formats, or add [package.metadata.plugframe.au]",
+            ),
+            Self::NoFormat => f.write_str(
+                "the package makes no VST3, the format whose presets are files here: name vst3 in [package.metadata.plugframe] formats",
+            ),
+            Self::NoPresets => {
+                f.write_str("the plugin has no factory presets: list them in its Plugin::PRESETS")
+            }
+            Self::NotApplied(name) => write!(
+                f,
+                "the plugin does not take its factory preset {name:?}: its check_state refuses the bytes its preset_state gives, as its log says"
+            ),
+            Self::SameFile { one, other, file } => write!(
+                f,
+                "the factory presets {one:?} and {other:?} would have one file, {file:?}: give one another name"
+            ),
+            Self::NotWritten { path, error } => write!(
+                f,
+                "the presets' files could not be written: {}: {error}",
+                path.display()
+            ),
+        }
+    }
+}
+
+impl StdError for PresetsError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::NotWritten { error, .. } => Some(error),
+            Self::NoFormat | Self::NoPresets | Self::NotApplied(_) | Self::SameFile { .. } => None,
+        }
+    }
+}
+
 /// Why the package's library did not say what the plugin in it is.
 #[derive(Debug)]
 pub(crate) enum DescriptionError {
@@ -597,7 +664,7 @@ impl fmt::Display for BuildError {
             ),
             Self::NoDynamicLibrary(library) => write!(
                 f,
-                "cargo built the package without the dynamic library a hot reload shell loads: make it a cdylib besides: {}",
+                "cargo built the package without its dynamic library, which a hot reload shell loads and the presets are asked of: make it a cdylib besides: {}",
                 library.display()
             ),
             Self::NoGlue => f.write_str(

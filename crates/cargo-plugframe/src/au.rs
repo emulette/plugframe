@@ -116,7 +116,7 @@ pub(crate) fn path(package: &Package) -> PathBuf {
 
 /// The type of the unit the glue builds for a plugin of `kind`, as its property list declares it: `au_kind`'s, where the
 /// manifest gives one.
-fn unit_type(kind: Kind, au_kind: Option<AuKind>) -> &'static str {
+pub(crate) fn unit_type(kind: Kind, au_kind: Option<AuKind>) -> &'static str {
     match (au_kind, kind) {
         (Some(AuKind::Generator), _) => "augn",
         (Some(AuKind::Effect), _) | (None, Kind::Effect) => "aufx",

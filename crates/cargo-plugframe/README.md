@@ -7,21 +7,22 @@ cargo install --locked cargo-plugframe --version 0.3.9
 ```
 
 ```text
-cargo plugframe <bundle | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload]
+cargo plugframe <bundle | presets | au | aax [--aax-sdk <folder>]> [-p <package>] [--release] [--features <features>] [--locked] [--hot-reload]
 cargo plugframe <validate | validate-au> [-p <package>]
 ```
 
 | Command | Platform | Makes |
 |---|---|---|
 | `bundle` | macOS, Windows, Linux | `target/bundles/<name>.vst3` and `<name>.clap`, signed ad hoc on macOS |
+| `presets` | macOS, Windows, Linux | The plugin's factory presets as files, in `target/bundles/<name>.presets` (see [Factory presets as files](#factory-presets-as-files)) |
 | `au` | macOS | `target/bundles/<name>.component` |
 | `aax` | macOS, Windows | `<name>.aaxplugin`; needs `--aax-sdk <folder>` or `AAX_SDK_DIR`. Linux, where Pro Tools does not run, checks the manifest and builds nothing |
 | `validate` | macOS, Windows, Linux | Runs Steinberg's VST3 validator and pluginval on the VST3, and clap-validator on the CLAP |
 | `validate-au` | macOS | Runs auval and pluginval on the AU |
 
 Flags go after the command. `-p`/`--package` names the plugin package and is needed when the workspace has more than
-one. `--release`, `-F`/`--features` and `--locked` apply to `bundle`, `au` and `aax`, which pass them to the package's
-build, as does `--hot-reload` (see [Hot reload](#hot-reload)); `validate` and `validate-au`, which build nothing, refuse
+one. `--release`, `-F`/`--features` and `--locked` apply to `bundle`, `presets`, `au` and `aax`, which pass them to the package's
+build, as does `--hot-reload` (see [Hot reload](#hot-reload)), which `presets` refuses; `validate` and `validate-au`, which build nothing, refuse
 them, and every command but `aax` refuses `--aax-sdk`. `cargo plugframe --help` prints the usage.
 
 What the bundles hold of the build:
@@ -51,6 +52,31 @@ in a configuration file makes rustc refuse the two). The
   no instance of the plugin. Where the library does not open there, as one built for another processor, or its
   `plugframe-vst3` is older than 0.4.0, the bundle is made without the file and the pictures, as a note says, and hosts
   load the plugin to know it. A hot reload shell has none either, as its library changes.
+
+## Factory presets as files
+
+Hosts list a plugin's factory presets as the plugin gives them, but some, as Cubase's Media Bay, browse files alone.
+`presets` writes the factory presets of `Plugin::PRESETS` as such files for the plugin's installer to copy:
+`target/bundles/<name>.presets/<vendor>/<plugin>/<preset>.vstpreset` where the package makes a VST3, and
+`<preset>.aupreset` on macOS where the manifest has an `au` table. The folder is made anew each time. Copy each
+`<vendor>/<plugin>` in it to where every user's hosts look:
+
+| System | Folder |
+|---|---|
+| macOS, both files | `/Library/Audio/Presets/<vendor>/<plugin>` |
+| Windows | `%ProgramData%\VST3 Presets\<vendor>\<plugin>` |
+| Linux | `/usr/share/vst3/presets/<vendor>/<plugin>` |
+
+The vendor and the plugin are the VST3 class's, `Plugin::VENDOR` and `Plugin::NAME`, and for an `.aupreset` the AU's,
+`au.vendor` and the bundles' `name`. In a file's or a folder's name, `\ * ? / : < > | "` and control characters are `_`,
+and dots and spaces at the end are left out.
+
+A `.vstpreset` says what the preset says of itself, its creator, its description and its tags, the first instrument and
+the first style of several. An `.aupreset` has the name alone. For the presets' states, `presets` runs the plugin's code
+on the machine that builds: it opens the library cargo built, and there makes an instance of the plugin for each preset
+and applies it. A plugin without factory presets, one that refuses one of its own, two presets whose files would have
+one name, and a library that does not open there or whose `plugframe-vst3` or `plugframe-glue` is older than 0.4.0 are
+errors.
 
 ## Hot reload
 

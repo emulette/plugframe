@@ -1464,3 +1464,26 @@ pub fn the_module_info_is_what_the_factory_gives_and_lists_the_pictures(format: 
         );
     }
 }
+
+pub fn a_factory_preset_s_file_brings_its_values_as_a_host_opens_it(format: Format) {
+    if !matches!(format, Format::Vst3) {
+        skip("the file is a VST3 host's; tests/audiotoolbox reads an AU host's");
+    }
+    let file = plugframe_test_host::path(&BUNDLE, "presets")
+        .join(Probe::VENDOR)
+        .join(Probe::NAME)
+        .join("Look ahead.vstpreset");
+    let file = std::fs::read(file).expect("cargo plugframe presets writes the preset's file");
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let (gain, lookahead) = (parameter(GAIN), parameter(LOOKAHEAD));
+    plugin.set(gain.numeric_id(), gain.normalized(-6.0));
+    plugin
+        .chain
+        .import_preset(0, &file)
+        .expect("the plugin takes its preset's file");
+    assert_eq!(plugin.value(gain.numeric_id()), Some(gain.normalized(0.0)));
+    assert_eq!(
+        plugin.value(lookahead.numeric_id()),
+        Some(lookahead.normalized(2.0))
+    );
+}

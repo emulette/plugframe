@@ -28,6 +28,9 @@ try {
         if ($package.Words -contains 'probe') {
             Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'validate', '--package', $package.Package)
         }
+        if ($package.Words -contains 'presets') {
+            Invoke-Step 'cargo' @('run', '--locked', '--package', 'cargo-plugframe', '--', 'presets', '--package', $package.Package)
+        }
     }
     # The library in the probe's VST3 and CLAP bundles exports the formats' entry points alone, as dumpbin, of Visual
     # Studio's C++ tools, lists them.

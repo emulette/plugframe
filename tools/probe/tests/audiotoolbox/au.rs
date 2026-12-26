@@ -131,6 +131,13 @@ unsafe extern "C" {
     fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize) -> *const c_void;
     fn CFDataGetLength(data: *const c_void) -> isize;
     fn CFDataGetBytePtr(data: *const c_void) -> *const u8;
+    fn CFPropertyListCreateWithData(
+        allocator: *const c_void,
+        data: *const c_void,
+        options: usize,
+        format: *mut isize,
+        error: *mut *const c_void,
+    ) -> *const c_void;
     fn CFRelease(object: *const c_void);
     fn CFStringGetCString(
         string: CfStringRef,
@@ -1365,6 +1372,54 @@ fn a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread(comp
     assert_eq!(drops, [true]);
 }
 
+/// The value of the parameter of `param` on `unit`.
+fn value<T: plugframe::Value>(unit: &Unit, param: Param<T>) -> f32 {
+    let mut value = f32::NAN;
+    // SAFETY: the unit is alive; the value is written to a live f32.
+    let status = unsafe {
+        AudioUnitGetParameter(
+            unit.raw(),
+            Probe::PARAMETERS[param.index()].numeric_id(),
+            GLOBAL_SCOPE,
+            0,
+            &raw mut value,
+        )
+    };
+    assert_eq!(status, 0, "the AU gives the parameter's value");
+    value
+}
+
+fn a_factory_preset_s_file_is_a_class_info_of_its_values(component: Component) {
+    let file = plugframe_test_host::path(&BUNDLE, "presets")
+        .join(Probe::VENDOR)
+        .join(BUNDLE.name)
+        .join("Look ahead.aupreset");
+    let file = std::fs::read(file).expect("cargo plugframe presets writes the preset's file");
+    let unit = Unit::new(component);
+    let gain = Probe::PARAMETERS[GAIN.index()].numeric_id();
+    // SAFETY: the unit is alive; each CF object is released once, after its last use, and the data copies the bytes.
+    unsafe {
+        assert_eq!(
+            AudioUnitSetParameter(unit.raw(), gain, GLOBAL_SCOPE, 0, -6.0, 0),
+            0
+        );
+        let data = CFDataCreate(std::ptr::null(), file.as_ptr(), file.len() as isize);
+        let info = CFPropertyListCreateWithData(
+            std::ptr::null(),
+            data,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        CFRelease(data);
+        assert!(!info.is_null(), "the file is a property list");
+        assert_eq!(set_class_info(&unit, CLASS_INFO, info), 0);
+        CFRelease(info);
+    }
+    assert_eq!(value(&unit, GAIN), 0.0);
+    assert_eq!(value(&unit, LOOKAHEAD), 2.0);
+}
+
 const TESTS: &[Test] = &[
     (
         "the_overview_lists_the_parameters_the_plugin_names_the_first_first",
@@ -1453,6 +1508,10 @@ const TESTS: &[Test] = &[
     (
         "the_frequency_response_is_the_equalizer_s_curve_for_the_parameters_set",
         the_frequency_response_is_the_equalizer_s_curve_for_the_parameters_set,
+    ),
+    (
+        "a_factory_preset_s_file_is_a_class_info_of_its_values",
+        a_factory_preset_s_file_is_a_class_info_of_its_values,
     ),
 ];
 

@@ -287,12 +287,22 @@ fn sign(_bundle: &Path) -> Result<(), BuildError> {
     Ok(())
 }
 
-/// `text` as XML text: its markup characters as entities.
-#[cfg(target_os = "macos")]
-fn xml(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+/// `text` as XML, in an element or a quoted attribute, whose line breaks and tabs a reader keeps; the other control
+/// characters, which XML has no way to write, are left out.
+pub(crate) fn xml(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\n' | '\r' | '\t' => escaped.push_str(&format!("&#{};", u32::from(character))),
+            character if character.is_control() => {}
+            character => escaped.push(character),
+        }
+    }
+    escaped
 }
 
 #[cfg(target_os = "macos")]
