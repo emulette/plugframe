@@ -36,7 +36,7 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
 - [presets](https://raw.githubusercontent.com/emulette/plugframe/v0.3.9/examples/presets/README.md): factory presets, the user's default, user presets and A/B
 - [analysis](https://raw.githubusercontent.com/emulette/plugframe/v0.3.9/examples/analysis/README.md): an analysis AudioSuite plugin
 - [window](https://raw.githubusercontent.com/emulette/plugframe/v0.3.9/examples/window/README.md): the editor in an app window of its own
-- [synth](https://raw.githubusercontent.com/emulette/plugframe/v0.3.9/examples/synth/README.md): an instrument: voices, notes at their frames, velocity, pitch bend, note expressions, the tail
+- [synth](https://raw.githubusercontent.com/emulette/plugframe/v0.3.9/examples/synth/README.md): an instrument: voices, notes at their frames, velocity, pitch bend, the sustain pedal, note expressions, the tail
 - [chords](https://raw.githubusercontent.com/emulette/plugframe/v0.3.9/examples/chords/README.md): a MIDI effect without audio, which sends a chord for each note and ends what it started
 
 ## Shape of a plugin
@@ -124,7 +124,8 @@ Each type's documentation holds the rest:
   events among them; [`NoteExpressionLane`](https://docs.rs/plugframe/0.3.9/plugframe/struct.NoteExpressionLane.html), the note
   expressions a VST3 host lists; [`rpn`](https://docs.rs/plugframe/0.3.9/plugframe/rpn/index.html), which reads parameter
   numbers; [`mpe`](https://docs.rs/plugframe/0.3.9/plugframe/mpe/index.html), which gives CLAP, AU and AAX hosts' MPE as
-  note expressions; what [VST3](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/) and
+  note expressions; [`voices`](https://docs.rs/plugframe/0.3.9/plugframe/voices/index.html), which gives a synthesizer's
+  notes their voices; what [VST3](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/) and
   [CLAP](https://docs.rs/plugframe-clap/0.3.9/plugframe_clap/) make of the host's.
 - The host: [`HostNotifier`](https://docs.rs/plugframe/0.3.9/plugframe/struct.HostNotifier.html), [`ParameterEdits`](https://docs.rs/plugframe/0.3.9/plugframe/struct.ParameterEdits.html),
   [`Transport`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Transport.html) (whose getters say which formats give what),

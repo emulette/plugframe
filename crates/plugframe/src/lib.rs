@@ -14,9 +14,9 @@
 //! and takes or sends notes and MIDI (`Plugin::MIDI_INPUT`, `Plugin::MIDI_OUTPUT`) is an instrument, without an audio
 //! input, an effect controlled by MIDI, or a MIDI effect, without audio: its processor gets the host's events in each
 //! block (`Block::events`) and sends its own (`Block::send`), without allocating; [`mpe`] reads MPE from the MIDI of
-//! hosts that do not turn it into note expressions, and [`rpn`] the parameter numbers controllers set. Bypassed, an
-//! instrument is silent, a MIDI effect passes the host's events on delayed by the latency, and the notes the plugin
-//! left playing end.
+//! hosts that do not turn it into note expressions, [`rpn`] the parameter numbers controllers set, and [`voices`] gives
+//! a synthesizer's notes their voices. Bypassed, an instrument is silent, a MIDI effect passes the host's events on
+//! delayed by the latency, and the notes the plugin left playing end.
 
 #![warn(missing_docs)]
 #![warn(unreachable_pub)]
@@ -58,6 +58,7 @@ pub mod testing;
 pub mod text;
 mod track;
 pub mod units;
+pub mod voices;
 mod worker;
 #[doc(hidden)]
 pub mod wrapper;

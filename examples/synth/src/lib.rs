@@ -1,7 +1,7 @@
-//! A polyphonic synthesizer: an instrument, with no audio input, that plays the host's notes on up to 16 voices, each an
-//! oscillator through an attack and a release. A note's velocity sets its level, a channel's pitch bend tunes its notes,
-//! and a host that gives notes expressions of their own changes each note's gain, pan and tuning. Its editor has a
-//! control for each parameter and the host's bypass, which silences it.
+//! A polyphonic synthesizer: an instrument, with no audio input, that plays the host's notes on up to 16 voices, each
+//! an oscillator through an attack and a release. A note's velocity sets its level, a channel's pitch bend tunes its
+//! notes and its sustain pedal holds them, and a host that gives notes expressions of their own changes each note's
+//! gain, pan and tuning. Its editor has a control for each parameter and the host's bypass, which silences it.
 
 mod voices;
 
@@ -80,6 +80,8 @@ pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 pub const VOICES: usize = voices::VOICES;
 /// How long the volume takes to move to a new value.
 pub const RAMP_SECONDS: f64 = 0.01;
+/// The controller of the sustain pedal, down from the middle of its values up.
+const SUSTAIN: u8 = 64;
 /// The controllers that end a channel's notes, as MIDI's "all sound off" and "all notes off".
 const ALL_SOUND_OFF: u8 = 120;
 const ALL_NOTES_OFF: u8 = 123;
@@ -178,6 +180,11 @@ impl SynthProcessor {
             Message::NoteOff(note) => self.voices.stop(note, settings),
             Message::Expression(change) => self.voices.express(change, settings),
             Message::PitchBend { channel, value } => self.voices.bend(channel, value, settings),
+            Message::ControlChange {
+                channel,
+                controller: SUSTAIN,
+                value,
+            } => self.voices.sustain(channel, value >= 0.5, settings),
             Message::ControlChange {
                 channel,
                 controller: ALL_SOUND_OFF,

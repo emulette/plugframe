@@ -2,10 +2,10 @@
 
 This example is an instrument: it has no audio input, and plays the notes the host gives it on up to 16 voices, each an
 oscillator (sine, triangle or saw) through an attack and a release. A note's velocity sets its level, a channel's pitch
-bend tunes its notes, and a note's own expressions change its gain, pan and tuning where the host gives them. The
-example is about what makes a plugin an instrument: its buses and the manifest's kind, the notes and MIDI in each
-block, voices that never allocate, and how each format and host gives them. It assumes you read
-[the gain's how-to](../gain/README.md) and does not repeat it.
+bend tunes its notes and its sustain pedal holds them, and a note's own expressions change its gain, pan and tuning
+where the host gives them. The example is about what makes a plugin an instrument: its buses and the manifest's kind,
+the notes and MIDI in each block, voices that never allocate, and how each format and host gives them. It assumes you
+read [the gain's how-to](../gain/README.md) and does not repeat it.
 
 Code: [`src/lib.rs`](src/lib.rs) and [`src/voices.rs`](src/voices.rs). Manifest: [`Cargo.toml`](Cargo.toml). Tests:
 [`tests/voices.rs`](tests/voices.rs).
@@ -85,6 +85,9 @@ match message {
     Message::NoteOff(note) => self.voices.stop(note, settings),
     Message::Expression(change) => self.voices.express(change, settings),
     Message::PitchBend { channel, value } => self.voices.bend(channel, value, settings),
+    Message::ControlChange { channel, controller: SUSTAIN, value } => {
+        self.voices.sustain(channel, value >= 0.5, settings)
+    }
     Message::ControlChange { channel, controller: ALL_SOUND_OFF, .. } => self.voices.silence(channel),
     Message::ControlChange { channel, controller: ALL_NOTES_OFF, .. } => {
         self.voices.stop_all(channel, settings)
@@ -93,33 +96,43 @@ match message {
 }
 ```
 
-MIDI's "all notes off" (controller 123) releases the channel's notes as their note offs would; "all sound off"
-(controller 120) silences them, released ones too, fading them out in 3 ms so that they do not click.
+The sustain pedal (controller 64) is down from the middle of its values up: the channel's notes that end while it is
+sound on, and are released as it comes up. MIDI's "all notes off" (controller 123) ends the channel's notes as their
+note offs would, the pedal holding them too; "all sound off" (controller 120) silences them, released ones too, fading
+them out in 3 ms so that they do not click.
 
 Where plugframe splits the host's block at a parameter's change within it, each part gets the events that fall in it,
 their offsets from its own first frame.
 
 ## 3. Voices that never allocate
 
-The processor runs on the audio thread, so its voices are made with it, on the main thread, as a fixed array; a note
-takes a free voice, or else the voice of the oldest note in its release, or else of the oldest note held:
+The processor runs on the audio thread, so its voices are made with it, on the main thread, as a fixed array. Which of
+them plays which note is `plugframe::voices::VoiceAllocator`'s to say, made with it too, which names them by index: a
+note takes a free voice, or else one in its release, or else one that only the pedal holds, or else one held, the oldest
+of each first.
 
 ```rust
-let voice = match self.voices.iter().position(|voice| voice.note.is_none()) {
-    Some(free) => free,
-    None => (0..VOICES)
-        .min_by_key(|&voice| (self.voices[voice].held(), self.voices[voice].started))
-        .unwrap_or(0),
-};
+let voice = self.allocator.start(note).voice;
+let Voice { level, phase, .. } = self.voices[voice];
+self.voices[voice] = Voice { phase, level, gain: 1.0, pan: 0.5, ..Voice::default() };
 ```
 
-The voice keeps its oscillator's phase and its level, which the new note's attack rises from, so the waveform goes on
-from where it was. That softens taking a voice, though it is not free of clicks: the new note's velocity and pitch
-still change the sound at once.
+A voice taken from another note keeps its oscillator's phase and its level, which the new note's attack rises from, so
+the waveform goes on from where it was. That softens taking a voice, though it is not free of clicks: the new note's
+velocity and pitch still change the sound at once.
+
+The allocator says which voices a note off, the pedal and the channel's controllers release, and the synth starts their
+release; once a voice fell silent, the synth frees it:
+
+```rust
+self.allocator.stop(note, |voice| voices[voice].fade(settings.release));
+// ... as the release ended
+self.allocator.free(voice);
+```
 
 A note off ends the notes it names: the note of its id, where the host gives notes ids (as VST3 and CLAP hosts may), or
 else every note of its key on its channel, as MIDI names them. Ending one of two notes of a key held at once is then
-possible where ids tell them apart. The voice falls to silence over the release and is free again.
+possible where ids tell them apart.
 
 ## 4. Pitch bend and note expressions
 

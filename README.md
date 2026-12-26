@@ -291,7 +291,7 @@ Each example has a how-to beside its code.
 | [presets](https://github.com/emulette/plugframe/blob/v0.3.9/examples/presets/README.md) | A saturator with factory presets, the user's default, user presets and A/B |
 | [analysis](https://github.com/emulette/plugframe/blob/v0.3.9/examples/analysis/README.md) | An analysis AudioSuite plugin that measures the clips selected in Pro Tools |
 | [window](https://github.com/emulette/plugframe/blob/v0.3.9/examples/window/README.md) | The plugin's editor in an app window of its own |
-| [synth](https://github.com/emulette/plugframe/blob/v0.3.9/examples/synth/README.md) | An instrument: voices, notes at their frames, velocity, pitch bend and note expressions |
+| [synth](https://github.com/emulette/plugframe/blob/v0.3.9/examples/synth/README.md) | An instrument: voices, notes at their frames, velocity, pitch bend, the sustain pedal and note expressions |
 | [chords](https://github.com/emulette/plugframe/blob/v0.3.9/examples/chords/README.md) | A MIDI effect without audio, which plays a chord for each note and sends it on |
 
 ## Crates

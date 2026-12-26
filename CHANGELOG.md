@@ -38,6 +38,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Plugin::NOTE_EXPRESSIONS` names the note expressions a VST3 host lists for a plugin's notes, each a `NoteExpressionLane` with a name, a unit and a default of the plugin's choice: some of the seven every plugin lists without it, and the plugin's own, which come as `Expression::Custom` and may be a note's own value of a parameter.
 - `rpn::RpnReader` joins the controllers that set a registered or an assignable parameter number (RPN, NRPN), as a pitch bend's range, into one `Rpn`.
 - `mpe::Mpe` turns the MPE that CLAP, AU and AAX hosts send as plain MIDI into each note's tuning, pressure and brightness, as VST3 hosts give them, in the zones the host or the plugin sets; `Plugin::MPE` tells CLAP and AU hosts that a plugin reads it.
+- `voices::VoiceAllocator` says which of a synthesizer's voices plays which note: it takes a voice for a note past them, ends notes by id or key, holds those the sustain pedal does and follows a polyphony setting.
 
 ### Changed
 

@@ -1,5 +1,5 @@
-//! The voices a note takes, its level, pitch and release, which notes a note off and an expression name, the notes MIDI's
-//! "all notes off" ends, and a mono output.
+//! A note's level, pitch and release, a note past the voices, the notes an expression names, those the sustain pedal
+//! holds and MIDI's "all notes off" ends, and a mono output.
 
 use plugframe::testing::TestHost;
 use plugframe::{
@@ -113,47 +113,46 @@ fn the_pitch_bend_tunes_the_channel_s_notes() -> Result<(), PluginError> {
 }
 
 #[test]
-fn a_note_past_the_voices_takes_the_oldest_s_voice() -> Result<(), PluginError> {
+fn a_note_past_the_voices_plays_in_another_s_place() -> Result<(), PluginError> {
     let host = synth()?;
     let keys = 40..40 + VOICES as u8 + 1;
-    let started: Vec<Event<'_>> = keys
-        .clone()
-        .enumerate()
-        .map(|(frame, key)| note_on(frame, key))
-        .collect();
+    let started: Vec<Event<'_>> = keys.clone().map(|key| note_on(0, key)).collect();
     play(&host, &started);
-    // Ending every note but the first leaves nothing playing: the last note took the first's voice.
-    let ended: Vec<Event<'_>> = keys.skip(1).map(|key| note_off(0, key)).collect();
+    // Ending every note but the last leaves it playing, and its end nothing.
+    let ended: Vec<Event<'_>> = keys
+        .clone()
+        .take(VOICES)
+        .map(|key| note_off(0, key))
+        .collect();
     play(&host, &ended);
-    let (left, right) = play(&host, &[]);
-    assert!(silent(&left) && silent(&right));
+    assert!(!silent(&play(&host, &[]).0));
+    play(&host, &[note_off(0, 40 + VOICES as u8)]);
+    assert!(silent(&play(&host, &[]).0));
     Ok(())
 }
 
 #[test]
-fn a_note_past_the_voices_takes_a_released_note_s_voice_first() -> Result<(), PluginError> {
-    let host = synth()?;
-    let keys = 40..40 + VOICES as u8;
-    let started: Vec<Event<'_>> = keys
-        .clone()
-        .enumerate()
-        .map(|(frame, key)| note_on(frame, key))
-        .collect();
-    play(&host, &started);
-    // Key 50 is still in its release, 5 ms, when the next note comes, and the note takes its voice and not the
-    // oldest's, key 40's, which then plays on alone.
-    play(&host, &[note_off(0, 50), note_on(1, 70)]);
-    let ended: Vec<Event<'_>> = keys
-        .skip(1)
-        .chain([70])
-        .map(|key| note_off(0, key))
-        .collect();
-    play(&host, &ended);
-    let (left, _) = play(&host, &[]);
-    assert!(!silent(&left), "key 40 plays on");
-    play(&host, &[note_off(0, 40)]);
-    let (left, _) = play(&host, &[]);
-    assert!(silent(&left));
+fn the_sustain_pedal_holds_a_note_that_ended_from_half_down() -> Result<(), PluginError> {
+    let pedal = |value| {
+        Event::new(
+            0,
+            Message::ControlChange {
+                channel: 0,
+                controller: 64,
+                value,
+            },
+        )
+    };
+    let sounding = |down| -> Result<(bool, bool), PluginError> {
+        let host = synth()?;
+        play(&host, &[pedal(down), note_on(0, 60)]);
+        play(&host, &[note_off(0, 60)]);
+        let held = !silent(&play(&host, &[]).0);
+        play(&host, &[pedal(0.0)]);
+        Ok((held, !silent(&play(&host, &[]).0)))
+    };
+    assert_eq!(sounding(0.5)?, (true, false));
+    assert_eq!(sounding(0.49)?, (false, false));
     Ok(())
 }
 
@@ -196,21 +195,6 @@ fn all_sound_off_silences_at_once_where_all_notes_off_releases() -> Result<(), P
     };
     assert_eq!(sounding(120)?, (true, false), "all sound off fades in 3 ms");
     assert_eq!(sounding(123)?, (true, true), "all notes off releases");
-    Ok(())
-}
-
-#[test]
-fn a_note_off_of_an_id_ends_that_note_alone() -> Result<(), PluginError> {
-    let host = synth()?;
-    let on = |id| Event::new(0, Message::NoteOn(Note::new(0, 60, 1.0).with_id(id)));
-    let off = |id| Event::new(0, Message::NoteOff(Note::new(0, 60, 0.0).with_id(id)));
-    play(&host, &[on(1), on(2)]);
-    play(&host, &[off(1)]);
-    let (left, _) = play(&host, &[]);
-    assert!(!silent(&left), "the note of id 2 plays on");
-    play(&host, &[off(2)]);
-    let (left, _) = play(&host, &[]);
-    assert!(silent(&left));
     Ok(())
 }
 

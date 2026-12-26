@@ -1,12 +1,12 @@
 //! The synth's voices: a fixed number, made before processing starts, each playing one note through an oscillator and
-//! an envelope. Nothing here allocates.
+//! an envelope. Nothing here allocates past `Voices::new`.
 
 use std::f64::consts::TAU;
 
+use plugframe::voices::VoiceAllocator;
 use plugframe::{Expression, Note, NoteExpression, units};
 
-/// How many notes sound at once at most; a note past them takes the voice of the oldest released note, or else of the
-/// oldest.
+/// How many notes sound at once at most; a note past them takes another's voice (`VoiceAllocator::start`).
 pub const VOICES: usize = 16;
 
 /// How long MIDI's "all sound off" takes to fade the notes out, short enough to be at once and long enough not to click.
@@ -69,13 +69,9 @@ pub struct Settings {
     pub bend_range: f32,
 }
 
-/// One voice: free, or playing a note.
+/// One voice's sound, that of the note it plays: silent while it is free.
 #[derive(Debug, Clone, Copy, Default)]
 struct Voice {
-    /// The note it plays; `None` while free.
-    note: Option<Note>,
-    /// When the note started, among the voices' notes: the lowest is the oldest.
-    started: u64,
     /// Where the oscillator is, 0 to 1, and how far it moves a sample.
     phase: f64,
     increment: f64,
@@ -92,53 +88,27 @@ struct Voice {
 }
 
 impl Voice {
-    /// Whether the voice plays the note `id`, or a note of `key` on `channel` where either has no id, as MIDI names
-    /// notes.
-    fn plays(&self, id: Option<u32>, channel: u8, key: u8) -> bool {
-        self.note.is_some_and(|note| match (id, note.id) {
-            (Some(id), Some(own)) => id == own,
-            _ => note.channel == channel && note.key == key,
-        })
-    }
-
-    fn held(&self) -> bool {
-        self.note.is_some() && self.releasing == 0
-    }
-
-    /// Starts releasing a held note, its level falling to silence over `release` samples, at least one.
-    fn release(&mut self, release: u32) {
-        if self.held() {
-            self.fade(release);
-        }
-    }
-
     /// Fades the note out within `samples` samples, at least one, held or already released.
     fn fade(&mut self, samples: u32) {
         let samples = samples.max(1);
-        if self.note.is_some() && (self.releasing == 0 || self.releasing > samples) {
+        if self.releasing == 0 || self.releasing > samples {
             self.releasing = samples;
             self.falling = self.level / samples as f32;
         }
     }
 
-    /// Tunes the oscillator to the note's key, its tuning and the channel's `bend` of `bend_range` semitones.
-    fn tune(&mut self, bend: f32, bend_range: f32, sample_rate: f64) {
-        if let Some(note) = self.note {
-            let key = f64::from(note.key) + f64::from(self.tuning + bend * bend_range);
-            self.increment = units::key_to_hz(key) / sample_rate;
-        }
+    /// Tunes the oscillator to `note`'s key, its tuning and its channel's `bend` of `bend_range` semitones.
+    fn tune(&mut self, note: Note, bend: f32, bend_range: f32, sample_rate: f64) {
+        let key = f64::from(note.key) + f64::from(self.tuning + bend * bend_range);
+        self.increment = units::key_to_hz(key) / sample_rate;
     }
 
-    /// The voice's next sample, its left and right; silence for a free voice, which a release ends as.
-    fn next(&mut self, settings: &Settings) -> (f32, f32) {
-        let Some(note) = self.note else {
-            return (0.0, 0.0);
-        };
+    /// The next sample of `note`, its left and right; `None` once its release ended.
+    fn next(&mut self, note: Note, settings: &Settings) -> Option<(f32, f32)> {
         if self.releasing > 0 {
             self.releasing -= 1;
             if self.releasing == 0 {
-                *self = Voice::default();
-                return (0.0, 0.0);
+                return None;
             }
             self.level -= self.falling;
         } else {
@@ -152,16 +122,15 @@ impl Voice {
         // Centred, both speakers play the note whole; panned, the farther one plays less of it.
         let left = (2.0 * (1.0 - self.pan)).min(1.0);
         let right = (2.0 * self.pan).min(1.0);
-        (sample * left, sample * right)
+        Some((sample * left, sample * right))
     }
 }
 
-/// The voices, and the pitch bend of each channel.
+/// The voices, which of them plays which note, and the pitch bend of each channel.
 pub struct Voices {
+    allocator: VoiceAllocator,
     voices: [Voice; VOICES],
     bend: [f32; CHANNELS],
-    /// How many notes started, which orders them by age.
-    started: u64,
     sample_rate: f64,
 }
 
@@ -169,126 +138,122 @@ impl Voices {
     /// Free voices, tuned at `sample_rate`.
     pub fn new(sample_rate: f64) -> Voices {
         Voices {
+            allocator: VoiceAllocator::new(VOICES),
             voices: [Voice::default(); VOICES],
             bend: [0.0; CHANNELS],
-            started: 0,
             sample_rate,
         }
     }
 
-    /// Plays `note` on a free voice, or else on the voice of the note that started first among those released, or
-    /// else among those held.
+    /// Plays `note` on the voice the allocator gives it, free or taken from another note.
     pub fn start(&mut self, note: Note, settings: &Settings) {
-        let voice = match self.voices.iter().position(|voice| voice.note.is_none()) {
-            Some(free) => free,
-            None => (0..VOICES)
-                .min_by_key(|&voice| (self.voices[voice].held(), self.voices[voice].started))
-                .unwrap_or(0),
-        };
-        self.started += 1;
+        let voice = self.allocator.start(note).voice;
         // A voice taken from another note keeps its oscillator's phase and its level, which the attack rises from, so
         // that the waveform goes on from where it was: that softens the change, which a new velocity can still make
-        // audible.
+        // audible. A free one is silent, its level 0.
         let Voice { level, phase, .. } = self.voices[voice];
         self.voices[voice] = Voice {
-            note: Some(note),
-            started: self.started,
             phase,
             level,
             gain: 1.0,
             pan: 0.5,
             ..Voice::default()
         };
-        let bend = self.bend[usize::from(note.channel) % CHANNELS];
-        self.voices[voice].tune(bend, settings.bend_range, self.sample_rate);
+        self.tune(voice, settings);
     }
 
-    /// Releases the notes `note` names.
+    /// Releases the notes `note` names, or leaves them to the sustain pedal.
     pub fn stop(&mut self, note: Note, settings: &Settings) {
-        for voice in &mut self.voices {
-            if voice.plays(note.id, note.channel, note.key) {
-                voice.release(settings.release);
-            }
-        }
+        let voices = &mut self.voices;
+        self.allocator
+            .stop(note, |voice| voices[voice].fade(settings.release));
     }
 
-    /// Releases every note of `channel`, as MIDI's "all notes off" does.
+    /// Releases every note of `channel`, or leaves them to the sustain pedal, as MIDI's "all notes off" does.
     pub fn stop_all(&mut self, channel: u8, settings: &Settings) {
-        for voice in &mut self.voices {
-            if voice.note.is_some_and(|note| note.channel == channel) {
-                voice.release(settings.release);
-            }
-        }
+        let voices = &mut self.voices;
+        self.allocator
+            .stop_all(channel, |voice| voices[voice].fade(settings.release));
+    }
+
+    /// Puts `channel`'s sustain pedal down, or up, which releases the notes that ended while it was down.
+    pub fn sustain(&mut self, channel: u8, down: bool, settings: &Settings) {
+        let voices = &mut self.voices;
+        self.allocator.sustain(channel, down, |voice| {
+            voices[voice].fade(settings.release);
+        });
     }
 
     /// Fades every note of `channel` out within a few milliseconds, held or released, as MIDI's "all sound off" asks.
     pub fn silence(&mut self, channel: u8) {
         let samples = (SOUND_OFF_SECONDS * self.sample_rate).round() as u32;
-        for voice in &mut self.voices {
-            if voice.note.is_some_and(|note| note.channel == channel) {
-                voice.fade(samples);
-            }
-        }
+        let voices = &mut self.voices;
+        self.allocator
+            .silence(channel, |voice| voices[voice].fade(samples));
     }
 
     /// Changes the expression of the notes `change` names: their gain, pan and tuning; the other expressions do not
     /// change the synth's sound.
     pub fn express(&mut self, change: NoteExpression, settings: &Settings) {
-        for voice in &mut self.voices {
-            let Some(note) = voice.note else {
-                continue;
-            };
-            if !voice.plays(change.id, change.channel, change.key) {
-                continue;
-            }
+        let voices = self
+            .allocator
+            .of_note(change.id, change.channel, change.key);
+        for voice in voices {
+            let sound = &mut self.voices[voice];
             match change.kind {
-                Expression::Volume => voice.gain = change.value,
-                Expression::Pan => voice.pan = change.value,
-                Expression::Tuning => {
-                    // The bend of the note's own channel, which an expression naming the note by its id need not give.
-                    let bend = self.bend[usize::from(note.channel) % CHANNELS];
-                    voice.tuning = change.value;
-                    voice.tune(bend, settings.bend_range, self.sample_rate);
-                }
+                Expression::Volume => sound.gain = change.value,
+                Expression::Pan => sound.pan = change.value,
+                Expression::Tuning => sound.tuning = change.value,
                 _ => {}
             }
+        }
+        if change.kind == Expression::Tuning {
+            self.retune(settings);
         }
     }
 
     /// Bends `channel`'s notes by `value`, -1 to 1 of the bend range.
     pub fn bend(&mut self, channel: u8, value: f32, settings: &Settings) {
-        let channel = usize::from(channel) % CHANNELS;
-        self.bend[channel] = value;
-        for voice in &mut self.voices {
-            if voice
-                .note
-                .is_some_and(|note| usize::from(note.channel) == channel)
-            {
-                voice.tune(value, settings.bend_range, self.sample_rate);
-            }
-        }
+        self.bend[usize::from(channel) % CHANNELS] = value;
+        self.retune(settings);
     }
 
-    /// Tunes every voice again, for a bend range that changed.
+    /// Tunes every voice again, for a bend, a bend range or a note's tuning that changed.
     pub fn retune(&mut self, settings: &Settings) {
-        for voice in &mut self.voices {
-            if let Some(note) = voice.note {
-                let bend = self.bend[usize::from(note.channel) % CHANNELS];
-                voice.tune(bend, settings.bend_range, self.sample_rate);
-            }
+        for voice in 0..VOICES {
+            self.tune(voice, settings);
         }
     }
 
-    /// The voices' next sample, summed: left and right.
-    pub fn next(&mut self, settings: &Settings) -> (f32, f32) {
-        self.voices
-            .iter_mut()
-            .map(|voice| voice.next(settings))
-            .fold((0.0, 0.0), |(left, right), (l, r)| (left + l, right + r))
+    /// Tunes `voice` to the note it plays, if any.
+    fn tune(&mut self, voice: usize, settings: &Settings) {
+        if let Some(note) = self.allocator.note(voice) {
+            let bend = self.bend[usize::from(note.channel) % CHANNELS];
+            self.voices[voice].tune(note, bend, settings.bend_range, self.sample_rate);
+        }
     }
 
-    /// Frees every voice and centres every bend.
+    /// The voices' next sample, summed: left and right. A voice whose release ended is free again.
+    pub fn next(&mut self, settings: &Settings) -> (f32, f32) {
+        let mut sum = (0.0, 0.0);
+        for (voice, sound) in self.voices.iter_mut().enumerate() {
+            let Some(note) = self.allocator.note(voice) else {
+                continue;
+            };
+            if let Some((left, right)) = sound.next(note, settings) {
+                sum = (sum.0 + left, sum.1 + right);
+            } else {
+                *sound = Voice::default();
+                self.allocator.free(voice);
+            }
+        }
+        sum
+    }
+
+    /// Frees every voice, puts every pedal up and centres every bend.
     pub fn clear(&mut self) {
-        *self = Voices::new(self.sample_rate);
+        self.allocator.clear();
+        self.voices = [Voice::default(); VOICES];
+        self.bend = [0.0; CHANNELS];
     }
 }
