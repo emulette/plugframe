@@ -109,7 +109,7 @@ Each type's documentation holds the rest:
 
 - The plugin and its processing: [`Plugin`](https://docs.rs/plugframe/0.3.9/plugframe/trait.Plugin.html), [`Processor`](https://docs.rs/plugframe/0.3.9/plugframe/trait.Processor.html),
   [`Setup`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Setup.html), [`Block`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Block.html), [`Tail`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Tail.html).
-- Layouts and buses: [`Layout`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Layout.html), [`Buses`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Buses.html), [`AuxBus`](https://docs.rs/plugframe/0.3.9/plugframe/struct.AuxBus.html).
+- Layouts and buses: [`Layout`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Layout.html), [`Speaker`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Speaker.html), [`Buses`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Buses.html), [`AuxBus`](https://docs.rs/plugframe/0.3.9/plugframe/struct.AuxBus.html).
 - Parameters: [`Parameter`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Parameter.html), [`Range`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Range.html), [`Param`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Param.html),
   [`Function`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Function.html), [`Ring`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Ring.html), [CLAP's `RemoteControls`](https://docs.rs/plugframe-clap/0.3.9/plugframe_clap/struct.RemoteControls.html).
 - Notes and MIDI: [`Message`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Message.html), a scale's and a chord's

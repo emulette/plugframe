@@ -30,7 +30,7 @@ use clack_extensions::surround::{
 };
 use clack_plugin::utils::ClapId;
 use plugframe::wrapper::{self, Bus, MAX_AUX, Shape};
-use plugframe::{AuxBus, Buses, Layout, Speaker};
+use plugframe::{AuxBus, Buses, Layout, Speaker, SpeakerKind};
 
 use crate::ClapPlugin;
 use crate::plugin::{MainThread, Shared};
@@ -404,16 +404,10 @@ const ACN_SN3D: AmbisonicConfig =
 
 /// Whether `layout` is ambisonic.
 pub(crate) fn is_ambisonic(layout: Layout) -> bool {
-    matches!(
-        layout,
-        Layout::Ambisonics1
-            | Layout::Ambisonics2
-            | Layout::Ambisonics3
-            | Layout::Ambisonics4
-            | Layout::Ambisonics5
-            | Layout::Ambisonics6
-            | Layout::Ambisonics7
-    )
+    layout
+        .speakers()
+        .iter()
+        .all(|speaker| speaker.kind() == SpeakerKind::Ambisonic)
 }
 
 /// The CLAP surround channel of `speaker`; `None` for mono's, the wides and the ambisonic components, which a surround

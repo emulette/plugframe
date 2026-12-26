@@ -22,8 +22,7 @@ use crate::analysis::LastPeak;
 use crate::popup_menu::{self, Menu};
 use crate::seen::Seen;
 use crate::{
-    BYPASS, GAIN, KEY, LAYOUTS, LOOKAHEAD, MARK, MOVE_GAIN, OFFLINE_FAIL, OFFLINE_WAIT, PRESETS,
-    SOLO, abbreviation,
+    BYPASS, GAIN, KEY, LOOKAHEAD, MARK, MOVE_GAIN, OFFLINE_FAIL, OFFLINE_WAIT, PRESETS, SOLO,
 };
 
 /// The editor's base size in points, its size at 100%.
@@ -53,43 +52,6 @@ const PANEL_KEYS: usize = 8;
 const HANGUL_FONT: &str = "Fonts/malgun.ttf";
 #[cfg(target_os = "macos")]
 const HANGUL_FONT: &str = "/System/Library/Fonts/AppleSDGothicNeo.ttc";
-
-/// The name of each of `LAYOUTS`.
-const LAYOUT_NAMES: [&str; 33] = [
-    "mono",
-    "stereo",
-    "LCR",
-    "quad",
-    "5.0",
-    "5.1",
-    "7.0",
-    "7.1",
-    "5.1.2",
-    "5.1.4",
-    "7.1.2",
-    "7.1.4",
-    "9.1.6",
-    "7.0.2",
-    "7.1.6",
-    "LCRS",
-    "6.0",
-    "6.1",
-    "7.0 SDDS",
-    "7.1 SDDS",
-    "5.0.2",
-    "5.0.4",
-    "7.0.4",
-    "7.0.6",
-    "9.0.4",
-    "9.1.4",
-    "9.0.6",
-    "ambisonics 1",
-    "ambisonics 3",
-    "ambisonics 4",
-    "ambisonics 5",
-    "ambisonics 6",
-    "ambisonics 7",
-];
 
 /// What the editor shows.
 pub struct Shown {
@@ -537,7 +499,7 @@ fn report(shown: &Shown) -> Vec<String> {
     lines.push(format!("Blocks that started over: {}", seen.starts_over()));
     lines.push(format!("Layout: {}", layout_text(layout)));
     lines.push(match (seen.key_channels(), seen.key()) {
-        (Some(_), Some(key)) => format!("Key: {}", layout_name(key)),
+        (Some(_), Some(key)) => format!("Key: {}", key.name()),
         _ => "Key: none".to_owned(),
     });
     lines.push(format!(
@@ -666,23 +628,14 @@ fn speed_text(rate: FrameRate) -> String {
     }
 }
 
-/// `layout`'s name: "5.1".
-fn layout_name(layout: Layout) -> &'static str {
-    LAYOUTS
-        .iter()
-        .position(|&each| each == layout)
-        .map_or("?", |index| LAYOUT_NAMES[index])
-}
-
 /// `layout`'s name and the speaker each of its channels feeds, in its order: "5.1: L R C LFE Ls Rs".
 fn layout_text(layout: Layout) -> String {
-    let name = layout_name(layout);
     let speakers: Vec<&str> = layout
         .speakers()
         .iter()
-        .map(|&speaker| abbreviation(speaker))
+        .map(|speaker| speaker.short_name())
         .collect();
-    format!("{name}: {}", speakers.join(" "))
+    format!("{}: {}", layout.name(), speakers.join(" "))
 }
 
 /// The position in quarter notes, the bar it is in and the time signature, and the loop's range.

@@ -42,7 +42,7 @@ use plugframe::{
     Analysis, Automation, AuxBus, Block, Curve, CurveKind, Editor, EditorContext, Function, Host,
     HostNotifier, Layout, Meter, MeterKind, Notice, Param, Parameter, Parameters, Plugin,
     PluginError, Preset, ProcessMode, Processor, Range, Ring, Segment, Setup, Smoothed, Speaker,
-    StateKind, Tail, Taper, Track, Values,
+    SpeakerKind, StateKind, Tail, Taper, Track, Values,
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
@@ -184,25 +184,19 @@ pub const SPEAKERS: [Speaker; 84] = [
     Speaker::Acn63,
 ];
 
-/// Solo's choices: Off, then each of `SPEAKERS` by its abbreviation.
-const SOLO_CHOICES: [&str; 85] = [
-    "Off", "M", "L", "R", "C", "LFE", "Ls", "Rs", "Lss", "Rss", "Ltf", "Rtf", "Ltm", "Rtm", "Ltr",
-    "Rtr", "Lw", "Rw", "Lc", "Rc", "Cs", "ACN0", "ACN1", "ACN2", "ACN3", "ACN4", "ACN5", "ACN6",
-    "ACN7", "ACN8", "ACN9", "ACN10", "ACN11", "ACN12", "ACN13", "ACN14", "ACN15", "ACN16", "ACN17",
-    "ACN18", "ACN19", "ACN20", "ACN21", "ACN22", "ACN23", "ACN24", "ACN25", "ACN26", "ACN27",
-    "ACN28", "ACN29", "ACN30", "ACN31", "ACN32", "ACN33", "ACN34", "ACN35", "ACN36", "ACN37",
-    "ACN38", "ACN39", "ACN40", "ACN41", "ACN42", "ACN43", "ACN44", "ACN45", "ACN46", "ACN47",
-    "ACN48", "ACN49", "ACN50", "ACN51", "ACN52", "ACN53", "ACN54", "ACN55", "ACN56", "ACN57",
-    "ACN58", "ACN59", "ACN60", "ACN61", "ACN62", "ACN63",
-];
-
-/// The abbreviation of `speaker`, as Solo lists it.
-pub(crate) fn abbreviation(speaker: Speaker) -> &'static str {
-    SPEAKERS
-        .iter()
-        .position(|&each| each == speaker)
-        .map_or("?", |index| SOLO_CHOICES[index + 1])
-}
+/// Solo's choices: Off, then each of `SPEAKERS` by its abbreviation, and an ambisonic component by its name.
+const SOLO_CHOICES: [&str; SPEAKERS.len() + 1] = {
+    let mut choices = ["Off"; SPEAKERS.len() + 1];
+    let mut each = 0;
+    while each < SPEAKERS.len() {
+        choices[each + 1] = match SPEAKERS[each].kind() {
+            SpeakerKind::Ambisonic => SPEAKERS[each].name(),
+            _ => SPEAKERS[each].short_name(),
+        };
+        each += 1;
+    }
+    choices
+};
 
 const PARAMETERS: [Parameter; 21] = [
     Parameter::new(

@@ -552,6 +552,167 @@ impl Layout {
     pub fn index(self, speaker: Speaker) -> Option<usize> {
         self.speakers().iter().position(|&each| each == speaker)
     }
+
+    /// The layout's name, as hosts show it to the user: "Stereo", "5.1", "3rd Order Ambisonics".
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Mono => "Mono",
+            Self::Stereo => "Stereo",
+            Self::Lcr => "LCR",
+            Self::Quad => "Quad",
+            Self::Surround50 => "5.0",
+            Self::Surround51 => "5.1",
+            Self::Surround70 => "7.0",
+            Self::Surround71 => "7.1",
+            Self::Surround512 => "5.1.2",
+            Self::Surround514 => "5.1.4",
+            Self::Surround712 => "7.1.2",
+            Self::Surround714 => "7.1.4",
+            Self::Surround916 => "9.1.6",
+            Self::Surround702 => "7.0.2",
+            Self::Surround716 => "7.1.6",
+            Self::Lcrs => "LCRS",
+            Self::Surround60 => "6.0",
+            Self::Surround61 => "6.1",
+            Self::Surround70Sdds => "7.0 SDDS",
+            Self::Surround71Sdds => "7.1 SDDS",
+            Self::Surround502 => "5.0.2",
+            Self::Surround504 => "5.0.4",
+            Self::Surround704 => "7.0.4",
+            Self::Surround706 => "7.0.6",
+            Self::Surround904 => "9.0.4",
+            Self::Surround914 => "9.1.4",
+            Self::Surround906 => "9.0.6",
+            Self::Ambisonics1 => "1st Order Ambisonics",
+            Self::Ambisonics2 => "2nd Order Ambisonics",
+            Self::Ambisonics3 => "3rd Order Ambisonics",
+            Self::Ambisonics4 => "4th Order Ambisonics",
+            Self::Ambisonics5 => "5th Order Ambisonics",
+            Self::Ambisonics6 => "6th Order Ambisonics",
+            Self::Ambisonics7 => "7th Order Ambisonics",
+        }
+    }
+}
+
+/// What a speaker is to a plugin that does not treat every channel alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SpeakerKind {
+    /// At the height of the listener's ears, the one of a mono layout among them: the channels most plugins process,
+    /// and link, together.
+    Ear,
+    /// Above the listener: a plugin may treat the heights apart, as a reverb that sends them later reflections.
+    Height,
+    /// Low-frequency effects, a band of its own and no direction: a plugin may leave it as it is, or out of what it
+    /// measures, as a loudness meter does.
+    Lfe,
+    /// No speaker but a component of a sound field: a plugin that treats one component otherwise than the rest, as each
+    /// with a compressor of its own, moves or blurs the sources in the field.
+    Ambisonic,
+}
+
+/// The names of the ambisonic components, in ACN order.
+const ACN_NAMES: [&str; ACN.len()] = [
+    "ACN 0", "ACN 1", "ACN 2", "ACN 3", "ACN 4", "ACN 5", "ACN 6", "ACN 7", "ACN 8", "ACN 9",
+    "ACN 10", "ACN 11", "ACN 12", "ACN 13", "ACN 14", "ACN 15", "ACN 16", "ACN 17", "ACN 18",
+    "ACN 19", "ACN 20", "ACN 21", "ACN 22", "ACN 23", "ACN 24", "ACN 25", "ACN 26", "ACN 27",
+    "ACN 28", "ACN 29", "ACN 30", "ACN 31", "ACN 32", "ACN 33", "ACN 34", "ACN 35", "ACN 36",
+    "ACN 37", "ACN 38", "ACN 39", "ACN 40", "ACN 41", "ACN 42", "ACN 43", "ACN 44", "ACN 45",
+    "ACN 46", "ACN 47", "ACN 48", "ACN 49", "ACN 50", "ACN 51", "ACN 52", "ACN 53", "ACN 54",
+    "ACN 55", "ACN 56", "ACN 57", "ACN 58", "ACN 59", "ACN 60", "ACN 61", "ACN 62", "ACN 63",
+];
+
+impl Speaker {
+    /// The speaker's name, as a channel's to the user: "Left", "Left Side Surround", "LFE"; "ACN 5" for an ambisonic
+    /// component. It is the speaker's own, whatever the layout: `Speaker::SurroundLeft` is "Left Surround" where it is
+    /// the rear left too.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Mono => "Mono",
+            Self::Left => "Left",
+            Self::Right => "Right",
+            Self::Center => "Center",
+            Self::Lfe => "LFE",
+            Self::SurroundLeft => "Left Surround",
+            Self::SurroundRight => "Right Surround",
+            Self::SideLeft => "Left Side Surround",
+            Self::SideRight => "Right Side Surround",
+            Self::TopFrontLeft => "Left Top Front",
+            Self::TopFrontRight => "Right Top Front",
+            Self::TopMiddleLeft => "Left Top Middle",
+            Self::TopMiddleRight => "Right Top Middle",
+            Self::TopRearLeft => "Left Top Rear",
+            Self::TopRearRight => "Right Top Rear",
+            Self::WideLeft => "Left Wide",
+            Self::WideRight => "Right Wide",
+            Self::LeftCenter => "Left Center",
+            Self::RightCenter => "Right Center",
+            Self::SurroundCenter => "Center Surround",
+            component => ACN_NAMES[component.acn()],
+        }
+    }
+
+    /// The speaker's abbreviation, as in `Layout`'s documentation, for a meter's label: "L", "Lss", "LFE"; an ambisonic
+    /// component's number, "5".
+    pub const fn short_name(self) -> &'static str {
+        match self {
+            Self::Mono => "M",
+            Self::Left => "L",
+            Self::Right => "R",
+            Self::Center => "C",
+            Self::Lfe => "LFE",
+            Self::SurroundLeft => "Ls",
+            Self::SurroundRight => "Rs",
+            Self::SideLeft => "Lss",
+            Self::SideRight => "Rss",
+            Self::TopFrontLeft => "Ltf",
+            Self::TopFrontRight => "Rtf",
+            Self::TopMiddleLeft => "Ltm",
+            Self::TopMiddleRight => "Rtm",
+            Self::TopRearLeft => "Ltr",
+            Self::TopRearRight => "Rtr",
+            Self::WideLeft => "Lw",
+            Self::WideRight => "Rw",
+            Self::LeftCenter => "Lc",
+            Self::RightCenter => "Rc",
+            Self::SurroundCenter => "Cs",
+            component => component.name().split_at("ACN ".len()).1,
+        }
+    }
+
+    /// Whether the speaker is at the listener's height, above it or the low-frequency effects', or is none but an
+    /// ambisonic component.
+    pub const fn kind(self) -> SpeakerKind {
+        match self {
+            Self::Mono
+            | Self::Left
+            | Self::Right
+            | Self::Center
+            | Self::SurroundLeft
+            | Self::SurroundRight
+            | Self::SideLeft
+            | Self::SideRight
+            | Self::WideLeft
+            | Self::WideRight
+            | Self::LeftCenter
+            | Self::RightCenter
+            | Self::SurroundCenter => SpeakerKind::Ear,
+            Self::TopFrontLeft
+            | Self::TopFrontRight
+            | Self::TopMiddleLeft
+            | Self::TopMiddleRight
+            | Self::TopRearLeft
+            | Self::TopRearRight => SpeakerKind::Height,
+            Self::Lfe => SpeakerKind::Lfe,
+            _ => SpeakerKind::Ambisonic,
+        }
+    }
+
+    /// The Ambisonic Channel Number of an ambisonic component.
+    const fn acn(self) -> usize {
+        debug_assert!(matches!(self.kind(), SpeakerKind::Ambisonic));
+        self as usize - Self::Acn0 as usize
+    }
 }
 
 /// The layouts of a plugin's main input and output, as a pair it takes: an effect's input and output, an instrument's
@@ -865,6 +1026,62 @@ mod tests {
     ];
 
     #[test]
+    fn a_layout_named_by_its_numbers_has_as_many_ear_lfe_and_height_speakers() {
+        for layout in ALL {
+            let count = |kind| {
+                let speakers = layout.speakers().iter();
+                speakers.filter(|speaker| speaker.kind() == kind).count()
+            };
+            let (name, ambisonic) = (layout.name(), count(SpeakerKind::Ambisonic));
+            if name.ends_with(" Order Ambisonics") {
+                assert_eq!(ambisonic, layout.channels(), "{name}");
+                continue;
+            }
+            assert_eq!(ambisonic, 0, "{name}");
+            // "7.1 SDDS" is 7 ears' and 1 LFE; a third number is the heights'.
+            let mut numbers = name.trim_end_matches(" SDDS").split('.');
+            let Some(ears) = numbers.next().and_then(|ears| ears.parse().ok()) else {
+                assert_eq!(count(SpeakerKind::Ear), layout.channels(), "{name}");
+                continue;
+            };
+            let mut next = || {
+                numbers
+                    .next()
+                    .map_or(0, |n| n.parse().unwrap_or(usize::MAX))
+            };
+            assert_eq!(
+                (
+                    count(SpeakerKind::Ear),
+                    count(SpeakerKind::Lfe),
+                    count(SpeakerKind::Height)
+                ),
+                (ears, next(), next()),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_two_layouts_or_speakers_share_a_name() {
+        let mut layouts: Vec<_> = ALL.iter().map(|layout| layout.name()).collect();
+        layouts.sort_unstable();
+        layouts.dedup();
+        assert_eq!(layouts.len(), ALL.len());
+        let mut speakers: Vec<Speaker> = Vec::new();
+        for speaker in ALL.iter().flat_map(|layout| layout.speakers()) {
+            if !speakers.contains(speaker) {
+                speakers.push(*speaker);
+            }
+        }
+        for name in [Speaker::name, Speaker::short_name] {
+            let mut names: Vec<_> = speakers.iter().map(|&speaker| name(speaker)).collect();
+            names.sort_unstable();
+            names.dedup();
+            assert_eq!(names.len(), speakers.len());
+        }
+    }
+
+    #[test]
     fn each_layout_has_its_channels_and_each_speaker_once() {
         let channels: Vec<_> = ALL.iter().map(|layout| layout.channels()).collect();
         assert_eq!(
@@ -889,6 +1106,11 @@ mod tests {
         assert_eq!(Layout::Ambisonics1.index(Speaker::Acn4), None);
         assert_eq!(Layout::Ambisonics4.index(Speaker::Acn24), Some(24));
         assert_eq!(Layout::Ambisonics7.index(Speaker::Acn63), Some(63));
+        // Each component's number is its place in the order.
+        for (acn, component) in Layout::Ambisonics7.speakers().iter().enumerate() {
+            assert_eq!(component.short_name(), acn.to_string());
+            assert_eq!(component.name(), format!("ACN {acn}"));
+        }
     }
 
     #[test]

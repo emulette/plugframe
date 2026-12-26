@@ -104,7 +104,7 @@ Every host:
   elsewhere in the editor or in the host's window closes it. The mouse works as before afterwards.
 - Key: route a track to the probe's sidechain (REAPER: the key's pins, after as many as the track has channels, 3 and 4
   on a stereo track; Logic: the Side Chain menu; Pro Tools: the key input, mono) and set Key to Listen: the output is
-  that track, delayed by the lookahead, and the panel shows "Key: mono" or "Key: stereo"; with no key routed Listen is
+  that track, delayed by the lookahead, and the panel shows "Key: Mono" or "Key: Stereo"; with no key routed Listen is
   silent, and the panel shows "Key: none" where the host gives no key, as Logic on a track that sounds, or the key's
   layout where it gives silence.
 - Send and Return: route the probe's Send to another track (REAPER: the output pins after the main ones; Pro Tools: the
@@ -114,7 +114,7 @@ Every host:
   plays that track instead. Bypassed, Send is silent.
 - Layouts: on a track of each surround layout the host offers, the panel shows the layout and its speakers, and Solo set
   to each of them leaves only that speaker sounding, on the host's meter for it. On a track of each ambisonic order the
-  host offers, the panel shows ACN0 and on, and Solo set to ACN0 leaves only the omnidirectional component, W.
+  host offers, the panel shows its components from 0 on, and Solo set to ACN 0 leaves only the omnidirectional component, W.
 - Input method: in the Name field, an input method's text shows in the field as it is composed, its candidates under the
   field: the Korean input method's 한글, Backspace in a syllable, Enter or an arrow key after one, and Hanja's candidates;
   the Japanese input method's にほん converted to 日本; Microsoft Pinyin's ceshi chosen as 测试. A click outside the field
