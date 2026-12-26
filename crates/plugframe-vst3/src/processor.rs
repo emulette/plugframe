@@ -236,8 +236,8 @@ impl<P: Vst3Plugin> Component<P> {
     }
 
     /// Gives the host, in the process call `data`, the events the processor sent in it, for a plugin that sends notes
-    /// and MIDI: none while the host has its event output bus off, or gives no list for them, and while another thread
-    /// turns processing on. Allocates nothing.
+    /// and MIDI: none of an event output bus the host has off, none at all where it gives no list for them, and none
+    /// while another thread turns processing on. Allocates nothing.
     ///
     /// # Safety
     ///
@@ -253,16 +253,22 @@ impl<P: Vst3Plugin> Component<P> {
         };
         // SAFETY: the caller passes a valid event list for the call, or null.
         let list = unsafe { ComRef::from_raw(data.outputEvents) };
-        let Some(list) = list.filter(|_| self.event_buses.output.load(Ordering::Relaxed)) else {
-            // The ends of the notes playing do not reach the host either: a later note off is not theirs.
+        // The ends of the notes playing do not reach the host either way: a later note off is not theirs.
+        let Some(list) = list else {
             outgoing.restart();
             return;
         };
+        let on = &self.event_buses.outputs;
+        for (output, on) in on.iter().enumerate() {
+            if !on.load(Ordering::Relaxed) {
+                outgoing.forget(output as u8);
+            }
+        }
         // The bytes of system exclusive data the host is given stay where they are, in the processor's output, until
         // the next process call: the host reads them before it.
         self.shared
             .audio
-            .output_events(|sent| outgoing.send(sent, list));
+            .output_events(|sent| outgoing.send(sent, on, list));
     }
 }
 

@@ -30,7 +30,8 @@ const MAX_FRAMES: usize = 64;
 /// Each port's channels: the most a port of the test plugins has.
 const CHANNELS: usize = 2;
 
-/// Scales its channels by the gain, the key added in, and sends each of the host's events back.
+/// Scales its channels by the gain, the key added in, and sends each of the host's events back through each of its MIDI
+/// outputs, at most two.
 struct Quiet;
 
 impl Processor for Quiet {
@@ -50,6 +51,7 @@ impl Processor for Quiet {
         }
         for event in block.events() {
             block.send(event);
+            block.send(event.with_output(1));
         }
     }
 
@@ -108,6 +110,14 @@ quiet! {
     const BUSES: &'static [Buses] = &[Buses::NONE];
     const MIDI_INPUT: bool = true;
     const MIDI_OUTPUT: bool = true;
+}
+
+quiet! {
+    Splitter,
+    const BUSES: &'static [Buses] = &[Buses::NONE];
+    const MIDI_INPUT: bool = true;
+    const MIDI_OUTPUT: bool = true;
+    const MIDI_OUTPUTS: &'static [&'static str] = &["Kick", "Snare"];
 }
 
 /// The host's transport, playing at 120 beats a minute in 4/4.
@@ -259,4 +269,5 @@ fn process_calls_allocate_nothing() {
     // The key alone, and the output.
     assert_eq!(calls_of::<Instrument>(1, 1), 0, "an instrument's");
     assert_eq!(calls_of::<MidiEffect>(0, 0), 0, "a MIDI effect's");
+    assert_eq!(calls_of::<Splitter>(0, 0), 0, "one's of two MIDI outputs");
 }

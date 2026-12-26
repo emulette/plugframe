@@ -332,6 +332,13 @@ shaped! {
     const MPE: bool = true;
     const MIDI_OUTPUT: bool = true;
 }
+shaped! {
+    Drums,
+    const BUSES: &'static [Buses] = &[Buses::NONE];
+    const MIDI_INPUT: bool = true;
+    const MIDI_OUTPUT: bool = true;
+    const MIDI_OUTPUTS: &'static [&'static str] = &["Kick", "Snare"];
+}
 
 /// Passes its input, writes a ramp to its first auxiliary output, and fails a block that starts below 0.
 pub(crate) struct Ramping;

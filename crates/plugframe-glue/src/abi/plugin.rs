@@ -1159,9 +1159,10 @@ pub struct PfMidiSender {
     pub send: extern "C" fn(context: *mut c_void, offset: u32, data: *const u8, len: usize),
 }
 
-/// After `plugframe_process`, on the audio thread: hands `sender` each event the block sent that MIDI can say, in the
-/// order of their offsets, a channel message's two or three bytes or a whole system exclusive message's; an event
-/// MIDI cannot say, as a note's expression other than its pressure, is left out. Allocates nothing.
+/// After `plugframe_process`, on the audio thread: hands `sender` each event the block sent through the MIDI output at
+/// `output` that MIDI can say, in the order of their offsets, a channel message's two or three bytes or a whole system
+/// exclusive message's; an event MIDI cannot say, as a note's expression other than its pressure, is left out.
+/// Allocates nothing.
 ///
 /// # Safety
 ///
@@ -1169,11 +1170,12 @@ pub struct PfMidiSender {
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub(super) unsafe extern "C" fn plugframe_output_midi(
     plugin: *const PfPlugin,
+    output: u32,
     sender: PfMidiSender,
 ) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
-        unsafe { glued(plugin) }.output_midi(&mut |offset, bytes| {
+        unsafe { glued(plugin) }.output_midi(output as usize, &mut |offset, bytes| {
             (sender.send)(
                 sender.context,
                 u32::try_from(offset).unwrap_or(u32::MAX),
@@ -1232,8 +1234,8 @@ pub struct PfPacketSender {
 }
 
 /// As `plugframe_output_midi`, in Universal MIDI Packets of group 0: of MIDI 2.0's messages if `midi_2_0`, and else of
-/// MIDI 1.0's, a system exclusive message over as many as it takes. Each block's events are taken once, as MIDI 2.0's
-/// controllers follow on from those before.
+/// MIDI 1.0's, a system exclusive message over as many as it takes. Each block's events of an output are taken once, as
+/// MIDI 2.0's controllers follow on from those before.
 ///
 /// # Safety
 ///
@@ -1241,12 +1243,13 @@ pub struct PfPacketSender {
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub(super) unsafe extern "C" fn plugframe_output_packets(
     plugin: *const PfPlugin,
+    output: u32,
     midi_2_0: bool,
     sender: PfPacketSender,
 ) {
     panics::caught((), || {
         // SAFETY: the caller passes a live instance.
-        unsafe { glued(plugin) }.output_packets(midi_2_0, &mut |offset, words| {
+        unsafe { glued(plugin) }.output_packets(output as usize, midi_2_0, &mut |offset, words| {
             (sender.send)(
                 sender.context,
                 u32::try_from(offset).unwrap_or(u32::MAX),
@@ -3228,6 +3231,59 @@ pub(crate) mod tests {
         }
     }
 
+    /// Sends each of the host's events through both of its MIDI outputs, those through the second a channel further up.
+    struct Split;
+
+    impl Processor for Split {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            for event in block.events() {
+                block.send(event);
+                if let Message::ControlChange {
+                    channel,
+                    controller,
+                    value,
+                } = event.message
+                {
+                    let message = Message::ControlChange {
+                        channel: channel + 1,
+                        controller,
+                        value,
+                    };
+                    block.send(Event::new(event.offset, message).with_output(1));
+                }
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// A MIDI effect of two MIDI outputs.
+    struct Splitting;
+
+    impl Plugin for Splitting {
+        const NAME: &'static str = "Splitting";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const BUSES: &'static [Buses] = &[Buses::NONE];
+        const MIDI_INPUT: bool = true;
+        const MIDI_OUTPUT: bool = true;
+        const MIDI_OUTPUTS: &'static [&'static str] = &["Kick", "Snare"];
+        type Processor = Split;
+
+        fn new() -> Self {
+            Splitting
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Split, PluginError> {
+            Ok(Split)
+        }
+    }
+
     /// Plays 1 in every channel from each note's start.
     struct Sounding;
 
@@ -3589,19 +3645,29 @@ pub(crate) mod tests {
         kept.push((offset, bytes.to_vec()));
     }
 
-    /// The events `plugin` sent in its last block.
+    /// The events `plugin` sent in its last block through its first MIDI output.
     ///
     /// # Safety
     ///
     /// `plugin` is a live instance from `plugframe_new`.
     unsafe fn sent(plugin: *const PfPlugin) -> Vec<(u32, Vec<u8>)> {
+        // SAFETY: the caller passes a live instance.
+        unsafe { sent_through(plugin, 0) }
+    }
+
+    /// The events `plugin` sent in its last block through the MIDI output at `output`.
+    ///
+    /// # Safety
+    ///
+    /// `plugin` is a live instance from `plugframe_new`.
+    unsafe fn sent_through(plugin: *const PfPlugin, output: u32) -> Vec<(u32, Vec<u8>)> {
         let mut kept: Vec<(u32, Vec<u8>)> = Vec::new();
         let sender = PfMidiSender {
             context: (&raw mut kept).cast(),
             send: keep,
         };
         // SAFETY: the caller passes a live instance.
-        unsafe { plugframe_output_midi(plugin, sender) };
+        unsafe { plugframe_output_midi(plugin, output, sender) };
         kept
     }
 
@@ -3789,7 +3855,7 @@ pub(crate) mod tests {
                     context: (&raw mut kept).cast(),
                     send: keep_packet,
                 };
-                plugframe_output_packets(plugin, midi_2_0, sender);
+                plugframe_output_packets(plugin, 0, midi_2_0, sender);
                 plugframe_free(plugin);
             }
             assert_eq!(
@@ -3800,6 +3866,85 @@ pub(crate) mod tests {
                     (5, sysex[2..].to_vec())
                 ]
             );
+        }
+    }
+
+    #[test]
+    fn each_midi_output_gives_its_own_events_and_joins_its_own_controllers() {
+        assert_eq!(crate::midi_outputs::<Delayed>(), 0);
+        assert_eq!(crate::midi_outputs::<Echoing>(), 1);
+        assert_eq!(crate::midi_outputs::<Splitting>(), 2);
+        let name = |index| {
+            let mut buffer = [0; 16];
+            // SAFETY: the buffer is writable for the capacity given.
+            let named = unsafe {
+                crate::midi_output_name::<Splitting>(index, buffer.as_mut_ptr(), buffer.len())
+            };
+            // SAFETY: the buffer ends in a nul, as nothing is written past the text's.
+            named.then(|| unsafe { CStr::from_ptr(buffer.as_ptr()) }.to_owned())
+        };
+        assert_eq!(
+            [name(0), name(1), name(2)],
+            [Some(c"Kick".to_owned()), Some(c"Snare".to_owned()), None]
+        );
+        // SAFETY: a null buffer of no bytes is allowed.
+        assert!(!unsafe { crate::midi_output_name::<Echoing>(0, ptr::null_mut(), 0) });
+        // A registered controller chosen and set.
+        let messages = [[0xB0, 101, 0], [0xB0, 100, 1], [0xB0, 6, 64]];
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before; each
+        // message holds its bytes, and each list of packets outlives the call that adds to it.
+        unsafe {
+            let plugin = new::<Splitting>(c"test".as_ptr(), PF_KIND_MIDI_EFFECT);
+            assert!(plugframe_prepare(
+                plugin,
+                48_000.0,
+                PF_LAYOUT_NONE,
+                PF_LAYOUT_NONE,
+                PF_LAYOUT_NONE,
+                64
+            ));
+            for (offset, message) in (0..).zip(messages) {
+                assert!(plugframe_push_midi(
+                    plugin,
+                    offset,
+                    message.as_ptr(),
+                    message.len()
+                ));
+            }
+            plugframe_process(
+                plugin,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                16,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                transport(),
+            );
+            for (output, status) in [(0, 0xB0), (1, 0xB1)] {
+                let expected: Vec<(u32, Vec<u8>)> = (0..)
+                    .zip(messages)
+                    .map(|(offset, [_, controller, value])| {
+                        (offset, vec![status, controller, value])
+                    })
+                    .collect();
+                assert_eq!(sent_through(plugin, output), expected);
+                let mut kept: Vec<(u32, Vec<u32>)> = Vec::new();
+                let sender = PfPacketSender {
+                    context: (&raw mut kept).cast(),
+                    send: keep_packet,
+                };
+                plugframe_output_packets(plugin, output, true, sender);
+                let words: Vec<u32> = kept.iter().map(|(_, words)| words[0]).collect();
+                assert_eq!(words, [0x4020_0001 | output << 16]);
+            }
+            assert_eq!(sent_through(plugin, 2), [], "an output the plugin has not");
+            plugframe_free(plugin);
         }
     }
 

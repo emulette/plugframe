@@ -22,6 +22,8 @@ struct PfImage {
 	bool (*plugframe_requests_transport)();
 	uint32_t (*plugframe_aux_buses)(bool input, uint32_t* layouts, uint32_t capacity);
 	bool (*plugframe_aux_name)(bool input, uint32_t index, char* buffer, size_t capacity);
+	uint32_t (*plugframe_midi_outputs)();
+	bool (*plugframe_midi_output_name)(uint32_t index, char* buffer, size_t capacity);
 	uint32_t (*plugframe_meter_count)();
 	bool (*plugframe_meter)(uint32_t index, PfMeter* shown, char* buffer, size_t capacity);
 	uint32_t (*plugframe_parameter_count)(const PfPlugin* plugin);
@@ -74,7 +76,7 @@ struct PfImage {
 	bool (*plugframe_push_midi)(const PfPlugin* plugin, uint32_t offset, const uint8_t* data, size_t len);
 	uint32_t (*plugframe_start_note)(const PfPlugin* plugin, uint32_t offset, uint32_t channel, double pitch, double velocity);
 	uint32_t (*plugframe_stop_note)(const PfPlugin* plugin, uint32_t offset, uint32_t id);
-	void (*plugframe_output_midi)(const PfPlugin* plugin, PfMidiSender sender);
+	void (*plugframe_output_midi)(const PfPlugin* plugin, uint32_t output, PfMidiSender sender);
 	void (*plugframe_push_packets)(const PfPlugin* plugin, uint32_t offset, const uint32_t* words, size_t count);
 	uint32_t (*plugframe_au_midi_mappings)(const PfPlugin* plugin, PfMidiMapping* mappings, uint32_t capacity);
 	bool (*plugframe_au_change_midi_mappings)(const PfPlugin* plugin, uint32_t how, const PfMidiMapping* mappings, size_t count);
@@ -82,7 +84,7 @@ struct PfImage {
 	bool (*plugframe_au_learned_midi_mapping)(const PfPlugin* plugin, PfMidiMapping* mapping);
 	bool (*plugframe_au_take_learned)(const PfPlugin* plugin);
 	uint32_t (*plugframe_au_take_moved)(const PfPlugin* plugin, uint32_t* indices, uint32_t capacity);
-	void (*plugframe_output_packets)(const PfPlugin* plugin, bool midi_2_0, PfPacketSender sender);
+	void (*plugframe_output_packets)(const PfPlugin* plugin, uint32_t output, bool midi_2_0, PfPacketSender sender);
 	float (*plugframe_gain_reduction_level)(const PfPlugin* plugin);
 	void (*plugframe_meter_levels)(const PfPlugin* plugin, float* levels, uint32_t count);
 	bool (*plugframe_curve)(const PfPlugin* plugin, uint32_t kind, PfCurve* curve);
@@ -158,6 +160,8 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_requests_transport = reinterpret_cast<bool (*)()>(PF_Symbol(image.library, "plugframe_requests_transport"));
 	image.plugframe_aux_buses = reinterpret_cast<uint32_t (*)(bool input, uint32_t* layouts, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_aux_buses"));
 	image.plugframe_aux_name = reinterpret_cast<bool (*)(bool input, uint32_t index, char* buffer, size_t capacity)>(PF_Symbol(image.library, "plugframe_aux_name"));
+	image.plugframe_midi_outputs = reinterpret_cast<uint32_t (*)()>(PF_Symbol(image.library, "plugframe_midi_outputs"));
+	image.plugframe_midi_output_name = reinterpret_cast<bool (*)(uint32_t index, char* buffer, size_t capacity)>(PF_Symbol(image.library, "plugframe_midi_output_name"));
 	image.plugframe_meter_count = reinterpret_cast<uint32_t (*)()>(PF_Symbol(image.library, "plugframe_meter_count"));
 	image.plugframe_meter = reinterpret_cast<bool (*)(uint32_t index, PfMeter* shown, char* buffer, size_t capacity)>(PF_Symbol(image.library, "plugframe_meter"));
 	image.plugframe_parameter_count = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_parameter_count"));
@@ -210,7 +214,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_push_midi = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t offset, const uint8_t* data, size_t len)>(PF_Symbol(image.library, "plugframe_push_midi"));
 	image.plugframe_start_note = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, uint32_t offset, uint32_t channel, double pitch, double velocity)>(PF_Symbol(image.library, "plugframe_start_note"));
 	image.plugframe_stop_note = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, uint32_t offset, uint32_t id)>(PF_Symbol(image.library, "plugframe_stop_note"));
-	image.plugframe_output_midi = reinterpret_cast<void (*)(const PfPlugin* plugin, PfMidiSender sender)>(PF_Symbol(image.library, "plugframe_output_midi"));
+	image.plugframe_output_midi = reinterpret_cast<void (*)(const PfPlugin* plugin, uint32_t output, PfMidiSender sender)>(PF_Symbol(image.library, "plugframe_output_midi"));
 	image.plugframe_push_packets = reinterpret_cast<void (*)(const PfPlugin* plugin, uint32_t offset, const uint32_t* words, size_t count)>(PF_Symbol(image.library, "plugframe_push_packets"));
 	image.plugframe_au_midi_mappings = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, PfMidiMapping* mappings, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_au_midi_mappings"));
 	image.plugframe_au_change_midi_mappings = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t how, const PfMidiMapping* mappings, size_t count)>(PF_Symbol(image.library, "plugframe_au_change_midi_mappings"));
@@ -218,7 +222,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_au_learned_midi_mapping = reinterpret_cast<bool (*)(const PfPlugin* plugin, PfMidiMapping* mapping)>(PF_Symbol(image.library, "plugframe_au_learned_midi_mapping"));
 	image.plugframe_au_take_learned = reinterpret_cast<bool (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_au_take_learned"));
 	image.plugframe_au_take_moved = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, uint32_t* indices, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_au_take_moved"));
-	image.plugframe_output_packets = reinterpret_cast<void (*)(const PfPlugin* plugin, bool midi_2_0, PfPacketSender sender)>(PF_Symbol(image.library, "plugframe_output_packets"));
+	image.plugframe_output_packets = reinterpret_cast<void (*)(const PfPlugin* plugin, uint32_t output, bool midi_2_0, PfPacketSender sender)>(PF_Symbol(image.library, "plugframe_output_packets"));
 	image.plugframe_gain_reduction_level = reinterpret_cast<float (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_gain_reduction_level"));
 	image.plugframe_meter_levels = reinterpret_cast<void (*)(const PfPlugin* plugin, float* levels, uint32_t count)>(PF_Symbol(image.library, "plugframe_meter_levels"));
 	image.plugframe_curve = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t kind, PfCurve* curve)>(PF_Symbol(image.library, "plugframe_curve"));
@@ -312,6 +316,10 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_aux_buses";
 	if (!image.plugframe_aux_name)
 		return "plugframe_aux_name";
+	if (!image.plugframe_midi_outputs)
+		return "plugframe_midi_outputs";
+	if (!image.plugframe_midi_output_name)
+		return "plugframe_midi_output_name";
 	if (!image.plugframe_meter_count)
 		return "plugframe_meter_count";
 	if (!image.plugframe_meter)
@@ -635,6 +643,22 @@ bool plugframe_aux_name(bool input, uint32_t index, char* buffer, size_t capacit
 	return image->plugframe_aux_name(input, index, buffer, capacity);
 }
 
+uint32_t plugframe_midi_outputs()
+{
+	PfImage* const image = PF_CurrentImage();
+	if (!image)
+		return {};
+	return image->plugframe_midi_outputs();
+}
+
+bool plugframe_midi_output_name(uint32_t index, char* buffer, size_t capacity)
+{
+	PfImage* const image = PF_CurrentImage();
+	if (!image)
+		return {};
+	return image->plugframe_midi_output_name(index, buffer, capacity);
+}
+
 uint32_t plugframe_meter_count()
 {
 	PfImage* const image = PF_CurrentImage();
@@ -849,10 +873,10 @@ uint32_t plugframe_stop_note(const PfPlugin* plugin, uint32_t offset, uint32_t i
 	return guard.image->plugframe_stop_note(guard.inner, offset, id);
 }
 
-void plugframe_output_midi(const PfPlugin* plugin, PfMidiSender sender)
+void plugframe_output_midi(const PfPlugin* plugin, uint32_t output, PfMidiSender sender)
 {
 	const PF_Guard guard(plugin);
-	guard.image->plugframe_output_midi(guard.inner, sender);
+	guard.image->plugframe_output_midi(guard.inner, output, sender);
 }
 
 void plugframe_push_packets(const PfPlugin* plugin, uint32_t offset, const uint32_t* words, size_t count)
@@ -897,10 +921,10 @@ uint32_t plugframe_au_take_moved(const PfPlugin* plugin, uint32_t* indices, uint
 	return guard.image->plugframe_au_take_moved(guard.inner, indices, capacity);
 }
 
-void plugframe_output_packets(const PfPlugin* plugin, bool midi_2_0, PfPacketSender sender)
+void plugframe_output_packets(const PfPlugin* plugin, uint32_t output, bool midi_2_0, PfPacketSender sender)
 {
 	const PF_Guard guard(plugin);
-	guard.image->plugframe_output_packets(guard.inner, midi_2_0, sender);
+	guard.image->plugframe_output_packets(guard.inner, output, midi_2_0, sender);
 }
 
 float plugframe_gain_reduction_level(const PfPlugin* plugin)

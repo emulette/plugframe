@@ -11,6 +11,16 @@ pub fn buses<P: Plugin>() -> Vec<Buses> {
     listed::<P>().collect()
 }
 
+/// The names of `P`'s MIDI outputs, one each, in their order: its `MIDI_OUTPUTS`, or where it lists none, plugframe's
+/// name of the only one; none for a plugin that sends no notes and MIDI.
+pub const fn midi_outputs<P: Plugin>() -> &'static [&'static str] {
+    if P::MIDI_OUTPUT && P::MIDI_OUTPUTS.is_empty() {
+        &["MIDI Out"]
+    } else {
+        P::MIDI_OUTPUTS
+    }
+}
+
 /// The id a format takes for what the plugin names `name` rather than numbers: the hash a parameter's numeric id is of
 /// its id, below 2^31.
 pub fn numeric_id(name: &str) -> u32 {

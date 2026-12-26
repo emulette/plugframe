@@ -165,6 +165,40 @@ pub(crate) const fn check_links(links: [&str; 4]) {
     }
 }
 
+/// The most MIDI outputs a plugin lists: as many as a MIDI 2.0 endpoint has groups.
+const MAX_MIDI_OUTPUTS: usize = 16;
+
+/// Checks a plugin's MIDI outputs as it builds: one that names some (`names`) sends notes and MIDI (`midi_output`), and
+/// names at most `MAX_MIDI_OUTPUTS`, each, no two alike.
+pub(crate) const fn check_midi_outputs(midi_output: bool, names: &[&str]) {
+    if !names.is_empty() && !midi_output {
+        panic!(
+            "a plugin lists MIDI outputs (MIDI_OUTPUTS) without sending notes and MIDI: set MIDI_OUTPUT too"
+        );
+    }
+    if names.len() > MAX_MIDI_OUTPUTS {
+        panic!("a plugin lists more than 16 MIDI outputs (MIDI_OUTPUTS): list at most 16");
+    }
+    let mut each = 0;
+    while each < names.len() {
+        if names[each].is_empty() {
+            panic!(
+                "a MIDI output's name is empty (MIDI_OUTPUTS): hosts show the user each output by its name"
+            );
+        }
+        let mut other = 0;
+        while other < each {
+            if preset::same(names[other], names[each]) {
+                panic!(
+                    "two MIDI outputs have one name (MIDI_OUTPUTS): the user could not tell them apart"
+                );
+            }
+            other += 1;
+        }
+        each += 1;
+    }
+}
+
 /// An audio plugin: by default an effect with a main input and output of the same layout, one of those it takes
 /// (`LAYOUTS`), and a key input if it asks for one (`SIDECHAIN`).
 ///
@@ -352,6 +386,13 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     /// Whether the plugin sends notes and MIDI, which its processor gives the host through `Block::send`. Not by
     /// default.
     const MIDI_OUTPUT: bool = false;
+    /// The names of the plugin's MIDI outputs, for one that sends to more than one (`MIDI_OUTPUT`): hosts show each as
+    /// a port of its own under its name, and an event goes to the one its `Event::output` says. Empty, the default, for
+    /// one, which plugframe names; one name alone names the only output. At most 16. A plugin that lists some without
+    /// `MIDI_OUTPUT`, one without a name, two of one name, or more than 16, does not build.
+    ///
+    /// A host tells the outputs apart by their places in the list: a later version of the plugin adds one at its end.
+    const MIDI_OUTPUTS: &'static [&'static str] = &[];
     /// How many voices the plugin plays at most, for a host that shows it, as CLAP's voice info; 0, the default, tells
     /// none. `voices` says how many it plays at most now, where a polyphony setting makes them fewer.
     const VOICES: u32 = 0;
@@ -788,6 +829,37 @@ mod tests {
     #[should_panic(expected = "set MIDI_INPUT too")]
     fn mpe_without_notes_is_refused() {
         check_notes(false, true, 0, false);
+    }
+
+    #[test]
+    fn named_midi_outputs_of_a_plugin_that_sends_midi_pass_the_check() {
+        check_midi_outputs(false, &[]);
+        check_midi_outputs(true, &[]);
+        check_midi_outputs(true, &["Kick", "Snare"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "set MIDI_OUTPUT too")]
+    fn midi_outputs_of_a_plugin_that_sends_none_are_refused() {
+        check_midi_outputs(false, &["Kick"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "more than 16")]
+    fn more_midi_outputs_than_16_are_refused() {
+        check_midi_outputs(true, &["Kick"; MAX_MIDI_OUTPUTS + 1]);
+    }
+
+    #[test]
+    #[should_panic(expected = "name is empty")]
+    fn a_midi_output_without_a_name_is_refused() {
+        check_midi_outputs(true, &["Kick", ""]);
+    }
+
+    #[test]
+    #[should_panic(expected = "have one name")]
+    fn two_midi_outputs_of_one_name_are_refused() {
+        check_midi_outputs(true, &["Kick", "Snare", "Kick"]);
     }
 
     #[test]

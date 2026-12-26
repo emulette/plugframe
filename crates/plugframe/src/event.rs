@@ -29,16 +29,26 @@ pub struct Event<'a> {
     /// controllers, channel pressure and pitch bend, which come as parameter changes, everything in AU and AAX, which
     /// have no such flag, and the note offs plugframe itself ends notes with.
     pub live: bool,
+    /// Which of the plugin's MIDI outputs an event it sends goes to, by its place in `Plugin::MIDI_OUTPUTS`; the first
+    /// unless the plugin says another. 0 for every event a host gives.
+    pub output: u8,
 }
 
 impl<'a> Event<'a> {
-    /// `message` at frame `offset` of the block, not played live.
+    /// `message` at frame `offset` of the block, not played live, for the first of the plugin's MIDI outputs.
     pub const fn new(offset: usize, message: Message<'a>) -> Self {
         Self {
             offset,
             message,
             live: false,
+            output: 0,
         }
+    }
+
+    /// The event for the plugin's MIDI output at `output` in `Plugin::MIDI_OUTPUTS`.
+    pub const fn with_output(mut self, output: u8) -> Self {
+        self.output = output;
+        self
     }
 }
 
@@ -236,6 +246,7 @@ pub(crate) struct Record {
     order: usize,
     message: Stored,
     live: bool,
+    output: u8,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -341,6 +352,7 @@ impl<'a> Events<'a> {
             offset,
             message,
             live: record.live,
+            output: record.output,
         }
     }
 }
@@ -471,6 +483,7 @@ impl EventBuffer {
             order: self.pushed,
             message,
             live: event.live,
+            output: event.output,
         });
         self.pushed += 1;
         true

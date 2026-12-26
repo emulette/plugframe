@@ -302,8 +302,8 @@ pub struct Bypassable<T: Processor> {
     /// The host's events to pass on while bypassed, at their offsets from the next block's start, delayed by the
     /// latency, for a plugin that takes and sends them.
     pending: Option<EventBuffer>,
-    /// The notes the output left playing.
-    notes: Playing,
+    /// The notes each MIDI output left playing; none for a plugin that sends none.
+    notes: Vec<Playing>,
     /// How many of `output`'s events `notes` follows.
     tracked: usize,
     /// Whether the last part processed was bypassed.
@@ -315,7 +315,8 @@ pub struct Bypassable<T: Processor> {
 }
 
 /// Ends in `output`, at a block's first frame, each note of `playing` whose note off is in `waiting`, the events that
-/// were to pass on and now do not. A note with an id that starts and ends in `waiting` never played.
+/// were to pass on, through the first output as `playing` does, and now do not. A note with an id that starts and ends
+/// in `waiting` never played.
 fn end_waiting(waiting: Events<'_>, mut playing: Playing, output: &mut EventBuffer) {
     let mut unplayed = [0u128; CHANNELS];
     for (index, event) in waiting.iter().enumerate() {
@@ -511,7 +512,7 @@ impl<T: Processor> Bypassable<T> {
             events: None,
             output: None,
             pending: None,
-            notes: Playing::NONE,
+            notes: Vec::new(),
             tracked: 0,
             was_bypassed: bypassed,
             release: false,
@@ -583,6 +584,13 @@ impl<T: Processor> Bypassable<T> {
         self.events = input.then(EventBuffer::new);
         self.output = output.then(EventBuffer::new);
         self.pending = (input && output).then(EventBuffer::new);
+        self.with_midi_outputs(usize::from(output))
+    }
+
+    /// The processor sending its events through `count` outputs rather than one (`with_events`), which share the room.
+    /// Allocates; make it before processing starts.
+    pub(crate) fn with_midi_outputs(mut self, count: usize) -> Self {
+        self.notes = vec![Playing::NONE; count];
         self
     }
 
@@ -1093,7 +1101,8 @@ impl<T: Processor> Bypassable<T> {
                     block.discarding_output()
                 } else {
                     block.with_output_at(output, start)
-                };
+                }
+                .with_midi_outputs(self.notes.len());
             }
             starts_over = false;
             self.processor.process(&mut block);
@@ -1170,9 +1179,11 @@ impl<T: Processor> Bypassable<T> {
                 line.fill(0.0);
             }
             self.position = 0;
-            if let (Some(pending), Some(output)) = (&mut self.pending, &mut self.output) {
+            if let (Some(pending), Some(output), Some(&playing)) =
+                (&mut self.pending, &mut self.output, self.notes.first())
+            {
                 // The notes playing whose note off was waiting to pass on end as the block starts.
-                end_waiting(pending.held(), self.notes, output);
+                end_waiting(pending.held(), playing, output);
                 pending.clear();
             }
         }
@@ -1280,10 +1291,13 @@ impl<T: Processor> Bypassable<T> {
             return;
         };
         for event in output.window(self.tracked..output.len(), 0, usize::MAX) {
+            let Some(notes) = self.notes.get_mut(usize::from(event.output)) else {
+                continue;
+            };
             match event.message {
-                Message::NoteOn(note) => self.notes.start(note),
+                Message::NoteOn(note) => notes.start(note),
                 Message::NoteOff(note) => {
-                    self.notes.end(note);
+                    notes.end(note);
                 }
                 _ => {}
             }
@@ -1296,8 +1310,9 @@ impl<T: Processor> Bypassable<T> {
     pub(crate) fn take_over(&mut self, old: &mut Self) {
         self.moves = old.moves;
         old.track_notes();
-        if !old.notes.is_empty() {
-            self.notes = old.notes;
+        if !old.notes.iter().all(Playing::is_empty) {
+            // Of the same plugin, `old` has as many outputs.
+            std::mem::swap(&mut self.notes, &mut old.notes);
             self.release = true;
         }
     }
@@ -1309,18 +1324,21 @@ impl<T: Processor> Bypassable<T> {
         let Some(output) = &mut self.output else {
             return true;
         };
-        for (channel, keys) in self.notes.0.iter_mut().enumerate() {
-            for (key, count) in keys.iter_mut().enumerate() {
-                if *count > 0 {
-                    let note = Note::new(channel as u8, key as u8, 0.0);
-                    if output.push(Event::new(offset, Message::NoteOff(note))) {
-                        *count = 0;
+        for (index, notes) in self.notes.iter_mut().enumerate() {
+            for (channel, keys) in notes.0.iter_mut().enumerate() {
+                for (key, count) in keys.iter_mut().enumerate() {
+                    if *count > 0 {
+                        let note = Note::new(channel as u8, key as u8, 0.0);
+                        let off = Event::new(offset, Message::NoteOff(note));
+                        if output.push(off.with_output(index as u8)) {
+                            *count = 0;
+                        }
                     }
                 }
             }
         }
         self.tracked = output.len();
-        self.notes.is_empty()
+        self.notes.iter().all(Playing::is_empty)
     }
 
     /// Sets the parameters as every change `change_at` holds for the next block says, at once, in the order of their
@@ -2723,6 +2741,77 @@ mod tests {
                 (3, Message::NoteOn(Note::new(0, 62, 1.0))),
             ]
         );
+    }
+
+    /// Sends each note of the host's through the second of its two outputs, and its note ons through the first too.
+    struct Splitter;
+
+    impl Processor for Splitter {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            for event in block.events() {
+                assert!(block.send(event.with_output(1)));
+                if matches!(event.message, Message::NoteOn(_)) {
+                    block.send(event);
+                }
+                assert!(
+                    !block.send(event.with_output(2)),
+                    "an output the plugin has not"
+                );
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn a_note_left_playing_ends_through_the_output_it_went_out_of_and_the_host_s_pass_on_through_the_first()
+     {
+        let parameters = Parameters::new(&LIST);
+        let bypass = parameters.bypass_index();
+        let mut processor = Bypassable::new(Splitter, 0, 0, 0, 8, 48_000.0, false)
+            .with_events(true, true)
+            .with_midi_outputs(2);
+        let sent = |processor: &mut Bypassable<Splitter>, events: &[Event<'_>]| -> Vec<Event<'_>> {
+            play_events(processor, &parameters, 4, events);
+            processor
+                .output_events()
+                .iter()
+                .map(|event| {
+                    match event.message {
+                        Message::NoteOn(note) => Event::new(event.offset, Message::NoteOn(note)),
+                        Message::NoteOff(note) => Event::new(event.offset, Message::NoteOff(note)),
+                        _ => Event::new(event.offset, Message::SysEx(&[])),
+                    }
+                    .with_output(event.output)
+                })
+                .collect()
+        };
+        let events = [note_on(0, 60), note_on(1, 61), note_off(2, 60)];
+        assert_eq!(
+            sent(&mut processor, &events),
+            [
+                note_on(0, 60).with_output(1),
+                note_on(0, 60),
+                note_on(1, 61).with_output(1),
+                note_on(1, 61),
+                note_off(2, 60).with_output(1),
+            ]
+        );
+        let left = [
+            note_off(0, 60),
+            note_off(0, 61),
+            note_off(0, 61).with_output(1),
+        ];
+        let mut new = Bypassable::new(Splitter, 0, 0, 0, 8, 48_000.0, false)
+            .with_events(true, true)
+            .with_midi_outputs(2);
+        new.take_over(&mut processor);
+        assert_eq!(sent(&mut new, &[]), left, "a processor in its place");
+        sent(&mut new, &events);
+        new.reset();
+        assert_eq!(sent(&mut new, &[]), left, "a reset");
+        parameters.set_normalized(bypass, 1.0);
+        assert_eq!(sent(&mut new, &events), events, "bypassed");
     }
 
     #[test]

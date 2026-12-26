@@ -13,14 +13,15 @@
 //! from 2^31 - 2,080 to 2^31 - 1, controller `c` of channel `n`, from 0, `2^31 - 2,080 + 130 n + c` (128 the pressure,
 //! 129 the pitch bend), and such a plugin one of whose own parameters' ids falls among them does not build. A host that
 //! ignores `kIsHidden` lists them with the plugin's own. A plugin that sends notes and MIDI (`Plugin::MIDI_OUTPUT`) has
-//! an event output bus.
+//! an event output bus, or one for each output it names (`Plugin::MIDI_OUTPUTS`), which the host turns on and off for
+//! itself.
 //!
 //! The notes a plugin sends reach the host under ids plugframe gives them, of the range VST3 leaves to plugins, -10,000
 //! to -1,000, which no note of the host's has; `Note::id` stays the plugin's own name of a note. An expression, poly
 //! pressure or a note off the plugin sends with an id is of the note it sent with that id, key and channel; without an
 //! id it is of every note of the key and channel, and the host gets one for each, as it does of the note offs plugframe
-//! itself ends notes with. Where no such note plays, a note off and poly pressure go out without an id, as of the key,
-//! and another expression not at all.
+//! itself ends notes with; either way of the notes it sent through the same output. Where no such note plays, a note
+//! off and poly pressure go out without an id, as of the key, and another expression not at all.
 //!
 //! A controller reaches the plugin only as it changes: one the host sends again at the value it has, as a pedal pressed
 //! again, is no parameter change, and the plugin gets it once. Each starts at 0, the pitch bend at its centre, so a

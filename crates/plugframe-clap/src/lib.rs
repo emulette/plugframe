@@ -2,7 +2,8 @@
 //! the host bypass, its state, latency, tail, render mode, editor, factory presets and, for a plugin that tells them
 //! (`plugframe::Plugin::VOICES`), its voices, how many it plays now and whether it plays overlapping notes. An effect,
 //! an instrument, a MIDI effect and an effect that takes notes are each listed as their kind. clack catches a panic in
-//! any of these at the host's call and returns the call's failure.
+//! any of these at the host's call and returns the call's failure. A plugin that sends notes and MIDI has a note output
+//! port, or one for each MIDI output it names (`plugframe::Plugin::MIDI_OUTPUTS`), whose id is its place among them.
 //!
 //! A plugin that takes notes gets CLAP's note events and MIDI's as plugframe's messages. A choke ends each note it
 //! names with a note off of velocity 0. One that names no key and no note id, as a host's panic or stop does, is then

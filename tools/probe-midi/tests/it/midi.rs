@@ -1,9 +1,9 @@
 //! The MIDI effect probe's transposing, passing on, delay, echo and bypass through each format.
 
 use plugframe::{Param, Parameter, Plugin};
-use plugframe_probe_midi::{DELAY, ECHO, ProbeMidi, TRANSPOSE};
+use plugframe_probe_midi::{DELAY, DRY, DRY_OUTPUT, ECHO, ProbeMidi, TRANSPOSE};
 
-use plugframe_test_host::plughost::{Event, EventData, Events, Layout};
+use plugframe_test_host::plughost::{AudioDirection, Event, EventData, Events, Layout};
 use plugframe_test_host::{BLOCK, Bundle, Format, Play, Plugin as Hosted, eventually};
 
 const BUNDLE: Bundle = Bundle {
@@ -172,6 +172,62 @@ pub fn midi_2_0_passes_on_with_its_finer_values(format: Format) {
         // Well within a step of MIDI 1.0's, 2^25: a message's value has 24 of the 32 bits.
         assert!(value.abs_diff(wanted.2) < 1 << 8, "{value:08X}");
     }
+}
+
+/// The events `played` gave through the plugin's MIDI output at `output`.
+fn through(played: &Events, output: u8) -> Vec<(usize, Vec<u8>)> {
+    let port = usize::from(output);
+    let events: Events = played.iter().filter(|event| event.port == port).collect();
+    heard(&events)
+}
+
+pub fn the_dry_output_sends_what_came_beside_the_main_one(format: Format) {
+    let mut plugin = delayed(format);
+    let names: Vec<String> = plugin
+        .chain
+        .event_ports(0)
+        .expect("plughost loads the plugin")
+        .into_iter()
+        .filter(|port| port.direction == AudioDirection::Output)
+        .map(|port| port.name)
+        .collect();
+    assert_eq!(names, ProbeMidi::MIDI_OUTPUTS);
+    let transpose = parameter(TRANSPOSE);
+    plugin.set(transpose.numeric_id(), transpose.normalized(2.0));
+    let dry = parameter(DRY).numeric_id();
+    let played = events(&[
+        Event::note_on(0, 0, 60, 100),
+        Event::note_on(200, 0, 62, 100),
+        Event::control_change(210, 0, 7, 99),
+        Event::note_off(250, 0, 60, 0),
+        Event::note_off(400, 0, 62, 0),
+        Event::control_change(410, 0, 7, 98),
+    ]);
+    // Dry on from frame 100 to frame 300: the note started in it ends on its output.
+    let automation = [(dry, 100, 1.0), (dry, 300, 0.0)];
+    let output = plugin
+        .play_with(Play::new(LENGTH).events(&played).automation(&automation))
+        .events;
+    assert_eq!(
+        through(&output, 0),
+        [
+            note_on(64, 62, 100),
+            note_on(264, 64, 100),
+            (274, vec![0xB0, 7, 99]),
+            note_off(314, 62),
+            note_off(464, 64),
+            (474, vec![0xB0, 7, 98]),
+        ]
+    );
+    assert_eq!(
+        through(&output, DRY_OUTPUT),
+        [
+            note_on(264, 62, 100),
+            (274, vec![0xB0, 7, 99]),
+            note_off(314, 60),
+            note_off(464, 62),
+        ]
+    );
 }
 
 pub fn what_the_plugin_sends_comes_in_the_order_of_its_offsets(format: Format) {

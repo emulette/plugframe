@@ -43,8 +43,9 @@ pub struct AudioProcessor<'a, P: ClapPlugin> {
     ports: Ports,
     /// The host's notes the processor took that it holds.
     held: notes::Held,
-    /// What writes the processor's MIDI as MIDI 2.0's packets, for a host that takes them.
-    packets: Option<PacketWriter>,
+    /// What writes the MIDI of each of the plugin's MIDI outputs as MIDI 2.0's packets, for a host that takes them;
+    /// none for another.
+    packets: Box<[PacketWriter]>,
 }
 
 impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P>>
@@ -113,7 +114,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         self.active.reset();
         self.held.clear();
         self.shared.reduction.clear();
-        if let Some(packets) = &mut self.packets {
+        for packets in &mut self.packets {
             packets.clear();
         }
     }
@@ -124,7 +125,7 @@ impl<'a, P: ClapPlugin> PluginAudioProcessor<'a, Shared<'a, P>, MainThread<'a, P
         self.active.reset();
         self.held.clear();
         self.shared.reduction.clear();
-        if let Some(packets) = &mut self.packets {
+        for packets in &mut self.packets {
             packets.clear();
         }
     }
@@ -344,7 +345,7 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
         if P::MIDI_OUTPUT {
             notes::send(
                 self.active.output_events(),
-                self.packets.as_mut(),
+                &mut self.packets,
                 events.output,
             );
         }

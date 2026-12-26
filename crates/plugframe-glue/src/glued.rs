@@ -131,16 +131,17 @@ pub(crate) trait Glued {
         buffers: HostBuffers<'_>,
         transport: Transport,
     ) -> Outcome;
-    /// On the audio thread, after `process`: hands `send` each event the block sent that MIDI can say, in order, with
-    /// its offset from the block's first frame and its bytes, a whole system exclusive message as one.
-    fn output_midi(&self, send: &mut dyn FnMut(usize, &[u8]));
+    /// On the audio thread, after `process`: hands `send` each event the block sent through the MIDI output at `output`
+    /// that MIDI can say, in order, with its offset from the block's first frame and its bytes, a whole system
+    /// exclusive message as one.
+    fn output_midi(&self, output: usize, send: &mut dyn FnMut(usize, &[u8]));
     /// On the audio thread, before `process`: gives the block the messages of the Universal MIDI Packet `words` hold,
     /// the ones past its length unread, at `offset` from the block's first frame.
     fn push_packet(&self, offset: usize, words: [u32; 4]);
-    /// On the audio thread, after `process`: hands `send` each event the block sent that MIDI can say, in order, with
-    /// its offset from the block's first frame, in Universal MIDI Packets of MIDI 2.0's messages if `midi_2_0`, and
-    /// else of MIDI 1.0's.
-    fn output_packets(&self, midi_2_0: bool, send: &mut dyn FnMut(usize, [u32; 4]));
+    /// On the audio thread, after `process`: hands `send` each event the block sent through the MIDI output at `output`
+    /// that MIDI can say, in order, with its offset from the block's first frame, in Universal MIDI Packets of MIDI
+    /// 2.0's messages if `midi_2_0`, and else of MIDI 1.0's.
+    fn output_packets(&self, output: usize, midi_2_0: bool, send: &mut dyn FnMut(usize, [u32; 4]));
     /// On the audio thread, after `process`: how far the processor lowered the gain over the block, as a host's
     /// meter takes it, from 0 to 1.
     fn gain_reduction_level(&self) -> f32;
@@ -264,9 +265,9 @@ pub(crate) struct Glue<P: Plugin> {
     /// The last call on the audio thread processed a block, whose events are the ones sent: one that processed none
     /// sent none, though the processor still holds the last block's.
     processed: AtomicBool,
-    /// What reads the host's packets and writes the plugin's, which the audio thread takes without waiting: a reset
-    /// clears it. The reader is a plugin's that takes notes and MIDI.
-    packets: Mutex<(Option<PacketReader>, PacketWriter)>,
+    /// What reads the host's packets and writes those of each of the plugin's MIDI outputs, which the audio thread
+    /// takes without waiting: a reset clears it. The reader is a plugin's that takes notes and MIDI.
+    packets: Mutex<(Option<PacketReader>, Box<[PacketWriter]>)>,
     /// The analysis, once a run asked for it.
     analysis: RefCell<Option<Box<dyn Analysis>>>,
     /// The analysis was told of a preview, and not of its end.
@@ -298,7 +299,10 @@ impl<P: Plugin> Glue<P> {
             processed: AtomicBool::new(false),
             packets: Mutex::new((
                 P::MIDI_INPUT.then(PacketReader::new),
-                PacketWriter::default(),
+                wrapper::midi_outputs::<P>()
+                    .iter()
+                    .map(|_| PacketWriter::default())
+                    .collect(),
             )),
             analysis: RefCell::new(None),
             analysis_previews: AtomicBool::new(false),
@@ -550,11 +554,13 @@ impl<P: Plugin> Glued for Glue<P> {
             slot.reset();
         }
         drop(further);
-        let (reader, writer) = &mut *self.packets.lock().unwrap_or_else(PoisonError::into_inner);
+        let (reader, writers) = &mut *self.packets.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(reader) = reader {
             reader.clear();
         }
-        writer.clear();
+        for writer in writers {
+            writer.clear();
+        }
     }
 
     fn set_offline(&self, offline: bool) {
@@ -741,12 +747,15 @@ impl<P: Plugin> Glued for Glue<P> {
         outcome
     }
 
-    fn output_midi(&self, send: &mut dyn FnMut(usize, &[u8])) {
+    fn output_midi(&self, output: usize, send: &mut dyn FnMut(usize, &[u8])) {
         if !self.processed.load(Ordering::Relaxed) {
             return;
         }
         self.audio.output_events(|events| {
             for event in events {
+                if usize::from(event.output) != output {
+                    continue;
+                }
                 match event.message {
                     Message::SysEx(bytes) => send(event.offset, bytes),
                     message => {
@@ -769,16 +778,21 @@ impl<P: Plugin> Glued for Glue<P> {
         }
     }
 
-    fn output_packets(&self, midi_2_0: bool, send: &mut dyn FnMut(usize, [u32; 4])) {
+    fn output_packets(&self, output: usize, midi_2_0: bool, send: &mut dyn FnMut(usize, [u32; 4])) {
         if !self.processed.load(Ordering::Relaxed) {
             return;
         }
         let Ok(mut packets) = self.packets.try_lock() else {
             return;
         };
-        let (_, writer) = &mut *packets;
+        let Some(writer) = packets.1.get_mut(output) else {
+            return;
+        };
         self.audio.output_events(|events| {
             for event in events {
+                if usize::from(event.output) != output {
+                    continue;
+                }
                 let give = |words| send(event.offset, words);
                 if midi_2_0 {
                     writer.write(&event.message, give);

@@ -491,6 +491,8 @@ pub struct Block<'a, 'b> {
     input: Option<&'a [&'a [f32]]>,
     events: Events<'a>,
     output: Output<'a>,
+    /// How many MIDI outputs `output` stands for.
+    midi_outputs: usize,
     parameters: &'a Parameters,
     /// The instance's parameters, which `show` sets for the host and the editor, where `parameters` holds the values
     /// apart from them.
@@ -527,6 +529,7 @@ impl<'a, 'b> Block<'a, 'b> {
             input: None,
             events: Events::empty(),
             output: Output::None,
+            midi_outputs: 1,
             parameters,
             shared: None,
             modulation: &[],
@@ -611,6 +614,12 @@ impl<'a, 'b> Block<'a, 'b> {
             buffer: output,
             base,
         };
+        self
+    }
+
+    /// The block of a plugin with `count` MIDI outputs.
+    pub(crate) fn with_midi_outputs(mut self, count: usize) -> Self {
+        self.midi_outputs = count;
         self
     }
 
@@ -708,11 +717,16 @@ impl<'a, 'b> Block<'a, 'b> {
     }
 
     /// Sends `event` to the host at its offset from the block's first frame, an offset past the block's last frame
-    /// being the last, for a plugin that sends notes and MIDI (`Plugin::MIDI_OUTPUT`); whether it was sent. False for a
-    /// plugin that sends none, and once the block's room for events (`MAX_BLOCK_EVENTS`, `MAX_BLOCK_SYSEX`) is full,
-    /// which drops the event. While the host bypasses the plugin, what it sends is not heard: it is dropped as though
-    /// sent. Allocates nothing.
+    /// being the last, through the MIDI output it is for (`Event::output`), for a plugin that sends notes and MIDI
+    /// (`Plugin::MIDI_OUTPUT`); whether it was sent. False for a plugin that sends none, for an output it has not, and
+    /// once the block's room for events (`MAX_BLOCK_EVENTS`, `MAX_BLOCK_SYSEX`), which its outputs share, is full,
+    /// which drops the event. The events of one output reach the host in their order; between outputs none is promised.
+    /// While the host bypasses the plugin, what it sends is not heard: it is dropped as though sent, and the events the
+    /// host gives pass on through the first output. Allocates nothing.
     pub fn send(&mut self, event: Event<'_>) -> bool {
+        if usize::from(event.output) >= self.midi_outputs {
+            return false;
+        }
         let last = self.frames().saturating_sub(1);
         match &mut self.output {
             Output::None => false,

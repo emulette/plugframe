@@ -165,15 +165,16 @@ impl Arrangements {
 pub(crate) struct EventBuses {
     /// The input's: off, the processor gets none of the host's events.
     pub(crate) input: AtomicBool,
-    /// The output's: off, the host gets none of the events the processor sends.
-    pub(crate) output: AtomicBool,
+    /// Each output's: off, the host gets none of the events the processor sends through it.
+    pub(crate) outputs: Box<[AtomicBool]>,
 }
 
-impl Default for EventBuses {
-    fn default() -> Self {
+impl EventBuses {
+    /// Those of a plugin with `outputs` MIDI outputs.
+    fn new(outputs: usize) -> Self {
         Self {
             input: AtomicBool::new(true),
-            output: AtomicBool::new(true),
+            outputs: (0..outputs).map(|_| AtomicBool::new(true)).collect(),
         }
     }
 }
@@ -302,7 +303,7 @@ impl<P: Vst3Plugin> Component<P> {
             key: KeyBus::default(),
             aux: AuxBuses::new(P::AUX_INPUTS, P::AUX_OUTPUTS),
             arrangements: Arrangements::default(),
-            event_buses: EventBuses::default(),
+            event_buses: EventBuses::new(wrapper::midi_outputs::<P>().len()),
             apart: AtomicBool::new(false),
             incoming: Mutex::new(Incoming::new(P::MIDI_INPUT, P::NOTE_EXPRESSIONS)),
             outgoing: Mutex::new(Outgoing::new(P::MIDI_OUTPUT, P::NOTE_EXPRESSIONS)),
@@ -773,14 +774,29 @@ impl<P: Vst3Plugin> Component<P> {
         media_type == MediaTypes_::kAudio as MediaType && index == 0 && main
     }
 
-    /// Whether the plugin has an event bus in `dir`: an input one for a plugin that takes notes and MIDI, an output one
-    /// for one that sends them.
-    fn has_event_bus(dir: BusDirection) -> bool {
-        if dir == BusDirections_::kInput as BusDirection {
-            P::MIDI_INPUT
+    /// The names of the plugin's event buses in `dir`: an input one for a plugin that takes notes and MIDI, and an
+    /// output one for each MIDI output of one that sends them.
+    fn event_buses(dir: BusDirection) -> &'static [&'static str] {
+        if dir != BusDirections_::kInput as BusDirection {
+            wrapper::midi_outputs::<P>()
+        } else if P::MIDI_INPUT {
+            &["MIDI In"]
         } else {
-            P::MIDI_OUTPUT
+            &[]
         }
+    }
+
+    /// The place among the plugin's event buses in `dir`, and the name, of the bus `index` of `media_type`, where it is
+    /// one of them.
+    fn event_bus(
+        media_type: MediaType,
+        dir: BusDirection,
+        index: i32,
+    ) -> Option<(usize, &'static str)> {
+        let index = usize::try_from(index)
+            .ok()
+            .filter(|_| media_type == MediaTypes_::kEvent as MediaType)?;
+        Self::event_buses(dir).get(index).map(|&name| (index, name))
     }
 }
 
@@ -865,7 +881,7 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
     unsafe fn getBusCount(&self, media_type: MediaType, dir: BusDirection) -> i32 {
         panics::caught(0, || {
             if media_type == MediaTypes_::kEvent as MediaType {
-                i32::from(Self::has_event_bus(dir))
+                Self::event_buses(dir).len() as i32
             } else if media_type != MediaTypes_::kAudio as MediaType {
                 0
             } else {
@@ -884,12 +900,13 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
         panics::caught(kInternalError, || {
             let input = dir == BusDirections_::kInput as BusDirection;
             let key = self.is_key_bus(media_type, dir, index);
-            let events = media_type == MediaTypes_::kEvent as MediaType
-                && index == 0
-                && Self::has_event_bus(dir);
+            let events = Self::event_bus(media_type, dir, index);
             let layouts = self.shared.instance.prepared().bus;
             let aux = Self::aux_bus(media_type, dir, index);
-            if !(Self::is_main_bus(media_type, dir, index) || key || events || aux.is_some())
+            if !(Self::is_main_bus(media_type, dir, index)
+                || key
+                || events.is_some()
+                || aux.is_some())
                 || bus.is_null()
             {
                 return kInvalidArgument;
@@ -898,10 +915,10 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
             let bus = unsafe { &mut *bus };
             bus.mediaType = media_type;
             bus.direction = dir;
-            if events {
+            if let Some((_, name)) = events {
                 // MIDI's channels.
                 bus.channelCount = 16;
-                strings::copy_utf16(if input { "MIDI In" } else { "MIDI Out" }, &mut bus.name);
+                strings::copy_utf16(name, &mut bus.name);
                 bus.busType = enums::as_i32(BusTypes_::kMain);
                 bus.flags = enums::as_u32(BusInfo_::BusFlags_::kDefaultActive);
                 return kResultOk;
@@ -974,14 +991,11 @@ impl<P: Vst3Plugin> IComponentTrait for Component<P> {
                     &self.aux.outputs
                 };
                 buses[aux].store(state != 0, Ordering::Relaxed);
-            } else if media_type == MediaTypes_::kEvent as MediaType
-                && index == 0
-                && Self::has_event_bus(dir)
-            {
+            } else if let Some((index, _)) = Self::event_bus(media_type, dir, index) {
                 let bus = if dir == BusDirections_::kInput as BusDirection {
                     &self.event_buses.input
                 } else {
-                    &self.event_buses.output
+                    &self.event_buses.outputs[index]
                 };
                 bus.store(state != 0, Ordering::Relaxed);
             }

@@ -24,6 +24,10 @@ const TESTS: &[Test] = &[
         midi::midi_2_0_passes_on_with_its_finer_values,
     ),
     (
+        "the_dry_output_sends_what_came_beside_the_main_one",
+        midi::the_dry_output_sends_what_came_beside_the_main_one,
+    ),
+    (
         "what_the_plugin_sends_comes_in_the_order_of_its_offsets",
         midi::what_the_plugin_sends_comes_in_the_order_of_its_offsets,
     ),

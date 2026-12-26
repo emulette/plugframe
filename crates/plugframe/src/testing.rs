@@ -703,6 +703,7 @@ pub struct BlockBuilder<'a, 'b> {
     input: Option<&'a [&'a [f32]]>,
     events: Events<'a>,
     output: Option<&'a mut EventBuffer>,
+    midi_outputs: &'a [&'a str],
     transport: Transport,
     mode: ProcessMode,
     bypassed: bool,
@@ -724,6 +725,7 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
             input: None,
             events: Events::empty(),
             output: None,
+            midi_outputs: &[],
             transport: Transport::new(),
             mode: ProcessMode::Realtime,
             bypassed: false,
@@ -787,6 +789,13 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
         self
     }
 
+    /// The block of a plugin whose MIDI outputs are `names`, its `Plugin::MIDI_OUTPUTS`: `Block::send` takes an event
+    /// for each of them (`Event::output`), and for the first alone without this.
+    pub fn with_midi_outputs(mut self, names: &'a [&'a str]) -> Self {
+        self.midi_outputs = names;
+        self
+    }
+
     /// The block, with the host's transport `transport`.
     pub fn with_transport(mut self, transport: Transport) -> Self {
         self.transport = transport;
@@ -832,6 +841,7 @@ impl<'a, 'b> BlockBuilder<'a, 'b> {
         .with_aux(self.aux_inputs, self.aux_outputs)
         .with_input(self.input)
         .with_events(self.events)
+        .with_midi_outputs(self.midi_outputs.len().max(1))
         .with_editor_open(self.editor_open);
         let block = match self.frames {
             Some(frames) => block.with_frames(frames),
@@ -1174,8 +1184,23 @@ mod tests {
         assert!(block.transport().playing());
         assert_eq!(block.mode(), ProcessMode::Offline);
         assert!(block.bypassed() && block.starts_over());
-        assert!(block.send(Event::new(2, Message::NoteOff(Note::new(0, 60, 0.0)))));
+        let off = Event::new(2, Message::NoteOff(Note::new(0, 60, 0.0)));
+        assert!(block.send(off));
+        assert!(
+            !block.send(off.with_output(1)),
+            "an output the plugin has not"
+        );
         assert_eq!(output.events().len(), 1);
+        output.clear();
+        let mut block = BlockBuilder::new(&mut channels, &parameters)
+            .with_output(&mut output)
+            .with_midi_outputs(&["Main", "Dry"])
+            .build();
+        assert!(block.send(off.with_output(1)) && !block.send(off.with_output(2)));
+        assert_eq!(
+            output.events().iter().collect::<Vec<_>>(),
+            [off.with_output(1)]
+        );
 
         let mut send = [0.0f32; 4];
         let mut sends = [send.as_mut_slice()];

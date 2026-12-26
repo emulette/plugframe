@@ -137,6 +137,7 @@ impl<P: Plugin> Instance<P> {
         const { curve::check(P::CURVES, P::METERS.len()) };
         const { preset::check(P::PARAMETERS, &Self::IDS, P::PRESETS) };
         const { plugin::check_notes(P::MIDI_INPUT, P::MPE, P::VOICES, P::OVERLAPPING_NOTES) };
+        const { plugin::check_midi_outputs(P::MIDI_OUTPUT, P::MIDI_OUTPUTS) };
         const { note_expressions::check(P::NOTE_EXPRESSIONS, P::PARAMETERS, &Self::IDS) };
         let parameters = Arc::new(Parameters::new(P::PARAMETERS));
         let notifier = HostNotifier::default();
@@ -638,6 +639,9 @@ impl<P: Plugin> Instance<P> {
         if P::MIDI_INPUT || P::MIDI_OUTPUT {
             active = active.with_events(P::MIDI_INPUT, P::MIDI_OUTPUT);
         }
+        if P::MIDI_OUTPUTS.len() > 1 {
+            active = active.with_midi_outputs(P::MIDI_OUTPUTS.len());
+        }
         if !(P::AUX_INPUTS.is_empty() && P::AUX_OUTPUTS.is_empty()) {
             active = active.with_aux(P::AUX_INPUTS, P::AUX_OUTPUTS);
         }
@@ -842,7 +846,7 @@ mod tests {
     use crate::parameter::{Automation, Parameter, Range};
     use crate::plugin::{ProcessMode, Processor, Setup};
     use crate::preset::Preset;
-    use crate::wrapper::{Kind, Processing, Shape, buses};
+    use crate::wrapper::{Kind, Processing, Shape, buses, midi_outputs};
 
     const LOOKAHEAD: [Parameter; 1] =
         [
@@ -2064,6 +2068,12 @@ mod tests {
         const MIDI_OUTPUT: bool = true;
     }
     shaped! {
+        Splitter,
+        const MIDI_INPUT: bool = true;
+        const MIDI_OUTPUT: bool = true;
+        const MIDI_OUTPUTS: &'static [&'static str] = &["Kick", "Snare"];
+    }
+    shaped! {
         Vocoder,
         const MIDI_INPUT: bool = true;
     }
@@ -2109,6 +2119,9 @@ mod tests {
                 midi_output: false,
             }
         );
+        assert_eq!(midi_outputs::<Synth>(), &[] as &[&str]);
+        assert_eq!(midi_outputs::<Arpeggiator>().len(), 1);
+        assert_eq!(midi_outputs::<Splitter>(), ["Kick", "Snare"]);
         assert_eq!(Shape::of::<Synth>().kind(), Kind::Instrument);
         assert_eq!(Shape::of::<Arpeggiator>().kind(), Kind::MidiEffect);
         assert_eq!(

@@ -47,9 +47,10 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
 - What the plugin's buses and MIDI are makes its kind. An effect takes `Plugin::LAYOUTS`, the same in and out, or the
   pairs of `Plugin::BUSES`; an instrument lists `Buses::instrument(layout)`, and a MIDI effect `Buses::NONE`.
   `Plugin::MIDI_INPUT` and `MIDI_OUTPUT` say whether it takes and sends notes and MIDI; an effect that takes them is a
-  MIDI-controlled effect. The manifest's `kind`, which the AU and the AAX plugin are built as, must be the kind these
-  make it, or they do not load. The manifest's `au.kind` makes the AU alone of another: an effect without MIDI of a
-  MIDI-controlled effect, or a generator of an instrument that takes no notes and MIDI.
+  MIDI-controlled effect. `Plugin::MIDI_OUTPUTS` names several outputs, and `Event::with_output` picks one of them for
+  an event sent. The manifest's `kind`, which the AU and the AAX plugin are built as, must be the kind these make it, or
+  they do not load. The manifest's `au.kind` makes the AU alone of another: an effect without MIDI of a MIDI-controlled
+  effect, or a generator of an instrument that takes no notes and MIDI.
 - Name parameters with typed handles: `const GAIN: Param<f64> = Param::new(&PARAMETERS, 0)`. A handle stands for its
   index wherever plugframe takes one, and a type that does not fit the parameter's range fails the build.
 - What a parameter is beside its range is said on it, by `Parameter`'s builders, and checked as the plugin builds. A

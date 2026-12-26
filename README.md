@@ -55,10 +55,10 @@ Each format takes the kinds its own way:
 
 | Format | Instrument | MIDI effect | MIDI-controlled effect | Notes and MIDI |
 |---|---|---|---|---|
-| VST3 | An output bus alone | Event buses, no audio bus | An event input beside the audio | Notes, poly pressure, the note expressions the plugin lists, seven by default and its own, three of which take MPE's bend, CC74 and pressure where a host turns MPE into note expressions, and system exclusive data as VST3's events; controllers, channel pressure and pitch bend through the hidden parameters VST3 maps MIDI to; out, controllers as `LegacyMIDICCOutEvent` |
-| CLAP | An output port alone | Note ports, no audio port | A note input beside the audio | CLAP's note events and MIDI, its note expressions, the voices for a host that shows them |
-| Audio Unit v2 | A music device (`aumu`) | A MIDI processor (`aumi`), its audio output silent | A music effect (`aumf`) | MIDI 2.0 and system exclusive data in event lists at their frames, or MIDI 1.0 at its frames with system exclusive data at the render's start, an instrument's notes from the music device calls at their pitches, and one MIDI output |
-| AAX | An instrument, its input stem its output's and not the plugin's | A MIDI effect, the track's audio passing through | An effect with a MIDI input | MIDI 1.0 on a MIDI input and output of the plugin's own |
+| VST3 | An output bus alone | Event buses, no audio bus | An event input beside the audio | Notes, poly pressure, the note expressions the plugin lists, seven by default and its own, three of which take MPE's bend, CC74 and pressure where a host turns MPE into note expressions, and system exclusive data as VST3's events; controllers, channel pressure and pitch bend through the hidden parameters VST3 maps MIDI to; out, controllers as `LegacyMIDICCOutEvent`, on an event bus for each MIDI output |
+| CLAP | An output port alone | Note ports, no audio port | A note input beside the audio | CLAP's note events and MIDI, its note expressions, the voices for a host that shows them; out, a note port for each MIDI output |
+| Audio Unit v2 | A music device (`aumu`) | A MIDI processor (`aumi`), its audio output silent | A music effect (`aumf`) | MIDI 2.0 and system exclusive data in event lists at their frames, or MIDI 1.0 at its frames with system exclusive data at the render's start, an instrument's notes from the music device calls at their pitches; out, each MIDI output under its name |
+| AAX | An instrument, its input stem its output's and not the plugin's | A MIDI effect, the track's audio passing through | An effect with a MIDI input | MIDI 1.0 on a MIDI input of the plugin's own and a MIDI output node for each of its outputs |
 
 What the formats and hosts leave out:
 

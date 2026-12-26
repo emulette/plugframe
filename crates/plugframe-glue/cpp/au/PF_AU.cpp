@@ -42,9 +42,10 @@
 //   which it says it supports, a note's key its pitch rounded, the rest of the pitch its tuning, and its id its own.
 //   The unit says it takes MIDI 2.0, and a host sends it event lists of that, or of MIDI 1.0's packets, or else MIDI
 //   1.0 through the MIDI event and system exclusive calls. A plugin that sends notes and MIDI has one MIDI output,
-//   "MIDI Out", and gives the host the events each render sent, at their offsets in it: through the event list block
-//   the host set, in the MIDI protocol the host said it takes, or else through the callback the host set, each in
-//   packets of its own of 256 bytes at most.
+//   "MIDI Out", or those it names, and gives the host the events each render sent, one output's after the other's, each
+//   at its offset in the render: through the event list block the host set, in the MIDI protocol the host said it
+//   takes, the output its cable, or else through the callback the host set, each in packets of its own of 256 bytes at
+//   most.
 // - A unit that takes notes and MIDI has the host map messages to its parameters, one a parameter, or have it learn
 //   the next message, through the parameter MIDI mapping properties: a message mapped sets the parameter at its offset,
 //   as the host's automation does, and reaches the plugin too, and the host hears of the parameter from the main
@@ -490,7 +491,8 @@ public:
 		// The host fails to open the unit, rather than stopping, when the plugin panicked as it was made, or is another
 		// kind of plugin than the bundle.
 		ausdk::ThrowExceptionIf(mPlugin == nullptr, kAudioUnitErr_FailedInitialization);
-		mSendsMIDI = (plugframe_shape() & PF_SHAPE_MIDI_OUTPUT) != 0;
+		mMIDIOutputCount = plugframe_midi_outputs();
+		mSendsMIDI = mMIDIOutputCount > 0;
 		mTakesMIDI = cPF_UnitTakesMIDI && (plugframe_shape() & PF_SHAPE_MIDI_INPUT) != 0;
 		mKeyLayouts = { PF_LAYOUT_MONO, PF_LAYOUT_STEREO };
 		for (const PF_Pair& pair : mPairs)
@@ -1227,11 +1229,19 @@ public:
 					if (!mSendsMIDI)
 						return kAudioUnitErr_InvalidProperty;
 					// The host releases the names.
-					CFStringRef name = CFSTR("MIDI Out");
-					CFArrayRef const names =
-						CFArrayCreate(nullptr, reinterpret_cast<const void**>(&name), 1, &kCFTypeArrayCallBacks);
+					CFMutableArrayRef const names = CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks);
 					if (!names)
 						return kAudio_MemFullError;
+					for (UInt32 index = 0; index < mMIDIOutputCount; index++)
+					{
+						std::array<char, 256> text{};
+						CFStringRef name = nullptr;
+						if (plugframe_midi_output_name(index, text.data(), text.size()))
+							name = CFStringCreateWithCString(nullptr, text.data(), kCFStringEncodingUTF8);
+						CFArrayAppendValue(names, name ? name : CFSTR("MIDI Out"));
+						if (name)
+							CFRelease(name);
+					}
 					std::memcpy(outData, &names, sizeof(names));
 					return noErr;
 				}
@@ -1891,36 +1901,42 @@ protected:
 		packet.timeStamp = offset;
 		const PF_MIDIListOutput* const output = mMIDIListOutput.load(std::memory_order_acquire);
 		if (output && output->block)
-			output->block(static_cast<AUEventSampleTime>(mTimeStamp.mSampleTime), 0, &mEventList);
+			output->block(static_cast<AUEventSampleTime>(mTimeStamp.mSampleTime), static_cast<uint8_t>(mGivenOutput),
+			              &mEventList);
 		packet.wordCount = 0;
 	}
 
-	/// Gives the host the MIDI events the block sent, through the event list block it set, or else the callback, if any;
-	/// on the render thread.
+	/// Gives the host the MIDI events the block sent, one output's after the other's, through the event list block it
+	/// set, or else the callback, if any; on the render thread.
 	void SendMIDI() AUSDK_RTSAFE
 	{
 		const PF_MIDIListOutput* const lists = mMIDIListOutput.load(std::memory_order_acquire);
-		if (lists && lists->block)
-		{
-			plugframe_output_packets(mPlugin, mHostProtocol == kMIDIProtocol_2_0, PfPacketSender{ this, &PF_Unit::SendPacket });
-			return;
-		}
 		const PF_MIDIOutput* const output = mMIDIOutput.load(std::memory_order_acquire);
-		if (!output || !output->callback)
-			return;
-		auto* const list = reinterpret_cast<MIDIPacketList*>(mPackets.data());
-		mPacket = MIDIPacketListInit(list);
-		plugframe_output_midi(mPlugin, PfMidiSender{ this, &PF_Unit::SendEvent });
-		if (list->numPackets > 0)
-			GiveMIDI(*list);
+		for (mGivenOutput = 0; mGivenOutput < mMIDIOutputCount; mGivenOutput++)
+		{
+			if (lists && lists->block)
+			{
+				plugframe_output_packets(mPlugin, mGivenOutput, mHostProtocol == kMIDIProtocol_2_0,
+				                         PfPacketSender{ this, &PF_Unit::SendPacket });
+				continue;
+			}
+			if (!output || !output->callback)
+				return;
+			auto* const list = reinterpret_cast<MIDIPacketList*>(mPackets.data());
+			mPacket = MIDIPacketListInit(list);
+			plugframe_output_midi(mPlugin, mGivenOutput, PfMidiSender{ this, &PF_Unit::SendEvent });
+			if (list->numPackets > 0)
+				GiveMIDI(*list);
+		}
 	}
 
-	/// Calls the host's MIDI output callback with list, the time stamp the render's, each packet's the frame it comes at.
+	/// Calls the host's MIDI output callback with list, of the output being given, the time stamp the render's, each
+	/// packet's the frame it comes at.
 	void GiveMIDI(const MIDIPacketList& list) AUSDK_RTSAFE
 	{
 		const PF_MIDIOutput* const output = mMIDIOutput.load(std::memory_order_acquire);
 		if (output && output->callback)
-			output->callback(output->userData, &mTimeStamp, 0, &list);
+			output->callback(output->userData, &mTimeStamp, mGivenOutput, &list);
 	}
 
 	PfPlugin* const mPlugin;
@@ -2712,8 +2728,11 @@ private:
 	std::atomic<bool> mBypassed{ false };
 	/// The host is Logic Pro.
 	std::atomic<bool> mInLogic{ false };
-	/// The plugin sends notes and MIDI: the unit has a MIDI output.
+	/// How many MIDI outputs the unit has, and whether it has any: the plugin sends notes and MIDI.
+	UInt32 mMIDIOutputCount{ 0 };
 	bool mSendsMIDI{ false };
+	/// The output whose events the render is giving the host.
+	UInt32 mGivenOutput{ 0 };
 	/// The unit takes notes and MIDI, which its plugin gets.
 	bool mTakesMIDI{ false };
 	/// How long `HasEditor` waits for the main thread: far past the answer in Logic Pro's hosting process, which takes

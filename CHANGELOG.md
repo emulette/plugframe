@@ -75,6 +75,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - cargo-plugframe: `validate-aax` runs a program of yours, named by `--aax-validator` or `AAX_VALIDATOR`, on the AAX bundle, and fails where it does.
 - AU: `[package.metadata.plugframe.au] icon` gives a plugin's Audio Unit an icon, an .icns file, for the hosts that show one.
 - AU: `Track::instance_name` gives the name a host gives the instance, by which the user tells several of the plugin apart.
+- A plugin that sends notes and MIDI may have up to 16 MIDI outputs, which `Plugin::MIDI_OUTPUTS` names and hosts show each as a port of its own; `Event::output` says which one an event goes to, and `BlockBuilder::with_midi_outputs` gives a test's block several.
 
 ### Changed
 

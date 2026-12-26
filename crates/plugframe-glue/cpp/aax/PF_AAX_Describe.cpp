@@ -3,26 +3,27 @@
 // without one, its input given to the plugin as none, and a MIDI effect, which passes its audio through, has a version
 // for each layout the manifest names. An effect has a version too for each pair the manifest names, of one layout's
 // stem in and another's out, as a mono track's insert that makes it stereo: an insert only, in no multi-mono, whose
-// stems Pro Tools gives a track of the input's layout. Each version processes in the data model (the
-// SDK's monolithic parameters) with the transport, and is left to Pro Tools' Dynamic Plug-In Processing as any effect
-// is. A plugin that takes notes and MIDI takes them on a MIDI input of its own, and one that sends them sends them on a
-// MIDI output; neither runs in multi-mono, whose instances Pro Tools need not connect to one port, except an effect that
-// takes them, sends none and has `multi-mono = true` in its manifest, and nor does a plugin whose manifest has
-// `multi-mono = false`. For a plugin with a
-// processing AudioSuite plugin, each version runs offline as AudioSuite too, with the same processing, through the host
-// processor, which renders each clip aligned and on for its tail. A plugin with an analysis has an analysis AudioSuite
-// plugin in its place, an effect of its own, which hands the clips selected to it through the host processor and
-// renders them through the processing. Each window is the plugin's editor; a plugin without one has none, and asks Pro
-// Tools for its own view of the parameters. A plugin that shows its gain reduction has
-// Pro Tools' gain reduction meter, in its mixer and inserts. A plugin with a key input has Pro Tools' side-chain input,
-// a mono key, on the track and in AudioSuite. Each mono or stereo auxiliary output of the plugin is an auxiliary output
-// stem of each version, which the user routes to a track; a plugin with one does not run in multi-mono, whose instances
-// would each have it. Pro Tools has no auxiliary inputs.
+// stems Pro Tools gives a track of the input's layout. Each version processes in the data model (the SDK's monolithic
+// parameters) with the transport, and is left to Pro Tools' Dynamic Plug-In Processing as any effect is. A plugin that
+// takes notes and MIDI takes them on a MIDI input of its own, and one that sends them sends them on a MIDI output, or
+// on one for each it names, listed as the plugin's name and the output's; neither runs in multi-mono, whose instances
+// Pro Tools need not connect to one port, except an effect that takes them, sends none and has `multi-mono = true` in
+// its manifest, and nor does a plugin whose manifest has `multi-mono = false`. For a plugin with a processing
+// AudioSuite plugin, each version runs offline as AudioSuite too, with the same processing, through the host processor,
+// which renders each clip aligned and on for its tail. A plugin with an analysis has an analysis AudioSuite plugin in
+// its place, an effect of its own, which hands the clips selected to it through the host processor and renders them
+// through the processing. Each window is the plugin's editor; a plugin without one has none, and asks Pro Tools for its
+// own view of the parameters. A plugin that shows its gain reduction has Pro Tools' gain reduction meter, in its mixer
+// and inserts. A plugin with a key input has Pro Tools' side-chain input, a mono key, on the track and in AudioSuite.
+// Each mono or stereo auxiliary output of the plugin is an auxiliary output stem of each version, which the user routes
+// to a track; a plugin with one does not run in multi-mono, whose instances would each have it. Pro Tools has no
+// auxiliary inputs.
 
 #include <algorithm>
 #include <array>
 #include <iterator>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "AAX_Exception.h"
@@ -115,7 +116,8 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, const Asked& a
 {
 	const uint32_t shape = plugframe_shape();
 	const bool takesMIDI = (shape & PF_SHAPE_MIDI_INPUT) != 0;
-	const bool sendsMIDI = (shape & PF_SHAPE_MIDI_OUTPUT) != 0;
+	const uint32_t midiOutputs = std::min(plugframe_midi_outputs(), PF_MAX_MIDI_OUTPUTS);
+	const bool sendsMIDI = midiOutputs > 0;
 	AAX_CheckedResult err;
 	AAX_IComponentDescriptor* const component = ioDescriptor->NewComponentDescriptor();
 	if (!component)
@@ -175,9 +177,17 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, const Asked& a
 	else if (sendsMIDI)
 		err = component->AddPrivateData(AAX_FIELD_INDEX(PF_SRenderInfo, mSideChainP), sizeof(float),
 		                                AAX_ePrivateDataOptions_DefaultOptions);
-	if (sendsMIDI)
-		err = component->AddMIDINode(AAX_FIELD_INDEX(PF_SRenderInfo, mMIDIOutput), AAX_eMIDINodeType_LocalOutput,
-		                             cPF_Name, 0xffff);
+	for (uint32_t index = 0; index < midiOutputs; index++)
+	{
+		// Pro Tools lists every plugin's outputs together: each is named after the plugin.
+		std::string node = cPF_Name;
+		std::array<char, 256> name{};
+		if (plugframe_midi_output_name(index, name.data(), name.size()))
+			node.append(" ").append(name.data());
+		const AAX_CFieldIndex field =
+			index + static_cast<AAX_CFieldIndex>(offsetof(PF_SRenderInfo, mMIDIOutputs) / sizeof(void*));
+		err = component->AddMIDINode(field, AAX_eMIDINodeType_LocalOutput, node.c_str(), 0xffff);
+	}
 
 	AAX_IPropertyMap* const properties = component->NewPropertyMap();
 	if (!properties)

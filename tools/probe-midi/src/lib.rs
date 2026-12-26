@@ -3,7 +3,8 @@
 //! message on as it came: controllers, channel pressure, pitch bend, program changes and system exclusive data. Its
 //! Delay sends everything later by 64 or 256 samples, which is its latency, and tells the host so as it changes. Its
 //! Echo plays each note again an octave up, `ECHO_FRAMES` later, at half its velocity. A note ends at the key its start
-//! was transposed to, whatever Transpose is by then.
+//! was transposed to, whatever Transpose is by then. While its Dry is on, a second MIDI output sends what the probe
+//! takes as it came, as late as the rest.
 
 use std::mem;
 
@@ -21,7 +22,7 @@ pub const ECHO_FRAMES: usize = 32;
 /// How far up Echo plays a note again, in semitones.
 pub const ECHO_INTERVAL: u8 = 12;
 
-const PARAMETERS: [Parameter; 3] = [
+const PARAMETERS: [Parameter; 4] = [
     Parameter::new(
         "transpose",
         "Transpose",
@@ -32,6 +33,7 @@ const PARAMETERS: [Parameter; 3] = [
     Parameter::new("delay", "Delay", Range::Choice(&["Off", "64", "256"]), 0.0)
         .with_automation(Automation::ChangesLatency),
     Parameter::new("echo", "Echo", Range::Toggle, 0.0),
+    Parameter::new("dry", "Dry", Range::Toggle, 0.0),
 ];
 /// How far the notes are transposed, in semitones.
 pub const TRANSPOSE: Param<i32> = Param::new(&PARAMETERS, 0);
@@ -39,8 +41,13 @@ pub const TRANSPOSE: Param<i32> = Param::new(&PARAMETERS, 0);
 pub const DELAY: Param<usize> = Param::new(&PARAMETERS, 1);
 /// While on, each note plays again `ECHO_FRAMES` later.
 pub const ECHO: Param<bool> = Param::new(&PARAMETERS, 2);
+/// While on, `DRY_OUTPUT` sends what the probe takes as it came.
+pub const DRY: Param<bool> = Param::new(&PARAMETERS, 3);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
+
+/// The MIDI output Dry sends through, by its place in the probe's `MIDI_OUTPUTS`.
+pub const DRY_OUTPUT: u8 = 1;
 
 pub struct ProbeMidi;
 
@@ -52,6 +59,7 @@ impl Plugin for ProbeMidi {
     const BUSES: &'static [Buses] = &[Buses::NONE];
     const MIDI_INPUT: bool = true;
     const MIDI_OUTPUT: bool = true;
+    const MIDI_OUTPUTS: &'static [&'static str] = &["Main", "Dry"];
 
     type Processor = MidiProcessor;
 
@@ -67,6 +75,7 @@ impl Plugin for ProbeMidi {
         Ok(MidiProcessor {
             delay: self.latency(setup, parameters) as usize,
             started: [[None; 128]; 16],
+            dry: [[false; 128]; 16],
             pending: EventBuffer::new(),
             kept: EventBuffer::new(),
             now: 0,
@@ -103,6 +112,8 @@ pub struct MidiProcessor {
     delay: usize,
     /// The note each channel's key started, as Transpose and Echo took it, while it plays.
     started: [[Option<Started>; 128]; 16],
+    /// Whether each channel's key plays on the dry output.
+    dry: [[bool; 128]; 16],
     /// What is sent in a later block, at its frame counted from the processor's first.
     pending: EventBuffer,
     /// Room the pending events not yet due move to.
@@ -146,14 +157,35 @@ impl MidiProcessor {
     }
 }
 
+impl MidiProcessor {
+    /// Sends the host's `event` as it came, the latency later, on the dry output, if Dry is `on`; a note that started
+    /// there ends there whatever Dry is by then.
+    fn send_dry(&mut self, block: &mut Block<'_, '_>, mut event: Event<'_>, on: bool) {
+        let mut sends = on;
+        if let Message::NoteOn(note) | Message::NoteOff(note) = event.message {
+            let plays = &mut self.dry[usize::from(note.channel & 0x0F)][usize::from(note.key)];
+            let starts = matches!(event.message, Message::NoteOn(_));
+            sends |= !starts && *plays;
+            *plays = starts && on;
+        }
+        if sends {
+            event.offset += self.delay;
+            event.output = DRY_OUTPUT;
+            self.send(block, event);
+        }
+    }
+}
+
 impl Processor for MidiProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
         let frames = block.frames();
         self.send_due(block, frames);
         let transpose = block.value(TRANSPOSE);
         let echo = block.value(ECHO);
+        let dry = block.value(DRY);
         let delay = self.delay;
         for event in block.events() {
+            self.send_dry(block, event, dry);
             // `message`, `later` than the event it is of comes out, as live as it.
             let out = |later: usize, message| {
                 let mut sent = event;
@@ -236,6 +268,7 @@ impl Processor for MidiProcessor {
     /// Forgets the notes it transposed and what it was to send later.
     fn reset(&mut self) {
         self.started = [[None; 128]; 16];
+        self.dry = [[false; 128]; 16];
         self.pending.clear();
         self.kept.clear();
         self.now = 0;

@@ -325,9 +325,9 @@ fn spawn(bundles: &[&Bundle], format: Format, state: Option<PluginState>) -> Cha
 /// The configuration of `chain` through each slot's main buses, its main input of `input` and each slot's main output
 /// of the layout in `outputs`, `Layout::None` for none, as `Chain::main_bus_config` makes it: the chain's events reach
 /// the first slot's first event input and each slot's first event output the next slot's first event input. The events
-/// of every slot but the last reach the test too. With `key`, the first slot's key input is turned on with its
-/// layout, fed by the chain's input after the main one, as a host turns it on when the user picks a key. The first
-/// slot's auxiliary buses `aux` names are turned on after it.
+/// of every slot but the last, and of each of the last's event outputs, reach the test too. With `key`, the first
+/// slot's key input is turned on with its layout, fed by the chain's input after the main one, as a host turns it on
+/// when the user picks a key. The first slot's auxiliary buses `aux` names are turned on after it.
 fn configured(
     chain: &mut Chain,
     format: Format,
@@ -342,6 +342,14 @@ fn configured(
     if outputs.len() > 1 {
         config = config.with_event_output_slots((0..outputs.len() - 1).collect());
     }
+    let last = outputs.len() - 1;
+    config.slots[last].events.outputs = chain
+        .event_ports(last)
+        .expect("plughost loads the plugin")
+        .into_iter()
+        .filter(|port| port.direction == AudioDirection::Output)
+        .map(|port| port.id)
+        .collect();
     if let Some(key) = key {
         // A plugin's key is an auxiliary input, but an AU instrument has no main input: its key comes in on its only
         // input element, element 0, which plughost reports as the main input, as an effect's element 0 is. An AU host
@@ -504,7 +512,7 @@ impl<'a> Play<'a> {
 pub struct Played {
     /// A channel for each of the main output's, then for each of the auxiliary output's, as long as the play.
     pub channels: Vec<Vec<f32>>,
-    /// What the chain's last slot sent through its first event output.
+    /// What the chain's last slot sent through each of its event outputs, by their index (`Event::port`).
     pub events: Events,
 }
 
@@ -549,7 +557,7 @@ impl Plugin {
 
     /// A new instance of `bundle` in `format` whose main input is of `input` and main output of `output`, either
     /// `Layout::None` for none: an instrument's input, a MIDI effect's input and output. The chain's notes and MIDI
-    /// reach its first event input, and what its first event output sends is the play's (`Played::events`).
+    /// reach its first event input, and what its event outputs send is the play's (`Played::events`).
     ///
     /// # Panics
     ///

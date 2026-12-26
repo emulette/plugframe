@@ -374,7 +374,7 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	, mMeters(std::min(plugframe_meter_count(), PF_MAX_METERS))
 	, mSidechain(plugframe_sidechain())
 	, mTakesMIDI((plugframe_shape() & PF_SHAPE_MIDI_INPUT) != 0)
-	, mSendsMIDI((plugframe_shape() & PF_SHAPE_MIDI_OUTPUT) != 0)
+	, mMIDIOutputs(std::min(plugframe_midi_outputs(), PF_MAX_MIDI_OUTPUTS))
 {
 	plugframe_glue_abi_21();
 	// A plugin that panicked as it was made, or that is another kind than the bundle, fails in EffectInit, which the
@@ -1014,11 +1014,11 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 	plugframe_process(mPlugin, inputChannels > 0 ? inputs.data() : nullptr, inputChannels,
 	                  outputChannels > 0 ? outputs.data() : nullptr, outputChannels, frames, key, key ? 1 : 0,
 	                  nullptr, 0, auxOutputs.data(), mAuxOutputs, transport);
-	if (mSendsMIDI)
+	for (uint32_t index = 0; index < mMIDIOutputs; index++)
 	{
-		AAX_IMIDINode* const node = reinterpret_cast<PF_SRenderInfo*>(ioRenderInfo)->mMIDIOutput;
+		AAX_IMIDINode* const node = reinterpret_cast<PF_SRenderInfo*>(ioRenderInfo)->mMIDIOutputs[index];
 		if (node)
-			plugframe_output_midi(mPlugin, PfMidiSender{ node, &PF_AAX_Parameters::PostMIDI });
+			plugframe_output_midi(mPlugin, index, PfMidiSender{ node, &PF_AAX_Parameters::PostMIDI });
 	}
 	// The gain reduction meter takes one value a buffer. The taps are one array, which the field points to.
 	if (mGainReductionMeter)

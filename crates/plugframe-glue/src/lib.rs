@@ -225,6 +225,31 @@ pub unsafe fn describe_presets<P: plugframe::Plugin>(
     });
 }
 
+/// How many MIDI outputs `P` has, for `export!`.
+#[doc(hidden)]
+pub fn midi_outputs<P: plugframe::Plugin>() -> u32 {
+    plugframe::wrapper::midi_outputs::<P>().len() as u32
+}
+
+/// Writes the name `P` gives its MIDI output at `index` into `buffer`, `capacity` bytes, nul-terminated, and gives
+/// whether it names one and it fit, for `export!`.
+///
+/// # Safety
+///
+/// `buffer` is null or holds `capacity` writable bytes.
+#[doc(hidden)]
+pub unsafe fn midi_output_name<P: plugframe::Plugin>(
+    index: u32,
+    buffer: *mut std::ffi::c_char,
+    capacity: usize,
+) -> bool {
+    let Some(name) = P::MIDI_OUTPUTS.get(index as usize) else {
+        return false;
+    };
+    // SAFETY: the caller passes `capacity` writable bytes or null.
+    unsafe { abi::write_text(name, buffer, capacity) }
+}
+
 /// `P`'s buses and MIDI as `PF_SHAPE_*` bits: whether it has a main input, an audio output, takes notes and MIDI,
 /// sends them, and reads MPE, for `export!`.
 #[doc(hidden)]
@@ -235,10 +260,11 @@ pub fn shape<P: plugframe::Plugin>() -> u32 {
 /// Exports `$plugin` from the crate's static library for the C++ glue: `plugframe_new`, which makes an instance, and
 /// `plugframe_gain_reduction_meter`, `plugframe_meter_count`, `plugframe_meter`, `plugframe_sidechain`,
 /// `plugframe_processor_per_channel`, `plugframe_requests_transport`, `plugframe_layouts`, `plugframe_buses`,
-/// `plugframe_shape`, `plugframe_aux_buses` and `plugframe_aux_name`, which say what the plugin shows the host and
-/// takes before there is one; and `plugframe_describe_presets`, for `cargo plugframe presets`. Where `cargo plugframe
-/// bundle` builds the crate's VST3 and CLAP bundles, it exports nothing, as the glue exports none of its C ABI: the
-/// bundles export their formats' entry points alone.
+/// `plugframe_shape`, `plugframe_aux_buses`, `plugframe_aux_name`, `plugframe_midi_outputs` and
+/// `plugframe_midi_output_name`, which say what the plugin shows the host and takes before there is one; and
+/// `plugframe_describe_presets`, for `cargo plugframe presets`. Where `cargo plugframe bundle` builds the crate's VST3
+/// and CLAP bundles, it exports nothing, as the glue exports none of its C ABI: the bundles export their formats' entry
+/// points alone.
 #[macro_export]
 macro_rules! export {
     ($plugin:ty) => {
@@ -375,6 +401,29 @@ macro_rules! __export_glue {
         ) {
             // SAFETY: the caller passes a sink that takes its context.
             unsafe { $crate::describe_presets::<$plugin>(sink, context) }
+        }
+
+        /// How many MIDI outputs the plugin has, 0 for one that sends no notes and MIDI, as the AU's and the AAX
+        /// plugin's are described.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn plugframe_midi_outputs() -> u32 {
+            $crate::midi_outputs::<$plugin>()
+        }
+
+        /// Writes the name the plugin gives its MIDI output at `index` into `buffer`, `capacity` bytes, nul-terminated,
+        /// and gives whether it names one and it fit.
+        ///
+        /// # Safety
+        ///
+        /// `buffer` is null or holds `capacity` writable bytes.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn plugframe_midi_output_name(
+            index: u32,
+            buffer: *mut ::std::ffi::c_char,
+            capacity: usize,
+        ) -> bool {
+            // SAFETY: the caller passes `capacity` writable bytes or null.
+            unsafe { $crate::midi_output_name::<$plugin>(index, buffer, capacity) }
         }
 
         /// How many meters the plugin shows the host besides the gain reduction's, as the AAX plugin is described.

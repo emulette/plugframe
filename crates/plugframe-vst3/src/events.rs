@@ -12,11 +12,12 @@
 //! whether the plugin gave them one or not: a plugin's own id could be the host's of another note. What the plugin
 //! sends of a note goes out under the same: with an id, of the note it sent under that id, key and channel, and without
 //! one of every note of the key and channel, an event for each. So the notes plugframe ends for the plugin, as after a
-//! reset, end under the ids they started under.
+//! reset, end under the ids they started under. Each of the plugin's MIDI outputs is an event bus: their notes have ids
+//! of one range, and what the plugin sends through one is of its notes alone.
 
 use std::ops::RangeInclusive;
 use std::slice;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use plugframe::wrapper::to_midi;
 use plugframe::{
@@ -398,6 +399,8 @@ struct Sent {
     id: Option<u32>,
     channel: u8,
     key: u8,
+    /// The MIDI output it went out through.
+    output: u8,
 }
 
 /// The notes the plugin sent that have not ended, each under an id of its own of VST3's range for plugins.
@@ -427,12 +430,26 @@ impl Outgoing {
         self.notes.clear();
     }
 
-    /// Gives `list` the events the processor sent, at their frames: system exclusive data points into `events`, whose
-    /// bytes the host reads before the next process call. An event VST3 cannot say is dropped: an expression other than
-    /// pressure that the plugin does not list or that is of no note playing, and one out of MIDI's range. Allocates
-    /// nothing.
-    pub(crate) fn send(&mut self, events: Events<'_>, list: ComRef<'_, IEventList>) {
+    /// Forgets the notes playing of the MIDI output `output`, as `restart` does those of each. Allocates nothing.
+    pub(crate) fn forget(&mut self, output: u8) {
+        self.notes.retain(|sent| sent.output != output);
+    }
+
+    /// Gives `list` the events the processor sent through the MIDI outputs that are `on`, by their index, at their
+    /// frames: system exclusive data points into `events`, whose bytes the host reads before the next process call. An
+    /// event VST3 cannot say is dropped: an expression other than pressure that the plugin does not list or that is of
+    /// no note playing, and one out of MIDI's range. Allocates nothing.
+    pub(crate) fn send(
+        &mut self,
+        events: Events<'_>,
+        on: &[AtomicBool],
+        list: ComRef<'_, IEventList>,
+    ) {
         for event in events {
+            let on = on.get(usize::from(event.output));
+            if !on.is_some_and(|on| on.load(Ordering::Relaxed)) {
+                continue;
+            }
             self.each(event, |mut event| {
                 // SAFETY: the host's event list is valid for the process call, and copies the event it is given.
                 unsafe { list.addEvent(&mut event) };
@@ -455,12 +472,13 @@ impl Outgoing {
         match event.message {
             Message::NoteOn(note) => {
                 if channel_pitch(note.channel, note.key).is_some() {
-                    say(self.start(note));
+                    say(self.start(note, event.output));
                 }
                 return;
             }
             Message::NoteOff(note) => self.notes.retain(|sent| {
-                let ends = sent.is_named(note.id, note.channel, note.key);
+                let ends =
+                    sent.output == event.output && sent.is_named(note.id, note.channel, note.key);
                 if ends {
                     say(sent.number);
                 }
@@ -473,7 +491,9 @@ impl Outgoing {
                     return;
                 }
                 for sent in &self.notes {
-                    if sent.is_named(change.id, change.channel, change.key) {
+                    if sent.output == event.output
+                        && sent.is_named(change.id, change.channel, change.key)
+                    {
                         say(sent.number);
                     }
                 }
@@ -488,8 +508,8 @@ impl Outgoing {
         }
     }
 
-    /// Keeps `note`, which starts; the id it goes out under.
-    fn start(&mut self, note: Note) -> i32 {
+    /// Keeps `note`, which starts at the MIDI output `output`; the id it goes out under.
+    fn start(&mut self, note: Note, output: u8) -> i32 {
         if self.notes.len() >= KEPT_NOTES {
             self.notes.remove(0);
         }
@@ -511,6 +531,7 @@ impl Outgoing {
             id: note.id,
             channel: note.channel,
             key: note.key,
+            output,
         });
         number
     }
@@ -592,7 +613,7 @@ impl Outgoing {
             ),
         };
         Some(vst3::Steinberg::Vst::Event {
-            busIndex: 0,
+            busIndex: i32::from(event.output),
             sampleOffset: i32::try_from(event.offset).unwrap_or(i32::MAX),
             ppqPosition: 0.0,
             flags: if event.live {
@@ -1774,6 +1795,88 @@ mod tests {
     }
 
     #[test]
+    fn what_a_plugin_sends_through_an_output_is_of_that_output_s_notes_alone() {
+        let mut outgoing = Outgoing::new(true, &NoteExpressionLane::ALL);
+        // The buses and the ids of what goes out as the plugin sends `message` through the output `output`.
+        let mut buses = |message, output| -> Vec<(i32, i32)> {
+            let mut sent = Vec::new();
+            outgoing.each(Event::new(0, message).with_output(output), |event| {
+                sent.push((event.busIndex, note_id(&event)));
+            });
+            sent
+        };
+        let on = Message::NoteOn(sixty(Some(3)));
+        let off = Message::NoteOff(sixty(None));
+        let first = buses(on, 0);
+        let second = buses(on, 1);
+        assert_eq!((first[0].0, second[0].0), (0, 1));
+        assert_ne!(first[0].1, second[0].1, "the ids are of one pool");
+        assert_eq!(buses(change(Expression::Pan, None), 1), second);
+        assert_eq!(buses(change(Expression::Pressure, Some(3)), 0), first);
+        assert_eq!(buses(off, 1), second);
+        assert_eq!(buses(off, 1), [(1, NO_ID)], "the first output's plays on");
+        assert_eq!(buses(off, 0), first);
+    }
+
+    #[test]
+    fn each_midi_output_is_an_event_bus_the_host_turns_on_and_off_for_itself() {
+        let component = active::<QuietSplitter>();
+        let event = MediaTypes_::kEvent as MediaType;
+        let output = BusDirections_::kOutput as BusDirection;
+        let events = list(vec![host_event(
+            0,
+            enums::as_u32(kNoteOnEvent),
+            note_on(60, 1.0, -1),
+        )])
+        .to_com_ptr::<IEventList>()
+        .expect("the class implements the interface it is cast to");
+        let sent = list(Vec::new());
+        let sent_list = sent
+            .to_com_ptr::<IEventList>()
+            .expect("the class implements the interface it is cast to");
+        let mut data = data(16);
+        data.inputEvents = events.as_ptr();
+        data.outputEvents = sent_list.as_ptr();
+        // SAFETY: plain calls on the component, what they write living for each, and the data and its event lists live
+        // for each process call.
+        unsafe {
+            assert_eq!(component.getBusCount(event, output), 2);
+            // SAFETY: BusInfo is plain C data, all of it zero.
+            let mut info: BusInfo = std::mem::zeroed();
+            for (index, name) in [(0, "Main"), (1, "Dry")] {
+                let result = component.getBusInfo(event, output, index, &mut info);
+                assert_eq!(result, kResultOk);
+                assert_eq!(crate::strings::read_utf16(&info.name), name);
+                assert_eq!(info.channelCount, 16);
+            }
+            for none in [-1, 2] {
+                let result = component.getBusInfo(event, output, none, &mut info);
+                assert_eq!(result, kInvalidArgument);
+            }
+            for (on, buses) in [([1, 1], &[0, 1][..]), ([0, 1], &[1]), ([1, 0], &[0])] {
+                for (index, on) in (0..).zip(on) {
+                    let result = component.activateBus(event, output, index, on);
+                    assert_eq!(result, kResultOk);
+                }
+                sent.0.borrow_mut().clear();
+                assert_eq!(component.process(&mut data), kResultOk);
+                let came: Vec<i32> = sent.0.borrow().iter().map(|event| event.busIndex).collect();
+                assert_eq!(came, buses);
+                let outgoing = component.outgoing.lock();
+                let outgoing =
+                    outgoing.expect("no test thread panicked while holding the notes sent");
+                assert!(
+                    outgoing
+                        .notes
+                        .iter()
+                        .all(|sent| buses.contains(&i32::from(sent.output))),
+                    "a note whose end the host would not get"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_note_plugframe_ends_ends_under_the_id_it_started_under() {
         // What has plugframe end the processor's note as the next block starts.
         type End = fn(&Component<Arpeggiator>);
@@ -1838,14 +1941,14 @@ mod tests {
             let off = Message::NoteOff(sixty(Some(id)));
             sent(outgoing, &[off]).iter().map(note_id).collect()
         };
-        let held = outgoing.start(sixty(Some(0)));
+        let held = outgoing.start(sixty(Some(0)), 0);
         for _ in SENT_IDS {
-            let number = outgoing.start(sixty(Some(1)));
+            let number = outgoing.start(sixty(Some(1)), 0);
             assert_ne!(number, held);
             assert_eq!(ends(&mut outgoing, 1), [number]);
         }
         let numbers: Vec<i32> = (1..=KEPT_NOTES as u32)
-            .map(|id| outgoing.start(sixty(Some(id))))
+            .map(|id| outgoing.start(sixty(Some(id)), 0))
             .collect();
         assert_eq!(ends(&mut outgoing, 0), [NO_ID], "forgotten");
         for (id, &number) in (1..).zip(&numbers) {
@@ -2403,6 +2506,7 @@ mod tests {
             }
             for event in block.events() {
                 block.send(event);
+                block.send(event.with_output(1));
             }
         }
 
@@ -2410,9 +2514,9 @@ mod tests {
     }
 
     /// A plugin of `Quiet`, of the pairs of buses `$buses`, taking and sending notes and MIDI as `$midi` says, with a
-    /// key input as `$key` says.
+    /// key input as `$key` says, and the MIDI outputs `$outputs`, if any, rather than one.
     macro_rules! quiet {
-        ($name:ident, $buses:expr, $midi:expr, $key:expr, $id:expr) => {
+        ($name:ident, $buses:expr, $midi:expr, $key:expr, $id:expr $(, $outputs:expr)?) => {
             struct $name;
 
             impl Plugin for $name {
@@ -2423,6 +2527,7 @@ mod tests {
                 const BUSES: &'static [Buses] = $buses;
                 const MIDI_INPUT: bool = $midi;
                 const MIDI_OUTPUT: bool = $midi;
+                $(const MIDI_OUTPUTS: &'static [&'static str] = $outputs;)?
                 const SIDECHAIN: bool = $key;
                 type Processor = Quiet;
 
@@ -2473,6 +2578,14 @@ mod tests {
         true,
         false,
         [52, 53, 54, 55]
+    );
+    quiet!(
+        QuietSplitter,
+        &[Buses::NONE],
+        true,
+        false,
+        [56, 57, 58, 59],
+        &["Main", "Dry"]
     );
 
     /// The host's process context: playing from `position` at 120 beats a minute in 4/4.
@@ -2601,5 +2714,6 @@ mod tests {
             "an instrument's"
         );
         assert_eq!(calls_of::<QuietArpeggiator>(None), 0, "a MIDI effect's");
+        assert_eq!(calls_of::<QuietSplitter>(None), 0, "one's of two outputs");
     }
 }

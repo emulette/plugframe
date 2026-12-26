@@ -38,6 +38,6 @@ pub use pinned::pin;
 pub use reaper::{GET_CONFIG_VAR, GetConfigVar, restored_kind};
 pub(crate) use setup::Configured;
 pub use setup::{Bus, MAX_AUX, MAX_CHANNELS, Prepared, Processing};
-pub use shape::{Kind, Shape, buses, numeric_id};
+pub use shape::{Kind, Shape, buses, midi_outputs, numeric_id};
 pub use shown::Shown;
 pub use timer::{MainTimer, NOTICE_PERIOD};

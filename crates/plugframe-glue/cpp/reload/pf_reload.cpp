@@ -388,6 +388,19 @@ const char* DescriptionChange(PfImage* a, PfImage* b)
 				return "an auxiliary bus's name changed";
 		}
 	}
+	const uint32_t outputs = a->plugframe_midi_outputs();
+	if (outputs != b->plugframe_midi_outputs())
+		return "the MIDI outputs changed";
+	for (uint32_t index = 0; index < outputs; ++index)
+	{
+		const auto name = [index](PfImage* image) {
+			return Written([image, index](char* text, size_t capacity) {
+				return image->plugframe_midi_output_name(index, text, capacity);
+			});
+		};
+		if (name(a) != name(b))
+			return "a MIDI output's name changed";
+	}
 	const uint32_t meters = a->plugframe_meter_count();
 	if (meters != b->plugframe_meter_count())
 		return "the meters changed";

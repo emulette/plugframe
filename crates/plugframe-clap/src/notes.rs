@@ -2,11 +2,11 @@
 //! them, and the voices a plugin tells the host of.
 //!
 //! A plugin that takes notes has a note input, which takes CLAP's note events, its preferred dialect, and MIDI 1.0's
-//! and 2.0's, with MPE for a plugin that reads it (`Plugin::MPE`); one that sends them has a note output, which gives
-//! notes and their expressions as CLAP's note events, and what only MIDI says, a controller, a channel's pressure, a
-//! pitch bend and a program change, as MIDI 2.0's events to a host that says it takes them and as MIDI 1.0's to
-//! another, with system exclusive data as an event of its own. Neither takes MIDI's system messages beside system
-//! exclusive data, which the transport stands for.
+//! and 2.0's, with MPE for a plugin that reads it (`Plugin::MPE`); one that sends them has a note output, or one for
+//! each MIDI output it names, which gives notes and their expressions as CLAP's note events, and what only MIDI says, a
+//! controller, a channel's pressure, a pitch bend and a program change, as MIDI 2.0's events to a host that says it
+//! takes them and as MIDI 1.0's to another, with system exclusive data as an event of its own. Neither takes MIDI's
+//! system messages beside system exclusive data, which the transport stands for.
 //!
 //! A note off that names no key or no channel, as a host's "all notes off" does, or a note by its id alone, reaches the
 //! processor as a note off for each note it holds that the event names; the crate's documentation says what a choke
@@ -26,33 +26,43 @@ use clack_plugin::events::io::{InputEvents, OutputEvents};
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::events::{Event as _, EventFlags, Match, Pckn, UnknownEvent};
 use clack_plugin::utils::ClapId;
-use plugframe::wrapper::{PacketReader, PacketWriter, from_midi, to_midi};
+use plugframe::wrapper::{PacketReader, PacketWriter, from_midi, midi_outputs, to_midi};
 use plugframe::{Event, Events, Expression, Message, Note, NoteExpression};
 
 use crate::ClapPlugin;
 use crate::plugin::MainThread;
 
-/// The index of the note input and of the note output, each the only one of its direction.
+/// The index of the note input, the only one.
 const NOTE_PORT: u16 = 0;
-const NOTE_PORT_ID: ClapId = ClapId::new(0);
 /// What each note port takes or gives.
 const DIALECTS: NoteDialects = NoteDialects::CLAP
     .union(NoteDialects::MIDI)
     .union(NoteDialects::MIDI2);
 
-/// The note input, or output, at `index`, for a plugin that takes notes, `input`, MPE among them, `mpe`, and that sends
-/// them, `output`; `None` where there is none.
+/// The names of `P`'s note inputs, the one of a plugin that takes notes, or of its outputs, one for each of its MIDI
+/// outputs.
+fn note_ports<P: ClapPlugin>(is_input: bool) -> &'static [&'static str] {
+    if !is_input {
+        midi_outputs::<P>()
+    } else if P::MIDI_INPUT {
+        &["MIDI In"]
+    } else {
+        &[]
+    }
+}
+
+/// The note input, or output, at `index` of `names`, for a plugin that takes MPE among its notes, `mpe`, or not; `None`
+/// where there is none. Its id is its index.
 fn note_port(
-    input: bool,
+    names: &'static [&'static str],
     mpe: bool,
-    output: bool,
     is_input: bool,
     index: u32,
 ) -> Option<NotePortInfo<'static>> {
-    let has = if is_input { input } else { output };
-    (has && index == u32::from(NOTE_PORT)).then_some(NotePortInfo {
-        id: NOTE_PORT_ID,
-        name: if is_input { b"MIDI In" } else { b"MIDI Out" },
+    let name = names.get(index as usize)?;
+    Some(NotePortInfo {
+        id: ClapId::new(index),
+        name: name.as_bytes(),
         supported_dialects: if is_input && mpe {
             DIALECTS.union(NoteDialects::MIDI_MPE)
         } else {
@@ -64,29 +74,30 @@ fn note_port(
 
 impl<P: ClapPlugin> PluginNotePortsImpl for MainThread<'_, P> {
     fn count(&self, is_input: bool) -> u32 {
-        u32::from(if is_input {
-            P::MIDI_INPUT
-        } else {
-            P::MIDI_OUTPUT
-        })
+        note_ports::<P>(is_input).len() as u32
     }
 
     fn get(&self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
-        if let Some(info) = note_port(P::MIDI_INPUT, P::MPE, P::MIDI_OUTPUT, is_input, index) {
+        if let Some(info) = note_port(note_ports::<P>(is_input), P::MPE, is_input, index) {
             writer.set(&info);
         }
     }
 }
 
 impl<P: ClapPlugin> MainThread<'_, P> {
-    /// What writes the plugin's MIDI as MIDI 2.0's packets, where it sends some and the host says it takes them.
-    pub(crate) fn packets(&self) -> Option<PacketWriter> {
+    /// What writes the MIDI of each of the plugin's MIDI outputs as MIDI 2.0's packets, where the host says it takes
+    /// them; none otherwise.
+    pub(crate) fn packets(&self) -> Box<[PacketWriter]> {
         let takes = |ports: HostNotePorts| {
             ports
                 .supported_dialects(&self.host)
                 .contains(NoteDialects::MIDI2)
         };
-        (P::MIDI_OUTPUT && self.host.get_extension().is_some_and(takes)).then(PacketWriter::default)
+        let outputs = note_ports::<P>(false).len();
+        if outputs == 0 || !self.host.get_extension().is_some_and(takes) {
+            return Box::default();
+        }
+        (0..outputs).map(|_| PacketWriter::default()).collect()
     }
 }
 
@@ -515,33 +526,31 @@ pub(crate) fn receive(
     }
 }
 
-/// The note port's target of a note of `id` (`None` for none), `channel` and `key`; `None` for a channel or key MIDI has
-/// not.
-fn target(id: Option<u32>, channel: u8, key: u8) -> Option<Pckn> {
+/// The target, on the note output `port`, of a note of `id` (`None` for none), `channel` and `key`; `None` for a
+/// channel or key MIDI has not.
+fn target(port: u16, id: Option<u32>, channel: u8, key: u8) -> Option<Pckn> {
     if channel >= 16 || key >= 128 {
         return None;
     }
     // CLAP's ids are below 2^31; a larger one names no note of the host's.
     let id = id.filter(|&id| i32::try_from(id).is_ok());
     Some(Pckn::new(
-        NOTE_PORT,
+        port,
         u16::from(channel),
         u16::from(key),
         id.map_or(Match::All, Match::Specific),
     ))
 }
 
-/// Sends the processor's `events` to the host in `output`, after what is already there, in their order: notes and
-/// expressions as CLAP's note events, the rest as MIDI 2.0's events that `packets` writes, for a host that takes them,
-/// or else as MIDI 1.0's, which has no controllers of a note. An event the host has no room for, or that neither says, as a
-/// note of a channel or key MIDI has not, is lost. System exclusive data points into `events`' bytes, which last until
-/// the processor's next block. A note's end is its note off: no NOTE_END goes out. Allocates nothing.
-pub(crate) fn send(
-    events: Events<'_>,
-    mut packets: Option<&mut PacketWriter>,
-    output: &mut OutputEvents,
-) {
+/// Sends the processor's `events` to the host in `output`, after what is already there, in their order, each on the
+/// note output of its MIDI output: notes and expressions as CLAP's note events, the rest as MIDI 2.0's events that the
+/// output's of `packets` writes, for a host that takes them, or else as MIDI 1.0's, which has no controllers of a note.
+/// An event the host has no room for, or that neither says, as a note of a channel or key MIDI has not, is lost. System
+/// exclusive data points into `events`' bytes, which last until the processor's next block. A note's end is its note
+/// off: no NOTE_END goes out. Allocates nothing.
+pub(crate) fn send(events: Events<'_>, packets: &mut [PacketWriter], output: &mut OutputEvents) {
     for event in events {
+        let port = u16::from(event.output);
         let time = u32::try_from(event.offset).unwrap_or(u32::MAX);
         let flags = if event.live {
             EventFlags::IS_LIVE
@@ -551,7 +560,7 @@ pub(crate) fn send(
         // An event the host has no room for is lost, as the host's own would be.
         let _ = match event.message {
             Message::NoteOn(note) => {
-                let Some(target) = target(note.id, note.channel, note.key) else {
+                let Some(target) = target(port, note.id, note.channel, note.key) else {
                     continue;
                 };
                 output.try_push(
@@ -559,7 +568,7 @@ pub(crate) fn send(
                 )
             }
             Message::NoteOff(note) => {
-                let Some(target) = target(note.id, note.channel, note.key) else {
+                let Some(target) = target(port, note.id, note.channel, note.key) else {
                     continue;
                 };
                 output.try_push(
@@ -569,7 +578,7 @@ pub(crate) fn send(
             Message::Expression(change) => {
                 let (Some(kind), Some(target)) = (
                     expression_type(change.kind),
-                    target(change.id, change.channel, change.key),
+                    target(port, change.id, change.channel, change.key),
                 ) else {
                     continue;
                 };
@@ -580,14 +589,11 @@ pub(crate) fn send(
             }
             Message::SysEx(bytes) => {
                 // SAFETY: the bytes outlast the push, past which the host does not read them.
-                output.try_push(
-                    unsafe { MidiSysExEvent::new(time, NOTE_PORT, bytes) }.with_flags(flags),
-                )
+                output.try_push(unsafe { MidiSysExEvent::new(time, port, bytes) }.with_flags(flags))
             }
-            message if let Some(packets) = packets.as_deref_mut() => {
+            message if let Some(packets) = packets.get_mut(usize::from(port)) => {
                 packets.write(&message, |words| {
-                    let _ =
-                        output.try_push(Midi2Event::new(time, NOTE_PORT, words).with_flags(flags));
+                    let _ = output.try_push(Midi2Event::new(time, port, words).with_flags(flags));
                 });
                 continue;
             }
@@ -595,7 +601,7 @@ pub(crate) fn send(
                 let Some(bytes) = to_midi(&message) else {
                     continue;
                 };
-                output.try_push(MidiEvent::new(time, NOTE_PORT, bytes).with_flags(flags))
+                output.try_push(MidiEvent::new(time, port, bytes).with_flags(flags))
             }
         };
     }
@@ -608,7 +614,9 @@ mod tests {
     use plugframe::EventBuffer as Room;
 
     use super::*;
-    use crate::testing::{Arpeggiator, Effect, Polyphonic, Synth, Vocoder, with_main_thread};
+    use crate::testing::{
+        Arpeggiator, Drums, Effect, Polyphonic, Synth, Vocoder, with_main_thread,
+    };
 
     fn pckn(channel: i16, key: i16, id: i32) -> Pckn {
         Pckn::from_raw(0, channel, key, id)
@@ -971,7 +979,7 @@ mod tests {
             Pckn::match_all(),
             1.0,
         ));
-        send(room.events(), None, &mut output);
+        send(room.events(), &mut [], &mut output);
         let times: Vec<u32> = sent.iter().map(|event| event.header().time()).collect();
         assert_eq!(times, [0, 2, 5, 5, 6, 6, 8, 9]);
         let mut events = sent.iter().map(UnknownEvent::as_core_event);
@@ -1047,9 +1055,9 @@ mod tests {
             .map(|event| (event.offset, event.live))
             .collect();
         assert_eq!(heard, expected);
-        for mut packets in [None, Some(PacketWriter::default())] {
+        for packets in [&mut [][..], &mut [PacketWriter::default()]] {
             let mut sent = EventBuffer::new();
-            send(received.events(), packets.as_mut(), &mut sent.as_output());
+            send(received.events(), packets, &mut sent.as_output());
             let sent: Vec<_> = sent
                 .iter()
                 .map(|event| event.header())
@@ -1088,8 +1096,8 @@ mod tests {
         assert_eq!(events[1], Event::new(2, volume));
 
         let mut sent = EventBuffer::new();
-        let mut packets = PacketWriter::default();
-        send(received.events(), Some(&mut packets), &mut sent.as_output());
+        let mut packets = [PacketWriter::default()];
+        send(received.events(), &mut packets, &mut sent.as_output());
         let sent: Vec<_> = sent
             .iter()
             .map(|event| event.as_core_event().expect("the test panics"))
@@ -1100,15 +1108,65 @@ mod tests {
         assert_eq!(midi.data(), [0x40B0_0700, 0x4000_0000, 0, 0]);
     }
 
+    #[test]
+    fn each_midi_output_s_events_go_out_of_its_port_and_its_controllers_join_apart() {
+        let cc = |controller, value: u8| Message::ControlChange {
+            channel: 0,
+            controller,
+            value: f32::from(value) / 127.0,
+        };
+        let sysex = Message::SysEx(&[0xF0, 0x7D, 0xF7]);
+        let mut room = Room::new();
+        // Both outputs choose a registered controller, at the same time, and each sets its own.
+        for (message, output) in [
+            (Message::NoteOn(Note::new(0, 60, 1.0)), 0),
+            (Message::NoteOn(Note::new(0, 60, 1.0)), 1),
+            (cc(101, 0), 0),
+            (cc(101, 0), 1),
+            (cc(100, 0), 0),
+            (cc(100, 1), 1),
+            (cc(6, 2), 0),
+            (cc(6, 2), 1),
+            (sysex, 1),
+        ] {
+            assert!(room.push(Event::new(0, message).with_output(output)));
+        }
+        let mut sent = EventBuffer::new();
+        let mut packets = [PacketWriter::default(), PacketWriter::default()];
+        send(room.events(), &mut packets, &mut sent.as_output());
+        let came: Vec<(u16, Option<u32>)> = sent
+            .iter()
+            .map(|event| match event.as_core_event() {
+                Some(CoreEventSpace::NoteOn(on)) => {
+                    let port = on.pckn().port_index.into_specific();
+                    (port.expect("the test panics"), None)
+                }
+                Some(CoreEventSpace::Midi2(midi)) => (midi.port_index(), Some(midi.data()[0])),
+                Some(CoreEventSpace::MidiSysEx(bytes)) => (bytes.port_index(), None),
+                other => panic!("no such event was sent: {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            came,
+            [
+                (0, None),
+                (1, None),
+                (0, Some(0x4020_0000)),
+                (1, Some(0x4020_0001)),
+                (1, None)
+            ]
+        );
+    }
+
     /// The names of `P`'s note ports, inputs and outputs.
-    fn note_ports<P: ClapPlugin>() -> (Vec<&'static [u8]>, Vec<&'static [u8]>) {
+    fn names<P: ClapPlugin>() -> (Vec<&'static [u8]>, Vec<&'static [u8]>) {
         with_main_thread::<P, _>(|main_thread| {
             let ports = |is_input| -> Vec<&'static [u8]> {
                 (0..PluginNotePortsImpl::count(main_thread, is_input))
                     .map(|index| {
-                        let port =
-                            note_port(P::MIDI_INPUT, P::MPE, P::MIDI_OUTPUT, is_input, index)
-                                .expect("the test panics");
+                        let port = note_port(note_ports::<P>(is_input), P::MPE, is_input, index)
+                            .expect("the test panics");
+                        assert_eq!(port.id, ClapId::new(index));
                         let mut dialects =
                             NoteDialects::CLAP | NoteDialects::MIDI | NoteDialects::MIDI2;
                         dialects.set(NoteDialects::MIDI_MPE, is_input && P::MPE);
@@ -1132,14 +1190,18 @@ mod tests {
     fn a_plugin_has_the_note_ports_and_the_voices_it_declares() {
         let none: Vec<&[u8]> = Vec::new();
         let midi_in: Vec<&[u8]> = vec![b"MIDI In"];
-        assert_eq!(note_ports::<Effect>(), (none.clone(), none.clone()));
-        assert_eq!(note_ports::<Vocoder>(), (midi_in.clone(), none.clone()));
-        assert_eq!(note_ports::<Synth>(), (midi_in.clone(), none));
+        assert_eq!(names::<Effect>(), (none.clone(), none.clone()));
+        assert_eq!(names::<Vocoder>(), (midi_in.clone(), none.clone()));
+        assert_eq!(names::<Synth>(), (midi_in.clone(), none));
         assert_eq!(
-            note_ports::<Arpeggiator>(),
-            (midi_in, vec![&b"MIDI Out"[..]])
+            names::<Arpeggiator>(),
+            (midi_in.clone(), vec![&b"MIDI Out"[..]])
         );
-        assert!(note_port(true, true, false, true, 1).is_none());
+        assert_eq!(
+            names::<Drums>(),
+            (midi_in, vec![&b"Kick"[..], &b"Snare"[..]])
+        );
+        assert!(note_port(note_ports::<Synth>(true), true, true, 1).is_none());
         with_main_thread::<Synth, _>(|main_thread| {
             assert_eq!(voices(main_thread), (16, 16, VoiceInfoFlags::empty()));
         });

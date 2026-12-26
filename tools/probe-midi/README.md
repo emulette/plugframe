@@ -5,7 +5,8 @@ its bundle tests, not to learn from. It transposes notes by its Transpose, in se
 note offs with them; its Delay sends everything 64 or 256 samples later and tells the host that latency; its Echo sends
 each note again 32 samples later, an octave up at half its velocity. Polyphonic pressure, an expression, moves with its
 note. Controllers, channel pressure, pitch bend, program changes and system exclusive messages pass on at their offsets.
-What the user plays live goes out as live, its echo too.
+What the user plays live goes out as live, its echo too. It has two MIDI outputs, `Main` for all of that and `Dry`, on
+which it sends what it takes as it came, as late as the rest, while its Dry is on.
 Bypassed, the host's events pass delayed by the latency, and the notes the probe left playing end.
 
 ## Building
@@ -36,12 +37,32 @@ Every host:
 - Bypass: bypassed while notes are held, the held notes end, the Delay later, and nothing hangs; the notes played while
   bypassed pass untransposed.
 
+Every host that offers a plugin's MIDI output to another track, with Transpose at +12 and Dry on:
+
+- Both outputs: if the host lists a plugin's MIDI outputs apart, it lists two, `Main` and `Dry`. Two instrument tracks,
+  one fed by each, play together: the one on `Main` an octave up, the one on `Dry` at the keys played.
+- Main alone: with a track fed by `Main` and none by `Dry`, only the transposed notes sound, and none hangs.
+- Dry alone: with a track fed by `Dry` and none by `Main`, only the notes as played sound; Dry turned off while a note
+  is held lets it end with its note off, and the next note does not sound.
+- One output shown: if the host offers one output, the transposed notes come out of it, and with Dry on, the notes as
+  played either do not or come beside them; note which.
+
 Pro Tools (AAX): the probe is a MIDI plugin on an instrument track's insert or its own; the instrument track after it
 plays what it sends. No AudioSuite and no multi-mono.
 
+- Outputs: a track's MIDI input menu lists `plugframe Probe MIDI Main` and `plugframe Probe MIDI Dry` while the probe is
+  inserted, and each plays the track that picks it, as above.
+
 Logic Pro (AU): the probe is in the MIDI FX slot; its output plays the track's instrument.
 
+- Outputs: with Dry on, the track's instrument plays the transposed notes; if the notes as played sound too, Logic
+  merges a MIDI plugin's outputs. If a track's Internal MIDI In menu shows the probe's outputs, each plays alone as
+  above.
+
 REAPER (VST3 and CLAP): on a track before an instrument, with the probe's MIDI output going to the track.
+
+- Outputs: if the plugin's routing shows its MIDI outputs apart, each sent to a MIDI bus of its own plays a track of its
+  own, as above, in VST3 and in CLAP.
 
 Cubase (VST3): the probe is a MIDI insert's VST3 plugin. Before an instrument that takes note expressions, as the
 instrument probe:

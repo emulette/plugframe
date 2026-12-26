@@ -22,17 +22,18 @@
 
 /// The render context: the SDK's monolithic one, and after it, for a plugin with a key input the side-chain field,
 /// which points to the index of the key's channel among the audio inputs, 0 while the user routes no key, and for a
-/// plugin that sends notes and MIDI its MIDI output. The SDK's render passes the context on as it is.
+/// plugin that sends notes and MIDI its MIDI outputs, as many as it has. The SDK's render passes the context on as it
+/// is.
 struct PF_SRenderInfo
 {
 	AAX_SInstrumentRenderInfo mBase;
 	int32_t* mSideChainP;
-	AAX_IMIDINode* mMIDIOutput;
+	AAX_IMIDINode* mMIDIOutputs[PF_MAX_MIDI_OUTPUTS];
 };
 static_assert(offsetof(PF_SRenderInfo, mSideChainP) == sizeof(AAX_SInstrumentRenderInfo),
               "the side-chain field follows the SDK's context, a field of its own");
-static_assert(offsetof(PF_SRenderInfo, mMIDIOutput) == sizeof(AAX_SInstrumentRenderInfo) + sizeof(void*),
-              "the MIDI output follows the side-chain field, a field of its own");
+static_assert(offsetof(PF_SRenderInfo, mMIDIOutputs) == sizeof(AAX_SInstrumentRenderInfo) + sizeof(void*),
+              "the MIDI outputs follow the side-chain field, each a field of its own");
 
 class PF_AAX_Parameters : public AAX_CMonolithicParameters
 {
@@ -159,9 +160,9 @@ private:
 	std::array<uint32_t, PF_MAX_AUX> mAuxFirst{};
 	std::array<uint32_t, PF_MAX_AUX> mAuxChannels{};
 	uint32_t mAuxOutputs = 0;
-	/// The plugin takes notes and MIDI, on the render context's input node, and sends them, on its MIDI output.
+	/// The plugin takes notes and MIDI, on the render context's input node, and how many MIDI outputs it sends them on.
 	bool mTakesMIDI;
-	bool mSendsMIDI;
+	uint32_t mMIDIOutputs;
 	/// The system exclusive message the host is sending, in packets of four bytes, made before rendering; how much of
 	/// it came, and whether one is coming.
 	std::vector<uint8_t> mSysEx;

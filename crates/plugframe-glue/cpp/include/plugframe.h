@@ -312,6 +312,14 @@ uint32_t plugframe_aux_buses(bool input, uint32_t* layouts, uint32_t capacity);
 /// Writes the name of the plugin's auxiliary input at index if input, or of its auxiliary output, without an instance,
 /// into buffer, capacity bytes, nul-terminated; whether there is one and it fit.
 bool plugframe_aux_name(bool input, uint32_t index, char* buffer, size_t capacity);
+/// The most MIDI outputs a plugin has.
+const uint32_t PF_MAX_MIDI_OUTPUTS = 16;
+/// How many MIDI outputs the plugin has, without an instance, at most PF_MAX_MIDI_OUTPUTS and 0 for one that sends no
+/// notes and MIDI: as the AU's and the AAX plugin's are described.
+uint32_t plugframe_midi_outputs();
+/// Writes the name the plugin gives its MIDI output at index, without an instance, into buffer, capacity bytes,
+/// nul-terminated; whether it names one, as a plugin need not name its only one, and it fit.
+bool plugframe_midi_output_name(uint32_t index, char* buffer, size_t capacity);
 /// The most meters a plugin shows besides the gain reduction's.
 const uint32_t PF_MAX_METERS = 16;
 /// How many meters the plugin shows the host besides the gain reduction's, without an instance, at most PF_MAX_METERS:
@@ -518,10 +526,10 @@ struct PfMidiSender {
 	void* context;
 	void (*send)(void* context, uint32_t offset, const uint8_t* data, size_t len);
 };
-/// On the audio thread, after plugframe_process: hands sender each event the block sent that MIDI can say, in the order
-/// of their offsets, a channel message's two or three bytes or a whole system exclusive message's; none when the call
-/// processed no block.
-void plugframe_output_midi(const PfPlugin* plugin, PfMidiSender sender);
+/// On the audio thread, after plugframe_process: hands sender each event the block sent through the MIDI output at
+/// output that MIDI can say, in the order of their offsets, a channel message's two or three bytes or a whole system
+/// exclusive message's; none when the call processed no block.
+void plugframe_output_midi(const PfPlugin* plugin, uint32_t output, PfMidiSender sender);
 /// On the audio thread, before plugframe_process: gives the next block the messages of the count words of Universal MIDI
 /// Packets at words, whole packets one after another, at offset frames from its first: MIDI 1.0's and 2.0's channel
 /// messages and system exclusive data, whose messages go on over packets and calls, all of group 0.
@@ -576,8 +584,8 @@ struct PfPacketSender {
 	void (*send)(void* context, uint32_t offset, const uint32_t* words, size_t count);
 };
 /// As plugframe_output_midi, in Universal MIDI Packets of group 0, of MIDI 2.0's messages if midi_2_0 and else of MIDI
-/// 1.0's; once a block.
-void plugframe_output_packets(const PfPlugin* plugin, bool midi_2_0, PfPacketSender sender);
+/// 1.0's; once a block for each output.
+void plugframe_output_packets(const PfPlugin* plugin, uint32_t output, bool midi_2_0, PfPacketSender sender);
 /// After plugframe_process, on the audio thread: how far the processor lowered the gain over the block, at most, as a
 /// host's meter takes it, from 0 for none toward 1, as 1 less the gain.
 float plugframe_gain_reduction_level(const PfPlugin* plugin);
