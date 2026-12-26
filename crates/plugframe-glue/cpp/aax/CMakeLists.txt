@@ -52,6 +52,11 @@ endif()
 # array, each followed by a comma, and PF_AAX_CLIP_SUFFIX, PF_AAX_ANALYZE_LABEL and PF_AAX_RENDER_LABEL, the texts it
 # gives it, may be empty.
 
+# PF_AAX_PASSES_AUDIO, 1 for a plugin whose output is always its input, 0 or unset for one that may change it.
+if(NOT PF_AAX_PASSES_AUDIO)
+	set(PF_AAX_PASSES_AUDIO 0)
+endif()
+
 set(PF_GLUE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # PF_AAX_SHORT_NAMES_C, the shorter names as C string literals each followed by a comma, may be empty.
 # PF_AAX_ANALYSIS, the analysis AudioSuite plugin's id, only for a plugin with an analysis.

@@ -121,6 +121,8 @@ pub(crate) struct Aax {
     pub(crate) disable_handles: bool,
     /// What the manifest says of the AudioSuite plugin's window and of how Pro Tools hands it the clips.
     pub(crate) audiosuite: AaxAudioSuite,
+    /// Whether the plugin's output is always its input, as the manifest's `passes-audio = true` says of a meter's.
+    pub(crate) passes_audio: bool,
 }
 
 /// The keys of `[package.metadata.plugframe.aax]` for the plugin's AudioSuite plugin, the processing or the analysis one.
@@ -386,6 +388,7 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
                     disable_handles: flag(&aax["disable-handles"], "disable-handles")?
                         .unwrap_or_default(),
                     audiosuite: AaxAudioSuite::from_manifest(aax)?,
+                    passes_audio: flag(&aax["passes-audio"], "passes-audio")?.unwrap_or_default(),
                 })
             }
             _ => None,
@@ -701,6 +704,7 @@ pub(crate) mod tests {
             group_pages: false,
             disable_handles: false,
             audiosuite: AaxAudioSuite::default(),
+            passes_audio: false,
         }
     }
 

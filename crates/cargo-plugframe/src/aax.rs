@@ -265,6 +265,24 @@ fn check_kind(aax: &Aax, kind: Kind) -> Result<(), AaxManifestError> {
     Ok(())
 }
 
+/// An error for `passes-audio` where a plugin of `kind` cannot give its input as its output: an instrument, which has no
+/// input, one with a pair of another output, and one with an AudioSuite plugin, which renders what the plugin changes.
+fn check_passes_audio(aax: &Aax, kind: Kind) -> Result<(), AaxManifestError> {
+    if !aax.passes_audio {
+        return Ok(());
+    }
+    if kind == Kind::Instrument {
+        return Err(AaxManifestError::PassesAudioNotIn);
+    }
+    if has_audiosuite(aax) || aax.analysis.is_some() {
+        return Err(AaxManifestError::PassesAudioWithAudioSuite);
+    }
+    if aax.layouts.iter().any(is_pair) {
+        return Err(AaxManifestError::PassesAudioWithPair);
+    }
+    Ok(())
+}
+
 /// Whether the plugin has a processing AudioSuite plugin: each of its layouts has an id for one, as `check_layouts`
 /// requires of any.
 fn has_audiosuite(aax: &Aax) -> bool {
@@ -320,6 +338,7 @@ pub(crate) fn build(
     check_kind(aax, package.kind)?;
     check_audiosuite(aax)?;
     check_audiosuite_keys(aax)?;
+    check_passes_audio(aax, package.kind)?;
     // Pro Tools, the one AAX host, runs on macOS and Windows; the manifest is checked all the same.
     if cfg!(target_os = "linux") {
         return Err(AaxError::OnLinux.into());
@@ -417,6 +436,10 @@ pub(crate) fn build(
             .arg(define(
                 "PF_AAX_RENDER_LABEL",
                 aax.audiosuite.render_label.as_deref().unwrap_or_default(),
+            ))
+            .arg(define(
+                "PF_AAX_PASSES_AUDIO",
+                if aax.passes_audio { "1" } else { "0" },
             ))
             .arg(define("PF_EFFECT_ID", &aax.effect_id))
             .arg(define("PF_ANALYSIS_EFFECT_ID", &aax.analysis_effect_id))
@@ -529,7 +552,36 @@ mod tests {
             group_pages: false,
             disable_handles: false,
             audiosuite: AaxAudioSuite::default(),
+            passes_audio: false,
         }
+    }
+
+    #[test]
+    fn a_plugin_that_passes_its_audio_has_an_input_and_nothing_else_to_render() {
+        let passes = |audiosuite, analysis| Aax {
+            passes_audio: true,
+            ..aax(audiosuite, analysis, false)
+        };
+        let insert = passes(false, false);
+        for kind in [Kind::Effect, Kind::MidiControlledEffect, Kind::MidiEffect] {
+            assert_eq!(check_passes_audio(&insert, kind), Ok(()));
+        }
+        assert_eq!(
+            check_passes_audio(&insert, Kind::Instrument),
+            Err(AaxManifestError::PassesAudioNotIn)
+        );
+        for (audiosuite, analysis) in [(true, false), (false, true)] {
+            assert_eq!(
+                check_passes_audio(&passes(audiosuite, analysis), Kind::Effect),
+                Err(AaxManifestError::PassesAudioWithAudioSuite)
+            );
+        }
+        let mut pair = passes(false, false);
+        pair.layouts.push(layout("mono-stereo", "PfT6", None));
+        assert_eq!(
+            check_passes_audio(&pair, Kind::Effect),
+            Err(AaxManifestError::PassesAudioWithPair)
+        );
     }
 
     #[test]

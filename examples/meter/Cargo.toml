@@ -23,6 +23,8 @@ manufacturer = "Pfrm"
 product = "PfMt"
 vendor = "plugframe"
 category = "effect"
+# The output is the input: Pro Tools may route the audio past the meter.
+passes-audio = true
 
 [package.metadata.plugframe.aax.layouts]
 mono = { insert = "PfM1" }

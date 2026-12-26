@@ -4,7 +4,8 @@ This example is a level meter. The audio passes through unchanged; the processor
 measurement to a worker thread, which keeps the level and the highest peak for the editor to show. It shows what a
 plugin that measures needs beyond [gain](../gain/README.md): a queue and a worker thread, an editor that draws when its
 data changes, and a measurement that a project keeps, a preset does not, and Pro Tools' Compare ignores. The crate, the
-manifest, the parameter and the formats are as in gain's how-to.
+manifest, the parameter and the formats are as in gain's how-to, but for the manifest's `passes-audio = true`, which has
+Pro Tools route the audio past a plugin whose output is its input.
 
 Code: [`src/lib.rs`](src/lib.rs) (plugin and processor), [`src/levels.rs`](src/levels.rs) (what the worker keeps),
 [`src/editor.rs`](src/editor.rs). Tests: [`tests/meter.rs`](tests/meter.rs) (the

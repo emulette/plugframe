@@ -331,6 +331,9 @@ pub(crate) enum AaxManifestError {
     AnalyzeLabelWithoutAnalysis,
     PreviewWithoutRequired,
     PreviewTurnedOff,
+    PassesAudioNotIn,
+    PassesAudioWithAudioSuite,
+    PassesAudioWithPair,
 }
 
 impl fmt::Display for AaxManifestError {
@@ -389,6 +392,15 @@ impl fmt::Display for AaxManifestError {
             ),
             Self::PreviewTurnedOff => f.write_str(
                 "preview-without-analysis asks for a preview and preview = false for none: leave one of the keys out",
+            ),
+            Self::PassesAudioNotIn => f.write_str(
+                "passes-audio says the plugin's output is its input, and an instrument has none: leave the key out",
+            ),
+            Self::PassesAudioWithAudioSuite => f.write_str(
+                "passes-audio says the plugin's output is its input, which leaves its AudioSuite plugin nothing to render: leave the key out, or the audiosuite and analysis ids",
+            ),
+            Self::PassesAudioWithPair => f.write_str(
+                "passes-audio says the plugin's output is its input, which it is not in a pair of two layouts: leave the key out, or the pairs in [package.metadata.plugframe.aax.layouts]",
             ),
         }
     }

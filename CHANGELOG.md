@@ -57,6 +57,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Plugin::equalizer_band`, with `EqualizerBand`, `BandKind` and `BandState`: the kind of an equalizer's band and whether it is in, which AAX control surfaces show by their lamps.
 - `Plugin::noise_floor` and `Notice::NoiseFloor`: the level of the noise the plugin makes by itself, below which Pro Tools' Dynamic Plug-In Processing takes a track as silent and rests its plugins.
 - AAX: the host is told the least size of the plugin's window, the editor's resize limits' or its size without any.
+- `cargo-plugframe`: `passes-audio = true` under `[package.metadata.plugframe.aax]` says the plugin's output is always its input, as a meter's, and has Pro Tools route the audio past it.
 
 ### Changed
 
@@ -88,6 +89,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - CLAP: a host that reads the draft extension `mini-curve-display` draws the curves a plugin lists in `Plugin::CURVES`, and is told as the parameters or the state change them, where it had none.
 - AU: a host reads the frequency response of a plugin with a `CurveKind::Equalizer` in `Plugin::CURVES` (`kAudioUnitProperty_FrequencyResponse`), where the unit had none.
 - VST3 and CLAP: a silent output is marked as silent, so that a host may leave out what follows it.
+- AAX: a MIDI effect says its audio passes unchanged, so that Pro Tools routes the audio past it, where it went through the plugin.
 
 ### Fixed
 

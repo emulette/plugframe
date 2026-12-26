@@ -188,8 +188,17 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, const Asked& a
 	err = properties->AddProperty(AAX_eProperty_Constraint_Location, AAX_eConstraintLocationMask_DataModel);
 	err = properties->AddProperty(AAX_eProperty_UsesTransport, true);
 	// The first latency; an instance whose latency is another, as at another sample rate, tells it as it is made.
-	if (const uint32_t latency = asked.Latency(input, output); latency != 0)
+	const uint32_t latency = asked.Latency(input, output);
+	if (latency != 0)
 		err = properties->AddProperty(AAX_eProperty_LatencyContribution, static_cast<int32_t>(latency));
+	// The host may route the audio past a plugin whose output is its input, a MIDI effect's in any case. One that delays
+	// it does not have it so, whatever its manifest says.
+	if (cPF_PassesAudio || cPF_Kind == PF_KIND_MIDI_EFFECT)
+	{
+		if (latency != 0)
+			return AAX_ERROR_INVALID_INTERNAL_DATA;
+		err = properties->AddProperty(AAX_eProperty_AlwaysBypass, true);
+	}
 	// Pro Tools makes a view of the parameters only when asked: a plugin without a GUI otherwise shows an empty window.
 	if (!asked.HasEditor())
 		err = properties->AddProperty(AAX_eProperty_UsesClientGUI, true);

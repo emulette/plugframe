@@ -137,6 +137,9 @@ In `[package.metadata.plugframe.aax]`:
   plugin's tail after the selection and starting its head (`Plugin::head`) ahead of it; with handles, as Pro Tools has
   them by default, a rendered clip has the selection's place and length, and the tail goes on into the handle after it,
   which dragging the clip's end shows
+- `passes-audio = true`, for a plugin whose output is always its input, as a meter's or an analyser's: Pro Tools routes
+  the audio past it, which lowers the latency. An error for an instrument, and beside pairs and AudioSuite plugins, which
+  would have nothing to render; a plugin with a latency above 0 fails to load. A MIDI effect is so without the key
 - `short-names`, `effect-id` and `analysis-effect-id`
 
 These keys of `[package.metadata.plugframe.aax]` are for the plugin's AudioSuite plugin, the processing or the analysis
