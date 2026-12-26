@@ -60,6 +60,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   the lights around a control surface's knob, in AAX alone. AU hosts alone hear that one is `for_experts`, and which
   others a macro moves, `with_dependents`; the plugin moves them itself, with `ParameterEdits`. `Plugin::OVERVIEW`
   names the few an AU host shows where it has little room.
+- `with_text` takes `plugframe::text`'s pairs, as `hertz` and `parse_hertz`: their unit is in the text, so give the
+  parameter none.
 
 ## Model
 
@@ -116,7 +118,8 @@ Each type's documentation holds the rest:
 - Parameters: [`Parameter`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Parameter.html), [`Range`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Range.html), [`Param`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Param.html),
   [`Function`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Function.html), [`Ring`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Ring.html), [CLAP's `RemoteControls`](https://docs.rs/plugframe-clap/0.3.9/plugframe_clap/struct.RemoteControls.html).
 - Sums between decibels and gains, keys and hertz:
-  [`units`](https://docs.rs/plugframe/0.3.9/plugframe/units/index.html).
+  [`units`](https://docs.rs/plugframe/0.3.9/plugframe/units/index.html); values as text:
+  [`text`](https://docs.rs/plugframe/0.3.9/plugframe/text/index.html).
 - Notes and MIDI: [`Message`](https://docs.rs/plugframe/0.3.9/plugframe/enum.Message.html), a scale's and a chord's
   events among them; what [VST3](https://docs.rs/plugframe-vst3/0.3.9/plugframe_vst3/) and
   [CLAP](https://docs.rs/plugframe-clap/0.3.9/plugframe_clap/) make of the host's.

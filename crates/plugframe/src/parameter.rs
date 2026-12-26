@@ -699,6 +699,8 @@ impl Parameter {
 
     /// Reads values as `format` writes them and typed text as `parse` reads it, both without the unit, in place of
     /// plugframe's; values and parsed text are still clamped to the range and snapped to its steps.
+    /// [`text`](crate::text) has pairs for the common ones, as a frequency, a pan or a note, which have the unit in the
+    /// text.
     pub const fn with_text(self, format: Format, parse: Parse) -> Self {
         Self {
             own_text: Some(OwnText::Alone(format, parse)),
@@ -1223,7 +1225,7 @@ fn last_choice(labels: &[&str]) -> f64 {
 
 /// `plain` to `decimals` decimals, a value that rounds to 0 without the minus sign Rust's formatting keeps from a value
 /// just below 0, or from -0.
-fn decimal_text(plain: f64, decimals: usize) -> String {
+pub(crate) fn decimal_text(plain: f64, decimals: usize) -> String {
     let text = format!("{plain:.decimals$}");
     match text.strip_prefix('-') {
         Some(unsigned) if unsigned.bytes().all(|byte| matches!(byte, b'0' | b'.')) => {

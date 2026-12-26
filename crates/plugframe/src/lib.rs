@@ -50,6 +50,7 @@ mod smoothed;
 pub mod state;
 pub mod support_folder;
 pub mod testing;
+pub mod text;
 mod track;
 pub mod units;
 mod worker;

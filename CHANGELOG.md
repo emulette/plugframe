@@ -34,6 +34,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AU: `Parameter::with_dependents` names the parameters that change as another does, as those a macro moves, which hosts then read again when it changes.
 - AU: `Plugin::OVERVIEW` names the parameters that say most of the plugin, which hosts with room for a few show, as in a mixer's strip.
 - `plugframe::units` has the sums between decibels and gains (`db_to_gain`, `gain_to_db`) and between MIDI keys and hertz (`key_to_hz`, `hz_to_key`).
+- `plugframe::text` has pairs of functions for `Parameter::with_text` that write a value and read what a user types: hertz and kilohertz, a pan, a ratio, a percentage and a note, whose octaves may count from another middle C.
 
 ### Changed
 

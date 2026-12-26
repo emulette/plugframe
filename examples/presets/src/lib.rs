@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use plugframe::{
     Block, Editor, Param, Parameter, Parameters, Plugin, PluginError, Preset, Processor, Range,
-    Settings, Setup, Smoothed, Tail, support_folder, units,
+    Settings, Setup, Smoothed, Tail, support_folder, text, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -39,8 +39,7 @@ const PARAMETERS: [Parameter; 5] = [
         },
         8_000.0,
     )
-    .with_unit("Hz")
-    .with_decimals(0),
+    .with_text(text::hertz, text::parse_hertz),
     Parameter::new(
         "mix",
         "Mix",
