@@ -52,6 +52,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - VST3: a plugin gets the ids below 0 of the notes it takes, and the expressions of those notes, as after another plugin that sends notes, where the ids and the expressions were dropped.
 - CLAP: a host that asks whether a plugin takes a surround port's speakers hears of those of its auxiliary buses too, where only its main buses' counted.
 - AU: each note a host starts through an instrument's music device calls has an id of its own, by which the host ends it and the plugin gets it, where two notes whose pitches round to one key ended together and key 0's id was one no note may have.
+- AAX: a host older than Pro Tools 2023.3 is asked for its timecode only as its transport's version has it, where the render call asked it past its transport's end, which could crash it.
 
 ## [0.3.9] - 2026-12-24
 

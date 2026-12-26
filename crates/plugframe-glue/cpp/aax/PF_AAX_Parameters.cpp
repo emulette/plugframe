@@ -803,6 +803,10 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 	}
 	setLast(mIds.size());
 	PfTransport transport{};
+	// The node's transport tells the block's position, but has no version: only the methods of the first version of the
+	// transport's interface, those up to GetCurrentTicksPerBeat, may be asked of it, as a call of a later one is
+	// undefined on a host older than it. The later ones are asked of the instance's transport, which has versions and
+	// answers AAX_ERROR_UNIMPLEMENTED for a method the host lacks.
 	const AAX_ITransport* const host = ioRenderInfo->mTransportNode->GetTransport();
 	if (host)
 	{
@@ -838,13 +842,16 @@ void PF_AAX_Parameters::RenderAudio(AAX_SInstrumentRenderInfo* ioRenderInfo,
 			}
 		}
 		SetMusicalTime(transport, *host);
+	}
+	if (const AAX_ITransport* const instance = Transport())
+	{
 		// The session's timecode. The HD call (Pro Tools 2023.3 on) takes any start; before it, the start is 32-bit.
 		AAX_EFrameRate frameRate = AAX_eFrameRate_Undeclared;
 		int64_t start = 0;
-		if (host->GetHDTimeCodeInfo(&frameRate, &start) != AAX_SUCCESS)
+		if (instance->GetHDTimeCodeInfo(&frameRate, &start) != AAX_SUCCESS)
 		{
 			int32_t shortStart = 0;
-			if (host->GetTimeCodeInfo(&frameRate, &shortStart) == AAX_SUCCESS)
+			if (instance->GetTimeCodeInfo(&frameRate, &shortStart) == AAX_SUCCESS)
 				start = shortStart;
 			else
 				frameRate = AAX_eFrameRate_Undeclared;
