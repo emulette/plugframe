@@ -7,7 +7,7 @@
 
 use plugframe::{
     Block, Editor, Param, Parameter, Parameters, Plugin, PluginError, Processor, Range, Setup,
-    Smoothed,
+    Smoothed, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_ui::egui::{self, Ui, vec2};
@@ -61,7 +61,7 @@ impl Plugin for MyEffect {
     ) -> Result<MyEffectProcessor, PluginError> {
         Ok(MyEffectProcessor {
             gain: Smoothed::new(
-                linear(parameters.value(GAIN)),
+                units::db_to_gain(parameters.value(GAIN)) as f32,
                 RAMP_SECONDS,
                 setup.sample_rate,
             ),
@@ -86,11 +86,6 @@ fn update(ui: &mut Ui, _state: &mut (), frame: &mut Frame<'_, ()>) {
     });
 }
 
-/// `db` as a linear gain.
-fn linear(db: f64) -> f32 {
-    10f64.powf(db / 20.0) as f32
-}
-
 /// The gain, ramped to each new value. It allocates nothing as it processes.
 pub struct MyEffectProcessor {
     gain: Smoothed,
@@ -100,7 +95,8 @@ impl Processor for MyEffectProcessor {
     /// Processes a block in place on the audio thread, where nothing may allocate, lock, block or log: your
     /// processing goes here.
     fn process(&mut self, block: &mut Block<'_, '_>) {
-        self.gain.set_target(linear(block.value(GAIN)));
+        self.gain
+            .set_target(units::db_to_gain(block.value(GAIN)) as f32);
         let frames = block.frames();
         let channels = block.channels();
         for frame in 0..frames {

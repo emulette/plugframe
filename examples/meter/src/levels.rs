@@ -4,6 +4,8 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use plugframe::units;
+
 /// Where the level stops falling, in dBFS: silence, as far as a 16-bit signal goes. A level at rest is a level that
 /// does not change, which the editor does not draw again.
 const FLOOR_DB: f32 = -96.0;
@@ -102,7 +104,7 @@ impl Levels {
     /// block's peak is higher, and the highest peak rises to the peak if that is higher. The highest peak is raised
     /// first, so that whoever sees the new level sees the new peak as well.
     pub(crate) fn take(&self, reading: Reading) {
-        let peak = 20.0 * reading.peak.log10();
+        let peak = units::gain_to_db(f64::from(reading.peak)) as f32;
         self.highest.raise(peak);
         let fallen = self.level.get() - reading.falloff * reading.seconds;
         self.level.set(fallen.max(peak).max(FLOOR_DB));

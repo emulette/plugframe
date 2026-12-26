@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 use plugframe::{
     Block, Layout, Message, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
-    Processor, Range, Setup,
+    Processor, Range, Setup, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -116,7 +116,7 @@ impl Processor for MonoProcessor {
                 self.remote = on;
             }
         }
-        let gain = 10f32.powf(block.value(GAIN) as f32 / 20.0);
+        let gain = units::db_to_gain(block.value(GAIN)) as f32;
         let hold = block.value(HOLD);
         for channel in block.channels() {
             for sample in channel.iter_mut() {

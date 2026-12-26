@@ -78,7 +78,7 @@ where it allocates. The processor runs on the audio thread, and `process` must n
 ```rust
 fn processor(&self, setup: &Setup, parameters: &Parameters) -> Result<GainProcessor, PluginError> {
     Ok(GainProcessor {
-        gain: Smoothed::new(linear(parameters.value(GAIN)), RAMP_SECONDS, setup.sample_rate),
+        gain: Smoothed::new(units::db_to_gain(parameters.value(GAIN)) as f32, RAMP_SECONDS, setup.sample_rate),
     })
 }
 ```
@@ -87,7 +87,7 @@ Each block, the processor reads the gain once, as its handle's type, and ramps t
 
 ```rust
 fn process(&mut self, block: &mut Block<'_, '_>) {
-    self.gain.set_target(linear(block.value(GAIN)));
+    self.gain.set_target(units::db_to_gain(block.value(GAIN)) as f32);
     // ... each frame: let gain = self.gain.advance(); channel[frame] *= gain;
 }
 ```

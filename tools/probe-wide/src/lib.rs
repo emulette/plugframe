@@ -7,7 +7,7 @@
 
 use plugframe::{
     Block, Buses, Layout, Message, Param, Parameter, Parameters, Plugin, PluginError, Processor,
-    Range, Setup,
+    Range, Setup, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -137,7 +137,7 @@ impl WideProcessor {
 
 impl Processor for WideProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
-        let gain = 10f32.powf(block.value(OUTPUT) as f32 / 20.0);
+        let gain = units::db_to_gain(block.value(OUTPUT)) as f32;
         let gated = block.value(GATE) == GATE_NOTES;
         let input = block.input();
         let events = block.events();

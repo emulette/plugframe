@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use plugframe::{Analysis, EditorContext, Layout};
+use plugframe::{Analysis, EditorContext, Layout, units};
 
 use crate::GAIN;
 
@@ -84,7 +84,7 @@ impl Analysis for ClipPeak {
     }
 
     fn end_clip(&mut self) {
-        let db = 20.0 * f64::from(self.peak).log10();
+        let db = units::gain_to_db(f64::from(self.peak));
         log::info!("analysis clip ended, peak {db:.1} dBFS");
         self.last.set(db);
     }

@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use plugframe::{Analysis, Layout};
+use plugframe::{Analysis, Layout, units};
 
 /// What was measured of one clip.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -78,16 +78,11 @@ impl Tally {
     /// What the clip counted so far measures.
     fn measurement(&self) -> Measurement {
         Measurement {
-            peak_db: db(f64::from(self.peak)),
-            rms_db: db((self.squares / self.samples as f64).sqrt()),
+            peak_db: units::gain_to_db(f64::from(self.peak)),
+            rms_db: units::gain_to_db((self.squares / self.samples as f64).sqrt()),
             seconds: self.samples as f64 / (self.channels as f64 * self.sample_rate),
         }
     }
-}
-
-/// `level`, a fraction of full scale, in dBFS.
-fn db(level: f64) -> f64 {
-    20.0 * level.log10()
 }
 
 /// Measures each clip of a run, and gives each to the results as it ends.

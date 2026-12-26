@@ -1,11 +1,11 @@
 //! The saturator's editor: the factory presets, the button that saves the user's default and an A/B comparison above
 //! the sliders, and the saturation's curve, which the view setting shows.
 
-use plugframe::{EditorContext, Settings};
+use plugframe::{EditorContext, Settings, units};
 use plugframe_ui::egui::{self, CornerRadius, Sense, Shape, StrokeKind, Ui, Vec2, pos2, vec2};
 use plugframe_ui::{EguiEditor, Frame, widgets};
 
-use crate::{CURVE, DRIVE, FACTORY_PRESETS, MIX, OUTPUT, TONE, linear, save_default};
+use crate::{CURVE, DRIVE, FACTORY_PRESETS, MIX, OUTPUT, TONE, save_default};
 
 /// The editor's size in points.
 const SIZE: Vec2 = vec2(380.0, 410.0);
@@ -110,7 +110,7 @@ fn draw_curve(ui: &mut Ui, drive: f64) {
         visuals.widgets.noninteractive.bg_stroke,
         StrokeKind::Inside,
     );
-    let gain = linear(drive);
+    let gain = units::db_to_gain(drive) as f32;
     let points = (0..=CURVE_SEGMENTS)
         .map(|segment| {
             let input = f32::from(segment) / f32::from(CURVE_SEGMENTS) * 2.0 - 1.0;

@@ -51,6 +51,7 @@ pub mod state;
 pub mod support_folder;
 pub mod testing;
 mod track;
+pub mod units;
 mod worker;
 #[doc(hidden)]
 pub mod wrapper;

@@ -9,7 +9,7 @@ mod limiter;
 use limiter::Limiter;
 use plugframe::{
     Automation, Block, Editor, Param, Parameter, Parameters, Plugin, PluginError, Processor, Range,
-    Setup, Tail,
+    Setup, Tail, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_ui::egui::{self, Ui, vec2};
@@ -88,7 +88,7 @@ impl Plugin for Lookahead {
             limiter: Limiter::new(
                 self.latency(setup, parameters) as usize,
                 setup.sample_rate,
-                linear(parameters.value(CEILING)),
+                units::db_to_gain(parameters.value(CEILING)),
                 parameters.value(RELEASE),
             ),
         })
@@ -125,11 +125,6 @@ fn update(ui: &mut Ui, _state: &mut (), frame: &mut Frame<'_, ()>) {
     });
 }
 
-/// `db` as an amplitude.
-fn linear(db: f64) -> f64 {
-    10f64.powf(db / 20.0)
-}
-
 /// `milliseconds` as samples at `sample_rate`.
 fn samples(milliseconds: f64, sample_rate: f64) -> u32 {
     (milliseconds * 0.001 * sample_rate).round() as u32
@@ -147,8 +142,10 @@ impl Processor for LimiterProcessor {
         if block.starts_over() {
             self.limiter.clear();
         }
-        self.limiter
-            .set(linear(block.value(CEILING)), block.value(RELEASE));
+        self.limiter.set(
+            units::db_to_gain(block.value(CEILING)),
+            block.value(RELEASE),
+        );
         let delta = block.value(DELTA);
         let channels = block.channels().len();
         for frame in 0..block.frames() {

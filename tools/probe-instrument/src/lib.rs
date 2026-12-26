@@ -27,7 +27,7 @@ use std::time::Duration;
 use plugframe::{
     Automation, Block, Buses, Chord, Event, Expression, HostNotifier, Layout, Message, Note,
     Notice, Param, Parameter, ParameterEdits, Parameters, Plugin, PluginError, Preset, Processor,
-    Range, Scale, Setup, StateKind, Worker,
+    Range, Scale, Setup, StateKind, Worker, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -460,7 +460,7 @@ impl InstrumentProcessor {
                 if level {
                     return amplitude * (voice.pitch() as f32 + 1.0) / 128.0;
                 }
-                let frequency = 440.0 * 2f64.powf((voice.pitch() - 69.0) / 12.0);
+                let frequency = units::key_to_hz(voice.pitch());
                 let sample = (voice.phase * TAU).sin() as f32;
                 voice.phase = (voice.phase + frequency / sample_rate).fract();
                 amplitude * sample
@@ -473,7 +473,7 @@ impl Processor for InstrumentProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
         self.marked
             .store(u32::from(block.value(MARK)), Ordering::Relaxed);
-        let gain = 10f32.powf(block.value(GAIN) as f32 / 20.0);
+        let gain = units::db_to_gain(block.value(GAIN)) as f32;
         let level = block.value(SHAPE) == SHAPE_LEVEL;
         let key = block
             .key()

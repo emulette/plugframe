@@ -6,7 +6,7 @@ use std::f64::consts::TAU;
 
 use plugframe::{
     Block, Buses, Layout, Param, Parameter, Parameters, Plugin, PluginError, Processor, Range,
-    Setup,
+    Setup, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -77,7 +77,7 @@ pub struct ToneProcessor {
 
 impl Processor for ToneProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
-        let level = 10f64.powf(block.value(LEVEL) / 20.0);
+        let level = units::db_to_gain(block.value(LEVEL));
         for frame in 0..block.frames() {
             let sample = (level * (self.phase * TAU).sin()) as f32;
             self.phase = (self.phase + self.step).fract();

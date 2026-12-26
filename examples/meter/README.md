@@ -65,7 +65,7 @@ atomic, so that the editor and the state read them without a lock. `Levels` belo
 and the editor share, not to the processor: it outlives each processor, and the state reads it. `take` is the work:
 
 ```rust
-let peak = 20.0 * reading.peak.log10();
+let peak = units::gain_to_db(f64::from(reading.peak)) as f32;
 self.highest.raise(peak);
 let fallen = self.level.get() - reading.falloff * reading.seconds;
 self.level.set(fallen.max(peak).max(FLOOR_DB));

@@ -3,7 +3,7 @@
 
 use std::f64::consts::TAU;
 
-use plugframe::{Expression, Note, NoteExpression};
+use plugframe::{Expression, Note, NoteExpression, units};
 
 /// How many notes sound at once at most; a note past them takes the voice of the oldest released note, or else of the
 /// oldest.
@@ -124,8 +124,8 @@ impl Voice {
     /// Tunes the oscillator to the note's key, its tuning and the channel's `bend` of `bend_range` semitones.
     fn tune(&mut self, bend: f32, bend_range: f32, sample_rate: f64) {
         if let Some(note) = self.note {
-            let semitones = f64::from(note.key) - 69.0 + f64::from(self.tuning + bend * bend_range);
-            self.increment = 440.0 * 2f64.powf(semitones / 12.0) / sample_rate;
+            let key = f64::from(note.key) + f64::from(self.tuning + bend * bend_range);
+            self.increment = units::key_to_hz(key) / sample_rate;
         }
     }
 

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use plugframe::{
     Block, Editor, Param, Parameter, Parameters, Plugin, PluginError, Processor, Range, Setup,
-    Smoothed,
+    Smoothed, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_ui::egui::{self, Ui, vec2};
@@ -96,11 +96,6 @@ impl Plugin for Ducker {
     }
 }
 
-/// `db` as a linear gain.
-fn linear(db: f64) -> f32 {
-    10f64.powf(db / 20.0) as f32
-}
-
 /// The gain, lowered while the key is loud. It allocates nothing as it processes.
 pub struct DuckerProcessor {
     gain: Smoothed,
@@ -113,8 +108,8 @@ pub struct DuckerProcessor {
 
 impl Processor for DuckerProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
-        let threshold = linear(block.value(THRESHOLD));
-        let lowered = linear(-block.value(DEPTH));
+        let threshold = units::db_to_gain(block.value(THRESHOLD)) as f32;
+        let lowered = units::db_to_gain(-block.value(DEPTH)) as f32;
         // The key is read-only and outlives the borrow of the block, so it is read while the channels are written.
         let key = block.key().unwrap_or(&[]);
         self.seen

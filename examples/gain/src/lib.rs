@@ -4,7 +4,7 @@
 
 use plugframe::{
     Block, Editor, Layout, Param, Parameter, Parameters, Plugin, PluginError, Processor, Range,
-    Setup, Smoothed,
+    Setup, Smoothed, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_ui::egui::{self, Ui, vec2};
@@ -89,7 +89,7 @@ impl Plugin for Gain {
     ) -> Result<GainProcessor, PluginError> {
         Ok(GainProcessor {
             gain: Smoothed::new(
-                linear(parameters.value(GAIN)),
+                units::db_to_gain(parameters.value(GAIN)) as f32,
                 RAMP_SECONDS,
                 setup.sample_rate,
             ),
@@ -114,11 +114,6 @@ fn update(ui: &mut Ui, _state: &mut (), frame: &mut Frame<'_, ()>) {
     });
 }
 
-/// `db` as a linear gain.
-fn linear(db: f64) -> f32 {
-    10f64.powf(db / 20.0) as f32
-}
-
 /// The gain, ramped to each new value. It allocates nothing as it processes.
 pub struct GainProcessor {
     gain: Smoothed,
@@ -126,7 +121,8 @@ pub struct GainProcessor {
 
 impl Processor for GainProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
-        self.gain.set_target(linear(block.value(GAIN)));
+        self.gain
+            .set_target(units::db_to_gain(block.value(GAIN)) as f32);
         let frames = block.frames();
         let channels = block.channels();
         for frame in 0..frames {

@@ -33,6 +33,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AU: `Parameter::for_experts` sets a parameter apart for expert users, which hosts that show a simpler view leave out there.
 - AU: `Parameter::with_dependents` names the parameters that change as another does, as those a macro moves, which hosts then read again when it changes.
 - AU: `Plugin::OVERVIEW` names the parameters that say most of the plugin, which hosts with room for a few show, as in a mixer's strip.
+- `plugframe::units` has the sums between decibels and gains (`db_to_gain`, `gain_to_db`) and between MIDI keys and hertz (`key_to_hz`, `hz_to_key`).
 
 ### Changed
 

@@ -42,7 +42,7 @@ use plugframe::{
     Analysis, Automation, AuxBus, Block, Curve, CurveKind, Editor, EditorContext, Function, Host,
     HostNotifier, Layout, Meter, MeterKind, Notice, Param, Parameter, ParameterEdits, Parameters,
     Plugin, PluginError, Preset, ProcessMode, Processor, Range, Ring, Segment, Setup, Smoothed,
-    Speaker, SpeakerKind, StateKind, Tail, Taper, Track, Values,
+    Speaker, SpeakerKind, StateKind, Tail, Taper, Track, Values, units,
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
@@ -626,7 +626,7 @@ impl Plugin for Probe {
         let channels = setup.layout.channels();
         Ok(GainProcessor {
             gain: Smoothed::new(
-                linear(parameters.value(GAIN)),
+                units::db_to_gain(parameters.value(GAIN)) as f32,
                 RAMP_SECONDS,
                 setup.sample_rate,
             ),
@@ -839,11 +839,6 @@ impl ClapPlugin for Probe {
 /// How long the gain takes to move to a new value.
 pub const RAMP_SECONDS: f64 = 0.01;
 
-/// `db` as a linear gain.
-fn linear(db: f64) -> f32 {
-    10f64.powf(db / 20.0) as f32
-}
-
 /// The gain, ramped, through a delay line as long as the latency it was made with, then Echo, then Solo.
 pub struct GainProcessor {
     gain: Smoothed,
@@ -898,7 +893,7 @@ impl Processor for GainProcessor {
         if let Some((frames, peak)) = self.scanned.take() {
             log::info!(
                 "clip scanned: {frames} frames, peak {:.1} dBFS",
-                20.0 * peak.log10()
+                units::gain_to_db(f64::from(peak))
             );
         }
         // The measurement is the processor's own: it tells the host as it changes, and the next processor has it.
@@ -931,7 +926,8 @@ impl Processor for GainProcessor {
         }
         let echo = block.value(ECHO);
         let echo_slots = self.echoes.first().map_or(1, Vec::len);
-        self.gain.set_target(linear(block.plain(GAIN)));
+        self.gain
+            .set_target(units::db_to_gain(block.plain(GAIN)) as f32);
         let slots = self.lines.first().map_or(1, Vec::len);
         let frames = block.frames();
         // Listening, the key in place of the input: each channel its key channel, the key's last where the key has fewer
@@ -989,11 +985,11 @@ impl Processor for GainProcessor {
             self.position = next;
             self.echo_position = (self.echo_position + 1) % echo_slots;
         }
-        self.reduction = -20.0 * lowest.log10();
+        self.reduction = -units::gain_to_db(f64::from(lowest)) as f32;
         (self.input_peak, self.output_peak) = (input_peak, output_peak);
         // Silence's decibels are none; its peak is the least.
         let peak = f64::from(output_peak.max(f32::MIN_POSITIVE));
-        block.show(PEAK, 20.0 * peak.log10());
+        block.show(PEAK, units::gain_to_db(peak));
         block.show(GAIN_REDUCTION, -f64::from(self.reduction));
     }
 

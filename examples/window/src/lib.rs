@@ -4,7 +4,7 @@
 
 use plugframe::{
     Block, Editor, Param, Parameter, Parameters, Plugin, PluginError, Processor, Range, Setup,
-    Smoothed,
+    Smoothed, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_ui::egui::{self, DroppedFileHandle, Ui, Vec2, vec2};
@@ -53,7 +53,7 @@ impl Plugin for Windowed {
     ) -> Result<GainProcessor, PluginError> {
         Ok(GainProcessor {
             gain: Smoothed::new(
-                linear(parameters.value(GAIN)),
+                units::db_to_gain(parameters.value(GAIN)) as f32,
                 RAMP_SECONDS,
                 setup.sample_rate,
             ),
@@ -117,11 +117,6 @@ pub fn file_names(files: &[DroppedFileHandle]) -> Vec<String> {
         .collect()
 }
 
-/// `db` as a linear gain.
-fn linear(db: f64) -> f32 {
-    10f64.powf(db / 20.0) as f32
-}
-
 /// The gain, ramped to each new value.
 pub struct GainProcessor {
     gain: Smoothed,
@@ -129,7 +124,8 @@ pub struct GainProcessor {
 
 impl Processor for GainProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
-        self.gain.set_target(linear(block.value(GAIN)));
+        self.gain
+            .set_target(units::db_to_gain(block.value(GAIN)) as f32);
         let frames = block.frames();
         let channels = block.channels();
         for frame in 0..frames {

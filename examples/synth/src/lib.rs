@@ -7,7 +7,7 @@ mod voices;
 
 use plugframe::{
     Block, Buses, Editor, Layout, Message, Param, Parameter, Parameters, Plugin, PluginError,
-    Processor, Range, Setup, Smoothed, Tail,
+    Processor, Range, Setup, Smoothed, Tail, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_ui::egui::{self, Ui, vec2};
@@ -114,7 +114,7 @@ impl Plugin for Synth {
             voices: Voices::new(setup.sample_rate),
             sample_rate: setup.sample_rate,
             volume: Smoothed::new(
-                linear(parameters.value(VOLUME)),
+                units::db_to_gain(parameters.value(VOLUME)) as f32,
                 RAMP_SECONDS,
                 setup.sample_rate,
             ),
@@ -148,11 +148,6 @@ fn update(ui: &mut Ui, _state: &mut (), frame: &mut Frame<'_, ()>) {
         widgets::slider(ui, frame, VOLUME);
         widgets::toggle(ui, frame, BYPASS);
     });
-}
-
-/// `db` as a linear gain.
-fn linear(db: f64) -> f32 {
-    10f64.powf(db / 20.0) as f32
 }
 
 /// The voices and the output's volume. It allocates nothing as it processes.
@@ -206,7 +201,8 @@ impl Processor for SynthProcessor {
             self.bend_range = bend_range;
             self.voices.retune(&settings);
         }
-        self.volume.set_target(linear(block.value(VOLUME)));
+        self.volume
+            .set_target(units::db_to_gain(block.value(VOLUME)) as f32);
         // The events in order, each taken at its frame: a note starts on the sample its offset names.
         let events = block.events();
         let mut events = events.iter().peekable();

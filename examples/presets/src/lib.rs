@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use plugframe::{
     Block, Editor, Param, Parameter, Parameters, Plugin, PluginError, Preset, Processor, Range,
-    Settings, Setup, Smoothed, Tail, support_folder,
+    Settings, Setup, Smoothed, Tail, support_folder, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_vst3::Vst3Plugin;
@@ -155,13 +155,13 @@ impl Plugin for Saturator {
         let ramp = |value: f32| Smoothed::new(value, RAMP_SECONDS, setup.sample_rate);
         Ok(SaturatorProcessor {
             sample_rate: setup.sample_rate,
-            drive: ramp(linear(parameters.value(DRIVE))),
+            drive: ramp(units::db_to_gain(parameters.value(DRIVE)) as f32),
             coefficient: ramp(cutoff_coefficient(
                 parameters.value(TONE),
                 setup.sample_rate,
             )),
             mix: ramp((parameters.value(MIX) / 100.0) as f32),
-            output: ramp(linear(parameters.value(OUTPUT))),
+            output: ramp(units::db_to_gain(parameters.value(OUTPUT)) as f32),
             low_pass: vec![0.0; setup.layout.channels()],
         })
     }
@@ -204,11 +204,6 @@ fn default_path() -> io::Result<PathBuf> {
     support_folder::path(Saturator::NAME, DEFAULT_FILE)
 }
 
-/// `db` as a linear gain.
-fn linear(db: f64) -> f32 {
-    10f64.powf(db / 20.0) as f32
-}
-
 /// How much of the way to its input a one-pole low-pass at `hertz` goes each sample.
 fn cutoff_coefficient(hertz: f64, sample_rate: f64) -> f32 {
     (1.0 - (-std::f64::consts::TAU * hertz / sample_rate).exp()) as f32
@@ -230,11 +225,13 @@ pub struct SaturatorProcessor {
 
 impl Processor for SaturatorProcessor {
     fn process(&mut self, block: &mut Block<'_, '_>) {
-        self.drive.set_target(linear(block.value(DRIVE)));
+        self.drive
+            .set_target(units::db_to_gain(block.value(DRIVE)) as f32);
         self.coefficient
             .set_target(cutoff_coefficient(block.value(TONE), self.sample_rate));
         self.mix.set_target((block.value(MIX) / 100.0) as f32);
-        self.output.set_target(linear(block.value(OUTPUT)));
+        self.output
+            .set_target(units::db_to_gain(block.value(OUTPUT)) as f32);
         let frames = block.frames();
         let channels = block.channels();
         for frame in 0..frames {

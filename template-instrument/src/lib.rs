@@ -10,7 +10,7 @@ use std::f64::consts::TAU;
 
 use plugframe::{
     Block, Buses, Editor, Layout, Message, Note, Param, Parameter, Parameters, Plugin, PluginError,
-    Processor, Range, Setup, Smoothed, Tail,
+    Processor, Range, Setup, Smoothed, Tail, units,
 };
 use plugframe_clap::{ClapPlugin, features};
 use plugframe_ui::egui::{self, Ui, vec2};
@@ -82,7 +82,7 @@ impl Plugin for MyInstrument {
             started: 0,
             sample_rate: setup.sample_rate,
             volume: Smoothed::new(
-                linear(parameters.value(VOLUME)),
+                units::db_to_gain(parameters.value(VOLUME)) as f32,
                 RAMP_SECONDS,
                 setup.sample_rate,
             ),
@@ -111,11 +111,6 @@ fn update(ui: &mut Ui, _state: &mut (), frame: &mut Frame<'_, ()>) {
         widgets::slider(ui, frame, VOLUME);
         widgets::toggle(ui, frame, BYPASS);
     });
-}
-
-/// `db` as a linear gain.
-fn linear(db: f64) -> f32 {
-    10f64.powf(db / 20.0) as f32
 }
 
 /// One voice: free, or playing a note.
@@ -196,7 +191,7 @@ impl MyInstrumentProcessor {
                 .unwrap_or(0),
         };
         self.started += 1;
-        let frequency = 440.0 * 2f64.powf((f64::from(note.key) - 69.0) / 12.0);
+        let frequency = units::key_to_hz(f64::from(note.key));
         // A voice taken from another note goes on from that note's phase and level, which softens the change.
         let Voice { phase, level, .. } = self.voices[voice];
         self.voices[voice] = Voice {
@@ -223,7 +218,8 @@ impl Processor for MyInstrumentProcessor {
     /// Processes a block on the audio thread, where nothing may allocate, lock, block or log: your sound goes here.
     /// The channels start silent; the notes and MIDI of the block come in order, each at its frame.
     fn process(&mut self, block: &mut Block<'_, '_>) {
-        self.volume.set_target(linear(block.value(VOLUME)));
+        self.volume
+            .set_target(units::db_to_gain(block.value(VOLUME)) as f32);
         let rise = (1.0 / (ATTACK_SECONDS * self.sample_rate)) as f32;
         let fall = (1.0 / (RELEASE_SECONDS * self.sample_rate)) as f32;
         let events = block.events();
