@@ -140,6 +140,8 @@ struct PF_Told
 	std::optional<std::string> language, projectPath;
 	bool hasRole = false;
 	uint32_t role = 0;
+	/// A preview is under way, and the analysis is told of it.
+	bool previews = false, previewsAnalysis = false;
 	bool refusesBypass = false;
 	bool hasTrack = false;
 	std::string track;
@@ -596,6 +598,8 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 		image->plugframe_set_project_path(inner, said.projectPath->c_str(), true);
 	if (said.hasRole)
 		image->plugframe_set_role(inner, said.role);
+	if (said.previews)
+		image->plugframe_set_preview(inner, true, said.previewsAnalysis);
 	if (said.refusesBypass)
 		image->plugframe_refuse_bypass(inner);
 	if (said.hasTrack)
@@ -1116,6 +1120,18 @@ void plugframe_set_role(const PfPlugin* plugin, uint32_t role)
 	}
 	const PF_Guard guard(plugin);
 	guard.image->plugframe_set_role(guard.inner, role);
+}
+
+void plugframe_set_preview(const PfPlugin* plugin, bool previewing, bool analysis)
+{
+	PF_Handle* const handle = HandleOf(plugin);
+	{
+		const std::lock_guard<std::mutex> told(handle->told);
+		handle->said.previews = previewing;
+		handle->said.previewsAnalysis = analysis;
+	}
+	const PF_Guard guard(plugin);
+	guard.image->plugframe_set_preview(guard.inner, previewing, analysis);
 }
 
 bool plugframe_prepare(const PfPlugin* plugin, double sample_rate, uint32_t input, uint32_t output, uint32_t key,

@@ -52,6 +52,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `Block::input_silent` says whether every sample of the main input is 0 in a block, so that a processor that holds no sound may leave out its work.
 - `cargo-plugframe`: `[package.metadata.plugframe.aax]` keys say more of the plugin's AudioSuite plugin: `multi-input-only`, `continuous-only`, `preview`, `preview-without-analysis`, `reverse`, `destination-track`, `dither` and `whole-track`, which reads the track past the clip's end for the latency, and `clip-suffix`, `analyze-label` and `render-label`, for the rendered clip's name and the window's buttons.
 - `EditorContext::request_render` and `HostEdits::request_render`: an editor asks the host to render the clips selected, which Pro Tools does for the plugin's AudioSuite plugin while its window is open; `testing::RecordingHost` records it as `HostEdit::Render`.
+- `Setup::preview` and `Analysis::set_preview`: whether the host renders and analyses for the user to listen, as Pro Tools' Preview of an AudioSuite plugin does, and not for a clip that stays; `TestHost::with_preview` sets an instance up so.
 
 ### Changed
 

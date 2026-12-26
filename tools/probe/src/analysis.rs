@@ -69,6 +69,10 @@ impl ClipPeak {
 }
 
 impl Analysis for ClipPeak {
+    fn set_preview(&mut self, previewing: bool) {
+        log::info!("the analysis told of a preview: {previewing}");
+    }
+
     fn begin_clip(&mut self, _sample_rate: f64, layout: Layout) -> bool {
         log::info!("analysis clip begun in {layout:?}");
         self.peak = 0.0;

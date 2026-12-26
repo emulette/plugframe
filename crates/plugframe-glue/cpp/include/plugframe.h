@@ -677,6 +677,11 @@ void plugframe_analysis_end(const PfPlugin* plugin);
 /// The host ended the run.
 void plugframe_analysis_end_run(const PfPlugin* plugin);
 
+/// The host starts a preview, or ended it, before the passes it makes for it: the renders that begin from now on have it
+/// in their processors' set-up, and with analysis, for the analysis AudioSuite plugin's instance, the analysis is told
+/// where it changed. Not called during plugframe_render.
+void plugframe_set_preview(const PfPlugin* plugin, bool previewing, bool analysis);
+
 /// How the glue reads the clip a render processes: read writes up to frames frames from location, in frames from the
 /// clip's start, into each of channels, and as many of the key's, at the same location, to key where it is not null,
 /// and returns how many it wrote: fewer, or none, where it has no more. The clip is length frames long, past which the

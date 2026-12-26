@@ -349,6 +349,13 @@ impl<P: Plugin> Instance<P> {
             .change(|prepared| prepared.offline_edit = offline_edit);
     }
 
+    /// Notes whether the host renders for the user to listen (`Setup::preview`), for the set-up of the processors made
+    /// from now on.
+    pub fn set_preview(&self, preview: bool) {
+        self.configured
+            .change(|prepared| prepared.preview = preview);
+    }
+
     /// Whether the plugin's main input and output take `layout`, the same in and out: one of its `LAYOUTS`, for a
     /// plugin that lists no `BUSES`.
     pub fn takes_layout(&self, layout: Layout) -> bool {
@@ -1302,6 +1309,7 @@ mod tests {
                 mode: ProcessMode::Realtime,
                 role: Role::Insert,
                 offline_edit: false,
+                preview: false,
             })
         );
         assert_eq!(context.latency(), Some(0));

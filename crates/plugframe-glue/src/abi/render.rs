@@ -43,6 +43,25 @@ const _: () = assert!(
         && offset_of!(PfClipReader, length) == 16
 );
 
+/// The host starts a preview, or ended it, before the passes it makes for it: the renders that begin from now on have it
+/// in their processors' set-up (`Setup::preview`), and with `analysis`, for the analysis AudioSuite plugin's instance,
+/// the analysis is told where it changed. Not called during `plugframe_render`.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_set_preview(
+    plugin: *const PfPlugin,
+    previewing: bool,
+    analysis: bool,
+) {
+    panics::caught((), || {
+        // SAFETY: the caller passes a live instance.
+        unsafe { glued(plugin) }.set_preview(previewing, analysis);
+    });
+}
+
 /// A render of a clip in the layout numbered `layout` starts (`plugframe_layout_of` gives a clip's), `ahead` frames
 /// ahead of the clip, at that negative location: processing is set up afresh in it, as `plugframe_prepare` sets it up,
 /// and the processor is to be given the clip's first frames, as many as its latency less `ahead`, before the first

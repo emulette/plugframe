@@ -44,8 +44,8 @@ use plugframe::{
     Analysis, Automation, AuxBus, AuxDirection, Block, Curve, CurveKind, Editor, EditorContext,
     Function, Host, HostNotifier, Layout, Meter, MeterKind, Notice, Param, Parameter,
     ParameterEdits, Parameters, Plugin, PluginError, Preset, ProcessMode, Processor, Project,
-    Range, Ring, Segment, Setup, Smoothed, Speaker, SpeakerKind, StateKind, Tail, Taper, Track,
-    Values, units,
+    Range, Ring, Role, Segment, Setup, Smoothed, Speaker, SpeakerKind, StateKind, Tail, Taper,
+    Track, Values, units,
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
@@ -658,6 +658,9 @@ impl Plugin for Probe {
     ) -> Result<GainProcessor, PluginError> {
         let latency = self.latency(setup, parameters);
         self.seen.made(setup, latency);
+        if setup.role == Role::AudioSuite {
+            log::info!("made to render, for a preview: {}", setup.preview);
+        }
         let latency = latency as usize;
         let channels = setup.layout.channels();
         Ok(GainProcessor {

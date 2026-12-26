@@ -6,6 +6,10 @@ use crate::layout::Layout;
 
 /// A plugin's analysis of clips.
 pub trait Analysis {
+    /// The host starts a preview, or ended it: told before what it analyses for it, as Pro Tools does. The processors
+    /// that render for it have it in their set-up (`Setup::preview`).
+    fn set_preview(&mut self, _previewing: bool) {}
+
     /// The host starts a run over the clips selected: AAX's start of a pass group, before any of its passes. One
     /// Analyze, Render or preview is one run. Pro Tools' Render renders without analysing first: its run begins no
     /// clip.

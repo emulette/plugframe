@@ -51,6 +51,8 @@ pub struct Prepared {
     pub processing: Option<Processing>,
     /// Whether the host processes with the instance offline as an edit (`Setup::offline_edit`).
     pub offline_edit: bool,
+    /// Whether the host renders for the user to listen (`Setup::preview`).
+    pub preview: bool,
 }
 
 /// The most channels a bus has: seventh-order ambisonics'.
@@ -81,6 +83,7 @@ impl Configured {
                 role: Role::Insert,
                 processing: None,
                 offline_edit: false,
+                preview: false,
             }),
             latency: AtomicU32::new(0),
             tail: AtomicU64::new(encode_tail(Tail::None)),
@@ -168,6 +171,7 @@ impl Prepared {
             mode: processing.mode,
             role: self.role,
             offline_edit: self.offline_edit,
+            preview: self.preview,
         })
     }
 }

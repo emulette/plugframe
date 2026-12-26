@@ -769,6 +769,11 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	// An AudioSuite plugin's instance sets its processing up afresh as each clip's render starts.
 	if (!mRendersClips && (latencyTaken || passStarts))
 		plugframe_restart(mPlugin);
+	// The host tells an AudioSuite plugin's instance of a preview before the first pass it makes for it.
+	if (inNotificationType == AAX_eNotificationEvent_ASPreviewState && inNotificationData &&
+	    inNotificationDataSize == sizeof(int32_t))
+		plugframe_set_preview(mPlugin, *static_cast<const int32_t*>(inNotificationData) == AAX_ePreviewState_Start,
+		                      mAnalysis);
 	// A run of an analysis AudioSuite plugin is a pass group: every analysis and render pass of one Analyze, Render or
 	// preview, the group ending after the last of them. A processing AudioSuite plugin's pass groups are no runs.
 	if (mAnalysis && processingState == AAX_eProcessingState_BeginPassGroup)

@@ -88,6 +88,9 @@ pub(crate) trait Glued {
     /// Tells the plugin what the instance is to its host; an AudioSuite one processes offline, without playback, from
     /// now.
     fn set_role(&self, role: Role);
+    /// The host starts a preview, or ended it: the processors made from now on have it in their set-up, and with
+    /// `analysis` the instance's analysis is told, where it is not as it was.
+    fn set_preview(&self, previewing: bool, analysis: bool);
     /// Sets the parameter at `index` to `normalized` from `frame` of the next block on, as a host's automation within a
     /// block does.
     fn change_at(&self, index: usize, frame: usize, normalized: f64);
@@ -260,6 +263,8 @@ pub(crate) struct Glue<P: Plugin> {
     packets: Mutex<(Option<PacketReader>, PacketWriter)>,
     /// The analysis, once a run asked for it.
     analysis: RefCell<Option<Box<dyn Analysis>>>,
+    /// The analysis was told of a preview, and not of its end.
+    analysis_previews: AtomicBool,
     /// A run of the analysis is under way.
     analysis_running: AtomicBool,
     /// A run of the analysis is under way that has rendered nothing since it began or since a clip was last analysed.
@@ -290,6 +295,7 @@ impl<P: Plugin> Glue<P> {
                 PacketWriter::default(),
             )),
             analysis: RefCell::new(None),
+            analysis_previews: AtomicBool::new(false),
             analysis_running: AtomicBool::new(false),
             analysis_unended: AtomicBool::new(false),
             curved: (!P::CURVES.is_empty()).then(|| Parameters::new(P::PARAMETERS)),
@@ -576,6 +582,16 @@ impl<P: Plugin> Glued for Glue<P> {
             self.set_offline(true);
         }
         self.instance.set_role(role);
+    }
+
+    fn set_preview(&self, previewing: bool, analysis: bool) {
+        self.instance.set_preview(previewing);
+        if analysis
+            && self.analysis_previews.swap(previewing, Ordering::AcqRel) != previewing
+            && let Some(analysis) = self.analysis().as_mut()
+        {
+            analysis.set_preview(previewing);
+        }
     }
 
     fn change_at(&self, index: usize, frame: usize, normalized: f64) {

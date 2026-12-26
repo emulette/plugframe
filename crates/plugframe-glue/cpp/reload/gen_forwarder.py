@@ -41,6 +41,7 @@ SPECIAL = {
     "plugframe_set_host_language",
     "plugframe_set_project_path",
     "plugframe_set_role",
+    "plugframe_set_preview",
     "plugframe_prepare",
     "plugframe_prepare_per_channel",
     "plugframe_stop",

@@ -125,6 +125,7 @@ mod tests {
     use crate::abi::layout::PF_LAYOUT_NONE;
     use crate::abi::plugin::tests::Passing;
     use crate::abi::plugin::{PF_KIND_EFFECT, new, plugframe_free, plugframe_layout_of};
+    use crate::abi::render::{plugframe_render_begin, plugframe_set_preview};
 
     /// What the test plugin's analysis saw: each clip's layout and frames, the runs begun and ended, and the analyses
     /// ended.
@@ -132,11 +133,17 @@ mod tests {
 
     thread_local! {
         static SEEN: Rc<RefCell<Seen>> = Rc::default();
+        /// The previews the test plugin's analysis was told of, and whether each of its processors was made for one.
+        static PREVIEWS: RefCell<(Vec<bool>, Vec<bool>)> = RefCell::default();
     }
 
     struct Counting;
 
     impl Analysis for Counting {
+        fn set_preview(&mut self, previewing: bool) {
+            PREVIEWS.with_borrow_mut(|(told, _)| told.push(previewing));
+        }
+
         fn begin_run(&mut self) {
             SEEN.with(|seen| seen.borrow_mut().1 += 1);
         }
@@ -182,9 +189,10 @@ mod tests {
 
         fn processor(
             &self,
-            _setup: &Setup,
+            setup: &Setup,
             _parameters: &Parameters,
         ) -> Result<Passing, PluginError> {
+            PREVIEWS.with_borrow_mut(|(_, made)| made.push(setup.preview));
             Ok(Passing)
         }
 
@@ -241,7 +249,7 @@ mod tests {
         let ended = unsafe {
             let plugin = new::<Analysed>(c"test".as_ptr(), PF_KIND_EFFECT);
             let render = || {
-                assert!(crate::abi::render::plugframe_render_begin(
+                assert!(plugframe_render_begin(
                     plugin, 48_000.0, stereo, 64, 0, false
                 ));
             };
@@ -271,7 +279,7 @@ mod tests {
         let ended = unsafe {
             let plugin = new::<Analysed>(c"test".as_ptr(), PF_KIND_EFFECT);
             let render = || {
-                assert!(crate::abi::render::plugframe_render_begin(
+                assert!(plugframe_render_begin(
                     plugin, 48_000.0, stereo, 64, 0, false
                 ));
             };
@@ -295,5 +303,35 @@ mod tests {
             ended
         };
         assert_eq!(ended, (1, 2, 2));
+    }
+
+    #[test]
+    fn a_preview_reaches_its_renders_set_up_and_the_analysis_once() {
+        let stereo = layout::number(Layout::Stereo);
+        // SAFETY: the format is a nul-terminated string; the instance is freed below and used only before.
+        unsafe {
+            let plugin = new::<Analysed>(c"test".as_ptr(), PF_KIND_EFFECT);
+            let render = || {
+                assert!(plugframe_render_begin(
+                    plugin, 48_000.0, stereo, 64, 0, false
+                ));
+            };
+            render();
+            // A start told twice, and an end with no start before it.
+            plugframe_set_preview(plugin, false, true);
+            plugframe_set_preview(plugin, true, true);
+            plugframe_set_preview(plugin, true, true);
+            render();
+            plugframe_set_preview(plugin, false, true);
+            render();
+            // A processing instance's.
+            plugframe_set_preview(plugin, true, false);
+            render();
+            plugframe_free(plugin);
+        }
+        assert_eq!(
+            PREVIEWS.take(),
+            (vec![true, false], vec![false, true, false, true])
+        );
     }
 }

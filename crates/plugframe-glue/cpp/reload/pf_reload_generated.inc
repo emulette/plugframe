@@ -108,6 +108,7 @@ struct PfImage {
 	void (*plugframe_analysis_add)(const PfPlugin* plugin, const float* const* inputs, uint32_t channels, uint32_t frames);
 	void (*plugframe_analysis_end)(const PfPlugin* plugin);
 	void (*plugframe_analysis_end_run)(const PfPlugin* plugin);
+	void (*plugframe_set_preview)(const PfPlugin* plugin, bool previewing, bool analysis);
 	bool (*plugframe_render_begin)(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t max_frames, uint32_t ahead, bool scan);
 	uint32_t (*plugframe_render)(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels, bool keyed, int64_t location, uint32_t frames);
 	bool (*plugframe_has_editor)(const PfPlugin* plugin);
@@ -238,6 +239,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_analysis_add = reinterpret_cast<void (*)(const PfPlugin* plugin, const float* const* inputs, uint32_t channels, uint32_t frames)>(PF_Symbol(image.library, "plugframe_analysis_add"));
 	image.plugframe_analysis_end = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_analysis_end"));
 	image.plugframe_analysis_end_run = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_analysis_end_run"));
+	image.plugframe_set_preview = reinterpret_cast<void (*)(const PfPlugin* plugin, bool previewing, bool analysis)>(PF_Symbol(image.library, "plugframe_set_preview"));
 	image.plugframe_render_begin = reinterpret_cast<bool (*)(const PfPlugin* plugin, double sample_rate, uint32_t layout, uint32_t max_frames, uint32_t ahead, bool scan)>(PF_Symbol(image.library, "plugframe_render_begin"));
 	image.plugframe_render = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, PfClipReader reader, float* const* outputs, uint32_t channels, bool keyed, int64_t location, uint32_t frames)>(PF_Symbol(image.library, "plugframe_render"));
 	image.plugframe_has_editor = reinterpret_cast<bool (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_has_editor"));
@@ -472,6 +474,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_analysis_end";
 	if (!image.plugframe_analysis_end_run)
 		return "plugframe_analysis_end_run";
+	if (!image.plugframe_set_preview)
+		return "plugframe_set_preview";
 	if (!image.plugframe_render_begin)
 		return "plugframe_render_begin";
 	if (!image.plugframe_render)

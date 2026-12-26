@@ -238,6 +238,9 @@ Pro Tools (AAX, Pro Tools Developer):
 - Render from the editor: the editor's Render renders the clips selected as the window's Render Pf does, and in an insert
   does nothing. With `analysis-required = true`, the log has the clips' "analysis clip begun" before their "processing set
   up".
+- Preview or render: a preview of either AudioSuite plugin logs "made to render, for a preview: true", and a Render
+  after it "false"; the analysis plugin's logs "the analysis told of a preview: true" before its first "analysis clip
+  begun", and "false" once as it stops.
 - Surround AudioSuite: in multi-input mode, Render on a 5.1 clip renders it as the 5.1 insert does, each channel in
   place, Solo included; Analyze on a 5.1 clip logs "analysis clip begun in Surround51". A surround insert's key is
   mono, and Listen plays it on every channel.

@@ -253,6 +253,13 @@ impl<P: Plugin> TestHost<P> {
         self
     }
 
+    /// The instance as a host that renders for the user to listen sets it up, or not: `Setup::preview`, as Pro Tools'
+    /// Preview of an AudioSuite plugin gives it. Not so until then.
+    pub fn with_preview(self, preview: bool) -> Self {
+        self.instance.set_preview(preview);
+        self
+    }
+
     /// The instance told it runs in `host` (`Plugin::set_host`), as a format tells it once it knows.
     pub fn with_host_info(self, host: &Host) -> Self {
         self.instance.plugin.set_host(host);
@@ -1476,19 +1483,17 @@ mod tests {
     }
 
     #[test]
-    fn a_test_host_sets_processing_up_as_an_offline_edit_once_told() {
-        let offline_edit = |host: TestHost<Started>| {
+    fn a_test_host_sets_processing_up_as_an_offline_edit_or_a_preview_once_told() {
+        let told = |host: TestHost<Started>| {
             assert!(host.activate(48_000.0, 64, ProcessMode::Offline).is_ok());
             host.editor_context()
                 .setup()
-                .map(|setup| setup.offline_edit)
+                .map(|setup| (setup.offline_edit, setup.preview))
         };
-        let plain = TestHost::<Started>::at_defaults().with_layout(Layout::Mono);
-        assert_eq!(offline_edit(plain), Some(false));
-        let edit = TestHost::<Started>::at_defaults()
-            .with_layout(Layout::Mono)
-            .with_offline_edit(true);
-        assert_eq!(offline_edit(edit), Some(true));
+        let host = || TestHost::<Started>::at_defaults().with_layout(Layout::Mono);
+        assert_eq!(told(host()), Some((false, false)));
+        assert_eq!(told(host().with_offline_edit(true)), Some((true, false)));
+        assert_eq!(told(host().with_preview(true)), Some((false, true)));
     }
 
     #[test]

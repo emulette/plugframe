@@ -93,6 +93,10 @@ pub struct Setup {
     /// clip, both with the instance whose editor auditions the edit and with the one that applies it. Only a VST3 host
     /// says so, by its I/O mode, and not for a bounce or an export; always `false` in CLAP, AU and AAX.
     pub offline_edit: bool,
+    /// Whether the host renders for the user to listen, as Pro Tools' Preview of an AudioSuite plugin does, and not for
+    /// a clip that stays, for which the plugin may take a costlier processing. Only AAX says so; always `false` in the
+    /// other formats and in an insert.
+    pub preview: bool,
 }
 
 /// How long the plugin goes on sounding after its input falls silent: on the output's timeline, how long the output
