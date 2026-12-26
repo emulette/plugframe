@@ -4,7 +4,10 @@
 use std::ffi::CStr;
 
 use plugframe::{Function, panics};
-use vst3::Steinberg::Vst::FunctionNameType::{kCompGainReduction, kLowLatencyMode};
+use vst3::Steinberg::Vst::FunctionNameType::{
+    kCompGainReduction, kDryWetMix, kLowLatencyMode, kPanPosCenterX, kPanPosCenterY,
+    kPanPosCenterZ, kRandomize,
+};
 use vst3::Steinberg::Vst::{IParameterFunctionNameTrait, ParamID, UnitID, kNoParamId, kRootUnitId};
 use vst3::Steinberg::{
     FIDString, kInternalError, kInvalidArgument, kResultFalse, kResultOk, tresult,
@@ -14,9 +17,14 @@ use crate::Vst3Plugin;
 use crate::component::Component;
 
 /// Each function with the name VST3 has for it.
-const FUNCTIONS: [(FIDString, Function); 2] = [
+const FUNCTIONS: [(FIDString, Function); 7] = [
     (kLowLatencyMode, Function::LowLatencyMode),
     (kCompGainReduction, Function::GainReduction),
+    (kDryWetMix, Function::DryWetMix),
+    (kRandomize, Function::Randomize),
+    (kPanPosCenterX, Function::PannerX),
+    (kPanPosCenterY, Function::PannerY),
+    (kPanPosCenterZ, Function::PannerZ),
 ];
 
 /// The function VST3 names `name`; `None` for one plugframe does not give.
@@ -78,7 +86,15 @@ mod tests {
     use super::*;
     use crate::stream::tests::Passing;
 
-    const PARAMETERS: [Parameter; 3] = [
+    const fn of_function(id: &'static str, function: Function) -> Parameter {
+        let range = Range::Linear {
+            min: -1.0,
+            max: 1.0,
+        };
+        Parameter::new(id, "", range, 0.0).with_function(function)
+    }
+
+    const PARAMETERS: [Parameter; 8] = [
         Parameter::new(
             "gain",
             "Gain",
@@ -103,10 +119,16 @@ mod tests {
         )
         .read_only()
         .with_function(Function::GainReduction),
+        of_function("mix", Function::DryWetMix),
+        Parameter::new("randomize", "Randomize", Range::Toggle, 0.0)
+            .with_function(Function::Randomize),
+        of_function("x", Function::PannerX),
+        of_function("y", Function::PannerY),
+        of_function("z", Function::PannerZ),
     ];
     const GAIN: [Parameter; 1] = [PARAMETERS[0]];
 
-    /// A gain with a low latency switch, in a group, and a gain reduction when `SWITCH` says so.
+    /// A gain, with a parameter of each function when `SWITCH` says so, the low latency switch in a group.
     struct Switching<const SWITCH: bool>;
 
     impl<const SWITCH: bool> Plugin for Switching<SWITCH> {
@@ -162,12 +184,22 @@ mod tests {
             found::<Switching<true>>(2, low_latency),
             (kResultFalse, kNoParamId)
         );
+        for (name, index) in [
+            (c"Comp:GainReduction", 2),
+            (c"DryWetMix", 3),
+            (c"Randomize", 4),
+            (c"PanPosCenterX", 5),
+            (c"PanPosCenterY", 6),
+            (c"PanPosCenterZ", 7),
+        ] {
+            assert_eq!(
+                found::<Switching<true>>(kRootUnitId, name),
+                (kResultOk, PARAMETERS[index].numeric_id()),
+                "{name:?}"
+            );
+        }
         assert_eq!(
-            found::<Switching<true>>(kRootUnitId, c"Comp:GainReduction"),
-            (kResultOk, PARAMETERS[2].numeric_id())
-        );
-        assert_eq!(
-            found::<Switching<true>>(kRootUnitId, c"DryWetMix"),
+            found::<Switching<true>>(kRootUnitId, c"Comp:GainReductionMax"),
             (kResultFalse, kNoParamId)
         );
         assert_eq!(

@@ -144,6 +144,20 @@ const fn check_function(list: &[Parameter], index: usize, function: Function) {
                 );
             }
         }
+        Function::Randomize => {
+            if parameter.read_only || !matches!(parameter.range, Range::Toggle) {
+                panic!(
+                    "a parameter with the function Randomize is a toggle that a host turns on: give it Range::Toggle and leave read_only off it"
+                );
+            }
+        }
+        Function::DryWetMix | Function::PannerX | Function::PannerY | Function::PannerZ => {
+            if parameter.read_only {
+                panic!(
+                    "a read-only parameter has the function of a control that a host sets: leave read_only off it"
+                );
+            }
+        }
     }
     let mut other = index + 1;
     while other < list.len() {
@@ -652,6 +666,26 @@ mod tests {
         assert!(refused(
             LIST[0].read_only().with_function(Function::GainReduction)
         ));
+    }
+
+    #[test]
+    fn a_function_of_a_host_s_control_on_a_parameter_it_cannot_set_fails_the_check() {
+        const RANDOMIZE: Parameter = Parameter::new("randomize", "Randomize", Range::Toggle, 0.0)
+            .with_function(Function::Randomize);
+        checked(&[RANDOMIZE, LIST[0].with_function(Function::DryWetMix)]);
+        assert!(refused(RANDOMIZE.read_only()));
+        assert!(refused(LIST[0].with_function(Function::Randomize)));
+        for function in [
+            Function::DryWetMix,
+            Function::PannerX,
+            Function::PannerY,
+            Function::PannerZ,
+        ] {
+            assert!(
+                refused(LIST[0].with_function(function).read_only()),
+                "{function:?}"
+            );
+        }
     }
 
     #[test]

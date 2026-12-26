@@ -384,9 +384,22 @@ pub enum Function {
     LowLatencyMode,
     /// How far the plugin turns the sound down now: VST3's `Comp:GainReduction`, for a host that shows it beside the
     /// plugin. The parameter is read-only (`Parameter::read_only`), in decibels of gain, at most 0: 0 for none, -6 for
-    /// 6 dB down; the build fails for one that is not read-only or whose range goes above 0. The gain reduction Pro
-    /// Tools shows is `Plugin::GAIN_REDUCTION_METER`'s.
+    /// 6 dB down; the build fails for one that is not read-only or whose range goes above 0. A host's own meter of it, as
+    /// Pro Tools' and REAPER's, shows `Plugin::GAIN_REDUCTION_METER`'s instead.
     GainReduction,
+    /// How much of the output is the processed sound: VST3's `DryWetMix`, from the input alone at normalized 0 to the
+    /// processed sound alone at 1. The build fails for a read-only parameter, as for each of the functions below.
+    DryWetMix,
+    /// The switch that has the plugin set its other parameters at random: VST3's `Randomize`. The parameter is a
+    /// `Range::Toggle`, or the build fails: a host turns it on, and the plugin then changes the others and turns it off
+    /// again, as through its `ParameterEdits`.
+    Randomize,
+    /// A panner's position from left, normalized 0, to right, 1: VST3's `PanPosCenterX`.
+    PannerX,
+    /// A panner's position from front, normalized 0, to rear, 1: VST3's `PanPosCenterY`.
+    PannerY,
+    /// A panner's position from bottom, normalized 0, to top, 1: VST3's `PanPosCenterZ`.
+    PannerZ,
 }
 
 /// How a parameter's plain value reads as text, without its unit; the plugin's own in place of plugframe's.
