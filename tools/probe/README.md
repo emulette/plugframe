@@ -307,6 +307,11 @@ Cubase (VST3):
   gain has the id 7, its gain set and automated, then open it with the probe alone installed: Cubase says that the probe
   replaced it, the gain is as saved, and the automation moves it.
 
+Audacity (VST3):
+
+- A position that stands still: Effect > the probe, Apply on a clip with Lookahead at 256: the panel shows one block that
+  started over, and the result is aligned with the original, with no gaps.
+
 The editor in a window of its own, [`examples/window`](../../examples/window)'s app (`cargo run -p
 plugframe-example-window --bin plugframe-window`), on macOS and Windows:
 

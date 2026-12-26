@@ -101,6 +101,8 @@ impl BypassDelay {
 #[derive(Clone, Copy)]
 struct Left {
     playing: bool,
+    /// The position the last block started at; none where a transport within the block took its place.
+    start: Option<i64>,
     /// The position the next block starts at if it follows on.
     next: Option<i64>,
 }
@@ -196,6 +198,10 @@ pub struct Bypassable<T: Processor> {
     sample_rate: f64,
     /// Where the last block left the transport; none before the first block, and after a reset.
     left: Option<Left>,
+    /// Whether the host has moved the position on from one block of playing to the next. Until it has, a position that
+    /// stands still is no jump, as some hosts play without moving it (Audacity gives every block as at 0). It is the
+    /// host's way, which neither a reset nor a stop changes.
+    moves: bool,
     /// The editor's requests to start over.
     reset_request: Option<ResetRequest>,
     /// The host's parameter changes within the next block.
@@ -272,6 +278,23 @@ fn hold(buffers: &mut [Vec<f32>], given: &[&[f32]]) -> (usize, usize) {
         held[..frames].copy_from_slice(&given[..frames]);
     }
     (channels, frames)
+}
+
+/// Whether `transport` plays on from the very position the last block, playing, started at.
+fn stands_still(left: Left, transport: &Transport) -> bool {
+    left.playing
+        && transport.playing
+        && transport.position.is_some()
+        && transport.position == left.start
+}
+
+/// Whether `transport` plays on at the position the last block, playing, moved it to.
+fn moves_on(left: Left, transport: &Transport) -> bool {
+    transport.playing
+        && transport.position.is_some()
+        && left.next.is_some()
+        && !jumps(left, transport)
+        && !stands_still(left, transport)
 }
 
 /// Whether `transport` does not follow on from where the transport was `left`: it plays, and did not, or is elsewhere.
@@ -371,6 +394,7 @@ impl<T: Processor> Bypassable<T> {
             step: (1.0 / (CROSSFADE_S * sample_rate)).min(1.0) as f32,
             sample_rate,
             left: None,
+            moves: false,
             reset_request: None,
             changes: Vec::with_capacity(CHANGES),
             modulation: Box::default(),
@@ -629,7 +653,9 @@ impl<T: Processor> Bypassable<T> {
 
     /// Whether a block with `transport` does not follow on from the last block (`Block::starts_over`).
     fn starts_over(&self, transport: &Transport) -> bool {
-        self.left.is_none_or(|left| jumps(left, transport))
+        self.left.is_none_or(|left| {
+            jumps(left, transport) && (self.moves || !stands_still(left, transport))
+        })
     }
 
     /// Processes `channels` in place, a block of the first channel's length, as `process_frames` does. Allocates
@@ -787,6 +813,7 @@ impl<T: Processor> Bypassable<T> {
                 let at = frame.min(start);
                 let left = Left {
                     playing: block_transport.playing,
+                    start: None,
                     next: self.advanced(block_transport, at - transport_from).position,
                 };
                 starts_over |= jumps(left, &transport);
@@ -1045,8 +1072,10 @@ impl<T: Processor> Bypassable<T> {
             }
         }
         if frames > 0 {
+            self.moves |= self.left.is_some_and(|left| moves_on(left, transport));
             self.left = Some(Left {
                 playing: transport.playing,
+                start: transport.position,
                 next: transport
                     .position
                     .map(|at| at.saturating_add_unsigned(frames as u64)),
@@ -1089,6 +1118,7 @@ impl<T: Processor> Bypassable<T> {
         if frames > 0 {
             self.left = Some(Left {
                 playing: transport.playing,
+                start: transport.position.filter(|_| transport_from == 0),
                 next: transport.position.map(|at| {
                     at.saturating_add_unsigned((frames - transport_from.min(frames)) as u64)
                 }),
@@ -1174,8 +1204,9 @@ impl<T: Processor> Bypassable<T> {
     }
 
     /// Takes the place of `old`, made for the same processing: the notes `old`'s output left playing end as this one's
-    /// first block starts. Allocates nothing.
+    /// first block starts, and what `old` saw of how the host moves the position holds. Allocates nothing.
     pub(crate) fn take_over(&mut self, old: &mut Self) {
+        self.moves = old.moves;
         old.track_notes();
         if old.notes.iter().any(|&keys| keys != 0) {
             self.notes = old.notes;
@@ -1760,6 +1791,164 @@ mod tests {
         let mut long = [0.0; 10];
         process(&mut processor, &mut [&mut long], &parameters);
         assert_eq!(processor.processor.0[9..], [true, false, false]);
+    }
+
+    /// A block's transport and length: whether it plays, its position and its frames.
+    type Played = (bool, Option<i64>, usize);
+
+    /// Whether each block of `blocks` starts over in `processor`.
+    fn starts_of(processor: &mut Bypassable<Starts>, blocks: &[Played]) -> Vec<bool> {
+        let parameters = Parameters::new(&LIST);
+        processor.processor.0.clear();
+        for &(playing, position, frames) in blocks {
+            let transport = Transport::new()
+                .with_playing(playing)
+                .with_position(position);
+            let mut samples = vec![0.0; frames];
+            processor.process(
+                &mut [&mut samples[..]],
+                &parameters,
+                transport,
+                ProcessMode::Realtime,
+            );
+        }
+        processor.processor.0.clone()
+    }
+
+    #[test]
+    fn a_position_that_stands_still_is_a_jump_only_from_a_host_that_moves_it() {
+        let cases: [(&str, &[Played], &[bool]); 7] = [
+            (
+                "a host that plays without moving it, in blocks of any length",
+                &[
+                    (true, Some(0), 8),
+                    (true, Some(0), 8),
+                    (true, Some(0), 3),
+                    (true, Some(0), 1),
+                    (true, Some(0), 8),
+                ],
+                &[true, false, false, false, false],
+            ),
+            (
+                "a locate one block back",
+                &[
+                    (true, Some(0), 8),
+                    (true, Some(8), 8),
+                    (true, Some(16), 8),
+                    (true, Some(8), 8),
+                ],
+                &[true, false, false, true],
+            ),
+            (
+                "a loop of one block's length",
+                &[
+                    (true, Some(0), 8),
+                    (true, Some(8), 8),
+                    (true, Some(8), 8),
+                    (true, Some(8), 8),
+                ],
+                &[true, false, true, true],
+            ),
+            (
+                "playback stopped and started again at the same place",
+                &[
+                    (true, Some(0), 8),
+                    (true, Some(0), 8),
+                    (false, Some(0), 8),
+                    (true, Some(0), 8),
+                    (true, Some(0), 8),
+                ],
+                &[true, false, false, true, false],
+            ),
+            (
+                "a host that moved it before a stop",
+                &[
+                    (true, Some(0), 8),
+                    (true, Some(8), 8),
+                    (false, Some(0), 8),
+                    (true, Some(0), 8),
+                    (true, Some(0), 8),
+                ],
+                &[true, false, false, true, true],
+            ),
+            (
+                "a jump elsewhere after standing still, and standing still there",
+                &[
+                    (true, Some(0), 8),
+                    (true, Some(0), 8),
+                    (true, Some(100), 8),
+                    (true, Some(100), 8),
+                ],
+                &[true, false, true, false],
+            ),
+            (
+                "a block without a position between",
+                &[(true, Some(0), 8), (true, None, 8), (true, Some(0), 8)],
+                &[true, false, false],
+            ),
+        ];
+        for (case, blocks, expected) in cases {
+            let mut processor = Bypassable::new(Starts(Vec::new()), 1, 0, 0, 16, 48_000.0, false);
+            assert_eq!(starts_of(&mut processor, blocks), expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_reset_and_a_processor_in_another_s_place_keep_that_the_host_moves_the_position() {
+        let make = || Bypassable::new(Starts(Vec::new()), 1, 0, 0, 16, 48_000.0, false);
+        let mut processor = make();
+        starts_of(&mut processor, &[(true, Some(0), 8), (true, Some(8), 8)]);
+        processor.reset();
+        let twice = [(true, Some(0), 8), (true, Some(0), 8)];
+        assert_eq!(starts_of(&mut processor, &twice), [true, true]);
+        let mut next = make();
+        next.take_over(&mut processor);
+        assert_eq!(starts_of(&mut next, &twice), [true, true]);
+    }
+
+    #[test]
+    fn a_position_a_transport_within_the_block_set_is_not_where_the_block_started() {
+        let mut processor = Bypassable::new(Starts(Vec::new()), 1, 0, 0, 16, 48_000.0, false);
+        let playing = |position| {
+            Transport::new()
+                .with_playing(true)
+                .with_position(Some(position))
+        };
+        processor.transport_at(4, playing(100));
+        assert_eq!(
+            starts_of(&mut processor, &[(true, Some(0), 8), (true, Some(100), 8)]),
+            [true, true, true]
+        );
+    }
+
+    #[test]
+    fn at_a_position_that_stands_still_the_delayed_input_and_the_bypass_run_on() {
+        /// Notes the delayed input.
+        struct Delayed(Vec<f32>);
+
+        impl Processor for Delayed {
+            fn process(&mut self, block: &mut Block<'_, '_>) {
+                self.0.extend_from_slice(block.delayed_input(0));
+            }
+
+            fn reset(&mut self) {}
+        }
+
+        let parameters = Parameters::new(&LIST);
+        parameters.set_normalized(parameters.bypass_index(), 1.0);
+        let mut processor = Bypassable::new(Delayed(Vec::new()), 1, 0, 2, 4, 48_000.0, true);
+        let mut samples: Vec<f32> = (1..=9).map(|sample| sample as f32).collect();
+        for block in samples.chunks_mut(3) {
+            processor.process(
+                &mut [block],
+                &parameters,
+                Transport::new().with_playing(true).with_position(Some(0)),
+                ProcessMode::Realtime,
+            );
+        }
+        let delayed = [0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+        assert_eq!(processor.processor.0, delayed);
+        assert_eq!(samples, delayed);
     }
 
     #[test]
@@ -2633,6 +2822,8 @@ mod tests {
             position: Some(position),
             ..Transport::default()
         };
+        // The host moves the position, so that the same one again is a loop's wrap.
+        play_events_with(&mut processor, &parameters, 8, &[], at(-8));
         let sent = play_events_with(
             &mut processor,
             &parameters,

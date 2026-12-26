@@ -292,8 +292,14 @@ pub fn bypassed_the_events_pass_on_delayed_and_the_notes_left_playing_end(format
     let mut plugin = delayed(format);
     let transpose = parameter(TRANSPOSE);
     plugin.set(transpose.numeric_id(), transpose.normalized(12.0));
+    // Two blocks, so that the host has moved its position and the next play, from 0 again, starts over: the bypass then
+    // starts with it, not the latency later.
     let started = events(&[Event::note_on(0, 0, 60, 100)]);
-    let output = heard(&plugin.play_with(Play::new(BLOCK).events(&started)).events);
+    let output = heard(
+        &plugin
+            .play_with(Play::new(2 * BLOCK).events(&started))
+            .events,
+    );
     assert_eq!(output, [note_on(64, 72, 100)]);
     plugin.bypass();
     // The note the plugin left playing ends as the bypass starts; the host's pass on as they came, delayed.

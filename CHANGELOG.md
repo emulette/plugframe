@@ -29,6 +29,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - CLAP: a duplicate's state comes as `StateKind::Duplicate`, not `Project`: a plugin whose `save` or `restore` tests for `Project` tests for `Preset` instead, or a duplicate loses what a project keeps.
 - VST3: a .vstpreset the host loads or saves with the file's path and no state type, as Cubase does from the plug-in's header, is a preset's (`StateKind::Preset`), and leaves the bypass and the parameters excluded from presets as they are, where it came as a project's and brought them.
 - VST3 and CLAP: a preset REAPER loads, as an .rpl, is a preset's (`StateKind::Preset`), in a project's bytes, and leaves the bypass and the parameters excluded from presets as they are, where it came as a project's: a plugin that keeps more in a project than in a preset leaves the rest of such bytes aside.
+- A block that plays from the position the last one started at follows on from it until the host has moved the position from a block to the next, as Audacity's VST3 host never does, where each such block started over (`Block::starts_over`) and a plugin with a latency played from silence in every one.
 
 ### Fixed
 

@@ -225,6 +225,7 @@ impl Transport {
 
     /// The timeline position of the block's first frame, in samples. In Pro Tools' half-speed playback it moves on by
     /// each block's frames, twice as fast as the timeline; while Pro Tools scrubs or shuttles, playing, there is none.
+    /// A host may play without moving it, as Audacity does, which gives every block as at 0.
     pub const fn position(&self) -> Option<i64> {
         self.position
     }
@@ -557,7 +558,9 @@ impl<'a, 'b> Block<'a, 'b> {
     /// Whether the block does not follow on from the last one the processor got, so that what the processor holds of
     /// the audio before is of another place: the first block after the processor was made or reset, the first as the
     /// transport starts playing, and the first after the position jumped while playing, as a locate or a loop's wrap
-    /// makes it, within a host's block too where a CLAP host gives its transport there. A processor whose sound must not
+    /// makes it, within a host's block too where a CLAP host gives its transport there. A block at the very position the
+    /// last one started at jumped only where the host has moved the position on from a block to the next before, as some
+    /// hosts play without moving it. A processor whose sound must not
     /// depend on where playback started resets itself here; hosts do not all reset a plugin as their transport starts
     /// (Pro Tools does not reset an AAX plugin).
     pub fn starts_over(&self) -> bool {
