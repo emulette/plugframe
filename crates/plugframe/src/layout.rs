@@ -9,7 +9,8 @@
 ///
 /// Ls and Rs are the surrounds of a layout without side surrounds, and the rear surrounds of one with them, Lss and
 /// Rss. The heights are top front (Ltf, Rtf), top middle (Ltm, Rtm) and top rear (Ltr, Rtr); Lw and Rw are the wides,
-/// Lc and Rc left and right of centre, behind the screen, and Cs the centre surround.
+/// Lc and Rc left and right of centre, behind the screen, and Cs the centre surround. A VST3 host may give a layout
+/// with wides as ITU's of the same name, whose pair is left and right of centre: its channels are the wides here.
 /// The ambisonic layouts are of the first to the seventh order, their components in ACN order and SN3D normalized
 /// (AmbiX), as `Speaker::Acn0` and on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

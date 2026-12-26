@@ -12,7 +12,8 @@ use plugframe::wrapper::{
     self, AuxPointers, HostBuffers, MAX_CHANNELS, OnStack, Outcome, Processing, Shape,
 };
 use plugframe::{
-    Buses, Chord, FrameRate, Layout, ProcessMode, TimeSignature, Timecode, Transport, panics,
+    Buses, Chord, FrameRate, Layout, ProcessMode, Speaker, TimeSignature, Timecode, Transport,
+    panics,
 };
 use vst3::ComRef;
 use vst3::Steinberg::Vst::FrameRate_::FrameRateFlags_::{kDropRate, kPullDownRate};
@@ -135,7 +136,9 @@ impl<P: Vst3Plugin> Component<P> {
         // not null.
         let bus = unsafe { &*data.inputs.add(index as usize) };
         // SAFETY: the caller passes valid buses.
-        for channel in unsafe { channels(bus) } {
+        let channels =
+            unsafe { channels(bus, self.arrangements.get(input_dir(), index), given(bus)) };
+        for channel in channels {
             key.push(channel.cast_const());
         }
     }
@@ -171,7 +174,9 @@ impl<P: Vst3Plugin> Component<P> {
             }
             // SAFETY: the host passes `count` buses, more than the bus's index as checked above, in an array checked
             // not null, each valid as the caller passes them.
-            let given = unsafe { channels(&*buses.add(index as usize)) };
+            let bus = unsafe { &*buses.add(index as usize) };
+            // SAFETY: as above.
+            let given = unsafe { channels(bus, self.arrangements.get(dir, index), given(bus)) };
             pointers.push(layout, given.map(cast));
         }
     }
@@ -264,25 +269,57 @@ impl<P: Vst3Plugin> Component<P> {
 /// The pointers to a bus's channels.
 type Pointers<T> = OnStack<T, MAX_CHANNELS>;
 
-/// The pointers to the channels of the host's bus `bus`, no more than a layout's, up to the first the host gives no
-/// buffer for.
+/// The direction of the audio inputs.
+fn input_dir() -> BusDirection {
+    BusDirections_::kInput as BusDirection
+}
+
+/// The direction of the audio outputs.
+fn output_dir() -> BusDirection {
+    BusDirections_::kOutput as BusDirection
+}
+
+/// How many channels the host's bus `bus` gives buffers for, up to the first it gives none for, and no more than a
+/// layout's.
 ///
 /// # Safety
 ///
 /// `bus` is a host's bus of 32-bit samples for the call under way: its channel array, unless null, holds `numChannels`
-/// channel pointers, for as long as they are read from what this gives.
-unsafe fn channels(bus: &AudioBusBuffers) -> impl Iterator<Item = *mut f32> {
+/// channel pointers.
+unsafe fn given(bus: &AudioBusBuffers) -> usize {
     // SAFETY: processing is set up in 32-bit samples only, so the bus holds `channelBuffers32`.
     let buffers = unsafe { bus.__field0.channelBuffers32 };
-    let count = if buffers.is_null() {
-        0
-    } else {
-        (bus.numChannels.max(0) as usize).min(MAX_CHANNELS)
-    };
+    if buffers.is_null() {
+        return 0;
+    }
+    let count = (bus.numChannels.max(0) as usize).min(MAX_CHANNELS);
     (0..count)
         // SAFETY: the caller passes a 32-bit bus holding `numChannels` channel pointers.
-        .map(move |channel| unsafe { *buffers.add(channel) })
-        .take_while(|channel| !channel.is_null())
+        .take_while(|&channel| !unsafe { *buffers.add(channel) }.is_null())
+        .count()
+}
+
+/// The pointers to the first `count` channels of the host's bus `bus`, which took `arrangement`: in plugframe's order
+/// where they are all of the layout's, and in the host's where they are fewer, so that the channels left out are the
+/// bus's last in both.
+///
+/// # Safety
+///
+/// `bus` is a host's bus of 32-bit samples for the call under way, and gives buffers for `count` channels, as `given`
+/// counts them; its channel array is valid for as long as it is read from what this gives.
+unsafe fn channels(
+    bus: &AudioBusBuffers,
+    arrangement: SpeakerArrangement,
+    count: usize,
+) -> impl Iterator<Item = *mut f32> {
+    // SAFETY: processing is set up in 32-bit samples only, so the bus holds `channelBuffers32`.
+    let buffers = unsafe { bus.__field0.channelBuffers32 };
+    let pair = CenterPair::of(arrangement).filter(|pair| pair.channels <= count);
+    (0..count).map(move |channel| {
+        let channel = pair.map_or(channel, |pair| pair.host_channel(channel));
+        // SAFETY: the channel is below `count`, as many as the caller says the bus gives, which `host_channel` keeps.
+        unsafe { *buffers.add(channel) }
+    })
 }
 
 /// Fills the output channels of `bus` from `first` on with `frames` of silence.
@@ -349,15 +386,60 @@ const ARRANGEMENTS: [(Layout, SpeakerArrangement); 34] = [
     (Layout::Ambisonics7, SpeakerArr::kAmbi7thOrderACN),
 ];
 
+/// The ITU arrangements of the layouts with wides: left and right of centre in the wides' place, which some hosts give
+/// for what their users call 9.1.4 and 9.1.6.
+const ITU_ARRANGEMENTS: [(Layout, SpeakerArrangement); 4] = [
+    (Layout::Surround904, SpeakerArr::k90_4),
+    (Layout::Surround914, SpeakerArr::k91_4),
+    (Layout::Surround906, SpeakerArr::k90_6),
+    (Layout::Surround916, SpeakerArr::k91_6),
+];
+
+/// The pair left and right of centre in an ITU arrangement's channels, by speaker bit: after the surrounds and before
+/// the sides, where plugframe has the wides, which it stands for, last.
+#[derive(Clone, Copy)]
+struct CenterPair {
+    /// The channel of the pair's left.
+    first: usize,
+    /// The arrangement's channels.
+    channels: usize,
+}
+
+impl CenterPair {
+    /// The pair in `arrangement`; `None` for an arrangement whose channels are in plugframe's order.
+    fn of(arrangement: SpeakerArrangement) -> Option<Self> {
+        let &(layout, _) = ITU_ARRANGEMENTS
+            .iter()
+            .find(|&&(_, each)| each == arrangement)?;
+        Some(Self {
+            first: layout.index(Speaker::SideLeft)?,
+            channels: layout.channels(),
+        })
+    }
+
+    /// The host's channel that is plugframe's `channel`, one past the arrangement's its own.
+    fn host_channel(self, channel: usize) -> usize {
+        let wides = self.channels - 2;
+        if (self.first..wides).contains(&channel) {
+            channel + 2
+        } else if (wides..self.channels).contains(&channel) {
+            channel - wides + self.first
+        } else {
+            channel
+        }
+    }
+}
+
 /// The layout of `arrangement`; `None` for one that is no layout's.
 fn layout(arrangement: SpeakerArrangement) -> Option<Layout> {
     ARRANGEMENTS
         .iter()
+        .chain(&ITU_ARRANGEMENTS)
         .find(|&&(_, each)| each == arrangement)
         .map(|&(layout, _)| layout)
 }
 
-/// The arrangement of `layout`; `None` for a layout VST3 has none for.
+/// The arrangement of `layout`, until the host gives a bus another of the same; `None` for a layout VST3 has none for.
 fn arrangement(layout: Layout) -> Option<SpeakerArrangement> {
     ARRANGEMENTS
         .iter()
@@ -382,6 +464,9 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
     /// alone, no input for an instrument, and no audio bus at all for a MIDI effect), the key's, mono, stereo or one of
     /// the plugin's layouts, and each auxiliary bus's own layout alone. Only when it takes every one is the answer
     /// `kResultTrue`; otherwise the host reads back what the buses are.
+    ///
+    /// A main input and output of one layout take one arrangement of it, the input's: they are processed in place, where
+    /// a buffer is the same channel on both sides.
     unsafe fn setBusArrangements(
         &self,
         inputs: *mut SpeakerArrangement,
@@ -393,10 +478,7 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             let shape = Shape::of::<P>();
             let main_ins = i32::from(shape.input);
             let main_outs = i32::from(shape.output);
-            let (input_dir, output_dir) = (
-                BusDirections_::kInput as BusDirection,
-                BusDirections_::kOutput as BusDirection,
-            );
+            let (input_dir, output_dir) = (input_dir(), output_dir());
             let all_ins = Self::first_aux(input_dir) + P::AUX_INPUTS.len() as i32;
             let all_outs = Self::first_aux(output_dir) + P::AUX_OUTPUTS.len() as i32;
             if !(main_ins..=all_ins).contains(&num_ins)
@@ -412,23 +494,42 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             // SAFETY: as above, the main output's.
             let output = shape.output.then(|| unsafe { *outputs });
             let instance = &self.shared.instance;
-            let main = buses(input, output).is_some_and(|buses| instance.set_buses(buses));
+            let main = buses(input, output).is_some_and(|buses| {
+                if !instance.set_buses(buses) {
+                    return false;
+                }
+                let one = input.filter(|_| buses.input() == buses.output());
+                if let Some(input) = input {
+                    self.arrangements.set(input_dir, 0, input);
+                }
+                if let Some(output) = output {
+                    self.arrangements.set(output_dir, 0, one.unwrap_or(output));
+                }
+                one.is_none() || one == output
+            });
             let key = (P::SIDECHAIN && num_ins > main_ins).then(|| {
                 // SAFETY: as above, the bus after the main input's, the key's.
                 let key = unsafe { *inputs.add(main_ins as usize) };
-                layout(key).is_some_and(|key| instance.set_key(key))
+                let taken = layout(key).is_some_and(|key| instance.set_key(key));
+                if taken {
+                    self.arrangements.set(input_dir, main_ins, key);
+                }
+                taken
             });
             // Each auxiliary bus takes its own layout alone.
             let own = |arrangements: *mut SpeakerArrangement, count: i32, dir: BusDirection| {
-                (Self::first_aux(dir)..count).all(|index| {
+                (Self::first_aux(dir)..count).fold(true, |all, index| {
                     // SAFETY: as above, one of the buses the host passes.
                     let given = unsafe { *arrangements.add(index as usize) };
-                    Self::aux_bus(MediaTypes_::kAudio as MediaType, dir, index)
-                        .and_then(|(_, bus)| arrangement(bus.layout()))
-                        == Some(given)
+                    let taken = Self::aux_bus(MediaTypes_::kAudio as MediaType, dir, index)
+                        .is_some_and(|(_, bus)| layout(given) == Some(bus.layout()));
+                    if taken {
+                        self.arrangements.set(dir, index, given);
+                    }
+                    all && taken
                 })
             };
-            let aux = own(inputs, num_ins, input_dir) && own(outputs, num_outs, output_dir);
+            let aux = own(inputs, num_ins, input_dir) & own(outputs, num_outs, output_dir);
             if main && key != Some(false) && aux {
                 kResultTrue
             } else {
@@ -460,8 +561,14 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             } else {
                 bus.buses.output()
             };
-            let Some(arrangement) = layout.and_then(arrangement) else {
-                return kResultFalse;
+            // The host's own, where the bus still has its layout.
+            let given = self.arrangements.get(dir, index);
+            let arrangement = match layout {
+                Some(layout) if self::layout(given) == Some(layout) => given,
+                layout => match layout.and_then(arrangement) {
+                    Some(arrangement) => arrangement,
+                    None => return kResultFalse,
+                },
             };
             // SAFETY: the host passes a writable arrangement, checked not null above.
             unsafe { *arr = arrangement };
@@ -577,10 +684,7 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             unsafe { self.key_channels(data, &mut key) };
             let (mut aux_inputs, mut aux_outputs) = (AuxPointers::new(), AuxPointers::new());
             if frames > 0 && audio {
-                let dirs = (
-                    BusDirections_::kInput as BusDirection,
-                    BusDirections_::kOutput as BusDirection,
-                );
+                let dirs = (input_dir(), output_dir());
                 // SAFETY: the host passes valid process data for the call.
                 unsafe {
                     self.aux_channels(data, dirs.0, &mut aux_inputs, <*mut f32>::cast_const);
@@ -591,22 +695,29 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
             // A call of no frames has no audio, and its buses may hold no buffers: none of them is read or written. A
             // call without the audio a block needs processes the processor's events in a block without channels.
             if frames > 0 && audio && shape.output {
-                if shape.input && inputs_given {
-                    // SAFETY: the host passes `numInputs` valid buses, at least one, in an array checked not null.
-                    for channel in unsafe { channels(&*data.inputs) } {
+                // SAFETY: the host passes `numInputs` valid buses, at least one, in an array checked not null.
+                let input = (shape.input && inputs_given).then(|| unsafe { &*data.inputs });
+                // SAFETY: the host passes `numOutputs` valid buses, at least one, in an array checked not null: `audio`
+                // says so for a plugin with an output.
+                let output = unsafe { &*data.outputs };
+                // SAFETY: the host passes valid buses.
+                let mut counts = unsafe { (input.map_or(0, |input| given(input)), given(output)) };
+                if !apart {
+                    // The channels end at the first either bus gives no buffer for.
+                    let paired = counts.0.min(counts.1);
+                    counts = (paired, paired);
+                }
+                if let Some(input) = input {
+                    let arrangement = self.arrangements.get(input_dir(), 0);
+                    // SAFETY: the bus gives as many channels.
+                    for channel in unsafe { channels(input, arrangement, counts.0) } {
                         inputs.push(channel.cast_const());
                     }
                 }
-                // SAFETY: the host passes `numOutputs` valid buses, at least one, in an array checked not null: `audio`
-                // says so for a plugin with an output.
-                for channel in unsafe { channels(&*data.outputs) } {
+                let arrangement = self.arrangements.get(output_dir(), 0);
+                // SAFETY: as above.
+                for channel in unsafe { channels(output, arrangement, counts.1) } {
                     outputs.push(channel);
-                }
-                if !apart {
-                    // The channels end at the first either bus gives no buffer for.
-                    let paired = inputs.len().min(outputs.len());
-                    inputs.truncate(paired);
-                    outputs.truncate(paired);
                 }
             }
             let mode = process_mode(data.processMode);
@@ -1071,5 +1182,209 @@ mod tests {
             "the main output passes"
         );
         assert_eq!((low, extra), ([0.0; 8], [0.0; 8]));
+    }
+
+    /// Takes the layouts with wides on every bus. It writes to each channel of the main output one more than its index
+    /// where every input holds that there, or else -1, and the same to each channel of the auxiliary output.
+    struct Wides;
+
+    struct Indexing;
+
+    impl plugframe::Processor for Indexing {
+        fn process(&mut self, block: &mut plugframe::Block<'_, '_>) {
+            let inputs = [block.key(), block.aux_input(0)];
+            for (index, channel) in block.channels().iter_mut().enumerate() {
+                let expected = index as f32 + 1.0;
+                let held = channel[0] == expected
+                    && inputs.iter().all(|input| {
+                        input.is_some_and(|input| {
+                            input
+                                .get(index)
+                                .is_none_or(|channel| channel[0] == expected)
+                        })
+                    });
+                channel.fill(if held { expected } else { -1.0 });
+            }
+            for (index, channel) in block.aux_output(0).into_iter().flatten().enumerate() {
+                channel.fill(index as f32 + 1.0);
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    impl Plugin for Wides {
+        const NAME: &'static str = "Wides";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[];
+        const LAYOUTS: &'static [Layout] = &[
+            Layout::Surround916,
+            Layout::Surround904,
+            Layout::Surround914,
+            Layout::Surround906,
+        ];
+        const SIDECHAIN: bool = true;
+        const AUX_INPUTS: &'static [plugframe::AuxBus] =
+            &[plugframe::AuxBus::new("Return", Layout::Surround916)];
+        const AUX_OUTPUTS: &'static [plugframe::AuxBus] =
+            &[plugframe::AuxBus::new("Send", Layout::Surround914)];
+        type Processor = Indexing;
+
+        fn new() -> Self {
+            Wides
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Indexing, PluginError> {
+            Ok(Indexing)
+        }
+    }
+
+    impl Vst3Plugin for Wides {
+        const CLASS_ID: [u32; 4] = [13, 14, 15, 16];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    /// For each channel of a bus in `arrangement`, in the host's order, one more than plugframe's channel it is, left and
+    /// right of centre standing for the wides.
+    fn indices(arrangement: SpeakerArrangement) -> Vec<f32> {
+        let layout = layout(arrangement).expect("the arrangement is a layout's");
+        (0..u64::BITS)
+            .map(|bit| 1u64 << bit)
+            .filter(|bit| arrangement & bit != 0)
+            .map(|bit| {
+                let (_, speaker) = SPEAKER_BITS
+                    .iter()
+                    .find(|&&(each, _)| each == bit)
+                    .expect("the bit is a speaker of plugframe's");
+                let speaker = match speaker {
+                    Speaker::LeftCenter => Speaker::WideLeft,
+                    Speaker::RightCenter => Speaker::WideRight,
+                    &speaker => speaker,
+                };
+                let index = layout.index(speaker);
+                index.expect("the layout has the speaker") as f32 + 1.0
+            })
+            .collect()
+    }
+
+    /// The arrangements the host reads back of the main input, the key, the auxiliary input, the main output and the
+    /// auxiliary output.
+    fn arrangements(component: &Component<Wides>) -> [SpeakerArrangement; 5] {
+        [
+            (input_dir(), 0),
+            (input_dir(), 1),
+            (input_dir(), 2),
+            (output_dir(), 0),
+            (output_dir(), 1),
+        ]
+        .map(|(dir, index)| {
+            let mut arrangement = 0;
+            // SAFETY: the arrangement lives for the call.
+            let status = unsafe { component.getBusArrangement(dir, index, &mut arrangement) };
+            assert_eq!(status, kResultOk);
+            arrangement
+        })
+    }
+
+    #[test]
+    fn a_layout_with_wides_is_taken_as_the_itu_arrangement_too_each_channel_at_its_place() {
+        use SpeakerArr::{k90_4, k90_4_W, k90_6, k91_4, k91_4_W, k91_6, k91_6_W};
+        let component = Component::<Wides>::new();
+        let stereo = SpeakerArr::kStereo;
+        assert_eq!(
+            arrangements(&component),
+            [k91_6_W, stereo, k91_6_W, k91_6_W, k91_4_W],
+            "before the host sets any"
+        );
+        // The main buses', the key's, the auxiliary input's and the auxiliary output's.
+        let cases = [
+            [k91_6, k91_6, k91_6, k91_4],
+            [k91_6_W, k91_6, k91_6_W, k91_4_W],
+            [k90_4, k90_4_W, k91_6, k91_4],
+            [k90_4_W, k90_4, k91_6, k91_4_W],
+            [k91_4, k91_4, k91_6_W, k91_4],
+            [k90_6, k90_6, k91_6, k91_4],
+        ];
+        for [main, key, aux_input, aux_output] in cases {
+            let mut inputs = [main, key, aux_input];
+            let mut outputs = [main, aux_output];
+            let mut setup = ProcessSetup {
+                processMode: enums::as_i32(ProcessModes_::kRealtime),
+                symbolicSampleSize: enums::as_i32(SymbolicSampleSizes_::kSample32),
+                maxSamplesPerBlock: 8,
+                sampleRate: 48_000.0,
+            };
+            let audio = MediaTypes_::kAudio as MediaType;
+            // SAFETY: plain calls on a component, the arrangements and the setup living for theirs.
+            unsafe {
+                assert_eq!(component.setActive(0), kResultOk);
+                let (inputs, outputs) = (inputs.as_mut_ptr(), outputs.as_mut_ptr());
+                assert_eq!(
+                    component.setBusArrangements(inputs, 3, outputs, 2),
+                    kResultTrue
+                );
+                for (dir, index) in [(input_dir(), 1), (input_dir(), 2), (output_dir(), 1)] {
+                    assert_eq!(component.activateBus(audio, dir, index, 1), kResultOk);
+                }
+                assert_eq!(component.setupProcessing(&mut setup), kResultOk);
+                assert_eq!(component.setActive(1), kResultOk);
+            }
+            assert_eq!(
+                arrangements(&component),
+                [main, key, aux_input, main, aux_output]
+            );
+            // Each bus's channels, the inputs' holding what the plugin expects of them; the main ones in place.
+            let mut samples = [main, key, aux_input, aux_output].map(|arrangement| {
+                let indices = indices(arrangement);
+                indices.iter().map(|&index| [index; 8]).collect::<Vec<_>>()
+            });
+            samples[3].iter_mut().for_each(|channel| channel.fill(9.0));
+            let mut pointers = samples.each_mut().map(|channels| {
+                let channels = channels.iter_mut().map(|channel| channel.as_mut_ptr());
+                channels.collect::<Vec<_>>()
+            });
+            let [main_bus, key_bus, aux_input_bus, aux_output_bus] =
+                pointers.each_mut().map(|channels| {
+                    // SAFETY: AudioBusBuffers is plain C data, all of it null or zero.
+                    let mut bus: AudioBusBuffers = unsafe { std::mem::zeroed() };
+                    bus.numChannels = channels.len() as i32;
+                    bus.__field0.channelBuffers32 = channels.as_mut_ptr();
+                    bus
+                });
+            let mut input_buses = [main_bus, key_bus, aux_input_bus];
+            let mut output_buses = [main_bus, aux_output_bus];
+            // SAFETY: ProcessData is plain C data, all of it null or zero.
+            let mut data: ProcessData = unsafe { std::mem::zeroed() };
+            data.numSamples = 8;
+            data.numInputs = 3;
+            data.numOutputs = 2;
+            data.inputs = input_buses.as_mut_ptr();
+            data.outputs = output_buses.as_mut_ptr();
+            // SAFETY: the data, its buses and their channels live for the call.
+            assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+            for (channels, arrangement) in [(&samples[0], main), (&samples[3], aux_output)] {
+                let heard: Vec<_> = channels.iter().map(|channel| channel[7]).collect();
+                assert_eq!(heard, indices(arrangement), "{main:#x} {arrangement:#x}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_main_input_and_output_of_one_layout_take_the_input_s_arrangement_of_it() {
+        use SpeakerArr::{k91_6, k91_6_W};
+        let component = Component::<Wides>::new();
+        let (mut inputs, mut outputs) = ([k91_6], [k91_6_W]);
+        // SAFETY: the arrangements live for the call.
+        let status = unsafe {
+            component.setBusArrangements(inputs.as_mut_ptr(), 1, outputs.as_mut_ptr(), 1)
+        };
+        assert_eq!(status, kResultFalse);
+        let [input, _, _, output, _] = arrangements(&component);
+        assert_eq!((input, output), (k91_6, k91_6));
     }
 }

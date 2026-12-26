@@ -34,7 +34,7 @@ use vst3::Steinberg::Vst::{
     IComponentTrait, IEditController, IHostApplication, IHostApplicationTrait, IMidiMapping,
     INoteExpressionController, INoteExpressionPhysicalUIMapping, IParameterFunctionName,
     IProcessContextRequirements, IRemapParamID, IUnitInfo, IoMode, IoModes_, MediaType,
-    MediaTypes_, RoutingInfo, String128,
+    MediaTypes_, RoutingInfo, SpeakerArrangement, String128,
 };
 use vst3::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, kInternalError, kInvalidArgument,
@@ -105,6 +105,40 @@ pub(crate) struct AuxBuses {
     pub(crate) outputs: [AtomicBool; MAX_AUX],
 }
 
+/// The arrangement the host last gave each audio bus that took it, by the bus's index in its direction: 0 before any.
+/// Two arrangements may be one layout, their channels in orders of their own, so that the process call reads here which
+/// of them the host's buffers are in.
+#[derive(Default)]
+pub(crate) struct Arrangements {
+    inputs: [AtomicU64; MAX_AUX + 2],
+    outputs: [AtomicU64; MAX_AUX + 1],
+}
+
+impl Arrangements {
+    /// The bus `index` of `dir`; `None` for an index no plugin has a bus of.
+    fn bus(&self, dir: BusDirection, index: i32) -> Option<&AtomicU64> {
+        let index = usize::try_from(index).ok()?;
+        if dir == BusDirections_::kInput as BusDirection {
+            self.inputs.get(index)
+        } else {
+            self.outputs.get(index)
+        }
+    }
+
+    /// Notes that the bus `index` of `dir` took `arrangement`.
+    pub(crate) fn set(&self, dir: BusDirection, index: i32, arrangement: SpeakerArrangement) {
+        if let Some(bus) = self.bus(dir, index) {
+            bus.store(arrangement, Ordering::Relaxed);
+        }
+    }
+
+    /// The arrangement the bus `index` of `dir` last took; 0 for none yet.
+    pub(crate) fn get(&self, dir: BusDirection, index: i32) -> SpeakerArrangement {
+        self.bus(dir, index)
+            .map_or(0, |bus| bus.load(Ordering::Relaxed))
+    }
+}
+
 /// The event buses, for a plugin with them: whether the host has each on. On until the host turns one off, as hosts
 /// that never turn buses on give events all the same.
 pub(crate) struct EventBuses {
@@ -131,6 +165,8 @@ pub(crate) struct Component<P: Vst3Plugin> {
     pub(crate) key: KeyBus,
     /// The auxiliary buses, for a plugin with them.
     pub(crate) aux: AuxBuses,
+    /// The arrangement each audio bus last took.
+    pub(crate) arrangements: Arrangements,
     /// The event buses, for a plugin with them.
     pub(crate) event_buses: EventBuses,
     /// Whether the main input's layout, as processing was last activated, is not the output's, as an instrument's, which
@@ -244,6 +280,7 @@ impl<P: Vst3Plugin> Component<P> {
             }),
             key: KeyBus::default(),
             aux: AuxBuses::default(),
+            arrangements: Arrangements::default(),
             event_buses: EventBuses::default(),
             apart: AtomicBool::new(false),
             incoming: Mutex::new(Incoming::new(P::MIDI_INPUT)),
