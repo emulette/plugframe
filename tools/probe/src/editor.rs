@@ -461,6 +461,9 @@ fn report(shown: &Shown) -> Vec<String> {
             track.slot
         ));
     }
+    if let Some(group) = seen.track().and_then(|track| track.instance_group) {
+        lines.push(format!("Instance group: {group}"));
+    }
     lines.push(match seen.host() {
         Some(host) => format!(
             "Host: {}, version {}",

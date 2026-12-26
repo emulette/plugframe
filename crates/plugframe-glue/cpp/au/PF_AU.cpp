@@ -1216,7 +1216,7 @@ public:
 		if (inID == kAudioUnitProperty_ContextName && inScope == kAudioUnitScope_Global)
 		{
 			CFStringRef const name = this->GetContextName();
-			plugframe_set_track_name(mPlugin, name ? Utf8(name).c_str() : nullptr, pthread_main_np() != 0);
+			plugframe_set_track(mPlugin, name ? Utf8(name).c_str() : nullptr, 0, pthread_main_np() != 0);
 		}
 		Base::PropertyChanged(inID, inScope, inElement);
 	}

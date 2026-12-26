@@ -503,9 +503,10 @@ pub trait Plugin: Send + Sync + Sized + 'static {
     }
 
     /// Tells the instance the track the host has it on, on the host's main thread, each time the host tells it: CLAP
-    /// hosts as the instance is set up, and hosts of every format as the track changes. The same track may be
-    /// told again, and a host that tells nothing of the track either gives an empty `Track` or never calls it. It comes
-    /// before or after `restore`, as the host has it. Nothing by default.
+    /// hosts as the instance is set up, AAX hosts as well with the instance's group alone (`Track::instance_group`)
+    /// where they give one, and hosts of every format as the track changes. The same track may be told again, and a
+    /// host that tells nothing of the track either gives an empty `Track` or never calls it. It comes before or after
+    /// `restore`, as the host has it. Nothing by default.
     fn set_track(&self, _track: &Track) {}
 
     /// Tells the instance the host it runs in (`Host`), on the host's main thread, once its format tells it: a VST3

@@ -62,7 +62,7 @@ struct PfImage {
 	void (*plugframe_reset)(const PfPlugin* plugin);
 	void (*plugframe_set_offline)(const PfPlugin* plugin, bool offline);
 	bool (*plugframe_switch_offline)(const PfPlugin* plugin, bool offline);
-	void (*plugframe_set_track_name)(const PfPlugin* plugin, const char* name, bool on_main_thread);
+	void (*plugframe_set_track)(const PfPlugin* plugin, const char* name, uint64_t instance_group, bool on_main_thread);
 	void (*plugframe_set_host)(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread);
 	void (*plugframe_tell_deferred)(const PfPlugin* plugin);
 	void (*plugframe_set_role)(const PfPlugin* plugin, uint32_t role);
@@ -182,7 +182,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_reset = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_reset"));
 	image.plugframe_set_offline = reinterpret_cast<void (*)(const PfPlugin* plugin, bool offline)>(PF_Symbol(image.library, "plugframe_set_offline"));
 	image.plugframe_switch_offline = reinterpret_cast<bool (*)(const PfPlugin* plugin, bool offline)>(PF_Symbol(image.library, "plugframe_switch_offline"));
-	image.plugframe_set_track_name = reinterpret_cast<void (*)(const PfPlugin* plugin, const char* name, bool on_main_thread)>(PF_Symbol(image.library, "plugframe_set_track_name"));
+	image.plugframe_set_track = reinterpret_cast<void (*)(const PfPlugin* plugin, const char* name, uint64_t instance_group, bool on_main_thread)>(PF_Symbol(image.library, "plugframe_set_track"));
 	image.plugframe_set_host = reinterpret_cast<void (*)(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread)>(PF_Symbol(image.library, "plugframe_set_host"));
 	image.plugframe_tell_deferred = reinterpret_cast<void (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_tell_deferred"));
 	image.plugframe_set_role = reinterpret_cast<void (*)(const PfPlugin* plugin, uint32_t role)>(PF_Symbol(image.library, "plugframe_set_role"));
@@ -360,8 +360,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_set_offline";
 	if (!image.plugframe_switch_offline)
 		return "plugframe_switch_offline";
-	if (!image.plugframe_set_track_name)
-		return "plugframe_set_track_name";
+	if (!image.plugframe_set_track)
+		return "plugframe_set_track";
 	if (!image.plugframe_set_host)
 		return "plugframe_set_host";
 	if (!image.plugframe_tell_deferred)

@@ -617,23 +617,25 @@ pub(super) unsafe extern "C" fn plugframe_switch_offline(
     })
 }
 
-/// Tells the plugin the name of the track the host has the instance on, as UTF-8 up to its nul; null for a track the
-/// host gives no name: at once on the host's main thread, as `on_main_thread` says this is, and otherwise at the next
-/// `plugframe_tell_deferred`.
+/// Tells the plugin the track the host has the instance on: its name as UTF-8 up to its nul, null for one the host
+/// gives no name, and the group of instances the host runs as one there, 0 for none it tells of: at once on the host's
+/// main thread, as `on_main_thread` says this is, and otherwise at the next `plugframe_tell_deferred`.
 ///
 /// # Safety
 ///
 /// `plugin` is a live instance from `plugframe_new`, and `name` null or a nul-terminated string.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
-pub(super) unsafe extern "C" fn plugframe_set_track_name(
+pub(super) unsafe extern "C" fn plugframe_set_track(
     plugin: *const PfPlugin,
     name: *const c_char,
+    instance_group: u64,
     on_main_thread: bool,
 ) {
     panics::caught((), || {
         let mut track = Track::default();
         // SAFETY: the caller passes null or a nul-terminated name.
         track.name = unsafe { text_or_none(name) };
+        track.instance_group = (instance_group != 0).then_some(instance_group);
         // SAFETY: the caller passes a live instance.
         let plugin = unsafe { &*plugin };
         if let Some(track) = plugin.track.now(track, on_main_thread) {
@@ -657,7 +659,7 @@ unsafe fn text_or_none(text: *const c_char) -> Option<String> {
 }
 
 /// Tells the plugin the host it runs in, its name and version as UTF-8 up to their nuls, each null where the host
-/// does not tell it, when `plugframe_set_track_name` tells the track's.
+/// does not tell it, when `plugframe_set_track` tells the track's.
 ///
 /// # Safety
 ///
@@ -2035,13 +2037,13 @@ pub(crate) mod tests {
         }
     }
 
-    /// The names of the tracks `Tracked` was told, in order.
-    static TRACK_NAMES: std::sync::Mutex<Vec<Option<String>>> = std::sync::Mutex::new(Vec::new());
+    /// The tracks `Tracked` was told, in order.
+    static TRACKS: std::sync::Mutex<Vec<Track>> = std::sync::Mutex::new(Vec::new());
 
     /// The hosts `Tracked` was told, in order.
     static HOSTS: std::sync::Mutex<Vec<Host>> = std::sync::Mutex::new(Vec::new());
 
-    /// Notes the name of each track, and each host, it is told.
+    /// Notes each track, and each host, it is told.
     struct Tracked;
 
     impl Plugin for Tracked {
@@ -2064,8 +2066,8 @@ pub(crate) mod tests {
         }
 
         fn set_track(&self, track: &Track) {
-            if let Ok(mut names) = TRACK_NAMES.lock() {
-                names.push(track.name.clone());
+            if let Ok(mut tracks) = TRACKS.lock() {
+                tracks.push(track.clone());
             }
         }
 
@@ -2077,9 +2079,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_track_s_name_reaches_the_plugin_on_the_main_thread_and_null_tells_none() {
+    fn a_track_reaches_the_plugin_on_the_main_thread_and_null_and_0_tell_none() {
         let told = || {
-            TRACK_NAMES
+            TRACKS
                 .lock()
                 .expect("the test plugin panics as it is made")
                 .len()
@@ -2087,29 +2089,32 @@ pub(crate) mod tests {
         // SAFETY: the format and the name are nul-terminated strings; the instance is freed below and used only before.
         unsafe {
             let plugin = new::<Tracked>(c"test".as_ptr(), PF_KIND_EFFECT);
-            plugframe_set_track_name(plugin, c"Vocals".as_ptr(), true);
-            plugframe_set_track_name(plugin, ptr::null(), true);
+            plugframe_set_track(plugin, c"Vocals".as_ptr(), 0, true);
+            plugframe_set_track(plugin, ptr::null(), u64::MAX, true);
             // Off the main thread, the last waits for the main thread to tell it, and none that is older follows one
             // told at once.
-            plugframe_set_track_name(plugin, c"Drums".as_ptr(), false);
-            plugframe_set_track_name(plugin, c"Bass".as_ptr(), false);
+            plugframe_set_track(plugin, c"Drums".as_ptr(), 0, false);
+            plugframe_set_track(plugin, c"Bass".as_ptr(), 7, false);
             assert_eq!(told(), 2);
             plugframe_tell_deferred(plugin);
             assert_eq!(told(), 3);
-            plugframe_set_track_name(plugin, c"Keys".as_ptr(), false);
-            plugframe_set_track_name(plugin, c"Organ".as_ptr(), true);
+            plugframe_set_track(plugin, c"Keys".as_ptr(), 0, false);
+            plugframe_set_track(plugin, c"Organ".as_ptr(), 0, true);
             plugframe_tell_deferred(plugin);
             plugframe_free(plugin);
         }
         assert_eq!(
-            *TRACK_NAMES
+            TRACKS
                 .lock()
-                .expect("the test plugin panics as it is made"),
+                .expect("the test plugin panics as it is made")
+                .iter()
+                .map(|track| (track.name.as_deref(), track.instance_group))
+                .collect::<Vec<_>>(),
             [
-                Some("Vocals".to_owned()),
-                None,
-                Some("Bass".to_owned()),
-                Some("Organ".to_owned())
+                (Some("Vocals"), None),
+                (None, Some(u64::MAX)),
+                (Some("Bass"), Some(7)),
+                (Some("Organ"), None)
             ]
         );
     }

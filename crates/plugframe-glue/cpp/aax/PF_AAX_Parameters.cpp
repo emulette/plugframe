@@ -334,6 +334,15 @@ bool OnTimerThread()
 	return std::this_thread::get_id() == timerThread;
 }
 
+/// The group of instances the host runs as one that controller's is in, as a multi-mono insert's are; 0 for none, or in
+/// a host that does not tell.
+uint64_t InstanceGroup(const AAX_IController& controller)
+{
+	AAX_CInstanceGroupID group = kAAX_InstanceGroupID_Undefined;
+	static_assert(kAAX_InstanceGroupID_Undefined == 0, "plugframe_set_track takes no group as 0");
+	return controller.GetInstanceGroupID(&group) == AAX_SUCCESS ? group : 0;
+}
+
 /// The kinds of curve plugframe numbers, each with AAX's.
 constexpr std::array<std::pair<AAX_CTypeID, uint32_t>, 3> cCurveKinds{ {
 	{ AAX_eCurveType_EQ, PF_CURVE_EQUALIZER },
@@ -567,6 +576,10 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	AAX_CString hostName;
 	if (Controller()->GetHostName(&hostName) == AAX_SUCCESS)
 		plugframe_set_host(mPlugin, hostName.Get(), nullptr, true);
+	// The track's name comes later, by a notification, which not every host sends: the group, which stays the
+	// instance's for its life, is told without it.
+	if (const uint64_t group = InstanceGroup(*Controller()); group != 0)
+		plugframe_set_track(mPlugin, nullptr, group, true);
 	// The analysis AudioSuite plugin hands the clips it analyses to the plugin, and processes those it renders, through
 	// the host processor, which sets the processing up for each clip.
 	// The plugin's edits outside its editor reach the parameters just added, as the editor's do; it gets their context
@@ -777,7 +790,8 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	// Pro Tools 11.2 and later tell the track's name, before the chunk as they open a session or duplicate the track:
 	// told at once, it reaches the plugin before its restore.
 	if (inNotificationType == AAX_eNotificationEvent_TrackNameChanged && inNotificationData)
-		plugframe_set_track_name(mPlugin, static_cast<const AAX_IString*>(inNotificationData)->Get(), OnTimerThread());
+		plugframe_set_track(mPlugin, static_cast<const AAX_IString*>(inNotificationData)->Get(),
+		                    InstanceGroup(*Controller()), OnTimerThread());
 	// Commit, an offline bounce and Freeze process with the insert's instance, which the host does not set up again: the
 	// glue sets its processing up in the mode, whose latency the host takes before the first block. Pro Tools tells of
 	// each on its main thread, where processing is set up.

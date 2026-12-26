@@ -22,6 +22,10 @@ pub struct Track {
     pub index_namespace: Option<String>,
     /// Where on the track the instance is: from VST3 hosts.
     pub slot: Option<TrackSlot>,
+    /// The set of instances the host runs as one, a channel each, as Pro Tools' multi-mono: the same number for each
+    /// instance of it, and for no other instance while they live. It is not one a session keeps: Pro Tools gives
+    /// another after the plugin moves or the session opens again. From AAX hosts.
+    pub instance_group: Option<u64>,
 }
 
 /// Where on its track an instance is.

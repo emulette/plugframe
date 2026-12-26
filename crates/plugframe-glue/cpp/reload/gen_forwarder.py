@@ -34,7 +34,7 @@ SPECIAL = {
     "plugframe_host_connected",
     "plugframe_set_offline",
     "plugframe_switch_offline",
-    "plugframe_set_track_name",
+    "plugframe_set_track",
     "plugframe_set_host",
     "plugframe_set_role",
     "plugframe_prepare",

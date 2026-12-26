@@ -90,8 +90,9 @@ What the formats and hosts leave out:
   VST3 has none.
 - Transport and track: no format tells a plugin whether its track is armed to record or monitors its input (AAX tells of
   the transport's own record button alone), or that the
-  host plays at half speed. VST3 and Audio Unit do not tell that the host scrubs. AAX tells the track's name but no
-  identifier, place or slot (`Track`); only VST3 tells those, and an AU host tells the name alone. Each format tells the
+  host plays at half speed. VST3 and Audio Unit do not tell that the host scrubs. AAX tells the track's name and
+  which instances are one multi-mono insert's, but no identifier, place or slot (`Track`); only VST3 tells those, and
+  an AU host tells the name alone. Each format tells the
   host (`Host`) in its own form, and an AU host may not tell it at all.
 - Keys: a host may keep a key before a plugin's editor has it, as REAPER on macOS keeps Esc and the space bar from a
   CLAP or AU editor; [`Frame::take_keys`](https://docs.rs/plugframe-ui/0.3.9/plugframe_ui/struct.Frame.html#method.take_keys)
@@ -247,7 +248,8 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   loop does not turn back ([`Transport`](https://docs.rs/plugframe/0.3.9/plugframe/struct.Transport.html) says which). A
   play button of the editor's asks the host to play and stop, in Pro Tools and the VST3 and CLAP hosts that take it.
 - **The track.** The plugin hears of the track the host has it on: its name, its colour where the host gives it, and in
-  CLAP whether it is a return track, a bus or the master.
+  CLAP whether it is a return track, a bus or the master. In Pro Tools the instances of a multi-mono insert, one for each
+  channel, learn that they belong together.
 - **Presets and state.** Factory presets reach hosts the way each format lists them: VST3's program list, CLAP's preset
   discovery and AU's factory presets. Where they show differs from host to host, and some hosts show none. The editor
   can offer user presets and A/B. A preset the host loads leaves the bypass, and the parameters the plugin keeps out of

@@ -160,6 +160,7 @@ Each type's documentation holds the rest:
   plugin runs in surround in REAPER only as its `DEFAULT_BUSES`.
   Logic offers surround versions on surround tracks only, up to 7.1.4. A Pro Tools processing AudioSuite plugin takes
   a surround clip in its layout only in multi-input mode; its default, mono mode, takes each channel in mono.
+  A multi-mono insert is an instance for each channel, which `Track::instance_group` tells belong together.
 - REAPER marks no preset, but plugframe asks it, in VST3 and CLAP, what it restores a state for. Any other VST3 host that
   gives a preset's stream neither a state type nor the file's path keeps the whole state in its presets, the bypass and
   the parameters excluded from presets among them. AU presets keep the whole state too: `restore` gets one as

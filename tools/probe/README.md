@@ -128,6 +128,8 @@ Every host:
 - Track: the log's "track told" names the probe's track as the probe is inserted, and again after the track is renamed
   (VST3, CLAP, AU, AAX); its colour after the track's colour changes (VST3, CLAP); and Return on a return track
   (CLAP, where the host tells it).
+- Instance group (AAX): the log's "track told" and the panel give the instances of a multi-mono insert one number, also
+  after the track is renamed, and those of another multi-mono insert another.
 - Host: the probe's panel shows the host's name and version as each format tells them: Logic's bundle identifier and
   version, Pro Tools' name with its version in it.
 - Panel: playing, looping, position and tempo follow the host; the musical position, the bar and the time signature

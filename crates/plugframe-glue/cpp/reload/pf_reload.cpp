@@ -141,6 +141,7 @@ struct PF_Told
 	bool hasTrack = false;
 	std::string track;
 	bool trackNull = true;
+	uint64_t instanceGroup = 0;
 	bool connected = false;
 	bool offline = false;
 	bool prepared = false;
@@ -583,7 +584,7 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 	if (said.refusesBypass)
 		image->plugframe_refuse_bypass(inner);
 	if (said.hasTrack)
-		image->plugframe_set_track_name(inner, said.trackNull ? nullptr : said.track.c_str(), true);
+		image->plugframe_set_track(inner, said.trackNull ? nullptr : said.track.c_str(), said.instanceGroup, true);
 	if (said.connected)
 		image->plugframe_host_connected(inner);
 	const PfBytes state = old->image->plugframe_save(old->inner, false);
@@ -1024,7 +1025,7 @@ bool plugframe_switch_offline(const PfPlugin* plugin, bool offline)
 	return switched;
 }
 
-void plugframe_set_track_name(const PfPlugin* plugin, const char* name, bool on_main_thread)
+void plugframe_set_track(const PfPlugin* plugin, const char* name, uint64_t instance_group, bool on_main_thread)
 {
 	PF_Handle* const handle = HandleOf(plugin);
 	{
@@ -1032,9 +1033,10 @@ void plugframe_set_track_name(const PfPlugin* plugin, const char* name, bool on_
 		handle->said.hasTrack = true;
 		handle->said.trackNull = !name;
 		handle->said.track = name ? name : "";
+		handle->said.instanceGroup = instance_group;
 	}
 	const PF_Guard guard(plugin);
-	guard.image->plugframe_set_track_name(guard.inner, name, on_main_thread);
+	guard.image->plugframe_set_track(guard.inner, name, instance_group, on_main_thread);
 }
 
 void plugframe_set_host(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread)
