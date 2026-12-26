@@ -227,9 +227,9 @@ impl<P: ClapPlugin> PluginAudioPortsActivationSetImpl for AudioProcessor<'_, P> 
 }
 
 impl<P: ClapPlugin> PluginSurroundImpl for MainThread<'_, P> {
-    /// Whether a layout of one of the plugin's pairs is a surround port of the speakers in `mask`.
+    /// Whether a layout the plugin's ports may have is a surround port of the speakers in `mask`.
     fn is_channel_mask_supported(&self, mask: SurroundChannels) -> bool {
-        layouts::<P>().any(|layout| {
+        port_layouts::<P>().any(|layout| {
             surround(layout).is_some_and(|channels| {
                 channels.iter().copied().collect::<SurroundChannels>() == mask
             })
@@ -247,14 +247,9 @@ impl<P: ClapPlugin> PluginSurroundImpl for MainThread<'_, P> {
 }
 
 impl<P: ClapPlugin> PluginAmbisonicImpl for MainThread<'_, P> {
-    /// Whether `config` is ACN order and SN3D, plugframe's, and a layout of one of the plugin's pairs, or of an
-    /// auxiliary bus, is ambisonic.
+    /// Whether `config` is ACN order and SN3D, plugframe's, and a layout the plugin's ports may have is ambisonic.
     fn is_config_supported(&self, config: AmbisonicConfig) -> bool {
-        let aux = P::AUX_INPUTS
-            .iter()
-            .chain(P::AUX_OUTPUTS)
-            .map(AuxBus::layout);
-        config == ACN_SN3D && layouts::<P>().chain(aux).any(is_ambisonic)
+        config == ACN_SN3D && port_layouts::<P>().any(is_ambisonic)
     }
 
     /// ACN order and SN3D for an ambisonic port; `None` for another.
@@ -273,6 +268,13 @@ pub(crate) fn layouts<P: ClapPlugin>() -> impl Iterator<Item = Layout> {
         .into_iter()
         .flat_map(|buses| [buses.input(), buses.output()])
         .flatten()
+}
+
+/// Every layout but mono and stereo that a port of `P`'s may have: those of its pairs, which the key's port takes too, and
+/// its auxiliary buses'.
+fn port_layouts<P: ClapPlugin>() -> impl Iterator<Item = Layout> {
+    let aux = P::AUX_INPUTS.iter().chain(P::AUX_OUTPUTS);
+    layouts::<P>().chain(aux.map(AuxBus::layout))
 }
 
 /// Turns the key's port or an auxiliary one on or off; the main ports are always on.
@@ -700,6 +702,28 @@ mod tests {
         });
         with_main_thread::<Effect, _>(|main_thread| {
             assert!(!main_thread.is_config_supported(ACN_SN3D));
+        });
+    }
+
+    #[test]
+    fn a_mask_is_supported_where_a_pair_or_an_auxiliary_bus_has_its_speakers() {
+        use crate::testing::{Effect, Panner, Synth, with_main_thread};
+        let mask = |layout| -> SurroundChannels {
+            let channels = surround(layout).expect("the layout is a surround port's");
+            channels.into_iter().collect()
+        };
+        let (quad, five_one) = (mask(Layout::Quad), mask(Layout::Surround51));
+        with_main_thread::<Synth, _>(|main_thread| {
+            assert!(main_thread.is_channel_mask_supported(five_one));
+            assert!(!main_thread.is_channel_mask_supported(quad));
+        });
+        // Its main ports are mono or stereo, an auxiliary output quad.
+        with_main_thread::<Panner, _>(|main_thread| {
+            assert!(main_thread.is_channel_mask_supported(quad));
+            assert!(!main_thread.is_channel_mask_supported(five_one));
+        });
+        with_main_thread::<Effect, _>(|main_thread| {
+            assert!(!main_thread.is_channel_mask_supported(quad));
         });
     }
 

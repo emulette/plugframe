@@ -292,8 +292,10 @@ shaped! {
 }
 shaped! {
     Panner,
-    const AUX_OUTPUTS: &'static [plugframe::AuxBus] =
-        &[plugframe::AuxBus::new("Field", Layout::Ambisonics3)];
+    const AUX_OUTPUTS: &'static [plugframe::AuxBus] = &[
+        plugframe::AuxBus::new("Field", Layout::Ambisonics3),
+        plugframe::AuxBus::new("Room", Layout::Quad),
+    ];
 }
 shaped! {
     Arpeggiator,

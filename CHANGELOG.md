@@ -26,6 +26,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: an insert whose plugin has a latency at its defaults shows it to Pro Tools from the start, as the descriptions declare it at 48 kHz, where the host learned it only once the instance was made.
 - AAX on Windows: the editor opens in a window of its own size on a screen scaled past 100%, and follows the scale Pro Tools gives as its window moves to another screen, where the window was given the size at 100%.
 - VST3: a plugin gets the ids below 0 of the notes it takes, and the expressions of those notes, as after another plugin that sends notes, where the ids and the expressions were dropped.
+- CLAP: a host that asks whether a plugin takes a surround port's speakers hears of those of its auxiliary buses too, where only its main buses' counted.
 
 ## [0.3.9] - 2026-12-24
 
