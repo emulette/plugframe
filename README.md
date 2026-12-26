@@ -226,7 +226,8 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
 
 - **Pro Tools.** An insert, and a processing AudioSuite plugin or one that analyses too, from one crate, with Pro
   Tools' gain-reduction meter and its other meters (input, output, compressor and gate reduction, analysis, other), a
-  key input and Compare.
+  key input and Compare. The manifest names the AudioSuite window's buttons and turns what it offers on and off, the
+  editor asks for a render or an analysis, and the plugin knows a preview from a render that stays.
 - **egui editors.** The editor is [egui](https://github.com/emilk/egui) itself, drawn with Metal on macOS,
   Direct3D 11 on Windows and OpenGL on Linux: widgets bound to parameters, resizing, zoom, menus and the system's file
   dialogs. Text fields take input methods such as Korean, and links open in the browser. The same editor also opens in
