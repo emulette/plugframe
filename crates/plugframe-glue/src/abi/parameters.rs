@@ -21,6 +21,9 @@ pub const PF_LABEL_ID: u32 = 2;
 /// The short name a host shows where space is tight.
 pub const PF_LABEL_SHORT_NAME: u32 = 3;
 
+/// A bit of `PfParameterInfo::flags`: hosts only read it. A format whose hosts have no such parameter leaves it out.
+pub const PF_PARAMETER_READ_ONLY: u32 = 1;
+
 /// A parameter as the glue describes it to its host.
 #[repr(C)]
 pub struct PfParameterInfo {
@@ -49,11 +52,13 @@ pub struct PfParameterInfo {
     /// How many labelled choices it is one of, by index from 0; 0 for any other range. A slotted choice has fewer than
     /// its steps, and a format whose hosts save plain values lists these alone.
     pub choices: u32,
+    /// What else it is: `PF_PARAMETER_*`, a bit each.
+    pub flags: u32,
 }
 
 // The C header asserts the same layout, so that a field changed on one side only stops the build.
 const _: () = assert!(
-    size_of::<PfParameterInfo>() == 48
+    size_of::<PfParameterInfo>() == 56
         && offset_of!(PfParameterInfo, steps) == 4
         && offset_of!(PfParameterInfo, min) == 8
         && offset_of!(PfParameterInfo, max) == 16
@@ -64,6 +69,7 @@ const _: () = assert!(
         && offset_of!(PfParameterInfo, surface_steps) == 36
         && offset_of!(PfParameterInfo, in_presets) == 40
         && offset_of!(PfParameterInfo, choices) == 44
+        && offset_of!(PfParameterInfo, flags) == 48
 );
 
 /// How many parameters the plugin has, without the bypass.
@@ -113,8 +119,17 @@ pub(super) unsafe extern "C" fn plugframe_parameter_info(
                 Range::Choice(labels) | Range::SlottedChoice { labels, .. } => labels.len() as u32,
                 _ => 0,
             },
+            flags: flags(parameter),
         }
     })
+}
+
+/// `PfParameterInfo::flags` of `parameter`.
+fn flags(parameter: &Parameter) -> u32 {
+    [(parameter.is_read_only(), PF_PARAMETER_READ_ONLY)]
+        .into_iter()
+        .filter(|&(is, _)| is)
+        .fold(0, |flags, (_, flag)| flags | flag)
 }
 
 /// What `plugframe_parameter_info` gives past the last parameter.
@@ -131,6 +146,7 @@ fn missing() -> PfParameterInfo {
         surface_steps: 1,
         in_presets: false,
         choices: 0,
+        flags: 0,
     }
 }
 

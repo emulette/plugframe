@@ -211,6 +211,13 @@ impl EditorContext {
         self.parameters.value(param)
     }
 
+    /// Whether the parameter at `index` is read-only.
+    fn reads_only(&self, index: usize) -> bool {
+        self.parameters
+            .info(index)
+            .is_some_and(Parameter::is_read_only)
+    }
+
     /// The parameters' values as they are now, for a parameter's text that reads others (`Parameter::text_in`).
     pub fn values(&self) -> Values<'_> {
         self.parameters.values()
@@ -222,8 +229,13 @@ impl EditorContext {
     /// clones' and another context's, and those of the instance's `ParameterEdits` (which see): a begin as the first
     /// begins and an end as the last ends. A gesture the context and its clones leave open ends as the last of them is
     /// dropped, as when the editor's window closes amid a drag.
+    ///
+    /// A read-only parameter (`Parameter::read_only`) takes no change, and the host is told of none.
     pub fn begin(&self, index: impl Into<usize>) {
         let index = index.into();
+        if self.reads_only(index) {
+            return;
+        }
         match &self.gestures {
             Some(gestures) => gestures.begin(index),
             None => self.host.begin(index),
@@ -297,6 +309,10 @@ impl EditorContext {
         }
         if let Some(set) = set {
             for index in 0..self.parameters.count() {
+                // The processor's alone, which it may change meanwhile.
+                if self.reads_only(index) {
+                    continue;
+                }
                 let restored = self.parameters.normalized(index);
                 if restored.to_bits() != set.normalized(index).to_bits() {
                     self.begin(index);
@@ -338,6 +354,9 @@ impl EditorContext {
     /// begin reaches the host only while it knows of no gesture on the parameter.
     pub fn end(&self, index: impl Into<usize>) {
         let index = index.into();
+        if self.reads_only(index) {
+            return;
+        }
         match &self.gestures {
             Some(gestures) => gestures.end(index),
             None => self.host.end(index),
@@ -364,18 +383,22 @@ impl EditorContext {
     /// Asks the host to open its menu of the parameter at `index`, an index or a `Param`, as for its automation and its
     /// controllers, `x` and `y` logical pixels from the editor's top left corner; whether it did, which it does in the
     /// VST3 hosts that have one. The call may return once the menu has closed, and the host may close the editor
-    /// meanwhile. plugframe-ui opens it for a secondary click on a parameter's control (`Frame::control`).
+    /// meanwhile. plugframe-ui opens it for a secondary click on a parameter's control (`Frame::control`). There is none
+    /// of a read-only parameter.
     pub fn open_host_menu(&self, index: impl Into<usize>, x: f64, y: f64) -> bool {
-        self.host.open_menu(index.into(), x, y)
+        let index = index.into();
+        !self.reads_only(index) && self.host.open_menu(index, x, y)
     }
 
     /// Offers the host a press on the control of the parameter at `index`, an index or a `Param`, with the secondary
     /// button if `secondary` and with the primary one otherwise, before the editor takes it; whether the host took it, as
     /// Pro Tools does with the modifiers it has clicks of its own for: ⌃⌥⌘ for the automation menu. The editor then
     /// leaves the press alone, with its drag and its release, which it offers the host too, whatever they return.
-    /// plugframe-ui does so for the controls of its widgets and those told of with `Frame::control`.
+    /// plugframe-ui does so for the controls of its widgets and those told of with `Frame::control`. A host is offered
+    /// none on a read-only parameter's.
     pub fn offer_mouse(&self, index: impl Into<usize>, phase: MousePhase, secondary: bool) -> bool {
-        self.host.mouse(index.into(), phase, secondary)
+        let index = index.into();
+        !self.reads_only(index) && self.host.mouse(index, phase, secondary)
     }
 
     /// What has the host's main thread call `OpenEditor::take_events` soon, from any thread, on Linux; none where the

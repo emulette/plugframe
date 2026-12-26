@@ -51,6 +51,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   make it, or they do not load.
 - Name parameters with typed handles: `const GAIN: Param<f64> = Param::new(&PARAMETERS, 0)`. A handle stands for its
   index wherever plugframe takes one, and a type that does not fit the parameter's range fails the build.
+- What a parameter is beside its range is said on it, by `Parameter`'s builders, and checked as the plugin builds. A
+  `read_only` one is the processor's to set, with `Block::show`; AAX hosts have none.
 
 ## Model
 

@@ -638,6 +638,9 @@ impl<P: Vst3Plugin> IAudioProcessorTrait for Component<P> {
                     Self::silence_aux(data, frames, &aux_output_counts);
                 }
             }
+            // SAFETY: the host passes valid parameter changes for the call, or null.
+            let given = unsafe { ComRef::from_raw(data.outputParameterChanges) };
+            parameters::give_shown(given, parameters, &self.shared.instance.shown);
             // SAFETY: the host passes valid process data for the call.
             unsafe { self.send_events(data) };
             if outcome == Outcome::Failed {

@@ -2,10 +2,11 @@
 //! to `end`, and a click, a key or typed text is an edit of its own. A slider shows the parameter's name and its value
 //! as the host shows it, with its unit, moves along the parameter's taper, as the host's control does, and takes typed
 //! text as the parameter reads it. A toggle's check box shows its name, and a choice's button its name and label.
+//! A read-only parameter's widget shows the value, greyed out, and takes no input.
 //! `presets` is bound to the plugin's factory presets instead. Each parameter's widget is told to the host as the
 //! parameter's control (`Frame::control`).
 
-use egui::{PointerButton, PointerState, Response, Sense, Slider, Ui, Vec2};
+use egui::{Button, Checkbox, PointerButton, PointerState, Response, Sense, Slider, Ui, Vec2};
 use plugframe::{EditorContext, Param, Parameter, Preset};
 
 use crate::frame::Frame;
@@ -36,7 +37,10 @@ pub fn toggle<S: 'static>(ui: &mut Ui, frame: &Frame<'_, S>, param: Param<bool>)
         return nothing(ui);
     };
     let mut on = context.value(param);
-    let response = ui.checkbox(&mut on, parameter.name());
+    let response = ui.add_enabled(
+        !parameter.is_read_only(),
+        Checkbox::new(&mut on, parameter.name()),
+    );
     if response.changed() {
         context.edit(param, on);
     }
@@ -50,11 +54,12 @@ pub fn choice<S: 'static>(ui: &mut Ui, frame: &mut Frame<'_, S>, param: Param<us
         return nothing(ui);
     };
     let current = context.value(param);
-    let response = ui.button(format!(
+    let label = format!(
         "{}: {}",
         parameter.name(),
         parameter.text_in(current as f64, &context.values())
-    ));
+    );
+    let response = ui.add_enabled(!parameter.is_read_only(), Button::new(label));
     if response.clicked() {
         let items = (0..parameter.choices().map_or(0, <[_]>::len))
             .map(|index| {
@@ -122,7 +127,7 @@ fn along_taper(ui: &mut Ui, context: &EditorContext, index: usize) -> Response {
     if steps > 0 {
         slider = slider.step_by(1.0 / f64::from(steps));
     }
-    let response = ui.add(slider);
+    let response = ui.add_enabled(!parameter.is_read_only(), slider);
     if response.drag_started_by(PointerButton::Primary) {
         // A slider takes no focus as it is pressed, which a screen reader's focus then misses while it is dragged.
         response.request_focus();
@@ -263,5 +268,19 @@ mod tests {
         click(&egui, &context, PointerButton::Primary, &[true, false]);
         assert_eq!(host.take().first(), Some(&HostEdit::Begin(0)));
         assert!(context.normalized(0usize) < 0.5);
+    }
+
+    #[test]
+    fn a_read_only_parameter_s_slider_takes_no_edit() {
+        const SHOWN: [Parameter; 1] = [LIST[0].read_only()];
+        let host = Rc::new(RecordingHost::default());
+        let context = EditorContext::new(
+            Arc::new(Parameters::new(&SHOWN)),
+            Rc::clone(&host) as Rc<dyn HostEdits>,
+        );
+        let egui = Context::default();
+        click(&egui, &context, PointerButton::Primary, &[true, false]);
+        assert_eq!(host.take(), []);
+        assert!(!egui.egui_wants_keyboard_input());
     }
 }

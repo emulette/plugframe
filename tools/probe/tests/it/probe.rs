@@ -2,9 +2,10 @@
 
 use plugframe::{Parameter, Parameters, Plugin, StateKind};
 use plugframe_probe::{
-    DRIVE, DRIVE_KIND, DRIVE_REDUCTION, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, KEY, KEY_LISTEN,
-    LOOKAHEAD, LOW_LATENCY, MEASURE, MEASURED_SAMPLES, MEASURED_TEXT, OFFLINE_FAIL, OLD_CLASS,
-    Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, SeenRecord, THRESHOLD, echo_samples,
+    DRIVE, DRIVE_KIND, DRIVE_REDUCTION, ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, GAIN_REDUCTION,
+    KEY, KEY_LISTEN, LOOKAHEAD, LOW_LATENCY, MEASURE, MEASURED_SAMPLES, MEASURED_TEXT,
+    OFFLINE_FAIL, OLD_CLASS, PEAK, Probe, RAMP_SECONDS, SEEN_MARK, SOLO, SPEAKERS, SeenRecord,
+    THRESHOLD, echo_samples,
 };
 
 use plugframe_test_host::plughost::{self, FailureKind, Layout, ParameterEvent};
@@ -952,19 +953,53 @@ pub fn the_track_the_host_tells_reaches_the_plugin_as_its_format_carries_it(form
     }
 }
 
-pub fn a_vst3_host_finds_the_low_latency_switch_by_its_function(format: Format) {
+pub fn a_read_only_parameter_shows_the_host_what_the_processor_measured(format: Format) {
+    let mut plugin = Hosted::new(&BUNDLE, format, None);
+    let gain = parameter(GAIN);
+    plugin.set(gain.numeric_id(), gain.normalized(-6.0));
+    plugin.play(&vec![0.5; LENGTH]);
+    let half = 20.0 * 0.5f64.log10();
+    for (shown, expected) in [(PEAK, half - 6.0), (GAIN_REDUCTION, -6.0)] {
+        let parameter = parameter(shown);
+        let id = parameter.numeric_id();
+        let details = plugin
+            .chain
+            .parameter_details(0, u64::from(id))
+            .expect("plughost loads the plugin");
+        assert!(details.info.flags.read_only, "{}", parameter.id());
+        assert!(!details.info.flags.automatable, "{}", parameter.id());
+        let value = plugin
+            .value(id)
+            .map(|normalized| parameter.plain(normalized));
+        assert!(
+            value.is_some_and(|value| (value - expected).abs() < 0.01),
+            "{} is {value:?}, not {expected}",
+            parameter.id()
+        );
+    }
+}
+
+pub fn a_vst3_host_finds_parameters_by_their_functions(format: Format) {
     if !matches!(format, Format::Vst3) {
         skip("only VST3 lets a host find a parameter by its function");
     }
     let mut plugin = Hosted::new(&BUNDLE, format, None);
-    let found = plugin
-        .chain
-        .parameter_for_function(0, plughost::ParameterFunction::LowLatencyMode)
-        .expect("plughost asks the plugin for the parameter of a function");
-    assert_eq!(
-        found,
-        Some(u64::from(parameter(LOW_LATENCY.index()).numeric_id()))
-    );
+    for (function, index) in [
+        (
+            plughost::ParameterFunction::LowLatencyMode,
+            LOW_LATENCY.index(),
+        ),
+        (
+            plughost::ParameterFunction::GainReduction,
+            GAIN_REDUCTION.index(),
+        ),
+    ] {
+        let found = plugin
+            .chain
+            .parameter_for_function(0, function)
+            .expect("plughost asks the plugin for the parameter of a function");
+        assert_eq!(found, Some(u64::from(parameter(index).numeric_id())));
+    }
 }
 
 pub fn a_vst3_host_finds_the_class_the_probe_replaces_and_its_parameters(format: Format) {

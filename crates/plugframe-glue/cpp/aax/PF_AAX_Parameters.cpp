@@ -331,7 +331,8 @@ PF_AAX_Parameters::PF_AAX_Parameters()
 	for (uint32_t index = 0; index < count; index++)
 	{
 		std::array<char, cPF_TextBytes> id{};
-		plugframe_parameter_label(mPlugin, index, PF_LABEL_ID, id.data(), id.size());
+		if (PF_AAX_HasParameter(mPlugin, index))
+			plugframe_parameter_label(mPlugin, index, PF_LABEL_ID, id.data(), id.size());
 		mIds.emplace_back(id.data());
 	}
 	PfCurve curve{};
@@ -370,7 +371,7 @@ void PF_AAX_Parameters::TellNotices()
 		for (size_t index = 0; index < mNames.size(); index++)
 		{
 			Names names = NamesOf(mPlugin, static_cast<uint32_t>(index));
-			if (names == mNames[index])
+			if (mIds[index].empty() || names == mNames[index])
 				continue;
 			AAX_IParameter* parameter = mParameterManager.GetParameterByID(mIds[index].c_str());
 			if (!parameter)
@@ -382,7 +383,7 @@ void PF_AAX_Parameters::TellNotices()
 	// Pro Tools has no call for a value's text alone: it reads the text as it is given the value, which stays.
 	if ((notices & PF_NOTICE_PARAMETER_TEXTS) != 0 && AutomationDelegate())
 		for (const std::string& id : mIds)
-			if (const AAX_IParameter* parameter = mParameterManager.GetParameterByID(id.c_str()))
+			if (const AAX_IParameter* parameter = id.empty() ? nullptr : mParameterManager.GetParameterByID(id.c_str()))
 				AutomationDelegate()->PostCurrentValue(id.c_str(), parameter->GetNormalizedValue());
 }
 
@@ -443,7 +444,7 @@ int PF_AAX_Parameters::IndexOf(AAX_CParamID id) const
 {
 	for (size_t index = 0; index < mIds.size(); index++)
 	{
-		if (AAX::IsParameterIDEqual(id, mIds[index].c_str()))
+		if (!mIds[index].empty() && AAX::IsParameterIDEqual(id, mIds[index].c_str()))
 			return static_cast<int>(index);
 	}
 	return -1;
@@ -472,8 +473,10 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 		plugframe_refuse_bypass(mPlugin);
 	for (size_t index = 0; index < mIds.size(); index++)
 	{
-		mParameterManager.AddParameter(MakeParameter(mPlugin, static_cast<uint32_t>(index), mIds[index].c_str()));
 		mNames.push_back(NamesOf(mPlugin, static_cast<uint32_t>(index)));
+		if (mIds[index].empty())
+			continue;
+		mParameterManager.AddParameter(MakeParameter(mPlugin, static_cast<uint32_t>(index), mIds[index].c_str()));
 		// The SDK's chunk, which a .tfx preset sets as a session does, leaves out what presets leave out; plugframe's
 		// chunk keeps it for the session.
 		if (!plugframe_parameter_info(mPlugin, static_cast<uint32_t>(index)).in_presets)
@@ -534,7 +537,8 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	{
 		for (size_t index = 0; index < mIds.size(); ++index)
 		{
-			const AAX_IParameter* const parameter = mParameterManager.GetParameterByID(mIds[index].c_str());
+			const AAX_IParameter* const parameter =
+				mIds[index].empty() ? nullptr : mParameterManager.GetParameterByID(mIds[index].c_str());
 			if (parameter && parameter->Automatable())
 			{
 				AddSynchronizedParameter(*parameter);
@@ -583,8 +587,9 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 void PF_AAX_Parameters::PushValues()
 {
 	for (size_t index = 0; index < mIds.size(); index++)
-		SetParameterNormalizedValue(mIds[index].c_str(),
-		                            plugframe_parameter_normalized(mPlugin, static_cast<uint32_t>(index)));
+		if (!mIds[index].empty())
+			SetParameterNormalizedValue(mIds[index].c_str(),
+			                            plugframe_parameter_normalized(mPlugin, static_cast<uint32_t>(index)));
 }
 
 bool PF_AAX_Parameters::HostHas(int32_t latency) const

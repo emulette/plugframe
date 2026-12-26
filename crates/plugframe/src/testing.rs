@@ -1387,6 +1387,73 @@ mod tests {
         assert_eq!(host.parameters().value(GAIN), 1.0);
     }
 
+    const LEVEL_AND_GAIN: [Parameter; 2] = [
+        Parameter::new("level", "Level", Range::Linear { min: 0.0, max: 1.0 }, 0.0).read_only(),
+        Parameter::new("gain", "Gain", Range::Linear { min: 0.0, max: 1.0 }, 0.0),
+    ];
+    const LEVEL: Param<f64> = Param::new(&LEVEL_AND_GAIN, 0);
+
+    /// Shows the first sample of each block, and what the block then reads, in its first two samples.
+    struct Showing;
+
+    impl Processor for Showing {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let level = f64::from(block.channels()[0][0]);
+            block.show(LEVEL, level / 2.0);
+            block.show(LEVEL, level);
+            let read = block.value(LEVEL) as f32;
+            block.channels()[0][1] = read;
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    impl Plugin for Showing {
+        const NAME: &'static str = "Showing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &LEVEL_AND_GAIN;
+        const LAYOUTS: &'static [Layout] = &[Layout::Mono];
+        type Processor = Showing;
+
+        fn new() -> Self {
+            Showing
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Showing, PluginError> {
+            Ok(Showing)
+        }
+    }
+
+    #[test]
+    fn a_value_the_processor_shows_is_the_parameter_s_and_no_one_else_sets_it() {
+        let recording = Rc::new(RecordingHost::default());
+        let host = TestHost::<Showing>::new()
+            .with_layout(Layout::Mono)
+            .with_host(Rc::clone(&recording) as Rc<dyn HostEdits>);
+        host.activate(48_000.0, 4, ProcessMode::Realtime)
+            .expect("the processor is made");
+        let mut channel = [0.25; 4];
+        host.process(&mut [&mut channel], Transport::default());
+        assert_eq!(host.parameters().value(LEVEL), 0.25, "the last shown");
+        assert_eq!(channel[1], 0.25, "the block reads it");
+        // A host's change of it splits no block.
+        host.change_at(LEVEL, 2, 1.0);
+        let mut channel = [0.5; 4];
+        host.process(&mut [&mut channel], Transport::default());
+        assert_eq!(channel, [0.5; 4]);
+        let context = host.editor_context();
+        context.edit(LEVEL, 1.0);
+        assert!(!context.open_host_menu(LEVEL, 0.0, 0.0));
+        context.apply_settings(&context.settings());
+        assert_eq!(host.parameters().value(LEVEL), 0.5);
+        assert_eq!(recording.take(), []);
+    }
+
     #[test]
     fn a_recording_host_records_the_edits_size_requests_and_applied_presets() {
         let recording = Rc::new(RecordingHost::default());

@@ -22,7 +22,7 @@ use crate::plugin::{Plugin, PluginError, ProcessMode, Role, Setup, StateKind, Ta
 use crate::preset::{self, FactoryPresets};
 use crate::state::{self, Saved, StateError};
 use crate::wrapper::setup::{Bus, Configured, Prepared, Processing};
-use crate::wrapper::{self, shape};
+use crate::wrapper::{self, Shown, shape};
 
 /// The most frames a processor's block has, whatever most a host gives: the buffers plugframe and the plugin size by
 /// it stay bounded where a host gives a most no block reaches, as a VST3 host may up to `i32::MAX`. 2^16 frames, 1.4
@@ -73,6 +73,8 @@ pub struct Instance<P: Plugin> {
     reset_request: ResetRequest,
     /// What the plugin tells the host through, outside its parameters.
     notifier: HostNotifier,
+    /// What the host was given of the read-only parameters, for a format that gives it their values.
+    pub shown: Shown,
 }
 
 impl<P: Plugin> Default for Instance<P> {
@@ -134,6 +136,7 @@ impl<P: Plugin> Instance<P> {
             ))),
             reset_request: ResetRequest::default(),
             notifier,
+            shown: Shown::new(P::PARAMETERS),
         };
         instance.plugin.set_host_notifier(instance.notifier.clone());
         instance

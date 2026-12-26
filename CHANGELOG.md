@@ -13,6 +13,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AU: an instrument says it supports the music device calls that start and stop notes (`kMusicDeviceProperty_SupportsStartStopNote`), which a host asks before it uses them.
 - `StateKind::Duplicate` says that a state is of a copy the host is making of an instance, as of a track duplicated, which a plugin that keeps an identity of its own in a project drops there; CLAP hosts alone tell it.
 - AU: a plugin of a mono layout that sets `Plugin::PROCESSOR_PER_CHANNEL` processes a stream of more channels than it has a layout for with a processor for each, as on a stereo track in Audacity, which sets the channels without asking for those the plugin takes, where the unit refuses such a stream otherwise.
+- `Parameter::read_only` makes a parameter that hosts and the editor show and only the processor sets, with `Block::show`: VST3, CLAP and AU hosts read it, and AAX, whose hosts have none, leaves it out.
+- VST3: hosts find the parameter that shows a plugin's gain reduction by its function, `Function::GainReduction`.
 
 ### Changed
 

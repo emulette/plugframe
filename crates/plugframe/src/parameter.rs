@@ -361,6 +361,17 @@ pub enum Automation {
     ChangesLatency,
 }
 
+impl Automation {
+    /// That of a parameter no host sets: not automatable, but one that changes the latency stays so, for the check to
+    /// refuse.
+    const fn without_host(self) -> Self {
+        match self {
+            Self::ChangesLatency => Self::ChangesLatency,
+            Self::Automatable | Self::NotAutomatable => Self::NotAutomatable,
+        }
+    }
+}
+
 /// What a parameter does that a host may find it by, to set it itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -371,6 +382,11 @@ pub enum Function {
     /// it in presets, as any parameter: a mode for recording rather than for the sound is left out with
     /// `excluded_from_presets`.
     LowLatencyMode,
+    /// How far the plugin turns the sound down now: VST3's `Comp:GainReduction`, for a host that shows it beside the
+    /// plugin. The parameter is read-only (`Parameter::read_only`), in decibels of gain, at most 0: 0 for none, -6 for
+    /// 6 dB down; the build fails for one that is not read-only or whose range goes above 0. The gain reduction Pro
+    /// Tools shows is `Plugin::GAIN_REDUCTION_METER`'s.
+    GainReduction,
 }
 
 /// How a parameter's plain value reads as text, without its unit; the plugin's own in place of plugframe's.
@@ -393,7 +409,7 @@ pub(crate) enum OwnText {
 }
 
 /// A parameter of the plugin. Made with `new` and the `with_*` builders, and read with the accessor of each property's
-/// name, all but the plugin's own text and parse.
+/// name, all but the plugin's own text and parse; `is_read_only` reads `read_only`.
 #[derive(Debug, Clone, Copy)]
 pub struct Parameter {
     pub(crate) id: &'static str,
@@ -407,6 +423,7 @@ pub struct Parameter {
     pub(crate) own_text: Option<OwnText>,
     pub(crate) modulatable: bool,
     pub(crate) in_presets: bool,
+    pub(crate) read_only: bool,
     pub(crate) group: &'static str,
     pub(crate) function: Option<Function>,
 }
@@ -456,6 +473,7 @@ impl Parameter {
             own_text: None,
             modulatable: false,
             in_presets: true,
+            read_only: false,
             group: "",
             function: None,
         }
@@ -465,6 +483,23 @@ impl Parameter {
     /// sound is; a project's state still holds it.
     pub const fn excluded_from_presets(self) -> Self {
         Self {
+            in_presets: false,
+            ..self
+        }
+    }
+
+    /// A value the plugin shows its hosts, as a gain reduction or a tempo it found: hosts read it, and neither they nor
+    /// the editor set it, and no state or preset holds it. The processor sets it with `Block::show`; until then it is
+    /// at its default. It is not automatable, and one that is modulatable, given `Automation` again, or named by a
+    /// factory preset does not build.
+    ///
+    /// VST3 and CLAP hosts are given the value after each block that changed it, and AU hosts read it as they ask. AAX
+    /// has no parameter a host only reads, and Pro Tools would automate and save one: it is not among the parameters
+    /// there, where `Plugin::METERS` shows levels.
+    pub const fn read_only(self) -> Self {
+        Self {
+            read_only: true,
+            automation: self.automation.without_host(),
             in_presets: false,
             ..self
         }
@@ -584,7 +619,12 @@ impl Parameter {
         self.decimals
     }
 
-    /// Whether presets hold it: a project's state always does.
+    /// Whether hosts and the editor only read it (`read_only`).
+    pub const fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// Whether presets hold it: a project's state holds every parameter but a read-only one.
     pub const fn in_presets(&self) -> bool {
         self.in_presets
     }

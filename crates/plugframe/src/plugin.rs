@@ -361,7 +361,8 @@ pub trait Plugin: Send + Sync + Sized + 'static {
 
     /// Writes into `values`, each 0 as given, the value of the plugin's curve of `kind`, one of `CURVES`, at each of
     /// `inputs`, in the units the kind says, for `parameters`, as the host has them now, which the processor may not
-    /// have yet: an equalizer's gain at each frequency, say.
+    /// have yet: an equalizer's gain at each frequency, say. A read-only one, which no host with curves has, is at its
+    /// default.
     ///
     /// A host asks it from any thread but the audio one, a few hundred points at a time and more than once at a time,
     /// and asks again as a parameter changes or the plugin tells of its state (`Notice::State`). Its inputs are the

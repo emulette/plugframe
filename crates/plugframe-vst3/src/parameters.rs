@@ -1,9 +1,12 @@
-//! The parameters as VST3 hosts see them: their info, and the changes hosts send with a process call, each at its
-//! frame within the block.
+//! The parameters as VST3 hosts see them: their info, the changes hosts send with a process call, each at its frame
+//! within the block, and the values a process call gives them of the read-only ones.
 
+use plugframe::wrapper::Shown;
 use plugframe::{Parameter, Parameters};
 use vst3::ComRef;
-use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{kCanAutomate, kIsBypass, kIsList};
+use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
+    kCanAutomate, kIsBypass, kIsList, kIsReadOnly,
+};
 use vst3::Steinberg::Vst::{
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, ParamID, ParameterInfo,
 };
@@ -44,6 +47,9 @@ pub(crate) fn info(
     if plugframe::wrapper::range_shape(&parameter.range()).list {
         flags |= kIsList;
     }
+    if parameter.is_read_only() {
+        flags |= kIsReadOnly;
+    }
     info.flags = flags;
 }
 
@@ -60,6 +66,30 @@ pub(crate) fn take_changes(
         |id| parameters.index_of(id),
         |&parameter, offset, value| change(parameter, offset, value),
     );
+}
+
+/// Gives the host, in `changes`, the output parameter changes of a process call, the value of each read-only parameter
+/// that is not the one `shown` last gave, at the block's first frame; those a host has no room for come with the next
+/// call. Allocates nothing.
+pub(crate) fn give_shown(
+    changes: Option<ComRef<'_, IParameterChanges>>,
+    parameters: &Parameters,
+    shown: &Shown,
+) {
+    let Some(changes) = changes else {
+        return;
+    };
+    shown.give(parameters, |index, value| {
+        let Some(id) = parameters.info(index).map(Parameter::numeric_id) else {
+            return false;
+        };
+        let mut at = 0;
+        // SAFETY: the host's parameter changes are valid for the process call, and the id and the index outlive the
+        // call.
+        let queue = unsafe { ComRef::from_raw(changes.addParameterData(&id, &mut at)) };
+        // SAFETY: the host's queue is valid for the process call, and the index outlives the call.
+        queue.is_some_and(|queue| unsafe { queue.addPoint(0, value, &mut at) } == kResultOk)
+    });
 }
 
 /// Goes through the points the host sends with a process call, queue by queue in its order: the points of each queue
@@ -99,9 +129,182 @@ pub(crate) fn for_each_point<T>(
 
 #[cfg(test)]
 mod tests {
-    use plugframe::Range;
+    use std::cell::RefCell;
+    use std::ptr;
+    use std::rc::Rc;
+
+    use plugframe::{Block, Param, Plugin, PluginError, Processor, Range, Setup};
+    use vst3::Steinberg::Vst::{
+        AudioBusBuffers, IAudioProcessorTrait, IComponentTrait, IEditControllerTrait,
+        IParamValueQueue, ParamValue, ProcessData, ProcessModes_, ProcessSetup,
+        SymbolicSampleSizes_,
+    };
+    use vst3::Steinberg::{int32, kResultFalse, tresult};
+    use vst3::{Class, ComPtr, ComWrapper};
 
     use super::*;
+    use crate::component::Component;
+    use crate::{Vst3Plugin, enums};
+
+    /// The points a process call gave: each the parameter's id, the offset and the value.
+    type Given = Rc<RefCell<Vec<(ParamID, int32, ParamValue)>>>;
+
+    /// A host's queue of the output changes of the parameter it is for.
+    struct Queue(ParamID, Given);
+
+    impl Class for Queue {
+        type Interfaces = (IParamValueQueue,);
+    }
+
+    impl IParamValueQueueTrait for Queue {
+        unsafe fn getParameterId(&self) -> ParamID {
+            self.0
+        }
+
+        unsafe fn getPointCount(&self) -> int32 {
+            0
+        }
+
+        unsafe fn getPoint(&self, _: int32, _: *mut int32, _: *mut ParamValue) -> tresult {
+            kResultFalse
+        }
+
+        unsafe fn addPoint(&self, offset: int32, value: ParamValue, _: *mut int32) -> tresult {
+            self.1.borrow_mut().push((self.0, offset, value));
+            kResultOk
+        }
+    }
+
+    /// A host's output changes of a process call, with room for the parameters it has a queue for.
+    struct Changes(Vec<ComPtr<IParamValueQueue>>);
+
+    impl Class for Changes {
+        type Interfaces = (IParameterChanges,);
+    }
+
+    impl IParameterChangesTrait for Changes {
+        unsafe fn getParameterCount(&self) -> int32 {
+            0
+        }
+
+        unsafe fn getParameterData(&self, _: int32) -> *mut IParamValueQueue {
+            ptr::null_mut()
+        }
+
+        unsafe fn addParameterData(
+            &self,
+            id: *const ParamID,
+            _: *mut int32,
+        ) -> *mut IParamValueQueue {
+            // SAFETY: the plugin passes a valid id, and the queues are the host's own.
+            let queue = self
+                .0
+                .iter()
+                .find(|queue| unsafe { queue.getParameterId() == *id });
+            queue.map_or(ptr::null_mut(), ComPtr::as_ptr)
+        }
+    }
+
+    const METERED: [Parameter; 2] = [
+        Parameter::new("gain", "Gain", Range::Linear { min: 0.0, max: 1.0 }, 0.0),
+        Parameter::new("level", "Level", Range::Linear { min: 0.0, max: 2.0 }, 0.0).read_only(),
+    ];
+    const LEVEL: Param<f64> = Param::new(&METERED, 1);
+
+    /// Shows the first sample of each block.
+    struct Metering;
+
+    impl Processor for Metering {
+        fn process(&mut self, block: &mut Block<'_, '_>) {
+            let level = block.channels()[0][0];
+            block.show(LEVEL, f64::from(level));
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    impl Plugin for Metering {
+        const NAME: &'static str = "Metering";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &METERED;
+        type Processor = Metering;
+
+        fn new() -> Self {
+            Metering
+        }
+
+        fn processor(&self, _: &Setup, _: &Parameters) -> Result<Metering, PluginError> {
+            Ok(Metering)
+        }
+    }
+
+    impl Vst3Plugin for Metering {
+        const CLASS_ID: [u32; 4] = [13, 14, 15, 16];
+        const SUBCATEGORIES: &'static str = "Fx";
+    }
+
+    #[test]
+    fn a_read_only_parameter_is_given_as_an_output_change_once_the_processor_changed_it() {
+        let component = Component::<Metering>::new();
+        // SAFETY: `ParameterInfo` is plain data, valid zeroed, and lives for the call.
+        let info = unsafe {
+            let mut info: ParameterInfo = std::mem::zeroed();
+            assert_eq!(component.getParameterInfo(1, &mut info), kResultOk);
+            info
+        };
+        assert_eq!(info.flags, kIsReadOnly);
+        let mut setup = ProcessSetup {
+            processMode: enums::as_i32(ProcessModes_::kRealtime),
+            symbolicSampleSize: enums::as_i32(SymbolicSampleSizes_::kSample32),
+            maxSamplesPerBlock: 8,
+            sampleRate: 48_000.0,
+        };
+        // SAFETY: the setup lives for the call.
+        assert_eq!(unsafe { component.setupProcessing(&mut setup) }, kResultOk);
+        // SAFETY: a plain call on a component that is set up.
+        assert_eq!(unsafe { component.setActive(1) }, kResultOk);
+        let given = Given::default();
+        let id = METERED[1].numeric_id();
+        let changes = |queues| {
+            ComWrapper::new(Changes(queues))
+                .to_com_ptr::<IParameterChanges>()
+                .expect("the class implements the interface it is cast to")
+        };
+        let queue = ComWrapper::new(Queue(id, Rc::clone(&given)))
+            .to_com_ptr::<IParamValueQueue>()
+            .expect("the class implements the interface it is cast to");
+        let (roomy, full) = (changes(vec![queue]), changes(Vec::new()));
+        let play = |level: f32, changes: Option<&ComPtr<IParameterChanges>>| {
+            let mut samples = [level; 8];
+            let mut channels = [samples.as_mut_ptr()];
+            // SAFETY: the buses and the data are plain C data, all of it null or zero.
+            let (mut input, mut output, mut data): (AudioBusBuffers, AudioBusBuffers, ProcessData) =
+                unsafe { std::mem::zeroed() };
+            for bus in [&mut input, &mut output] {
+                bus.numChannels = 1;
+                bus.__field0.channelBuffers32 = channels.as_mut_ptr();
+            }
+            data.numSamples = 8;
+            (data.numInputs, data.numOutputs) = (1, 1);
+            (data.inputs, data.outputs) = (&mut input, &mut output);
+            data.outputParameterChanges = changes.map_or(ptr::null_mut(), ComPtr::as_ptr);
+            // SAFETY: the data, its buses and its changes live for the call.
+            assert_eq!(unsafe { component.process(&mut data) }, kResultOk);
+            given.take()
+        };
+        assert_eq!(play(0.0, Some(&roomy)), [], "the default, which it knows");
+        assert_eq!(play(0.5, None), []);
+        assert_eq!(play(0.5, Some(&full)), []);
+        assert_eq!(play(0.5, Some(&roomy)), [(id, 0, 0.25)]);
+        assert_eq!(play(0.5, Some(&roomy)), []);
+        // Hosts give the controller an output change back, late.
+        // SAFETY: a plain call on the component.
+        assert_eq!(unsafe { component.setParamNormalized(id, 1.0) }, kResultOk);
+        // SAFETY: the component is live.
+        let shown = unsafe { component.getParamNormalized(id) };
+        assert_eq!(shown, 0.25);
+    }
 
     #[test]
     fn a_host_can_count_one_past_the_steps_of_any_parameter() {

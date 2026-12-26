@@ -415,7 +415,7 @@ const char* ParameterChange(PfImage* a, PfPlugin* x, PfImage* b, PfPlugin* y, bo
 		if (p.id != q.id || p.steps != q.steps || p.min != q.min || p.max != q.max ||
 		    p.default_value != q.default_value || p.automatable != q.automatable || p.toggle != q.toggle ||
 		    p.logarithmic != q.logarithmic || p.surface_steps != q.surface_steps || p.in_presets != q.in_presets ||
-		    p.choices != q.choices || label(a, x, index, PF_LABEL_ID) != label(b, y, index, PF_LABEL_ID))
+		    p.choices != q.choices || p.flags != q.flags || label(a, x, index, PF_LABEL_ID) != label(b, y, index, PF_LABEL_ID))
 			return "a parameter's id, range, steps, default or flags changed";
 		const uint32_t group = a->plugframe_parameter_group(x, index);
 		if (group != b->plugframe_parameter_group(y, index))

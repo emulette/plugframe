@@ -117,7 +117,7 @@ private:
 	static void Tick(void* context) noexcept;
 
 	PfPlugin* mPlugin;
-	/// Each parameter's id, by index.
+	/// Each parameter's id, by index; empty for one the host does not have.
 	std::vector<std::string> mIds;
 	/// Each of the plugin's parameters' names as its host's parameter has them, by index, and the lock its renaming and
 	/// the host's reading of the names hold: recursive, as a rename tells Pro Tools, which may read the name as it is

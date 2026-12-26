@@ -1,5 +1,6 @@
 //! The parameters as CLAP hosts see them: plain values, from each parameter's least to its most, each in the module of
-//! its group, and the changes hosts send as events, each at its frame. After a change to a parameter that changes the
+//! its group, the changes hosts send as events, each at its frame, and the values of the read-only ones, which the
+//! plugin sends. After a change to a parameter that changes the
 //! latency, the main thread asks the host once to restart an active plugin whose latency changed, which activates it
 //! again with the new latency.
 
@@ -12,6 +13,8 @@ use clack_extensions::params::{
     ParamDisplayWriter, ParamInfo, ParamInfoFlags, ParamInfoWriter, ParamRescanFlags,
     PluginAudioProcessorParams, PluginMainThreadParams,
 };
+use clack_plugin::events::Pckn;
+use clack_plugin::events::event_types::ParamValueEvent;
 use clack_plugin::events::io::{InputEvents, OutputEvents};
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::utils::{ClapId, Cookie};
@@ -132,6 +135,9 @@ impl<P: ClapPlugin> PluginMainThreadParams for MainThread<'_, P> {
         if parameter.modulatable() {
             flags |= ParamInfoFlags::IS_MODULATABLE;
         }
+        if parameter.is_read_only() {
+            flags |= ParamInfoFlags::IS_READONLY;
+        }
         let (min, max) = parameter.bounds();
         info.set(&ParamInfo {
             id: ClapId::new(parameter.numeric_id()),
@@ -203,11 +209,71 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
             shared.host.request_callback();
         }
     }
+
+    /// Sends the host the value of each read-only parameter that is not the one it was last given, as events at the
+    /// start of the block; those it has no room for come with the next block. Allocates nothing.
+    pub(crate) fn send_shown(&self, output: &mut OutputEvents) {
+        let instance = &self.shared.instance;
+        let parameters = &instance.parameters;
+        instance.shown.give(parameters, |index, normalized| {
+            parameters.info(index).is_some_and(|parameter| {
+                let event = ParamValueEvent::new(
+                    0,
+                    ClapId::new(parameter.numeric_id()),
+                    Pckn::match_all(),
+                    wrapper::host_plain(parameter, parameter.plain(normalized)),
+                );
+                output.try_push(event).is_ok()
+            })
+        });
+    }
 }
 
 impl<P: ClapPlugin> PluginAudioProcessorParams for AudioProcessor<'_, P> {
     fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
         self.take_changes(input);
         self.shared.edits.send(output, self.shared.host);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap_sys::ext::params::{
+        CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_READONLY, clap_param_info,
+        clap_param_info_flags, clap_plugin_params,
+    };
+
+    use crate::ClapPlugin;
+    use crate::testing::{BARE_HOST, Metering, with_initialized};
+
+    /// The flags a host reads of `P`'s parameters, in order, the bypass's not among them.
+    fn flags<P: ClapPlugin>() -> Vec<clap_param_info_flags> {
+        with_initialized::<P, _>(const { &BARE_HOST }, |plugin| {
+            // SAFETY: clack's functions of the plugin it made, called on the test's thread, its main thread; the
+            // extension it gives for the id is a `clap_plugin_params`, and the info is plain data, valid zeroed.
+            unsafe {
+                let params = (*plugin).get_extension.expect("the test panics")(
+                    plugin,
+                    CLAP_EXT_PARAMS.as_ptr(),
+                )
+                .cast::<clap_plugin_params>();
+                let get_info = (*params).get_info.expect("the test panics");
+                (0..P::PARAMETERS.len() as u32)
+                    .map(|index| {
+                        let mut info: clap_param_info = std::mem::zeroed();
+                        assert!(get_info(plugin, index, &mut info));
+                        info.flags
+                    })
+                    .collect()
+            }
+        })
+    }
+
+    #[test]
+    fn a_parameter_s_flags_say_what_a_host_may_do_with_it() {
+        assert_eq!(
+            flags::<Metering>(),
+            [CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_READONLY]
+        );
     }
 }

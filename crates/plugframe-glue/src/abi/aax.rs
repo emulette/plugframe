@@ -1,10 +1,13 @@
 //! Speaker layouts as AAX stem formats, and the parameters on a control surface's pages.
 
 use plugframe::wrapper::MAX_CHANNELS;
-use plugframe::{Layout, panics};
+use plugframe::{Layout, Parameter, panics};
 
 use super::layout::{self, PF_LAYOUT_NONE};
 use super::plugin::{PfPlugin, glued};
+
+/// `plugframe_aax_pages`' slot of a parameter an AAX host does not have.
+const PF_NO_SLOT: u32 = u32::MAX;
 
 /// The AAX stem format of the layout numbered `layout`; 0 for none.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
@@ -53,8 +56,8 @@ fn stem_layout(format: u32) -> Option<(Layout, [usize; MAX_CHANNELS])> {
 /// together: each group from a page of its own, the groups in the order of their first parameter and the parameters of
 /// none as one more, a group longer than a page going on over the next; then the host bypass on a page of its own.
 /// Writes in `slots`, for each parameter by index and then the bypass, the slot it takes, counted from 0 over the
-/// pages, its page `slot / size`; returns how many pages there are. 0, `slots` left as it is, where `size` is 0 or
-/// `capacity` is below the parameters and the bypass.
+/// pages, its page `slot / size`, `PF_NO_SLOT` for one an AAX host does not have; returns how many pages there are. 0,
+/// `slots` left as it is, where `size` is 0 or `capacity` is below the parameters and the bypass.
 ///
 /// # Safety
 ///
@@ -69,17 +72,28 @@ pub(super) unsafe extern "C" fn plugframe_aax_pages(
     panics::caught(0, || {
         // SAFETY: the caller passes a live instance.
         let parameters = unsafe { glued(plugin) }.parameters();
-        let groups: Vec<u32> = (0..parameters.bypass_index())
-            .map(|index| parameters.group(index))
-            .collect();
-        if size == 0 || slots.is_null() || (capacity as usize) <= groups.len() {
+        let count = parameters.bypass_index();
+        if size == 0 || slots.is_null() || (capacity as usize) <= count {
             return 0;
         }
+        let (listed, groups): (Vec<usize>, Vec<u32>) = (0..count)
+            .filter(|&index| parameters.info(index).is_some_and(has))
+            .map(|index| (index, parameters.group(index)))
+            .unzip();
         let laid = page_slots(&groups, size);
+        let mut all = vec![PF_NO_SLOT; count + 1];
+        for (&index, &slot) in listed.iter().chain(&[count]).zip(&laid) {
+            all[index] = slot;
+        }
         // SAFETY: the caller passes `capacity` slots, which is more than the parameters.
-        unsafe { slots.copy_from_nonoverlapping(laid.as_ptr(), laid.len()) };
+        unsafe { slots.copy_from_nonoverlapping(all.as_ptr(), all.len()) };
         laid[groups.len()] / size + 1
     })
+}
+
+/// Whether an AAX host has `parameter`, as `PF_AAX_HasParameter` says of its flags.
+fn has(parameter: &Parameter) -> bool {
+    !parameter.is_read_only()
 }
 
 /// Each parameter's slot on pages of `size`, from each one's group as `Parameters::group` numbers it, then the
@@ -107,8 +121,12 @@ fn page_slots(groups: &[u32], size: u32) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
+    use plugframe::{Parameters, Plugin, PluginError, Range, Setup};
+
     use super::*;
     use crate::abi::layout::stem_format;
+    use crate::abi::plugin::tests::Passing;
+    use crate::abi::plugin::{PF_KIND_EFFECT, new, plugframe_free};
 
     /// Checks that `slots` lays out `groups` on pages of `size` as `plugframe_aax_pages` says: every parameter once,
     /// each group's in its order from a page's start on, and the bypass alone on the last page.
@@ -173,6 +191,53 @@ mod tests {
         for size in [1, 5, 6, 8, 16, 24, 1_000] {
             assert_laid_out(&groups, size, &page_slots(&groups, size));
         }
+    }
+
+    /// A plugin whose second parameter, alone in its group, an AAX host does not have.
+    struct Showing;
+
+    const fn level(id: &'static str) -> Parameter {
+        let range = Range::Linear {
+            min: -60.0,
+            max: 0.0,
+        };
+        Parameter::new(id, "Level", range, 0.0)
+    }
+
+    impl Plugin for Showing {
+        const NAME: &'static str = "Showing";
+        const VENDOR: &'static str = "plugframe";
+        const VERSION: &'static str = "0";
+        const PARAMETERS: &'static [Parameter] = &[
+            level("input"),
+            level("shown").read_only().with_group("Shown"),
+            level("output").with_group("Output"),
+        ];
+        type Processor = Passing;
+
+        fn new() -> Self {
+            Showing
+        }
+
+        fn processor(
+            &self,
+            _setup: &Setup,
+            _parameters: &Parameters,
+        ) -> Result<Passing, PluginError> {
+            Ok(Passing)
+        }
+    }
+
+    #[test]
+    fn a_parameter_the_host_does_not_have_takes_no_slot_and_leaves_no_page_empty() {
+        // SAFETY: the format is a nul-terminated string.
+        let plugin = unsafe { new::<Showing>(c"test".as_ptr(), PF_KIND_EFFECT) };
+        let mut slots = [0; 4];
+        // SAFETY: the instance is live, and `slots` holds as many slots as passed.
+        let pages = unsafe { plugframe_aax_pages(plugin, 5, slots.as_mut_ptr(), 4) };
+        assert_eq!((pages, slots), (3, [0, PF_NO_SLOT, 5, 10]));
+        // SAFETY: the instance is live, freed once.
+        unsafe { plugframe_free(plugin) };
     }
 
     /// The layout and order of `stem`.

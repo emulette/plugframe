@@ -22,8 +22,8 @@ use clap_sys::host::clap_host;
 use clap_sys::plugin::clap_plugin;
 use clap_sys::version::CLAP_VERSION;
 use plugframe::{
-    Block, Buses, Layout, Message, Parameter, ParameterEdits, Parameters, Plugin, PluginError,
-    Preset, Processor, Range, Setup, StateKind, Transport,
+    Block, Buses, Layout, Message, Param, Parameter, ParameterEdits, Parameters, Plugin,
+    PluginError, Preset, Processor, Range, Setup, StateKind, Transport,
 };
 
 use crate::ClapPlugin;
@@ -302,6 +302,53 @@ shaped! {
     const BUSES: &'static [Buses] = &[Buses::NONE];
     const MIDI_INPUT: bool = true;
     const MIDI_OUTPUT: bool = true;
+}
+
+/// `GAIN`, and a level the processor shows.
+pub(crate) const LEVELED: [Parameter; 2] = [
+    GAIN[0],
+    Parameter::new("level", "Level", Range::Linear { min: 0.0, max: 2.0 }, 0.0).read_only(),
+];
+const LEVEL: Param<f64> = Param::new(&LEVELED, 1);
+
+/// Shows the first sample of each block as its level, and sends each of the host's events back.
+pub(crate) struct Metering;
+
+impl Processor for Metering {
+    fn process(&mut self, block: &mut Block<'_, '_>) {
+        let level = block.channels()[0][0];
+        block.show(LEVEL, f64::from(level));
+        for event in block.events().iter() {
+            block.send(event);
+        }
+    }
+
+    fn reset(&mut self) {}
+}
+
+impl Plugin for Metering {
+    const NAME: &'static str = "Metering";
+    const VENDOR: &'static str = "plugframe";
+    const VERSION: &'static str = "0";
+    const PARAMETERS: &'static [Parameter] = &LEVELED;
+    const LAYOUTS: &'static [Layout] = &[Layout::Mono];
+    const MIDI_INPUT: bool = true;
+    const MIDI_OUTPUT: bool = true;
+    type Processor = Metering;
+
+    fn new() -> Self {
+        Metering
+    }
+
+    fn processor(&self, _setup: &Setup, _parameters: &Parameters) -> Result<Metering, PluginError> {
+        Ok(Metering)
+    }
+}
+
+impl ClapPlugin for Metering {
+    const ID: &'static str = "dev.plugframe.test.metering";
+    const DESCRIPTION: &'static str = "";
+    const FEATURES: &'static [&'static std::ffi::CStr] = &[];
 }
 
 extern "C" fn request(_host: *const clap_host) {}

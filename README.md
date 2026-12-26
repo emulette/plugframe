@@ -221,7 +221,8 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
 - **Parameters.** Typed handles (`Param<f64>`, `Param<bool>`, …) with linear, logarithmic and stepped ranges, tapers
   of the plugin's own with −∞ and a named end, choices, units and groups. In VST3, CLAP and AU an automation change
   inside a block takes effect where it happens. A low-latency switch that VST3 hosts find, as Cubase does to record, and
-  pages of remote controls that CLAP hosts map their controllers' knobs to.
+  pages of remote controls that CLAP hosts map their controllers' knobs to. A read-only parameter shows VST3, CLAP and
+  AU hosts what the processor measures, as its gain reduction.
 - **Gain reduction.** A compressor or a limiter shows how far it lowers the gain in the host's own meter, in Pro Tools
   and in the VST3 and CLAP hosts that read it, as REAPER.
 - **Bypass, latency and tail.** Every plugin gets a host bypass that stays in time with its latency, its automation too,

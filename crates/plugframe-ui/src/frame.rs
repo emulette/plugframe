@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 
 use egui::{KeyboardShortcut, Rect, Response, Ui, Vec2, vec2};
-use plugframe::{EditorContext, ResizeLimits};
+use plugframe::{EditorContext, Parameter, ResizeLimits};
 
 use crate::controls::Control;
 use crate::input::RawKey;
@@ -677,12 +677,20 @@ impl<'a, S: 'static> Frame<'a, S> {
     /// of the editor's own. Pro Tools takes the clicks on it that are its own before egui sees them, as ⌃⌥⌘-click for
     /// the parameter's automation menu. A VST3 host also learns which parameter is under the pointer, as Cubase does
     /// for its AI Knob. Only the controls in the editor's own view in a host count, not those in a popup or a window it
-    /// opened.
+    /// opened. A read-only parameter's is told of no control, as the host edits none.
     pub fn control(&self, response: &Response, index: impl Into<usize>) {
+        let index = index.into();
+        if self
+            .context()
+            .parameter(index)
+            .is_some_and(Parameter::is_read_only)
+        {
+            return;
+        }
         self.controls.borrow_mut().push(Control {
             rect: response.interact_rect,
             layer: response.layer_id,
-            index: index.into(),
+            index,
         });
     }
 

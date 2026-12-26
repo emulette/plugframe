@@ -13,6 +13,7 @@ mod pinned;
 mod reaper;
 mod setup;
 mod shape;
+mod shown;
 mod timer;
 
 pub use crate::bypass::{Bypassable, ResetRequest};
@@ -33,4 +34,5 @@ pub use reaper::{GET_CONFIG_VAR, GetConfigVar, restored_kind};
 pub(crate) use setup::Configured;
 pub use setup::{Bus, MAX_AUX, MAX_CHANNELS, Prepared, Processing};
 pub use shape::{Kind, Shape, buses};
+pub use shown::Shown;
 pub use timer::{MainTimer, NOTICE_PERIOD};

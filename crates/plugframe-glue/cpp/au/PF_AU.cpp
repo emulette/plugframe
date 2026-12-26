@@ -397,6 +397,9 @@ public:
 		{
 			const PfParameterInfo info = plugframe_parameter_info(mPlugin, index);
 			mIds.push_back(info.id);
+			// The element holds what a host sets and a state saves, which a read-only parameter's value is not.
+			if (IsReadOnly(index))
+				continue;
 			this->Globals()->SetParameter(info.id,
 			                              static_cast<AudioUnitParameterValue>(plugframe_parameter_value(mPlugin, index)));
 		}
@@ -600,10 +603,12 @@ public:
 		const uint32_t group = plugframe_parameter_group(mPlugin, static_cast<uint32_t>(index));
 		if (group != 0)
 			ausdk::AUBase::HasClump(outParameterInfo, group);
-		outParameterInfo.flags |= kAudioUnitParameterFlag_IsReadable | kAudioUnitParameterFlag_IsWritable;
+		const bool readOnly = (info.flags & PF_PARAMETER_READ_ONLY) != 0;
+		outParameterInfo.flags |= kAudioUnitParameterFlag_IsReadable;
+		outParameterInfo.flags |= readOnly ? kAudioUnitParameterFlag_MeterReadOnly : kAudioUnitParameterFlag_IsWritable;
 		if (info.choices == 0 && !info.toggle)
 			outParameterInfo.flags |= kAudioUnitParameterFlag_ValuesHaveStrings;
-		if (!info.automatable)
+		if (!info.automatable && !readOnly)
 			outParameterInfo.flags |= kAudioUnitParameterFlag_NonRealTime;
 		if (info.logarithmic)
 			outParameterInfo.flags |= kAudioUnitParameterFlag_DisplayLogarithmic;
@@ -657,12 +662,26 @@ public:
 		return noErr;
 	}
 
+	/// A read-only parameter's value is the one the processor showed last, which the element does not hold.
+	OSStatus GetParameter(AudioUnitParameterID inID, AudioUnitScope inScope, AudioUnitElement inElement,
+	                      AudioUnitParameterValue& outValue) AUSDK_RTSAFE override
+	{
+		const int index = IndexOf(inScope, inID);
+		if (index < 0 || inElement != 0 || !IsReadOnly(static_cast<uint32_t>(index)))
+			return Base::GetParameter(inID, inScope, inElement, outValue);
+		outValue =
+			static_cast<AudioUnitParameterValue>(plugframe_parameter_value(mPlugin, static_cast<uint32_t>(index)));
+		return noErr;
+	}
+
 	/// The value takes effect from the frame of the next render the offset names, which plugframe splits the render at.
 	OSStatus SetParameter(AudioUnitParameterID inID, AudioUnitScope inScope, AudioUnitElement inElement,
 	                      AudioUnitParameterValue inValue, UInt32 inBufferOffsetInFrames) override
 	{
-		const OSStatus result = Base::SetParameter(inID, inScope, inElement, inValue, inBufferOffsetInFrames);
 		const int index = IndexOf(inScope, inID);
+		if (index >= 0 && IsReadOnly(static_cast<uint32_t>(index)))
+			return kAudioUnitErr_InvalidParameter;
+		const OSStatus result = Base::SetParameter(inID, inScope, inElement, inValue, inBufferOffsetInFrames);
 		if (result == noErr && index >= 0 &&
 		    plugframe_set_parameter_at(mPlugin, static_cast<uint32_t>(index), inValue, inBufferOffsetInFrames))
 		{
@@ -1595,6 +1614,8 @@ private:
 	{
 		for (size_t index = 0; index < mIds.size(); index++)
 		{
+			if (IsReadOnly(static_cast<uint32_t>(index)))
+				continue;
 			this->Globals()->SetParameter(mIds[index], static_cast<AudioUnitParameterValue>(plugframe_parameter_value(
 														   mPlugin, static_cast<uint32_t>(index))));
 			if (notify)
@@ -1837,6 +1858,12 @@ private:
 			if (mIds[index] == id)
 				return static_cast<int>(index);
 		return -1;
+	}
+
+	/// Whether hosts only read the parameter at index. Allocates nothing.
+	bool IsReadOnly(uint32_t index) const AUSDK_RTSAFE
+	{
+		return (plugframe_parameter_info(mPlugin, index).flags & PF_PARAMETER_READ_ONLY) != 0;
 	}
 
 	/// Whether classInfo is this unit's, as the base checks it before it restores any of it: the global state, not a

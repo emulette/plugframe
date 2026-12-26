@@ -4,7 +4,7 @@
 use std::ffi::CStr;
 
 use plugframe::{Function, panics};
-use vst3::Steinberg::Vst::FunctionNameType::kLowLatencyMode;
+use vst3::Steinberg::Vst::FunctionNameType::{kCompGainReduction, kLowLatencyMode};
 use vst3::Steinberg::Vst::{IParameterFunctionNameTrait, ParamID, UnitID, kNoParamId, kRootUnitId};
 use vst3::Steinberg::{
     FIDString, kInternalError, kInvalidArgument, kResultFalse, kResultOk, tresult,
@@ -13,10 +13,19 @@ use vst3::Steinberg::{
 use crate::Vst3Plugin;
 use crate::component::Component;
 
+/// Each function with the name VST3 has for it.
+const FUNCTIONS: [(FIDString, Function); 2] = [
+    (kLowLatencyMode, Function::LowLatencyMode),
+    (kCompGainReduction, Function::GainReduction),
+];
+
 /// The function VST3 names `name`; `None` for one plugframe does not give.
 fn function(name: &CStr) -> Option<Function> {
-    // SAFETY: the SDK's function names are nul-terminated constants.
-    (name == unsafe { CStr::from_ptr(kLowLatencyMode) }).then_some(Function::LowLatencyMode)
+    FUNCTIONS
+        .iter()
+        // SAFETY: the SDK's function names are nul-terminated constants.
+        .find(|&&(each, _)| unsafe { CStr::from_ptr(each) } == name)
+        .map(|&(_, function)| function)
 }
 
 impl<P: Vst3Plugin> IParameterFunctionNameTrait for Component<P> {
@@ -69,7 +78,7 @@ mod tests {
     use super::*;
     use crate::stream::tests::Passing;
 
-    const PARAMETERS: [Parameter; 2] = [
+    const PARAMETERS: [Parameter; 3] = [
         Parameter::new(
             "gain",
             "Gain",
@@ -83,10 +92,21 @@ mod tests {
             .with_automation(Automation::ChangesLatency)
             .with_function(Function::LowLatencyMode)
             .with_group("Timing"),
+        Parameter::new(
+            "reduction",
+            "Reduction",
+            Range::Linear {
+                min: -60.0,
+                max: 0.0,
+            },
+            0.0,
+        )
+        .read_only()
+        .with_function(Function::GainReduction),
     ];
     const GAIN: [Parameter; 1] = [PARAMETERS[0]];
 
-    /// A gain with a low latency switch, in a group, when `SWITCH` says so.
+    /// A gain with a low latency switch, in a group, and a gain reduction when `SWITCH` says so.
     struct Switching<const SWITCH: bool>;
 
     impl<const SWITCH: bool> Plugin for Switching<SWITCH> {
@@ -126,7 +146,7 @@ mod tests {
     }
 
     #[test]
-    fn the_low_latency_switch_is_found_in_the_root_unit_and_its_own() {
+    fn a_function_s_parameter_is_found_in_the_root_unit_and_its_own() {
         // SAFETY: the SDK's function names are nul-terminated constants.
         let low_latency = unsafe { CStr::from_ptr(kLowLatencyMode) };
         let switch = PARAMETERS[1].numeric_id();
@@ -141,6 +161,10 @@ mod tests {
         assert_eq!(
             found::<Switching<true>>(2, low_latency),
             (kResultFalse, kNoParamId)
+        );
+        assert_eq!(
+            found::<Switching<true>>(kRootUnitId, c"Comp:GainReduction"),
+            (kResultOk, PARAMETERS[2].numeric_id())
         );
         assert_eq!(
             found::<Switching<true>>(kRootUnitId, c"DryWetMix"),

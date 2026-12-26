@@ -18,7 +18,7 @@ pub const BYPASS: Parameter =
 /// above 0, a skewed one's factor not finite or not above 0, a continuous or stepped one whose least is not below its
 /// most, a continuous one or a taper whose least or most is not finite, one of segments not in order, not rising or not ending at 1, or a slotted choice
 /// without labels or with more labels than slots; or if a parameter's id is longer than 65,535 bytes, its function
-/// does not fit it, or two parameters have one function. Evaluated as a constant, it stops the plugin's build. `ids` are `Hashes::ids(list)`.
+/// does not fit it, two parameters have one function, or a read-only one can be automated or modulated. Evaluated as a constant, it stops the plugin's build. `ids` are `Hashes::ids(list)`.
 pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
     let shared = if list.len() <= hashes::CAPACITY {
         first_shared(ids)
@@ -70,7 +70,29 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
                 "a parameter that changes the latency is modulatable: a CLAP host would restart the plugin at each modulation; leave with_modulation off it"
             );
         }
+        if list[index].read_only
+            && (list[index].modulatable
+                || !matches!(list[index].automation, Automation::NotAutomatable))
+        {
+            panic!(
+                "a read-only parameter is automatable, modulatable or changes the latency, which no host sets: leave with_automation and with_modulation off it"
+            );
+        }
         index += 1;
+    }
+}
+
+/// The most plain value of `range`.
+const fn most(range: &Range) -> f64 {
+    match range {
+        Range::Linear { max, .. } | Range::Logarithmic { max, .. } | Range::Skewed { max, .. } => {
+            *max
+        }
+        Range::Steps { max, .. } => *max as f64,
+        Range::Toggle => 1.0,
+        Range::Choice(labels) => labels.len().saturating_sub(1) as f64,
+        Range::SlottedChoice { slots, .. } => slots.saturating_sub(1) as f64,
+        Range::Tapered(taper) => taper.max(),
     }
 }
 
@@ -78,22 +100,30 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
 /// it too.
 const fn check_function(list: &[Parameter], index: usize, function: Function) {
     let parameter = &list[index];
-    let fits = match function {
+    match function {
         Function::LowLatencyMode => {
-            matches!(parameter.range, Range::Toggle)
-                && matches!(parameter.automation, Automation::ChangesLatency)
+            if !(matches!(parameter.range, Range::Toggle)
+                && matches!(parameter.automation, Automation::ChangesLatency))
+            {
+                panic!(
+                    "a parameter with the function LowLatencyMode is a toggle that changes the latency: give it Range::Toggle and Automation::ChangesLatency"
+                );
+            }
         }
-    };
-    if !fits {
-        panic!(
-            "a parameter with the function LowLatencyMode is a toggle that changes the latency: give it Range::Toggle and Automation::ChangesLatency"
-        );
+        Function::GainReduction => {
+            if !parameter.read_only || most(&parameter.range) > 0.0 {
+                panic!(
+                    "a parameter with the function GainReduction is a read-only gain in decibels, at most 0: give it read_only and a range that ends at 0 or below"
+                );
+            }
+        }
     }
     let mut other = index + 1;
     while other < list.len() {
-        let shared = match (list[other].function, function) {
-            (Some(Function::LowLatencyMode), Function::LowLatencyMode) => true,
-            (None, _) => false,
+        // `==` is not for constants.
+        let shared = match list[other].function {
+            Some(others) => others as u8 == function as u8,
+            None => false,
         };
         if shared {
             panic!(
@@ -333,12 +363,17 @@ impl Parameters {
     }
 
     /// Sets the parameter at `index` to `normalized`, clamped from 0 to 1, a stepped one to its nearest step; whether
-    /// that changed its value. Nothing past the last. A bypass the instance refuses (`refuse_bypass`) stays off.
+    /// that changed its value. Nothing past the last, nor for a read-only one (`Parameter::read_only`), which the
+    /// processor alone sets. A bypass the instance refuses (`refuse_bypass`) stays off.
     pub fn set_normalized(&self, index: impl Into<usize>, normalized: f64) -> bool {
         let index = index.into();
         let (Some(parameter), Some(value)) = (self.info(index), self.values.get(index)) else {
             return false;
         };
+        // The one way in of hosts, the editor, the plugin's edits, presets and states.
+        if parameter.read_only {
+            return false;
+        }
         let normalized =
             if index == self.bypass_index() && self.refuses_bypass.load(Ordering::Relaxed) {
                 0.0
@@ -354,6 +389,16 @@ impl Parameters {
         match self.info(index) {
             Some(parameter) => self.set_normalized(index, parameter.normalized(plain)),
             None => false,
+        }
+    }
+
+    /// Sets the read-only parameter at `index` to the plain value `plain`, for its hosts and the editor to read;
+    /// nothing for another. Allocates nothing.
+    pub(crate) fn show(&self, index: usize, plain: f64) {
+        if let (Some(parameter), Some(value)) = (self.info(index), self.values.get(index))
+            && parameter.read_only
+        {
+            value.store(parameter.normalized(plain).to_bits(), Ordering::Relaxed);
         }
     }
 
@@ -503,6 +548,60 @@ mod tests {
                 .with_automation(Automation::ChangesLatency)
                 .with_modulation()],
         );
+    }
+
+    const REDUCTION: Parameter = Parameter::new(
+        "reduction",
+        "Reduction",
+        Range::Linear {
+            min: -60.0,
+            max: 0.0,
+        },
+        0.0,
+    )
+    .with_unit("dB")
+    .read_only()
+    .with_function(Function::GainReduction);
+
+    /// Whether a plugin of `parameter` alone fails to build.
+    fn refused(parameter: Parameter) -> bool {
+        std::panic::catch_unwind(|| checked(&[parameter])).is_err()
+    }
+
+    #[test]
+    fn a_read_only_parameter_a_host_could_set_fails_the_check() {
+        checked(&[REDUCTION, LOW_LATENCY]);
+        for parameter in [
+            REDUCTION.with_automation(Automation::Automatable),
+            REDUCTION.with_automation(Automation::ChangesLatency),
+            LIST[0]
+                .with_automation(Automation::ChangesLatency)
+                .read_only(),
+            REDUCTION.with_modulation(),
+        ] {
+            assert!(refused(parameter), "{parameter:?}");
+        }
+    }
+
+    #[test]
+    fn a_gain_reduction_a_host_could_set_or_above_0_fails_the_check() {
+        assert!(refused(LIST[0].with_function(Function::GainReduction)));
+        assert!(refused(
+            LIST[0].read_only().with_function(Function::GainReduction)
+        ));
+    }
+
+    #[test]
+    fn a_read_only_parameter_takes_what_the_processor_shows_alone() {
+        const SHOWN: [Parameter; 2] = [REDUCTION, LIST[0]];
+        let parameters = Parameters::new(&SHOWN);
+        assert!(!parameters.set_normalized(0usize, 0.5));
+        assert!(!parameters.set_plain(0usize, -30.0));
+        assert_eq!(parameters.plain(0usize), 0.0);
+        parameters.show(0, -30.0);
+        assert_eq!(parameters.plain(0usize), -30.0);
+        parameters.show(1, 10.0);
+        assert_eq!(parameters.plain(1usize), 50.0, "a host's");
     }
 
     #[test]

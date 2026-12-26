@@ -101,15 +101,16 @@ impl Saved {
     }
 }
 
-/// The indices of the parameters a state of `kind` holds: a preset's leave out the bypass and the parameters excluded
-/// from presets.
+/// The indices of the parameters a state of `kind` holds, none of them read-only: a preset's leave out the bypass and
+/// the parameters excluded from presets.
 pub(crate) fn kept(
     parameters: &Parameters,
     kind: StateKind,
 ) -> impl Iterator<Item = (usize, &'static Parameter)> {
     let bypass = parameters.bypass_index();
     parameters.all().filter(move |&(index, parameter)| {
-        kind != StateKind::Preset || (index != bypass && parameter.in_presets)
+        !parameter.read_only
+            && (kind != StateKind::Preset || (index != bypass && parameter.in_presets))
     })
 }
 
@@ -400,6 +401,25 @@ mod tests {
         apply(&project, &copy, StateKind::Duplicate);
         assert_eq!(copy.plain(1usize), 1.0);
         assert!(matches(&project, &copy, StateKind::Duplicate));
+    }
+
+    #[test]
+    fn a_state_neither_holds_nor_compares_nor_sets_a_read_only_parameter() {
+        const SHOWING: [Parameter; 2] = [LIST[0], LIST[1].read_only()];
+        let before = Parameters::new(&LIST);
+        before.set_plain(1usize, 1.0);
+        let earlier = decode(&encode(&before, &[], StateKind::Project))
+            .expect("the state just encoded decodes");
+        let parameters = Parameters::new(&SHOWING);
+        apply(&earlier, &parameters, StateKind::Project);
+        assert_eq!(parameters.plain(1usize), 0.0, "of a state that has it");
+        parameters.show(1, 1.0);
+        for kind in [StateKind::Project, StateKind::Preset] {
+            let saved =
+                decode(&encode(&parameters, &[], kind)).expect("the state just encoded decodes");
+            assert!(saved.values.iter().all(|(id, _)| id != SHOWING[1].id));
+            assert!(matches(&saved, &parameters, kind));
+        }
     }
 
     #[test]

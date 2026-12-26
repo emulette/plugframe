@@ -146,8 +146,12 @@ const TESTS: &[Test] = &[
         probe::the_track_the_host_tells_reaches_the_plugin_as_its_format_carries_it,
     ),
     (
-        "a_vst3_host_finds_the_low_latency_switch_by_its_function",
-        probe::a_vst3_host_finds_the_low_latency_switch_by_its_function,
+        "a_read_only_parameter_shows_the_host_what_the_processor_measured",
+        probe::a_read_only_parameter_shows_the_host_what_the_processor_measured,
+    ),
+    (
+        "a_vst3_host_finds_parameters_by_their_functions",
+        probe::a_vst3_host_finds_parameters_by_their_functions,
     ),
     (
         "a_vst3_host_finds_the_class_the_probe_replaces_and_its_parameters",

@@ -16,7 +16,8 @@
 //! has 4,096 steps over 4,097 values, more than a control surface takes. Threshold, which changes nothing of the sound
 //! either, is a level along a taper of segments, −∞ at its least and Auto at its most. Drive, which changes nothing of
 //! the sound, reads as decibels of gain or of reduction as Drive Kind says, a text that reads another parameter, and is
-//! named Reduction for reduction, a name that follows another parameter, which the processor tells the host of. Its
+//! named Reduction for reduction, a name that follows another parameter, which the processor tells the host of. Peak and
+//! Gain Reduction are read-only: the processor shows in them the output's peak and how far the gain lowers it. Its
 //! stereo Send, an auxiliary output, carries its stereo Return, an auxiliary input, where the host gives one, and the
 //! main input otherwise, a mono input on both channels, each delayed by the lookahead and not changed by the gain. An
 //! AAX instance keeps its context outside the editor on the main thread, through which its analysis, as a run of clips
@@ -139,7 +140,7 @@ pub(crate) fn abbreviation(speaker: Speaker) -> &'static str {
         .map_or("?", |index| SOLO_CHOICES[index + 1])
 }
 
-const PARAMETERS: [Parameter; 15] = [
+const PARAMETERS: [Parameter; 17] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -231,7 +232,34 @@ const PARAMETERS: [Parameter; 15] = [
     Parameter::new("offline_fail", "Offline Fail", Range::Toggle, 0.0)
         .with_automation(Automation::NotAutomatable)
         .with_group("Checks"),
+    Parameter::new(
+        "peak",
+        "Peak",
+        Range::Linear {
+            min: PEAK_FLOOR,
+            max: 12.0,
+        },
+        PEAK_FLOOR,
+    )
+    .with_unit("dB")
+    .read_only()
+    .with_group("Shown"),
+    Parameter::new(
+        "gain_reduction",
+        "Gain Reduction",
+        Range::Linear {
+            min: -24.0,
+            max: 0.0,
+        },
+        0.0,
+    )
+    .with_unit("dB")
+    .read_only()
+    .with_function(Function::GainReduction)
+    .with_group("Shown"),
 ];
+/// Peak's least value, which silence reads as.
+const PEAK_FLOOR: f64 = -60.0;
 /// Drive's text: decibels of gain, "+6.0 dB", or of reduction, "6.0 dB less", as Drive Kind says.
 fn drive_text(plain: f64, values: &Values<'_>) -> String {
     match values.value(DRIVE_KIND) {
@@ -306,6 +334,11 @@ pub const OFFLINE_WAIT: Param<bool> = Param::new(&PARAMETERS, 13);
 /// a host's render does with a plugin that fails. A real-time block does not fail, as the validators, which try every
 /// parameter's values, take a block that fails for a fault.
 pub const OFFLINE_FAIL: Param<bool> = Param::new(&PARAMETERS, 14);
+/// The output's peak in the last block, in dB: read-only.
+pub const PEAK: Param<f64> = Param::new(&PARAMETERS, 15);
+/// How far the gain lowered the last block's output, in dB at most 0: read-only, by the function VST3 hosts find a
+/// plugin's gain reduction by.
+pub const GAIN_REDUCTION: Param<f64> = Param::new(&PARAMETERS, 16);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
@@ -810,6 +843,10 @@ impl Processor for GainProcessor {
         }
         self.reduction = -20.0 * lowest.log10();
         (self.input_peak, self.output_peak) = (input_peak, output_peak);
+        // Silence's decibels are none; its peak is the least.
+        let peak = f64::from(output_peak.max(f32::MIN_POSITIVE));
+        block.show(PEAK, 20.0 * peak.log10());
+        block.show(GAIN_REDUCTION, -f64::from(self.reduction));
     }
 
     fn gain_reduction(&self) -> f32 {

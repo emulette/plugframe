@@ -3,6 +3,7 @@
 
 use crate::event::{Event, EventBuffer, Events};
 use crate::param::{Param, Value};
+use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 use crate::plugin::ProcessMode;
 
@@ -296,6 +297,9 @@ pub struct Block<'a, 'b> {
     events: Events<'a>,
     output: Output<'a>,
     parameters: &'a Parameters,
+    /// The instance's parameters, which `show` sets for the host and the editor, where `parameters` holds the values
+    /// apart from them.
+    shared: Option<&'a Parameters>,
     /// Each parameter's modulation, in plain units; none past its end.
     modulation: &'a [f64],
     transport: Transport,
@@ -328,6 +332,7 @@ impl<'a, 'b> Block<'a, 'b> {
             events: Events::empty(),
             output: Output::None,
             parameters,
+            shared: None,
             modulation: &[],
             transport,
             mode,
@@ -340,6 +345,12 @@ impl<'a, 'b> Block<'a, 'b> {
     /// The block, each parameter modulated by its amount in `modulation`, in plain units.
     pub(crate) fn with_modulation(mut self, modulation: &'a [f64]) -> Self {
         self.modulation = modulation;
+        self
+    }
+
+    /// The block, what the processor shows (`show`) set in `shared` too, the instance's parameters.
+    pub(crate) fn with_shared(mut self, shared: &'a Parameters) -> Self {
+        self.shared = Some(shared);
         self
     }
 
@@ -533,6 +544,24 @@ impl<'a, 'b> Block<'a, 'b> {
     /// The value of the plugin's parameter `param` without its modulation: the value the host and the editor show.
     pub fn unmodulated<T: Value>(&self, param: Param<T>) -> T {
         self.parameters.value(param)
+    }
+
+    /// Shows the host and the editor `value` as the value of the read-only parameter `parameter`
+    /// (`Parameter::read_only`), clamped to its range, from now on: hosts get the last one shown in a block of theirs.
+    /// For a parameter that is not read-only, nothing, and a panic in a debug build. Allocates nothing.
+    pub fn show<T: Value>(&self, parameter: Param<T>, value: T) {
+        let index = parameter.index();
+        debug_assert!(
+            self.parameters
+                .info(index)
+                .is_some_and(Parameter::is_read_only),
+            "a block shows read-only parameters' values alone"
+        );
+        let plain = value.to_plain();
+        self.parameters.show(index, plain);
+        if let Some(shared) = self.shared {
+            shared.show(index, plain);
+        }
     }
 
     /// What the host's transport is doing at the block's first frame.

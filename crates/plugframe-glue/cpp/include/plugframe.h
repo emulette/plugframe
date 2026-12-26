@@ -56,6 +56,10 @@ struct PfTransport {
 	double loop_end;
 };
 
+/// A bit of PfParameterInfo's flags: hosts only read the parameter. A format whose hosts have no such parameter leaves
+/// it out.
+const uint32_t PF_PARAMETER_READ_ONLY = 1;
+
 /// A parameter as the glue describes it to its host.
 struct PfParameterInfo {
 	/// The numeric id sessions save it by.
@@ -79,6 +83,8 @@ struct PfParameterInfo {
 	/// How many labelled choices it is one of, by index from 0; 0 for any other range. A slotted choice has fewer than
 	/// its steps, and a format whose hosts save plain values lists these alone.
 	uint32_t choices;
+	/// What else it is: PF_PARAMETER_*, a bit each.
+	uint32_t flags;
 };
 
 /// How the editor's edits reach the glue's host: each is called with context and the parameter's index, the host
@@ -235,8 +241,9 @@ bool plugframe_group_name(const PfPlugin* plugin, uint32_t group, char* buffer, 
 /// Lays the parameters out on a control surface's pages of size controls by their groups: each group from a page of its
 /// own, in the order of its first parameter, the parameters of none as one more group, a group longer than a page
 /// going on over the next; then the host bypass on a page of its own. Writes in slots, for each parameter by index and
-/// then the bypass, the slot it takes, counted from 0 over the pages, its page slot / size; returns how many pages
-/// there are, or 0 where size is 0 or capacity is below the parameters and the bypass.
+/// then the bypass, the slot it takes, counted from 0 over the pages, its page slot / size, and UINT32_MAX for one an
+/// AAX host does not have; returns how many pages there are, or 0 where size is 0 or capacity is below the parameters
+/// and the bypass.
 uint32_t plugframe_aax_pages(const PfPlugin* plugin, uint32_t size, uint32_t* slots, uint32_t capacity);
 /// The plugin's factory presets: how many, the name of the one at index (nul-terminated, whether it fit), and setting
 /// the parameters to it on the main thread, after which the glue gives the host the values and checks the latency;
@@ -564,10 +571,11 @@ static_assert(sizeof(PfTransport) == 80 && offsetof(PfTransport, has_position) =
                   offsetof(PfTransport, time_signature_numerator) == 40 && offsetof(PfTransport, beats) == 48 &&
                   offsetof(PfTransport, bar_start) == 56 && offsetof(PfTransport, loop_end) == 72,
               "PfTransport as the Rust side lays it out");
-static_assert(sizeof(PfParameterInfo) == 48 && offsetof(PfParameterInfo, steps) == 4 &&
+static_assert(sizeof(PfParameterInfo) == 56 && offsetof(PfParameterInfo, steps) == 4 &&
                   offsetof(PfParameterInfo, min) == 8 && offsetof(PfParameterInfo, max) == 16 &&
                   offsetof(PfParameterInfo, default_value) == 24 && offsetof(PfParameterInfo, automatable) == 32 &&
                   offsetof(PfParameterInfo, toggle) == 33 &&
                   offsetof(PfParameterInfo, logarithmic) == 34 && offsetof(PfParameterInfo, surface_steps) == 36 &&
-                  offsetof(PfParameterInfo, in_presets) == 40 && offsetof(PfParameterInfo, choices) == 44,
+                  offsetof(PfParameterInfo, in_presets) == 40 && offsetof(PfParameterInfo, choices) == 44 &&
+                  offsetof(PfParameterInfo, flags) == 48,
               "PfParameterInfo as the Rust side lays it out");

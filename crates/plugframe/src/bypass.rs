@@ -40,6 +40,7 @@ use crate::block::{Block, Transport};
 use crate::denormals::Flushed;
 use crate::event::{Event, EventBuffer, Events, Message, Note};
 use crate::layout::{AuxBus, MAX_AUX, MAX_CHANNELS};
+use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 use crate::plugin::{ProcessMode, Processor};
 
@@ -570,7 +571,7 @@ impl<T: Processor> Bypassable<T> {
     /// Sets the parameter at `index` of `parameters` to `normalized` from `frame` of the next block on, as a host's
     /// automation within a block does: at once at frame 0, and at a frame past the block's end once the block is
     /// processed. Allocates nothing; once the block holds as many changes as it can, a change takes effect at once and
-    /// the parameter's earlier changes in the block are dropped.
+    /// the parameter's earlier changes in the block are dropped. Nothing for a read-only parameter.
     pub fn change_at(
         &mut self,
         parameters: &Parameters,
@@ -578,6 +579,10 @@ impl<T: Processor> Bypassable<T> {
         frame: usize,
         normalized: f64,
     ) {
+        // A change of one would split the block for nothing.
+        if parameters.info(index).is_some_and(Parameter::is_read_only) {
+            return;
+        }
         if frame == 0 {
             parameters.set_normalized(index, normalized);
             return;
@@ -976,6 +981,7 @@ impl<T: Processor> Bypassable<T> {
                 bypassed,
                 starts_over,
             )
+            .with_shared(parameters)
             .with_modulation(&self.modulation)
             .with_key(held.map(|(channels, _)| &key[..channels]))
             .with_aux(&aux_inputs[..self.aux_inputs.len()], &mut aux[..aux_count])

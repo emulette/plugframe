@@ -348,6 +348,8 @@ impl<P: ClapPlugin> AudioProcessor<'_, P> {
         if P::GAIN_REDUCTION_METER && frames > 0 {
             self.shared.reduction.set(self.active.gain_reduction());
         }
+        // At the block's start, before the processor's events, which are in the order of their times.
+        self.send_shown(events.output);
         if P::MIDI_OUTPUT {
             notes::send(
                 self.active.output_events(),
@@ -573,8 +575,8 @@ mod tests {
     use super::*;
     use crate::edits::Edit;
     use crate::testing::{
-        Arpeggiator, Effect, GAIN, Heard, Modulated, Part, Recorded, Synth, Vocoder, Widening,
-        activates, process, process_at, process_in_place, with_processor,
+        Arpeggiator, Effect, GAIN, Heard, LEVELED, Metering, Modulated, Part, Recorded, Synth,
+        Vocoder, Widening, activates, process, process_at, process_in_place, with_processor,
     };
     use clack_plugin::events::{EventFlags, EventHeader};
     use clack_plugin::utils::{BeatTime, SecondsTime};
@@ -747,6 +749,35 @@ mod tests {
                     part(16, Vec::new(), 1.0, stopped),
                 ]
             );
+        });
+    }
+
+    #[test]
+    fn a_value_the_processor_shows_is_sent_once_it_changed_before_the_block_s_events() {
+        let id = ClapId::new(LEVELED[1].numeric_id());
+        with_processor::<Metering, _>(|processor, _| {
+            let mut play = |level: f32| {
+                let mut input = EventBuffer::new();
+                // The host's, which sets nothing.
+                input.push(&ParamValueEvent::new(0, id, Pckn::match_all(), 2.0));
+                input.push(&NoteOnEvent::new(0, Pckn::from_raw(0, 0, 60, -1), 1.0));
+                let mut inputs = [vec![vec![level; 8]]];
+                let mut outputs = [vec![vec![0.0; 8]]];
+                let (status, sent) = process(processor, 8, &mut inputs, &mut outputs, &input);
+                assert!(status.is_ok());
+                sent.iter()
+                    .map(|event| match event.as_core_event() {
+                        Some(CoreEventSpace::ParamValue(value)) => {
+                            assert_eq!(value.param_id(), Some(id));
+                            Some((event.header().time(), value.value()))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(play(0.5), [Some((0, 0.5)), None]);
+            assert_eq!(play(0.5), [None]);
+            assert_eq!(play(0.0), [Some((0, 0.0)), None]);
         });
     }
 

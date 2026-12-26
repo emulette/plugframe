@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use crate::editor::HostEdits;
 use crate::notifier::HostNotifier;
 use crate::param::{Param, Value};
+use crate::parameter::Parameter;
 use crate::parameters::Parameters;
 
 /// Changes the instance's parameters from anywhere outside its editor, as a network thread or another instance's link
@@ -20,7 +21,7 @@ use crate::parameters::Parameters;
 /// It is cheap to clone, and any thread may hold it and call it, the audio thread too: a call neither blocks nor
 /// allocates. `set` stores the value into the instance's `Parameters` at once, where the processor's next block and the
 /// editor read it; a value set on the audio thread during a block applies from the next. An index past the last
-/// parameter does nothing.
+/// parameter does nothing, nor does a read-only parameter's (`Parameter::read_only`).
 ///
 /// The host is told on its main thread, soon after, as the format's adapter tells it the plugin's notices, with or
 /// without the editor open:
@@ -192,6 +193,14 @@ impl Shared {
         let Some(slot) = self.slots.get(index) else {
             return false;
         };
+        // Neither the plugin's edits nor the host set it.
+        if self
+            .parameters
+            .info(index)
+            .is_some_and(Parameter::is_read_only)
+        {
+            return false;
+        }
         slot.open.store(true, Ordering::Relaxed);
         Self::note(slot, GESTURE);
         true
@@ -469,7 +478,7 @@ impl Drop for EditorGestures {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parameter::{Parameter, Range};
+    use crate::parameter::Range;
     use crate::testing::{HostEdit, RecordingHost};
 
     const LIST: [Parameter; 2] = [
@@ -498,6 +507,20 @@ mod tests {
             Rc::clone(host) as Rc<dyn HostEdits>,
             LIST.len() + 1,
         )
+    }
+
+    #[test]
+    fn a_read_only_parameter_takes_no_edit_and_the_host_is_told_none() {
+        const SHOWN: [Parameter; 1] = [LIST[0].read_only()];
+        let shared = Owner::new(Shared::new(
+            Arc::new(Parameters::new(&SHOWN)),
+            HostNotifier::default(),
+        ));
+        let edits = ParameterEdits::of(&shared);
+        edits.edit(0usize, 0.25);
+        edits.begin(0usize);
+        assert_eq!(shared.parameters.normalized(0usize), 0.0);
+        assert_eq!(told(&shared), []);
     }
 
     #[test]
