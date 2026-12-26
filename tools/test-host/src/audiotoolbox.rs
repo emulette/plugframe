@@ -97,6 +97,14 @@ unsafe extern "C" {
         listener: Listener,
         context: *mut c_void,
     ) -> OsStatus;
+    pub fn AudioUnitGetProperty(
+        unit: AudioUnit,
+        property: u32,
+        scope: u32,
+        element: u32,
+        data: *mut c_void,
+        size: *mut u32,
+    ) -> OsStatus;
     pub fn AudioUnitSetProperty(
         unit: AudioUnit,
         property: u32,

@@ -10,6 +10,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `Event::live` says whether the user plays a note or a MIDI message now, as on a keyboard, rather than the host from its timeline: VST3 and CLAP hosts tell a plugin, and are told of the events it sends.
+- AU: an instrument says it supports the music device calls that start and stop notes (`kMusicDeviceProperty_SupportsStartStopNote`), which a host asks before it uses them.
 
 ### Changed
 

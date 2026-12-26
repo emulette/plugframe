@@ -9,8 +9,8 @@ use plugframe::{Param, Plugin, Value};
 use plugframe_probe_instrument::{GAIN, ProbeInstrument, QUIET_CONTROLLER, SHAPE, SHAPE_LEVEL};
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
-    self, AudioUnit, AudioUnitAddPropertyListener, AudioUnitSetParameter, Component, GLOBAL_SCOPE,
-    MusicDeviceMIDIEvent, OsStatus, Test, Unit, run_main_until,
+    self, AudioUnit, AudioUnitAddPropertyListener, AudioUnitGetProperty, AudioUnitSetParameter,
+    Component, GLOBAL_SCOPE, MusicDeviceMIDIEvent, OsStatus, Test, Unit, run_main_until,
 };
 
 const BUNDLE: Bundle = Bundle {
@@ -25,6 +25,8 @@ const CLASS_INFO: u32 = 0;
 const COCOA_UI: u32 = 31;
 /// AudioToolbox's `kAudioUnitProperty_PresentPreset`.
 const PRESENT_PRESET: u32 = 36;
+/// AudioToolbox's `kMusicDeviceProperty_SupportsStartStopNote`.
+const SUPPORTS_START_STOP_NOTE: u32 = 1014;
 /// AudioToolbox's `kAudioUnitErr_InvalidProperty`.
 const INVALID_PROPERTY: OsStatus = -10879;
 /// AudioToolbox's `kAudioUnitErr_InvalidParameterValue`.
@@ -197,7 +199,29 @@ fn notes_the_host_starts_play_at_their_pitches_and_end_by_ids_of_their_own(compo
     );
 }
 
+fn an_instrument_says_it_supports_the_host_s_starting_and_stopping_notes(component: Component) {
+    let unit = Unit::new(component);
+    let mut supported = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: the unit is alive; the property is a `UInt32`, of the size given.
+    let status = unsafe {
+        AudioUnitGetProperty(
+            unit.raw(),
+            SUPPORTS_START_STOP_NOTE,
+            GLOBAL_SCOPE,
+            0,
+            (&raw mut supported).cast(),
+            &raw mut size,
+        )
+    };
+    assert_eq!((status, supported), (0, 1));
+}
+
 const TESTS: &[Test] = &[
+    (
+        "an_instrument_says_it_supports_the_host_s_starting_and_stopping_notes",
+        an_instrument_says_it_supports_the_host_s_starting_and_stopping_notes,
+    ),
     (
         "notes_the_host_starts_play_at_their_pitches_and_end_by_ids_of_their_own",
         notes_the_host_starts_play_at_their_pitches_and_end_by_ids_of_their_own,
