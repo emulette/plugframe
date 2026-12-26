@@ -677,10 +677,12 @@ void plugframe_analysis_end_run(const PfPlugin* plugin);
 
 /// How the glue reads the clip a render processes: read writes up to frames frames from location, in frames from the
 /// clip's start, into each of channels, and as many of the key's, at the same location, to key where it is not null,
-/// and returns how many it wrote: fewer, or none, past the clip's end.
+/// and returns how many it wrote: fewer, or none, where it has no more. The clip is length frames long, past which the
+/// reader may give what the track has there.
 struct PfClipReader {
 	void* context;
 	uint32_t (*read)(void* context, int64_t location, uint32_t frames, float* const* channels, float* key);
+	int64_t length;
 };
 /// What plugframe_render returns: the window is rendered; the channels are not the layout's, and nothing is written; or
 /// the processor could not process a block, and the outputs hold what it left in them.
@@ -727,7 +729,7 @@ static_assert(sizeof(PfEditorHost) == 24 && offsetof(PfEditorHost, resize) == 8 
 static_assert(sizeof(PfBytes) == 16 && offsetof(PfBytes, len) == 8, "PfBytes as the Rust side lays it out");
 static_assert(sizeof(PfMidiSender) == 16 && offsetof(PfMidiSender, send) == 8,
               "PfMidiSender as the Rust side lays it out");
-static_assert(sizeof(PfClipReader) == 16 && offsetof(PfClipReader, read) == 8,
+static_assert(sizeof(PfClipReader) == 24 && offsetof(PfClipReader, read) == 8 && offsetof(PfClipReader, length) == 16,
               "PfClipReader as the Rust side lays it out");
 static_assert(sizeof(PfTransport) == 120 && offsetof(PfTransport, has_position) == 3 &&
                   offsetof(PfTransport, timecode_frames) == 4 && offsetof(PfTransport, position) == 8 &&

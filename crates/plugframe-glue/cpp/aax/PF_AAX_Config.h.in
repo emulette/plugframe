@@ -4,6 +4,7 @@
 #pragma once
 
 #include "AAX.h"
+#include "AAX_Properties.h"
 #include "plugframe.h"
 
 /// The kind of plugin the bundle is built as, a PF_KIND_* number.
@@ -58,6 +59,15 @@ const PF_AAX_MultiMono cPF_MultiMono = PF_AAX_MultiMono::key_@PF_AAX_MULTI_MONO_
 /// 0 when the user runs the analysis, with Analyze, and may preview.
 #define PF_AAX_ANALYSIS_REQUIRED @PF_AAX_ANALYSIS_REQUIRED@
 const AAX_CTypeID cPF_PlugInID_Analysis = '@PF_AAX_ANALYSIS@';
+
+/// The properties the manifest asks for of the effect the plugin's AudioSuite plugin is of, each true; the one of no
+/// property ends them.
+const AAX_EProperty cPF_AudioSuiteProperties[] = { @PF_AAX_AUDIOSUITE_PROPERTIES_C@AAX_eProperty_NoID };
+/// What the AudioSuite plugin adds to the name of a clip it rendered, and the labels of its window's Analyze and Render
+/// buttons; empty for the host's own.
+const char* const cPF_ClipSuffix = "@PF_AAX_CLIP_SUFFIX_C@";
+const char* const cPF_AnalyzeLabel = "@PF_AAX_ANALYZE_LABEL_C@";
+const char* const cPF_RenderLabel = "@PF_AAX_RENDER_LABEL_C@";
 
 const char* const cPF_Name = "@PF_NAME_C@";
 /// Shorter names, for where the name does not fit, longest first; a null ends them.

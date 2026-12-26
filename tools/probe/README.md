@@ -215,6 +215,19 @@ Pro Tools (AAX, Pro Tools Developer):
 - AudioSuite: the AudioSuite menu lists one plugframe Probe, with Analyze and Render. At each lookahead, Render renders
   the same as the insert, aligned; the log names its instance's role AudioSuite and its processing Offline, while an
   insert's processing is Realtime.
+- AudioSuite texts: the window's buttons say Find Peak and Render Pf, which this list calls Analyze and Render, and a
+  clip rendered from the timeline is named as Pro Tools names one with "-Pf" added.
+- AudioSuite keys: build the Look ahead example, a processing plugin, with each key in turn under
+  `[package.metadata.plugframe.aax]`: with `continuous-only = true` the window offers no Clip by Clip, with
+  `preview = false` no preview, and with `destination-track = true` the rendered clip goes to another track; with
+  `multi-input-only = true`, note which mode a stereo clip is rendered in; with `category = "reverb"` the window offers
+  Reverse, and with `reverse = false` besides it does not; with `dither = true`, note what a render of silence at 16 bits
+  holds.
+- Whole track: build the Look ahead example with `whole-track = true`; with handles of 0 seconds (Preferences >
+  Processing > AudioSuite) and a loud clip right after the selection, Render brings the level down ahead of the selection's end as the insert does there, where without
+  the key it does not. A selection at the track's last clip renders with no noise at its end.
+- Preview without the analysis: build the probe with `analysis-required = true` and `preview-without-analysis = true`;
+  the window offers a preview, and starting it logs no "analysis clip begun", where Render does.
 - Analysis: Analyze shows the last clip's peak in the editor, and sets the AudioSuite plugin's gain to the one that
   would bring that peak to -6 dBFS, which its window shows. The log's "analysis run ended on thread" names the thread
   "context outside the editor given on thread" does, the main thread, or the analysis may not set parameters there. A

@@ -201,6 +201,17 @@ AAX_Result DescribeComponent(AAX_IEffectDescriptor* ioDescriptor, const Asked& a
 	return err;
 }
 
+#if PF_AAX_HAS_AUDIOSUITE || PF_AAX_HAS_ANALYSIS
+/// Adds the properties the manifest gives the plugin's AudioSuite plugin to its effect's.
+AAX_Result AddAudioSuiteProperties(AAX_IPropertyMap& properties)
+{
+	AAX_CheckedResult err;
+	for (const AAX_EProperty* property = cPF_AudioSuiteProperties; *property != AAX_eProperty_NoID; property++)
+		err = properties.AddProperty(*property, true);
+	return err;
+}
+#endif
+
 #if PF_AAX_HAS_ANALYSIS
 /// The analysis AudioSuite plugin, the plugin's one AudioSuite plugin: clips of as many channels as one of the plugin's
 /// layouts, analysed by its Analyze button (the host enables the button only for an optional analysis; Pro Tools'
@@ -234,6 +245,7 @@ AAX_Result DescribeAnalysis(AAX_ICollection* outCollection, const Asked& asked)
 	// Named and listed as the plugin is, with a preview; its render reads each window's input ahead by the processing's
 	// latency.
 	err = properties->AddProperty(AAX_eProperty_UsesRandomAccess, true);
+	err = AddAudioSuiteProperties(*properties);
 	err = effect->AddName(cPF_Name);
 	for (const char* const* name = cPF_ShortNames; *name; name++)
 		err = effect->AddName(*name);
@@ -312,6 +324,7 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* outCollection)
 #if PF_AAX_DISABLE_HANDLES
 	err = properties->AddProperty(AAX_eProperty_DisableHandles, true);
 #endif
+	err = AddAudioSuiteProperties(*properties);
 #endif
 	if (plugframe_sidechain())
 		err = properties->AddProperty(AAX_eProperty_SupportsSideChainInput, true);

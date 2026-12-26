@@ -5,6 +5,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
+use crate::aax::AUDIOSUITE_PROPERTIES;
 use crate::cargo;
 use crate::errors::{Error, ManifestError, MetadataError};
 
@@ -118,6 +119,49 @@ pub(crate) struct Aax {
     /// the selection, as the manifest's `disable-handles = true` asks; with handles, the tail in the one after, unless it
     /// does.
     pub(crate) disable_handles: bool,
+    /// What the manifest says of the AudioSuite plugin's window and of how Pro Tools hands it the clips.
+    pub(crate) audiosuite: AaxAudioSuite,
+}
+
+/// The keys of `[package.metadata.plugframe.aax]` for the plugin's AudioSuite plugin, the processing or the analysis one.
+#[derive(Default)]
+pub(crate) struct AaxAudioSuite {
+    /// Each of `aax::AUDIOSUITE_PROPERTIES`' keys the manifest has, with its value.
+    pub(crate) flags: Vec<(&'static str, bool)>,
+    /// What Pro Tools adds to the name of a rendered clip, 1 to 31 bytes.
+    pub(crate) clip_suffix: Option<String>,
+    /// The label of the window's Analyze button.
+    pub(crate) analyze_label: Option<String>,
+    /// The label of the window's Render button.
+    pub(crate) render_label: Option<String>,
+}
+
+impl AaxAudioSuite {
+    /// The most bytes of a `clip-suffix`, the longest suffix a plugin's own text may be.
+    const MOST_SUFFIX_BYTES: usize = 31;
+
+    /// The keys `aax`, the manifest's table, has; an error for a value a key does not take.
+    fn from_manifest(aax: &Value) -> Result<AaxAudioSuite, ManifestError> {
+        let mut flags = Vec::new();
+        for (key, _, _) in AUDIOSUITE_PROPERTIES {
+            if let Some(value) = flag(&aax[key], key)? {
+                flags.push((key, value));
+            }
+        }
+        let clip_suffix = line(&aax["clip-suffix"], "clip-suffix")?;
+        if let Some(suffix) = clip_suffix
+            .as_ref()
+            .filter(|suffix| suffix.len() > Self::MOST_SUFFIX_BYTES)
+        {
+            return Err(ManifestError::AaxClipSuffix(suffix.clone()));
+        }
+        Ok(AaxAudioSuite {
+            flags,
+            clip_suffix,
+            analyze_label: line(&aax["analyze-label"], "analyze-label")?,
+            render_label: line(&aax["render-label"], "render-label")?,
+        })
+    }
 }
 
 /// One layout's ids, as the manifest names the layout.
@@ -204,6 +248,22 @@ fn flag(value: &Value, key: &'static str) -> Result<Option<bool>, ManifestError>
         .as_bool()
         .map(Some)
         .ok_or_else(|| ManifestError::AaxFlag {
+            key,
+            value: value.clone(),
+        })
+}
+
+/// The text of the manifest's `[package.metadata.plugframe.aax]` `key`, whose value is `value`: `None` where it has none;
+/// an error for a value that is no text, is empty or has a control character, as a line break.
+fn line(value: &Value, key: &'static str) -> Result<Option<String>, ManifestError> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    value
+        .as_str()
+        .filter(|text| !text.is_empty() && !text.contains(char::is_control))
+        .map(|text| Some(text.to_owned()))
+        .ok_or_else(|| ManifestError::AaxText {
             key,
             value: value.clone(),
         })
@@ -325,6 +385,7 @@ fn read(metadata: &Value, name: Option<&str>) -> Result<Package, Error> {
                     group_pages: flag(&aax["group-pages"], "group-pages")?.unwrap_or_default(),
                     disable_handles: flag(&aax["disable-handles"], "disable-handles")?
                         .unwrap_or_default(),
+                    audiosuite: AaxAudioSuite::from_manifest(aax)?,
                 })
             }
             _ => None,
@@ -639,6 +700,7 @@ pub(crate) mod tests {
             multi_mono: None,
             group_pages: false,
             disable_handles: false,
+            audiosuite: AaxAudioSuite::default(),
         }
     }
 
@@ -702,6 +764,49 @@ pub(crate) mod tests {
                 value: Value::from("no"),
             })
         );
+    }
+
+    #[test]
+    fn the_audiosuite_keys_are_switches_a_short_suffix_and_labels_of_one_line() {
+        let read = |key: &str, value: Value| {
+            AaxAudioSuite::from_manifest(&serde_json::json!({ key: value }))
+                .map(|keys| (keys.flags, keys.clip_suffix, keys.render_label))
+        };
+        assert_eq!(
+            read("preview", Value::from(false)),
+            Ok((vec![("preview", false)], None, None))
+        );
+        assert_eq!(
+            read("dither", Value::from("yes")),
+            Err(ManifestError::AaxFlag {
+                key: "dither",
+                value: Value::from("yes"),
+            })
+        );
+        // 31 bytes, and one more by a character of two.
+        let longest = "s".repeat(31);
+        assert_eq!(
+            read("clip-suffix", Value::from(longest.as_str())),
+            Ok((Vec::new(), Some(longest), None))
+        );
+        let longer = format!("{}é", "s".repeat(30));
+        assert_eq!(
+            read("clip-suffix", Value::from(longer.as_str())),
+            Err(ManifestError::AaxClipSuffix(longer))
+        );
+        assert_eq!(
+            read("render-label", Value::from("Repair")),
+            Ok((Vec::new(), None, Some("Repair".to_owned())))
+        );
+        for value in [Value::from(""), Value::from("a\nb"), Value::from(3)] {
+            assert_eq!(
+                read("render-label", value.clone()),
+                Err(ManifestError::AaxText {
+                    key: "render-label",
+                    value,
+                })
+            );
+        }
     }
 
     #[test]

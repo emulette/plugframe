@@ -48,6 +48,10 @@ if(NOT PF_AAX_ANALYSIS_REQUIRED)
 	set(PF_AAX_ANALYSIS_REQUIRED 0)
 endif()
 
+# PF_AAX_AUDIOSUITE_PROPERTIES_C, the properties the manifest gives the AudioSuite plugin's effect as the elements of a C
+# array, each followed by a comma, and PF_AAX_CLIP_SUFFIX, PF_AAX_ANALYZE_LABEL and PF_AAX_RENDER_LABEL, the texts it
+# gives it, may be empty.
+
 set(PF_GLUE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # PF_AAX_SHORT_NAMES_C, the shorter names as C string literals each followed by a comma, may be empty.
 # PF_AAX_ANALYSIS, the analysis AudioSuite plugin's id, only for a plugin with an analysis.
@@ -58,7 +62,8 @@ else()
 	set(PF_AAX_ANALYSIS "none")
 endif()
 # The names go into C string literals, their backslashes and quotes escaped.
-foreach(variable PF_NAME PF_VENDOR PF_EFFECT_ID PF_ANALYSIS_EFFECT_ID)
+foreach(variable PF_NAME PF_VENDOR PF_EFFECT_ID PF_ANALYSIS_EFFECT_ID PF_AAX_CLIP_SUFFIX PF_AAX_ANALYZE_LABEL
+                 PF_AAX_RENDER_LABEL)
 	string(REPLACE "\\" "\\\\" ${variable}_C "${${variable}}")
 	string(REPLACE "\"" "\\\"" ${variable}_C "${${variable}_C}")
 endforeach()

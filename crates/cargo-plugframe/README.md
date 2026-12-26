@@ -122,7 +122,8 @@ In `[package.metadata.plugframe.aax]`:
 - `analysis`, required for a plugin with an analysis: its analysis AudioSuite plugin analyses and renders through the
   processing, as the plugin's one AudioSuite plugin, so the layouts then have no `audiosuite` ids
 - `analysis-required = true`, for an analysis AudioSuite plugin Pro Tools analyses with before each render, its window
-  then offering Render alone, without Analyze or a preview; without it the user runs the analysis with Analyze
+  then offering Render alone, without Analyze, and without a preview unless `preview-without-analysis` allows one;
+  without it the user runs the analysis with Analyze
 - `multi-mono`, whether Pro Tools offers the plugin in multi-mono, an instance a channel of a track of more than one:
   `false` for a plugin it is not to offer so, and `true` for a `midi-controlled-effect` it is, which it does not offer so
   without the key, as Avid advises: each channel's instance has a MIDI input of its own, which the user connects one by
@@ -137,6 +138,22 @@ In `[package.metadata.plugframe.aax]`:
   them by default, a rendered clip has the selection's place and length, and the tail goes on into the handle after it,
   which dragging the clip's end shows
 - `short-names`, `effect-id` and `analysis-effect-id`
+
+These keys of `[package.metadata.plugframe.aax]` are for the plugin's AudioSuite plugin, the processing or the analysis
+one, and stop the build of a plugin without one:
+
+| Key | |
+|---|---|
+| `multi-input-only = true` | Offers no mono mode, for a processing of the channels together. The SDK's known issues say that Pro Tools runs such a plugin in mono mode alone, and is to go on so: check it in the versions the plugin supports |
+| `continuous-only = true` | Offers no Clip by Clip, for a processing that needs the selection whole |
+| `preview = false` | Offers no preview |
+| `preview-without-analysis = true` | Has Pro Tools preview without the analysis that `analysis-required` has it run before each render; an error without `analysis-required`, and beside `preview = false` |
+| `reverse = false` | Offers no Reverse, which Pro Tools shows for the categories `reverb` and `delay` in the place of Analyze, so that an analysis plugin of those needs the key; Pro Tools reads it from 2024.6 on |
+| `destination-track = true` | Asks the host to put the rendered clips on another track |
+| `dither = true` | Asks the host to dither what the plugin renders |
+| `whole-track = true` | Gives the processor, which reads ahead of the clip by its latency, what the track has past the clip's end, as on an insert, in place of silence, in a render that ends with the clip; one without handles that goes on for a tail does so over silence |
+| `clip-suffix = "<text>"` | What Pro Tools adds to a rendered clip's name, up to 31 bytes |
+| `analyze-label = "<text>"`, `render-label = "<text>"` | The labels of the window's Analyze button, of an analysis plugin's alone, and of its Render button; a plugin without an editor keeps the host's |
 
 clap-validator's `param-set-wrong-namespace` fails a plugin whose read-only parameter (`Parameter::read_only`) follows
 the sound, as it plays noise and takes any value that changed, a read-only one's too, for one that its events set.

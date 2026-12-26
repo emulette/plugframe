@@ -6,6 +6,7 @@
 #include "AAX_CEffectParameters.h"
 #include "AAX_IEffectParameters.h"
 #include "AAX_IViewContainer.h"
+#include "PF_AAX_Config.h"
 #include "PF_AAX_Ids.h"
 
 namespace
@@ -117,6 +118,30 @@ AAX_Result PF_AAX_GUI::UpdateScalingFactor(IACFUnknown* /*inViewContainer*/, flo
 	plugframe_editor_set_scale(mEditor, mScale);
 	AAX_Point size = ToPoint(*mSize);
 	return container->SetViewSize(size);
+}
+
+AAX_Result PF_AAX_GUI::GetCustomLabel(AAX_EPlugInStrings iSelector, AAX_IString* oString) const
+{
+	const char* label = "";
+	switch (iSelector)
+	{
+	case AAX_ePlugInStrings_Analysis:
+		label = cPF_AnalyzeLabel;
+		break;
+	case AAX_ePlugInStrings_Process:
+		label = cPF_RenderLabel;
+		break;
+	case AAX_ePlugInStrings_ClipNameSuffix:
+		label = cPF_ClipSuffix;
+		break;
+	default:
+		break;
+	}
+	// The host's own stays for a text the manifest does not give.
+	if (!label[0] || !oString)
+		return AAX_CEffectGUI::GetCustomLabel(iSelector, oString);
+	oString->Set(label);
+	return AAX_SUCCESS;
 }
 
 void PF_AAX_GUI::DeleteViewContainer()

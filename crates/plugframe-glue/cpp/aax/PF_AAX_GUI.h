@@ -24,6 +24,8 @@ public:
 	AAX_Result GetViewSize(AAX_Point* oViewSize) const AAX_OVERRIDE;
 	/// The view moved to a screen of another scale: the editor draws at it and asks for its size again.
 	AAX_Result UpdateScalingFactor(IACFUnknown* inViewContainer, float inScalingFactor) AAX_OVERRIDE;
+	/// The texts the manifest gives the AudioSuite window: its buttons' labels and what a rendered clip's name ends in.
+	AAX_Result GetCustomLabel(AAX_EPlugInStrings iSelector, AAX_IString* oString) const AAX_OVERRIDE;
 
 protected:
 	void CreateViewContents() AAX_OVERRIDE;

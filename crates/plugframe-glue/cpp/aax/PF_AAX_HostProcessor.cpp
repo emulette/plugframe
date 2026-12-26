@@ -3,7 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <cstring>
+#include <iterator>
+#include <string>
 #include <vector>
 
 #include "AAX_CString.h"
@@ -193,18 +194,62 @@ uint32_t PF_AAX_HostProcessor::Read(void* context, int64_t location, uint32_t fr
 {
 	auto* const self = static_cast<PF_AAX_HostProcessor*>(context);
 	const int64_t left = self->GetInputRange() - location;
-	if (left <= 0)
-		return 0;
-	int32_t read = left < frames ? static_cast<int32_t>(left) : static_cast<int32_t>(frames);
+	uint32_t read = 0;
+	if (left > 0)
+	{
+		const uint32_t ofClip = left < frames ? static_cast<uint32_t>(left) : frames;
+		read = self->ReadHost(location, ofClip, channels, key, 0);
+		if (read < ofClip)
+			return read;
+	}
+	if (read == frames || !self->ReadsOn())
+		return read;
+	// Apart from the clip's own frames, which a host that fails past them gives all the same. Pro Tools says it read
+	// where the track has nothing to read and leaves the buffers as they were: they are silent before.
+	for (int32_t input = 0; input < self->mInputCount; input++)
+		if (self->mInputs[input])
+			std::fill_n(const_cast<float*>(self->mInputs[input]), frames - read, 0.0f);
+	return read + self->ReadHost(location + read, frames - read, channels, key, read);
+}
+
+uint32_t PF_AAX_HostProcessor::ReadHost(int64_t location, uint32_t frames, float* const* channels, float* key,
+                                        uint32_t first)
+{
+	auto read = static_cast<int32_t>(frames);
 	// The host reads into the render's own input buffers, whatever the buffers given.
-	if (self->GetAudio(self->mInputs, self->mInputCount, location, &read) != AAX_SUCCESS || read <= 0)
+	if (GetAudio(mInputs, mInputCount, location, &read) != AAX_SUCCESS || read <= 0)
 		return 0;
-	for (int32_t channel = 0; channel < self->mChannels; channel++)
-		std::memcpy(channels[channel], self->mInputs[self->mOrder[static_cast<size_t>(channel)]],
-		            sizeof(float) * static_cast<size_t>(read));
-	if (key && self->mKey >= 0)
-		std::memcpy(key, self->mInputs[self->mKey], sizeof(float) * static_cast<size_t>(read));
-	return static_cast<uint32_t>(read);
+	const uint32_t given = std::min(static_cast<uint32_t>(read), frames);
+	for (int32_t channel = 0; channel < mChannels; channel++)
+		std::copy_n(mInputs[mOrder[static_cast<size_t>(channel)]], given, channels[channel] + first);
+	if (key && mKey >= 0)
+		std::copy_n(mInputs[mKey], given, key + first);
+	return given;
+}
+
+bool PF_AAX_HostProcessor::ReadsOn() const
+{
+	const AAX_EProperty* const end = std::end(cPF_AudioSuiteProperties);
+	const bool wholeTrack = std::find(std::begin(cPF_AudioSuiteProperties), end, AAX_eProperty_RequestsAllTrackData) != end;
+	return wholeTrack && GetDstEnd() <= GetSrcEnd();
+}
+
+AAX_Result PF_AAX_HostProcessor::GetClipNameSuffix(int32_t inMaxLength, AAX_IString* outString) const
+{
+	std::string suffix = cPF_ClipSuffix;
+	const auto most = static_cast<size_t>(std::max(inMaxLength, 0));
+	if (suffix.size() > most)
+	{
+		// The bytes of a character after its first are 10xxxxxx.
+		size_t length = most;
+		while (length > 0 && (static_cast<uint8_t>(suffix[length]) & 0xC0) == 0x80)
+			length--;
+		suffix.resize(length);
+	}
+	if (suffix.empty() || !outString)
+		return AAX_CHostProcessor::GetClipNameSuffix(inMaxLength, outString);
+	outString->Set(suffix.c_str());
+	return AAX_SUCCESS;
 }
 
 AAX_Result PF_AAX_HostProcessor::RenderAudio(const float* const inAudioIns[], int32_t inAudioInCount,
@@ -226,9 +271,10 @@ AAX_Result PF_AAX_HostProcessor::RenderAudio(const float* const inAudioIns[], in
 	std::array<float*, PF_MAX_CHANNELS> outputs{};
 	for (int32_t channel = 0; channel < channels; channel++)
 		outputs[static_cast<size_t>(channel)] = iAudioOuts[mOrder[static_cast<size_t>(channel)]];
-	// Past the input's range the reader gives silence, for the tail: the range is the selection's without handles, and
-	// has the handles' audio in it with them.
-	switch (plugframe_render(plugin, PfClipReader{ this, &PF_AAX_HostProcessor::Read }, outputs.data(),
+	// Past the input's range the reader gives silence, for the tail, or the track of a render that reads on: the range is
+	// the selection's without handles, and has the handles' audio in it with them.
+	const PfClipReader reader{ this, &PF_AAX_HostProcessor::Read, GetInputRange() };
+	switch (plugframe_render(plugin, reader, outputs.data(),
 	                         static_cast<uint32_t>(channels), mKey >= 0, GetLocation(),
 	                         static_cast<uint32_t>(*ioWindowSize)))
 	{

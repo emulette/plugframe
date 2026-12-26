@@ -26,6 +26,9 @@ vendor = "plugframe"
 # Not an equalizer: Pro Tools asks one alone for the curve its Mix window draws.
 category = "eq"
 short-names = ["Pf Probe", "PfPr"]
+clip-suffix = "-Pf"
+analyze-label = "Find Peak"
+render-label = "Render Pf"
 
 [package.metadata.plugframe.aax.layouts]
 mono = { insert = "PfP1" }

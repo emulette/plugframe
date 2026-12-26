@@ -3,7 +3,8 @@
 // processing AudioSuite plugin's clips are in its stem's layout. The analysis plugin takes clips of any of the plugin's
 // layouts, and Pro Tools tells a clip's channels and not its stem: the clip is in the plugin's first layout of as many
 // channels. The channels come in the layout's stem's order. A render processes each clip from a fresh start, aligned
-// with it, and, where the plugin renders without handles, goes on past its end for the plugin's tail, over silence.
+// with it, and, where the plugin renders without handles, goes on past its end for the plugin's tail, over silence. With
+// the manifest's whole-track, a render that ends with the clip reads the track past it where the processor reads ahead.
 
 #pragma once
 
@@ -30,6 +31,9 @@ public:
 	AAX_Result PreRender(int32_t inAudioInCount, int32_t iAudioOutCount, int32_t iWindowSize) AAX_OVERRIDE;
 	AAX_Result RenderAudio(const float* const inAudioIns[], int32_t inAudioInCount, float* const iAudioOuts[],
 	                       int32_t iAudioOutCount, int32_t* ioWindowSize) AAX_OVERRIDE;
+	/// What the manifest has the host add to a rendered clip's name, cut at a character's end where the host allows
+	/// less.
+	AAX_Result GetClipNameSuffix(int32_t inMaxLength, AAX_IString* outString) const AAX_OVERRIDE;
 
 protected:
 	/// The rendered clip of a plugin without handles, the analysis plugin and a processing one the manifest turns them
@@ -59,8 +63,14 @@ private:
 	/// The layout of the plugin's input stem, and in order, its channels' order; PF_LAYOUT_NONE for none.
 	uint32_t StemLayout(uint32_t* order) const;
 	/// The clip as the Rust side reads it: the host's audio from the timeline, through the render's input buffers, and
-	/// the key's, where key is not null.
+	/// the key's, where key is not null; past the clip's end, what the track has there for a render that reads on.
 	static uint32_t Read(void* context, int64_t location, uint32_t frames, float* const* channels, float* key);
+	/// Reads up to frames frames of the host's audio from location into channels, and the key's into key where it is not
+	/// null, from their frame first on, and returns how many the host gave.
+	uint32_t ReadHost(int64_t location, uint32_t frames, float* const* channels, float* key, uint32_t first);
+	/// Whether the render reads the track past the clip's end, where the processor reads ahead of it: with the
+	/// manifest's whole-track, for a render that ends with the clip. One that goes on for the tail does so over silence.
+	bool ReadsOn() const;
 
 	/// The clip under way is analysed: it began in the plugin.
 	bool mAnalysing = false;

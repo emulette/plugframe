@@ -17,7 +17,8 @@ use crate::glued::Glued;
 
 /// How the glue reads the clip a render processes: `read` writes up to `frames` frames from `location`, in frames from
 /// the clip's start, into each of `channels` pointers, and as many of the key's, at the same location, to `key` where
-/// it is not null, and returns how many it wrote: fewer, or none, past the clip's end.
+/// it is not null, and returns how many it wrote: fewer, or none, where it has no more, as past the clip's end, which is
+/// `length` frames from its start; it may give what the track has there.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PfClipReader {
@@ -31,10 +32,16 @@ pub struct PfClipReader {
         channels: *const *mut f32,
         key: *mut f32,
     ) -> u32,
+    /// How many frames the clip has.
+    pub length: i64,
 }
 
 // The C header asserts the same layout, so that a field changed on one side only stops the build.
-const _: () = assert!(size_of::<PfClipReader>() == 16 && offset_of!(PfClipReader, read) == 8);
+const _: () = assert!(
+    size_of::<PfClipReader>() == 24
+        && offset_of!(PfClipReader, read) == 8
+        && offset_of!(PfClipReader, length) == 16
+);
 
 /// A render of a clip in the layout numbered `layout` starts (`plugframe_layout_of` gives a clip's), `ahead` frames
 /// ahead of the clip, at that negative location: processing is set up afresh in it, as `plugframe_prepare` sets it up,
@@ -91,13 +98,14 @@ pub(super) const PF_RENDER_REFUSED: u32 = 1;
 /// The processor could not process a block: the outputs hold what it left in them.
 pub(super) const PF_RENDER_FAILED: u32 = 2;
 
-/// Renders the window of `frames` frames at `location` of the clip, in frames from its start, negative ahead of it, into
-/// `outputs`: the processor's output for them, read from `reader` as far ahead as its latency; the clip's first frames,
-/// as many less how far ahead of the clip the render started, go to the processor before the first window's. Past the clip's end the processor is given silence. With `keyed`, the
-/// reader gives the key too, which the processor reads as the block's key, in step with the clip. One of
-/// `PF_RENDER_*`: `PF_RENDER_REFUSED` for `channels` other than the layout's `plugframe_render_begin` set up, which writes
-/// nothing, and `PF_RENDER_FAILED` where the processor could not process a block of it (`Block::fail`), one it was given
-/// before the first window among them. Without `outputs` or `frames` it writes nothing, and is done.
+/// Renders the window of `frames` frames at `location` of the clip, in frames from its start, negative ahead of it,
+/// into `outputs`: the processor's output for them, read from `reader` as far ahead as its latency; the clip's first
+/// frames, as many less how far ahead of the clip the render started, go to the processor before the first window's.
+/// Past what the reader gives, the processor is given silence. With `keyed`, the reader gives the key too, which the
+/// processor reads as the block's key, in step with the clip. One of `PF_RENDER_*`: `PF_RENDER_REFUSED` for `channels`
+/// other than the layout's `plugframe_render_begin` set up, which writes nothing, and `PF_RENDER_FAILED` where the
+/// processor could not process a block of it (`Block::fail`), one it was given before the first window among them.
+/// Without `outputs` or `frames` it writes nothing, and is done.
 ///
 /// # Safety
 ///
@@ -175,8 +183,8 @@ pub(super) unsafe extern "C" fn plugframe_render(
     })
 }
 
-/// Gives the processor the clip to scan, from its first frame to its last, as the reader gives it, read `frames` at a
-/// time into `outputs`, and with `keyed` the key's too, in step.
+/// Gives the processor the clip to scan, from its first frame to its last, whatever the reader has past it, read
+/// `frames` at a time into `outputs`, and with `keyed` the key's too, in step.
 ///
 /// # Safety
 ///
@@ -196,14 +204,19 @@ unsafe fn scan(
     };
     let mut location = 0;
     loop {
+        let left = usize::try_from(reader.length.saturating_sub(location)).unwrap_or(0);
+        let part = frames.min(left);
+        if part == 0 {
+            break;
+        }
         let read = ((reader.read)(
             reader.context,
             location,
-            frames as u32,
+            part as u32,
             outputs.as_ptr(),
             key_pointer,
         ) as usize)
-            .min(frames);
+            .min(part);
         if read == 0 {
             break;
         }
@@ -215,8 +228,8 @@ unsafe fn scan(
         }
         let keys = [&key[..read.min(key.len())]];
         glued.scan_clip(&channels, keyed.then_some(&keys[..]));
-        // Fewer than asked: the clip's end.
-        if read < frames {
+        // Fewer than asked: the reader has no more.
+        if read < part {
             break;
         }
         location += read as i64;
@@ -314,6 +327,7 @@ mod tests {
         let reader = PfClipReader {
             context: ptr::null_mut(),
             read,
+            length: CLIP as i64,
         };
         let mut rendered = Vec::new();
         let mut window = [0.0f32; WINDOW];
@@ -430,6 +444,7 @@ mod tests {
         let reader = PfClipReader {
             context: ptr::null_mut(),
             read,
+            length: CLIP as i64,
         };
         let clip: Vec<f32> = CLIP_FRAMES.with(|clip| clip.borrow().clone());
         let at = |frame: i64| {
@@ -482,6 +497,53 @@ mod tests {
                     "ahead {ahead}, frame {frame}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_render_whose_reader_has_more_than_the_clip_hears_it_past_the_clip_s_end() {
+        // A clip that ends within a window, in a track that goes on for less than the processor reads ahead.
+        const SHORT: usize = CLIP - LATENCY / 2;
+        let reader = PfClipReader {
+            context: ptr::null_mut(),
+            read,
+            length: SHORT as i64,
+        };
+        let mut rendered = Vec::new();
+        let mut window = [0.0f32; WINDOW];
+        // SAFETY: as above.
+        unsafe {
+            let plugin = new::<Headed<0>>(c"test".as_ptr(), PF_KIND_EFFECT);
+            assert!(plugframe_render_begin(
+                plugin,
+                48_000.0,
+                plugframe_layout_of(plugin, 1),
+                WINDOW as u32,
+                0,
+                false
+            ));
+            for location in (0..SHORT).step_by(WINDOW) {
+                let frames = WINDOW.min(SHORT - location);
+                assert_eq!(
+                    plugframe_render(
+                        plugin,
+                        reader,
+                        [window.as_mut_ptr()].as_ptr(),
+                        1,
+                        false,
+                        location as i64,
+                        frames as u32,
+                    ),
+                    PF_RENDER_DONE
+                );
+                rendered.extend_from_slice(&window[..frames]);
+            }
+            plugframe_free(plugin);
+        }
+        let track: Vec<f32> = CLIP_FRAMES.with(|track| track.borrow().clone());
+        for (frame, &sample) in rendered.iter().enumerate() {
+            let ahead = track.get(frame + LATENCY).copied().unwrap_or(0.0);
+            assert_eq!(sample, track[frame] + 0.5 * ahead, "frame {frame}");
         }
     }
 
@@ -544,11 +606,13 @@ mod tests {
         }
     }
 
-    /// Renders a clip with `P` from a render begun with `scan`, twice, as a preview loops; each render's first window.
-    fn first_windows<P: plugframe::Plugin>(scan: bool) -> Vec<[f32; WINDOW]> {
+    /// Renders a clip of the track's first `length` frames with `P` from a render begun with `scan`, twice, as a preview
+    /// loops; each render's first window.
+    fn first_windows<P: plugframe::Plugin>(scan: bool, length: usize) -> Vec<[f32; WINDOW]> {
         let reader = PfClipReader {
             context: ptr::null_mut(),
             read: read_keyed,
+            length: length as i64,
         };
         let mut first = Vec::new();
         // SAFETY: as above.
@@ -564,7 +628,7 @@ mod tests {
                     scan
                 ));
                 let mut window = [0.0f32; WINDOW];
-                for location in (0..CLIP).step_by(WINDOW) {
+                for location in (0..length).step_by(WINDOW) {
                     assert_eq!(
                         plugframe_render(
                             plugin,
@@ -589,20 +653,23 @@ mod tests {
 
     #[test]
     fn a_plugin_that_scans_clips_processes_each_from_its_first_frame_with_what_it_scanned() {
-        SCANNED.with(|scanned| scanned.set((0, 0.0, 0.0)));
-        // Each render scans the whole clip and its key before processing: its first frame has the clip's peak.
-        for window in first_windows::<Scanning<true>>(true) {
-            assert!(window.iter().all(|&sample| sample == CLIP as f32));
+        // Each render scans the whole clip and its key before processing: its first frame has the clip's peak. What the
+        // track has past the clip is no part of it, whether the clip ends within a window or with one.
+        for length in [CLIP, CLIP - 100, 2 * WINDOW] {
+            SCANNED.with(|scanned| scanned.set((0, 0.0, 0.0)));
+            for window in first_windows::<Scanning<true>>(true, length) {
+                assert!(window.iter().all(|&sample| sample == length as f32));
+            }
+            assert_eq!(
+                SCANNED.with(Cell::get),
+                (2 * length, length as f32, key_at(length - 1).abs())
+            );
         }
-        assert_eq!(
-            SCANNED.with(Cell::get),
-            (2 * CLIP, CLIP as f32, key_at(CLIP - 1).abs())
-        );
         // Neither a plugin that does not scan, nor the analysis plugin's render, scans.
         SCANNED.with(|scanned| scanned.set((0, 0.0, 0.0)));
-        for window in first_windows::<Scanning<false>>(true)
+        for window in first_windows::<Scanning<false>>(true, CLIP)
             .into_iter()
-            .chain(first_windows::<Scanning<true>>(false))
+            .chain(first_windows::<Scanning<true>>(false, CLIP))
         {
             assert!(window.iter().all(|&sample| sample == 0.0));
         }
@@ -685,6 +752,7 @@ mod tests {
         let reader = PfClipReader {
             context: ptr::null_mut(),
             read: read_keyed,
+            length: CLIP as i64,
         };
         let mut rendered = Vec::new();
         let mut window = [0.0f32; WINDOW];
@@ -768,6 +836,7 @@ mod tests {
         let reader = PfClipReader {
             context: ptr::null_mut(),
             read,
+            length: CLIP as i64,
         };
         let mut window = [0.0f32; WINDOW];
         // SAFETY: as above.
@@ -814,6 +883,7 @@ mod tests {
         let reader = PfClipReader {
             context: ptr::null_mut(),
             read,
+            length: CLIP as i64,
         };
         let mut left = [7.0f32; WINDOW];
         let mut right = [7.0f32; WINDOW];

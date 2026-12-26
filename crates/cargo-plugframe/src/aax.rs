@@ -119,6 +119,81 @@ fn is_pair(layout: &AaxLayout) -> bool {
     stems(&layout.name).is_some_and(|(input, output)| input != output)
 }
 
+/// Each switch of `[package.metadata.plugframe.aax]` for the plugin's AudioSuite plugin, the value of it that adds a
+/// property to the AudioSuite plugin's effect, which the other value, the default, does not, and the property as the SDK
+/// names it, which is then true.
+pub(crate) const AUDIOSUITE_PROPERTIES: [(&str, bool, &str); 8] = [
+    ("multi-input-only", true, "AAX_eProperty_MultiInputModeOnly"),
+    ("continuous-only", true, "AAX_eProperty_ContinuousOnly"),
+    ("preview", false, "AAX_eProperty_DisablePreview"),
+    (
+        "preview-without-analysis",
+        true,
+        "AAX_eProperty_AllowPreviewWithoutAnalysis",
+    ),
+    ("reverse", false, "AAX_eProperty_DisableAudioSuiteReverse"),
+    ("destination-track", true, "AAX_eProperty_DestinationTrack"),
+    ("dither", true, "AAX_eProperty_NeedsOutputDithered"),
+    ("whole-track", true, WHOLE_TRACK),
+];
+
+/// The property of `whole-track`, by which the glue's render reads the track past the clip's end too.
+const WHOLE_TRACK: &str = "AAX_eProperty_RequestsAllTrackData";
+
+/// The keys of the manifest's that ask for a property of the AudioSuite plugin's effect, each with the property.
+fn audiosuite_properties(aax: &Aax) -> impl Iterator<Item = (&'static str, &'static str)> {
+    AUDIOSUITE_PROPERTIES
+        .into_iter()
+        .filter(|(key, adds, _)| aax.audiosuite.flags.contains(&(*key, *adds)))
+        .map(|(key, _, property)| (key, property))
+}
+
+/// The properties the manifest asks for as the elements of a C array, each followed by a comma.
+fn audiosuite_properties_c(aax: &Aax) -> String {
+    audiosuite_properties(aax)
+        .map(|(_, property)| format!("{property}, "))
+        .collect()
+}
+
+/// An error for keys of the AudioSuite plugin's the manifest cannot have: any without an AudioSuite plugin, a label of
+/// the Analyze button without an analysis one, or a preview without the analysis, where none is required or the preview
+/// is turned off.
+fn check_audiosuite_keys(aax: &Aax) -> Result<(), AaxManifestError> {
+    let keys = &aax.audiosuite;
+    let texts = [
+        ("clip-suffix", &keys.clip_suffix),
+        ("analyze-label", &keys.analyze_label),
+        ("render-label", &keys.render_label),
+    ];
+    let first = audiosuite_properties(aax)
+        .map(|(key, _)| key)
+        .chain(
+            texts
+                .iter()
+                .filter(|(_, text)| text.is_some())
+                .map(|(key, _)| *key),
+        )
+        .next();
+    if let Some(key) = first
+        && !has_audiosuite(aax)
+        && aax.analysis.is_none()
+    {
+        return Err(AaxManifestError::KeyWithoutAudioSuite(key));
+    }
+    if keys.analyze_label.is_some() && aax.analysis.is_none() {
+        return Err(AaxManifestError::AnalyzeLabelWithoutAnalysis);
+    }
+    if keys.flags.contains(&("preview-without-analysis", true)) {
+        if !aax.analysis_required {
+            return Err(AaxManifestError::PreviewWithoutRequired);
+        }
+        if keys.flags.contains(&("preview", false)) {
+            return Err(AaxManifestError::PreviewTurnedOff);
+        }
+    }
+    Ok(())
+}
+
 /// An error for layouts the manifest cannot have: no layout but pairs, keys the layouts replaced, a name of no layout or
 /// pair, an entry without an insert id, a pair with an AudioSuite plugin's id, or a processing AudioSuite plugin's id
 /// for some layouts only.
@@ -244,6 +319,7 @@ pub(crate) fn build(
     // An instrument's or a MIDI effect's AudioSuite keys are refused as such before what the effect's would need.
     check_kind(aax, package.kind)?;
     check_audiosuite(aax)?;
+    check_audiosuite_keys(aax)?;
     // Pro Tools, the one AAX host, runs on macOS and Windows; the manifest is checked all the same.
     if cfg!(target_os = "linux") {
         return Err(AaxError::OnLinux.into());
@@ -326,6 +402,22 @@ pub(crate) fn build(
                 "PF_AAX_ANALYSIS_REQUIRED",
                 if aax.analysis_required { "1" } else { "0" },
             ))
+            .arg(define(
+                "PF_AAX_AUDIOSUITE_PROPERTIES_C",
+                &audiosuite_properties_c(aax),
+            ))
+            .arg(define(
+                "PF_AAX_CLIP_SUFFIX",
+                aax.audiosuite.clip_suffix.as_deref().unwrap_or_default(),
+            ))
+            .arg(define(
+                "PF_AAX_ANALYZE_LABEL",
+                aax.audiosuite.analyze_label.as_deref().unwrap_or_default(),
+            ))
+            .arg(define(
+                "PF_AAX_RENDER_LABEL",
+                aax.audiosuite.render_label.as_deref().unwrap_or_default(),
+            ))
             .arg(define("PF_EFFECT_ID", &aax.effect_id))
             .arg(define("PF_ANALYSIS_EFFECT_ID", &aax.analysis_effect_id))
             .arg(define("PF_AAX_SHORT_NAMES_C", &c_strings(&aax.short_names)))
@@ -404,6 +496,7 @@ fn set_minimum_macos(binary: &Path, plist: &Path) -> Result<(), AaxError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::package::AaxAudioSuite;
 
     /// A layout's ids, the AudioSuite plugin's where `audiosuite` is given.
     fn layout(name: &str, insert: &str, audiosuite: Option<&str>) -> AaxLayout {
@@ -435,6 +528,7 @@ mod tests {
             multi_mono: None,
             group_pages: false,
             disable_handles: false,
+            audiosuite: AaxAudioSuite::default(),
         }
     }
 
@@ -480,6 +574,93 @@ mod tests {
                 Err(AaxManifestError::RequiredWithoutAnalysis)
             );
         }
+    }
+
+    #[test]
+    fn a_key_of_the_audiosuite_plugin_s_adds_its_property_and_none_at_its_default() {
+        let all = |adding: bool| {
+            let mut aax = aax(true, false, false);
+            aax.audiosuite.flags = AUDIOSUITE_PROPERTIES
+                .map(|(key, adds, _)| (key, adds == adding))
+                .to_vec();
+            aax
+        };
+        assert_eq!(
+            audiosuite_properties_c(&all(true)),
+            "AAX_eProperty_MultiInputModeOnly, AAX_eProperty_ContinuousOnly, AAX_eProperty_DisablePreview, \
+             AAX_eProperty_AllowPreviewWithoutAnalysis, AAX_eProperty_DisableAudioSuiteReverse, \
+             AAX_eProperty_DestinationTrack, AAX_eProperty_NeedsOutputDithered, AAX_eProperty_RequestsAllTrackData, "
+        );
+        assert_eq!(audiosuite_properties_c(&all(false)), "");
+    }
+
+    #[test]
+    fn the_audiosuite_keys_need_the_plugin_they_are_for() {
+        let with = |audiosuite, analysis, keys: AaxAudioSuite| Aax {
+            audiosuite: keys,
+            ..aax(audiosuite, analysis, false)
+        };
+        let flags = |flags: &[(&'static str, bool)]| AaxAudioSuite {
+            flags: flags.to_vec(),
+            ..AaxAudioSuite::default()
+        };
+        let suffix = || AaxAudioSuite {
+            clip_suffix: Some("-fixed".to_owned()),
+            ..AaxAudioSuite::default()
+        };
+        let analyze = || AaxAudioSuite {
+            analyze_label: Some("Listen".to_owned()),
+            ..AaxAudioSuite::default()
+        };
+        let whole = || flags(&[("whole-track", true)]);
+        for (audiosuite, analysis) in [(true, false), (false, true)] {
+            for keys in [whole(), suffix()] {
+                assert_eq!(
+                    check_audiosuite_keys(&with(audiosuite, analysis, keys)),
+                    Ok(())
+                );
+            }
+        }
+        for (keys, key) in [
+            (whole(), "whole-track"),
+            (suffix(), "clip-suffix"),
+            (analyze(), "analyze-label"),
+        ] {
+            assert_eq!(
+                check_audiosuite_keys(&with(false, false, keys)),
+                Err(AaxManifestError::KeyWithoutAudioSuite(key))
+            );
+        }
+        // A key at its default asks for nothing.
+        assert_eq!(
+            check_audiosuite_keys(&with(false, false, flags(&[("preview", true)]))),
+            Ok(())
+        );
+        assert_eq!(check_audiosuite_keys(&with(false, true, analyze())), Ok(()));
+        assert_eq!(
+            check_audiosuite_keys(&with(true, false, analyze())),
+            Err(AaxManifestError::AnalyzeLabelWithoutAnalysis)
+        );
+    }
+
+    #[test]
+    fn a_preview_without_the_analysis_needs_one_required_and_a_preview() {
+        let check = |required, flags: &[(&'static str, bool)]| {
+            let mut aax = aax(false, true, false);
+            aax.analysis_required = required;
+            aax.audiosuite.flags = flags.to_vec();
+            check_audiosuite_keys(&aax)
+        };
+        let without = ("preview-without-analysis", true);
+        assert_eq!(check(true, &[without]), Ok(()));
+        assert_eq!(
+            check(false, &[without]),
+            Err(AaxManifestError::PreviewWithoutRequired)
+        );
+        assert_eq!(
+            check(true, &[("preview", false), without]),
+            Err(AaxManifestError::PreviewTurnedOff)
+        );
     }
 
     #[test]

@@ -215,6 +215,12 @@ pub(crate) enum ManifestError {
         key: &'static str,
         value: Value,
     },
+    /// The value of the `aax` table's `key`, which is a text.
+    AaxText {
+        key: &'static str,
+        value: Value,
+    },
+    AaxClipSuffix(String),
     AaxCategory(String),
 }
 
@@ -282,6 +288,14 @@ impl fmt::Display for ManifestError {
                 f,
                 "[package.metadata.plugframe.aax] {key} is neither true nor false: {value}"
             ),
+            Self::AaxText { key, value } => write!(
+                f,
+                "[package.metadata.plugframe.aax] {key} is no text of one line: {value}"
+            ),
+            Self::AaxClipSuffix(suffix) => write!(
+                f,
+                "[package.metadata.plugframe.aax] clip-suffix is longer than 31 bytes: {suffix:?}"
+            ),
             Self::AaxCategory(name) => write!(
                 f,
                 "aax.category is none of effect, eq, dynamics, pitch-shift, reverb, delay, modulation, harmonic, noise-reduction, dither, sound-field, sw-generators, hw-generators and midi-effect: {name:?}"
@@ -312,6 +326,11 @@ pub(crate) enum AaxManifestError {
     AnalysisWithAudioSuite,
     HandlesWithoutAudioSuite,
     RequiredWithoutAnalysis,
+    /// The key for the plugin's AudioSuite plugin, which it has not.
+    KeyWithoutAudioSuite(&'static str),
+    AnalyzeLabelWithoutAnalysis,
+    PreviewWithoutRequired,
+    PreviewTurnedOff,
 }
 
 impl fmt::Display for AaxManifestError {
@@ -357,6 +376,19 @@ impl fmt::Display for AaxManifestError {
             ),
             Self::RequiredWithoutAnalysis => f.write_str(
                 "analysis-required has Pro Tools run the analysis AudioSuite plugin's analysis before each render, and the plugin has none: give it an analysis id, or leave the key out",
+            ),
+            Self::KeyWithoutAudioSuite(key) => write!(
+                f,
+                "[package.metadata.plugframe.aax] {key} is for the plugin's AudioSuite plugin, and the plugin has none: give its layouts audiosuite ids or the plugin an analysis id, or leave the key out"
+            ),
+            Self::AnalyzeLabelWithoutAnalysis => f.write_str(
+                "analyze-label names the analysis AudioSuite plugin's Analyze button, and the plugin has none: give it an analysis id, or leave the key out",
+            ),
+            Self::PreviewWithoutRequired => f.write_str(
+                "preview-without-analysis has Pro Tools preview without the analysis it runs before each render, and it runs none: set analysis-required = true, or leave the key out",
+            ),
+            Self::PreviewTurnedOff => f.write_str(
+                "preview-without-analysis asks for a preview and preview = false for none: leave one of the keys out",
             ),
         }
     }
