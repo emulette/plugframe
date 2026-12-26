@@ -11,6 +11,8 @@ use objc2_app_kit::{NSAlert, NSModalResponseOK, NSOpenPanel, NSSavePanel, NSWork
 use objc2_foundation::{NSArray, NSFileManager, NSString, NSURL};
 use objc2_uniform_type_identifiers::UTType;
 
+use crate::errors::TrashError;
+
 /// Asks in a save panel opened on `folder`, or where the system last saved without one, saying `message`, its button
 /// `prompt`, for a file of `extension` named as `suggested` at first, and returns the path chosen. The panel saves the
 /// type the system knows by `extension` and no other: the path ends in one of that type's extensions, which it adds as
@@ -114,15 +116,15 @@ pub fn reveal(path: &Path) {
     NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&urls);
 }
 
-/// Moves the file at `path` to the Trash, from where it can be put back; the reason when it was not moved.
+/// Moves the file at `path` to the Trash, from where it can be put back.
 ///
 /// # Errors
 ///
-/// The system's description of why, when the file was not moved.
-pub fn trash(path: &Path) -> Result<(), String> {
+/// [`TrashError::System`], with the system's description of why, when the file was not moved.
+pub fn trash(path: &Path) -> Result<(), TrashError> {
     NSFileManager::defaultManager()
         .trashItemAtURL_resultingItemURL_error(&file_url(path), None)
-        .map_err(|error| error.localizedDescription().to_string())
+        .map_err(|error| TrashError::System(error.localizedDescription().to_string()))
 }
 
 /// Shows `folder` in the Finder.
@@ -153,4 +155,15 @@ pub fn alert(message: &str, detail: &str) {
 
 fn file_url(path: &Path) -> Retained<NSURL> {
     NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_is_not_there_is_not_moved_for_the_system_s_reason() {
+        let path = std::env::temp_dir().join(format!("plugframe-trash-{}", std::process::id()));
+        assert!(matches!(trash(&path), Err(TrashError::System(reason)) if !reason.is_empty()));
+    }
 }

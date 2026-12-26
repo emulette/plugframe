@@ -2,8 +2,6 @@
 
 use std::fmt;
 
-pub(crate) const RECYCLE_FAILED: &str = "Windows could not move it to the Recycle Bin: error";
-
 /// The editor's window could not take the messages it handles itself, as Windows refused its procedure.
 #[derive(Debug)]
 pub(super) struct NotSubclassed(pub(super) windows::core::Error);

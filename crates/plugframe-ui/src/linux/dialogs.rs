@@ -17,9 +17,10 @@ use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::Type;
 use zbus::zvariant::{Fd, OwnedObjectPath, OwnedValue, Value};
 
-use super::errors::{FileManagerNotOpened, LinkNotOpened, NotTrashed};
+use super::errors::{FileManagerNotOpened, LinkNotOpened};
 use super::message;
 use super::window;
+use crate::errors::TrashError;
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const DESKTOP: &str = "/org/freedesktop/portal/desktop";
@@ -233,39 +234,57 @@ fn uri_of(path: &Path) -> Option<String> {
     })
 }
 
-/// Moves the file at `path` to the desktop's trash, from where it can be put back; the reason when it was not moved, as
-/// for a file on a drive without a trash.
+/// Moves the file at `path` to the desktop's trash, from where it can be put back.
 ///
 /// # Errors
 ///
-/// The reason when the file was not moved.
-pub fn trash(path: &Path) -> Result<(), String> {
+/// When the file was not moved: [`TrashError::Link`] for a link, [`TrashError::File`] for a file that does not open to
+/// be written, or else [`TrashError::System`], as for a file on a drive without a trash.
+pub fn trash(path: &Path) -> Result<(), TrashError> {
     let path = path.to_owned();
-    waited_for(move || move_to_trash(&path))
-        .unwrap_or(Err(NotTrashed::Unanswered))
-        .map_err(|error| error.to_string())
+    waited_for(move || move_to_trash(&path)).unwrap_or_else(|| {
+        Err(TrashError::System(
+            "the desktop's trash was not asked".to_owned(),
+        ))
+    })
 }
 
-fn move_to_trash(path: &Path) -> Result<(), NotTrashed> {
+fn move_to_trash(path: &Path) -> Result<(), TrashError> {
     const TRASHED: u32 = 1;
     // The portal moves the file that is open, which for a link is the one it leads to.
-    if path.symlink_metadata()?.is_symlink() {
-        return Err(NotTrashed::Link);
+    if path
+        .symlink_metadata()
+        .map_err(TrashError::File)?
+        .is_symlink()
+    {
+        return Err(TrashError::Link);
     }
     // Open to write, as only who may change a file may trash it.
-    let file = OpenOptions::new().read(true).write(true).open(path)?;
-    let connection = Connection::session()?;
-    let reply = connection.call_method(
-        Some(PORTAL),
-        DESKTOP,
-        Some("org.freedesktop.portal.Trash"),
-        "TrashFile",
-        &(Fd::from(&file),),
-    )?;
-    if reply.body().deserialize::<u32>()? == TRASHED {
-        Ok(())
-    } else {
-        Err(NotTrashed::Refused)
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(TrashError::File)?;
+    let asked = || -> zbus::Result<u32> {
+        let connection = Connection::session()?;
+        let reply = connection.call_method(
+            Some(PORTAL),
+            DESKTOP,
+            Some("org.freedesktop.portal.Trash"),
+            "TrashFile",
+            &(Fd::from(&file),),
+        )?;
+        let answer: u32 = reply.body().deserialize()?;
+        Ok(answer)
+    };
+    match asked() {
+        Ok(TRASHED) => Ok(()),
+        Ok(_) => Err(TrashError::System(
+            "the desktop did not move the file to the trash".to_owned(),
+        )),
+        Err(error) => Err(TrashError::System(format!(
+            "the desktop's trash does not answer: {error}"
+        ))),
     }
 }
 
@@ -367,6 +386,24 @@ mod tests {
         assert_eq!(uri, "file:///a%20b/%ED%95%9C%23%25%3F/%FF.wav");
         assert_eq!(path_of(&uri), Some(path));
         assert_eq!(uri_of(Path::new("a.wav")), None);
+    }
+
+    #[test]
+    fn a_link_and_a_file_that_does_not_open_are_not_given_to_the_desktop() {
+        let path = |name: &str| {
+            let name = format!("plugframe-trash-{name}-{}", std::process::id());
+            std::env::temp_dir().join(name)
+        };
+        let (link, missing) = (path("link"), path("missing"));
+        std::os::unix::fs::symlink(&missing, &link)
+            .expect("the system's temporary folder can be written");
+        let refused = move_to_trash(&link);
+        std::fs::remove_file(&link).expect("the system's temporary folder can be written");
+        assert!(matches!(refused, Err(TrashError::Link)));
+        assert!(matches!(
+            move_to_trash(&missing),
+            Err(TrashError::File(error)) if error.kind() == io::ErrorKind::NotFound
+        ));
     }
 
     #[test]

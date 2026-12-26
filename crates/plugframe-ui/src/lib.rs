@@ -77,6 +77,7 @@ pub use waker::Waker;
 /// open them from `Frame::after`. The others return when done. On Linux the host's main thread, and so its windows,
 /// wait with them.
 pub mod dialogs {
+    pub use crate::errors::TrashError;
     pub use crate::platform::dialogs::{
         alert, open_path, open_paths, reveal, save_path, show_folder, trash,
     };

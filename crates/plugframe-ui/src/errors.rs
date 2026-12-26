@@ -1,6 +1,7 @@
 //! The editor's errors. Each system's side has its own as well.
 
 use std::fmt;
+use std::io;
 
 /// The GPU refused the texture `id` for good, as `why` says: the editor draws without it.
 #[cfg(not(target_os = "linux"))]
@@ -59,3 +60,41 @@ impl fmt::Display for ResizeRefused {
 }
 
 impl std::error::Error for ResizeRefused {}
+
+/// Why [`dialogs::trash`](crate::dialogs::trash) did not move a file.
+#[non_exhaustive]
+#[derive(Debug)]
+pub enum TrashError {
+    /// On Windows, the user, asked whether to delete for good a file the Recycle Bin cannot take, said no: there is
+    /// nothing to tell them.
+    Cancelled,
+    /// On Linux, the path is a link, whose file elsewhere would go in its place.
+    Link,
+    /// On Linux, the file does not open to be written, as only who may change a file may move it to the trash.
+    File(io::Error),
+    /// The system did not move the file, for the reason it gives.
+    System(String),
+}
+
+impl fmt::Display for TrashError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            // The shell's code for an operation the user cancelled.
+            Self::Cancelled => {
+                f.write_str("Windows could not move it to the Recycle Bin: error 0x4c7")
+            }
+            Self::Link => f.write_str("a link does not go to the trash"),
+            Self::File(error) => write!(f, "the file does not open: {error}"),
+            Self::System(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for TrashError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::File(error) => Some(error),
+            Self::Cancelled | Self::Link | Self::System(_) => None,
+        }
+    }
+}

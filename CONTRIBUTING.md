@@ -65,8 +65,8 @@ that do not run on every push:
     replace warning when that file exists;
   - on Windows, extension `tar.gz` and suggested `c.tar.gz`: returns `c.tar.gz`;
   - on Windows, `dialogs::trash` on a file on a network path (`\\wsl.localhost\...` or a share): it asks to delete for
-    good, and cancelling leaves the file and returns `Err`, agreeing deletes it and returns `Ok`; a file on the C drive
-    goes to the Recycle Bin by a relative path too.
+    good, and cancelling leaves the file and returns `TrashError::Cancelled`, agreeing deletes it and returns `Ok`; a
+    file on the C drive goes to the Recycle Bin by a relative path too.
 
 ## Making a change
 

@@ -4,9 +4,10 @@
 //! the system asks before deleting a file are modal to its active window and wait for the user as menus do; showing a
 //! folder or a file and opening an address ask the user nothing.
 
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -24,7 +25,10 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW, SW_SHOWNORMAL};
 use windows::core::{HSTRING, Interface, PCWSTR, w};
 
-use super::errors;
+use crate::errors::TrashError;
+
+/// `DE_OPCANCELLED`, another code the shell gives for a file operation the user cancelled.
+const OPERATION_CANCELLED: i32 = 0x75;
 
 /// COM on this thread while this lives, as the file dialogs need it: initialised here unless it was already.
 struct Com {
@@ -229,17 +233,17 @@ unsafe fn chosen_path(dialog: &IFileDialog, message: &str, prompt: &str) -> Opti
     }
 }
 
-/// Moves the file at `path` to the Recycle Bin, from where it can be put back; the reason when it was not moved. A file
-/// the Recycle Bin cannot take, as one on a drive without one, is deleted for good only if the user agrees when the
-/// system asks. A user who has Windows confirm every delete is asked before a move to the Recycle Bin too.
+/// Moves the file at `path` to the Recycle Bin, from where it can be put back. A file the Recycle Bin cannot take, as
+/// one on a drive without one, is deleted for good only if the user agrees when the system asks. A user who has Windows
+/// confirm every delete is asked before a move to the Recycle Bin too.
 ///
 /// # Errors
 ///
-/// The reason, with the shell's error code, when the file was not moved or deleted, as when the user declines.
-pub fn trash(path: &Path) -> Result<(), String> {
+/// When the file was not moved or deleted: [`TrashError::Cancelled`] when the user declines, or else
+/// [`TrashError::System`] with the shell's error code.
+pub fn trash(path: &Path) -> Result<(), TrashError> {
     // The shell puts in the Recycle Bin only a file named by its whole path.
-    let path =
-        std::path::absolute(path).map_err(|error| format!("{} {error}", errors::RECYCLE_FAILED))?;
+    let path = std::path::absolute(path).map_err(not_recycled)?;
     // The operation takes a list of paths, each ended by a nul, the list by another.
     let mut from: Vec<u16> = HSTRING::from(path.as_os_str()).to_vec();
     from.extend([0, 0]);
@@ -255,9 +259,26 @@ pub fn trash(path: &Path) -> Result<(), String> {
     // SAFETY: the operation's list of paths is nul-ended twice and outlives the call.
     let code = unsafe { SHFileOperationW(&mut operation) };
     if code != 0 || operation.fAnyOperationsAborted.as_bool() {
-        return Err(format!("{} {code:#x}", errors::RECYCLE_FAILED));
+        return Err(not_trashed(code));
     }
     Ok(())
+}
+
+/// The error of a file operation that ended with the shell's `code`. One aborted without a code is the system's: it
+/// aborts one silently too, as `FOF_NOERRORUI` has it.
+fn not_trashed(code: i32) -> TrashError {
+    if code == OPERATION_CANCELLED || code as u32 == ERROR_CANCELLED.0 {
+        TrashError::Cancelled
+    } else {
+        not_recycled(format_args!("{code:#x}"))
+    }
+}
+
+/// The error of a file the system did not move, with `why`.
+fn not_recycled(why: impl Display) -> TrashError {
+    TrashError::System(format!(
+        "Windows could not move it to the Recycle Bin: error {why}"
+    ))
 }
 
 /// Shows `folder` in Explorer.
@@ -329,4 +350,20 @@ pub fn alert(message: &str, detail: &str) {
 fn owner() -> HWND {
     // SAFETY: reads which window of this thread is active.
     unsafe { GetActiveWindow() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_shell_s_codes_for_a_cancelled_operation_are_the_user_s_no() {
+        for code in [0x4c7, 0x75] {
+            assert!(matches!(not_trashed(code), TrashError::Cancelled));
+        }
+        // Aborted without a code, and access denied.
+        for code in [0, 0x5] {
+            assert!(matches!(not_trashed(code), TrashError::System(_)));
+        }
+    }
 }
