@@ -40,9 +40,9 @@ pub use seen::SeenRecord;
 
 use plugframe::{
     Analysis, Automation, AuxBus, Block, Curve, CurveKind, Editor, EditorContext, Function, Host,
-    HostNotifier, Layout, Meter, MeterKind, Notice, Param, Parameter, Parameters, Plugin,
-    PluginError, Preset, ProcessMode, Processor, Range, Ring, Segment, Setup, Smoothed, Speaker,
-    SpeakerKind, StateKind, Tail, Taper, Track, Values,
+    HostNotifier, Layout, Meter, MeterKind, Notice, Param, Parameter, ParameterEdits, Parameters,
+    Plugin, PluginError, Preset, ProcessMode, Processor, Range, Ring, Segment, Setup, Smoothed,
+    Speaker, SpeakerKind, StateKind, Tail, Taper, Track, Values,
 };
 use plugframe_clap::features;
 use plugframe_clap::{ClapPlugin, RemoteControls};
@@ -198,7 +198,7 @@ const SOLO_CHOICES: [&str; SPEAKERS.len() + 1] = {
     choices
 };
 
-const PARAMETERS: [Parameter; 21] = [
+const PARAMETERS: [Parameter; 22] = [
     Parameter::new(
         "gain",
         "Gain",
@@ -289,6 +289,7 @@ const PARAMETERS: [Parameter; 21] = [
         .with_group("Checks"),
     Parameter::new("offline_fail", "Offline Fail", Range::Toggle, 0.0)
         .with_automation(Automation::NotAutomatable)
+        .for_experts()
         .with_group("Checks"),
     Parameter::new(
         "peak",
@@ -358,6 +359,18 @@ const PARAMETERS: [Parameter; 21] = [
     .with_unit("dB")
     .reversed()
     .with_group("Checks/Range"),
+    Parameter::new(
+        "macro",
+        "Macro",
+        Range::Linear {
+            min: 0.0,
+            max: 100.0,
+        },
+        0.0,
+    )
+    .with_unit("%")
+    .with_dependents(&["fine_steps"])
+    .with_group("Checks"),
 ];
 /// Peak's least value, which silence reads as.
 const PEAK_FLOOR: f64 = -60.0;
@@ -449,6 +462,8 @@ pub const MARK: Param<bool> = Param::new(&PARAMETERS, 18);
 pub const SNAP: Param<f64> = Param::new(&PARAMETERS, 19);
 /// A level in dB that changes nothing of the sound, whose control runs from its most down to its least.
 pub const DEPTH: Param<f64> = Param::new(&PARAMETERS, 20);
+/// A macro in percent, which moves Fine Steps along with it, from its first step to its last.
+pub const MACRO: Param<f64> = Param::new(&PARAMETERS, 21);
 /// The host's bypass, which plugframe adds after the plugin's parameters.
 pub const BYPASS: Param<bool> = Param::bypass(&PARAMETERS);
 /// The factory presets: the editor's menu and VST3, CLAP and AU hosts' preset menus list them.
@@ -496,6 +511,8 @@ pub fn echo_samples(sample_rate: f64) -> usize {
 pub struct Probe {
     /// What tells the host of the latency the processor measured and of the Name typed in the editor.
     notifier: Arc<OnceLock<HostNotifier>>,
+    /// What moves Fine Steps as Macro moves.
+    edits: OnceLock<ParameterEdits>,
     /// The Name typed in the editor: a setting a project keeps.
     name: Arc<Mutex<String>>,
     /// The latency the processor measured beside the lookahead's.
@@ -562,6 +579,7 @@ impl Plugin for Probe {
     fn new() -> Self {
         Probe {
             notifier: Arc::default(),
+            edits: OnceLock::new(),
             name: Arc::default(),
             measured: Arc::default(),
             last_peak: Arc::default(),
@@ -592,6 +610,10 @@ impl Plugin for Probe {
         let _ = self.notifier.set(notifier);
     }
 
+    fn set_parameter_edits(&self, edits: ParameterEdits) {
+        let _ = self.edits.set(edits);
+    }
+
     fn processor(
         &self,
         setup: &Setup,
@@ -619,6 +641,8 @@ impl Plugin for Probe {
             output_peak: 0.0,
             measured: Arc::clone(&self.measured),
             notifier: self.notifier.get().cloned(),
+            edits: self.edits.get().cloned().unwrap_or_default(),
+            moved: (parameters.value(MACRO), parameters.value(FINE)),
             drive_kind: DRIVE_KIND_DEFAULT,
             scanned: None,
             waited: false,
@@ -840,6 +864,9 @@ pub struct GainProcessor {
     /// The latency measured beside the lookahead's, which Measure sets.
     measured: Arc<AtomicU32>,
     notifier: Option<HostNotifier>,
+    edits: ParameterEdits,
+    /// Macro and Fine Steps as the processor last saw or set them.
+    moved: (f64, i32),
     /// Drive Kind as the processor last saw it, which names Drive: from its default, which hosts read the names at as
     /// they load the probe, so that a first block at another, as a state or a preset set before processing started,
     /// tells the host.
@@ -891,6 +918,15 @@ impl Processor for GainProcessor {
             if let Some(notifier) = &self.notifier {
                 notifier.notify(Notice::ParameterNames);
             }
+        }
+        // Where Fine Steps changed too, as where a state or a preset set both, it stays as it was set.
+        let (macro_, fine) = (block.value(MACRO), block.value(FINE));
+        let moves = macro_ != self.moved.0 && fine == self.moved.1;
+        self.moved = (macro_, fine);
+        if moves {
+            let step = (macro_ / 100.0 * f64::from(FINE_STEPS)).round() as i32;
+            self.edits.set_value(FINE, step);
+            self.moved.1 = step;
         }
         let echo = block.value(ECHO);
         let echo_slots = self.echoes.first().map_or(1, Vec::len);

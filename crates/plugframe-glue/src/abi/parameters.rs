@@ -29,6 +29,10 @@ pub const PF_PARAMETER_HIDDEN: u32 = 2;
 pub const PF_PARAMETER_WRAPPING: u32 = 4;
 /// A bit of `PfParameterInfo::flags`: normalized 0 is its most value.
 pub const PF_PARAMETER_REVERSED: u32 = 8;
+/// A bit of `PfParameterInfo::flags`: set apart for expert users.
+pub const PF_PARAMETER_FOR_EXPERTS: u32 = 16;
+/// A bit of `PfParameterInfo::flags`: others change as it does, which `plugframe_parameter_dependents` gives.
+pub const PF_PARAMETER_HAS_DEPENDENTS: u32 = 32;
 
 /// `PfParameterInfo::ring`: the lights around a control surface's knob show a dot at the value, as where the plugin says
 /// nothing of them.
@@ -168,6 +172,11 @@ fn flags(parameter: &Parameter) -> u32 {
         (parameter.is_hidden(), PF_PARAMETER_HIDDEN),
         (parameter.is_wrapping(), PF_PARAMETER_WRAPPING),
         (parameter.is_reversed(), PF_PARAMETER_REVERSED),
+        (parameter.is_for_experts(), PF_PARAMETER_FOR_EXPERTS),
+        (
+            !parameter.dependents().is_empty(),
+            PF_PARAMETER_HAS_DEPENDENTS,
+        ),
     ]
     .into_iter()
     .filter(|&(is, _)| is)
@@ -268,6 +277,50 @@ pub(super) unsafe extern "C" fn plugframe_parameter_label(
         // SAFETY: the caller passes `capacity` writable bytes.
         unsafe { write(&text, buffer, capacity) }
     })
+}
+
+/// Writes the numeric ids of the parameters that change as the one at `index` does into `ids`, as many as `capacity`
+/// holds, in the plugin's order; how many there are.
+///
+/// # Safety
+///
+/// `plugin` is a live instance from `plugframe_new`; `ids` holds `capacity` writable numbers, or `capacity` is 0.
+#[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
+pub(super) unsafe extern "C" fn plugframe_parameter_dependents(
+    plugin: *const PfPlugin,
+    index: u32,
+    ids: *mut u32,
+    capacity: u32,
+) -> u32 {
+    panics::caught(0, || {
+        // SAFETY: the caller passes a live instance.
+        let parameters = unsafe { glued(plugin) }.parameters();
+        let dependents = plugin_parameter(parameters, index).map_or(&[][..], Parameter::dependents);
+        // SAFETY: the caller passes `capacity` writable numbers.
+        unsafe { write_ids(parameters, dependents, ids, capacity) }
+    })
+}
+
+/// Writes the numeric ids of the parameters named `named` into `ids`, as many as `capacity` holds; how many are named.
+/// The plugin's build checked that each names a parameter.
+///
+/// # Safety
+///
+/// `ids` holds `capacity` writable numbers, or `capacity` is 0.
+unsafe fn write_ids(parameters: &Parameters, named: &[&str], ids: *mut u32, capacity: u32) -> u32 {
+    let numeric = named
+        .iter()
+        .filter_map(|id| parameters.info(parameters.index_of_id(id)?))
+        .map(Parameter::numeric_id);
+    let mut count = 0;
+    for id in numeric {
+        if count < capacity {
+            // SAFETY: `count` is below `capacity`, as many as the caller says `ids` holds.
+            unsafe { ids.add(count as usize).write(id) };
+        }
+        count += 1;
+    }
+    count
 }
 
 /// The number of the group the parameter at `index` is in, from 1 in the order of the first parameter of each group; 0

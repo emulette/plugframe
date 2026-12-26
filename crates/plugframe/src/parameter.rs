@@ -451,6 +451,8 @@ pub struct Parameter {
     pub(crate) own_text: Option<OwnText>,
     pub(crate) modulatable: bool,
     pub(crate) in_presets: bool,
+    pub(crate) for_experts: bool,
+    pub(crate) dependents: Option<&'static [&'static str]>,
     pub(crate) read_only: bool,
     pub(crate) hidden: bool,
     pub(crate) wrapping: bool,
@@ -511,6 +513,8 @@ impl Parameter {
             own_text: None,
             modulatable: false,
             in_presets: true,
+            for_experts: false,
+            dependents: None,
             read_only: false,
             hidden: false,
             wrapping: false,
@@ -559,6 +563,28 @@ impl Parameter {
         Self {
             hidden: true,
             automation: self.automation.without_host(),
+            ..self
+        }
+    }
+
+    /// Set apart for expert users: AU hosts that show a simpler view leave it out there
+    /// (`kAudioUnitParameterFlag_ExpertMode`). The other formats have nothing like it.
+    pub const fn for_experts(self) -> Self {
+        Self {
+            for_experts: true,
+            ..self
+        }
+    }
+
+    /// The other parameters, by their ids, that change as this one does, as those a macro moves: AU hosts read them
+    /// again when it changes. The plugin still changes them itself, as with [`ParameterEdits`](crate::ParameterEdits).
+    /// The other formats have nothing like it.
+    ///
+    /// The build fails for an empty list, an id of no parameter, one listed twice, the parameter's own, and that of a
+    /// hidden parameter, which hosts are not told of.
+    pub const fn with_dependents(self, ids: &'static [&'static str]) -> Self {
+        Self {
+            dependents: Some(ids),
             ..self
         }
     }
@@ -775,6 +801,19 @@ impl Parameter {
     /// Whether presets hold it: a project's state holds every parameter but a read-only one.
     pub const fn in_presets(&self) -> bool {
         self.in_presets
+    }
+
+    /// Whether it is set apart for expert users (`for_experts`).
+    pub const fn is_for_experts(&self) -> bool {
+        self.for_experts
+    }
+
+    /// The ids of the parameters that change as it does (`with_dependents`); empty for none.
+    pub const fn dependents(&self) -> &'static [&'static str] {
+        match self.dependents {
+            Some(ids) => ids,
+            None => &[],
+        }
     }
 
     /// The group hosts list it in, as `EQ`; empty for none, at the top level.

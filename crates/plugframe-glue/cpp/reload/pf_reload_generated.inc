@@ -27,6 +27,7 @@ struct PfImage {
 	uint32_t (*plugframe_parameter_count)(const PfPlugin* plugin);
 	PfParameterInfo (*plugframe_parameter_info)(const PfPlugin* plugin, uint32_t index);
 	bool (*plugframe_parameter_label)(const PfPlugin* plugin, uint32_t index, uint32_t kind, char* buffer, size_t capacity);
+	uint32_t (*plugframe_parameter_dependents)(const PfPlugin* plugin, uint32_t index, uint32_t* ids, uint32_t capacity);
 	uint32_t (*plugframe_parameter_group)(const PfPlugin* plugin, uint32_t index);
 	bool (*plugframe_group_name)(const PfPlugin* plugin, uint32_t group, char* buffer, size_t capacity);
 	uint32_t (*plugframe_aax_pages)(const PfPlugin* plugin, uint32_t size, uint32_t* slots, uint32_t capacity);
@@ -144,6 +145,7 @@ static void PF_ResolveImage(PfImage& image)
 	image.plugframe_parameter_count = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin)>(PF_Symbol(image.library, "plugframe_parameter_count"));
 	image.plugframe_parameter_info = reinterpret_cast<PfParameterInfo (*)(const PfPlugin* plugin, uint32_t index)>(PF_Symbol(image.library, "plugframe_parameter_info"));
 	image.plugframe_parameter_label = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t index, uint32_t kind, char* buffer, size_t capacity)>(PF_Symbol(image.library, "plugframe_parameter_label"));
+	image.plugframe_parameter_dependents = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, uint32_t index, uint32_t* ids, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_parameter_dependents"));
 	image.plugframe_parameter_group = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, uint32_t index)>(PF_Symbol(image.library, "plugframe_parameter_group"));
 	image.plugframe_group_name = reinterpret_cast<bool (*)(const PfPlugin* plugin, uint32_t group, char* buffer, size_t capacity)>(PF_Symbol(image.library, "plugframe_group_name"));
 	image.plugframe_aax_pages = reinterpret_cast<uint32_t (*)(const PfPlugin* plugin, uint32_t size, uint32_t* slots, uint32_t capacity)>(PF_Symbol(image.library, "plugframe_aax_pages"));
@@ -284,6 +286,8 @@ static const char* PF_MissingSymbol(const PfImage& image)
 		return "plugframe_parameter_info";
 	if (!image.plugframe_parameter_label)
 		return "plugframe_parameter_label";
+	if (!image.plugframe_parameter_dependents)
+		return "plugframe_parameter_dependents";
 	if (!image.plugframe_parameter_group)
 		return "plugframe_parameter_group";
 	if (!image.plugframe_group_name)
@@ -603,6 +607,12 @@ bool plugframe_parameter_label(const PfPlugin* plugin, uint32_t index, uint32_t 
 {
 	const PF_Guard guard(plugin);
 	return guard.image->plugframe_parameter_label(guard.inner, index, kind, buffer, capacity);
+}
+
+uint32_t plugframe_parameter_dependents(const PfPlugin* plugin, uint32_t index, uint32_t* ids, uint32_t capacity)
+{
+	const PF_Guard guard(plugin);
+	return guard.image->plugframe_parameter_dependents(guard.inner, index, ids, capacity);
 }
 
 uint32_t plugframe_parameter_group(const PfPlugin* plugin, uint32_t index)

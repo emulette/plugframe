@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use plugframe::{Layout, Param, Plugin};
 use plugframe_probe::{
-    ECHO, FREQUENCY, GAIN, LOOKAHEAD, LOOKAHEAD_SAMPLES, LOW_LATENCY, PHASE, Probe, SEEN_MARK,
-    SeenRecord, THRESHOLD, echo_samples, seen_in,
+    ECHO, FINE, FINE_STEPS, FREQUENCY, GAIN, LOOKAHEAD, LOOKAHEAD_SAMPLES, LOW_LATENCY, MACRO,
+    OFFLINE_FAIL, PHASE, Probe, SEEN_MARK, SeenRecord, THRESHOLD, echo_samples, seen_in,
 };
 use plugframe_test_host::Bundle;
 use plugframe_test_host::audiotoolbox::{
@@ -66,11 +66,17 @@ const PARAMETER_CLUMP_NAME: u32 = 35;
 /// `kAudioUnitParameterName_Full`.
 const FULL_NAME: i32 = -1;
 const INVALID_PARAMETER: OsStatus = -10878;
+const INVALID_PROPERTY: OsStatus = -10879;
+const DEPENDENT_PARAMETERS: u32 = 45;
 /// `kAudioUnitParameterUnit_Decibels` and `kAudioUnitParameterUnit_CustomUnit`.
 const DECIBELS: u32 = 13;
 const CUSTOM_UNIT: u32 = 26;
 /// `kAudioUnitParameterFlag_*`.
+const OMIT_FROM_PRESETS: u32 = 1 << 13;
 const VALUES_HAVE_STRINGS: u32 = 1 << 21;
+const HIGH_RESOLUTION: u32 = 1 << 23;
+const EXPERT_MODE: u32 = 1 << 26;
+const GLOBAL_META: u32 = 1 << 28;
 
 /// An `AudioUnitParameterInfo`.
 #[repr(C)]
@@ -648,6 +654,26 @@ unsafe extern "C" fn feed(
     0
 }
 
+/// Has the host feed the input element `element` of `unit` `level`, which outlives the unit's renders.
+fn feed_with(unit: &Unit, element: u32, level: &Cell<f32>) {
+    let callback = RenderCallback {
+        call: feed,
+        context: std::ptr::from_ref(level).cast_mut().cast(),
+    };
+    // SAFETY: the unit is alive, the callback is of the size given, and the level outlives the unit's renders.
+    let status = unsafe {
+        AudioUnitSetProperty(
+            unit.raw(),
+            SET_RENDER_CALLBACK,
+            INPUT_SCOPE,
+            element,
+            (&raw const callback).cast(),
+            size_of::<RenderCallback>() as u32,
+        )
+    };
+    assert_eq!(status, 0, "the AU takes the callback");
+}
+
 /// What the probe saw, as the class info of `unit` keeps it.
 fn seen(unit: &Unit) -> SeenRecord {
     let info = class_info(unit, CLASS_INFO)
@@ -681,22 +707,7 @@ fn logic_s_input_fed_as_the_key_is_no_key(component: Component) {
         let unit = Unit::new(component);
         identify(&unit, host);
         for (element, level) in (0..).zip(&levels) {
-            let callback = RenderCallback {
-                call: feed,
-                context: std::ptr::from_ref(level).cast_mut().cast(),
-            };
-            // SAFETY: the unit is alive, the callback is of the size given, and the level outlives the unit's renders.
-            let status = unsafe {
-                AudioUnitSetProperty(
-                    unit.raw(),
-                    SET_RENDER_CALLBACK,
-                    INPUT_SCOPE,
-                    element,
-                    (&raw const callback).cast(),
-                    size_of::<RenderCallback>() as u32,
-                )
-            };
-            assert_eq!(status, 0, "the AU takes the callback");
+            feed_with(&unit, element, level);
         }
         for (block, &(input, key, has_key)) in blocks.iter().enumerate() {
             levels[0].set(input);
@@ -830,6 +841,50 @@ fn a_name_asked_for_in_few_characters_is_the_short_one_or_cut(component: Compone
         assert_eq!(name(whole).as_deref(), Ok("Timing"), "{whole}");
     }
     assert_eq!(name(3).as_deref(), Ok("Tim"));
+}
+
+fn the_flags_say_what_a_parameter_is(component: Component) {
+    let unit = Unit::new(component);
+    let named = |flags: u32| {
+        [OMIT_FROM_PRESETS, HIGH_RESOLUTION, EXPERT_MODE, GLOBAL_META].map(|flag| flags & flag != 0)
+    };
+    let of = |index| named(parameter_info(&unit, index).flags);
+    assert_eq!(of(GAIN.index()), [false, true, false, false]);
+    assert_eq!(of(FINE.index()), [false; 4]);
+    assert_eq!(of(LOW_LATENCY.index()), [true, false, false, false]);
+    assert_eq!(of(OFFLINE_FAIL.index()), [false, false, true, false]);
+    assert_eq!(of(MACRO.index()), [false, true, false, true]);
+}
+
+fn a_macro_s_dependents_are_listed_and_move_with_it(component: Component) {
+    let silence = Cell::new(0.0);
+    let unit = Unit::new(component);
+    feed_with(&unit, 0, &silence);
+    let id = |index: usize| Probe::PARAMETERS[index].numeric_id();
+    let (macro_, fine) = (id(MACRO.index()), id(FINE.index()));
+    assert_eq!(
+        get(&unit, DEPENDENT_PARAMETERS, macro_, [u32::MAX; 2]),
+        Ok([GLOBAL_SCOPE, fine])
+    );
+    assert_eq!(
+        get(&unit, DEPENDENT_PARAMETERS, fine, [u32::MAX; 2]),
+        Err(INVALID_PROPERTY)
+    );
+
+    assert_eq!(unit.render(), 0, "the AU renders");
+    // SAFETY: the unit is alive.
+    let status = unsafe { AudioUnitSetParameter(unit.raw(), macro_, GLOBAL_SCOPE, 0, 50.0, 0) };
+    assert_eq!(status, 0, "the AU takes the parameter");
+    assert_eq!(unit.render(), 0, "the AU renders");
+    let moved = run_main_until(|| {
+        let mut value = 0.0;
+        // SAFETY: the unit is alive, and the value is a local.
+        let status =
+            unsafe { AudioUnitGetParameter(unit.raw(), fine, GLOBAL_SCOPE, 0, &raw mut value) };
+        assert_eq!(status, 0, "the AU gives the parameter");
+        (value != 0.0).then_some(value)
+    });
+    assert_eq!(moved, Some(FINE_STEPS as f32 / 2.0));
 }
 
 /// The sample rate an AU starts at.
@@ -1122,6 +1177,14 @@ fn a_unit_disposed_of_on_another_thread_drops_its_plugin_on_the_main_thread(comp
 }
 
 const TESTS: &[Test] = &[
+    (
+        "the_flags_say_what_a_parameter_is",
+        the_flags_say_what_a_parameter_is,
+    ),
+    (
+        "a_macro_s_dependents_are_listed_and_move_with_it",
+        a_macro_s_dependents_are_listed_and_move_with_it,
+    ),
     (
         "a_name_asked_for_in_few_characters_is_the_short_one_or_cut",
         a_name_asked_for_in_few_characters_is_the_short_one_or_cut,

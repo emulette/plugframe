@@ -57,7 +57,8 @@ Releases before 1.0 change the API, so check the changelog before relying on rem
   its editor's, presets' and states' as any other: its edit reaches the host as a changed state. `with_interval` rounds a
   continuous range's values, which stay continuous to hosts. A `reversed` one's normalized 0 is its most value: code
   that maps normalized values itself, as a drawn knob, takes `Parameter::plain` and `normalized`. `with_ring` is for
-  the lights around a control surface's knob, in AAX alone.
+  the lights around a control surface's knob, in AAX alone. AU hosts alone hear that one is `for_experts`, and which
+  others a macro moves, `with_dependents`; the plugin moves them itself, with `ParameterEdits`.
 
 ## Model
 

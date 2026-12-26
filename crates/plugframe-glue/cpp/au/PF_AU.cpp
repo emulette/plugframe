@@ -705,6 +705,14 @@ public:
 			outParameterInfo.flags |= kAudioUnitParameterFlag_ValuesHaveStrings;
 		if (!info.automatable && !readOnly)
 			outParameterInfo.flags |= kAudioUnitParameterFlag_NonRealTime;
+		if (!info.in_presets)
+			outParameterInfo.flags |= kAudioUnitParameterFlag_OmitFromPresets;
+		if (info.steps == 0)
+			outParameterInfo.flags |= kAudioUnitParameterFlag_IsHighResolution;
+		if (info.flags & PF_PARAMETER_FOR_EXPERTS)
+			outParameterInfo.flags |= kAudioUnitParameterFlag_ExpertMode;
+		if (info.flags & PF_PARAMETER_HAS_DEPENDENTS)
+			outParameterInfo.flags |= kAudioUnitParameterFlag_IsGlobalMeta;
 		if (info.logarithmic)
 			outParameterInfo.flags |= kAudioUnitParameterFlag_DisplayLogarithmic;
 		if (info.choices > 0)
@@ -879,6 +887,17 @@ public:
 					outDataSize = sizeof(AudioUnitParameterIDName);
 					outWritable = false;
 					return noErr;
+				// The element is the id of the parameter the others depend on.
+				case kAudioUnitProperty_DependentParameters:
+				{
+					const int index = IndexOf(inScope, inElement);
+					const uint32_t count = index < 0 ? 0 : Dependents(index, nullptr, 0);
+					if (count == 0)
+						return kAudioUnitErr_InvalidProperty;
+					outDataSize = count * static_cast<UInt32>(sizeof(AUDependentParameter));
+					outWritable = false;
+					return noErr;
+				}
 				case kAudioUnitProperty_ParameterStringFromValue:
 					outDataSize = sizeof(AudioUnitParameterStringFromValue);
 					outWritable = false;
@@ -1018,6 +1037,19 @@ public:
 					}
 					asked.outName = name;
 					std::memcpy(outData, &asked, sizeof(asked));
+					return noErr;
+				}
+				// The SDK gives outData the size GetPropertyInfo said.
+				case kAudioUnitProperty_DependentParameters:
+				{
+					const int index = IndexOf(inScope, inElement);
+					std::vector<uint32_t> ids(index < 0 ? 0 : Dependents(index, nullptr, 0));
+					if (ids.empty())
+						return kAudioUnitErr_InvalidProperty;
+					Dependents(index, ids.data(), static_cast<uint32_t>(ids.size()));
+					auto* const dependents = static_cast<AUDependentParameter*>(outData);
+					for (size_t at = 0; at < ids.size(); ++at)
+						dependents[at] = {kAudioUnitScope_Global, ids[at]};
 					return noErr;
 				}
 				case kAudioUnitProperty_ParameterStringFromValue:
@@ -2133,6 +2165,13 @@ private:
 		}
 		dispatch_async_f(dispatch_get_main_queue(), plugin,
 		                 [](void* context) { plugframe_free(static_cast<PfPlugin*>(context)); });
+	}
+
+	/// Writes the ids of the parameters that change as the one at index does into ids, as many as capacity holds; how many
+	/// there are.
+	uint32_t Dependents(int index, uint32_t* ids, uint32_t capacity) const
+	{
+		return plugframe_parameter_dependents(mPlugin, static_cast<uint32_t>(index), ids, capacity);
 	}
 
 	/// The index of the host's parameter with id, in the global scope; -1 for none, as for a hidden one.

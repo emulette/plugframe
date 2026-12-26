@@ -30,6 +30,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - CLAP: a plugin with audio ports lists its layouts, or its pairs of them, by name ("5.1", "Mono to Stereo") for hosts that let the user choose one, through `clap.audio-ports-config` and `clap.audio-ports-config-info/1`.
 - AU: `[package.metadata.plugframe.au] kind` builds a unit of another kind than the plugin's, `effect` for a `midi-controlled-effect`, which then gets no MIDI, as for a plugin that took none in an earlier version and whose sessions find it as an effect, and `generator` for an `instrument` that takes no notes and MIDI, as a tone or noise source.
 - AU: a host maps MIDI messages to the parameters of a plugin that takes notes and MIDI, or has the unit learn the next one, through Apple's parameter MIDI mapping properties (`kAudioUnitProperty_AllParameterMIDIMappings` and those beside it): a message moves its parameter at its frame, as automation does, still reaches the plugin, and a project keeps the mappings.
+- AU: `Parameter::for_experts` sets a parameter apart for expert users, which hosts that show a simpler view leave out there.
+- AU: `Parameter::with_dependents` names the parameters that change as another does, as those a macro moves, which hosts then read again when it changes.
 
 ### Changed
 
@@ -55,6 +57,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - AAX: an effect that takes notes and MIDI runs in multi-mono where its manifest says `multi-mono = true`, where the key did nothing for it: take the key out to stay out of multi-mono.
 - AU: a parameter in `Hz`, `dB`, `ms`, `s` or `%` has Apple's own unit where a host may write its values itself without losing any of the text (`Parameter::with_unit`), so that a host shows and reads it as its own, where every unit was a custom one.
 - AU: a host that asks for a parameter's name in few characters gets its short name (`Parameter::with_short_name`), and a group's name is cut to as many, where it got no name of the parameter and the group's whole.
+- AU: hosts hear that a parameter excluded from presets is left out of them, and that a continuous one takes values finer than a controller's steps.
 
 ### Fixed
 

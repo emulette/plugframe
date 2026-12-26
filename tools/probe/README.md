@@ -17,26 +17,27 @@ that changes nothing of the sound, whose text reads Drive Kind, "+6.0 dB" of gai
 follows it, Reduction for reduction, which the processor tells the host of; a read-only Peak and Gain Reduction, in
 which the processor shows the output's peak and how far the gain lowers it; a Phase that changes nothing of the sound,
 whose 360° lies next to 0°; a Snap and a Depth that change nothing of it either, one on every 1.5 dB, the other with a
-control that runs from its most to its least; a hidden Mark, which the editor alone sets; an Echo that repeats the
-output 50 ms later at half its level, which is its tail; a Measure that stands for a measurement the processor makes,
-adding 32 samples to the latency and telling the host so from the audio thread; an Offline Wait that has each
-processor's first offline block wait 3 seconds before it is processed, as a plugin waiting for its worker would; an
-Offline Fail that has the processor say it could not process each offline block; each parameter in a group of its own
-but the checks, Move Gain, Measure, Fine Steps, Threshold, Drive Kind, Drive, Offline Wait and Offline Fail, which share
-one, Snap and Depth, which are in Range within it, and Lookahead and Low Latency, which share Timing; factory presets,
-one AudioSuite plugin that both processes the clips and notes each clip's peak, an editor with zoom, resize limits and
-presets, and a panel of what the instance last saw: the track the host told, the kind of the last state taken back, the
-sample rate, the latency, whether the host processes it as an offline edit, the bypass, how many blocks started over,
-the layout and the speaker each channel feeds, the key, the transport, the musical position, the time signature, the
-loop, the timecode and the rest a host may say of its timeline, a line each, the panel scrolling where it has no room
-for them. A project keeps the editor's zoom, which it opens at; the process mode, the offline edit, the transport, its
-steady position, the blocks that started over, the track and the last state's kind unless a project's, which the bundle
-tests read; and the Name field's text, a setting, which the plugin tells the host of as it changes; the editor shows the
-size that fits the screen and asks for no more, and whether the host last refused its size or the user dragged it; its
-Name field takes typing, an input method's included, and logs its text as it changes; its About button opens a window
-beside the host's, its Website button plugframe's web page in the browser, its Play and Stop buttons ask the host to
-play and stop, its Panel button a panel over the editor that takes Esc and leaves the host the other keys, and its Menu
-button a menu of its own in popups outside the editor, with a submenu.
+control that runs from its most to its least; a Macro that moves Fine Steps along with it; a hidden Mark, which the
+editor alone sets; an Echo that repeats the output 50 ms later at half its level, which is its tail; a Measure that
+stands for a measurement the processor makes, adding 32 samples to the latency and telling the host so from the audio
+thread; an Offline Wait that has each processor's first offline block wait 3 seconds before it is processed, as a plugin
+waiting for its worker would; an Offline Fail that has the processor say it could not process each offline block; each
+parameter in a group of its own but the checks, Move Gain, Measure, Fine Steps, Threshold, Drive Kind, Drive, Offline
+Wait, Offline Fail and Macro, which share one, Snap and Depth, which are in Range within it, and Lookahead and Low
+Latency, which share Timing; factory presets, one AudioSuite plugin that both processes the clips and notes each clip's
+peak, an editor with zoom, resize limits and presets, and a panel of what the instance last saw: the track the host
+told, the kind of the last state taken back, the sample rate, the latency, whether the host processes it as an offline
+edit, the bypass, how many blocks started over, the layout and the speaker each channel feeds, the key, the transport,
+the musical position, the time signature, the loop, the timecode and the rest a host may say of its timeline, a line
+each, the panel scrolling where it has no room for them. A project keeps the editor's zoom, which it opens at; the
+process mode, the offline edit, the transport, its steady position, the blocks that started over, the track and the last
+state's kind unless a project's, which the bundle tests read; and the Name field's text, a setting, which the plugin
+tells the host of as it changes; the editor shows the size that fits the screen and asks for no more, and whether the
+host last refused its size or the user dragged it; its Name field takes typing, an input method's included, and logs its
+text as it changes; its About button opens a window beside the host's, its Website button plugframe's web page in the
+browser, its Play and Stop buttons ask the host to play and stop, its Panel button a panel over the editor that takes
+Esc and leaves the host the other keys, and its Menu button a menu of its own in popups outside the editor, with a
+submenu.
 
 ## Building
 
@@ -288,6 +289,7 @@ Logic Pro (AU):
 - Value text: the generic view shows the gain as "-6.0 dB" and the frequency in Hz, the unit once.
 - Units: the gain and the lookahead read the same number and unit in the plug-in's Controls view and in the editor, and
   the gain, which is automatable, in the automation lane too.
+- Macro: moving Macro in the Controls view moves Fine Steps there too, from 0 at 0% to 4096 at 100%.
 - No editor: the window of the instrument and MIDI probes, which have none, shows Logic's own controls.
 - Tail: with Echo on, the sound a bounce renders (Bounce in Place, Include Audio Tail) ends 50 ms later.
 - Latency change: change the lookahead during playback; the log shows the processing set up with the new latency at

@@ -25,8 +25,8 @@ const DECIMAL_ROUNDING: f64 = 1e-6;
 /// ending at 1, or a slotted choice without labels or with more labels than slots; or if a parameter's id is longer
 /// than 65,535 bytes, its function does not fit it, two parameters have one function, a read-only one can be automated
 /// or modulated, a group's path has an empty step, an interval cannot space its range's values or misses its default,
-/// or a toggle or a choice is reversed. Evaluated as a constant, it stops the plugin's build. `ids` are
-/// `Hashes::ids(list)`.
+/// a toggle or a choice is reversed, or its dependents are not other parameters hosts know, each once. Evaluated as a
+/// constant, it stops the plugin's build. `ids` are `Hashes::ids(list)`.
 pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
     let shared = if list.len() <= hashes::CAPACITY {
         first_shared(ids)
@@ -130,8 +130,46 @@ pub(crate) const fn check(list: &[Parameter], ids: &Hashes) {
                 "a reversed parameter is a toggle or a choice, whose values have no direction: leave reversed off it, or list the choices the other way around"
             );
         }
+        if let Some(dependents) = list[index].dependents {
+            check_dependents(list, ids, index, dependents);
+        }
         index += 1;
     }
+}
+
+/// Panics if `dependents`, of the parameter at `index` of `list`, are none, or name no parameter, a hidden one, the one at
+/// `index` or one twice. `ids` are `Hashes::ids(list)`.
+const fn check_dependents(list: &[Parameter], ids: &Hashes, index: usize, dependents: &[&str]) {
+    if dependents.is_empty() {
+        panic!(
+            "a parameter's list of dependents is empty: name those that change as it does, or leave with_dependents off it"
+        );
+    }
+    let mut at = 0;
+    while at < dependents.len() {
+        match index_in(list, ids, dependents[at]) {
+            Some(found) if found != index && !list[found].hidden => {}
+            _ => panic!(
+                "a parameter's dependent is none of the plugin's other parameters that hosts know: name them by their ids, not the parameter itself, the host bypass or a hidden one"
+            ),
+        }
+        if is_listed(dependents, at) {
+            panic!("a parameter lists a dependent twice: name each once");
+        }
+        at += 1;
+    }
+}
+
+/// Whether the id at `at` of `ids` is in the list before it too.
+const fn is_listed(ids: &[&str], at: usize) -> bool {
+    let mut other = 0;
+    while other < at {
+        if same(ids[other], ids[at]) {
+            return true;
+        }
+        other += 1;
+    }
+    false
 }
 
 /// The index of the parameter of `list` whose id is `id`, found by its hash among `ids`, `Hashes::ids(list)`, or each
@@ -753,6 +791,31 @@ mod tests {
             LOW_LATENCY.hidden(),
         ] {
             assert!(refused(parameter), "{parameter:?}");
+        }
+    }
+
+    #[test]
+    fn dependents_that_are_not_other_parameters_hosts_know_fail_the_check() {
+        let of = |ids| {
+            [
+                toggle("macro").with_dependents(ids),
+                toggle("one"),
+                toggle("two"),
+                toggle("own").hidden(),
+            ]
+        };
+        checked(&of(&["two", "one"]));
+        for ids in [
+            &[][..],
+            &["three"],
+            &["macro"],
+            &["own"],
+            &["one", "two", "one"],
+        ] {
+            assert!(
+                std::panic::catch_unwind(|| checked(&of(ids))).is_err(),
+                "{ids:?}"
+            );
         }
     }
 
