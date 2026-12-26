@@ -93,10 +93,11 @@ What the formats and hosts leave out:
 - Transport and track: no format tells a plugin whether its track is armed to record or monitors its input (AAX tells of
   the transport's own record button alone), or that the host plays at half speed. VST3 and Audio Unit do not tell that
   the host scrubs. AAX tells the track's name and which instances are one multi-mono insert's, but no identifier, place
-  or slot (`Track`); only VST3 tells those, and an AU host tells the name alone. Each format tells the host (`Host`) in
-  its own form, and an AU host may not tell it at all. Only Pro Tools tells the host's language, from 2024.3 on, and the
-  session's file (`Plugin::set_project`), and only CLAP hosts with the draft extensions `octave-number` and
-  `project-location` tell which octave they write middle C with and where in the project the instance is.
+  or slot (`Track`); only VST3 tells those, and an AU host tells the name alone, and the instance's own where it gives
+  it one. Each format tells the host (`Host`) in its own form, and an AU host may not tell it at all. Only Pro Tools
+  tells the host's language, from 2024.3 on, and the session's file (`Plugin::set_project`), and only CLAP hosts with
+  the draft extensions `octave-number` and `project-location` tell which octave they write middle C with and where in
+  the project the instance is.
 - Keys: a host may keep a key before a plugin's editor has it, as REAPER on macOS keeps Esc and the space bar from a
   CLAP or AU editor; [`Frame::take_keys`](https://docs.rs/plugframe-ui/0.3.9/plugframe_ui/struct.Frame.html#method.take_keys)
   says what the user can set.
@@ -262,7 +263,7 @@ The Audio Unit and AAX codes go in `[package.metadata.plugframe.au]` and `[packa
   play button of the editor's asks the host to play and stop, in Pro Tools and the VST3 and CLAP hosts that take it.
 - **The track.** The plugin hears of the track the host has it on: its name, its colour where the host gives it, and in
   CLAP whether it is a return track, a bus or the master. In Pro Tools the instances of a multi-mono insert, one for each
-  channel, learn that they belong together.
+  channel, learn that they belong together. An AU host may give an instance a name of its own.
 - **Presets and state.** Factory presets reach hosts the way each format lists them: VST3's program list, CLAP's preset
   discovery and AU's factory presets. Where they show differs from host to host, and some hosts show none. A preset may
   say who made it and for which instrument, style and character it is, which VST3 and CLAP hosts find it by. `cargo

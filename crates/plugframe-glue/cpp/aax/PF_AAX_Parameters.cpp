@@ -597,7 +597,7 @@ AAX_Result PF_AAX_Parameters::EffectInit()
 	// The track's name comes later, by a notification, which not every host sends: the group, which stays the
 	// instance's for its life, is told without it.
 	if (const uint64_t group = InstanceGroup(*Controller()); group != 0)
-		plugframe_set_track(mPlugin, nullptr, group, true);
+		plugframe_set_track(mPlugin, nullptr, nullptr, group, true);
 	// The analysis AudioSuite plugin hands the clips it analyses to the plugin, and processes those it renders, through
 	// the host processor, which sets the processing up for each clip.
 	// The plugin's edits outside its editor reach the parameters just added, as the editor's do; it gets their context
@@ -825,7 +825,7 @@ AAX_Result PF_AAX_Parameters::NotificationReceived(AAX_CTypeID inNotificationTyp
 	// Pro Tools 11.2 and later tell the track's name, before the chunk as they open a session or duplicate the track:
 	// told at once, it reaches the plugin before its restore.
 	if (inNotificationType == AAX_eNotificationEvent_TrackNameChanged && inNotificationData)
-		plugframe_set_track(mPlugin, static_cast<const AAX_IString*>(inNotificationData)->Get(),
+		plugframe_set_track(mPlugin, static_cast<const AAX_IString*>(inNotificationData)->Get(), nullptr,
 		                    InstanceGroup(*Controller()), OnTimerThread());
 	// Pro Tools 2024.3 and later tell the language, which may come before EffectInit gives the name or after it.
 	if (inNotificationType == AAX_eNotificationEvent_HostLocale && inNotificationData)

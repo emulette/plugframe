@@ -287,6 +287,7 @@ impl SeenRecord {
                     3 => TrackKind::Master,
                     _ => TrackKind::Plain,
                 };
+                track.instance_name = reader.text()?;
                 Some(track)
             }
         };
@@ -636,15 +637,15 @@ impl Seen {
     /// What a project's state keeps of it, on the main thread: the process mode's byte, whether the transport played
     /// (1) or not (0), the last block's position (`i64::MIN` for none), how many blocks started over, then 0 for no
     /// track, or 1 and the track's name (its length, all lengths two bytes, `u16::MAX` for none, at most
-    /// `TEXT_BYTES_MAX` bytes kept), 0 for no colour or 1 and its four bytes, and its kind, as `track_kind_byte` gives
-    /// it, then whether the processor was made for an offline edit (1) or not (0), then 0 for no host, or 1 and the
-    /// host's name, version and language, as the track's name, and 0 for no octave of middle C or 1 and the octave, a
-    /// signed byte, then the key's channels (0 for none), four bytes, then the last
-    /// block's steady position (`i64::MIN` for none), then the main and the key layout the processor was made with, a
-    /// byte each, as `stored` gives them, then how many calls on the main thread came, four bytes, then the project's
-    /// path and the instance's location in it (`location_text`), as the track's name, then whether an editor was open at
-    /// the last block (1) or not (0), then, once a state other than a project's was taken back, its kind, as `kind_byte`
-    /// gives it: a project's is left out, so that a project taken back saves the bytes it was. Numbers are little-endian.
+    /// `TEXT_BYTES_MAX` bytes kept), 0 for no colour or 1 and its four bytes, its kind, as `track_kind_byte` gives it,
+    /// and the instance's name, then whether the processor was made for an offline edit (1) or not (0), then 0 for no
+    /// host, or 1 and the host's name, version and language, as the track's name, and 0 for no octave of middle C or 1
+    /// and the octave, a signed byte, then the key's channels (0 for none), four bytes, then the last block's steady
+    /// position (`i64::MIN` for none), then the main and the key layout the processor was made with, a byte each, as
+    /// `stored` gives them, then how many calls on the main thread came, four bytes, then the project's path and the
+    /// instance's location in it (`location_text`), as the track's name, then whether an editor was open at the last
+    /// block (1) or not (0), then, once a state other than a project's was taken back, its kind, as `kind_byte` gives
+    /// it: a project's is left out, so that a project taken back saves the bytes it was. Numbers are little-endian.
     pub fn record(&self) -> Vec<u8> {
         let mut bytes = vec![
             self.mode.load(Ordering::Relaxed),
@@ -665,6 +666,7 @@ impl Seen {
                     }
                 }
                 bytes.push(track_kind_byte(track.kind));
+                write_text(&mut bytes, track.instance_name.as_deref());
             }
         }
         bytes.push(u8::from(self.offline_edit.load(Ordering::Relaxed)));

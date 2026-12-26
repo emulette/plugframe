@@ -1288,12 +1288,16 @@ public:
 
 	void PropertyChanged(AudioUnitPropertyID inID, AudioUnitScope inScope, AudioUnitElement inElement) override
 	{
-		// The SDK keeps the context name the host sets, the track's, and tells only the property's listeners of it. A
-		// host may set it off the main thread, where the plugin is not told: the timer tells it.
-		if (inID == kAudioUnitProperty_ContextName && inScope == kAudioUnitScope_Global)
+		// The SDK keeps the context name the host sets, the track's, and the nickname, the unit's own, and tells only
+		// the properties' listeners of them. A host may set them off the main thread, where the plugin is not told: the
+		// timer tells it.
+		if ((inID == kAudioUnitProperty_ContextName || inID == kAudioUnitProperty_NickName) &&
+		    inScope == kAudioUnitScope_Global)
 		{
-			CFStringRef const name = this->GetContextName();
-			plugframe_set_track(mPlugin, name ? Utf8(name).c_str() : nullptr, 0, pthread_main_np() != 0);
+			CFStringRef const track = this->GetContextName();
+			CFStringRef const own = this->GetNickName();
+			plugframe_set_track(mPlugin, track ? Utf8(track).c_str() : nullptr, own ? Utf8(own).c_str() : nullptr, 0,
+			                    pthread_main_np() != 0);
 		}
 		Base::PropertyChanged(inID, inScope, inElement);
 	}

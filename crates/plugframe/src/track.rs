@@ -26,6 +26,9 @@ pub struct Track {
     /// instance of it, and for no other instance while they live. It is not one a session keeps: Pro Tools gives
     /// another after the plugin moves or the session opens again. From AAX hosts.
     pub instance_group: Option<u64>,
+    /// The name the host gave this instance, by which the user tells several of the plugin apart, as a chain's: from AU
+    /// hosts that name their units.
+    pub instance_name: Option<String>,
 }
 
 /// Where on its track an instance is.

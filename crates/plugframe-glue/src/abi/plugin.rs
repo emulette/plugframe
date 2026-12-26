@@ -653,17 +653,20 @@ pub(super) unsafe extern "C" fn plugframe_switch_offline(
     })
 }
 
-/// Tells the plugin the track the host has the instance on: its name as UTF-8 up to its nul, null for one the host
-/// gives no name, and the group of instances the host runs as one there, 0 for none it tells of: at once on the host's
-/// main thread, as `on_main_thread` says this is, and otherwise at the next `plugframe_tell_deferred`.
+/// Tells the plugin the track the host has the instance on: its name and the instance's own as UTF-8 up to their nuls,
+/// each null for none the host gives, and the group of instances the host runs as one there, 0 for none it tells of: at
+/// once on the host's main thread, as `on_main_thread` says this is, and otherwise at the next
+/// `plugframe_tell_deferred`.
 ///
 /// # Safety
 ///
-/// `plugin` is a live instance from `plugframe_new`, and `name` null or a nul-terminated string.
+/// `plugin` is a live instance from `plugframe_new`, and `name` and `instance_name` each null or a nul-terminated
+/// string.
 #[cfg_attr(not(plugframe_bundle), unsafe(no_mangle))]
 pub(super) unsafe extern "C" fn plugframe_set_track(
     plugin: *const PfPlugin,
     name: *const c_char,
+    instance_name: *const c_char,
     instance_group: u64,
     on_main_thread: bool,
 ) {
@@ -671,6 +674,8 @@ pub(super) unsafe extern "C" fn plugframe_set_track(
         let mut track = Track::default();
         // SAFETY: the caller passes null or a nul-terminated name.
         track.name = unsafe { text_or_none(name) };
+        // SAFETY: as the name.
+        track.instance_name = unsafe { text_or_none(instance_name) };
         track.instance_group = (instance_group != 0).then_some(instance_group);
         // SAFETY: the caller passes a live instance.
         let plugin = unsafe { &*plugin };
@@ -2280,17 +2285,18 @@ pub(crate) mod tests {
         // SAFETY: the format and the name are nul-terminated strings; the instance is freed below and used only before.
         unsafe {
             let plugin = new::<Tracked>(c"test".as_ptr(), PF_KIND_EFFECT);
-            plugframe_set_track(plugin, c"Vocals".as_ptr(), 0, true);
-            plugframe_set_track(plugin, ptr::null(), u64::MAX, true);
+            let none = ptr::null();
+            plugframe_set_track(plugin, c"Vocals".as_ptr(), none, 0, true);
+            plugframe_set_track(plugin, none, c"Verb".as_ptr(), u64::MAX, true);
             // Off the main thread, the last waits for the main thread to tell it, and none that is older follows one
             // told at once.
-            plugframe_set_track(plugin, c"Drums".as_ptr(), 0, false);
-            plugframe_set_track(plugin, c"Bass".as_ptr(), 7, false);
+            plugframe_set_track(plugin, c"Drums".as_ptr(), none, 0, false);
+            plugframe_set_track(plugin, c"Bass".as_ptr(), none, 7, false);
             assert_eq!(told(), 2);
             plugframe_tell_deferred(plugin);
             assert_eq!(told(), 3);
-            plugframe_set_track(plugin, c"Keys".as_ptr(), 0, false);
-            plugframe_set_track(plugin, c"Organ".as_ptr(), 0, true);
+            plugframe_set_track(plugin, c"Keys".as_ptr(), none, 0, false);
+            plugframe_set_track(plugin, c"Organ".as_ptr(), c"Rotor".as_ptr(), 0, true);
             plugframe_tell_deferred(plugin);
             plugframe_free(plugin);
         }
@@ -2299,13 +2305,17 @@ pub(crate) mod tests {
                 .lock()
                 .expect("the test plugin panics as it is made")
                 .iter()
-                .map(|track| (track.name.as_deref(), track.instance_group))
+                .map(|track| (
+                    track.name.as_deref(),
+                    track.instance_name.as_deref(),
+                    track.instance_group
+                ))
                 .collect::<Vec<_>>(),
             [
-                (Some("Vocals"), None),
-                (None, Some(u64::MAX)),
-                (Some("Bass"), Some(7)),
-                (Some("Organ"), None)
+                (Some("Vocals"), None, None),
+                (None, Some("Verb"), Some(u64::MAX)),
+                (Some("Bass"), None, Some(7)),
+                (Some("Organ"), Some("Rotor"), None)
             ]
         );
     }

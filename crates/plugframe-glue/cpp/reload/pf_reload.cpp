@@ -146,6 +146,8 @@ struct PF_Told
 	bool hasTrack = false;
 	std::string track;
 	bool trackNull = true;
+	/// The name the host gave the instance, as the glue gave it; none for null.
+	std::optional<std::string> instanceName;
 	uint64_t instanceGroup = 0;
 	bool connected = false;
 	bool offline = false;
@@ -603,7 +605,8 @@ const char* Swap(PF_Handle* handle, PfImage* image)
 	if (said.refusesBypass)
 		image->plugframe_refuse_bypass(inner);
 	if (said.hasTrack)
-		image->plugframe_set_track(inner, said.trackNull ? nullptr : said.track.c_str(), said.instanceGroup, true);
+		image->plugframe_set_track(inner, said.trackNull ? nullptr : said.track.c_str(),
+		                           said.instanceName ? said.instanceName->c_str() : nullptr, said.instanceGroup, true);
 	if (said.connected)
 		image->plugframe_host_connected(inner);
 	const PfBytes state = old->image->plugframe_save(old->inner, false);
@@ -1059,7 +1062,8 @@ bool plugframe_switch_offline(const PfPlugin* plugin, bool offline)
 	return switched;
 }
 
-void plugframe_set_track(const PfPlugin* plugin, const char* name, uint64_t instance_group, bool on_main_thread)
+void plugframe_set_track(const PfPlugin* plugin, const char* name, const char* instance_name, uint64_t instance_group,
+                         bool on_main_thread)
 {
 	PF_Handle* const handle = HandleOf(plugin);
 	{
@@ -1067,10 +1071,11 @@ void plugframe_set_track(const PfPlugin* plugin, const char* name, uint64_t inst
 		handle->said.hasTrack = true;
 		handle->said.trackNull = !name;
 		handle->said.track = name ? name : "";
+		handle->said.instanceName = instance_name ? std::optional<std::string>(instance_name) : std::nullopt;
 		handle->said.instanceGroup = instance_group;
 	}
 	const PF_Guard guard(plugin);
-	guard.image->plugframe_set_track(guard.inner, name, instance_group, on_main_thread);
+	guard.image->plugframe_set_track(guard.inner, name, instance_name, instance_group, on_main_thread);
 }
 
 void plugframe_set_host(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread)

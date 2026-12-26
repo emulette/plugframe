@@ -76,6 +76,8 @@ const INVALID_PROPERTY: OsStatus = -10879;
 const DEPENDENT_PARAMETERS: u32 = 45;
 const PARAMETERS_FOR_OVERVIEW: u32 = 57;
 const ICON_LOCATION: u32 = 39;
+const CONTEXT_NAME: u32 = 25;
+const NICK_NAME: u32 = 54;
 /// `kAudioUnitParameterUnit_Decibels` and `kAudioUnitParameterUnit_CustomUnit`.
 const DECIBELS: u32 = 13;
 const CUSTOM_UNIT: u32 = 26;
@@ -1069,6 +1071,44 @@ fn the_icon_is_a_file_of_the_bundle_s_which_its_property_list_names(component: C
     );
 }
 
+fn the_names_of_the_track_and_of_the_unit_reach_the_plugin_together_and_go_as_the_host_takes_them_back(
+    component: Component,
+) {
+    let unit = Unit::new(component);
+    let name = |property, name: Option<&CStr>| {
+        let name = name.map_or(std::ptr::null(), cf_string);
+        assert_eq!(set(&unit, property, GLOBAL_SCOPE, 0, &[name]), 0);
+        if !name.is_null() {
+            // SAFETY: released once, after its last use; the unit holds its own.
+            unsafe { CFRelease(name) };
+        }
+        let track = seen(&unit).track.expect(SEEN);
+        (track.name, track.instance_name)
+    };
+    let names =
+        |track: Option<&str>, own: Option<&str>| (track.map(str::to_owned), own.map(str::to_owned));
+    assert_eq!(name(NICK_NAME, Some(c"Verb")), names(None, Some("Verb")));
+    assert_eq!(
+        name(CONTEXT_NAME, Some(c"Vocals")),
+        names(Some("Vocals"), Some("Verb"))
+    );
+    assert_eq!(name(NICK_NAME, None), names(Some("Vocals"), None));
+    assert_eq!(
+        name(NICK_NAME, Some(c"Hall")),
+        names(Some("Vocals"), Some("Hall"))
+    );
+    // SAFETY: the unit is alive; null data of no size removes the property's value.
+    let removed = unsafe {
+        AudioUnitSetProperty(unit.raw(), NICK_NAME, GLOBAL_SCOPE, 0, std::ptr::null(), 0)
+    };
+    assert_eq!(removed, 0);
+    let track = seen(&unit).track.expect(SEEN);
+    assert_eq!(
+        (track.name, track.instance_name),
+        names(Some("Vocals"), None)
+    );
+}
+
 /// What the unit gives as `property` of `element` of the global scope, `value` handed to it first; the status
 /// AudioToolbox returns where it gives none.
 fn get<T>(unit: &Unit, property: u32, element: u32, mut value: T) -> Result<T, OsStatus> {
@@ -1671,6 +1711,10 @@ fn a_factory_preset_s_file_is_a_class_info_of_its_values(component: Component) {
 }
 
 const TESTS: &[Test] = &[
+    (
+        "the_names_of_the_track_and_of_the_unit_reach_the_plugin_together_and_go_as_the_host_takes_them_back",
+        the_names_of_the_track_and_of_the_unit_reach_the_plugin_together_and_go_as_the_host_takes_them_back,
+    ),
     (
         "the_icon_is_a_file_of_the_bundle_s_which_its_property_list_names",
         the_icon_is_a_file_of_the_bundle_s_which_its_property_list_names,

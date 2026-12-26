@@ -74,6 +74,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - cargo-plugframe: `doctor` names the tools the commands need for a package's formats, whether each is there and how to get it, and fails where one is missing.
 - cargo-plugframe: `validate-aax` runs a program of yours, named by `--aax-validator` or `AAX_VALIDATOR`, on the AAX bundle, and fails where it does.
 - AU: `[package.metadata.plugframe.au] icon` gives a plugin's Audio Unit an icon, an .icns file, for the hosts that show one.
+- AU: `Track::instance_name` gives the name a host gives the instance, by which the user tells several of the plugin apart.
 
 ### Changed
 

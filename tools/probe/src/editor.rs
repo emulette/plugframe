@@ -521,6 +521,9 @@ fn report(shown: &Shown) -> Vec<String> {
             track.slot
         ));
     }
+    if let Some(name) = seen.track().and_then(|track| track.instance_name) {
+        lines.push(format!("Instance name: {name}"));
+    }
     if let Some(group) = seen.track().and_then(|track| track.instance_group) {
         lines.push(format!("Instance group: {group}"));
     }

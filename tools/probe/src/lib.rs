@@ -666,11 +666,12 @@ impl Plugin for Probe {
     fn set_track(&self, track: &Track) {
         self.seen.told_track(track);
         log::info!(
-            "track told: {:?}, colour {:?}, {:?}, instance group {:?}",
+            "track told: {:?}, colour {:?}, {:?}, instance group {:?}, instance name {:?}",
             track.name,
             track.color,
             track.kind,
-            track.instance_group
+            track.instance_group,
+            track.instance_name
         );
     }
 

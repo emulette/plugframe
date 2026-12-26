@@ -451,10 +451,11 @@ void plugframe_set_offline(const PfPlugin* plugin, bool offline);
 /// the host the latency. It does not for an AudioSuite instance, where the mode is already so, or before processing is
 /// set up, which then takes the mode.
 bool plugframe_switch_offline(const PfPlugin* plugin, bool offline);
-/// Tells the plugin the track the host has the instance on: its name as UTF-8, null for one the host gives no name, and
-/// the group of instances the host runs as one there, 0 for none it tells of: at once on the host's main thread, as
-/// on_main_thread says this is, and otherwise at the next plugframe_tell_deferred.
-void plugframe_set_track(const PfPlugin* plugin, const char* name, uint64_t instance_group, bool on_main_thread);
+/// Tells the plugin the track the host has the instance on: its name and the instance's own as UTF-8, each null for
+/// none the host gives, and the group of instances the host runs as one there, 0 for none it tells of: at once on the
+/// host's main thread, as on_main_thread says this is, and otherwise at the next plugframe_tell_deferred.
+void plugframe_set_track(const PfPlugin* plugin, const char* name, const char* instance_name, uint64_t instance_group,
+                         bool on_main_thread);
 /// Tells the plugin the host it runs in, its name and version as UTF-8, each null where the host does not tell it,
 /// beside the language told, when plugframe_set_track tells the track's.
 void plugframe_set_host(const PfPlugin* plugin, const char* name, const char* version, bool on_main_thread);
