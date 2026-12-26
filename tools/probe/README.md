@@ -295,6 +295,9 @@ Cubase (VST3):
 - AI Knob: with the pointer over the gain's slider in the probe's editor, a controller's AI Knob moves the gain. Over
   the buttons and the ticks, as over those of Cubase's own plug-ins, and between the controls it moves nothing. The MIDI
   Remote's `mMouseCursor.mValueUnderMouse` is the AI Knob for a script.
+- Preset file: at 150% and bypassed, load a .vstpreset from the plug-in's header saved at 100% and not bypassed, with
+  another gain; the gain is the preset's, the panel says the last state was a preset's, and the editor stays at 150% and
+  bypassed. A project opened again says a project's.
 - Older class: save a project with a build of the probe whose `CLASS_ID` is `OLD_CLASS`, without `REPLACES`, and whose
   gain has the id 7, its gain set and automated, then open it with the probe alone installed: Cubase says that the probe
   replaced it, the gain is as saved, and the automation moves it.

@@ -67,7 +67,7 @@ impl<P: Vst3Plugin> IInfoListenerTrait for Component<P> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::ffi::{CStr, c_void};
     use std::sync::Mutex;
 
@@ -80,11 +80,20 @@ mod tests {
     use super::*;
     use crate::stream::tests::Passing;
 
-    /// A host's attribute list of a channel: the texts and the integers it holds, by key.
+    /// A host's attribute list: the texts and the integers it holds, by key.
     #[derive(Default)]
-    struct Attributes {
+    pub(crate) struct Attributes {
         texts: Vec<(AttrID, &'static str)>,
         integers: Vec<(AttrID, int64)>,
+    }
+
+    impl Attributes {
+        pub(crate) fn of_texts(texts: Vec<(AttrID, &'static str)>) -> Self {
+            Self {
+                texts,
+                ..Self::default()
+            }
+        }
     }
 
     impl Class for Attributes {

@@ -1,16 +1,19 @@
-//! The host's state streams: reading and writing a whole state, and what the host keeps it for. A host that says so
-//! gives the stream attributes whose state type is `Project` for a project, and `Default` or `TrackPreset` for a
-//! preset; a stream of a host that does not say is a project's.
+//! The host's state streams: reading and writing a whole state, and what the host keeps it for.
+//!
+//! A host says so in the stream's attributes. A state type decides alone where there is one: `Project` for a project,
+//! `Default` or `TrackPreset` for a preset. Cubase gives a .vstpreset's stream none, as it loads and saves one from the
+//! plug-in's header, but the file's path, which the SDK defines as that of the preset a stream comes from: a stream with
+//! a path and no state type is a preset's. What the file is called is not looked at, neither the path's extension nor
+//! the file's name (`kFileName`, `getFileName`), as a name alone does not say what it is of. A stream that says nothing
+//! is a project's.
 
 use std::ffi::{CStr, c_void};
 
 use plugframe::StateKind;
 use vst3::ComRef;
-use vst3::Steinberg::Vst::PresetAttributes::kStateType;
+use vst3::Steinberg::Vst::PresetAttributes::{kFilePathStringType, kStateType};
 use vst3::Steinberg::Vst::StateType::{kDefault, kTrackPreset};
-use vst3::Steinberg::Vst::{
-    IAttributeListTrait, IStreamAttributes, IStreamAttributesTrait, String128,
-};
+use vst3::Steinberg::Vst::{IStreamAttributes, IStreamAttributesTrait};
 use vst3::Steinberg::{IBStream, IBStreamTrait, kResultOk, tresult};
 
 use super::strings;
@@ -24,19 +27,18 @@ pub(super) fn kind(stream: ComRef<'_, IBStream>) -> StateKind {
     let Some(list) = (unsafe { ComRef::from_raw(attributes.getAttributes()) }) else {
         return StateKind::Project;
     };
-    let mut text: String128 = [0; 128];
-    // SAFETY: `text` is writable for the size passed, which the list writes a nul-terminated string within.
-    let read = unsafe { list.getString(kStateType, text.as_mut_ptr(), size_of_val(&text) as u32) };
-    if read != kResultOk {
-        return StateKind::Project;
-    }
-    let state_type = strings::read_utf16(&text);
-    // SAFETY: the SDK's state types are nul-terminated constants.
-    let preset_types = unsafe { [CStr::from_ptr(kDefault), CStr::from_ptr(kTrackPreset)] };
-    if preset_types
-        .iter()
-        .any(|preset| preset.to_bytes() == state_type.as_bytes())
-    {
+    let given = |key| strings::text(&list, key).filter(|text| !text.is_empty());
+    let preset = match given(kStateType) {
+        Some(state_type) => {
+            // SAFETY: the SDK's state types are nul-terminated constants.
+            let preset_types = unsafe { [CStr::from_ptr(kDefault), CStr::from_ptr(kTrackPreset)] };
+            preset_types
+                .iter()
+                .any(|preset| preset.to_bytes() == state_type.as_bytes())
+        }
+        None => given(kFilePathStringType).is_some(),
+    };
+    if preset {
         StateKind::Preset
     } else {
         StateKind::Project
@@ -117,70 +119,17 @@ pub(crate) mod tests {
 
     use plugframe::{Block, Parameter, Parameters, Plugin, PluginError, Processor, Range, Setup};
     use vst3::Steinberg::Vst::IAttributeList_::AttrID;
-    use vst3::Steinberg::Vst::{IAttributeList, IComponentTrait, TChar};
-    use vst3::Steinberg::{int32, int64, kResultFalse, uint32};
+    use vst3::Steinberg::Vst::PresetAttributes::kFileName;
+    use vst3::Steinberg::Vst::{IAttributeList, IComponentTrait, String128};
+    use vst3::Steinberg::{int32, int64, kResultFalse};
     use vst3::{Class, ComWrapper};
 
     use super::*;
     use crate::Vst3Plugin;
     use crate::component::Component;
+    use crate::track::tests::Attributes;
 
-    /// A host's attribute list that holds a state type, or none.
-    struct Attributes(Option<&'static str>);
-
-    impl Class for Attributes {
-        type Interfaces = (vst3::Steinberg::Vst::IAttributeList,);
-    }
-
-    impl IAttributeListTrait for Attributes {
-        unsafe fn setInt(&self, _id: AttrID, _value: int64) -> tresult {
-            kResultFalse
-        }
-
-        unsafe fn getInt(&self, _id: AttrID, _value: *mut int64) -> tresult {
-            kResultFalse
-        }
-
-        unsafe fn setFloat(&self, _id: AttrID, _value: f64) -> tresult {
-            kResultFalse
-        }
-
-        unsafe fn getFloat(&self, _id: AttrID, _value: *mut f64) -> tresult {
-            kResultFalse
-        }
-
-        unsafe fn setString(&self, _id: AttrID, _string: *const TChar) -> tresult {
-            kResultFalse
-        }
-
-        unsafe fn getString(&self, id: AttrID, string: *mut TChar, size: uint32) -> tresult {
-            // SAFETY: the caller passes a nul-terminated id, and the SDK's key is one.
-            let asked = unsafe { (CStr::from_ptr(id), CStr::from_ptr(kStateType)) };
-            let Some(state_type) = self.0.filter(|_| asked.0 == asked.1) else {
-                return kResultFalse;
-            };
-            let units: Vec<u16> = state_type.encode_utf16().chain([0]).collect();
-            assert!(units.len() * 2 <= size as usize);
-            // SAFETY: the caller passes `size` writable bytes, which the units fit in, as checked above.
-            unsafe { std::ptr::copy_nonoverlapping(units.as_ptr(), string, units.len()) };
-            kResultOk
-        }
-
-        unsafe fn setBinary(&self, _id: AttrID, _data: *const c_void, _size: uint32) -> tresult {
-            kResultFalse
-        }
-
-        unsafe fn getBinary(
-            &self,
-            _id: AttrID,
-            _data: *mut *const c_void,
-            _size: *mut uint32,
-        ) -> tresult {
-            kResultFalse
-        }
-    }
-
-    /// A host's stream in memory, with attributes whose state type is the one given, if any.
+    /// A host's stream in memory, with attributes.
     pub(crate) struct Stream {
         bytes: RefCell<Vec<u8>>,
         at: Cell<usize>,
@@ -193,7 +142,21 @@ pub(crate) mod tests {
             state_type: Option<&'static str>,
             bytes: Vec<u8>,
         ) -> vst3::ComPtr<IBStream> {
-            let attributes = ComWrapper::new(Attributes(state_type))
+            Self::with_texts(
+                state_type
+                    .map(|state_type| (kStateType, state_type))
+                    .into_iter()
+                    .collect(),
+                bytes,
+            )
+        }
+
+        /// A stream holding `bytes`, whose attributes give `texts`, by key, as the host passes it.
+        fn with_texts(
+            texts: Vec<(AttrID, &'static str)>,
+            bytes: Vec<u8>,
+        ) -> vst3::ComPtr<IBStream> {
+            let attributes = ComWrapper::new(Attributes::of_texts(texts))
                 .to_com_ptr::<IAttributeList>()
                 .expect("the class implements the interface it is cast to");
             ComWrapper::new(Stream {
@@ -313,6 +276,31 @@ pub(crate) mod tests {
             kind_of(None),
             StateKind::Project,
             "a host that does not say"
+        );
+    }
+
+    #[test]
+    fn a_stream_with_a_file_s_path_and_no_state_type_is_a_preset_s() {
+        let kind_of = |texts| kind(Stream::with_texts(texts, Vec::new()).as_com_ref());
+        const PATH: &str = "/Presets/Warm.vstpreset";
+        assert_eq!(
+            kind_of(vec![(kFilePathStringType, PATH)]),
+            StateKind::Preset
+        );
+        // Longer than the 128 units of the SDK's other strings.
+        let long = String::leak(format!("/{}/Warm.vstpreset", "folder/".repeat(40)));
+        assert_eq!(
+            kind_of(vec![(kFilePathStringType, long)]),
+            StateKind::Preset
+        );
+        assert_eq!(
+            kind_of(vec![(kStateType, "Project"), (kFilePathStringType, PATH)]),
+            StateKind::Project
+        );
+        assert_eq!(kind_of(vec![(kFilePathStringType, "")]), StateKind::Project);
+        assert_eq!(
+            kind_of(vec![(kFileName, "Warm.vstpreset")]),
+            StateKind::Project
         );
     }
 
